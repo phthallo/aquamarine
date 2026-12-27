@@ -16,7 +16,8 @@ const REASONS: Record<AutoplanUnplaced["reason"], string> = {
   no_work_days: "none of these days is a work day",
   due_date: "no room before its due date",
   blocks: "no room before a task it blocks",
-  blocked: "waits for a task that didn't fit"
+  blocked: "waits for a task that didn't fit",
+  ai_hours: "in your hours without AI scheduling"
 };
 
 // The reason as a sentence when every unplaced task has it, for one task
@@ -28,7 +29,8 @@ const SHARED: Record<AutoplanUnplaced["reason"], [string, string]> = {
   no_work_days: ["None of these days is a work day.", "None of these days is a work day."],
   due_date: ["No room before its due date.", "No room before their due dates."],
   blocks: ["No room before the task it blocks.", "No room before the tasks they block."],
-  blocked: ["It waits for a task that didn't fit.", "Each waits for a task that didn't fit."]
+  blocked: ["It waits for a task that didn't fit.", "Each waits for a task that didn't fit."],
+  ai_hours: ["The work hours are in your hours without AI scheduling.", "The work hours are in your hours without AI scheduling."]
 };
 
 // The sentence for the reason every unplaced task shares, or null when

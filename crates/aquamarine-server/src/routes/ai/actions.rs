@@ -2193,7 +2193,8 @@ async fn edit(
     )
     .await?;
     let done = sqlx::query(&format!(
-        "UPDATE ai_actions SET arguments = $2, summary = $3, updated_at = $4, depends_on = $5 \
+        "UPDATE ai_actions SET arguments = $2, summary = $3, updated_at = $4, depends_on = $5, \
+         wait_reason = NULLIF(wait_reason, $6) \
          WHERE id = $1 AND {VALID}"
     ))
     .bind(action.id)
@@ -2201,6 +2202,8 @@ async fn edit(
     .bind(&summary)
     .bind(time::now())
     .bind(&depends_on)
+    // The edit can have moved it out of those hours.
+    .bind(agent::OFF_HOURS_WAIT_REASON)
     .execute(&mut *tx)
     .await?;
     saved(&done)?;

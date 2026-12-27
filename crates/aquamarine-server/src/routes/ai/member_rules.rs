@@ -18,6 +18,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::agent;
+use crate::ai_hours::Hours;
 use crate::params;
 use crate::routes::routines::moment;
 use crate::routes::web_read::marked_untrusted;
@@ -83,6 +84,13 @@ impl Rules {
     /// The marks of the rules told, as [`TOLD`] keeps them.
     pub(super) fn told(&self) -> Vec<&String> {
         self.told.iter().collect()
+    }
+
+    /// Whether a rule asks for `change` at a time that is always in `off`.
+    pub(super) fn ask_for(&self, change: &Change, off: &Hours) -> bool {
+        self.rules
+            .iter()
+            .any(|rule| asks_for(&rule.text, change, off))
     }
 
     /// What to answer `change` with in place of making it, if a rule may
@@ -554,6 +562,48 @@ fn weekday(word: &str) -> Option<u32> {
     day.or_else(meant).map(|day| day as u32)
 }
 
+/// The subject of a rule about time.
+fn timed_subject(text: &str) -> String {
+    let parts: Vec<String> = DAY_PARTS
+        .iter()
+        .map(|(part, _)| *part)
+        .chain(["weekend", "weekday"])
+        .chain(aquamarine_core::typo::WEEKDAYS)
+        .flat_map(|word| [word.to_string(), format!("{word}s")])
+        .collect();
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    subject(text, &[&parts, GAPS])
+}
+
+/// Whether the rule `text` asks for what `change` makes, by name, at a time
+/// like its start and leaves no time outside `off`: "Always put gym after 9
+/// pm" with 21:00 to 09:00, but not "Always put gym after 10 am".
+fn asks_for(text: &str, change: &Change, off: &Hours) -> bool {
+    let said = words(text);
+    let unsaid = |word: &String| matches!(word.as_str(), "except" | "unless");
+    let Some(start) = change.start.filter(|_| !change.whole_days) else {
+        return false;
+    };
+    if memory::forbids(&said) || said.iter().any(unsaid) {
+        return false;
+    }
+    let times = times(text, &said, false);
+    let subject = timed_subject(text);
+    if times.hours.is_empty() || general(&subject) || !shares(&subject, &change.title) {
+        return false;
+    }
+    let day = start.date().weekday().num_days_from_monday();
+    let allowed = |minute: u32| {
+        let holds = |hours: &RangeInclusive<u32>| {
+            minute == *hours.start() || minute > *hours.start() && minute < *hours.end()
+        };
+        times.hours.iter().all(holds)
+    };
+    (times.days.is_empty() || times.days.contains(&day))
+        && allowed(start.hour() * 60 + start.minute())
+        && (0..24 * 60).all(|minute| !allowed(minute) || off.covers(minute))
+}
+
 fn breaks_time(text: &str, said: &[String], negative: bool, change: &Change, asked: &str) -> bool {
     let Some(start) = change.start else {
         return false;
@@ -564,15 +614,7 @@ fn breaks_time(text: &str, said: &[String], negative: bool, change: &Change, ask
     if times == Times::default() && !gap {
         return false;
     }
-    let parts: Vec<String> = DAY_PARTS
-        .iter()
-        .map(|(part, _)| *part)
-        .chain(["weekend", "weekday"])
-        .chain(aquamarine_core::typo::WEEKDAYS)
-        .flat_map(|word| [word.to_string(), format!("{word}s")])
-        .collect();
-    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    let subject = subject(text, &[&parts, GAPS]);
+    let subject = timed_subject(text);
     if !general(&subject) && !shares(&subject, &change.title) {
         return false;
     }

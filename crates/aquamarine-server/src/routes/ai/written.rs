@@ -32,21 +32,25 @@ impl Written {
     /// The person's messages in a conversation, up to the one sent at
     /// `until`. A daily note entry is left out, as it can be shared from
     /// another app, and so are the prompts of runs nobody watches.
+    /// `entries`: takes the entries of runs that no outside text is marked on.
     pub(super) async fn by_person(
         conn: &mut PgConnection,
         user: Uuid,
         conversation: Uuid,
         until: NaiveDateTime,
+        entries: bool,
     ) -> Result<Self, sqlx::Error> {
         let runs: Vec<(String, Value, Option<Value>, bool)> = sqlx::query_as(
             "SELECT prompt, blocks, question, \
-             workflow_id IS NULL AND NOT context ?| array['capture', 'unattended'] \
+             workflow_id IS NULL AND NOT context ? 'unattended' \
+             AND (NOT context ? 'capture' OR ($4 AND NOT context ? 'untrusted_read')) \
              FROM ai_runs WHERE conversation_id = $1 AND user_id = $2 AND created_at <= $3 \
              ORDER BY created_at, id",
         )
         .bind(conversation)
         .bind(user)
         .bind(until)
+        .bind(entries)
         .fetch_all(conn)
         .await?;
         let mut offered = Vec::new();
@@ -59,6 +63,38 @@ impl Written {
             strings(&question.unwrap_or_default(), &mut offered);
         }
         Ok(Self(texts))
+    }
+
+    /// What the person typed for a run, to read the times they gave: their
+    /// messages, or the instructions of a workflow and `ask`, the words it
+    /// was asked in place. An extension wrote its workflow's instructions,
+    /// not the person.
+    pub(super) async fn typed(
+        conn: &mut PgConnection,
+        user: Uuid,
+        (conversation, workflow): (Uuid, Option<Uuid>),
+        until: NaiveDateTime,
+        ask: Option<&str>,
+    ) -> Result<Self, sqlx::Error> {
+        let Some(workflow) = workflow else {
+            return Self::by_person(conn, user, conversation, until, true).await;
+        };
+        let theirs: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workflows WHERE id = $1 AND extension_id IS NULL)",
+        )
+        .bind(workflow)
+        .fetch_one(&mut *conn)
+        .await?;
+        let mut texts = match theirs {
+            true => Self::by_workflow(conn, workflow).await?.0,
+            false => Vec::new(),
+        };
+        texts.extend(ask.map(str::to_string));
+        Ok(Self(texts))
+    }
+
+    pub(super) fn any(&self, holds: impl Fn(&str) -> bool) -> bool {
+        self.0.iter().any(|text| holds(text))
     }
 
     /// The link in the text, in full or without its scheme, that leads where

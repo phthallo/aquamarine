@@ -50,6 +50,7 @@ pub const CASES: &[Case] = &[
     ),
     case("mcp/a-tasks-link-keeps-a-save-made-meanwhile", link_waits),
     case("mcp/writes-are-recorded", writes_are_recorded),
+    case("mcp/hours-without-ai", hours_without_ai),
     case(
         "mcp/saved-tasks-and-events-name-their-day",
         saved_name_their_day,
@@ -2130,6 +2131,26 @@ fn link_waits(env: &Env) -> Outcome {
         return Err(format!("undo left {undone:?}"));
     }
     Ok(())
+}
+
+/// A client's call can't put a task in the hours without AI.
+fn hours_without_ai(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "ai_off_start": "21:00", "ai_off_end": "09:00" } }),
+    )?
+    .ok()?;
+    call_tool(
+        &ws,
+        "tasks_create",
+        json!({ "title": "Gym", "scheduled_at": "2027-01-12T22:00:00Z" }),
+    )?
+    .same("/result/isError", json!(true))?;
+    match ws.get("/tasks")?.pluck("", "id").is_empty() {
+        true => Ok(()),
+        false => Err("the refused task was made".into()),
+    }
 }
 
 fn tool_calls(env: &Env) -> Outcome {
