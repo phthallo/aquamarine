@@ -345,7 +345,7 @@ export function markHue(kind: WriterKind) {
 
 const PAST: Record<string, string> = {
   Add: "Added", Append: "Appended", Change: "Changed", Complete: "Completed", Delete: "Deleted", Edit: "Edited",
-  Link: "Linked", Move: "Moved", Rename: "Renamed", Reopen: "Reopened", Replace: "Replaced", Update: "Updated"
+  Link: "Linked", Move: "Moved", Remove: "Removed", Rename: "Renamed", Reopen: "Reopened", Replace: "Replaced", Update: "Updated"
 };
 
 // A line change's summary without the note it is shown in, nor the line,
@@ -355,6 +355,7 @@ function inNote(mark: Mark) {
   if (mark.tool === INSERT_AFTER) return mark.summary.replace(/^Add to “[^”]*”: “.*”$/s, "Add a line");
   if (mark.tool !== "notes_replace_line") return mark.summary;
   return mark.summary
+    .replace(/^Remove a line from “.*”$/s, "Remove a line")
     .replace(/^Link a line of “[^”]*” to /, "Link a line to ")
     .replace(/^Edit “[^”]*”: “.*”$/s, "Edit a line");
 }
@@ -384,6 +385,7 @@ export const INSERT_AFTER = "notes_insert_after";
 export function suggestionActions(mark: Mark) {
   if (mark.tool === INSERT_AFTER) return { accept: "Insert below", skip: "Discard", accepted: "Inserted", skipped: "Discarded" };
   if (mark.tool !== "notes_replace_line") return { accept: "Add", skip: "Dismiss", accepted: "Added", skipped: "Dismissed" };
+  if (mark.arguments.remove) return { accept: "Remove line", skip: "Ignore", accepted: "Removed", skipped: "Ignored" };
   return typeof mark.arguments.link === "string" && mark.arguments.link
     ? { accept: "Link", skip: "Ignore", accepted: "Linked", skipped: "Ignored" }
     : { accept: "Update line", skip: "Ignore", accepted: "Updated", skipped: "Ignored" };
@@ -392,7 +394,7 @@ export function suggestionActions(mark: Mark) {
 // What a popover says was done or is proposed. A line update shows the
 // line as it would read; everything else its summary.
 export function suggestionWhat(mark: Mark) {
-  if (mark.kind === "suggestion" && mark.tool === "notes_replace_line" && !mark.arguments.link) return proposedText(mark) ?? quotedDays(mark.summary);
+  if (mark.kind === "suggestion" && mark.tool === "notes_replace_line" && !mark.arguments.link && !mark.arguments.remove) return proposedText(mark) ?? quotedDays(mark.summary);
   return markSummary(mark);
 }
 

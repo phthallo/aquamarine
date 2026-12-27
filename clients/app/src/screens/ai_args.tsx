@@ -16,6 +16,7 @@ const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: 
 // Only a waiting change is compared with the note: once applied, the note
 // already holds it. A change sent to another server shows its arguments.
 function noteChange(action: AiAction, store: Store | undefined): { before: string; after: string } | null {
+  if (action.memory) return { before: asText(action.arguments.line), after: action.arguments.remove ? "" : asText(action.arguments.text) };
   const key = NOTE_TEXT[action.tool];
   const args = action.arguments;
   const entries = Array.isArray(args.entries) ? args.entries.filter((e): e is string => typeof e === "string") : [];
@@ -98,7 +99,7 @@ export const isTask = (action: AiAction) => !action.remote && (action.tool === "
 
 // The arguments listed by name: all of them for another server, else those
 // that neither the diff nor `hidden` covers.
-const listed = (action: AiAction, inDiff: boolean) => Object.entries(action.arguments || {})
+const listed = (action: AiAction, inDiff: boolean) => Object.entries((!action.memory && action.arguments) || {})
   .filter(([k, v]) => action.remote || (!hidden(k, v, action.tool) && (!inDiff || k !== NOTE_TEXT[action.tool])));
 
 // Whether ActionArgs shows anything for the action.
@@ -157,6 +158,12 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
             p.op === "eq" ? around(p.text, i() === 0, i() === parts().length - 1) : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
         </div>
       </Show>
+      <Show when={props.action.memory}>{(memory) => (
+        <p class={props.class}>
+          {asText(props.action.arguments.reason)}
+          <Show when={memory().note}>{(note) => <>{" "}<a class="link" href={`#/page/${note().id}`}>{noteTitle(note())}</a></>}</Show>
+        </p>
+      )}</Show>
       <Show when={rest().length}>
         <dl class={props.class}>
           <For each={rest()}>{([key, value]) => (

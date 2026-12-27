@@ -38,6 +38,7 @@ pub(crate) mod meeting_notes;
 mod member_memory;
 pub(crate) mod member_questions;
 mod member_rules;
+pub(crate) mod memory_tidy;
 pub(crate) mod merges;
 pub(crate) mod moved_dates;
 pub(crate) mod oauth;

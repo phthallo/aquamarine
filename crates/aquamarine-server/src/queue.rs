@@ -336,14 +336,14 @@ async fn claim(pool: &PgPool, me: Uuid) -> Result<Option<Claimed>, sqlx::Error> 
         "UPDATE queue_jobs SET claimed_by = $1, claimed_at = $2, heartbeat_at = $2, \
          attempts = attempts + 1 \
          WHERE id = (SELECT id FROM queue_jobs WHERE claimed_at IS NULL AND failed_at IS NULL \
-         AND run_at <= $2 AND (kind <> $3 OR $4 > (SELECT count(*) FROM queue_jobs l \
-           WHERE l.kind = $3 AND l.claimed_at IS NOT NULL)) \
+         AND run_at <= $2 AND (kind <> ALL($3) OR $4 > (SELECT count(*) FROM queue_jobs l \
+           WHERE l.kind = ANY($3) AND l.claimed_at IS NOT NULL)) \
          ORDER BY run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
          RETURNING id, kind, args, attempts, max_attempts",
     )
     .bind(me)
     .bind(now)
-    .bind(jobs::MEMBER_QUESTION)
+    .bind([jobs::MEMBER_QUESTION, jobs::MEMORY_TIDY].as_slice())
     .bind(LOOKS)
     .fetch_optional(pool)
     .await?;
@@ -635,6 +635,12 @@ pub(crate) fn recurring(environment: &str) -> Vec<Recurring> {
             "Search for questions about members",
             jobs::MEMBER_QUESTIONS_DUE,
             Every::HourAt(20),
+        ),
+        (
+            "memory_tidy",
+            "Tidy-ups of Memory notes",
+            jobs::MEMORY_TIDY_DUE,
+            Every::HourAt(40),
         ),
     ];
     let count = match environment {

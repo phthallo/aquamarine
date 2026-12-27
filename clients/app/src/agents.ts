@@ -82,7 +82,7 @@ export function weekText(week: AgentWeek) {
 }
 
 // "12.4k tokens", or "12.4k tokens, about 0.08".
-export function costText(week: AgentWeek, prices: Record<string, unknown>) {
+export function costText(week: Pick<AgentWeek, "counted_tokens" | "output_tokens" | "unreported">, prices: Record<string, unknown>) {
   const total = week.counted_tokens;
   if (!total) return week.unreported ? "Tokens not reported" : "No tokens";
   const tokens = total >= 1000 ? `${(total / 1000).toFixed(1)}k tokens` : `${total} tokens`;
