@@ -362,13 +362,13 @@ describe("the AI beside what it is about, on a wide window", () => {
       fireEvent.scroll(document);
       await wait(50);
 
-      // A wider window has room for all of them, and the change is above its card's link.
+      // A wider window has room for all of them, and the change is beside its card.
       vi.stubGlobal("innerWidth", 1400);
       await wait(50);
       await resized();
       expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false, false]);
       expect(apart(row)).toBe(true);
-      expect(cards()[2]!.querySelector(".ai-to-rows")!.textContent).toBe("1 task above");
+      expect(cards()[2]!.querySelector(".ai-to-rows")!.textContent).toBe("Show 1 task");
 
       // The card in use is too tall to clear a change across the page, and
       // folding the others would not help.

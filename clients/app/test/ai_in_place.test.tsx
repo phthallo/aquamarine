@@ -78,6 +78,37 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("puts a proposed task in its Matrix box, and the answer shows the task itself where the box hides it", async () => {
+    // jsdom has no layout: the row is left of the answer, and `hidden` stands for a box too small for cards.
+    let hidden = false, left = 0;
+    const proto = HTMLElement.prototype as HTMLElement & { checkVisibility?: () => boolean };
+    proto.checkVisibility = function (this: HTMLElement) { return !(hidden && this.matches(".vcards *")); };
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.matches(".ai-group") ? new DOMRect(500, 300, 200, 40) : this.matches(".ai-pending") ? new DOMRect(left, 100, 200, 40) : new DOMRect();
+    });
+    const { store } = await ask("tasks/matrix", [task("a1", { title: "Call the dentist", priority: 2, due_on: "2026-11-03" })]);
+    try {
+      const pending = content().querySelector<HTMLElement>(".vcol .ai-pending")!;
+      expect(pending.closest(".vcol")!.querySelector("h2")!.textContent).toContain("Urgent and important");
+      expect(content().querySelectorAll(".ai-pending")).toHaveLength(1);
+      expect(button(pending, "Add task")).toBeDefined();
+      expect(button(pending, "Dismiss")).toBeDefined();
+      const link = () => document.querySelector(".ai-answer .ai-to-rows")?.textContent;
+      await vi.waitFor(() => expect(link()).toBe("Show 1 task"));
+      left = 500;
+      fireEvent.scroll(document);
+      await vi.waitFor(() => expect(link()).toBe("1 task above"));
+      hidden = true;
+      fireEvent.scroll(document);
+      await vi.waitFor(() => expect(link()).toBeUndefined());
+      expect(document.querySelector<HTMLTextAreaElement>(".ai-answer .ai-item textarea")!.value).toBe("Call the dentist");
+    } finally {
+      Reflect.deleteProperty(proto, "checkVisibility");
+      rect.mockRestore();
+      store.stop();
+    }
+  });
+
   it("shows a proposed task in the inbox after the answer is closed, adds it on Add task and takes it back on Undo", async () => {
     const { server, store } = await ask("inbox", [task("a1", { title: "Call the dentist" })]);
 
