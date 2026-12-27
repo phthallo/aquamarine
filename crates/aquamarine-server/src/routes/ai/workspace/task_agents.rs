@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
-use crate::routes::identity::RECORD_SHOWN;
+use crate::routes::identity::{RECORD_SHOWN, standing};
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, encryption, preferences, presence, recurrence, time};
@@ -668,13 +668,14 @@ async fn draft_follow_ups(
         return Ok(Ok("Nothing to follow up.".to_string()));
     }
     let people = people(&mut conn, account).await?;
+    let merges = standing(&mut conn, account).await?;
     for (task, title, refs) in &waiting {
         let Some(person) = refs.iter().find(|r| r.starts_with("people/")) else {
             continue;
         };
         let first = people
             .iter()
-            .find(|p| person.strip_prefix("people/") == Some(p.id.as_str()))
+            .find(|p| merges.kept(&person["people/".len()..]) == p.id)
             .and_then(|p| p.names.first())
             .and_then(|n| n.split_whitespace().next());
         sqlx::query(

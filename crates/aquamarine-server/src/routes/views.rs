@@ -3,7 +3,7 @@
 //! `ReportsController`, with `Day`, `Week` and `WeeklyReport`).
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use aquamarine_core::dates::{self, DateOrder};
 use aquamarine_core::note_search::other_forms;
@@ -21,7 +21,7 @@ use super::identity::{self, PROJECT, PROJECT_SHOWN};
 use super::pages::{canvas, like_escape};
 use super::records::{self, Event};
 use super::tasks::{self, Stored, Ws};
-use super::{projects, routines};
+use super::{calendar, projects, routines};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::recurrence::Span;
@@ -403,9 +403,10 @@ async fn occurring(
     .bind(to)
     .fetch_all(&mut *conn)
     .await?;
+    let shown = calendar::shown(conn, ws.account_id, "id").await?;
     let repeating = sqlx::query(&format!(
         "SELECT {} FROM calendar_events WHERE account_id = $1 AND recurrence IS NOT NULL \
-         AND starts_at < $2",
+         AND starts_at < $2 {shown}",
         records::EVENT_COLUMNS
     ))
     .bind(ws.account_id)
@@ -502,7 +503,7 @@ async fn today(
         "scheduled": scheduled,
         "due": due,
         "overdue": overdue,
-        "events": records::events(&mut conn, ws.zone, &events).await?,
+        "events": records::events(&mut conn, ws.account_id, ws.zone, &events).await?,
         "routines": records::routines(&mut conn, ws.zone, &routine_rows).await?,
         "inbox_count": inbox_count,
         "next_task": next_task,
@@ -966,9 +967,10 @@ async fn matching_events(
     limit: i64,
 ) -> Result<Vec<Value>, ApiError> {
     let (pattern, words, forms) = patterns(query);
+    let shown = calendar::shown(conn, ws.account_id, "id").await?;
     let rows = sqlx::query(&format!(
         "SELECT {} FROM calendar_events WHERE account_id = $1 \
-         AND (ciphertext IS NULL OR ciphertext = '') \
+         AND (ciphertext IS NULL OR ciphertext = '') {shown} \
          AND {}{clauses} \
          ORDER BY {}, starts_at DESC LIMIT $3",
         records::EVENT_COLUMNS,
@@ -987,7 +989,7 @@ async fn matching_events(
         .into_iter()
         .map(Event::from)
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(records::events(conn, ws.zone, &events).await?)
+    Ok(records::events(conn, ws.account_id, ws.zone, &events).await?)
 }
 
 /// How many of a collection's newest records a search reads, since their
@@ -1072,6 +1074,7 @@ pub(crate) async fn titled_records(
                 collection: collection.to_string(),
                 keys: None,
                 at_rest: at_rest.clone(),
+                merges: Arc::default(),
             };
             let view = reference.get("view").and_then(Value::as_str);
             for (record, title, others) in super::extension_records::titled(

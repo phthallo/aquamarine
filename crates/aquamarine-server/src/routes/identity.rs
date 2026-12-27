@@ -4,8 +4,9 @@
 //! aquamarine-core). A merge locks as every other write does: the tasks, then
 //! the records, each by id, then the change log.
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use aquamarine_core::identity::{self, Record as Compared};
+use aquamarine_core::identity::{self, Merges, Record as Compared};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
@@ -100,6 +101,42 @@ impl Merge {
         }
         json
     }
+}
+
+/// The merges that stand in the workspace, for a reader to follow its links by.
+/// Read once for a whole answer, and seldom any.
+pub(crate) async fn standing(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<Merges, sqlx::Error> {
+    let merges: Vec<(String, String)> = sqlx::query_as(
+        "SELECT from_id::text, into_id::text FROM record_merges \
+         WHERE account_id = $1 AND undone_at IS NULL",
+    )
+    .bind(account)
+    .fetch_all(conn)
+    .await?;
+    Ok(Merges::new(merges))
+}
+
+/// The links of a task or an event as its readers get them.
+pub(crate) fn follow_refs(merges: &Merges, refs: &mut Vec<String>) {
+    let mut links = json!(refs);
+    merges.follow("", &mut links);
+    *refs = strings(&links);
+}
+
+/// Puts the links in `stored` that `sent` still has back as they were stored.
+pub(crate) fn unfollow_refs(merges: &Merges, stored: &[String], sent: &mut Vec<String>) {
+    let mut links = json!(sent);
+    merges.unfollow("", &json!(stored), &mut links);
+    *sent = strings(&links);
+}
+
+/// The record that `id` stands for.
+pub(crate) fn kept_id(merges: &Merges, id: Uuid) -> Uuid {
+    let kept = merges.kept(&id.to_string()).parse();
+    kept.unwrap_or(id)
 }
 
 /// The record that each of `ids` is merged into, the last of a chain. One
@@ -423,6 +460,7 @@ fn records_of(
         collection,
         keys: None,
         at_rest: state.at_rest.clone(),
+        merges: Arc::default(),
     })
 }
 

@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::super::toolbox::{self, Tool};
 use super::super::{existing_records, fixed_step};
 use super::{log_context, task_agents};
+use crate::routes::identity;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, recurrence, time};
 
@@ -188,6 +189,7 @@ async fn last_talked(
     else {
         return Ok(Err("People isn't installed.".to_string()));
     };
+    let merges = identity::standing(&mut conn, account).await?;
     let mut done: HashSet<(String, NaiveDate)> = logged(&mut conn, account, user, now).await?;
     let mut proposed = 0;
     let today = time::today(ws.zone);
@@ -236,7 +238,7 @@ async fn last_talked(
         let cx = log_context(ws, &note.title);
         let sections = log::sections(&note.body.lines().collect::<Vec<_>>(), &cx);
         for (index, line) in people::numbered_lines(&note.body) {
-            let mentioned = people::mentions(line, &people);
+            let mentioned = people::mentions(&merges.follow_text(line), &people);
             if mentioned.is_empty() {
                 continue;
             }
@@ -262,17 +264,27 @@ async fn last_talked(
                 if done.contains(&(id.clone(), day)) {
                     continue;
                 }
-                let mut keys = vec![key(&["day", &id, &day.to_string()])];
-                if once_a_note {
-                    keys.push(key(&["note", &note.id.to_string(), &id]));
-                }
+                let keys_of = |id: &str| {
+                    let mut keys = vec![key(&["day", id, &day.to_string()])];
+                    if once_a_note {
+                        keys.push(key(&["note", &note.id.to_string(), id]));
+                    }
+                    keys
+                };
+                let keys = keys_of(&id);
+                // Read before the merge, as a mention of the hidden record.
+                let known: Vec<String> = merges
+                    .group(&id)
+                    .iter()
+                    .flat_map(|id| keys_of(id))
+                    .collect();
                 let seen: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM people_mention_lines \
                      WHERE account_id = $1 AND user_id = $2 AND hash = ANY($3))",
                 )
                 .bind(account)
                 .bind(user)
-                .bind(&keys[..])
+                .bind(&known)
                 .fetch_one(&mut *conn)
                 .await?;
                 if seen {
@@ -400,7 +412,11 @@ pub(in crate::routes::ai) async fn interaction_label(
         return Ok(None);
     };
     let people = task_agents::people(conn, account).await?;
-    let names: Vec<&str> = data["person_ids"]
+    let mut ids = data["person_ids"].clone();
+    identity::standing(conn, account)
+        .await?
+        .follow("", &mut ids);
+    let names: Vec<&str> = ids
         .as_array()
         .into_iter()
         .flatten()

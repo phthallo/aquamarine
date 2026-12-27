@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::{EventRow, found};
 use crate::recurrence::Span;
+use crate::routes::calendar;
 use crate::routes::tasks::Ws;
 use crate::time;
 
@@ -102,14 +103,15 @@ async fn on(
         return Ok(Vec::new());
     };
     let to = spans.iter().map(|span| span.reach().1).max();
-    let rows: Vec<EventRow> = sqlx::query_as(
+    let shown = calendar::shown(conn, ws.account_id, "e.id").await?;
+    let rows: Vec<EventRow> = sqlx::query_as(&format!(
         "SELECT e.id, s.id AS series_id, e.title, e.location, NULL AS description, e.starts_at, \
          e.ends_at, e.all_day, e.recurrence, e.excluded_dates, e.timezone, false AS outside \
          FROM calendar_events e LEFT JOIN calendar_events s ON s.id = e.series_id \
            AND s.title = e.title AND coalesce(s.location, '') = coalesce(e.location, '') \
          WHERE e.account_id = $1 AND (e.ciphertext IS NULL OR e.ciphertext = '') \
-         AND e.starts_at < $3 AND (e.ends_at > $2 OR e.recurrence IS NOT NULL)",
-    )
+         AND e.starts_at < $3 AND (e.ends_at > $2 OR e.recurrence IS NOT NULL) {shown}"
+    ))
     .bind(ws.account_id)
     .bind(from)
     .bind(to)

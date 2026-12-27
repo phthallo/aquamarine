@@ -1,10 +1,14 @@
-//! Whether two records may be one person, organisation or place, and what a
-//! merge gives the one that is kept. A match is only something to ask about:
-//! it never merges or picks a record.
+//! Whether two records may be one person, organisation or place, what a
+//! merge gives the one that is kept, and how the links to the other one are
+//! read. A match is only something to ask about: it never merges or picks a
+//! record.
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
+
+use crate::record_links;
 
 pub const MAX_OTHER_NAMES: usize = 20;
 
@@ -253,6 +257,238 @@ pub fn merged(from: &Value, into: Record) -> Map<String, Value> {
         changed.extend(joined.map(|value| (field.clone(), value)));
     }
     changed
+}
+
+/// The merges of a workspace that stand. A stored link keeps the id it was
+/// made with: [`Merges::follow`] makes it name the kept record as it is read,
+/// and [`Merges::unfollow`] puts the stored id back as it is saved, so that
+/// Undo gives every link back.
+#[derive(Clone, Debug, Default)]
+pub struct Merges {
+    /// Each hidden record's id, with that of the last record of its chain.
+    kept: HashMap<String, String>,
+}
+
+impl Merges {
+    /// `merges` are the hidden and the kept record's id of each.
+    pub fn new(merges: impl IntoIterator<Item = (String, String)>) -> Self {
+        let direct: HashMap<String, String> = merges.into_iter().collect();
+        let last = |id: &String| {
+            let mut last = id;
+            // No chain is longer than all merges, so a loop ends too.
+            for _ in 0..direct.len() {
+                let Some(next) = direct.get(last) else { break };
+                last = next;
+            }
+            (id.clone(), last.clone())
+        };
+        let kept = direct.keys().map(last).collect();
+        Self { kept }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
+    /// The ids of the hidden records and of those they are merged into.
+    pub fn ids(&self) -> HashSet<&str> {
+        let ids = self.kept.iter().flat_map(|(id, kept)| [id, kept]);
+        ids.map(String::as_str).collect()
+    }
+
+    /// The id of the record that `id` stands for: its own, unless it is hidden.
+    pub fn kept<'a>(&'a self, id: &'a str) -> &'a str {
+        self.kept.get(id).map_or(id, String::as_str)
+    }
+
+    /// The ids that stand for the same record as `id`: the kept one's first.
+    pub fn group(&self, id: &str) -> Vec<String> {
+        let kept = self.kept(id);
+        let mut group = vec![kept.to_string()];
+        let mut hidden: Vec<&String> = self
+            .kept
+            .iter()
+            .filter(|(_, into)| *into == kept)
+            .map(|(id, _)| id)
+            .collect();
+        hidden.sort();
+        group.extend(hidden.into_iter().cloned());
+        group
+    }
+
+    /// `link` as each record of its group would be linked, to find what links
+    /// any of them.
+    pub fn links(&self, link: &str) -> Vec<String> {
+        let (place, id) = link_parts(link);
+        let group = self.group(id);
+        group.iter().map(|id| format!("{place}{id}")).collect()
+    }
+
+    /// `link` as [`Merges::follow`] reads it.
+    pub fn link<'a>(&self, link: &'a str) -> Cow<'a, str> {
+        self.followed(link).map_or(Cow::Borrowed(link), Cow::Owned)
+    }
+
+    /// The kept record's link when `link` is one to a hidden record: a whole
+    /// text that is an id, `<extension>/<id>` or `aquamarine/project-<id>`.
+    fn followed(&self, link: &str) -> Option<String> {
+        let (place, id) = link_parts(link);
+        let kept = self.kept.get(id)?;
+        Some(format!("{place}{kept}"))
+    }
+
+    /// `text` with the kept record's id in every link address to a hidden
+    /// one, for a reader that finds records by the links in a text.
+    pub fn follow_text<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let mut out = Cow::Borrowed(text);
+        for (hidden, kept) in &self.kept {
+            if out.contains(hidden.as_str()) {
+                out = Cow::Owned(out.replace(&format!("/{hidden}"), &format!("/{kept}")));
+            }
+        }
+        out
+    }
+
+    /// Makes the links in `data`, a record's fields or a list of links, name
+    /// the kept records. A list loses the repeats this makes. A link of the
+    /// record `own` to itself goes, with the list item it is in.
+    pub fn follow(&self, own: &str, data: &mut Value) {
+        if !self.is_empty() {
+            *data = self.read(own, data).unwrap_or(Value::Null);
+        }
+    }
+
+    /// Puts the stored ids back in `sent`, what someone who read `stored`
+    /// through [`Merges::follow`] saves in its place: a link that they left
+    /// as they read it is stored as it was, and so is one that they were not
+    /// shown.
+    pub fn unfollow(&self, own: &str, stored: &Value, sent: &mut Value) {
+        if self.is_empty() || sent == stored {
+            return;
+        }
+        if self.read(own, stored).as_ref() == Some(&*sent) {
+            sent.clone_from(stored);
+            return;
+        }
+        match (stored, sent) {
+            (Value::Object(stored), Value::Object(sent)) => {
+                self.unfollow_fields(own, stored, sent);
+            }
+            (Value::Array(stored), Value::Array(sent)) => {
+                *sent = self.unfollow_items(own, stored, std::mem::take(sent));
+            }
+            _ => {}
+        }
+    }
+
+    /// `stored` as a reader gets it, or none for a link to `own`.
+    fn read(&self, own: &str, stored: &Value) -> Option<Value> {
+        Some(match stored {
+            Value::String(text) => match self.followed(text) {
+                Some(link) if link_parts(&link).1 == own => return None,
+                Some(link) => Value::String(link),
+                None => stored.clone(),
+            },
+            Value::Array(items) => {
+                let mut read: Vec<(Value, bool)> = Vec::with_capacity(items.len());
+                for item in items {
+                    let Some(value) = self.read_item(own, item) else {
+                        continue;
+                    };
+                    let followed = value != *item;
+                    let repeat = read
+                        .iter()
+                        .any(|(other, changed)| (followed || *changed) && *other == value);
+                    if !repeat {
+                        read.push((value, followed));
+                    }
+                }
+                Value::Array(read.into_iter().map(|(value, _)| value).collect())
+            }
+            Value::Object(fields) => Value::Object(
+                fields
+                    .iter()
+                    .filter_map(|(field, value)| Some((field.clone(), self.read(own, value)?)))
+                    .collect(),
+            ),
+            _ => stored.clone(),
+        })
+    }
+
+    /// [`Merges::read`] of a list's item, which goes whole with a field that
+    /// links `own`.
+    fn read_item(&self, own: &str, item: &Value) -> Option<Value> {
+        let read = self.read(own, item)?;
+        let fields = |value: &Value| value.as_object().map(Map::len);
+        (fields(&read) == fields(item)).then_some(read)
+    }
+
+    fn unfollow_fields(
+        &self,
+        own: &str,
+        stored: &Map<String, Value>,
+        sent: &mut Map<String, Value>,
+    ) {
+        for (field, was) in stored {
+            let unseen = self.read(own, was).is_none();
+            match sent.get_mut(field) {
+                Some(now) if unseen && empty(now) => now.clone_from(was),
+                Some(now) => self.unfollow(own, was, now),
+                None if unseen => {
+                    sent.insert(field.clone(), was.clone());
+                }
+                None => {}
+            }
+        }
+    }
+
+    fn unfollow_items(&self, own: &str, stored: &[Value], sent: Vec<Value>) -> Vec<Value> {
+        let mut left: Vec<(&Value, Option<Value>)> = stored
+            .iter()
+            .map(|item| (item, self.read_item(own, item)))
+            .collect();
+        let mut out = Vec::with_capacity(stored.len());
+        for mut item in sent {
+            let same = |(was, read): &(&Value, Option<Value>)| {
+                **was == item || read.as_ref() == Some(&item)
+            };
+            let (same, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(same);
+            left = rest;
+            if !same.is_empty() {
+                out.extend(same.into_iter().map(|(was, _)| was.clone()));
+                continue;
+            }
+            // An item that was edited is known by the link it still has.
+            let edited = left.iter().position(|(was, read)| {
+                let read = read.as_ref().and_then(Value::as_object);
+                read.into_iter()
+                    .flatten()
+                    .any(|(field, value)| was[field] != *value && item[field] == *value)
+            });
+            if let Some(at) = edited {
+                self.unfollow(own, left.remove(at).0, &mut item);
+            }
+            out.push(item);
+        }
+        let unseen = left.into_iter().filter(|(_, read)| read.is_none());
+        out.extend(unseen.map(|(was, _)| was.clone()));
+        out
+    }
+}
+
+/// What comes before the id in a link, and the id.
+fn link_parts(link: &str) -> (&str, &str) {
+    let of_record = link
+        .split_once('/')
+        .filter(|(extension, _)| record_links::extension_id(extension));
+    let id = match of_record {
+        Some((extension, id)) => match (extension, id.strip_prefix("project-")) {
+            ("aquamarine", Some(project)) => project,
+            _ => id,
+        },
+        None => link,
+    };
+    (&link[..link.len() - id.len()], id)
 }
 
 fn empty(value: &Value) -> bool {
@@ -547,5 +783,95 @@ mod tests {
         // A list and a text under one name are no list to join.
         let odd = json!({ "pets": "a cat" });
         assert!(merged(&json!({ "pets": ["Rex"] }), record(&odd)).is_empty());
+    }
+
+    #[test]
+    fn a_link_to_a_hidden_record_reads_as_one_to_the_last_of_its_chain() {
+        let merges = Merges::new(
+            [("a", "b"), ("b", "k"), ("p", "q")].map(|(from, into)| (from.into(), into.into())),
+        );
+        for (stored, read) in [
+            (json!("a"), json!("k")),
+            (json!("people/b"), json!("people/k")),
+            (json!("aquamarine/project-p"), json!("aquamarine/project-q")),
+            (json!("aquamarine/note-p"), json!("aquamarine/note-p")),
+            (json!("Lunch with a"), json!("Lunch with a")),
+            (json!("https://a.test/a"), json!("https://a.test/a")),
+            (json!(["a", "l", "k", "b", "l"]), json!(["k", "l", "l"])),
+            (
+                json!({ "person_id": "a", "with": [{ "person_id": "b", "kind": "friend" }] }),
+                json!({ "person_id": "k", "with": [{ "person_id": "k", "kind": "friend" }] }),
+            ),
+        ] {
+            let mut data = stored.clone();
+            merges.follow("", &mut data);
+            assert_eq!(data, read, "{stored}");
+        }
+        // The kept record's own links to what was merged into it.
+        let mut own = json!({ "introduced_by": "a", "name": "Ana",
+            "relationships": [{ "person_id": "b", "kind": "friend" },
+                { "person_id": "l", "kind": "friend" }] });
+        merges.follow("k", &mut own);
+        let left =
+            json!({ "name": "Ana", "relationships": [{ "person_id": "l", "kind": "friend" }] });
+        assert_eq!(own, left);
+
+        assert_eq!(merges.group("b"), ["k", "a", "b"]);
+        assert_eq!(
+            merges.links("people/k"),
+            ["people/k", "people/a", "people/b"]
+        );
+        assert_eq!(merges.links("people/l"), ["people/l"]);
+        assert_eq!(merges.kept("a"), "k");
+        let line = "[Ana](aquamarine:people/a) and a cat";
+        assert_eq!(
+            merges.follow_text(line),
+            "[Ana](aquamarine:people/k) and a cat"
+        );
+    }
+
+    #[test]
+    fn a_save_of_what_was_read_keeps_the_stored_links() {
+        let merges = Merges::new([("a".to_string(), "k".to_string())]);
+        let friend = |id: &str, kind: &str| json!({ "person_id": id, "kind": kind });
+        for (stored, sent, saved) in [
+            // Unchanged, with one added, with the followed one taken off.
+            (
+                json!(["a", "l", "k"]),
+                json!(["k", "l"]),
+                json!(["a", "l", "k"]),
+            ),
+            (json!(["a"]), json!(["k", "m"]), json!(["a", "m"])),
+            (json!(["a", "l"]), json!(["l"]), json!(["l"])),
+            // A device that has the stored id, and a link that is new.
+            (json!(["a", "l"]), json!(["a"]), json!(["a"])),
+            (json!(["l"]), json!(["l", "k"]), json!(["l", "k"])),
+            (
+                json!({ "person_id": "a", "title": "Tea" }),
+                json!({ "person_id": "k", "title": "Green tea" }),
+                json!({ "person_id": "a", "title": "Green tea" }),
+            ),
+            (
+                json!({ "person_id": "a" }),
+                json!({ "person_id": "l" }),
+                json!({ "person_id": "l" }),
+            ),
+            (
+                json!([friend("l", "friend"), friend("a", "friend")]),
+                json!([friend("l", "friend"), friend("k", "sibling")]),
+                json!([friend("l", "friend"), friend("a", "sibling")]),
+            ),
+        ] {
+            let mut data = sent.clone();
+            merges.unfollow("", &stored, &mut data);
+            assert_eq!(data, saved, "{sent} over {stored}");
+        }
+        // The kept record doesn't show its links to the hidden one, so a save
+        // can't mean to take them off.
+        let stored = json!({ "introduced_by": "a", "relationships": [friend("a", "friend")] });
+        let mut sent = json!({ "introduced_by": null, "relationships": [friend("l", "friend")] });
+        merges.unfollow("k", &stored, &mut sent);
+        let both = json!([friend("l", "friend"), friend("a", "friend")]);
+        assert_eq!(sent, json!({ "introduced_by": "a", "relationships": both }));
     }
 }

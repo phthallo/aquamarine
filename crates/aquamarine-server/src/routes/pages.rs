@@ -23,7 +23,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::ai::agent;
-use super::{client_ids, sealed};
+use super::{client_ids, identity, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::{Changes, Maker};
 use crate::key_ring::{KeySource, Keys};
@@ -1194,9 +1194,10 @@ async fn index(
         )
     };
     let rows = if params.present("reference") {
-        sqlx::query(&notes("AND record_refs @> ARRAY[$2]::varchar[]"))
+        let merges = identity::standing(&mut conn, ctx.account.id).await?;
+        sqlx::query(&notes("AND record_refs && $2::varchar[]"))
             .bind(ctx.account.id)
-            .bind(params.text("reference"))
+            .bind(merges.links(&params.text("reference")))
             .fetch_all(&mut *conn)
             .await?
     } else if params.present("q") {

@@ -1,5 +1,5 @@
 //! /merges: two records that are one person, organisation, place or project.
-use aquamarine_contract::{Env, Outcome, Resp, Workspace, excerpt};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace, excerpt};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -23,6 +23,10 @@ pub const CASES: &[Case] = &[
     case("identity/not-the-same", not_the_same),
     case("identity/lists-leave-out-hidden", lists),
     case("identity/encrypted", encrypted),
+    case("identity/links-follow", links_follow),
+    case("identity/own-links-follow", own_links),
+    case("identity/birthdays-show-once", birthdays),
+    case("identity/views-and-checks-follow", views_and_checks),
 ];
 
 const PEOPLE: &str = "/extensions/people/records/people";
@@ -1328,4 +1332,368 @@ fn encrypted(env: &Env) -> Outcome {
     super::keys::encrypt_pages(env, &ws)?;
     merge(&ws, RECORD, &a, &b)?.refused(422, refusal)?;
     merge(&ws, "Project", &yard, &garden)?.refused(422, refusal)
+}
+
+/// The ids that `connections` of `GET /about` names, sorted.
+fn connected(ws: &Workspace, token: &str, record: &str) -> Result<Value, String> {
+    let path = format!("/about?ref={record}");
+    let account = ws.account();
+    let found = (ws.env).call("GET", &path, Some(token), Some(&account), Body::None)?;
+    found.ok()?;
+    let mut ids = found.pluck("/connections", "id");
+    ids.sort_by_key(Value::to_string);
+    Ok(json!([found.at("/record/id"), ids]))
+}
+
+/// A note, a canvas, a task, an event, a talk and a goal that link a person or
+/// a project link the kept one while a merge stands, whichever id one asks by,
+/// and through a chain of two. Someone who saves what they read, with another
+/// title, leaves the stored links, so that each Undo gives them back.
+fn links_follow(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    install(&ws, "goals")?;
+    let named = |name: &str| person(&ws, json!({ "name": name }));
+    let people = [named("Ana B")?, named("Ana C")?, named("Ana Bell")?];
+    let lee = named("Lee Park")?;
+    let project = |name: &str| ws.create("/projects", json!({ "name": name }));
+    let projects = [project("Yard")?, project("Shed")?, project("Garden")?];
+    let link = |id: &str| format!("people/{id}");
+    let of_project = |id: &str| format!("aquamarine/project-{id}");
+    let refs = [link(&people[0]), link(&lee)];
+
+    let text = format!(
+        "Lunch with [Ana](aquamarine:{}) in [the yard](aquamarine:{})",
+        refs[0],
+        of_project(&projects[0])
+    );
+    let note = ws.create("/pages", json!({ "title": "Friday", "body": text }))?;
+    let card = json!({ "id": "a", "type": "text", "text": text, "x": 0, "y": 0,
+        "width": 240, "height": 120 });
+    let canvas = ws.create(
+        "/pages",
+        json!({ "title": "Party", "kind": "canvas",
+            "body": json!({ "nodes": [card], "edges": [] }).to_string() }),
+    )?;
+    let task = ws.create("/tasks", json!({ "title": "Call", "record_refs": refs }))?;
+    let event = ws.create(
+        "/calendar_events",
+        json!({ "title": "Lunch", "starts_at": "2027-03-05T12:00:00Z",
+            "ends_at": "2027-03-05T13:00:00Z", "record_refs": refs,
+            "extension_id": "people", "record_id": people[0] }),
+    )?;
+    const TALKS: &str = "/extensions/people/records/interactions";
+    const GOALS: &str = "/extensions/goals/records/goals";
+    let talk = ws.create(
+        TALKS,
+        json!({ "data": { "person_ids": [people[0], lee], "date": "2026-12-01",
+            "kind": "call", "summary": "Paint" } }),
+    )?;
+    let goal = ws.create(
+        GOALS,
+        json!({ "data": { "title": "Plant", "project": of_project(&projects[0]) } }),
+    )?;
+    let sorted = |ids: &[&String]| {
+        let mut ids: Vec<Value> = ids.iter().map(|id| json!(id)).collect();
+        ids.sort_by_key(Value::to_string);
+        json!(ids)
+    };
+    let listed = |path: &str| -> Result<Value, String> {
+        let found = ws.get(path)?;
+        found.ok()?;
+        Ok(json!(ids(&found)))
+    };
+    let tool = |name: &str, args: Value| -> Result<Value, String> {
+        let answer = super::mcp::call_tool(&ws, name, args)?;
+        answer.same("/result/isError", json!(false))?;
+        Ok(answer.at("/result/structuredContent").clone())
+    };
+    // `at`: how many merges of the chain stand.
+    let check = |at: usize| -> Outcome {
+        let (person, garden) = (&people[at], &projects[at]);
+        let now = json!([link(person), link(&lee)]);
+        ws.get(&format!("/tasks/{task}"))?
+            .same("/record_refs", now.clone())?;
+        let read = ws.get(&format!("/calendar_events/{event}"))?;
+        read.same("/record_refs", now)?;
+        read.same("/record_id", json!(person))?;
+        ws.get(&format!("{TALKS}/{talk}"))?
+            .same("/data/person_ids", json!([person, lee]))?;
+        ws.get(&format!("{GOALS}/{goal}"))?
+            .same("/data/project", json!(of_project(garden)))?;
+        for (n, id) in people.iter().enumerate() {
+            let one = |id: &String| if n <= at { json!([id]) } else { json!([]) };
+            let both = if n <= at {
+                sorted(&[&note, &canvas])
+            } else {
+                json!([])
+            };
+            let of = format!("reference={}", link(id));
+            expect("the notes", listed(&format!("/pages?{of}"))?, both)?;
+            expect("the tasks", listed(&format!("/tasks?{of}"))?, one(&task))?;
+            let events = listed(&format!("/calendar_events?{of}"))?;
+            expect("the events", events, one(&event))?;
+            let made = listed(&format!(
+                "/calendar_events?extension_id=people&record_id={id}"
+            ))?;
+            expect("the events made for them", made, one(&event))?;
+            let talks = listed(&format!(
+                "{TALKS}?filter=%7B%22person_ids%22:%5B%22{id}%22%5D%7D"
+            ))?;
+            expect("the talks", talks, one(&talk))?;
+            let talks = tool(
+                "people_interactions",
+                json!({ "filter": { "person_ids": [id] } }),
+            )?;
+            let talks = talks["items"].as_array().map(Vec::len);
+            expect(
+                "the tool's talks",
+                json!(talks),
+                json!(usize::from(n <= at)),
+            )?;
+            let shown = if n <= at { person } else { id };
+            let read = tool("people_get", json!({ "id": id }))?;
+            expect("the tool's person", read["id"].clone(), json!(shown))?;
+            let linking = if n <= at {
+                sorted(&[&note, &canvas, &task, &event, &talk])
+            } else {
+                json!([])
+            };
+            let about = connected(&ws, &ws.token, &link(id))?;
+            expect("about the person", about, json!([shown, linking]))?;
+            let (id, shown) = (&projects[n], if n <= at { garden } else { &projects[n] });
+            let linking = if n <= at {
+                sorted(&[&note, &canvas, &goal])
+            } else {
+                json!([])
+            };
+            let about = connected(&ws, &ws.token, &of_project(id))?;
+            expect("about the project", about, json!([shown, linking]))?;
+        }
+        let about = ws.get(&format!("/about?ref={}", link(person)))?;
+        let rows = about.at("/connections").as_array().cloned();
+        let mut rows = rows.into_iter().flatten();
+        let row = rows.find(|row| row["id"] == json!(note));
+        let passage = row.map(|row| row["passage"].clone());
+        let line = json!("Lunch with Ana in the yard");
+        expect("the note's line", json!(passage), line)?;
+        let about = connected(&ws, &ws.token, &format!("task:{task}"))?;
+        expect(
+            "about the task",
+            about,
+            json!([task, sorted(&[person, &lee])]),
+        )
+    };
+    let stored = || -> Result<Value, String> {
+        let find = "SELECT to_jsonb(ARRAY[array_to_string(t.record_refs, ','), e.record_refs, \
+             e.record_id]) FROM tasks t, calendar_events e WHERE t.id::text = $1 AND e.id::text = $2";
+        env.scalar(
+            sqlx::query_scalar(find)
+                .bind(task.clone())
+                .bind(event.clone()),
+        )
+    };
+    let before = stored()?;
+    check(0)?;
+    let mut merges = Vec::new();
+    for n in 0..2 {
+        let person = merged(&ws, RECORD, &people[n], &people[n + 1])?;
+        let project = merged(&ws, "Project", &projects[n], &projects[n + 1])?;
+        merges.push([person, project]);
+        check(n + 1)?;
+    }
+
+    for (path, title, links) in [
+        (format!("/tasks/{task}"), "Call her", vec!["record_refs"]),
+        (
+            format!("/calendar_events/{event}"),
+            "Dinner",
+            vec!["record_refs", "record_id"],
+        ),
+    ] {
+        let read = ws.get(&path)?;
+        let mut sent = json!({ "title": title });
+        for field in links {
+            sent[field] = read.body[field].clone();
+        }
+        ws.patch(&path, sent)?.ok()?;
+    }
+    for (path, field, text) in [
+        (format!("{TALKS}/{talk}"), "summary", "Paint and tiles"),
+        (format!("{GOALS}/{goal}"), "why", "For the bees"),
+    ] {
+        let mut data = ws.get(&path)?.at("/data").clone();
+        data[field] = json!(text);
+        ws.patch(&path, json!({ "data": data }))?.ok()?;
+    }
+    tool(
+        "tasks_update",
+        json!({ "id": task, "record_refs": [link(&people[2]), link(&lee)] }),
+    )?;
+    tool(
+        "people_update_interaction",
+        json!({ "id": talk, "person_ids": [people[2], lee] }),
+    )?;
+    check(2)?;
+    expect("the stored links", stored()?, before)?;
+
+    // The kept person shows only to who may read People.
+    let token = ws.scoped(&["read:tasks", "read:projects"])?;
+    let path = format!("/about?ref={}", link(&people[0]));
+    let account = ws.account();
+    env.call("GET", &path, Some(&token), Some(&account), Body::None)?
+        .status(404)?;
+    let about = connected(&ws, &token, &format!("task:{task}"))?;
+    expect("about the task without People", about, json!([task, []]))?;
+
+    for n in [1, 0] {
+        for id in &merges[n] {
+            undo(&ws, id)?.same("/left", json!([]))?;
+        }
+        check(n)?;
+    }
+    Ok(())
+}
+
+/// The kept person's own link to the hidden one doesn't show, and saving the
+/// person without it doesn't take it off.
+fn own_links(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let old = person(&ws, json!({ "name": "Ana B" }))?;
+    let lee = person(&ws, json!({ "name": "Lee Park" }))?;
+    let friend = |id: &str| json!({ "person_id": id, "kind": "friend" });
+    let kept = person(
+        &ws,
+        json!({ "name": "Ana Bell", "introduced_by": old,
+            "relationships": [friend(&old), friend(&lee)] }),
+    )?;
+    let path = format!("{PEOPLE}/{kept}");
+    let id = merged(&ws, RECORD, &old, &kept)?;
+    let read = ws.get(&path)?;
+    read.same("/data/introduced_by", Value::Null)?;
+    read.same("/data/relationships", json!([friend(&lee)]))?;
+    let sent = json!({ "relationships": [friend(&lee)], "introduced_by": null, "job": "Baker" });
+    ws.patch(&path, json!({ "data": sent }))?.ok()?;
+    undo(&ws, &id)?.same("/left", json!([]))?;
+    let read = ws.get(&path)?;
+    read.same("/data/job", json!("Baker"))?;
+    read.same("/data/introduced_by", json!(old))?;
+    let mut all = read.at("/data/relationships").as_array().cloned();
+    let all = all.get_or_insert_default();
+    all.sort_by_key(Value::to_string);
+    let mut both = [friend(&old), friend(&lee)];
+    both.sort_by_key(Value::to_string);
+    expect("the relationships", json!(all), json!(both))
+}
+
+/// Of two people's birthdays only the kept one's is in the calendar, on Today
+/// and in search while they are merged. People still gets both of them for the
+/// person, its own first.
+fn birthdays(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let birthday = |name: &str| -> Result<[String; 2], String> {
+        let id = person(&ws, json!({ "name": name, "birthday": "--04-12" }))?;
+        let event = ws.create(
+            "/calendar_events",
+            json!({ "title": format!("Birthday of {name}"), "all_day": true,
+                "starts_at": "2026-04-12T00:00:00Z", "ends_at": "2026-04-13T00:00:00Z",
+                "recurrence": "yearly", "extension_id": "people", "record_id": id }),
+        )?;
+        Ok([id, event])
+    };
+    let [old, old_day] = birthday("Ana B")?;
+    let [kept, kept_day] = birthday("Ana Bell")?;
+    let shown = |expected: &[&String]| -> Outcome {
+        let mut expected: Vec<Value> = expected.iter().map(|id| json!(id)).collect();
+        expected.sort_by_key(Value::to_string);
+        for (path, list) in [
+            ("/calendar?from=2027-04-12&to=2027-04-12", "/days/0/events"),
+            ("/today?date=2027-04-12", "/events"),
+            ("/search?q=birthday", "/events"),
+            ("/calendar_events?extension_id=people", ""),
+        ] {
+            let mut found = ws.get(path)?.pluck(list, "id");
+            found.sort_by_key(Value::to_string);
+            expect(path, json!(found), json!(expected))?;
+        }
+        let found = super::mcp::call_tool(&ws, "search", json!({ "query": "birthday" }))?;
+        let mut found = found.pluck("/result/structuredContent/events", "id");
+        found.sort_by_key(Value::to_string);
+        expect("the search tool", json!(found), json!(expected))
+    };
+    shown(&[&old_day, &kept_day])?;
+    let id = merged(&ws, RECORD, &old, &kept)?;
+    shown(&[&kept_day])?;
+    let of = |id: &str| format!("/calendar_events?extension_id=people&record_id={id}");
+    for id in [&old, &kept] {
+        let found = ws.get(&of(id))?;
+        expect(
+            "both",
+            json!(found.pluck("", "id")),
+            json!([kept_day, old_day]),
+        )?;
+        expect(
+            "their person",
+            json!(found.pluck("", "record_id")),
+            json!([kept, kept]),
+        )?;
+    }
+    undo(&ws, &id)?.ok()?;
+    shown(&[&old_day, &kept_day])?;
+    // The only one stays, now for the kept person.
+    ws.delete(&format!("/calendar_events/{kept_day}"))?.ok()?;
+    merged(&ws, RECORD, &old, &kept)?;
+    shown(&[&old_day])
+}
+
+/// A saved view's calendar feed on a hidden project has the tasks that moved.
+/// An add tool finds a talk with the hidden person when it is told of the kept
+/// one.
+fn views_and_checks(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let project = |name: &str| ws.create("/projects", json!({ "name": name }));
+    let (yard, garden) = (project("Yard")?, project("Garden")?);
+    ws.create(
+        "/tasks",
+        json!({ "title": "Dig", "project_id": yard, "due_on": "2030-01-05" }),
+    )?;
+    let view = json!({ "name": "Yard", "source": { "kind": "tasks" }, "kind": "table",
+        "filter": { "project_id": yard } });
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "saved_views": { "yard": view } } }),
+    )?
+    .ok()?;
+    let made = ws.post("/view_feeds", json!({ "view_id": "yard" }))?;
+    made.status(201)?;
+    let url = made.at("/url").as_str().unwrap_or_default();
+    let path = url.find("/feeds/views/").map(|at| url[at..].to_string());
+    let path = path.ok_or("the feed has no link")?;
+    let digs = || -> Result<bool, String> {
+        let feed = env.call_raw("GET", &path)?;
+        feed.status(200)?;
+        Ok(String::from_utf8_lossy(&feed.bytes).contains("SUMMARY:Dig"))
+    };
+    for merge in [false, true] {
+        if merge {
+            merged(&ws, "Project", &yard, &garden)?;
+        }
+        if !digs()? {
+            return Err(format!("merged {merge}: the feed lacks the task"));
+        }
+    }
+
+    let old = person(&ws, json!({ "name": "Ana B" }))?;
+    let kept = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let talk = |id: &str| json!({ "person_ids": [id], "date": "2026-12-01", "kind": "call" });
+    ws.create(
+        "/extensions/people/records/interactions",
+        json!({ "data": talk(&old) }),
+    )?;
+    merged(&ws, RECORD, &old, &kept)?;
+    let answer = super::mcp::call_tool(&ws, "people_log_interaction", talk(&kept))?;
+    let told = answer.at("/result/content/0/text").to_string();
+    if !told.contains("already has") {
+        return Err(format!("a second talk with the kept person: {told}"));
+    }
+    Ok(())
 }

@@ -2,6 +2,7 @@
 //! and `run_extension`), their summary line (`Ai::Summary.extension`), and
 //! what `Ai::Executor` keeps to undo them.
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use chrono_tz::Tz;
@@ -227,6 +228,7 @@ async fn records(
         collection,
         keys,
         at_rest: encryption::key()?.clone(),
+        merges: Arc::new(identity::standing(conn, account).await?),
     })
 }
 
@@ -329,9 +331,12 @@ async fn execute(
             };
             Value::Array(extension_records::search(conn, &records, narrow, limit, offset).await?)
         }
-        "get" => extension_records::find(conn, &records, id.as_deref())
-            .await?
-            .json(&records)?,
+        "get" => {
+            let id = id.as_deref().map(|id| records.merges.kept(id));
+            extension_records::find(conn, &records, id)
+                .await?
+                .json(&records)?
+        }
         "create" => {
             let record = extension_records::create(conn, &records, changes, data, None).await?;
             extension_records::retag(conn, &records, changes, record, names)
@@ -344,9 +349,7 @@ async fn execute(
             identity::refuse_hidden(conn, account, EXTENSION_RECORD, record.id).await?;
             let record = extension_records::find(conn, &records, id.as_deref()).await?;
             let before = record.payload(&records)?;
-            let mut payload = before.as_object().cloned().unwrap_or_default();
-            payload.extend(data);
-            payload.retain(|_, v| !v.is_null());
+            let payload = record.changed(&records, &before, data);
             let record =
                 extension_records::save(conn, &records, changes, record, &before, payload).await?;
             extension_records::retag(conn, &records, changes, record, names)
@@ -508,7 +511,7 @@ pub(super) async fn summary(
             Err(error) => return Err(error),
         };
         if let Some(record) = found.filter(|r| r.readable(&records)) {
-            let payload = record.payload(&records)?;
+            let payload = record.followed(&records)?;
             label = payload
                 .get("name")
                 .filter(truthy)
@@ -570,7 +573,7 @@ pub(super) async fn update_summary(
             return Ok((declared.sealed_summary(), Effect::Unknown));
         }
         Ok(record) => {
-            let data = record.payload(&records)?;
+            let data = record.followed(&records)?;
             Some((data.as_object().cloned().unwrap_or_default(), record.tags))
         }
         Err(error) if error.status().as_u16() == 404 => None,
@@ -602,7 +605,9 @@ pub(super) async fn update_summary(
         .or_else(|| text("front"))
         .or_else(|| text("reason"));
 
-    let mut args = args.clone();
+    let mut args = Value::Object(args.clone());
+    records.merges.follow("", &mut args);
+    let mut args = args.as_object().cloned().unwrap_or_default();
     if let Some(tags) = args.get_mut("tags") {
         *tags = json!(tag_names(tags));
         before.insert("tags".into(), json!(saved_tags));

@@ -16,6 +16,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::about::{self, Field, Kind};
+use super::identity;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::{ApiError, AppState};
 
@@ -221,17 +222,21 @@ pub(crate) async fn rank(
         }
     }
     if !item.people.is_empty() {
+        let merges = identity::standing(conn, account).await?;
+        let people: Vec<String> = item.people.iter().flat_map(|r| merges.links(r)).collect();
         for row in sqlx::query(&format!(
-            "SELECT {columns}, (SELECT count(*) FROM unnest(p.record_refs) r WHERE r = ANY($2::text[])) AS shared \
-             FROM pages p WHERE {SHOWN} AND p.record_refs && $2::varchar[]"
+            "SELECT {columns}, p.record_refs FROM pages p \
+             WHERE {SHOWN} AND p.record_refs && $2::varchar[]"
         ))
         .bind(account)
-        .bind(&item.people)
+        .bind(&people)
         .fetch_all(&mut *conn)
         .await?
         {
-            let shared: i64 = row.try_get("shared")?;
-            add(&row, SAME_PERSON * shared)?;
+            let mut refs: Vec<String> = row.try_get("record_refs")?;
+            identity::follow_refs(&merges, &mut refs);
+            let shared = refs.iter().filter(|r| item.people.contains(r)).count();
+            add(&row, SAME_PERSON * shared as i64)?;
         }
     }
     let (query, count) = words(conn, &item.title).await?;
