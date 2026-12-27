@@ -86,6 +86,10 @@ Under "next week i need to:", "pay rent" is a task due next week (its Monday), a
 
 Relative dates are read from the note's own day when it has one: a daily note's date title, else a `date:` in its properties. In the daily note for Tuesday 10 November, "tomorrow" is 11 November whatever day it is now. The app sends that day as `anchor_date`.
 
+### Hours without AI
+
+A time that the AI gives a suggestion in the member's [hours without AI](proposed-actions.md#hours-without-ai) is left out when the paragraph and the lines it sits under don't name it with its half of the day, such as "9 pm". A task then keeps its day, and an event's start is blank. An event with a day and no time starts with the workday, or at the end of those hours when they take any of its hour.
+
 ### Shorthand dates and times
 
 The device and the server both read the shorthand of notes:

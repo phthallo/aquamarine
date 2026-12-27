@@ -140,26 +140,6 @@ pub(crate) async fn scan(
     }
 }
 
-/// The member's preferences: the workspace's, with their own over them.
-async fn member_preferences(
-    conn: &mut PgConnection,
-    account: Uuid,
-    user: Uuid,
-) -> Result<Value, sqlx::Error> {
-    let workspace = preferences::of_account(conn, account).await?;
-    let member: Option<Value> = sqlx::query_scalar(
-        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
-    )
-    .bind(account)
-    .bind(user)
-    .fetch_optional(&mut *conn)
-    .await?;
-    Ok(preferences::merge(
-        &workspace,
-        &member.unwrap_or(Value::Null),
-    ))
-}
-
 /// The agent user whose workflow started run `run`, if any.
 async fn agent_of(conn: &mut PgConnection, run: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
     Ok(sqlx::query_scalar(
@@ -357,7 +337,7 @@ async fn close_out(
 ) -> Result<Result<String, String>, ApiError> {
     let (_, user, account) = by;
     let mut conn = pool.acquire().await?;
-    let stored = member_preferences(&mut conn, account, user).await?;
+    let stored = preferences::of_member(&mut conn, account, user).await?;
     let Some(today) = workday_over(&stored, ws.zone, now) else {
         return Ok(Ok("The workday has not ended.".to_string()));
     };
@@ -872,7 +852,7 @@ async fn defend_focus(
             "Calendar events are end-to-end encrypted, so they can't be read here.".to_string(),
         ));
     }
-    let prefs = member_preferences(&mut conn, account, user).await?;
+    let prefs = preferences::of_member(&mut conn, account, user).await?;
     let floor = TimeDelta::hours(preferences::integer(&preferences::get(
         &prefs,
         "focus_floor_hours",

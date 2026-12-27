@@ -15,7 +15,8 @@ import { desktopKeys, inTauri } from "../platform";
 import { askForAlerts } from "../push_state";
 import { DeviceNotifications } from "./settings/device_notifications";
 import { TOKENS } from "../theme";
-import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
+import { PreferenceControl } from "./preference_control";
+import { ManagersOnly, Pref, prefField, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
 import { Devices, McpAccess } from "./settings/devices";
 import { Runners } from "./settings/runners";
@@ -185,6 +186,34 @@ function StartOnLogin() {
   );
 }
 
+// A time that is the same as the other field's is kept here until one of them
+// changes, since the server refuses two equal times.
+function HoursWithoutAi(props: { store: Store }) {
+  const store = useStore(props.store);
+  const [unsaved, setUnsaved] = createSignal<Record<string, unknown>>({});
+  const at = (name: string) => unsaved()[name] ?? store().preferences[name];
+  const equal = () => !!at("ai_off_start") && at("ai_off_start") === at("ai_off_end");
+  const change = (name: string, value: unknown) => {
+    const times = { ...unsaved(), [name]: value };
+    setUnsaved(times);
+    if (equal()) return;
+    void attempt(() => props.store.updatePreferences(times));
+    setUnsaved({});
+  };
+  const field = (name: string, label: string) => (
+    <PreferenceControl field={prefField(name)} id={`pref-${name}`} label={label} value={at(name)} onChange={(value) => change(name, value)} />
+  );
+  return (
+    <Row label={prefField("ai_off_start").label} for="pref-ai_off_start" detail={<span role="status">{equal() ? "Choose two different times" : ""}</span>}>
+      <div class="row" role="group" aria-labelledby="pref-ai_off_start-label">
+        {field("ai_off_start", "From")}
+        <span class="muted">and</span>
+        {field("ai_off_end", "Until")}
+      </div>
+    </Row>
+  );
+}
+
 function Workday(props: { store: Store }) {
   return (
     <div class="group">
@@ -201,6 +230,7 @@ function Workday(props: { store: Store }) {
         <PrefRow store={props.store} name="default_task_minutes" />
       </ManagersOnly>
       {/* Each member's own: outside the managers' fieldset. */}
+      <HoursWithoutAi store={props.store} />
       <PrefRow store={props.store} name="focus_floor_hours" />
       <PrefRow store={props.store} name="ask_task_actuals" />
     </div>

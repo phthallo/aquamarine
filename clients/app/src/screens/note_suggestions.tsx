@@ -24,7 +24,7 @@ import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type CheckShown, type KnownSpan } from "../ai_suggest";
 import { answerStore, forgetAnswers, type AnswerStore } from "../ai_answers";
 import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, NoteComment, SuggestionDecision, SuggestionSubject, SuggestionVerdict } from "../types";
-import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, takeBack, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
+import { addRefs, currentFields, eventStart, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, takeBack, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import { wasmLoaded } from "../wasm";
@@ -457,8 +457,8 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
         return;
       }
       const { eventEditor } = await import("./calendar");
-      const start = f.starts_at ? fromStamp(f.starts_at, store.pref("work_start")) : undefined;
-      const end = f.ends_at ? fromStamp(f.ends_at, store.pref("work_start")) : start && new Date(start.getTime() + 3600000);
+      const start = f.starts_at ? fromStamp(f.starts_at, eventStart(store)) : undefined;
+      const end = f.ends_at ? fromStamp(f.ends_at, eventStart(store)) : start && new Date(start.getTime() + 3600000);
       void eventEditor(store, { title: f.title ?? "", parseTitle: false, start, end, recordRefs: [...(pageId ? [coreRef("note", pageId)] : []), ...refs], onCreated: made(onCreated) });
     },
     make: (kind, fields, refs) => makeRecord(store, kind, fields, page.pageId(), refs),
