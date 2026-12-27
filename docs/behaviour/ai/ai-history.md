@@ -38,7 +38,7 @@ Opening and leaving changes nothing.
 
 ### Becoming extended
 
-"Show" fetches the conversation and expands it to its latest 30 runs, with the ones before them behind "70 earlier": prompts, answers and proposed actions with their states ("Done", "Dismissed", "Failed", "Undone", "Replaced"), and for a failed run its [cause and "Details"](../workflows.md#why-a-run-failed). The button then reads "Hide". "Delete", in the "Conversation actions" menu, opens a confirmation, "Delete this conversation?", with the note "Changes you accepted stay."
+A message that an open task covered also shows "Already a task: <title>". "Show" fetches the conversation and expands it to its latest 30 runs, with the ones before them behind "70 earlier": prompts, answers and proposed actions with their states ("Done", "Dismissed", "Failed", "Undone", "Replaced"), and for a failed run its [cause and "Details"](../workflows.md#why-a-run-failed). The button then reads "Hide". "Delete", in the "Conversation actions" menu, opens a confirmation, "Delete this conversation?", with the note "Changes you accepted stay."
 
 ### While extended
 
