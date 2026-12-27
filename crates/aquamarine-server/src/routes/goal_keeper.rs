@@ -254,6 +254,8 @@ struct Earlier {
     /// The goal's id.
     goal: Option<String>,
     scope: Option<String>,
+    /// The scope it was suggested in, once [`follow`] changed that.
+    was: Option<String>,
     /// The title of a new task.
     title: Option<String>,
     /// The task given a due date.
@@ -272,7 +274,8 @@ impl Earlier {
     /// Whether it was for this goal, also one that had another project or tag
     /// then, or for another goal with the same tasks.
     fn is_for(&self, goal: &Goal) -> bool {
-        self.goal == Some(goal.id.to_string()) || self.scope == Some(goal.scope.key())
+        let scope = Some(goal.scope.key());
+        self.goal == Some(goal.id.to_string()) || self.scope == scope || self.was == scope
     }
 }
 
@@ -282,12 +285,13 @@ async fn earlier(
     user: Uuid,
 ) -> Result<Vec<Earlier>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT a.goal ->> 'id' AS goal, a.goal ->> 'scope' AS scope, CASE WHEN a.tool = 'tasks_create' THEN a.arguments ->> 'title' END AS title, \
+        "SELECT a.goal ->> 'id' AS goal, a.goal ->> 'scope' AS scope, \
+           a.goal ->> 'was' AS was, CASE WHEN a.tool = 'tasks_create' THEN a.arguments ->> 'title' END AS title, \
            CASE WHEN a.tool = 'tasks_update' THEN a.arguments ->> 'id' END AS task, \
            a.goal ->> 'of' AS of, a.status \
          FROM ai_actions a WHERE a.account_id = $1 AND a.user_id = $2 AND a.goal IS NOT NULL \
            AND a.status IN ('proposed', 'applied', 'rejected', 'undone') \
-         UNION ALL SELECT k.goal_id::text, s ->> 'scope', s ->> 'title', s ->> 'task', s ->> 'of', s ->> 'status' \
+         UNION ALL SELECT k.goal_id::text, s ->> 'scope', s ->> 'was', s ->> 'title', s ->> 'task', s ->> 'of', s ->> 'status' \
          FROM goal_keepers k, jsonb_array_elements(k.kept) s \
          WHERE k.account_id = $1 AND k.user_id = $2 AND s ? 'status'",
     )
@@ -862,6 +866,36 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     Ok(())
 }
 
+/// A new task's arguments with the scope `now` in place of the one with the
+/// key `was`. `None` when they don't name that one.
+fn moved(args: &Map<String, Value>, was: &str, now: &Scope) -> Option<Map<String, Value>> {
+    let mut args = args.clone();
+    let mut tags = args.get("tags").and_then(Value::as_array).cloned();
+    let project = args.get("project_id").and_then(Value::as_str);
+    if project.is_some_and(|id| was == format!("project {id}")) {
+        args.remove("project_id");
+    } else {
+        let tags = tags.as_mut()?;
+        let at = tags.iter().position(|tag| {
+            tag.as_str()
+                .is_some_and(|tag| was == format!("tag {}", tag.to_lowercase()))
+        })?;
+        tags.remove(at);
+    }
+    let mut tags = tags.unwrap_or_default();
+    match now {
+        Scope::Project(id) => {
+            args.insert("project_id".into(), json!(id));
+        }
+        Scope::Tag(tag) => tags.push(json!(tag)),
+    }
+    args.remove("tags");
+    if !tags.is_empty() {
+        args.insert("tags".into(), Value::Array(tags));
+    }
+    Some(args)
+}
+
 /// Why a waiting suggestion can't be accepted any more.
 pub(crate) async fn taken(
     conn: &mut PgConnection,
@@ -999,6 +1033,36 @@ async fn withdraw(conn: &mut PgConnection, goals: &[Uuid]) -> Result<(), sqlx::E
     Ok(())
 }
 
+/// After `goal` was saved with the scope `now`: puts the new tasks suggested
+/// for it there, unless the member chose another place for one. Dismissed
+/// ones too, as Undo has them wait again.
+async fn follow(conn: &mut PgConnection, goal: Uuid, now: &Scope) -> Result<(), sqlx::Error> {
+    let suggested: Vec<(Uuid, String, Value)> = sqlx::query_as(
+        "SELECT id, goal ->> 'scope', arguments FROM ai_actions \
+         WHERE goal ->> 'id' = $1 AND goal ->> 'scope' <> $2 AND tool = 'tasks_create' \
+           AND status IN ('proposed', 'rejected') ORDER BY id FOR UPDATE",
+    )
+    .bind(goal.to_string())
+    .bind(now.key())
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, was, arguments) in suggested {
+        let Some(args) = arguments.as_object().and_then(|a| moved(a, &was, now)) else {
+            continue;
+        };
+        sqlx::query(
+            "UPDATE ai_actions SET arguments = $2, goal = goal || jsonb_build_object( \
+               'scope', $3::text, 'was', COALESCE(goal -> 'was', goal -> 'scope')) WHERE id = $1",
+        )
+        .bind(id)
+        .bind(Value::Object(args))
+        .bind(now.key())
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
 /// After the record `id` of an extension was saved with `data`, or deleted
 /// (`None`).
 pub(crate) async fn saved(
@@ -1007,11 +1071,16 @@ pub(crate) async fn saved(
     id: Uuid,
     data: Option<&Value>,
 ) -> Result<(), sqlx::Error> {
-    let finished = data.is_none_or(|data| params::present(&data["status"]));
-    if (extension, collection) == (EXTENSION, COLLECTION) && finished {
-        withdraw(conn, &[id]).await?;
+    if (extension, collection) != (EXTENSION, COLLECTION) {
+        return Ok(());
     }
-    Ok(())
+    match data.filter(|data| !params::present(&data["status"])) {
+        None => withdraw(conn, &[id]).await,
+        Some(data) => match Scope::of(data) {
+            Some(now) => follow(conn, id, &now).await,
+            None => Ok(()),
+        },
+    }
 }
 
 /// Before the extension `extension` is removed from a workspace. Its records
@@ -1065,7 +1134,7 @@ pub(crate) async fn keep_decided(
     sqlx::query(
         "UPDATE goal_keepers k SET kept = k.kept || d.list FROM ( \
            SELECT a.goal ->> 'id' AS goal, a.user_id, jsonb_agg(jsonb_strip_nulls(jsonb_build_object( \
-             'scope', a.goal -> 'scope', 'of', a.goal -> 'of', 'status', a.status, 'at', a.updated_at, \
+             'scope', a.goal -> 'scope', 'was', a.goal -> 'was', 'of', a.goal -> 'of', 'status', a.status, 'at', a.updated_at, \
              'title', CASE WHEN a.tool = 'tasks_create' THEN a.arguments -> 'title' END, \
              'task', CASE WHEN a.tool = 'tasks_update' THEN a.arguments -> 'id' END)) \
              ORDER BY a.updated_at) AS list \
@@ -1288,8 +1357,11 @@ async fn switch_once(
         true => format!("{column} = {column} - 'off'"),
         false => format!("{column} = {column} || '{{\"off\": true}}'"),
     };
+    // One dismissed while the goal was off, from a window that still showed
+    // it, has the mark too, and Undo has it wait again.
     sqlx::query(&format!(
-        "UPDATE ai_actions SET {} WHERE goal ->> 'id' = $1 AND user_id = $2 AND status = 'proposed'",
+        "UPDATE ai_actions SET {} WHERE goal ->> 'id' = $1 AND user_id = $2 \
+         AND (status = 'proposed' OR status = 'rejected' AND goal ? 'off')",
         marked("goal")
     ))
     .bind(goal.to_string())

@@ -18,6 +18,10 @@ pub const CASES: &[Case] = &[
         "goal-keeper/nothing-twice-in-another-project",
         another_project,
     ),
+    case(
+        "goal-keeper/accepted-after-the-project-changed",
+        accepted_elsewhere,
+    ),
     case("goal-keeper/own-tasks-are-no-change", own_tasks),
     case("goal-keeper/one-question", one_question),
     case("goal-keeper/withdrawn-hidden-and-refused", withdrawn),
@@ -784,6 +788,89 @@ fn another_project(env: &Env) -> Outcome {
     stay_away()
 }
 
+/// A step goes to the project or tag that the goal has when it is accepted,
+/// also when the old project is gone, unless the member chose another place.
+/// Once undone it stays away from every goal with the old or the new one.
+fn accepted_elsewhere(env: &Env) -> Outcome {
+    let model = Model::start()?;
+    let kim = Member::new(env, &model)?;
+    let (goal, old) = kim.goal("Grow vegetables")?;
+    kim.switch(&goal, true)?;
+    let project = |name: &str| kim.ws.create("/projects", json!({ "name": name }));
+    let on = |id: &str| json!({ "project": format!("aquamarine/project-{id}"), "tag": null });
+    let place = |made: &Resp| -> Result<(Value, Value), String> {
+        made.same("/status", json!("applied"))?;
+        let id = made.at("/result/id").as_str().unwrap_or_default();
+        let task = kim.ws.get(&format!("/tasks/{id}"))?;
+        task.status(200)?;
+        Ok((task.at("/project_id").clone(), task.at("/tags").clone()))
+    };
+    let landed = |action: &Value, project: Value, tags: Value| -> Outcome {
+        let at = place(&kim.decide(action, "apply")?)?;
+        expect("where the task is", &at, at == (project, tags))
+    };
+
+    model.will_call(vec![next(&goal, "Buy soil"), next(&goal, "Dig the bed")]);
+    kim.morning(1)?;
+    let first = kim.waiting()?;
+    kim.decide(&first[0], "reject")?.status(200)?;
+    let allotment = project("Allotment")?;
+    kim.change(&goal, on(&allotment))?.status(200)?;
+    kim.decide(&first[0], "reopen")?
+        .same("/arguments/project_id", json!(allotment))?;
+    kim.ws.delete(&format!("/projects/{old}"))?.ok()?;
+    landed(&first[0], json!(allotment), json!([]))?;
+    kim.change(&goal, json!({ "project": null, "tag": "Garden" }))?
+        .status(200)?;
+    landed(&first[1], json!(null), json!(["garden"]))?;
+
+    // From the tag to a project, and one the member put elsewhere.
+    model.will_call(vec![next(&goal, "Order seeds"), next(&goal, "Mend a hose")]);
+    kim.morning(2)?;
+    let second = kim.waiting()?;
+    let hall = project("Hall")?;
+    let id = second[1]["id"].as_str().ok_or("a change has no id")?;
+    kim.ws
+        .patch(
+            &format!("/ai/actions/{id}"),
+            json!({ "arguments": { "title": "Mend a hose", "project_id": hall } }),
+        )?
+        .status(200)?;
+    let orchard = project("Orchard")?;
+    kim.change(&goal, on(&orchard))?.status(200)?;
+    landed(&second[0], json!(orchard), json!([]))?;
+    landed(&second[1], json!(hall), json!([]))?;
+
+    // Undo takes away the task that was added.
+    let seeds = kim.ws.get("/ai/actions?status=undoable")?;
+    let seeds = seeds
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|a| a["id"] == second[0]["id"]))
+        .and_then(|a| a["result"]["id"].as_str())
+        .ok_or("the added step can't be undone")?
+        .to_string();
+    kim.decide(&second[0], "undo")?
+        .same("/status", json!("undone"))?;
+    kim.ws.get(&format!("/tasks/{seeds}"))?.status(404)?;
+
+    let mut others = Vec::new();
+    for data in [on(&orchard), json!({ "tag": "garden" })] {
+        let mut data = data;
+        data["title"] = json!("Feed the bees");
+        let data = data.as_object().cloned().unwrap_or_default();
+        let data: Value = data.into_iter().filter(|(_, v)| !v.is_null()).collect();
+        let other = kim.ws.create(GOALS, json!({ "data": data }))?;
+        kim.switch(&other, true)?;
+        others.push(other);
+    }
+    kim.switch(&goal, false)?;
+    model.will_call(others.iter().map(|o| next(o, "Order the seeds")).collect());
+    kim.morning(3)?;
+    answered(&model, 0, "suggested before")?;
+    answered(&model, 1, "suggested before")
+}
+
 /// On Auto, the task a run added and the due date it set don't call for the
 /// next run. A change the member makes to that task does.
 fn own_tasks(env: &Env) -> Outcome {
@@ -1065,6 +1152,18 @@ fn undo_of_a_dismiss(env: &Env) -> Outcome {
     kim.change(&goal, json!({ "tag": "garden" }))?.status(200)?;
     kim.decide(&soil, "reopen")?
         .same("/status", json!("proposed"))?;
+    // Dismissed from a window that still showed it while the goal was off.
+    kim.switch(&goal, false)?;
+    kim.decide(&soil, "reject")?.status(200)?;
+    kim.switch(&goal, true)?;
+    kim.decide(&soil, "reopen")?
+        .same("/status", json!("proposed"))?;
+    let waiting = kim.waiting()?;
+    expect(
+        "the step is shown again",
+        titles(&waiting),
+        titles(&waiting).contains(&"Buy soil"),
+    )?;
     kim.decide(&soil, "reject")?.status(200)?;
 
     let (other, _) = kim.goal("Learn the cello")?;
