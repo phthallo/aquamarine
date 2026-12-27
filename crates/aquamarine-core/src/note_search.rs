@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
-use crate::dates::{DateOrder, DayPattern, daily_title_matches, day_patterns};
+use crate::dates::{DateOrder, DayPattern, daily_title_matches, day_patterns, quoted};
 use crate::note_write::{headings, section};
 use crate::typo;
 
@@ -21,6 +21,92 @@ const COMMON: &[&str] = &[
     "those", "to", "too", "up", "us", "very", "was", "we", "were", "what", "whats", "when",
     "where", "which", "while", "who", "whos", "why", "will", "with", "would", "you", "your",
 ];
+/// Words that join two questions, or the last item of a list. One splits only
+/// where an asking word or, in a list, another item follows.
+const JOINING: &[&str] = &[
+    "also", "and", "auch", "but", "e", "en", "et", "ook", "or", "ou", "plus", "then", "und", "y",
+    "а", "и",
+];
+/// Words a question starts with, in the languages of `JOINING`, folded.
+const ASKING: &[&str] = &[
+    "are",
+    "can",
+    "chi",
+    "combien",
+    "comment",
+    "como",
+    "cosa",
+    "could",
+    "cual",
+    "cuando",
+    "cuanto",
+    "did",
+    "do",
+    "does",
+    "donde",
+    "dove",
+    "est",
+    "has",
+    "have",
+    "hoe",
+    "how",
+    "is",
+    "onde",
+    "pourquoi",
+    "qual",
+    "quale",
+    "quand",
+    "quando",
+    "quanto",
+    "que",
+    "quel",
+    "quelle",
+    "qui",
+    "quien",
+    "should",
+    "waar",
+    "wann",
+    "wanneer",
+    "warum",
+    "was",
+    "wat",
+    "welche",
+    "welke",
+    "wer",
+    "were",
+    "what",
+    "whats",
+    "when",
+    "where",
+    "which",
+    "who",
+    "whos",
+    "whose",
+    "why",
+    "wie",
+    "will",
+    "wo",
+    "где",
+    "как",
+    "какой",
+    "когда",
+    "кто",
+    "почему",
+    "сколько",
+    "что",
+];
+/// Words before a thing asked about: "the dentist and my passport".
+const NAMING: &[&str] = &["my", "our", "the", "your"];
+/// Words that stand for something in the part before: "and how long is it?"
+const REFERRING: &[&str] = &[
+    "he", "her", "him", "his", "it", "its", "she", "their", "them", "they",
+];
+const GREETING: &[&str] = &[
+    "hello", "hey", "hi", "ok", "okay", "please", "thank", "thanks",
+];
+/// The least share of a part's words, by how rare they are, that a record
+/// must have to be found for it.
+const PART_SHARE: f64 = 1.0 / 3.0;
 /// How much of a query is searched for, and how many separate words of it.
 const QUERY_CHARS: usize = 2_000;
 const QUERY_WORDS: usize = 64;
@@ -381,6 +467,8 @@ pub struct Query {
     /// The days the query names, and whether it says nothing else.
     days: Vec<DayPattern>,
     only_days: bool,
+    /// The words of each part of a question, by place, when it has several.
+    parts: Vec<Vec<usize>>,
     /// Whether text that holds the query without a word of it matches.
     loose: bool,
 }
@@ -409,6 +497,87 @@ fn day_within(query: &str, order: Option<DateOrder>) -> Vec<DayPattern> {
         }
     }
     Vec::new()
+}
+
+/// The parts of a question: its sentences, the lines and items of a list, and
+/// what joining words put together when each side asks something. Names,
+/// quoted text and pairs such as "salt and pepper" stay whole.
+pub fn parts(text: &str) -> Vec<&str> {
+    let end = text.char_indices().nth(QUERY_CHARS);
+    let text = end.map_or(text, |(end, _)| &text[..end]);
+    let quoted = quoted(text);
+    let whole = |at: usize| quoted.iter().any(|q| q.start < at && at < q.end);
+    // Each word as written, without the marks around it.
+    let mut seen: Vec<(Range<usize>, &str)> = Vec::new();
+    let mut from = None;
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        let inside =
+            c.is_alphanumeric() || unspaced(c) || matches!(c, '\'' | '’' | '\u{300}'..='\u{36f}');
+        match from {
+            None if inside => from = Some(at),
+            Some(start) if !inside => {
+                seen.push((start..at, &text[start..at]));
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    let lower: Vec<String> = seen
+        .iter()
+        .map(|(_, w)| folded(w).replace('\'', ""))
+        .collect();
+    let is = |n: usize, list: &[&str]| lower.get(n).is_some_and(|w| list.contains(&w.as_str()));
+    let capital = |n: usize| {
+        seen.get(n)
+            .is_some_and(|(_, w)| w.starts_with(char::is_uppercase))
+    };
+    let digit = |n: usize| {
+        seen.get(n)
+            .is_some_and(|(_, w)| w.starts_with(char::is_numeric))
+    };
+    let mut cuts = vec![0];
+    // Commas and the joining word of a list that may be one of three items.
+    let mut items: Vec<usize> = Vec::new();
+    for n in 1..seen.len() {
+        let (before, at) = (&seen[n - 1], seen[n].0.start);
+        let gap = &text[before.0.end..at];
+        if whole(at) || whole(before.0.end) {
+            continue;
+        }
+        let ends = gap.contains(['?', '!', ';', '\n', '？', '！', '；', '。', '؟', '।']);
+        let stop = gap.contains(". ");
+        // "Mr. Lee" is one sentence.
+        if ends || stop && (before.1.chars().count() > 3 || is(n, ASKING)) {
+            cuts.push(at);
+            items.clear();
+            continue;
+        }
+        let comma = gap.contains(", ") || gap.contains('、');
+        let joined = is(n, JOINING);
+        if !comma && !joined || n > 1 && is(n - 1, JOINING) {
+            continue;
+        }
+        let next = (n..seen.len()).find(|n| !is(*n, JOINING)).unwrap_or(n);
+        // "Florence and the Machine", "Paris, France".
+        let name = capital(n - 1) && (capital(next) || is(next, NAMING) && capital(next + 1));
+        if name || digit(next) {
+            continue;
+        }
+        if is(next, ASKING) || is(next, NAMING) {
+            cuts.push(at);
+        } else if comma && !joined {
+            items.push(at);
+        } else if !items.is_empty() {
+            cuts.append(&mut items);
+            cuts.push(at);
+        }
+    }
+    cuts.sort_unstable();
+    cuts.push(text.len());
+    cuts.windows(2)
+        .map(|cut| text[cut[0]..cut[1]].trim())
+        .filter(|part| !part.is_empty())
+        .collect()
 }
 
 impl Query {
@@ -459,6 +628,7 @@ impl Query {
             joined,
             days,
             only_days,
+            parts: Vec::new(),
             loose: true,
         }
     }
@@ -470,6 +640,34 @@ impl Query {
             loose: false,
             ..Self::new(text, order)
         }
+    }
+
+    /// Has a scan also find the best records for each of `parts`, texts from
+    /// this question. One without a word to search for is left out, and one
+    /// that asks one thing about the part before it belongs to that.
+    pub fn with_parts<'t>(mut self, parts: impl IntoIterator<Item = &'t str>) -> Self {
+        for part in parts {
+            let (mut places, mut refers) = (Vec::new(), false);
+            words(&folded(part), |_, word| {
+                refers |= REFERRING.contains(&word);
+                // They say nothing about the subject, and `COMMON` has only
+                // the English ones.
+                let skipped = [JOINING, ASKING, NAMING, GREETING];
+                let place = self.words.iter().position(|w| w.text == word);
+                places.extend(place.filter(|_| !skipped.iter().any(|l| l.contains(&word))));
+            });
+            places.sort_unstable();
+            places.dedup();
+            match self.parts.last_mut() {
+                _ if places.is_empty() => {}
+                Some(before) if refers && places.len() == 1 => before.extend(places),
+                _ => self.parts.push(places),
+            }
+        }
+        if self.parts.len() < 2 {
+            self.parts.clear();
+        }
+        self
     }
 
     /// Whether it has no word to search for.
@@ -662,14 +860,9 @@ impl<'q, T> Scan<'q, T> {
         });
     }
 
-    /// The notes that match, best first: the phrase as written, then titles
-    /// with every word, then by how many of the words a note has and how
-    /// rare those are, a word in the title counting twice and so does one
-    /// near the others. Equal ones stay in the order they were added.
-    pub fn ranked(self) -> (Vec<T>, Weights) {
-        let count = self.matcher.query.words.len();
+    fn weights(&self) -> Weights {
         let mut weights = Weights::default();
-        for word in 0..count {
+        for word in 0..self.matcher.query.words.len() {
             let qualities = || self.seen.iter().map(|note| note.best[word]);
             // A near spelling counts only when no note has the word itself.
             let least = qualities().max().unwrap_or(0).clamp(1, OTHER_FORM);
@@ -677,6 +870,64 @@ impl<'q, T> Scan<'q, T> {
             let rarity = (1.0 + (self.all as f64 - having + 0.5) / (having + 0.5)).ln();
             weights.0.push((least, rarity));
         }
+        weights
+    }
+
+    /// The records that have at least half as much of the query's words, by
+    /// how rare they are, as the one that has the most.
+    pub fn strong(&self) -> Vec<&T> {
+        let weights = self.weights();
+        let had = |note: &Seen<T>| -> f64 {
+            let each = note.best.iter().enumerate();
+            each.map(|(word, q)| weights.of(word, *q)).sum()
+        };
+        let most = self.seen.iter().map(had).fold(0.0, f64::max);
+        let strong = self.seen.iter().filter(|note| had(note) * 2.0 >= most);
+        strong.map(|note| &note.item).collect()
+    }
+
+    /// For each part of the query, the records that match it best, all of one
+    /// score, in the order they were added. None when even those have few of
+    /// its words.
+    pub fn best_of_parts(&self) -> Vec<Vec<&T>> {
+        let weights = self.weights();
+        let best = |words: &Vec<usize>| {
+            let sum = |qualities: &[u8]| -> f64 {
+                let each = words.iter().map(|word| weights.of(*word, qualities[*word]));
+                each.sum()
+            };
+            let (mut most, mut found) = (0.0, Vec::new());
+            for note in &self.seen {
+                let had = sum(&note.best);
+                if had == 0.0 {
+                    continue;
+                }
+                let hits = note.hits.iter().copied();
+                let hits: Vec<Hit> = hits
+                    .filter(|(_, word, _)| words.contains(&usize::from(*word)))
+                    .collect();
+                let score = had + sum(&note.title) + weights.nearest(&hits);
+                if score > most {
+                    (most, found) = (score, Vec::new());
+                }
+                if score == most {
+                    found.push((had, &note.item));
+                }
+            }
+            let all: f64 = words.iter().map(|word| weights.0[*word].1).sum();
+            found.retain(|(had, _)| *had >= all * PART_SHARE);
+            found.into_iter().map(|(_, item)| item).collect()
+        };
+        self.matcher.query.parts.iter().map(best).collect()
+    }
+
+    /// The notes that match, best first: the phrase as written, then titles
+    /// with every word, then by how many of the words a note has and how
+    /// rare those are, a word in the title counting twice and so does one
+    /// near the others. Equal ones stay in the order they were added.
+    pub fn ranked(self) -> (Vec<T>, Weights) {
+        let count = self.matcher.query.words.len();
+        let weights = self.weights();
         let mut order: Vec<(u8, f64, T)> = self
             .seen
             .into_iter()
@@ -1271,6 +1522,104 @@ mod tests {
         let notes = [("Paint", "quite dry"), ("Plumber", "his quote")];
         assert_eq!(found("quote", &notes), ["Plumber"]);
         assert_eq!(found("qoute", &notes), ["Plumber"]);
+    }
+
+    #[test]
+    fn a_question_is_split_only_where_each_side_asks_something() {
+        for (question, want) in [
+            ("When is the dentist?", &["When is the dentist?"][..]),
+            (
+                "When is the dentist, and what did we decide about the garden fence?",
+                &[
+                    "When is the dentist,",
+                    "and what did we decide about the garden fence?",
+                ],
+            ),
+            (
+                "Is the dentist on Friday? Who has the key?",
+                &["Is the dentist on Friday?", "Who has the key?"],
+            ),
+            (
+                "Tell me about the dentist and my passport",
+                &["Tell me about the dentist", "and my passport"],
+            ),
+            (
+                "- wifi password\n- boiler key",
+                &["- wifi password\n-", "boiler key"],
+            ),
+            (
+                "Is there jam, bread and oil?",
+                &["Is there jam,", "bread", "and oil?"],
+            ),
+            (
+                "Wo ist der Schlüssel und wann kommt Ida?",
+                &["Wo ist der Schlüssel", "und wann kommt Ida?"],
+            ),
+            (
+                "¿Dónde está la llave y cuándo llega Ida?",
+                &["¿Dónde está la llave", "y cuándo llega Ida?"],
+            ),
+            (
+                "Où est Ida et où est la clé ?",
+                &["Où est Ida", "et où est la clé ?"],
+            ),
+            (
+                "Quando arriva Ida e dove sono le chiavi?",
+                &["Quando arriva Ida", "e dove sono le chiavi?"],
+            ),
+            ("鍵は？ 庭は？", &["鍵は？", "庭は？"]),
+            ("salt and pepper", &["salt and pepper"]),
+            ("Salz und Pfeffer", &["Salz und Pfeffer"]),
+            ("Florence and the Machine", &["Florence and the Machine"]),
+            ("Smith, Jones and Partners", &["Smith, Jones and Partners"]),
+            (
+                "What did Mr. Lee pay on Friday, 5 March?",
+                &["What did Mr. Lee pay on Friday, 5 March?"],
+            ),
+            (
+                "Who sang \"When? And what now\" and “Who; what”",
+                &["Who sang \"When? And what now\" and “Who; what”"],
+            ),
+            (
+                "How much is 1,975.50 and 12?",
+                &["How much is 1,975.50 and 12?"],
+            ),
+            ("", &[]),
+        ] {
+            assert_eq!(parts(question), want, "{question}");
+        }
+    }
+
+    #[test]
+    fn a_part_finds_its_own_best_records() {
+        let notes = [
+            ("Dentist", "A visit for Ilse."),
+            ("Dentist again", "The dentist saw Ilse."),
+            ("Fence", "Cedar."),
+            ("Fence", "Pine."),
+            ("Milk", "Two pints."),
+        ];
+        let found = |ask: &str| {
+            let query = Query::question(ask, None).with_parts(parts(ask));
+            let mut scan = Scan::new(&query);
+            for (at, (title, text)) in notes.iter().enumerate() {
+                scan.add(at, title, text, true);
+            }
+            let found = scan.best_of_parts();
+            found
+                .iter()
+                .map(|part| part.iter().map(|at| **at).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            found("When does Ilse see the dentist and where is the fence? Any submarine?"),
+            [vec![1], vec![2, 3], vec![]]
+        );
+        // One part, however many sentences.
+        for ask in ["When is the dentist?", "Hi! When is the dentist? Thanks."] {
+            assert!(found(ask).is_empty(), "{ask}");
+        }
+        assert!(found("Where is the dentist and how do I find it?").is_empty());
     }
 
     #[test]

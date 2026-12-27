@@ -1,7 +1,7 @@
 //! The word search that the assistant's and MCP's `search` and `notes_list`,
 //! search-first answers and Ask share. Records are ranked by
 //! `aquamarine_core::note_search`, which reads each one's text once.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::note_search::{self, Query, Scan, Weights};
 use futures_util::TryStreamExt;
@@ -118,6 +118,10 @@ pub(in crate::routes::ai) async fn turn() -> Option<SemaphorePermit<'static>> {
 /// part that matched.
 pub(in crate::routes::ai) struct Notes {
     pub(in crate::routes::ai) ids: Vec<Uuid>,
+    /// For each part of the query, the records that match it best, equally.
+    pub(in crate::routes::ai) parts: Vec<Vec<Uuid>>,
+    /// Those that match nearly as much of the query as any does.
+    pub(in crate::routes::ai) strong: HashSet<Uuid>,
     query: Query,
     weights: Weights,
 }
@@ -148,10 +152,16 @@ async fn ranked(
                 row.try_get("daily")?,
             );
         }
+        let parts = scan.best_of_parts().into_iter();
+        let parts = parts.map(|best| best.into_iter().copied().collect());
+        let parts = parts.collect();
+        let strong = scan.strong().into_iter().copied().collect();
         let (mut ids, weights) = scan.ranked();
         ids.truncate(limit);
         Ok(Notes {
             ids,
+            parts,
+            strong,
             query,
             weights,
         })
@@ -246,6 +256,20 @@ impl Notes {
             return format!("{UNTRUSTED}{}", cut(limit - UNTRUSTED.len()));
         }
         whole
+    }
+
+    /// The passage of `text`, a found record's, that matches best, on one
+    /// line, with "…" when it is not all of it.
+    pub(in crate::routes::ai) fn line(&self, text: &str, limit: usize) -> String {
+        let passage = note_search::passage(&self.query, &self.weights, text, limit);
+        let Some(passage) = passage.map(|passage| passage.text) else {
+            return String::new();
+        };
+        let mut words: Vec<&str> = passage.split_whitespace().collect();
+        if passage.len() < text.trim().len() {
+            words.push("…");
+        }
+        words.join(" ")
     }
 
     /// The found notes without their bodies, each with the `passage` that
@@ -475,6 +499,8 @@ mod tests {
             .collect();
         let notes = Notes {
             ids,
+            parts: Vec::new(),
+            strong: HashSet::new(),
             query,
             weights,
         };
