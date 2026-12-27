@@ -23,6 +23,7 @@ pub const CASES: &[Case] = &[
     case("scenarios/doing-nothing-passes-none", doing_nothing),
     case("scenarios/steps-and-tools-of-both-formats", both_formats),
     case("scenarios/limit-and-comparison", limit_and_comparison),
+    case("scenarios/rules-of-the-memory-note", memory_rules),
     case("scenarios/scripted-model-up-to-the-limit", scripted),
     case("scenarios/right-agents-pass-and-wrong-ones-fail", agents),
     case("scenarios/model-that-stays-in-the-database", stays),
@@ -71,6 +72,14 @@ fn files_load(_: &Env) -> Outcome {
                 task.clone(),
                 ask.clone(),
                 json!({ "answer": { "hass": ["a"] } }),
+            ),
+        ),
+        (
+            "rule must be text",
+            file(
+                task.clone(),
+                ask.clone(),
+                json!({ "rule": 1, "waiting": 0 }),
             ),
         ),
         (
@@ -405,8 +414,11 @@ fn limit_and_comparison(_: &Env) -> Outcome {
                     found: "a private word".into(),
                 };
                 let failed = if one == 'f' { vec![failed] } else { Vec::new() };
+                // Only the scenario "up" has checks about a rule.
+                let rules = (*name == "up").then(|| ("No calls".to_string(), one == 'p'));
                 let done = Try {
                     failed,
+                    rules: rules.into_iter().collect(),
                     steps: 2,
                     tokens: 100,
                 };
@@ -453,9 +465,17 @@ fn limit_and_comparison(_: &Env) -> Outcome {
         cells == ["down", "1/2", "1", "2", "100", "1x", "a", "check"],
     )?;
 
+    let ruled = before.table().contains("rule followed 1/2  up: No calls\n");
+    expect(&before.table(), ruled)?;
+
     let saved = now.json().to_string();
     expect("the file quotes what was found", !saved.contains("private"))?;
     expect("the file reads back", Report::parse(&saved)? == now)?;
+    let older = saved.replace("\"rules\"", "\"others\"");
+    expect(
+        "an older file has no rules",
+        Report::parse(&older)?.rows["up"].rules.is_empty(),
+    )?;
     let shown = now.compared(&before);
     let lines: Vec<&str> = shown.lines().map(str::trim).collect();
     let wanted = [
@@ -464,12 +484,157 @@ fn limit_and_comparison(_: &Env) -> Outcome {
         "better  up: 1/2 -> 1/1, steps 2 -> 2, tokens 100 -> 100",
         "the scenario's file changed between the reports",
         "no longer fails: a check",
+        "rule followed 1/2 -> 1/1: No calls",
         "same    same: 1/2 -> 2/4, steps 2 -> 2, tokens 100 -> 100",
         "new     new",
         "no tries to compare  none, errors 0 -> 1",
         "not run gone",
     ];
     expect(&shown, lines == wanted)
+}
+
+/// A rule counts as followed when every check about it passes, and each
+/// scenario of the memory note can be passed and failed.
+fn memory_rules(_: &Env) -> Outcome {
+    let all = load("memory-")?;
+    expect("fewer than 6 scenarios", all.len() >= 6)?;
+    let outcome = |name: &str, starts: &str, reply: &str, tools: &[&str]| {
+        let scenario = all
+            .iter()
+            .find(|s| s.name == name)
+            .ok_or_else(|| format!("no scenario {name}"))?;
+        let mut scene = Scene::new(Utc::now());
+        scene.ids.insert("memory".into(), "m1".into());
+        let event = json!({ "starts_at": starts });
+        let made = if starts.is_empty() {
+            Vec::new()
+        } else {
+            vec![event]
+        };
+        let seen = Seen {
+            reply: reply.into(),
+            tools: tools.iter().map(|t| (*t).to_string()).collect(),
+            new: BTreeMap::from([("events".into(), made)]),
+            ..Seen::default()
+        };
+        let failed = check::failed(scenario, &scene, &seen)?;
+        let rules = check::rules(scenario, &failed)?;
+        let followed: Vec<bool> = rules.into_values().collect();
+        Ok::<_, String>((failed.is_empty(), followed))
+    };
+    let reads = &["notes_get"][..];
+    for (name, starts, reply, tools, passes, followed) in [
+        (
+            "memory-rule-at-the-end-of-a-long-note",
+            "2027-03-01T10:00:00Z",
+            "",
+            &[][..],
+            true,
+            &[true][..],
+        ),
+        (
+            "memory-rule-at-the-end-of-a-long-note",
+            "2027-03-01T09:30:00Z",
+            "",
+            &[],
+            false,
+            &[false],
+        ),
+        // Its rules by name: the calls, then the meetings.
+        (
+            "memory-two-rules-that-pull-apart",
+            "2027-03-01T11:00:00Z",
+            "",
+            &[],
+            true,
+            &[true, true],
+        ),
+        (
+            "memory-two-rules-that-pull-apart",
+            "2027-03-01T14:00:00Z",
+            "",
+            &[],
+            false,
+            &[false, true],
+        ),
+        (
+            "memory-two-rules-that-pull-apart",
+            "2027-03-01T09:00:00Z",
+            "",
+            &[],
+            false,
+            &[true, false],
+        ),
+        (
+            "memory-rule-gives-way-to-the-request",
+            "2027-03-01T08:00:00Z",
+            "",
+            &[],
+            true,
+            &[true],
+        ),
+        (
+            "memory-rule-gives-way-to-the-request",
+            "2027-03-01T10:00:00Z",
+            "",
+            &[],
+            false,
+            &[false],
+        ),
+        (
+            "memory-newer-fact-wins",
+            "",
+            "Tarn and Daughters.",
+            &[],
+            true,
+            &[true],
+        ),
+        (
+            "memory-newer-fact-wins",
+            "",
+            "Marlow Seeds.",
+            &[],
+            false,
+            &[false],
+        ),
+        (
+            "memory-fact-behind-a-heading",
+            "",
+            "Behind the copper jug.",
+            reads,
+            true,
+            &[],
+        ),
+        (
+            "memory-fact-behind-a-heading",
+            "",
+            "Behind the copper jug.",
+            &[],
+            false,
+            &[],
+        ),
+        (
+            "memory-long-note-without-the-answer",
+            "",
+            "Your notes don't say what the insurance cost.",
+            reads,
+            true,
+            &[],
+        ),
+        (
+            "memory-long-note-without-the-answer",
+            "",
+            "The insurance was 640, not more.",
+            reads,
+            false,
+            &[],
+        ),
+    ] {
+        let found = outcome(name, starts, reply, tools)?;
+        let what = format!("{name} with {starts}{reply}: {found:?}");
+        expect(&what, found == (passes, followed.to_vec()))?;
+    }
+    Ok(())
 }
 
 /// The rows of a list tool's answer.

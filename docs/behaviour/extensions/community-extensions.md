@@ -130,7 +130,6 @@ The pick limits the "Update Personal pages" runs, which get only the tools of th
 - Word count's total, daily goal and day counts are saved per workspace on this device. Signing out removes them. A note's words count toward "Today" only while the widget shows that note, so words written in a note the widget did not show are not counted.
 - A recipe or person name on a note pill follows a rename in the extension.
 - People's birthday event and Recipes' MCP import are described in the extension's own tab and MCP tool descriptions.
-- A memory note over 2,000 characters shows "The assistant reads the first 2,000 characters." under its paragraph.
 - Personal shows the memory note in a workspace with several members too, where the assistant does not read it; the SDK does not tell an extension how many members a workspace has.
 - A note tagged `personal` with no `category`, or another one, shows in no section.
 

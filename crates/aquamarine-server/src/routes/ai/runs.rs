@@ -20,8 +20,8 @@ use uuid::Uuid;
 use super::agent::{self, AGREED_HOST, ANSWERS, SELECTION_LIMIT};
 use super::toolbox::Outside;
 use super::{
-    actions, blocks, browser, fixed_step, left_off, providers, require_ai_enabled, sign_in_offer,
-    whats_new,
+    actions, blocks, browser, fixed_step, left_off, member_memory, providers, require_ai_enabled,
+    sign_in_offer, whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -80,7 +80,9 @@ const JOB_MARGIN: TimeDelta = TimeDelta::minutes(5);
 // `journal_page_id` and `journal_anchor`: the daily note and `HH:MM` stamp
 // of the journal entry this message was written as, which tasks the run
 // makes link to. `memory`: the text of the workspace's memory note, which the
-// app sends when the note is end-to-end encrypted. `written_at`: when a
+// app sends when the note is end-to-end encrypted; of a long note, the part
+// that every request gets, with the sections picked for this one as
+// `memory_picked`. `written_at`: when a
 // capture message was written, which `written_at` checks. `agreed_host`: the
 // only provider host that may get the message. `answers`: the run of the
 // conversation that this message replies to, which can be an earlier one.
@@ -956,6 +958,12 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
             }
             continue;
         }
+        if key == member_memory::PICKED {
+            if let Some(kept_sections) = member_memory::permitted(value) {
+                kept.insert(key.clone(), kept_sections);
+            }
+            continue;
+        }
         if key == "found_notes" {
             if let Some(kept_notes) = found_notes(value) {
                 kept.insert(key.clone(), kept_notes);
@@ -1457,11 +1465,15 @@ async fn create(
     }
     // A workspace with more than one member has no memory note, so its
     // text is not kept even for the length of the run.
+    let picked = context.remove(member_memory::PICKED);
     if let Some(sent) = context.remove("memory")
         && let Some(memory) = sent.as_str().and_then(agent::cut_memory)
         && agent::alone(&mut tx, ctx.account.id).await?
     {
         context.insert("memory".into(), json!(memory));
+        if let Some(picked) = picked {
+            context.insert(member_memory::PICKED.into(), picked);
+        }
     }
     if prompt.chars().count() > PROMPT_LIMIT {
         return Err(params::invalid(&[format!(

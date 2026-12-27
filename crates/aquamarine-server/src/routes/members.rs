@@ -1,6 +1,7 @@
 //! `/settings/members` and `/settings/invitations`
 //! (`Api::V1::Settings::MembersController` and `InvitationsController`).
 //! Both answer the whole member and invitation list.
+use aquamarine_core::memory;
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -1215,7 +1216,8 @@ impl AgentRun {
 
     /// What leads the run's prompt: who it is, its own instructions and its
     /// memory note. `keeps`: the run has the tools that read and write it.
-    pub(crate) fn preamble(&self, keeps: bool) -> String {
+    /// A note over `MEMORY_CHARS` gives the parts that fit `request`.
+    pub(crate) fn preamble(&self, keeps: bool, request: &str) -> String {
         let mut out = format!("You are {}, an agent in this workspace.", self.name);
         if let Some(instructions) = &self.instructions {
             out.push('\n');
@@ -1223,7 +1225,7 @@ impl AgentRun {
         }
         match &self.memory {
             Some((_, Some(body))) if !keeps && !body.trim().is_empty() => {
-                let body: String = body.chars().take(MEMORY_CHARS).collect();
+                let body = memory::fitted(body, request, MEMORY_CHARS);
                 out.push_str(&format!(
                     "\n\nYour memory note holds:\n<memory>\n{}\n</memory>",
                     body.trim()
@@ -1235,7 +1237,7 @@ impl AgentRun {
                  with notes_upsert on that id."
             )),
             Some((id, Some(body))) => {
-                let body: String = body.chars().take(MEMORY_CHARS).collect();
+                let body = memory::fitted(body, request, MEMORY_CHARS);
                 out.push_str(&format!(
                     "\n\nYour memory note has the id {id}. It holds:\n<memory>\n{}\n</memory>\n\
                      Keep what you learn there with notes_upsert on that id.",
@@ -1293,8 +1295,15 @@ mod tests {
                  notes_upsert on that id.\n\n",
             ),
         ] {
-            assert_eq!(run(memory).preamble(true), format!("{head}{rest}"));
+            assert_eq!(run(memory).preamble(true, ""), format!("{head}{rest}"));
         }
+        let long = format!(
+            "{}\n## Seats\n- Never book a middle seat.\n",
+            "## Trip\nA quiet week by the sea.\n".repeat(400)
+        );
+        let sent = run(Some((id, Some(long)))).preamble(true, "Find flights");
+        assert!(sent.contains("Seats: Never book a middle seat."));
+        assert!(sent.chars().count() < MEMORY_CHARS + 400);
         // A run without the tools for it is told only what it holds.
         for (memory, rest) in [
             (None, ""),
@@ -1305,7 +1314,7 @@ mod tests {
                 "Your memory note holds:\n<memory>\nPrefers aisle seats.\n</memory>\n\n",
             ),
         ] {
-            assert_eq!(run(memory).preamble(false), format!("{head}{rest}"));
+            assert_eq!(run(memory).preamble(false, ""), format!("{head}{rest}"));
         }
     }
 

@@ -6460,10 +6460,13 @@ fn instructions_and_memory(env: &Env) -> Outcome {
         };
         let first = sent(0)?;
         let system = first["messages"][0]["content"].as_str().unwrap_or_default();
-        let kept: String = remembered.chars().take(2_000).collect();
+        // Longer than the limit: its start, and that there is more of it.
+        let kept: String = remembered.chars().take(1_500).collect();
         if !system.contains("Answer in French.")
             || !system.contains("<about_me>\nI live in Sydney.\n</about_me>")
-            || !system.contains(&format!("<memory>\n{kept}\n</memory>"))
+            || !system.contains(&format!(
+                "<memory>\n{kept}\n\n[Left out for lack of room: the rest of the note's opening text.]\n</memory>"
+            ))
         {
             return Err(format!(
                 "system prompt: {}",

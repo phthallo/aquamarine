@@ -8,8 +8,6 @@ const SECTIONS = [["theme", "Themes"], ["year", "Years"], ["project", "Projects"
 const MEMORY = "Memory";
 // The manifest's "Update Personal pages" workflow.
 const WORKFLOW = "daily";
-// What the assistant reads of the memory note (agent.rs MEMORY_LIMIT).
-const MEMORY_LIMIT = 2000;
 const NOTE_REF = /^aquamarine\/note-([\w-]+)$/;
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 
@@ -210,7 +208,7 @@ function readParagraphs(notes) {
   const reads = notes.filter((n) => n && !n.locked && !paragraphOf(n)).map((note) => {
     if (!reading.has(note.id)) {
       reading.set(note.id, aquamarine.notes.get(note.id).then((page) => {
-        if (page.body != null) paragraphs.set(note.id, { at: page.updated_at, dates: dateFormat, text: firstParagraph(page.body), long: page.body.length > MEMORY_LIMIT });
+        if (page.body != null) paragraphs.set(note.id, { at: page.updated_at, dates: dateFormat, text: firstParagraph(page.body) });
       }, () => {}).finally(() => reading.delete(note.id)));
     }
     return reading.get(note.id);
@@ -226,8 +224,7 @@ function readParagraphs(notes) {
 function introduction(memory) {
   if (!memory) return null;
   const read = paragraphOf(memory);
-  const long = read?.long ? html`<p class="muted">The assistant reads the first 2,000 characters.</p>` : null;
-  return html`<p class="ext-lede"><button type="button" class="personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button></p>${long}`;
+  return html`<p class="ext-lede"><button type="button" class="personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button></p>`;
 }
 
 // A page the last update changed has a dot until it is opened from here,

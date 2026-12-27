@@ -34,6 +34,8 @@ pub(crate) mod left_off;
 mod mail;
 mod mcp;
 pub(crate) mod meeting_notes;
+mod member_memory;
+mod member_rules;
 pub(crate) mod merges;
 pub(crate) mod moved_dates;
 pub(crate) mod oauth;

@@ -60,6 +60,8 @@ impl Model {
 #[derive(Default)]
 pub struct Try {
     pub failed: Vec<Failed>,
+    /// Whether each rule that the checks name was followed.
+    pub rules: BTreeMap<String, bool>,
     pub steps: usize,
     pub tokens: i64,
 }
@@ -188,6 +190,7 @@ fn play(ws: &Workspace, scenario: &Scenario, model: &Model) -> Result<Try, Strin
     seen.start = start;
     seen.new = made_since(ws, &known)?;
     done.failed = check::failed(scenario, &scene, &seen)?;
+    done.rules = check::rules(scenario, &done.failed)?;
     Ok(done)
 }
 
