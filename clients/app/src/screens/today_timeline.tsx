@@ -666,7 +666,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <Decide store={props.store} action={row.action} icons />
           </li>
         ) : (
-          <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} band={bandOf().get(row)} />}>
+          <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} band={bandOf().get(row)} running={row.at <= now() && rowEnd(row as Row) > now()} />}>
             <Match when={row.kind === "now" && row}>{(r) => {
               const end = () => r().at + r().minutes * 60_000;
               // The earliest missed task takes the Now row when nothing runs.
@@ -737,8 +737,9 @@ function lengthAndBlockers(store: Store, task: Task, minutes: number) {
   return [fmtMinutes(minutes), blockedMeta(task, (id) => store.tasks.get(id)), workingMeta(task.id)].filter(Boolean).join(", ");
 }
 
-// A done, planned or event row, the same on every day.
-export function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; at: number; task: Task }; band?: string | undefined }) {
+// A done, planned or event row, the same on every day. `running`: an event that
+// goes on now has the size of the Now row.
+export function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; at: number; task: Task }; band?: string | undefined; running?: boolean }) {
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const time = () => clock(props.row.at, store().timeFormat, tz());
@@ -770,17 +771,28 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "mi
           <small>{lengthAndBlockers(store(), r().task, r().minutes)}</small>
           <DraftNotice store={props.store} id={r().task.id} /></li>
       )}</Match>
-      <Match when={props.row.kind === "event" && props.row}>{(r) => (
-        <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"} data-band={props.band} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
-          <button type="button" class="tl-title" onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>
-          <Show when={store().eventNotSent(r().event.id)} fallback={<small>{r().event.feed?.name ?? eventLength(r().event)}</small>}>
-            {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}
-          </Show>
-          <Show when={!r().event.feed}>
-            <RelatedStrip store={props.store} kind="event" id={r().event.id} open={(id) => props.nav.page(id)}
-              starts={Date.parse(r().event.starts_at)} ends={Date.parse(r().event.ends_at)} />
+      <Match when={props.row.kind === "event" && props.row}>{(r) => {
+        const title = () => <button type="button" class={props.running ? "tl-now-title" : "tl-title"} onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>;
+        const note = () => <Show when={store().eventNotSent(r().event.id)} fallback={<small>{r().event.feed?.name ?? eventLength(r().event)}</small>}>
+          {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}
+        </Show>;
+        const related = () => <Show when={!r().event.feed}>
+          <RelatedStrip store={props.store} kind="event" id={r().event.id} open={(id) => props.nav.page(id)}
+            starts={Date.parse(r().event.starts_at)} ends={Date.parse(r().event.ends_at)} />
+        </Show>;
+        const until = () => `Until ${clock(rowEnd(r()), store().timeFormat, tz())}`;
+        return (
+        <li class={`tl-row ${props.running ? "now tl-running" : "tl-event"}${r().event.feed ? ` from-feed c-${r().event.feed!.colour}` : ""}`} data-band={props.band} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
+          <Show when={props.running} fallback={<>{title()}{note()}{related()}</>}>
+            <div class="tl-now" role="group" aria-label={`Event now, ${until().toLowerCase()}`}>
+              <span class="tl-now-when">Now, {until().toLowerCase()}</span>
+              {title()}
+              <div class="tl-meta"><span class="tl-until">{until()}</span>{note()}</div>
+              {related()}
+            </div>
           </Show></li>
-      )}</Match>
+        );
+      }}</Match>
     </Switch>
   );
 }

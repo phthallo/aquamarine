@@ -82,6 +82,10 @@ function byLateness(a: Task, b: Task) {
   return (b.priority || 0) - (a.priority || 0) || since(a) - since(b);
 }
 
+// Time kept for work on tasks. The calendar's own mark for it isn't stored, so
+// the title tells.
+const isFocusBlock = (row: Row) => row.kind === "event" && /\b(focus|deep work)\b/i.test(row.event.title);
+
 // Minutes until midnight, unrounded so a capped block ends on it. Past
 // midnight, today's date is stale until the next refresh, so there is no
 // limit yet.
@@ -171,22 +175,32 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const end = input.workEnd == null || input.dayEnd == null ? input.workEnd : Math.min(input.workEnd, input.dayEnd);
   const gaps = end != null && cursor < end ? freeGaps(cursor, end, fixed) : [];
 
-  // An unscheduled task in the Now row takes the start of the free time.
   const first = gaps[0];
   const startsNow = first && first.at - now < MIN_GAP * MINUTE;
   if (first) first.begun = first.at === now;
   let span = current && nowSpan(current, now, dayLeft, defaultMinutes);
+  const running = fixed.filter((f) => f.row.kind === "event" && f.start <= now && f.end > now);
+  // An unscheduled task in the Now row takes the start of the free time, but
+  // not one for the time in a focus block.
+  let takes = startsNow;
   if (!current) {
-    const free = startsNow ? first.minutes : end == null ? dayLeft : 0;
+    if (running.length) takes = false;
+    // A focus block is free time until it ends or something else starts. No
+    // task is suggested during another event.
+    const inFocus = running.length > 0 && running.every((f) => isFocusBlock(f.row));
+    const until = takes ? first.until : inFocus
+      ? Math.min(now + dayLeft * MINUTE, Math.max(...running.map((f) => f.end)), ...fixed.filter((f) => f.start > now && !isFocusBlock(f.row)).map((f) => f.start))
+      : end == null && !running.length ? now + dayLeft * MINUTE : now;
+    const free = takes ? first.minutes : (until - now) / MINUTE;
     const [ready, late] = [pool, (input.late || []).sort(byLateness)].map((tasks) => tasks.filter((t) => !input.skipped.has(t.id)));
     const fits = (t: Task) => minutesOf(t, defaultMinutes) <= free;
-    current = ready.find(fits) || (startsNow ? ready[0] || late[0] : late.find(fits));
+    if (!inFocus || free >= MIN_GAP) current = ready.find(fits) || (takes || inFocus ? ready[0] || late[0] : late.find(fits));
     // Its old time says nothing of now.
-    if (current) span = { at: now, minutes: Math.min(minutesOf(current, defaultMinutes), startsNow ? (first.until - now) / MINUTE : dayLeft) };
+    if (current) span = { at: now, minutes: Math.min(minutesOf(current, defaultMinutes), (until - now) / MINUTE) };
   }
   // A picked task gets only the time left in the day.
   const nowMinutes = span?.minutes;
-  if (current && !live.includes(current) && startsNow) {
+  if (current && !live.includes(current) && takes) {
     first.at += nowMinutes! * MINUTE;
     first.minutes -= nowMinutes!;
     if (first.minutes < MIN_GAP) gaps.shift();
@@ -203,8 +217,8 @@ export function buildTimeline(input: TimelineInput): Timeline {
     rows.push(g);
   }
 
-  // Ties sort done before now before gaps and planned items.
-  const order = { done: 0, now: 1, gap: 2, event: 3, task: 3 } as const;
+  // Ties sort done before events before now before gaps and planned tasks.
+  const order = { done: 0, event: 1, now: 2, gap: 3, task: 4 } as const;
   rows.sort((a, b) => a.at - b.at || order[a.kind] - order[b.kind]);
   return { rows, left: rest.filter((t) => !gaps.some((g) => g.tasks.includes(t))) };
 }
