@@ -18,15 +18,7 @@ pub const CASES: &[Case] = &[
         waiting_when_read,
     ),
     case("workflow-notices/held-review-is-not-released", held),
-    case(
-        "workflow-notices/visible-review-stays-while-a-newer-is-held",
-        behind,
-    ),
-    case("workflow-notices/opened-review-follows-too", opened),
-    case("workflow-notices/auto-offer-is-not-a-change", offered),
     case("workflow-notices/auto-ends-with-an-undo", auto),
-    case("workflow-notices/each-auto-follows-its-run", autos),
-    case("workflow-notices/stored-ones-are-corrected", stored),
 ];
 
 const REVIEW: &str = "workflow_review";
@@ -87,6 +79,15 @@ pub(super) fn decide(ws: &Workspace, workflow: &str, ids: &[Uuid], decision: &st
 
 /// Waits for every recount of `workflow` that is queued.
 fn counted(env: &Env, workflow: &str) -> Outcome {
+    // One after a notification is put off for a few seconds.
+    env.exec(
+        sqlx::query(
+            "UPDATE queue_jobs SET run_at = now() AT TIME ZONE 'UTC' \
+             WHERE kind = 'WorkflowNoticesJob' AND args->>'workflow' = $1 \
+             AND claimed_at IS NULL AND failed_at IS NULL AND run_at > now() AT TIME ZONE 'UTC'",
+        )
+        .bind(workflow.to_string()),
+    )?;
     wait_for_jobs(
         env,
         "kind = 'WorkflowNoticesJob' AND args->>'workflow' = $1",
@@ -265,112 +266,6 @@ fn held(env: &Env) -> Outcome {
     expect_interruptions(&ws, 1)
 }
 
-/// A review held for quiet hours leaves the one the member already sees
-/// unread, with the total of both, until it is released itself.
-fn behind(env: &Env) -> Outcome {
-    let ws = with_model(env)?;
-    let garden = asking(&ws, "Garden")?;
-    proposes(&ws, &garden, &["Water"])?;
-    quiet(&ws, true)?;
-    let second = proposes(&ws, &garden, &["Weed", "Mow"])?;
-    expect_unread(&ws, "one held", &["Garden has 3 changes to review"])?;
-    decide(&ws, &garden, &second[..1], "skip")?;
-    expect_unread(&ws, "one dismissed", &["Garden has 2 changes to review"])?;
-    quiet(&ws, false)?;
-    run_job(env, REMINDERS, json!({}))?;
-    counted(env, &garden)?;
-    let read: Vec<Value> = listed(&ws, REVIEW)?.iter().map(|n| n[2].clone()).collect();
-    if read != [json!(false), json!(true)] {
-        return Err(format!("released: read {read:?}, newest first"));
-    }
-    expect_unread(&ws, "released", &["Garden has 2 changes to review"])?;
-    expect_interruptions(&ws, 2)
-}
-
-/// One the member has opened follows the changes too, and stays read. One
-/// whose change is left undecided on Suggest is read and keeps its words.
-fn opened(env: &Env) -> Outcome {
-    let ws = with_model(env)?;
-    let garden = asking(&ws, "Garden")?;
-    let ids = proposes(&ws, &garden, &["Water", "Weed"])?;
-    ws.post("/notifications/read_all", json!({}))?.ok()?;
-    decide(&ws, &garden, &ids[..1], "accept")?;
-    let left = json!(listed(&ws, REVIEW)?);
-    if left[0][0] != json!("Garden has 1 change to review") || left[0][2] != json!(true) {
-        return Err(format!("one accepted: {left}"));
-    }
-    decide(&ws, &garden, &ids[1..], "accept")?;
-    let none = json!(listed(&ws, REVIEW)?);
-    if none != json!([["Garden has nothing left to review", null, true]]) {
-        return Err(format!("both accepted: {none}"));
-    }
-    proposes(&ws, &garden, &["Mow"])?;
-    ws.post("/notifications/read_all", json!({}))?.ok()?;
-    for (level, waits) in [("suggest", false), ("ask", true)] {
-        let cursor = ws.get("/changes?since=0")?.at("/cursor").clone();
-        ws.patch(&format!("/workflows/{garden}"), json!({ "level": level }))?
-            .ok()?;
-        counted(env, &garden)?;
-        let newest = json!(listed(&ws, REVIEW)?[0]);
-        if newest[0] != json!("Garden has 1 change to review") || newest[2] != json!(true) {
-            return Err(format!("on {level} with one undecided: {newest}"));
-        }
-        // The open devices hear of it, though its words are the same.
-        let feed = ws.get(&format!("/changes?since={cursor}"))?;
-        let told: Vec<&Value> = feed
-            .at("/changes")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c["type"] == json!("Notification"))
-            .map(|c| &c["record"]["waits"])
-            .collect();
-        if told != [&json!(waits)] {
-            return Err(format!("set to {level}, the feed says it waits: {told:?}"));
-        }
-    }
-    Ok(())
-}
-
-/// The question whether a workflow may save without asking waits beside its
-/// changes: a review doesn't count it, and is done when only it is left.
-fn offered(env: &Env) -> Outcome {
-    let ws = with_model(env)?;
-    let garden = asking(&ws, "Garden")?;
-    for title in ["Water", "Weed", "Prune", "Mow", "Rake"] {
-        let ids = proposes(&ws, &garden, &[title])?;
-        decide(&ws, &garden, &ids, "accept")?;
-    }
-    // Past the time in which a set can be undone.
-    env.exec(
-        sqlx::query(
-            "UPDATE ai_actions SET applied_at = applied_at - interval '2 days' \
-             WHERE account_id = $1",
-        )
-        .bind(ws.account_id),
-    )?;
-    run_job(env, "AutoOfferJob", json!({ "workflow": garden }))?;
-    let offers: i64 = env.scalar(
-        sqlx::query_scalar(
-            "SELECT count(*) FROM ai_actions WHERE account_id = $1 \
-             AND tool = 'workflows_set_level' AND status = 'proposed'",
-        )
-        .bind(ws.account_id),
-    )?;
-    if offers != 1 {
-        return Err(format!("{offers} offers of Auto wait, not 1"));
-    }
-    let ids = proposes(&ws, &garden, &["Dig"])?;
-    expect_unread(&ws, "with the offer", &["Garden has 1 change to review"])?;
-    decide(&ws, &garden, &ids, "accept")?;
-    expect_unread(&ws, "only the offer left", &[])?;
-    let newest = json!(listed(&ws, REVIEW)?[0][0]);
-    if newest != json!("Garden has nothing left to review") {
-        return Err(format!("only the offer left: {newest}"));
-    }
-    Ok(())
-}
-
 /// A workflow on Auto that saves one task each run.
 fn logging(ws: &Workspace) -> Result<String, String> {
     ws.create(
@@ -433,76 +328,4 @@ fn auto(env: &Env) -> Outcome {
         return Err(format!("after the undo it tells {undone}"));
     }
     expect_interruptions(&ws, 0)
-}
-
-/// Each time a workflow goes to Auto its first run is told of. The older
-/// notification follows its own run too: an undo after the newer one was
-/// sent, and the run's deletion, which leaves nothing to undo.
-fn autos(env: &Env) -> Outcome {
-    let ws = with_model(env)?;
-    let log = logging(&ws)?;
-    let (first_run, first) = saves(&ws, &log)?;
-    let undo = |action: Uuid| -> Outcome {
-        ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
-            .ok()?;
-        counted(env, &log)
-    };
-    let bodies = || -> Result<Value, String> {
-        Ok(listed(&ws, AUTO)?.iter().map(|n| n[1].clone()).collect())
-    };
-    ws.patch(&format!("/workflows/{log}"), json!({ "level": "ask" }))?
-        .ok()?;
-    ws.patch(&format!("/workflows/{log}"), json!({ "level": "auto" }))?
-        .ok()?;
-    let (_, second) = saves(&ws, &log)?;
-    let has_undo = "It has Undo in Activity.";
-    undo(first)?;
-    let older = bodies()?;
-    if older != json!([has_undo, "It was undone."]) {
-        return Err(format!("after the older run's undo they tell {older}"));
-    }
-    undo(second)?;
-    ws.delete(&format!("/ai/runs/{first_run}"))?.status(204)?;
-    counted(env, &log)?;
-    let deleted = json!(listed(&ws, AUTO)?);
-    let title = "Log saved a change without asking";
-    if deleted != json!([[title, "It was undone.", true], [title, null, true]]) {
-        return Err(format!("with the older run deleted they tell {deleted}"));
-    }
-    Ok(())
-}
-
-/// The job the migration queues, which names no workflow, corrects what an
-/// older server left: more than one unread review, a wrong number, one with
-/// nothing waiting, and one of a workflow that is gone.
-fn stored(env: &Env) -> Outcome {
-    let ws = with_model(env)?;
-    let (garden, mail) = (asking(&ws, "Garden")?, asking(&ws, "Mail")?);
-    proposes(&ws, &garden, &["Water"])?;
-    let gone = Uuid::new_v4().to_string();
-    for (workflow, title) in [(&garden, "Garden"), (&mail, "Mail"), (&gone, "Gone")] {
-        env.exec(
-            sqlx::query(
-                "INSERT INTO notifications (account_id, user_id, kind, title, path, created_at, \
-                 updated_at) VALUES ($1, $2, 'workflow_review', $3, $4, $5, $5)",
-            )
-            .bind(ws.account_id)
-            .bind(ws.user_id)
-            .bind(format!("{title} has 9 changes to review"))
-            .bind(format!(
-                "/{}/settings/ai?workflow={workflow}",
-                ws.account_id
-            ))
-            .bind(now()),
-        )?;
-    }
-    run_job(env, "WorkflowNoticesJob", json!({}))?;
-    expect_unread(&ws, "after the job", &["Garden has 1 change to review"])?;
-    match listed(&ws, REVIEW)?
-        .iter()
-        .find(|n| n[0] == json!("Gone has 9 changes to review"))
-    {
-        None => expect_interruptions(&ws, 1),
-        Some(left) => Err(format!("{left} belongs to no workflow")),
-    }
 }

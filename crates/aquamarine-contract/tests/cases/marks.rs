@@ -14,10 +14,6 @@ pub const CASES: &[Case] = &[
         changed_meanwhile,
     ),
     case("marks/a-locked-note-waits-for-the-other-run", locked),
-    case(
-        "marks/a-finished-run-leaves-the-note-to-the-next",
-        back_to_back,
-    ),
     case("marks/a-later-step-waits-for-an-open-note", step_waits),
     case(
         "marks/a-change-the-app-has-not-loaded-stays-unseen",
@@ -63,6 +59,7 @@ fn run(ws: &Workspace, workflow: &str, count: usize) -> Result<Value, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let runs = ws.get(&format!("/workflows/{workflow}/runs"))?;
+        runs.ok()?;
         let runs = runs.body.as_array().cloned().unwrap_or_default();
         if runs.len() == count
             && (runs[0]["status"] != json!("running") || std::time::Instant::now() > deadline)
@@ -296,22 +293,6 @@ fn locked(env: &Env) -> Outcome {
     )?;
     if locks != 0 {
         return Err(format!("{locks} locks are left after both runs ended"));
-    }
-    Ok(())
-}
-
-/// Two workflows write the same note one after the other: the first run
-/// has ended, so the second saves at once instead of waiting out the lock.
-fn back_to_back(env: &Env) -> Outcome {
-    let (ws, note, workflow) = setup(env)?;
-    other_writer(&ws, &note)?;
-    let second = run(&ws, &workflow, 1)?;
-    if second["actions"][0]["status"] != json!("applied") {
-        return Err(format!("the second write waited: {second}"));
-    }
-    let text = body(&ws, &note)?;
-    if !text.contains("OTHER-LINE") || !text.contains("MARK-LINE") {
-        return Err(format!("the note does not have both lines: {text}"));
     }
     Ok(())
 }

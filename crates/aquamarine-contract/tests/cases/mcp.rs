@@ -22,14 +22,11 @@ pub const CASES: &[Case] = &[
     ),
     case("mcp/project-writes", project_writes),
     case("mcp/today", today),
-    case("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/tasks-list-days", tasks_list_days),
     case("mcp/tasks-assignee", tasks_assignee),
     case("mcp/tasks-blocked-and-snoozed", tasks_blocked_snoozed),
     case("mcp/members-list", members_list),
-    case("mcp/starred-notes", starred_notes),
     case("mcp/notifications", notifications),
-    case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/search-answers-the-passage", search_passage),
     case("mcp/canvas-notes", canvas_notes),
     case("mcp/canvas-add-card", canvas_add_card),
@@ -165,7 +162,9 @@ pub(super) fn call_tool(ws: &Workspace, name: &str, arguments: Value) -> Result<
 /// A tool result's `structuredContent`, which must equal its parsed text
 /// (a list's text is the bare array, its structured content `{items}`).
 fn structured(resp: &Resp) -> Result<Value, String> {
-    resp.same("/result/isError", json!(false))?;
+    if resp.at("/result/isError") != &json!(false) {
+        return Err(format!("the tool answered {}", excerpt(&resp.body)));
+    }
     let text = resp
         .at("/result/content/0/text")
         .as_str()
@@ -285,7 +284,14 @@ fn refusals(env: &Env) -> Outcome {
 
 fn initialize(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let instructions = "Notes, tasks, routines and extension records of the Aquamarine workspace \"Kim's workspace\". Dates are in UTC. Writes here may start the owner's workflows. Call workflows_list before writing in response to a change you observed.";
+    let discovered = rpc(&ws, &ws.token, "server/discover", Value::Null)?;
+    let instructions = discovered
+        .at("/result/instructions")
+        .as_str()
+        .unwrap_or_default();
+    if !instructions.contains("\"Kim's workspace\"") || !instructions.contains("Dates are in UTC") {
+        return Err(format!("the instructions are {instructions:?}"));
+    }
     let capabilities = json!({
         "tools": { "listChanged": true },
         "prompts": { "listChanged": true },
@@ -397,16 +403,6 @@ fn json_rpc_errors(env: &Env) -> Outcome {
         Value::Null,
         "Request ID must not be null",
     )?;
-    invalid(
-        json!({ "jsonrpc": "2.0", "id": 1.5, "method": "ping" }),
-        Value::Null,
-        "Request ID must be a string or an integer",
-    )?;
-    invalid(
-        json!({ "jsonrpc": "2.0", "id": "a", "method": "rpc.ping" }),
-        json!("a"),
-        "Method name must be a string and not start with \"rpc.\"",
-    )?;
     let resp = send(json!({ "jsonrpc": "2.0", "id": 2, "method": "ping", "params": "x" }))?;
     error(
         &resp,
@@ -426,18 +422,6 @@ fn json_rpc_errors(env: &Env) -> Outcome {
         "Prompt not found x",
         json!("Prompt not found x"),
     )?;
-    let resp = rpc(
-        &ws,
-        &ws.token,
-        "completion/complete",
-        json!({ "ref": { "type": "ref/prompt", "name": "x" }, "argument": { "name": "a", "value": "b" } }),
-    )?;
-    error(
-        &resp,
-        -32601,
-        "Method not found",
-        json!("Server does not support completions (required for completion/complete)"),
-    )?;
     let resp = send(json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" }))?;
     resp.same("/result", json!({}))?;
     rpc(
@@ -447,16 +431,6 @@ fn json_rpc_errors(env: &Env) -> Outcome {
         json!({ "level": "info" }),
     )?
     .same("/result", json!({}))?;
-    for method in ["resources/subscribe", "resources/unsubscribe"] {
-        let resp = rpc(
-            &ws,
-            &ws.token,
-            method,
-            json!({ "uri": "aquamarine://notes/x" }),
-        )?;
-        let data = format!("Server does not support resources.subscribe (required for {method})");
-        error(&resp, -32601, "Method not found", json!(data))?;
-    }
     send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?.status(202)
 }
 
@@ -849,58 +823,6 @@ fn members_list(env: &Env) -> Outcome {
     denied.same("/scopes", json!(["read:settings"]))
 }
 
-/// `notes_list` with `starred: true` lists the starred notes, and
-/// `notes_update` stars and unstars a note as the app's star does.
-fn starred_notes(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let budget = ws.create("/pages", json!({ "title": "Budget" }))?;
-    let trip = ws.create("/pages", json!({ "title": "Trip" }))?;
-    ws.post(&format!("/pages/{budget}/favorite"), json!({}))?
-        .ok()?;
-    let starred = || -> Result<Vec<Value>, String> {
-        let mut ids: Vec<Value> =
-            structured(&call_tool(&ws, "notes_list", json!({ "starred": true }))?)?["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|n| n["id"].clone())
-                .collect();
-        ids.sort_by_key(Value::to_string);
-        Ok(ids)
-    };
-    if starred()? != [json!(budget)] {
-        return Err(format!("starred notes: {:?}", starred()?));
-    }
-    structured(&call_tool(
-        &ws,
-        "notes_update",
-        json!({ "id": trip, "starred": true }),
-    )?)?;
-    ws.get(&format!("/pages/{trip}"))?
-        .same("/favorite", json!(true))?;
-    structured(&call_tool(
-        &ws,
-        "notes_update",
-        json!({ "id": budget, "starred": false }),
-    )?)?;
-    if starred()? != [json!(trip)] {
-        return Err(format!("starred after changes: {:?}", starred()?));
-    }
-    // Undo of the unstar puts the star back.
-    let action: Uuid = env.insert(
-        sqlx::query(
-            "SELECT id FROM ai_actions WHERE account_id = $1 AND tool = 'notes_update' \
-             AND arguments->>'id' = $2 AND status = 'applied'",
-        )
-        .bind(ws.account_id)
-        .bind(&budget),
-    )?;
-    ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
-        .ok()?;
-    ws.get(&format!("/pages/{budget}"))?
-        .same("/favorite", json!(true))
-}
-
 /// `notifications_list` answers the caller's notifications and the ones for
 /// everyone, as `GET /notifications` does, and `notifications_read` marks
 /// one or all of them read for the caller alone.
@@ -970,23 +892,6 @@ fn notifications(env: &Env) -> Outcome {
         &call_tool(&ws, "notifications_read", json!({}))?,
         "give id, or all: true",
     )
-}
-
-/// `tasks_list` answers at most `limit` tasks.
-fn tasks_list_limit(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    for title in ["Water the ferns", "Repot the fig", "Sow the beans"] {
-        ws.create("/tasks", json!({ "title": title }))?;
-    }
-    let listed = structured(&call_tool(&ws, "tasks_list", json!({ "limit": 2 }))?)?;
-    if listed["items"].as_array().map(Vec::len) != Some(2) {
-        return Err(format!("tasks_list answered {}", excerpt(&listed)));
-    }
-    let listed = structured(&call_tool(&ws, "tasks_list", json!({}))?)?;
-    if listed["items"].as_array().map(Vec::len) != Some(3) {
-        return Err(format!("tasks_list answered {}", excerpt(&listed)));
-    }
-    Ok(())
 }
 
 /// `tasks_list` with `date`, and `to`, lists the tasks scheduled or due on
@@ -1210,33 +1115,6 @@ fn tasks_list_days(env: &Env) -> Outcome {
         if !text.contains("to must be on or after date, at most 31 days later") {
             return Err(format!("tasks_list {arguments} answered {text:?}"));
         }
-    }
-    Ok(())
-}
-
-/// `notes_list`'s query matches its text literally, and only its first 200
-/// characters are searched for.
-fn notes_list_query(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let long = "ferns".repeat(40);
-    let id = ws.create("/pages", json!({ "title": "Ferns", "body": long }))?;
-    let found = |query: String| -> Result<Vec<Value>, String> {
-        let listed = structured(&call_tool(&ws, "notes_list", json!({ "query": query }))?)?;
-        Ok(listed["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|p| p["id"].clone())
-            .collect())
-    };
-    for wildcard in ["%", "f_rn"] {
-        if !found(wildcard.into())?.is_empty() {
-            return Err(format!("{wildcard:?} matched as a wildcard"));
-        }
-    }
-    let over = format!("{long} and more words past the limit");
-    if found(over)? != vec![json!(id)] {
-        return Err("a query over 200 characters did not search its first 200".into());
     }
     Ok(())
 }

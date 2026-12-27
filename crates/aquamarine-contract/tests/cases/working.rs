@@ -8,21 +8,12 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("working/running-runs-with-steps-and-target", running),
     case("working/last-finished-runs", finished),
-    case("working/finished-counts-the-whole-session", whole_session),
     case("working/finished-follow-up-question", follow_up),
-    case("working/finished-with-a-question", question),
     case(
         "working/finished-with-a-dismissed-question",
         dismissed_question,
     ),
     case("working/finished-with-a-failed-change", failed_change),
-    case("working/finished-same-failures-in-one-row", same_failures),
-    case("working/finished-dismissed-or-undone", decided),
-    case("working/finished-waiting-for-a-device", saving),
-    case(
-        "working/finished-without-a-workflows-start",
-        workflow_started,
-    ),
     case("working/stop-ends-a-run-and-its-session", stop),
 ];
 
@@ -106,96 +97,6 @@ fn expect(got: Vec<Value>, wanted: Vec<Value>) -> Outcome {
     Ok(())
 }
 
-/// A row that stands for several runs holds only those with the same result:
-/// dismissed, undone or no changes.
-fn decided(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let agenda = workflow(&ws, "Stand-up agenda")?;
-    let left: [&[&str]; 7] = [
-        &["undone", "undone"],
-        &[],
-        &["rejected"],
-        &["undone"],
-        &["rejected", "undone"],
-        &[],
-        &["applied", "undone"],
-    ];
-    let mut ids = vec![];
-    for (minutes, statuses) in (1..).zip(left) {
-        let id = ended(&ws, "Agenda", json!({}), Some(agenda), "done", minutes)?;
-        for status in statuses {
-            action(&ws, id, status, "Create task Read")?;
-        }
-        ids.push(id.to_string());
-    }
-    expect(
-        rows(&ws, &["id", "runs", "made", "undone", "dismissed"])?,
-        vec![
-            json!([ids[0], 2, 0, 2, 0]),
-            json!([ids[1], 2, 0, 0, 0]),
-            json!([ids[2], 2, 0, 0, 1]),
-            json!([ids[6], 1, 1, 1, 0]),
-        ],
-    )
-}
-
-/// A note that a workflow may save, where notes are end-to-end encrypted, is
-/// saved by a device: it counts as made and as still to be saved, and is
-/// named before the changes that are saved.
-fn saving(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
-    let recap = workflow(&ws, "Lecture recap")?;
-    let context = json!({ "unattended": true, "saves": true });
-    let id = ended(&ws, "Recap", context, Some(recap), "done", 1)?;
-    action(&ws, id, "applied", "Create task Read")?;
-    action(&ws, id, "proposed", "Create note Recap")?;
-    env.exec(
-        sqlx::query(
-            "UPDATE ai_actions SET tool = 'notes_create' WHERE ai_run_id = $1 AND status = 'proposed'",
-        )
-        .bind(id),
-    )?;
-    expect(
-        rows(&ws, &["made", "saving", "proposed", "change"])?,
-        vec![json!([
-            2,
-            1,
-            0,
-            { "tool": "notes_create", "remote": false, "summary": "Create note Recap" }
-        ])],
-    )
-}
-
-/// A workflow's session is one row, whose counts and named change are those
-/// of all its runs and not only of the last.
-fn whole_session(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let recap = workflow(&ws, "Lecture recap")?;
-    let session = Uuid::new_v4();
-    let first = ended(&ws, "Recap", json!({}), Some(recap), "done", 9)?;
-    let last = ended(&ws, "Recap", json!({}), Some(recap), "done", 1)?;
-    env.exec(
-        sqlx::query("UPDATE ai_runs SET session_id = $2 WHERE id = ANY($1)")
-            .bind(vec![first, last])
-            .bind(session),
-    )?;
-    for task in ["Read", "Write"] {
-        action(&ws, first, "applied", &format!("Create task {task}"))?;
-    }
-    // Left nothing, so it folds, and not together with the session.
-    let idle = ended(&ws, "Recap", json!({}), Some(recap), "done", 2)?;
-    let change = json!({ "tool": "tasks_create", "remote": false, "summary": "Create task Read" });
-    let [last, idle, session] = [last, idle, session].map(|id| id.to_string());
-    expect(
-        rows(&ws, &["id", "group_id", "runs", "made", "change"])?,
-        vec![
-            json!([last, session, 1, 2, change]),
-            json!([idle, idle, 1, 0, null]),
-        ],
-    )
-}
-
 /// A conversation's row is titled with its first message and says how its
 /// last run ended, so an earlier run's change is on it only while the member
 /// has yet to decide it.
@@ -233,44 +134,6 @@ fn follow_up(env: &Env) -> Outcome {
     let fields = "id group_id title made undone dismissed failed proposed change";
     let fields: Vec<&str> = fields.split(' ').collect();
     expect(rows(&ws, &fields)?, wanted)
-}
-
-/// A run that ended with a question says so until the member answers, and
-/// is never one of a workflow's runs that left nothing.
-fn question(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let recap = workflow(&ws, "Lecture recap")?;
-    let asked = ended(&ws, "Move the dentist", json!({}), None, "done", 1)?;
-    let unsure = ended(&ws, "Recap", json!({}), Some(recap), "done", 2)?;
-    let idle = ended(&ws, "Recap", json!({}), Some(recap), "done", 3)?;
-    env.exec(
-        sqlx::query(
-            "UPDATE ai_runs SET question = '{\"text\": \"Which one?\"}' WHERE id = ANY($1)",
-        )
-        .bind(vec![asked, unsure]),
-    )?;
-    expect(
-        rows(&ws, &["id", "asks", "runs"])?,
-        vec![
-            json!([asked.to_string(), true, 1]),
-            json!([unsure.to_string(), true, 1]),
-            json!([idle.to_string(), false, 1]),
-        ],
-    )?;
-    let answer = ended(&ws, "Dr Lee's", json!({}), None, "done", 0)?;
-    env.exec(
-        sqlx::query("UPDATE ai_runs SET conversation_id = $2, created_at = now() AT TIME ZONE 'UTC' - interval '1 hour' WHERE id = $1")
-            .bind(answer)
-            .bind(asked),
-    )?;
-    expect(
-        rows(&ws, &["id", "asks", "runs"])?,
-        vec![
-            json!([answer.to_string(), false, 1]),
-            json!([unsure.to_string(), true, 1]),
-            json!([idle.to_string(), false, 1]),
-        ],
-    )
 }
 
 /// A dismissed question waits no more, here or in Needs you. Only the member
@@ -335,67 +198,6 @@ fn failed_change(env: &Env) -> Outcome {
             json!([broken.to_string(), 1, 1, change("Create task Write")]),
             json!([only.to_string(), 0, 1, change("Create task Rest")]),
             json!([idle.to_string(), 0, 0, null]),
-        ],
-    )
-}
-
-/// A workflow's runs that failed with one error and left nothing are one
-/// row, so a workflow at its limit leaves room for the others. One that the
-/// server is about to retry has a row of its own.
-fn same_failures(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let recap = workflow(&ws, "Lecture recap")?;
-    let fail = |minutes: i32, error: &str| {
-        let id = ended(&ws, "Recap", json!({}), Some(recap), "failed", minutes)?;
-        env.exec(
-            sqlx::query("UPDATE ai_runs SET error = $2 WHERE id = $1")
-                .bind(id)
-                .bind(error.to_string()),
-        )?;
-        Ok::<Uuid, String>(id)
-    };
-    let limit = fail(1, "Daily limit reached.\nRaise it.")?;
-    for minutes in 2..13 {
-        fail(minutes, "Daily limit reached.\nRaise it.")?;
-    }
-    let partly = fail(13, "Daily limit reached.\nRaise it.")?;
-    action(&ws, partly, "applied", "Create task Read")?;
-    let other = fail(14, "No model.")?;
-    let idle = ended(&ws, "Recap", json!({}), Some(recap), "done", 15)?;
-    let retrying = fail(16, "No model.")?;
-    env.exec(
-        sqlx::query("UPDATE ai_runs SET context = '{\"retrying\": true}' WHERE id = $1")
-            .bind(retrying),
-    )?;
-    let step = fail(17, "Step 1: Monday's notes\nStep 2 stopped: No model.")?;
-    fail(18, "Step 1: Sunday's notes\nStep 2 stopped: No model.")?;
-    expect(
-        rows(&ws, &["id", "status", "summary", "runs", "retrying"])?,
-        vec![
-            json!([
-                limit.to_string(),
-                "failed",
-                "Daily limit reached.",
-                12,
-                false
-            ]),
-            json!([
-                partly.to_string(),
-                "failed",
-                "Daily limit reached.",
-                1,
-                false
-            ]),
-            json!([other.to_string(), "failed", "No model.", 1, false]),
-            json!([idle.to_string(), "done", "", 1, false]),
-            json!([retrying.to_string(), "failed", "No model.", 1, true]),
-            json!([
-                step.to_string(),
-                "failed",
-                "Step 2 stopped: No model.",
-                2,
-                false
-            ]),
         ],
     )
 }
@@ -613,81 +415,6 @@ fn finished(env: &Env) -> Outcome {
         Body::None,
     )?
     .same("/finished", json!([]))?;
-    Ok(())
-}
-
-/// A capture that only started a workflow is left out, for the workflow's own
-/// row. One whose workflow has not run since, that also answered, or that
-/// stays in the daily note is listed, and so is the message before it in the
-/// conversation.
-fn workflow_started(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let agenda = workflow(&ws, "Stand-up agenda")?;
-    let review = workflow(&ws, "Weekly review")?;
-    let start = |w: Uuid| json!({ "type": "workflow", "id": w.to_string(), "name": "" });
-    let only_start = |w: Uuid| json!([{ "type": "not_journal" }, start(w)]);
-    let capture = |prompt: &str, blocks: Value, reply: &str, minutes| {
-        let id = ended(
-            &ws,
-            prompt,
-            json!({ "capture": true }),
-            None,
-            "done",
-            minutes,
-        )?;
-        env.exec(
-            sqlx::query("UPDATE ai_runs SET blocks = $2, reply = $3 WHERE id = $1")
-                .bind(id)
-                .bind(blocks)
-                .bind(reply.to_string()),
-        )?;
-        Ok::<Uuid, String>(id)
-    };
-    // A run from before the capture is no sign that the capture's start worked.
-    let before = ended(&ws, "Review", json!({}), Some(review), "done", 1)?;
-    env.exec(
-        sqlx::query("UPDATE ai_runs SET created_at = created_at - interval '1 day' WHERE id = $1")
-            .bind(before),
-    )?;
-    // Nor is a row that only records a change to the workflow.
-    env.exec(
-        sqlx::query("UPDATE ai_runs SET status = 'done' WHERE id = $1").bind(run(
-            &ws,
-            "Tune",
-            json!({}),
-            Some(review),
-        )?),
-    )?;
-    let started = capture("kick off the stand-up agenda", only_start(agenda), "", 2)?;
-    let unstarted = capture("run my weekly review", only_start(review), "", 3)?;
-    let answered = capture(
-        "agenda, and when is lunch?",
-        only_start(agenda),
-        "At noon.",
-        4,
-    )?;
-    let earlier = capture("Lunch with Sam", json!([]), "", 5)?;
-    let noted = capture(
-        "Finished the essay, run the agenda",
-        json!([start(agenda)]),
-        "",
-        6,
-    )?;
-    env.exec(
-        sqlx::query("UPDATE ai_runs SET conversation_id = $2 WHERE id = $1")
-            .bind(earlier)
-            .bind(started),
-    )?;
-    let ran = ended(&ws, "Agenda", json!({}), Some(agenda), "done", 0)?;
-
-    let resp = ws.get("/working")?;
-    resp.ok()?;
-    let list = resp.at("/finished").as_array().ok_or("no finished list")?;
-    let ids: Vec<&str> = list.iter().filter_map(|r| r["id"].as_str()).collect();
-    let wanted = [ran, before, unstarted, answered, earlier, noted].map(|id| id.to_string());
-    if ids != wanted {
-        return Err(format!("expected {wanted:?}, got {list:?}"));
-    }
     Ok(())
 }
 

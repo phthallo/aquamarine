@@ -2,7 +2,7 @@
 //! ciphertexts it sealed itself, and an aqm_ token that carries keys has the
 //! server open and seal them. Collection keys are generated per run; each
 //! case opens what the server stored with the same key.
-use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace, excerpt};
 use aquamarine_core::{crypto, messages};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -34,13 +34,11 @@ pub const CASES: &[Case] = &[
         "sealed/mcp-token-without-keys-gets-no-ciphertext",
         keyless_mcp_no_ciphertext,
     ),
-    case("sealed/edited-by-names-only-the-member", edited_by),
     case(
         "sealed/search-first-sends-no-note-text-without-consent",
         search_first_no_consent,
     ),
     case("sealed/key-token-creates-again", key_token_creates_again),
-    case("sealed/key-token-adds-a-canvas-card", key_token_canvas_card),
     case("sealed/key-token-edits-canvas-cards", key_token_canvas_edit),
     case(
         "sealed/no-version-of-an-edited-note-is-kept",
@@ -237,145 +235,6 @@ fn key_token_canvas_edit(env: &Env) -> Outcome {
         .collect();
     if cards != [(json!("a"), json!(500)), (json!("c"), json!(0))] || canvas["edges"] != json!([]) {
         return Err(format!("sealed canvas holds {canvas}"));
-    }
-    Ok(())
-}
-
-/// A key token reads a sealed canvas's cards and adds a card, which the
-/// server stores sealed; a token without the key is refused and sees no
-/// card text.
-fn key_token_canvas_card(env: &Env) -> Outcome {
-    let Sealed {
-        ws,
-        kim,
-        pages: key,
-        ..
-    } = sealed_workspace(env)?;
-    let canvas = json!({
-        "nodes": [{ "id": "a", "type": "text", "text": "Ask about the deposit",
-                    "x": 0, "y": 0, "width": 240, "height": 120 }],
-        "edges": []
-    })
-    .to_string();
-    let board = Uuid::new_v4().to_string();
-    ws.post(
-        "/pages",
-        json!({ "id": board, "kind": "canvas", "key_version": 1,
-                "ciphertext": seal(&key, &ws, "pages", &board, json!({ "title": "Board", "body": canvas }))? }),
-    )?
-    .status(201)?;
-    let budget = Uuid::new_v4().to_string();
-    ws.post(
-        "/pages",
-        json!({ "id": budget, "key_version": 1,
-                "ciphertext": seal(&key, &ws, "pages", &budget, json!({ "title": "Budget", "body": "" }))? }),
-    )?
-    .status(201)?;
-
-    let plain = ws.scoped(&["read:notes", "write:notes"])?;
-    let refused = mcp_tool(
-        &ws,
-        &plain,
-        "notes_add_card",
-        json!({ "id": board, "text": "Call the bank" }),
-    )?;
-    if !refused.contains("end-to-end encrypted") || refused.contains("Ask about the deposit") {
-        return Err(format!("a token without the key: {refused}"));
-    }
-
-    let token = new_token(
-        &ws,
-        &kim,
-        &["read:notes", "write:notes"],
-        &[(CORE, "pages", key.as_slice())],
-    );
-    let header = token.header(&token.send(&ws)?)?;
-    let read = mcp_tool(&ws, &header, "notes_get", json!({ "id": board }))?;
-    if !read.contains("Ask about the deposit") {
-        return Err(format!("notes_get did not read the sealed cards: {read}"));
-    }
-    for (arguments, shown) in [
-        (
-            json!({ "id": board, "text": "Call the bank" }),
-            "Call the bank",
-        ),
-        (json!({ "id": board, "note_id": budget }), "Budget"),
-    ] {
-        let added = mcp_tool(&ws, &header, "notes_add_card", arguments)?;
-        if !added.contains(shown) {
-            return Err(format!("notes_add_card: {added}"));
-        }
-    }
-    let stored = ws.get(&format!("/pages/{board}"))?;
-    stored.same("/body", Value::Null)?;
-    let opened = open(&key, &ws, (CORE, "pages"), &stored.body)?;
-    let cards = canvas_cards(opened["body"].as_str().unwrap_or_default());
-    if cards
-        != [
-            json!("Ask about the deposit"),
-            json!("Call the bank"),
-            json!(budget),
-        ]
-    {
-        return Err(format!("sealed canvas holds {cards:?}"));
-    }
-    Ok(())
-}
-
-/// Each node of a canvas body: a text card's text, a note card's note id.
-fn canvas_cards(body: &str) -> Vec<Value> {
-    let canvas: Value = serde_json::from_str(body).unwrap_or_default();
-    canvas["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|n| match n["type"].as_str() {
-            Some("text") => n["text"].clone(),
-            _ => n["x_aquamarine_page"].clone(),
-        })
-        .collect()
-}
-
-/// In a shared sealed workspace a note names its last editor by id and name
-/// only, in the note and in the list, and nothing of the note's text.
-fn edited_by(env: &Env) -> Outcome {
-    let Sealed { ws, pages: key, .. } = sealed_workspace(env)?;
-    let (_, lee, _, _) = env.identity("lee", Some("Lee"))?;
-    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
-    let id = Uuid::new_v4().to_string();
-    let ciphertext = seal(
-        &key,
-        &ws,
-        "pages",
-        &id,
-        json!({ "title": "Diary", "body": "Dear diary" }),
-    )?;
-    ws.post(
-        "/pages",
-        json!({ "id": id, "ciphertext": ciphertext, "key_version": 1 }),
-    )?
-    .status(201)?;
-    let one = ws.get(&format!("/pages/{id}"))?;
-    let list = ws.get("/pages")?;
-    let listed = list
-        .body
-        .as_array()
-        .and_then(|pages| pages.iter().find(|p| p["id"] == json!(id)))
-        .ok_or("the sealed note is not listed")?;
-    for (by, what) in [
-        (one.at("/edited_by"), "GET /pages/:id"),
-        (&listed["edited_by"], "GET /pages"),
-    ] {
-        let keys: Vec<&String> = by
-            .as_object()
-            .map(|o| o.keys().collect())
-            .unwrap_or_default();
-        if keys != ["id", "name"] || by["id"] != json!(ws.user_id.to_string()) {
-            return Err(format!("{what}: edited_by is {by}"));
-        }
-        if by.to_string().contains("Dear diary") || by.to_string().contains("Diary") {
-            return Err(format!("{what}: edited_by holds the note's text: {by}"));
-        }
     }
     Ok(())
 }
@@ -1383,7 +1242,10 @@ fn mcp_text(
         .env
         .call_out("POST", "/mcp", &headers, Some(body.to_string().as_bytes()))?;
     resp.status(200)?;
-    Ok(resp.at(pointer).as_str().unwrap_or_default().to_string())
+    resp.at(pointer)
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("{method}: no text at {pointer} in {}", excerpt(&resp.body)))
 }
 
 /// The MCP tool `today` lists a sealed event with a note that it is

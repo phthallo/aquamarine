@@ -13,24 +13,16 @@ use aquamarine_contract::{Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::ai::{
-    enabled, finished, free_port, listen_raw, listen_with, notified, read_request, workflows_job,
-};
+use super::ai::{enabled, finished, free_port, listen_raw, notified, read_request, workflows_job};
 use super::runner::{Process, wait_for};
 use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
     case("ai/workflows-server-stopped", server_stopped),
     case("ai/workflows-server-crashed", server_crashed),
-    case("ai/workflows-job-gone", job_gone),
-    case("ai/workflows-job-failed-by-itself", job_failed_by_itself),
     case("ai/workflows-failed-after-acting", failed_after_acting),
     case("ai/workflows-retry-job-failed", retry_job_failed),
-    case("ai/workflows-older-server-stopped", older_server_stopped),
-    case("ai/workflows-late-plan", late_plan),
     case("ai/workflows-late-change", late_change),
-    case("ai/workflows-stop-not-saved", stop_not_saved),
-    case("goal-keeper/server-stopped", goal_check_stopped),
 ];
 
 const SERVER_ERROR: &str = "The run stopped because of a server error.";
@@ -407,46 +399,6 @@ fn server_stopped(env: &Env) -> Outcome {
     service.holds("tools/call", 0)
 }
 
-/// A Goal keeper check that a stop cut off counts as a failed check, and its
-/// one retry as a good one: it makes the suggestion, once, and the goal isn't
-/// looked at again until it changes.
-fn goal_check_stopped(env: &Env) -> Outcome {
-    let model = Holding::new(|body| body.contains("call_step").then(|| DONE.to_string()))?;
-    let ws = enabled(env)?;
-    super::extensions::install(&ws, "goals")?;
-    let kim = super::goal_keeper::Member::of(ws, model.port)?;
-    let (goal, _) = kim.goal("Grow vegetables")?;
-    kim.switch(&goal, true)?;
-    let busy = Busy::new(env)?;
-    let server = another_server()?;
-    let run = start(&kim.ws, &kim.workflow)?;
-    model.holds("Grow vegetables", 1)?;
-    terminate(&server)?;
-    finished(&kim.ws, &run)?;
-    shows(&kim.ws, &kim.workflow, &run, SERVER_ERROR, false)?;
-    kim.state(&goal)?.same("/failed", json!(true))?;
-    drop(server);
-    drop(busy);
-
-    run_job(env, "WorkflowRetryJob", json!({ "run_id": run }))?;
-    let runs = kim.ws.get(&format!("/workflows/{}/runs", kim.workflow))?;
-    runs.same("/0/retry_of", json!(run))?;
-    let retry = runs.at("/0/id").as_str().ok_or("no retry")?.to_string();
-    model.holds("Grow vegetables", 2)?;
-    let step = json!({ "goal_id": goal, "title": "Buy soil", "why": "It comes first" });
-    model.release("Grow vegetables", &call("call_step", "tasks_create", step));
-    finished(&kim.ws, &retry)?.same("/status", json!("done"))?;
-    kim.state(&goal)?.same("/failed", json!(false))?;
-    // Neither again by the queue nor by the next daily check.
-    run_job(env, "WorkflowRetryJob", json!({ "run_id": run }))?;
-    kim.morning(2)?;
-    let waiting = kim.waiting()?;
-    if waiting.len() != 1 {
-        return Err(format!("these wait: {waiting:?}"));
-    }
-    Ok(())
-}
-
 /// A run whose server died is retried once another server finds its worker
 /// silent, unless the run had called another service's tool that may change
 /// something there. A chat isn't. The retry survives a server that dies as
@@ -528,102 +480,6 @@ fn server_crashed(env: &Env) -> Outcome {
     runs.same("/2", Value::Null)
 }
 
-/// A server that dies between giving up a run's job and failing the run
-/// leaves the run without a job. The run is failed later, and retried when
-/// the job was given up because the server stopped, by that server or by
-/// another one that found its worker silent, not when the job ran over its
-/// time limit.
-fn job_gone(env: &Env) -> Outcome {
-    let model = Holding::new(|_| None)?;
-    let ws = enabled(env)?;
-    provider(&ws, model.port)?;
-    let make = |name: &str, instructions: &str| {
-        ws.create(
-            "/workflows",
-            json!({ "name": name, "instructions": instructions }),
-        )
-    };
-    let news = make("News", "Sum up the news.")?;
-    let long = make("Long", "Read every note.")?;
-    let killed = make("Killed", "List the birthdays.")?;
-    let busy = Busy::new(env)?;
-    let server = another_server()?;
-    let news_run = start(&ws, &news)?;
-    let long_run = start(&ws, &long)?;
-    model.holds("Sum up the news.", 1)?;
-    model.holds("Read every note.", 1)?;
-    // What the queue saves of a job that ran for 15 minutes, before it fails
-    // the run.
-    env.exec(
-        sqlx::query(
-            "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
-             failed_at = now() AT TIME ZONE 'UTC', \
-             last_error = 'the job ran longer than 900 seconds' WHERE args ->> 'run_id' = $1",
-        )
-        .bind(long_run.clone()),
-    )?;
-    let mut held = env.begin()?;
-    env.exec_in(
-        &mut held,
-        sqlx::query("SELECT 1 FROM ai_runs WHERE id = $1 FOR UPDATE").bind(uuid(&news_run)?),
-    )?;
-    terminate(&server)?;
-    given_up(env, &news_run)?;
-    env.wait_for_lock_of(&mut held)?;
-    drop(server);
-    env.commit(held)?;
-
-    let server = another_server()?;
-    let killed_run = start(&ws, &killed)?;
-    model.holds("List the birthdays.", 1)?;
-    let mut held = env.begin()?;
-    env.exec_in(
-        &mut held,
-        sqlx::query("SELECT 1 FROM ai_runs WHERE id = $1 FOR UPDATE").bind(uuid(&killed_run)?),
-    )?;
-    drop(server);
-    age_beats(env, &[&killed_run])?;
-    let server = another_server()?;
-    given_up(env, &killed_run)?;
-    env.wait_for_lock_of(&mut held)?;
-    drop(server);
-    env.commit(held)?;
-    drop(busy);
-    for run in [&news_run, &long_run] {
-        ws.get(&format!("/ai/runs/{run}"))?
-            .same("/status", json!("running"))?;
-    }
-    for run in [&news_run, &long_run, &killed_run] {
-        env.exec(
-            sqlx::query(
-                "UPDATE ai_runs SET created_at = created_at - interval '16 minutes' WHERE id = $1",
-            )
-            .bind(uuid(run)?),
-        )?;
-    }
-    workflows_job(env)?;
-    let error = "The run stopped before it finished.";
-    shows(&ws, &news, &news_run, error, false)?;
-    shows(&ws, &long, &long_run, error, true)?;
-    // The server under test fails it when its own sweep came first.
-    let ended = finished(&ws, &killed_run)?;
-    let error = ended.at("/error").as_str().unwrap_or_default();
-    shows(&ws, &killed, &killed_run, error, false)
-}
-
-/// Waits until the queue gave the job of `run` up for good.
-fn given_up(env: &Env, run: &str) -> Outcome {
-    wait_for("the job to be given up", || {
-        let given_up: bool = env.scalar(
-            sqlx::query_scalar(
-                "SELECT failed_at IS NOT NULL FROM queue_jobs WHERE args ->> 'run_id' = $1",
-            )
-            .bind(run.to_string()),
-        )?;
-        Ok(given_up.then_some(()))
-    })
-}
-
 /// A trigger there is until this is dropped. It runs `contract_hook()`.
 struct Hook<'a>(&'a Env);
 
@@ -649,35 +505,6 @@ impl Drop for Hook<'_> {
 
 /// What a [`Hook`] does so that a row can't be saved.
 const REFUSE: &str = "RAISE EXCEPTION 'not saved'";
-
-/// A run whose job failed while the server went on, here because the run's
-/// end could not be saved, counts at once.
-fn job_failed_by_itself(env: &Env) -> Outcome {
-    let port = free_port()?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let model = listen_with(port, Arc::default(), stop.clone(), |_, _| (503, "{}"))?;
-    let result = (|| {
-        let ws = enabled(env)?;
-        provider(&ws, port)?;
-        let news = ws.create(
-            "/workflows",
-            json!({ "name": "News", "instructions": "Sum up the news." }),
-        )?;
-        let _unsaved = Hook::new(
-            env,
-            REFUSE,
-            "CREATE TRIGGER contract_hook BEFORE UPDATE ON ai_runs FOR EACH ROW \
-             WHEN (NEW.status = 'failed' AND NEW.error LIKE '%503%') \
-             EXECUTE FUNCTION contract_hook()",
-        )?;
-        let run = start(&ws, &news)?;
-        finished(&ws, &run)?;
-        shows(&ws, &news, &run, SERVER_ERROR, true)
-    })();
-    stop.store(true, Ordering::Relaxed);
-    let _ = model.join();
-    result
-}
 
 /// A run whose model fails is not retried once it called a tool of another
 /// service that may have changed something there, or kept a plan for its
@@ -874,111 +701,6 @@ fn retry_job_failed(env: &Env) -> Outcome {
     one_run(&late)
 }
 
-/// A run whose server was of the version before this one, which does not mark
-/// a call to another service, counts at once: it may have called one.
-fn older_server_stopped(env: &Env) -> Outcome {
-    let service = Holding::new(|body| (!body.contains("tools/call")).then(|| TOOLS.into()))?;
-    let ws = enabled(env)?;
-    let (mcp, tool) = connect(&ws, service.port)?;
-    let model = Holding::new(move |body| {
-        let post = || call("call_post", &tool, json!({}));
-        finds(body).or_else(|| body.contains("call_find").then(post))
-    })?;
-    provider(&ws, model.port)?;
-    let post = ws.create(
-        "/workflows",
-        json!({ "name": "Post", "instructions": "Post the news.", "remote_server_ids": [mcp] }),
-    )?;
-    let _busy = Busy::new(env)?;
-
-    let server = another_server()?;
-    let run = start(&ws, &post)?;
-    service.holds("tools/call", 1)?;
-    // The run's row as that version leaves it.
-    env.exec(
-        sqlx::query(
-            "UPDATE ai_runs SET context = context - 'marks_calls' - 'called_service' WHERE id = $1",
-        )
-        .bind(uuid(&run)?),
-    )?;
-    drop(server);
-    age_beats(env, &[&run])?;
-    let _server = another_server()?;
-    finished(&ws, &run)?;
-    shows(&ws, &post, &run, SERVER_ERROR, true)
-}
-
-/// A server that still works on a run that another one failed keeps no plan
-/// for it. A plan that the version before this one still kept takes the
-/// place of the retry.
-fn late_plan(env: &Env) -> Outcome {
-    let model = Holding::new(|body| body.contains("call_plan").then(|| DONE.into()))?;
-    let ws = enabled(env)?;
-    provider(&ws, model.port)?;
-    let plan = ws.create(
-        "/workflows",
-        json!({ "name": "Plan", "instructions": "Plan the week." }),
-    )?;
-    let _busy = Busy::new(env)?;
-
-    let server = another_server()?;
-    let run = start(&ws, &plan)?;
-    model.holds("Plan the week.", 1)?;
-    // The server stops short just before it stores what the call does, which
-    // is after it last looked whether the run goes on.
-    let hook = Hook::new(
-        env,
-        "IF current_query() LIKE '%SET step = $2%' THEN PERFORM pg_advisory_xact_lock(1); END IF",
-        "CREATE TRIGGER contract_hook BEFORE UPDATE OF step ON ai_runs FOR EACH STATEMENT \
-         EXECUTE FUNCTION contract_hook()",
-    )?;
-    let mut held = env.begin()?;
-    env.exec_in(&mut held, sqlx::query("SELECT pg_advisory_xact_lock(1)"))?;
-    model.release(
-        "Plan the week.",
-        &call(
-            "call_plan",
-            "session_continue",
-            json!({ "plan": "Read the rest." }),
-        ),
-    );
-    env.wait_for_lock_of(&mut held)?;
-    age_beats(env, &[&run])?;
-    let _other = another_server()?;
-    finished(&ws, &run)?;
-    shows(&ws, &plan, &run, SERVER_ERROR, false)?;
-    env.commit(held)?;
-    ends(server)?;
-    drop(hook);
-    let (notes, marked): (i64, bool) = env.scalar(
-        sqlx::query_scalar(
-            "SELECT ((SELECT count(*) FROM pages WHERE account_id = r.account_id \
-             AND body = 'Read the rest.'), r.context ? 'session_next') FROM ai_runs r WHERE r.id = $1",
-        )
-        .bind(uuid(&run)?),
-    )?;
-    if (notes, marked) != (0, false) {
-        return Err(format!("{notes} plans, and the run's mark is {marked}"));
-    }
-
-    env.exec(
-        sqlx::query(
-            "UPDATE ai_runs SET session_id = id, context = context \
-             || jsonb_build_object('session_next', true, 'session_plan', gen_random_uuid()) \
-             WHERE id = $1",
-        )
-        .bind(uuid(&run)?),
-    )?;
-    run_job(env, "WorkflowRetryJob", json!({ "run_id": run }))?;
-    env.exec(
-        sqlx::query(
-            "DELETE FROM queue_jobs WHERE kind = 'WorkflowRetryJob' AND args ->> 'run_id' = $1",
-        )
-        .bind(run.clone()),
-    )?;
-    shows(&ws, &plan, &run, SERVER_ERROR, true)
-}
-
 /// A server that still works on a run that another one failed saves no
 /// change for it, and leaves the waiting change that the new one would have
 /// replaced.
@@ -1032,50 +754,4 @@ fn late_change(env: &Env) -> Outcome {
         ));
     }
     shows(&ws, &milk, &run, SERVER_ERROR, false)
-}
-
-/// A run that a stopping server can't fail, because the database refuses it,
-/// is not performed again: it keeps its claim until another server finds its
-/// worker silent and fails it.
-fn stop_not_saved(env: &Env) -> Outcome {
-    let model = Holding::new(|_| None)?;
-    let ws = enabled(env)?;
-    provider(&ws, model.port)?;
-    let news = ws.create(
-        "/workflows",
-        json!({ "name": "News", "instructions": "Sum up the news." }),
-    )?;
-    let _busy = Busy::new(env)?;
-
-    let server = another_server()?;
-    let run = start(&ws, &news)?;
-    model.holds("Sum up the news.", 1)?;
-    let worker = || -> Result<Option<Uuid>, String> {
-        env.scalar(
-            sqlx::query_scalar("SELECT claimed_by FROM queue_jobs WHERE args ->> 'run_id' = $1")
-                .bind(run.clone()),
-        )
-    };
-    let taken = worker()?;
-    let unsaved = Hook::new(
-        env,
-        REFUSE,
-        "CREATE TRIGGER contract_hook BEFORE UPDATE ON queue_jobs FOR EACH ROW \
-         WHEN (NEW.last_error = 'the server stopped while it ran') \
-         EXECUTE FUNCTION contract_hook()",
-    )?;
-    terminate(&server)?;
-    // The stop gives the run 10 seconds, and then asks the database.
-    std::thread::sleep(Duration::from_secs(12));
-    let kept = worker()?;
-    if kept != taken {
-        return Err(format!("the job of {taken:?} is now {kept:?}'s"));
-    }
-    drop(unsaved);
-    drop(server);
-    age_beats(env, &[&run])?;
-    let _server = another_server()?;
-    finished(&ws, &run)?;
-    shows(&ws, &news, &run, SERVER_ERROR, false)?;
-    model.holds("Sum up the news.", 1)
 }

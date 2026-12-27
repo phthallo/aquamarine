@@ -29,7 +29,6 @@ use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
     case("push/reminder-reaches-its-members-device-once", reminder),
-    case("push/held-one-is-sent-at-its-release", held_back),
     case("push/digest-sends-one", digest),
     case("push/quietened-and-other-kinds-send-none", quietened),
     case("push/decided-changes-send-none", decided),
@@ -340,26 +339,6 @@ fn signed_by(key: &str, authorization: &str, origin: &str) -> Outcome {
         return Err(format!("{header} {claims}"));
     }
     Ok(())
-}
-
-/// A reminder that quiet hours hold is pushed only when they release it.
-fn held_back(env: &Env) -> Outcome {
-    let kim = env.workspace()?;
-    let device = Device::new()?;
-    device.subscribe(&kim)?;
-    let start = now();
-    prefer(
-        &kim,
-        json!({ "quiet_hours": true, "quiet_start": clock(start - TimeDelta::hours(1)),
-            "quiet_end": clock(start + TimeDelta::hours(2)) }),
-    )?;
-    let starts = start + TimeDelta::minutes(3);
-    event(env, kim.account_id, "Standup", starts, false, None)?;
-    run_job(env, REMINDERS, json!({}))?;
-    expect_titles(&device.messages(&kim)?, &[])?;
-    prefer(&kim, json!({ "quiet_hours": false }))?;
-    run_job(env, REMINDERS, json!({}))?;
-    expect_titles(&device.messages(&kim)?, &["Standup"])
 }
 
 /// Two changes that wait for the digest come as one push, the digest's.

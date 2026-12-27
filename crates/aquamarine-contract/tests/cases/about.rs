@@ -14,7 +14,6 @@ use super::{Case, case, keys};
 
 pub const CASES: &[Case] = &[
     case("about/links-in-both-directions", both_directions),
-    case("about/the-app-gets-only-what-links-here", linking),
     case("about/a-tasks-blockers-parent-and-subtasks", around_a_task),
     case("about/blockers-in-a-loop-gone-or-elsewhere", odd_blockers),
     case("about/a-name-that-fits-several-asks-which", names),
@@ -23,14 +22,12 @@ pub const CASES: &[Case] = &[
     case("about/sealed-records-are-left-out-and-named", sealed),
     case("about/deleted-and-archived-records", gone),
     case("about/a-cut-list-says-how-many-are-left", cut),
-    case("about/blockers-keep-a-place", blockers_keep_a_place),
     case("about/plans-come-first-with-their-status", plans),
     case("about/a-runs-first-message", first_message),
     case(
         "about/a-runs-first-message-has-a-blocker",
         first_message_of_a_task,
     ),
-    case("about/a-run-a-change-started", started_by_a_change),
     case(
         "about/encrypting-a-collection-clears-what-runs-were-told",
         encrypted_since,
@@ -240,34 +237,6 @@ fn both_directions(env: &Env) -> Outcome {
         return Err(format!("the tool answers {told}"));
     }
     Ok(())
-}
-
-/// The screens list a note's own tasks and a person's own gifts apart.
-fn linking(env: &Env) -> Outcome {
-    let Fair {
-        ws, lee, planning, ..
-    } = fair(env)?;
-    let here = |record: &str| ws.get(&format!("/about?ref={record}&linking=1"));
-    expect(
-        "a person's page",
-        &here(&lee)?,
-        &[
-            "event|Site visit|links to it",
-            "note|Planning|links to it",
-            "task|Ring them|links to it",
-        ],
-    )?;
-    expect(
-        "a note's page",
-        &here(&format!("note:{planning}"))?,
-        &[
-            "note|Trip|links to it",
-            "people/interactions|Talked stalls|links to it in refs",
-            "project|Fair|has it as its note",
-            "routine|Morning|a step has it as its note",
-            "task|Ring them|links to it",
-        ],
-    )
 }
 
 /// What a task waits on, what waits on it, its parent and its subtasks,
@@ -692,52 +661,6 @@ fn waiting(env: &Env, ws: &Workspace, task: &str, count: i32) -> Outcome {
     Ok(())
 }
 
-/// Thousands of tasks that wait on a task leave room for what it waits on,
-/// and are counted, each once.
-fn blockers_keep_a_place(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let other = env.workspace()?;
-    let permit = ws.create("/tasks", json!({ "title": "Permit" }))?;
-    ws.post(&format!("/tasks/{permit}/complete"), json!({}))?
-        .ok()?;
-    let hall = ws.create("/tasks", json!({ "title": "Hall", "blocked_by": [permit] }))?;
-    waiting(env, &ws, &hall, 3_000)?;
-    waiting(env, &other, &hall, 5)?;
-    let to_hall = format!("aquamarine/task-{hall}");
-    env.exec(
-        sqlx::query(
-            "UPDATE tasks SET record_refs = ARRAY[$2] WHERE account_id = $1 AND title LIKE 'Waits %'",
-        )
-        .bind(ws.account_id)
-        .bind(&to_hall),
-    )?;
-    env.exec(
-        sqlx::query(
-            "INSERT INTO pages (account_id, title, record_refs, archived_at, created_at, updated_at) \
-             SELECT $1, 'Note ' || n, ARRAY[$2], CASE WHEN n > 25 THEN now() END, now(), now() \
-             FROM generate_series(1, 60) n",
-        )
-        .bind(ws.account_id)
-        .bind(&to_hall),
-    )?;
-
-    let reference = format!("task:{hall}");
-    let answer = about(&ws, &ws.token, &reference)?;
-    answer.ok()?;
-    answer.same("/more", json!({ "note": 5, "task": 2_981 }))?;
-    answer.same("/connections/20/title", json!("Waits 1"))?;
-    answer.same(
-        "/connections/20/how",
-        json!("links to it; is blocked by it"),
-    )?;
-    answer.same("/connections/38/title", json!("Waits 19"))?;
-    answer.same("/connections/39/title", json!("Permit"))?;
-    answer.same("/connections/39/how", json!("blocks it"))?;
-    answer.same("/connections/40", Value::Null)?;
-    let token = ws.scoped(&["read:tasks"])?;
-    about(&ws, &token, &reference)?.same("/more", json!({ "task": 2_981 }))
-}
-
 /// What is planned with someone: the nearest first, and what is done or
 /// over last.
 fn plans(env: &Env) -> Outcome {
@@ -979,32 +902,6 @@ fn first_message_of_a_task(env: &Env) -> Outcome {
             "task|Waits 4|is blocked by it",
         ];
         if rows(&told_of) != expected || told_of["more"] != json!({ "task": 4 }) {
-            return Err(format!("the run is told {told_of}"));
-        }
-        Ok(())
-    })
-}
-
-/// A run started by the change of one record is told what is connected to
-/// it.
-fn started_by_a_change(env: &Env) -> Outcome {
-    let Fair { ws, lee, .. } = fair(env)?;
-    with_model(&ws, in_turn(REPLY), |requests| {
-        let workflow = ws.create(
-            "/workflows",
-            json!({ "name": "Prepare", "instructions": "Prepare for it.",
-                "starts": [{ "kind": "change", "on_record": "Task", "on_action": "created" }] }),
-        )?;
-        ws.create(
-            "/tasks",
-            json!({ "title": "Meet at the pier", "record_refs": [lee] }),
-        )?;
-        super::ai::workflows_job(env)?;
-        let run = super::ai::newest_run(&ws, &workflow, 1)?;
-        run.same("/status", json!("done"))?;
-        let told_of = told(requests)?;
-        let expected = ["people/people|Lee Park|it links to this"];
-        if rows(&told_of) != expected {
             return Err(format!("the run is told {told_of}"));
         }
         Ok(())

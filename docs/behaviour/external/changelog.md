@@ -122,7 +122,7 @@ Options compared in writing for each choice:
 
 ## Open questions and verification
 
-- Kept tests: unit tests in `crates/aquamarine-server/src/routes/changelog.rs` (entry order, unsafe Markdown, empty page and feed, every notes file listed) and `download_and_changelog_pages_follow_the_releases` in `routes/download.rs`, which serves both pages from a stand-in GitHub. Contract cases `site/changelog` and `site/changelog-rss` in `crates/aquamarine-contract/tests/cases/site.rs`. `clients/app/test/about_whats_new.test.tsx` checks the address About opens.
+- Kept tests: unit tests in `crates/aquamarine-server/src/routes/changelog.rs` (entry order, unsafe Markdown, empty page and feed, every notes file listed) and `download_and_changelog_pages_follow_the_releases` in `routes/download.rs`, which serves both pages from a stand-in GitHub. Contract case `site/changelog-rss` in `crates/aquamarine-contract/tests/cases/site.rs`. `clients/app/test/about_whats_new.test.tsx` checks the address About opens.
 - **Not confirmed:** how feed readers show the relative links that notes files may contain.
 
 Drafted against Aquamarine commit `3ad2a890c842269cffaae303208914bd4ac90891` with the changelog changes on branch `wp/6.3-changelog`.

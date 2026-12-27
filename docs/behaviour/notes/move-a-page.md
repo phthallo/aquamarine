@@ -137,6 +137,6 @@ After any of these the user is left on the same screen and the page is in its ol
 
 - **Looks like a bug: position is never set.** The app has no way to put a page between two others, though the server stores a position. `clients/app/src/store.ts` `movePage`.
 - Touch dragging, scrolling the tree during a drag, and whether a move marks a published note as changed are not confirmed.
-- Kept tests: `clients/app/test/pages.test.tsx` "keeps sections at the top level and moves a folder's pages up when it is archived" is listed in [delete and restore a page](delete-and-restore-a-page.md). Server: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/create-folder` (nesting refusals such as "Parent must be empty for a section") and `pages/archive-folder-moves-children`. No kept test covers a drag in the client.
+- Kept tests: `clients/app/test/pages.test.tsx` "keeps sections at the top level and moves a folder's pages up when it is archived" is listed in [delete and restore a page](delete-and-restore-a-page.md). Server: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/create-invalid` (nesting refusals such as "Parent must be empty for a section") and `pages/archive-folder-moves-children`. No kept test covers a drag in the client.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

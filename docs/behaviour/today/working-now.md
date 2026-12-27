@@ -206,6 +206,6 @@ The columns have fixed widths, so every title is cut at the same point and the r
 
 ## Open questions and verification
 
-- Contract cases: `working/running-runs-with-steps-and-target`, `working/last-finished-runs`, `working/finished-counts-the-whole-session`, `working/finished-with-a-question`, `working/finished-with-a-dismissed-question`, `working/finished-with-a-failed-change`, `working/finished-same-failures-in-one-row`, `working/finished-dismissed-or-undone`, `working/finished-waiting-for-a-device`, `working/stop-ends-a-run-and-its-session`, `live/working-notice-for-its-member`.
+- Contract cases: `working/running-runs-with-steps-and-target`, `working/last-finished-runs`, `working/finished-with-a-dismissed-question`, `working/finished-with-a-failed-change`, `working/stop-ends-a-run-and-its-session`, `live/working-notice-for-its-member`.
 
 Verified against Aquamarine commit: Not yet verified against a running build.

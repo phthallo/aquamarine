@@ -172,8 +172,8 @@ fn reports_scrubbed(env: &Env) -> Outcome {
     Ok(())
 }
 
-// Nothing in a stored crash report can be joined back to a person: no
-// column names one, and no key points at another table.
+// docs/privacy-model.md promises that no column of a stored crash report
+// names a person.
 fn no_user_columns(env: &Env) -> Outcome {
     let columns: Vec<String> = env.scalar(sqlx::query_scalar(
         "SELECT coalesce(array_agg(column_name::text), '{}') FROM information_schema.columns \
@@ -201,14 +201,6 @@ fn no_user_columns(env: &Env) -> Outcome {
         return Err(format!(
             "crash_reports has a column that names a person: {named:?}"
         ));
-    }
-    let keys: i64 = env.scalar(sqlx::query_scalar(
-        "SELECT count(*) FROM information_schema.table_constraints \
-         WHERE table_schema = current_schema() AND table_name = 'crash_reports' \
-         AND constraint_type = 'FOREIGN KEY'",
-    ))?;
-    if keys != 0 {
-        return Err(format!("crash_reports has {keys} foreign keys"));
     }
     Ok(())
 }

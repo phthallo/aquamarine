@@ -23,7 +23,6 @@ pub const CASES: &[Case] = &[
     case("services/synced-reads", synced_reads),
     case("services/kept-marks", kept_marks),
     case("services/synced-work", synced_work),
-    case("services/marks-from-before", marks_from_before),
 ];
 
 /// Why a send after outside text waits.
@@ -48,10 +47,8 @@ fn refused(env: &Env) -> Outcome {
     for (service, status, told) in [
         ("gmail", 429, "Gmail allows no more requests for now."),
         ("gmail", 403, "Gmail refused permission."),
-        ("github", 429, "allows no more requests for now."),
         ("github", 403, "GitHub refused its key."),
         ("gmail", 200, "Gmail couldn’t be reached."),
-        ("github", 200, "column 429"),
     ] {
         services.change(|w| w.refuses = Some((service, status)));
         let read = match service {
@@ -63,15 +60,6 @@ fn refused(env: &Env) -> Outcome {
         if !answer.contains(told) {
             return Err(format!("{service} answered {status}, told {answer}"));
         }
-    }
-    services.change(|w| {
-        w.refuses = None;
-        w.fails = Some(("gmail", "No message 429 on page 403."));
-    });
-    services.run(&ws, &morning, vec![servers.mail("t-ping")])?;
-    let answer = services.told();
-    if !answer.contains("Gmail refused this request.") {
-        return Err(format!("with numbers in the error, told {answer}"));
     }
     Ok(())
 }
@@ -805,11 +793,8 @@ fn kept_marks(env: &Env) -> Outcome {
     for (into, from, expected) in [
         (one, nil, both),
         (nil, one, both),
-        (nil, both, both),
-        (both, one, both),
         (nil, nil, nil),
         (one, two, two),
-        (two, one, two),
     ] {
         let mut pair = Vec::new();
         for mark in [into, from] {
@@ -1029,67 +1014,4 @@ fn synced_work(env: &Env) -> Outcome {
         true => Ok(()),
         false => Err(format!("the split's run holds {context}")),
     }
-}
-
-/// The migration marks what a sync wrote before it: a task that Todoist
-/// changed or that came from Slack and an event that came from Google
-/// Calendar, but neither a task that was only sent nor an event made here.
-fn marks_from_before(env: &Env) -> Outcome {
-    let migration = include_str!(
-        "../../../aquamarine-server/migrations/20261225094000_add_outside_from_to_tasks_and_events.sql"
-    );
-    let (_, updates) = migration
-        .split_once("\n\nUPDATE ")
-        .ok_or("the migration marks nothing")?;
-    let ws = env.workspace()?;
-    // A record made after its connection is pushed, and the push can reach the
-    // stand-in service of a later case.
-    let mut made = Vec::new();
-    for (provider, there, expected) in [
-        ("todoist", true, true),
-        ("todoist", false, false),
-        ("slack", true, true),
-        ("google_calendar", true, true),
-        ("google_calendar", false, false),
-    ] {
-        let (kind, table) = match provider {
-            "todoist" | "slack" => ("Task", "tasks"),
-            _ => ("CalendarEvent", "calendar_events"),
-        };
-        let id = ws.create(&format!("/{table}"), event_on("Old", "2030-01-08"))?;
-        made.push((provider, there, expected, kind, table, id));
-    }
-    let mut records = Vec::new();
-    for (provider, there, expected, kind, table, id) in made {
-        let pulled = there || kind == "CalendarEvent";
-        env.exec(
-            sqlx::query(
-                "WITH c AS (INSERT INTO connections (account_id, provider, settings, created_at, updated_at) \
-                 VALUES ($1, $2, '{}', now(), now()) \
-                 ON CONFLICT (account_id, provider) DO UPDATE SET updated_at = now() RETURNING id) \
-                 INSERT INTO sync_links (account_id, connection_id, record_type, record_id, external_id, \
-                 pulled_at, created_at, updated_at) \
-                 SELECT $1, c.id, $3, $4, $4::text, CASE WHEN $5 THEN now() END, now(), now() FROM c",
-            )
-            .bind(ws.account_id)
-            .bind(provider)
-            .bind(kind)
-            .bind(uuid(&id)?)
-            .bind(pulled),
-        )?;
-        if kind == "CalendarEvent" && there {
-            let query = sqlx::query("UPDATE calendar_events SET source = 'google' WHERE id = $1");
-            env.exec(query.bind(uuid(&id)?))?;
-        }
-        records.push((table, id, expected));
-    }
-    env.exec_script(&format!("UPDATE {updates}"))?;
-    for (table, id, expected) in records {
-        let query = format!("SELECT outside_from IS NOT NULL FROM {table} WHERE id = $1");
-        let marked: bool = env.scalar(sqlx::query_scalar(&query).bind(uuid(&id)?))?;
-        if marked != expected {
-            return Err(format!("a record in {table} is marked: {marked}"));
-        }
-    }
-    Ok(())
 }

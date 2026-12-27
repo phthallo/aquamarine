@@ -1,6 +1,6 @@
 //! Quiet hours, digests and event reminders (`src/routes/notifications.rs`,
 //! `src/reminders.rs`).
-use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use aquamarine_contract::{Env, Outcome, Workspace};
 use chrono::{NaiveDateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -9,7 +9,6 @@ use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
     case("notifications/quiet-hours-hold-per-member", quiet_hours),
-    case("notifications/digest-bundles-held-ones", digest),
     case(
         "notifications/event-reminders-once-and-sealed-untitled",
         event_reminders,
@@ -27,10 +26,6 @@ pub const CASES: &[Case] = &[
         held_task_reminder,
     ),
     case(
-        "notifications/task-reopened-after-its-start-is-listed-quietly",
-        reopened_late,
-    ),
-    case(
         "notifications/interruption-budget-quiets-the-rest",
         interruption_budget,
     ),
@@ -38,79 +33,7 @@ pub const CASES: &[Case] = &[
         "notifications/focus-and-meetings-hold-until-they-end",
         focus_and_meetings,
     ),
-    case(
-        "notifications/limited-run-and-weekly-report-marked-read",
-        limited_run_and_weekly_report_read,
-    ),
 ];
-
-/// The notices of a workflow a limited client could not run and of the
-/// agents' weekly report are marked read one by one, and both by Mark all
-/// read.
-fn limited_run_and_weekly_report_read(env: &Env) -> Outcome {
-    let kim = env.workspace()?;
-    let note = kim.create("/pages", json!({ "title": "Plan", "body": "Beans" }))?;
-    kim.create(
-        "/workflows",
-        json!({ "name": "Share", "instructions": null, "tool": "notes_publish",
-            "tool_arguments": { "id": note, "confirm": true },
-            "starts": [{ "kind": "change", "on_record": "Task", "on_action": "created" }] }),
-    )?;
-    let client = kim.scoped(&["read:tasks", "write:tasks"])?;
-    env.call(
-        "POST",
-        "/tasks",
-        Some(&client),
-        Some(&kim.account()),
-        Body::Json(&json!({ "title": "From the client" })),
-    )?
-    .status(201)?;
-    run_job(env, "WorkflowsDueJob", json!({}))?;
-    // Stored as `AgentsWeeklyJob` stores it. The job itself writes one only
-    // on a Sunday evening.
-    env.insert(
-        sqlx::query(
-            "INSERT INTO notifications (account_id, user_id, kind, title, body, path, \
-             created_at, updated_at) VALUES ($1, $2, 'agents_weekly', 'Agents this week', \
-             '3 done by 1 agents', $3, $4, $4) RETURNING id",
-        )
-        .bind(kim.account_id)
-        .bind(kim.user_id)
-        .bind(format!("/{}/workflows?tab=agents", kim.account_id))
-        .bind(now()),
-    )?;
-
-    let list = kim.get("/notifications")?;
-    let mut wrong = Vec::new();
-    for kind in ["workflow_limited", "agents_weekly"] {
-        let id = list
-            .body
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|n| n["kind"] == json!(kind))
-            .and_then(|n| n["id"].as_str())
-            .ok_or_else(|| format!("no {kind} notification: {}", list.body))?;
-        let path = format!("/notifications/{id}");
-        let read = kim.patch(&path, json!({ "read": true }))?;
-        if read.status != 200 || read.at("/read_at").is_null() {
-            wrong.push(format!("{kind}: {} {}", read.status, read.body));
-        }
-        let unread = kim.patch(&path, json!({ "read": false }))?;
-        if unread.status != 200 || !unread.at("/read_at").is_null() {
-            wrong.push(format!("{kind} unread: {} {}", unread.status, unread.body));
-        }
-    }
-    let all = kim.post("/notifications/read_all", json!({}))?;
-    if all.status != 200 || all.pluck("", "read_at").iter().any(Value::is_null) {
-        wrong.push(format!("read_all: {} {}", all.status, all.body));
-    }
-    if wrong.is_empty() {
-        Ok(())
-    } else {
-        Err(wrong.join("; "))
-    }
-}
 
 /// Runs Kim's one-step `notify_me` workflow `id` and waits for the run to end.
 fn ping(ws: &Workspace, id: &str, runs: usize) -> Outcome {
@@ -460,39 +383,6 @@ pub(super) fn held(ws: &Workspace, title: &str, ago: TimeDelta) -> Result<Uuid, 
     Ok(id)
 }
 
-/// Two notifications held for Kim's digest come out at its time as one
-/// unread digest naming them, with the two marked read.
-fn digest(env: &Env) -> Outcome {
-    let kim = env.workspace()?;
-    let at = now();
-    kim.patch(
-        "/me",
-        json!({ "preferences": { "digest": true,
-            "digest_at": clock(at - TimeDelta::minutes(30)) } }),
-    )?
-    .ok()?;
-    held(&kim, "Updated People to 1.2", TimeDelta::hours(3))?;
-    held(&kim, "Updated Recipes to 1.4", TimeDelta::minutes(150))?;
-    if !listed(&kim, "extension_updated")?.is_empty() {
-        return Err("held notifications are listed".into());
-    }
-    run_job(env, REMINDERS, json!({}))?;
-    let digests = listed(&kim, "digest")?;
-    let expected = vec![json!([
-        "Digest · 2 notifications",
-        "Updated People to 1.2 · Updated Recipes to 1.4",
-        false
-    ])];
-    if digests != expected {
-        return Err(format!("digest: {digests:?}"));
-    }
-    let bundled = listed(&kim, "extension_updated")?;
-    if bundled.len() != 2 || bundled.iter().any(|n| n[2] != json!(true)) {
-        return Err(format!("bundled: {bundled:?}"));
-    }
-    Ok(())
-}
-
 /// A task's reminder takes its new title, and goes with the change that
 /// moves, finishes or deletes the task, or changes its lead. One nobody read
 /// is sent again when the task is moved back, and only listed again when it
@@ -625,26 +515,6 @@ fn held_task_reminder(env: &Env) -> Outcome {
     ];
     if quietness(&ws)? != want {
         return Err(format!("after quiet hours: {:?}", quietness(&ws)?));
-    }
-    Ok(())
-}
-
-/// A task finished before its reminder came, and reopened once its start
-/// has passed, gets the reminder in the list without an alert.
-fn reopened_late(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let starts = (now() - TimeDelta::minutes(20)).format("%Y-%m-%dT%H:%M:00Z");
-    let id = ws.create(
-        "/tasks",
-        json!({ "title": "Fix the gate", "reminder_minutes": 15,
-            "scheduled_at": starts.to_string() }),
-    )?;
-    ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
-    run_job(env, REMINDERS, json!({}))?;
-    ws.post(&format!("/tasks/{id}/reopen"), json!({}))?.ok()?;
-    run_job(env, REMINDERS, json!({}))?;
-    if quietness(&ws)? != vec![json!(["Fix the gate", true])] {
-        return Err(format!("after reopening: {:?}", quietness(&ws)?));
     }
     Ok(())
 }

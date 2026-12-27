@@ -147,7 +147,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** Today, the Needs you tab: a row "<person> · last talked about: <topic>, <day>" with Add and ✕, from the People pages agent (agents gallery, people). Add shows on the person's page under Last talked.
 - **Route:** `go today`
 - **Behaviour:** [people agents](behaviour/agents/people.md).
-- **Proof:** `cargo test -p aquamarine-core --lib people::`; `cargo test -p aquamarine-server --lib people_pages`; contract cases `people-pages/proposes-once`, `people-pages/sealed-skipped`, `people-pages/logged-once`, `people-pages/waits-once`, `people-pages/corrected-once`, `people-pages/accepted-once`; `needs_you.test.tsx` "shows each talk People pages found as its own row…"
+- **Proof:** `cargo test -p aquamarine-core --lib people::`; `cargo test -p aquamarine-server --lib people_pages`; contract cases `people-pages/proposes-once`, `people-pages/sealed-skipped`, `people-pages/logged-once`, `people-pages/waits-once`, `people-pages/corrected-once`; `needs_you.test.tsx` "shows each talk People pages found as its own row…"
 
 ### Activity
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip (with the Daily brief agent's line above the list, from `GET /api/v1/presence/away`), search, "Show more", Undo where it can work and a details sheet.
@@ -198,7 +198,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** a PDF or image link or embed in a note (click in read mode, Ctrl+click in the editor), or a file card on a canvas. The viewer's header has New version, History, and Highlights (PDF) or Annotate (image).
 - **Route:** none; a dialog over the note or canvas (`screens/file_view.tsx`, `screens/attachment_history.tsx`, `pdf/`, `canvas/annotate.ts`). Highlights are records of the Highlights extension (`community/highlights`).
 - **Behaviour:** [files](behaviour/notes/files.md).
-- **Proof:** contract cases `attachments/versions-keep-earlier-bytes`, `published/image-keeps-its-published-version`, `sealed/pdf-versions-and-highlights-stay-sealed`; `attachments.test.ts` "seals a new version of a sealed file …"; `pdf_highlights.test.ts`.
+- **Proof:** contract cases `attachments/versions-keep-earlier-bytes`, `sealed/pdf-versions-and-highlights-stay-sealed`; `attachments.test.ts` "seals a new version of a sealed file …"; `pdf_highlights.test.ts`.
 
 ### Tag
 - **Reach:** a tag chip on a task, note or card, or a tag in the sidebar or Settings Tags.
@@ -221,7 +221,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** sidebar items "Trackers", "Goals" and "Time" and "Orgs and places" in the menu of Collections once installed from Settings, Extensions; `&`/`entity:` in a note; the "Trackers", "Goals" and "Time this week" widgets; the Today check-in for a tracker set to ask; the command "Meetings: Make tasks from meeting notes" and the "Meeting notes" blueprint.
 - **Route:** `go ext/trackers`, `go ext/entities`, `go ext/goals`, `go ext/goals/time`; Meetings has none, it is a workflow.
 - **Behaviour:** [trackers](behaviour/extensions/trackers.md), [organisations and places](behaviour/extensions/entities.md), [goals and time](behaviour/extensions/goals.md), [meetings](behaviour/extensions/meetings.md); the report behind Time: [time report](behaviour/focus/time-report.md); options drawn in `docs/design/trackers-goals/`.
-- **Proof:** `extensions/trackers.test.ts`, `extensions/entities.test.ts`, `extensions/goals.test.ts`; contract cases `extensions/trackers-entities-goals`, `reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`, `meetings/tasks-from-action-items`, `meetings/tasks-sealed-refused`; the unit tests in `aquamarine-core` `meetings`.
+- **Proof:** `extensions/trackers.test.ts`, `extensions/entities.test.ts`, `extensions/goals.test.ts`; contract cases `reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`, `meetings/tasks-from-action-items`, `meetings/tasks-sealed-refused`; the unit tests in `aquamarine-core` `meetings`.
 
 ### Demo
 - **Reach:** `/demo` on the server, signed in or not; the whole app on sample data kept in the browser. Its bar's questions replay scripted AI answers.
@@ -426,4 +426,4 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ### Changelog
 - **Reach:** `/changelog` on the server; site footer Changelog; "What's new" on `/download`; Settings › About › What's new. Feed at `/changelog.rss`.
 - **Contains:** every published release, newest first, with `docs/changelog/<version>.md` above the git-cliff commit list. Behaviour: `docs/behaviour/external/changelog.md`.
-- **Proof:** `cargo test -p aquamarine-server --lib changelog download`; contract cases `site/changelog`, `site/changelog-rss`.
+- **Proof:** `cargo test -p aquamarine-server --lib changelog download`; contract cases `site/changelog-rss`.

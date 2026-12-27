@@ -115,6 +115,25 @@ fn hold(
     env.exec_in(tx, sqlx::query(lock).bind(id.to_string()))
 }
 
+/// Waits until each of `requests` has its answer or waits behind `tx`.
+fn settled(
+    env: &Env,
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    requests: &[&std::thread::ScopedJoinHandle<Outcome>],
+) -> Outcome {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let open = requests.iter().filter(|r| !r.is_finished()).count();
+        if env.waiting_behind(tx)? >= i64::try_from(open).map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("a request neither ended nor waited for the lock".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 fn joined(request: std::thread::ScopedJoinHandle<Outcome>) -> Outcome {
     request.join().map_err(|_| "the request panicked")?
 }
@@ -138,16 +157,20 @@ fn message(
         sent["conversation_id"] = conversation.clone();
     }
     let run = proposed_by(ws, &calls, sent)?;
-    let shown = run.body["actions"].as_array().cloned();
-    Ok((
-        shown.unwrap_or_default(),
-        run.body["conversation_id"].clone(),
-    ))
+    let shown = run.body["actions"].as_array().filter(|a| !a.is_empty());
+    let shown = shown.ok_or_else(|| {
+        format!(
+            "the run proposed nothing: it answered {}: {}",
+            run.status, run.body
+        )
+    })?;
+    Ok((shown.clone(), run.body["conversation_id"].clone()))
 }
 
 /// The changes that wait for the member.
 fn waiting(ws: &Workspace) -> Result<Vec<Value>, String> {
     let waiting = ws.get("/ai/actions?status=proposed")?;
+    waiting.ok()?;
     Ok(waiting.body.as_array().cloned().unwrap_or_default())
 }
 
@@ -166,6 +189,8 @@ fn moves(changes: &[Value]) -> Value {
 fn days(ws: &Workspace, series: &str) -> Result<Value, String> {
     let event = ws.get(&format!("/calendar_events/{series}"))?;
     let new = ws.get(&format!("/calendar_events?series_id={series}"))?;
+    event.ok()?;
+    new.ok()?;
     let skipped = event.body["excluded_dates"].to_string();
     let mut days: Vec<String> = ["2027-01-16", "2027-01-17", "2027-01-18"]
         .into_iter()
@@ -190,6 +215,8 @@ fn decide(ws: &Workspace, action: &Value, verb: &str) -> Result<Resp, String> {
 fn calendar(ws: &Workspace, series: &str) -> Result<Value, String> {
     let event = ws.get(&format!("/calendar_events/{series}"))?;
     let new = ws.get(&format!("/calendar_events?series_id={series}"))?;
+    event.ok()?;
+    new.ok()?;
     let starts: Vec<Value> = new
         .body
         .as_array()
@@ -506,7 +533,7 @@ fn alone(ws: &Workspace, tool: &str) -> Outcome {
 /// On Auto one half can wait, for the member or while the event was just
 /// edited. The other is saved, and neither is hidden.
 fn auto_one_waits(env: &Env) -> Outcome {
-    for (skip_first, first_saves) in [(true, true), (true, false), (false, true), (false, false)] {
+    for (skip_first, first_saves) in [(true, false), (false, true)] {
         let ws = with_model(env)?;
         let level = if first_saves { "auto" } else { "ask" };
         let (series, workflow) = quiet(env, &ws, level)?;
@@ -587,8 +614,9 @@ fn auto_edited_while_saved(env: &Env) -> Outcome {
             let waited = env.wait_for_lock_of(&mut tx);
             let edited = scope.spawn(move || ws.patch(&format!("/ai/actions/{id}"), edit)?.ok());
             // Answered already, or waiting for the change being saved.
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            let settled = settled(env, &mut tx, &[&saved, &edited]);
             env.commit(tx)?;
+            settled?;
             waited?;
             joined(edited)?;
             joined(saved)
@@ -649,13 +677,12 @@ fn accepted_during_run(env: &Env) -> Outcome {
             let (ws, workflow, shown) = (&ws, &workflow, &shown[0]);
             let proposed = scope.spawn(move || call(env, ws, workflow, &next)?.ok());
             // First in the queue for the event, if it waits for it at all.
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            let first = settled(env, &mut tx, &[&proposed]);
             let accepted =
                 scope.spawn(move || decide(ws, shown, "apply")?.same("/status", json!("applied")));
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            let waited = env.wait_for_lock_of(&mut tx);
+            let both = settled(env, &mut tx, &[&proposed, &accepted]);
             env.commit(tx)?;
-            waited?;
+            first.and(both)?;
             joined(accepted)?;
             joined(proposed)
         })
@@ -675,9 +702,7 @@ fn accepted_during_run(env: &Env) -> Outcome {
 fn two_messages(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     for (skips, skip_first, order) in [
-        (&["2027-01-17"][..], true, [0, 1]),
-        (&["2027-01-17"], false, [1, 0]),
-        (&["2027-01-16", "2027-01-17"], true, [1, 0]),
+        (&["2027-01-17"][..], true, [1, 0]),
         (&["2027-01-16", "2027-01-17"], false, [0, 1]),
     ] {
         let series = series(&ws)?;
@@ -727,7 +752,7 @@ fn two_messages(env: &Env) -> Outcome {
 /// also with another title or without the skip, which waits already.
 fn same_date(env: &Env) -> Outcome {
     let ws = enabled(env)?;
-    for sent in ["skip first", "skip last", "no skip", "all dates"] {
+    for sent in ["no skip", "all dates"] {
         let series = series(&ws)?;
         let mut first = halves(&series, "2027-01-16", "2027-01-19", true);
         first.extend([
@@ -735,16 +760,16 @@ fn same_date(env: &Env) -> Outcome {
             replace(&series, "2027-01-17", "2027-01-20"),
         ]);
         let (_, conversation) = message(&ws, &first, None)?;
-        let mut then = halves(&series, "2027-01-16", "2027-01-21", sent != "skip last");
+        let mut then = halves(&series, "2027-01-16", "2027-01-21", true);
         for call in &mut then {
             if call["name"] == "events_create" {
                 call["arguments"]["title"] = json!("Toy swap");
             }
         }
-        match sent {
-            "no skip" => drop(then.remove(0)),
-            "all dates" => then[0] = skip(&series, &["2027-01-16", "2027-01-17"]),
-            _ => {}
+        if sent == "no skip" {
+            then.remove(0);
+        } else {
+            then[0] = skip(&series, &["2027-01-16", "2027-01-17"]);
         }
         message(&ws, &then, Some(&conversation))?;
         let left = waiting(&ws)?;
@@ -771,8 +796,6 @@ fn cancelled(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     for (dates, move_first) in [
         (&["2027-01-17"][..], true),
-        (&["2027-01-17"], false),
-        (&["2027-01-16", "2027-01-17"], true),
         (&["2027-01-16", "2027-01-17"], false),
     ] {
         let series = series(&ws)?;

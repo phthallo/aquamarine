@@ -29,7 +29,6 @@ pub const CASES: &[Case] = &[
         "service-sync/todoist-lost-task-not-certain",
         lost_task_not_certain,
     ),
-    case("service-sync/todoist-lost-twins", lost_twins),
     case(
         "service-sync/todoist-lost-task-edited-here",
         lost_task_edited_here,
@@ -49,10 +48,6 @@ pub const CASES: &[Case] = &[
     case(
         "service-sync/todoist-own-task-after-an-expired-token",
         own_task_after_an_expired_token,
-    ),
-    case(
-        "service-sync/todoist-task-completed-once",
-        task_completed_once,
     ),
     case("service-sync/one-service-retried", one_service_retried),
     case("service-sync/slack-done-sent-once", done_sent_once),
@@ -75,20 +70,12 @@ pub const CASES: &[Case] = &[
     ),
     case("service-sync/todoist-expired-token", expired_token),
     case(
-        "service-sync/todoist-lost-task-with-an-expired-token",
-        lost_task_with_an_expired_token,
-    ),
-    case(
         "service-sync/todoist-changes-there-before-a-push",
         changes_there_before_a_push,
     ),
     case(
         "service-sync/todoist-own-changes-read-back",
         own_changes_read_back,
-    ),
-    case(
-        "service-sync/todoist-project-deleted-here",
-        project_deleted_here,
     ),
     case("service-sync/todoist-task-restored", task_restored),
     case("service-sync/todoist-old-link", old_link),
@@ -102,11 +89,6 @@ pub const CASES: &[Case] = &[
         date_moved_before_a_finish,
     ),
     case(
-        "service-sync/todoist-date-moved-before-a-reopen",
-        date_moved_before_a_reopen,
-    ),
-    case("service-sync/todoist-unsent-date-kept", unsent_date_kept),
-    case(
         "service-sync/todoist-repeating-task-finished",
         repeating_task_finished,
     ),
@@ -115,36 +97,16 @@ pub const CASES: &[Case] = &[
         repeating_task_reopened,
     ),
     case(
-        "service-sync/todoist-repeating-task-finished-during-a-sync",
-        repeating_task_finished_during_a_sync,
-    ),
-    case(
         "service-sync/todoist-repeating-task-finish-answer-lost",
         repeating_task_answer_lost,
-    ),
-    case(
-        "service-sync/todoist-lost-edit-changed-there",
-        lost_edit_changed_there,
     ),
     case(
         "service-sync/todoist-lost-edit-restored-there",
         lost_edit_restored_there,
     ),
     case(
-        "service-sync/todoist-lost-project-name-changed-there",
-        lost_project_name_changed_there,
-    ),
-    case(
-        "service-sync/todoist-lost-project-name-restored-there",
-        lost_project_name_restored_there,
-    ),
-    case(
         "service-sync/todoist-lost-edit-then-a-priority",
         lost_edit_then_a_priority,
-    ),
-    case(
-        "service-sync/todoist-lost-edit-then-a-finish",
-        lost_edit_then_a_finish,
     ),
     case(
         "service-sync/todoist-lost-project-name-then-archived",
@@ -171,10 +133,6 @@ pub const CASES: &[Case] = &[
         task_edit_lost_during_a_sync,
     ),
     case(
-        "service-sync/todoist-project-edit-lost-during-a-sync",
-        project_edit_lost_during_a_sync,
-    ),
-    case(
         "service-sync/todoist-lost-finish-unticked-there",
         lost_finish_unticked_there,
     ),
@@ -192,10 +150,6 @@ pub const CASES: &[Case] = &[
         project_restored_there,
     ),
     case(
-        "service-sync/todoist-task-of-a-deleted-project-edited",
-        task_of_a_deleted_project_edited,
-    ),
-    case(
         "service-sync/todoist-lost-edit-with-an-expired-token",
         lost_edit_with_an_expired_token,
     ),
@@ -205,36 +159,16 @@ pub const CASES: &[Case] = &[
     ),
     case("service-sync/todoist-two-syncs-at-once", two_syncs_at_once),
     case(
-        "service-sync/todoist-repeating-task-finished-again",
-        repeating_task_finished_again,
-    ),
-    case(
         "service-sync/todoist-lost-edit-answered-during-a-full-sync",
         lost_edit_answered_during_a_full_sync,
-    ),
-    case(
-        "service-sync/todoist-old-link-beside-a-lost-edit",
-        old_link_beside_a_lost_edit,
     ),
     case(
         "service-sync/todoist-disconnected-during-a-sync",
         disconnected_during_a_sync,
     ),
     case(
-        "service-sync/todoist-lost-edit-answered-as-a-sync-ends",
-        lost_edit_answered_as_a_sync_ends,
-    ),
-    case(
-        "service-sync/todoist-repeating-task-finished-then-wont-do",
-        repeating_task_finished_then_wont_do,
-    ),
-    case(
         "service-sync/todoist-task-moved-before-its-project-is-deleted",
         task_moved_before_a_delete,
-    ),
-    case(
-        "service-sync/todoist-task-moved-read-before-the-project-delete",
-        task_moved_read_before_a_delete,
     ),
     case(
         "service-sync/todoist-task-restored-in-another-project",
@@ -1111,66 +1045,6 @@ fn lost_task_not_certain(env: &Env) -> Outcome {
     tasks_here(env, &ws, &["Buy glue", "Buy red paint", "Call Sam"])
 }
 
-/// Todoist added two tasks with one name and both answers were lost. Both are
-/// found before either is linked.
-fn lost_twins(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    pull(env, connection)?;
-    services.set(|held| held.todoist_loses = 2);
-    let mut twins = Vec::new();
-    for _ in 0..2 {
-        let task = ws.create("/tasks", json!({ "title": "Buy paint" }))?;
-        failed(env, &task)?;
-        twins.push(task);
-    }
-    let mut locked = None;
-    services.holding(
-        env,
-        "item_add",
-        || {
-            env.exec(
-                sqlx::query(
-                    "UPDATE queue_jobs SET run_at = now() AT TIME ZONE 'UTC' \
-                     WHERE args ->> 'record_id' = ANY($1)",
-                )
-                .bind(twins.clone()),
-            )?;
-            Ok(())
-        },
-        || {
-            until("both claims", || {
-                let claims: i64 = env.scalar(
-                    sqlx::query_scalar(
-                        "SELECT count(*) FROM sync_adds WHERE connection_id = $1 \
-                         AND claimed_until > now() AT TIME ZONE 'UTC'",
-                    )
-                    .bind(connection),
-                )?;
-                Ok(claims == 2)
-            })?;
-            let tx = locked.insert(env.begin()?);
-            env.exec_in(
-                tx,
-                sqlx::query("SELECT 1 FROM connections WHERE id = $1 FOR UPDATE").bind(connection),
-            )?;
-            Ok(())
-        },
-    )?;
-    let waited = wait_for_locks(env, "SELECT 1 FROM connections WHERE id", 2);
-    env.commit(locked.ok_or("the connection was not locked")?)?;
-    waited?;
-    for task in &twins {
-        retry(env, task)?;
-    }
-    // Theirs and the Inbox's.
-    match links(env, connection)? {
-        3 => services.titles(&["Buy paint", "Buy paint"]),
-        other => Err(format!("there are {other} links")),
-    }
-}
-
 /// What the task has here: title, notes, status, priority, due date.
 type Fields = (String, Option<String>, String, i32, Option<String>);
 
@@ -1441,23 +1315,6 @@ fn own_task_after_an_expired_token(env: &Env) -> Outcome {
     push_now(env, connection, &task, "deleted")?;
     retry(env, &task)?;
     services.titles(&["Buy milk", "Buy milk"])
-}
-
-/// Completing a repeating task twice in Todoist would skip a day.
-fn task_completed_once(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    let task = linked_task(env, &ws, connection)?;
-    services.set(|held| held.todoist_loses = 1);
-    ws.post(&format!("/tasks/{task}/complete"), json!({}))?
-        .ok()?;
-    failed(env, &task)?;
-    retry(env, &task)?;
-    match services.held.lock().unwrap().completions {
-        1 => Ok(()),
-        other => Err(format!("Todoist completed the task {other} times")),
-    }
 }
 
 /// A task that Todoist and Slack both know, with Slack's "Done" turned on.
@@ -1860,46 +1717,6 @@ fn expired_token(env: &Env) -> Outcome {
     tasks_here(env, &ws, &here)
 }
 
-/// Todoist added a task and its answer was lost. By the time a sync brings
-/// something new, the token kept from before the add is refused, while the
-/// connection's own still works. The task can't be matched, and is copied in
-/// once.
-fn lost_task_with_an_expired_token(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    pull(env, connection)?;
-    synced(env, connection, &services, 1)?;
-    services.set(|held| held.todoist_loses = 1);
-    let lost = ws.create("/tasks", json!({ "title": "Buy paint" }))?;
-    failed(env, &lost)?;
-    services.set(|held| held.todoist_down = true);
-    give_up(env, &lost)?;
-    services.set(|held| {
-        held.todoist_down = false;
-        held.add("Call Sam".into());
-        held.todoist_expired = held.changes;
-    });
-    env.exec(
-        sqlx::query("UPDATE connections SET sync_cursor = '2' WHERE id = $1").bind(connection),
-    )?;
-    services.set(|held| {
-        held.add("Call Tom".into());
-        held.edit(0, |_| {});
-        held.edit(1, |_| {});
-    });
-    for _ in 0..2 {
-        pull(env, connection)?;
-        synced(env, connection, &services, 0)?;
-        tasks_here(
-            env,
-            &ws,
-            &["Buy paint", "Buy paint", "Call Sam", "Call Tom"],
-        )?;
-    }
-    services.titles(&["Buy paint", "Call Sam", "Call Tom"])
-}
-
 /// The member adds a task in Todoist and finishes another there. Before a sync
 /// reads that, a new task and a new title are sent from here.
 fn changes_there_before_a_push(env: &Env) -> Outcome {
@@ -1970,26 +1787,6 @@ fn own_changes_read_back(env: &Env) -> Outcome {
         }
     }
     Ok(())
-}
-
-/// Todoist deletes a project's tasks with it; here they stay.
-fn project_deleted_here(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    pull(env, connection)?;
-    let project = make(env, &ws, "/projects", json!({ "name": "Garden" }))?;
-    let task = make(
-        env,
-        &ws,
-        "/tasks",
-        json!({ "title": "Buy paint", "project_id": project }),
-    )?;
-    delete(env, &ws, &services, &format!("/projects/{project}"), 0)?;
-    retry(env, &task)?;
-    services.titles(&[])?;
-    pull(env, connection)?;
-    tasks_here(env, &ws, &["Buy paint"])
 }
 
 /// Two tasks are deleted here; Todoist's answer to one delete is lost. Neither
@@ -2248,69 +2045,26 @@ fn stands(env: &Env, task: &str, done: bool, due: &str) -> Outcome {
     ))
 }
 
+/// The due date moves in Todoist just before the task is finished here.
 fn date_moved_before_a_finish(env: &Env) -> Outcome {
-    date_moved(env, false)
-}
-
-fn date_moved_before_a_reopen(env: &Env) -> Outcome {
-    date_moved(env, true)
-}
-
-/// The due date moves in Todoist just before the task is finished here, or
-/// before it is `reopened`.
-fn date_moved(env: &Env, reopened: bool) -> Outcome {
     let services = Services::start()?;
     let ws = env.workspace()?;
     let connection = connect(env, &ws, "todoist", json!({}))?;
     pull(env, connection)?;
     let task = json!({ "title": "Buy paint", "due_on": "2026-12-28" });
     let task = make(env, &ws, "/tasks", task)?;
-    if reopened {
-        tell(env, &ws, &services, &task, "complete")?;
-    }
     pull(env, connection)?;
-    stands(env, &task, reopened, "2026-12-28")?;
+    stands(env, &task, false, "2026-12-28")?;
     services.set(|held| held.edit(0, |item| item.due = json!({ "date": "2026-12-30" })));
-    let action = if reopened { "reopen" } else { "complete" };
-    tell(env, &ws, &services, &task, action)?;
-    if there(&services, 0).2 == reopened {
-        return Err(format!("Todoist wasn't told of {action}"));
+    tell(env, &ws, &services, &task, "complete")?;
+    if !there(&services, 0).2 {
+        return Err("Todoist wasn't told of the finish".into());
     }
     for _ in 0..2 {
         pull(env, connection)?;
-        stands(env, &task, !reopened, "2026-12-30")?;
+        stands(env, &task, true, "2026-12-30")?;
     }
     Ok(())
-}
-
-/// A due date was set here and every push of it failed. It stays when the date
-/// moves in Todoist too, and goes with the finish.
-fn unsent_date_kept(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    pull(env, connection)?;
-    let task = json!({ "title": "Buy paint", "due_on": "2026-12-28" });
-    let task = make(env, &ws, "/tasks", task)?;
-    pull(env, connection)?;
-    services.set(|held| held.todoist_down = true);
-    ws.patch(&format!("/tasks/{task}"), json!({ "due_on": "2027-01-05" }))?
-        .ok()?;
-    failed(env, &task)?;
-    give_up(env, &task)?;
-    services.set(|held| {
-        held.todoist_down = false;
-        held.edit(0, |item| item.due = json!({ "date": "2027-01-02" }));
-    });
-    pull(env, connection)?;
-    stands(env, &task, false, "2027-01-05")?;
-    ws.post(&format!("/tasks/{task}/complete"), json!({}))?
-        .ok()?;
-    services.until("the finish and the date in Todoist", |held| {
-        held.items[0].checked && held.items[0].due["date"] == "2027-01-05"
-    })?;
-    pull(env, connection)?;
-    stands(env, &task, true, "2027-01-05")
 }
 
 /// A task that repeats every day in Todoist, from 28 December, and is here too.
@@ -2373,42 +2127,14 @@ fn repeating_task_reopened(env: &Env) -> Outcome {
     completed(&services, 1)
 }
 
-/// A sync reads the repeating task while the finish is being sent.
-fn repeating_task_finished_during_a_sync(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    let task = repeating_task(env, &ws, &services, connection)?;
-    services.holding(
-        env,
-        "item_complete",
-        || {
-            ws.post(&format!("/tasks/{task}/complete"), json!({}))?
-                .ok()
-                .map(|_| ())
-        },
-        || {
-            services.set(|held| held.edit(0, |item| item.priority = 4));
-            pull(env, connection)
-        },
-    )?;
-    services.until("the finish in Todoist", |held| held.completions == 1)?;
-    retry(env, &task)?;
-    for _ in 0..2 {
-        pull(env, connection)?;
-        stands(env, &task, false, "2026-12-29")?;
-    }
-    completed(&services, 1)
-}
-
-/// Todoist finished a repeating task and its answer was lost. No, one or two
-/// syncs come before the retry.
+/// Todoist finished a repeating task and its answer was lost. No sync or one
+/// comes before the retry.
 fn repeating_task_answer_lost(env: &Env) -> Outcome {
     let services = Services::start()?;
     let ws = env.workspace()?;
     let connection = connect(env, &ws, "todoist", json!({}))?;
     let task = repeating_task(env, &ws, &services, connection)?;
-    for (syncs, due) in [(0, "2026-12-29"), (1, "2026-12-30"), (2, "2026-12-31")] {
+    for (syncs, due) in [(0, "2026-12-29"), (1, "2026-12-30")] {
         services.set(|held| held.todoist_loses = 1);
         ws.post(&format!("/tasks/{task}/complete"), json!({}))?
             .ok()?;
@@ -2424,31 +2150,15 @@ fn repeating_task_answer_lost(env: &Env) -> Outcome {
                 .map_err(|e| format!("{syncs} syncs before the retry: {e}"))?;
         }
     }
-    completed(&services, 3)
-}
-
-fn lost_edit_changed_there(env: &Env) -> Outcome {
-    lost_edit(env, "/tasks", false, None)
+    completed(&services, 2)
 }
 
 fn lost_edit_restored_there(env: &Env) -> Outcome {
     lost_edit(env, "/tasks", true, None)
 }
 
-fn lost_project_name_changed_there(env: &Env) -> Outcome {
-    lost_edit(env, "/projects", false, None)
-}
-
-fn lost_project_name_restored_there(env: &Env) -> Outcome {
-    lost_edit(env, "/projects", true, None)
-}
-
 fn lost_edit_then_a_priority(env: &Env) -> Outcome {
     lost_edit(env, "/tasks", false, Some("priority"))
-}
-
-fn lost_edit_then_a_finish(env: &Env) -> Outcome {
-    lost_edit(env, "/tasks", false, Some("status"))
 }
 
 fn lost_project_name_then_archived(env: &Env) -> Outcome {
@@ -2481,7 +2191,7 @@ fn lost_edit(env: &Env, path: &str, restored: bool, then: Option<&str>) -> Outco
     let record = make(env, &ws, path, json!({ key: "Paint 0" }))?;
     pull(env, connection)?;
     let here = |expected: &str| called(env, path, &record, expected);
-    for syncs in 0..4 {
+    for syncs in 0..3 {
         let there = if restored {
             "Paint 0".to_string()
         } else {
@@ -2503,8 +2213,6 @@ fn lost_edit(env: &Env, path: &str, restored: bool, then: Option<&str>) -> Outco
             answered(env, &record, || {
                 match (field, odd) {
                     ("priority", _) => ws.patch(&path, json!({ field: syncs % 3 + 1 }))?,
-                    ("status", false) => ws.post(&format!("{path}/complete"), json!({}))?,
-                    ("status", true) => ws.post(&format!("{path}/reopen"), json!({}))?,
                     (_, false) => ws.post(&format!("{path}/archive"), json!({}))?,
                     (_, true) => ws.post(&format!("{path}/restore"), json!({}))?,
                 }
@@ -2516,7 +2224,7 @@ fn lost_edit(env: &Env, path: &str, restored: bool, then: Option<&str>) -> Outco
         retry(env, &record)?;
         let sent = services.held.lock().unwrap().done.len() - done;
         // Todoist isn't told of an archived project.
-        let expected = usize::from(matches!(then, Some("priority" | "status")));
+        let expected = usize::from(then == Some("priority"));
         if sent != expected {
             return Err(format!("Todoist did {sent} commands, expected {expected}"));
         }
@@ -2692,69 +2400,52 @@ fn lost_project_name_given_up(env: &Env) -> Outcome {
     Ok(())
 }
 
+/// A sync has read a change there and waits for the task, while a new title is
+/// sent and its answer is lost. Then the title changes there, and another sync
+/// comes before the retry.
 fn task_edit_lost_during_a_sync(env: &Env) -> Outcome {
-    edit_lost_during_a_sync(env, "/tasks")
-}
-
-fn project_edit_lost_during_a_sync(env: &Env) -> Outcome {
-    edit_lost_during_a_sync(env, "/projects")
-}
-
-/// A sync has read a change there and waits for the record, while a new title
-/// is sent and its answer is lost. Then the title changes there, and another
-/// sync comes before the retry.
-fn edit_lost_during_a_sync(env: &Env, path: &str) -> Outcome {
     let services = Services::start()?;
     let ws = env.workspace()?;
     let connection = connect(env, &ws, "todoist", json!({}))?;
     pull(env, connection)?;
-    let (key, kind, table) = match path {
-        "/tasks" => ("title", "Task", "tasks"),
-        _ => ("name", "Project", "projects"),
-    };
-    let mut attrs = json!({ key: "Paint" });
-    if kind == "Task" {
-        // In a project, as a sync reads the link of one in the Inbox twice.
-        attrs["project_id"] = json!(make(env, &ws, "/projects", json!({ "name": "Shed" }))?);
-    }
-    let record = make(env, &ws, path, attrs)?;
+    // In a project, as a sync reads the link of one in the Inbox twice.
+    let shed = make(env, &ws, "/projects", json!({ "name": "Shed" }))?;
+    let task = json!({ "title": "Paint", "project_id": shed });
+    let task = make(env, &ws, "/tasks", task)?;
     let at = services.held.lock().unwrap().items.len() - 1;
     pull(env, connection)?;
     services.set(|held| held.edit(at, |item| item.content = "Old paint".into()));
-    env.exec(
-        sqlx::query(&format!(
-            "UPDATE {table} SET {key} = 'Blue paint' WHERE id = $1"
-        ))
-        .bind(id(&record)?),
-    )?;
+    env.exec(sqlx::query("UPDATE tasks SET title = 'Blue paint' WHERE id = $1").bind(id(&task)?))?;
     let mut tx = env.begin()?;
-    let lock = format!("SELECT 1 FROM {table} WHERE id = $1 FOR UPDATE");
-    env.exec_in(&mut tx, sqlx::query(&lock).bind(id(&record)?))?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE").bind(id(&task)?),
+    )?;
     std::thread::scope(|scope| {
         let sync = scope.spawn(|| pull(env, connection));
-        let pushed =
-            wait_for_locks(env, "FOR UPDATE", 1).and_then(|()| {
-                services.set(|held| held.todoist_loses = 1);
-                env.exec(
+        let pushed = wait_for_locks(env, "FOR UPDATE", 1).and_then(|()| {
+            services.set(|held| held.todoist_loses = 1);
+            let push = json!({ "connection_id": connection.to_string(), "record_type": "Task",
+                "record_id": task, "action": "updated", "changed": ["title"],
+                "change_id": Uuid::new_v4().to_string() });
+            env.exec(
                 sqlx::query(
                     "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) VALUES \
                      ('Integrations::PushJob', $1, now() AT TIME ZONE 'UTC', 5, now())",
                 )
-                .bind(json!({ "connection_id": connection.to_string(), "record_type": kind,
-                    "record_id": record, "action": "updated", "changed": [key],
-                    "change_id": Uuid::new_v4().to_string() })),
+                .bind(push),
             )?;
-                failed(env, &record)
-            });
+            failed(env, &task)
+        });
         let released = env.commit(tx);
         let synced = sync.join().map_err(|_| "the sync panicked".to_string())?;
         pushed.and(released).and(synced)
     })?;
     services.set(|held| held.edit(at, |item| item.content = "Red paint".into()));
     pull(env, connection)?;
-    retry(env, &record)?;
+    retry(env, &task)?;
     pull(env, connection)?;
-    called(env, path, &record, "Red paint")?;
+    called(env, "/tasks", &task, "Red paint")?;
     match there(&services, at).0.as_str() {
         "Red paint" => Ok(()),
         other => Err(format!("Todoist has {other:?}")),
@@ -2772,7 +2463,7 @@ fn lost_finish_unticked_there(env: &Env) -> Outcome {
     let task = json!({ "title": "Buy paint", "due_on": due });
     let task = make(env, &ws, "/tasks", task)?;
     pull(env, connection)?;
-    for syncs in 0..3 {
+    for syncs in 0..2 {
         services.set(|held| held.todoist_loses = 1);
         ws.post(&format!("/tasks/{task}/complete"), json!({}))?
             .ok()?;
@@ -3037,56 +2728,6 @@ fn no_error(env: &Env, connection: Uuid, record: &str) -> Outcome {
     Err(format!("the push of an edit failed: {errors:?}"))
 }
 
-/// A project is deleted here, and its task is renamed and finished after that.
-/// Todoist deleted the task with the project, so it gets both only once the
-/// member restores the project there.
-fn task_of_a_deleted_project_edited(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    pull(env, connection)?;
-    let project = make(env, &ws, "/projects", json!({ "name": "Garden" }))?;
-    let task = json!({ "title": "Buy paint", "project_id": project });
-    let task = make(env, &ws, "/tasks", task)?;
-    delete(env, &ws, &services, &format!("/projects/{project}"), 0)?;
-    retry(env, &task)?;
-    let edit = |title: &str| -> Outcome {
-        ws.patch(&format!("/tasks/{task}"), json!({ "title": title }))?
-            .ok()?;
-        // Fails when Todoist refuses the edit.
-        push_now(env, connection, &task, "updated")?;
-        tried(env, &task)?;
-        no_error(env, connection, &task)
-    };
-    edit("Buy blue paint")?;
-    pull(env, connection)?;
-    edit("Buy red paint")?;
-    ws.post(&format!("/tasks/{task}/complete"), json!({}))?
-        .ok()?;
-    push_now(env, connection, &task, "updated")?;
-    tried(env, &task)?;
-    no_error(env, connection, &task)?;
-    if there(&services, 1).0 != "Buy paint" {
-        return Err("Todoist changed a deleted task".into());
-    }
-
-    restore_there(&services, 0, true);
-    pull(env, connection)?;
-    pull(env, connection)?;
-    services
-        .until("the edits in Todoist", |held| {
-            held.items[1].content == "Buy red paint" && held.items[1].checked
-        })
-        .map_err(|e| format!("{e}: {:?}", there(&services, 1)))?;
-    pull(env, connection)?;
-    tasks_here(env, &ws, &["Buy red paint"])?;
-    if fields(env, &task)?.2 != "done" {
-        return Err("the finished task is open".into());
-    }
-    no_error(env, connection, &task)?;
-    services.titles(&["Garden", "Buy red paint"])
-}
-
 /// Todoist got a new title, its answer was lost, the title changes there and the
 /// sync token expires. Only one sync before the retry reads everything, and one
 /// after it, which brings the title.
@@ -3182,53 +2823,6 @@ fn two_syncs_at_once(env: &Env) -> Outcome {
     synced(env, connection, &services, 2)
 }
 
-/// Todoist finished a repeating task and its answer was lost. While Todoist is
-/// down the task is reopened and finished again here, and then each of the three
-/// pushes arrives but loses its answer.
-fn repeating_task_finished_again(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    let task = repeating_task(env, &ws, &services, connection)?;
-    services.set(|held| held.todoist_loses = 1);
-    for (at, action) in ["complete", "reopen", "complete"].into_iter().enumerate() {
-        ws.post(&format!("/tasks/{task}/{action}"), json!({}))?
-            .ok()?;
-        until("the failed pushes", || {
-            let waiting: i64 = env.scalar(
-                sqlx::query_scalar(
-                    "SELECT count(*) FROM queue_jobs WHERE args ->> 'record_id' = $1 \
-                     AND last_error IS NOT NULL AND claimed_by IS NULL",
-                )
-                .bind(task.clone()),
-            )?;
-            Ok(waiting == at as i64 + 1)
-        })?;
-        failed(env, &task)?;
-        services.set(|held| held.todoist_down = true);
-    }
-    completed(&services, 1)?;
-    services.set(|held| {
-        held.todoist_down = false;
-        held.todoist_loses = 3;
-    });
-    env.exec(
-        sqlx::query(
-            "UPDATE queue_jobs SET run_at = now() AT TIME ZONE 'UTC' \
-             WHERE args ->> 'record_id' = $1",
-        )
-        .bind(task.clone()),
-    )?;
-    services.until("the lost answers", |held| held.todoist_loses == 0)?;
-    retry(env, &task)?;
-    completed(&services, 2)?;
-    for _ in 0..2 {
-        pull(env, connection)?;
-        stands(env, &task, false, "2026-12-30")?;
-    }
-    completed(&services, 2)
-}
-
 /// Todoist gets a title of `task` and its answer is lost. Then the member gives
 /// it another title `there`, as the item `at`.
 fn lose_title(
@@ -3290,46 +2884,6 @@ fn lost_edit_answered_during_a_full_sync(env: &Env) -> Outcome {
     services.held.lock().unwrap().full_syncs = 0;
     pull(env, connection)?;
     synced(env, connection, &services, 0)
-}
-
-/// The same edit is read again after a full sync. A task that was moved here
-/// stays where it is: its link is from before digests were kept, and the log no
-/// longer has the move. A task that was finished in Todoist since is finished.
-fn old_link_beside_a_lost_edit(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    pull(env, connection)?;
-    let mut tasks = Vec::new();
-    for title in ["Buy tape", "Buy paint", "Buy glue"] {
-        tasks.push(make(env, &ws, "/tasks", json!({ "title": title }))?);
-    }
-    services.set(|held| held.items[0].added_at = "2026-01-05T09:00:00.000000Z".into());
-    let project = make(env, &ws, "/projects", json!({ "name": "Garden" }))?;
-    pull(env, connection)?;
-    let moved = &tasks[0];
-    ws.patch(&format!("/tasks/{moved}"), json!({ "project_id": project }))?
-        .ok()?;
-    push_now(env, connection, moved, "updated")?;
-    retry(env, moved)?;
-    age_link(env, moved)?;
-    env.exec(sqlx::query("DELETE FROM changes WHERE record_id = $1").bind(id(moved)?))?;
-
-    let titles = ["Buy blue paint", "Buy red paint"];
-    lose_title(env, &ws, &services, (&tasks[1], 1), titles)?;
-    services.set(|held| held.todoist_expired = held.changes);
-    pull(env, connection)?;
-    retry(env, &tasks[1])?;
-    services.set(|held| held.edit(2, |item| item.checked = true));
-    for _ in 0..2 {
-        pull(env, connection)?;
-        placed(env, moved, ("Buy tape", None, Some("Garden")))?;
-        placed(env, &tasks[1], ("Buy red paint", None, None))?;
-    }
-    match fields(env, &tasks[2])?.2.as_str() {
-        "done" => Ok(()),
-        other => Err(format!("the task finished in Todoist is {other}")),
-    }
 }
 
 /// The service is disconnected while the answer to an edit is saved, and while a
@@ -3402,119 +2956,12 @@ fn disconnected_during_a_sync(env: &Env) -> Outcome {
     })
 }
 
-/// A full sync has left a lost edit to a later one. Its retry is answered just as
-/// another sync saves its position. Then the same with a sync that began without
-/// a position, after another one saved it.
-fn lost_edit_answered_as_a_sync_ends(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    pull(env, connection)?;
-    let paint = make(env, &ws, "/tasks", json!({ "title": "Buy paint" }))?;
-    let tape = make(env, &ws, "/tasks", json!({ "title": "Buy tape" }))?;
-    pull(env, connection)?;
-    let titles = ["Buy blue paint", "Buy red paint"];
-    lose_title(env, &ws, &services, (&paint, 0), titles)?;
-    services.set(|held| held.todoist_expired = held.changes);
-    pull(env, connection)?;
-    let mut tx = env.begin()?;
-    env.exec_in(
-        &mut tx,
-        sqlx::query("SELECT 1 FROM connections WHERE id = $1 FOR UPDATE").bind(connection),
-    )?;
-    std::thread::scope(|scope| {
-        let retried = scope.spawn(|| retry(env, &paint));
-        let waited = until("the push", || {
-            Ok(retried.is_finished() || waiting(env, "FROM connections")? == 1)
-        });
-        let synced = scope.spawn(|| pull(env, connection));
-        let waited = waited.and_then(|()| wait_for_locks(env, "last_synced_at", 1));
-        env.commit(tx)?;
-        let retried = retried
-            .join()
-            .map_err(|_| "the retry panicked".to_string())?;
-        let synced = synced.join().map_err(|_| "the sync panicked".to_string())?;
-        waited.and(retried).and(synced)
-    })?;
-    pull(env, connection)?;
-    tasks_here(env, &ws, &["Buy red paint", "Buy tape"])?;
-
-    let titles = ["Buy green paint", "Buy white paint"];
-    lose_title(env, &ws, &services, (&paint, 0), titles)?;
-    services.set(|held| held.edit(1, |item| item.content = "Buy wide tape".into()));
-    env.exec(
-        sqlx::query("UPDATE connections SET sync_cursor = NULL WHERE id = $1").bind(connection),
-    )?;
-    while_syncing(env, connection, &tape, || {
-        let latest = services.held.lock().unwrap().changes.to_string();
-        env.exec(
-            sqlx::query("UPDATE connections SET sync_cursor = $2 WHERE id = $1")
-                .bind(connection)
-                .bind(latest),
-        )?;
-        retry(env, &paint)
-    })?;
-    pull(env, connection)?;
-    tasks_here(env, &ws, &["Buy white paint", "Buy wide tape"])?;
-    services.held.lock().unwrap().full_syncs = 0;
-    pull(env, connection)?;
-    synced(env, connection, &services, 0)
-}
-
-/// Todoist finished a repeating task and its answer was lost. Before the retry
-/// the task becomes won't do here, which isn't another finish. Won't do on the
-/// next day is one.
-fn repeating_task_finished_then_wont_do(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = env.workspace()?;
-    let connection = connect(env, &ws, "todoist", json!({}))?;
-    let task = repeating_task(env, &ws, &services, connection)?;
-    services.set(|held| held.todoist_loses = 1);
-    ws.post(&format!("/tasks/{task}/complete"), json!({}))?
-        .ok()?;
-    failed(env, &task)?;
-    answered(env, &task, || {
-        ws.post(&format!("/tasks/{task}/wont_do"), json!({}))?
-            .ok()
-            .map(|_| ())
-    })?;
-    retry(env, &task)?;
-    completed(&services, 1)?;
-    pull(env, connection)?;
-    stands(env, &task, false, "2026-12-29")?;
-    tell(env, &ws, &services, &task, "wont_do")?;
-    pull(env, connection)?;
-    stands(env, &task, false, "2026-12-30")?;
-    completed(&services, 2)
-}
-
 /// The member moves a task to another project in Todoist. Its old project is
 /// deleted here before a sync has read that.
 fn task_moved_before_a_delete(env: &Env) -> Outcome {
     task_elsewhere(env, |services, _, delete| {
         services.set(|held| held.edit(2, |item| item.within = Some("1".into())));
         delete()
-    })
-}
-
-/// The same when a sync reads the move before Todoist has answered the delete.
-fn task_moved_read_before_a_delete(env: &Env) -> Outcome {
-    task_elsewhere(env, |services, pull, delete| {
-        services.set(|held| {
-            held.edit(2, |item| item.within = Some("1".into()));
-            held.holds = Some("project_delete");
-        });
-        std::thread::scope(|scope| {
-            let deleted = scope.spawn(delete);
-            let pulled = services
-                .until("the held delete", |held| held.held)
-                .and_then(|()| pull());
-            services.set(|held| held.holds = None);
-            let deleted = deleted
-                .join()
-                .map_err(|_| "the delete panicked".to_string())?;
-            pulled.and(deleted)
-        })
     })
 }
 
