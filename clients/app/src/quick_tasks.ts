@@ -1,12 +1,13 @@
 // What an entry's checkbox lines became, loaded only when it is needed: capture.ts is loaded at startup.
-import { taskLines, type CaptureMessage } from "./capture";
+import { taskLines, type CaptureChat, type CaptureMessage, type QuickAdded } from "./capture";
 import { taskAttrs } from "./composer_readings";
 import { isoDate } from "./format";
+import { addedTasks, notice, NOTHING, Partly } from "./notify";
 import { parseLine, type taskLinesOf } from "./quick_parse";
 import { captureLines } from "./store/shared";
 import { decisionsRead, recordDecision, removeDecisions, UNDONE_LINE } from "./suggest_decisions";
-import type { Store } from "./store";
-import type { Parsed, Task } from "./types";
+import { isLocal, type Store } from "./store";
+import type { Parsed, SuggestionDecision, Task } from "./types";
 
 // The server refuses text that ends in half an emoji.
 const cut = (text: string) => text.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "");
@@ -84,4 +85,38 @@ export async function takeBackUndone(store: Store, { pageId, written, text, sent
   if (!pageId || !written || !keys.size) return;
   const rows = (await decisionsRead(store, pageId)).filter((d) => d.data && keys.has(d.data.key) && new Date(d.created_at) < sent);
   if (rows.length && !store.stale(generation)) removeDecisions(store, pageId, rows);
+}
+
+// The notice that the lines of `added` became tasks, whose Undo takes them back.
+export function saidTasks(chat: CaptureChat, added: QuickAdded[], step: ReturnType<typeof addedTasks>) {
+  const { store } = chat;
+  const said = (n: number) => (n === 1 ? "Added 1 task" : `Added ${n} tasks`);
+  const lines = added.flatMap(({ message, ids, lines }) => ids.map((id, i) => ({ id, message, line: lines[i] })));
+  const count = (messages: CaptureMessage[], by: number) => {
+    for (const message of messages) message.tasks = Math.max(0, message.tasks + by);
+    for (const message of new Set(messages)) chat.update(message);
+  };
+  let undone: { id: string; message: CaptureMessage; task?: Task | undefined; pageId: string | null; rows: SuggestionDecision[] }[] = [];
+  notice({ text: said(lines.length), undo: { run: async () => {
+    // A create still being sent would otherwise be dropped from the queue
+    // here and saved on the server anyway.
+    if (lines.some(({ id }) => isLocal(store.serverId(id)))) await store.flush();
+    const before = lines.map((l) => ({ ...l, task: store.knownTask(store.serverId(l.id)) }));
+    const { kept } = await step.undo((ids) => {
+      const back = undone.filter((u) => ids.includes(u.id));
+      undone = undone.filter((u) => !back.includes(u));
+      for (const { pageId, rows } of back) if (pageId) removeDecisions(store, pageId, rows);
+      count(back.map((u) => u.message), 1);
+    });
+    undone = before.filter(({ id }) => !store.knownTask(store.serverId(id))).map(({ id, message, line, task }) => ({ id, message, task, ...dismissLine(store, message, line, task) }));
+    count(undone.map((u) => u.message), -1);
+    return new Partly(kept, said(undone.length));
+  }, redo: async () => {
+    await step.redo();
+    // Redo makes only a task that this device knew.
+    const redone = undone.filter((u) => u.task);
+    for (const { pageId, rows } of redone) if (pageId) removeDecisions(store, pageId, rows);
+    count(redone.map((u) => u.message), 1);
+    return redone.length ? new Partly(0, said(redone.length)) : NOTHING;
+  } } });
 }

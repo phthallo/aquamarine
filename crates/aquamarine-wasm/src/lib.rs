@@ -26,6 +26,7 @@ use aquamarine_core::plan;
 use aquamarine_core::provider_error::{self, Endpoint};
 use aquamarine_core::record_links;
 use aquamarine_core::recurrence::{Freq, Rule};
+use aquamarine_core::task_words::{self, Words};
 use aquamarine_core::untrusted;
 use aquamarine_core::workflow_steps;
 use chrono::{NaiveDate, Weekday};
@@ -339,6 +340,16 @@ pub fn daily_notes_on(query: &str, order: &str, titles: &str) -> Vec<u32> {
         .filter(|(title, _)| daily_title_matches(title, &patterns))
         .map(|(_, i)| i)
         .collect()
+}
+
+/// Whether one of `open`, the titles of open tasks, one per line, could be the
+/// task that a line names `title` (near_open.ts). All are folded, as
+/// `Words::of` needs them.
+#[wasm_bindgen]
+pub fn near_open(title: &str, open: &str) -> bool {
+    let words = Words::of(title);
+    open.split('\n')
+        .any(|open| task_words::same(open, title) || words.near(&Words::of(open)))
 }
 
 /// What goes of the memory note `note` with a request of `words`

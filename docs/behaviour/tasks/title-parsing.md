@@ -185,7 +185,7 @@ The same parser also says what else a typed line could be for, as a list of read
 
 **Extensions.** Extensions that call the parse endpoint need the scope that reads tasks.
 
-**AI and MCP.** No interaction. Parsing does not call a model.
+**AI and MCP.** Parsing does not call a model. In Today's write box, a line read as a task that [an open one may cover](../shell/composer.md#near-an-open-task) goes to the AI instead of becoming a task at once.
 
 **Notifications and webhooks.** No interaction. Parsing creates nothing.
 

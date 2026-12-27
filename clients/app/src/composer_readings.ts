@@ -44,6 +44,9 @@ export interface Readings extends Tasks {
   list: ComposerReading[];
   // Picked when the person has not picked one.
   fallback: ReadingId;
+  // What the line is made into when the AI can't read it, where an open task
+  // may cover it (near_open.ts).
+  instead?: ReadingId;
   // The line as one task, when `task` makes several of it.
   whole: Tasks | null;
   event: EventReading | null;

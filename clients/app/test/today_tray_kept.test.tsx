@@ -829,6 +829,38 @@ describe("today's tray photos and files", () => {
   });
 });
 
+describe("today's tray when an open task may cover the entry", () => {
+  it.each([
+    ["leaves it to the AI", false],
+    ["makes its task once when no run starts, in place of the entry", true]
+  ])("%s", async (_, refused) => {
+    const server = fakeServer({
+      today: "2026-11-03", tasks: [{ id: "t1", title: "Count the jar lids", status: "inbox", position: 1, tags: [] }],
+      pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T10:00:00Z" }]
+    });
+    server.me.user.ai_enabled = true;
+    const ai = fakeAi(server, []);
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) =>
+      refused && String(url).endsWith("/ai/runs") ? new Response(JSON.stringify({ error: "Too many runs." }), { status: 429 }) : ai.fetch(url, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    render(() => <DayTray store={store} nav={{ ...nav, ai: vi.fn(), aiThread: vi.fn() }} date="2026-11-03" offset={0} />);
+    const box = screen.getByRole("textbox");
+    fireEvent.focus(box);
+    fireEvent.input(box, { target: { value: "jar lids still need counting tomorrow" } });
+    await screen.findByRole("radio", { name: "Journal", checked: true });
+    fireEvent.keyDown(box, { key: "Enter" });
+    const body = () => server.state.pages.find((p: { id: string }) => p.id === "p1").body as string;
+    if (refused) await screen.findByRole("button", { name: "Undo" });
+    else await vi.waitFor(() => expect(store.captureChat.messages[0]?.run?.status).toBe("done"));
+    await vi.waitFor(() => expect(store.captureChat.messages).toHaveLength(refused ? 0 : 1));
+    await store.flush();
+    expect(server.state.tasks).toHaveLength(refused ? 2 : 1);
+    expect(body().includes("jar lids")).toBe(!refused);
+    store.stop();
+  });
+});
+
 describe("today's tray entry that the AI filed", () => {
   const at = "2026-11-01T10:00:00Z";
   const PAGES = [

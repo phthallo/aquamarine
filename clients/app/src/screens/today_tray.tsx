@@ -378,12 +378,14 @@ export function DayTray(props: {
   // takes focus or has words; a failed request keeps the last list.
   const [focused, setFocused] = createSignal(false);
   const [workflows, setWorkflows] = createSignal<{ account: string; list: Workflow[] } | null>(null);
+  const [near, setNear] = createSignal<(read: Readings) => Readings>();
   const account = createMemo(() => store().accountId ?? "");
   const wanted = createMemo(() => (aiOn() && !answering() && (focused() || !!draft().trim()) ? account() : null));
   createEffect(on(wanted, (account) => {
     if (account === null) return;
     const generation = props.store.generation;
     void props.store.api.workflows().then((list) => { if (!props.store.stale(generation)) setWorkflows({ account, list }); }, () => {});
+    void import("../near_open").then((m) => m.nearOpen(props.store)).then((near) => setNear(() => near), () => {});
   }));
   const ours = () => { const w = workflows(); return w?.account === account() ? w.list : null; };
   // As they were at the last keystroke, so an answer changes no pick.
@@ -393,7 +395,8 @@ export function DayTray(props: {
     wasm();
     const extensions = named().map((r) => ({ id: readingId(r), label: r.name, preview: previews.latest?.get(readingId(r)) ?? null }));
     const r = composerReadings(props.store, draft(), { ai: aiOn() && !hasPieces(), day: isToday() ? null : props.date, extensions, workflows: typedWith() ?? ours() ?? [], workflowsLate: !typedWith(), asking: asking() });
-    if (!hasPieces()) return r;
+    // A length tapped for the task picks the task.
+    if (!hasPieces()) return (isToday() && !box().length[0]() && near()?.(r)) || r;
     const list = r.list.filter((x) => x.id === "journal" || (tasksFor(r, x.id) && filesInTasks()));
     return { ...r, list, fallback: list.some((x) => x.id === r.fallback) ? r.fallback : "journal" };
   });
@@ -590,7 +593,9 @@ export function DayTray(props: {
       return written;
     }
     const chat = props.store.captureChat;
-    const sent = files.length || addresses.length ? chat.sendFiles(files, text, addresses) : chat.send(text);
+    const at = sentFrom();
+    const instead = !kept?.picked && r?.instead && tasksFor(r, r.instead);
+    const sent = files.length || addresses.length ? chat.sendFiles(files, text, addresses) : chat.send(text, { make: instead ? () => makeTasks(instead, null, [], [], at) : undefined });
     props.onSent?.(sent);
     return true;
   }
@@ -600,12 +605,12 @@ export function DayTray(props: {
     if (!host || !reading) return false;
     return attempt(() => host.runReading(reading, text));
   }
-  async function makeTasks(r: Parameters<typeof readTasks>[1], length: number | null, files: File[], addresses: string[]) {
-    const to = box();
-    const same = sameWorkspace();
+  // Where a record belongs, read at Enter: it can be made after the AI's refusal.
+  const sentFrom = () => ({ to: box(), same: sameWorkspace(), day: isToday() ? null : props.date });
+  async function makeTasks(r: Parameters<typeof readTasks>[1], length: number | null, files: File[], addresses: string[], { to, same, day } = sentFrom()) {
     const ids: string[] = [];
     const ok = await attempt(async () => {
-      const tasks = readTasks(props.store, r, isToday() ? null : props.date);
+      const tasks = readTasks(props.store, r, day);
       for (const f of tasks) {
         ids.push((await props.store.createTask({ ...taskAttrs(f), ...(length && tasks.length === 1 && !f.duration_minutes && { duration_minutes: length }) })).id);
         same();
