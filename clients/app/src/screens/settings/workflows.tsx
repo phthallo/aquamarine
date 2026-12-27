@@ -27,7 +27,7 @@ import { confirm, unsavedGuard } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
 import { inDemo } from "../../extensions/hosts";
-import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, startsPhrase, WorkflowBlocksForm, type BlocksDraft, type BlocksProblem, type Names } from "./workflow_blocks";
+import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, startsPhrase, tagGone, WorkflowBlocksForm, type BlocksDraft, type BlocksProblem, type Names } from "./workflow_blocks";
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
 import { autoSinceText, levelHint, LEVELS, setLevel as moveToLevel, type Level } from "../../workflow_levels";
 import { Segmented } from "~/ui/segmented";
@@ -68,7 +68,7 @@ function problemsOf(w: Workflow, names: Names, needsAi: boolean) {
   const missing = (w.starts ?? []).find((s) => s.missing);
   return [
     needsAi && w.enabled && "Use AI is off",
-    missing && (names.records?.some((r) => r.extension_id === missing.extension_id) ? "a start's collection is gone" : "a start's extension is no longer installed"),
+    missing && (tagGone(missing, names.records) ? "a start's tag was deleted" : names.records?.some((r) => r.extension_id === missing.extension_id) ? "a start's collection is gone" : "a start's extension is no longer installed"),
     w.conditions_gone?.length && "a condition names something that was deleted",
     w.warning?.message.replace(/\.$/, "")
   ].filter((p): p is string => !!p);
@@ -724,7 +724,7 @@ export function Workflows(props: {
     e.preventDefault();
     const mine = form;
     const ours = () => form === mine;
-    const problem = blocksProblem(draft, owned() ? null : editing());
+    const problem = blocksProblem(draft, owned() ? null : editing(), props.blocks?.records);
     batch(() => { setInvalid(problem); setRefused(null); });
     if (problem) return;
     let step = null;

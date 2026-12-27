@@ -607,6 +607,7 @@ async fn apply_sealed_note(
         Some(client) => changes.by_mcp_client(client),
         None => changes.by_agent(),
     }
+    changes.made_by_run(action.ai_run_id);
     let id = sealed.id.to_string();
     let saved = match base {
         None => {

@@ -1023,11 +1023,13 @@ pub(crate) async fn calendar_busy(
 }
 
 /// The places, as [`Conditions::placed`] gives them, of the conditions that
-/// name a tag, project or note no longer in the workspace.
+/// name a tag, project or note no longer in the workspace. The review of a
+/// `proposal` makes its tags, so it misses none.
 pub(crate) async fn gone(
     conn: &mut PgConnection,
     account: Uuid,
     conditions: Option<&Conditions>,
+    proposal: bool,
 ) -> Result<Vec<Vec<usize>>, sqlx::Error> {
     let Some(conditions) = conditions else {
         return Ok(Vec::new());
@@ -1066,7 +1068,7 @@ pub(crate) async fn gone(
     Ok(conditions
         .placed()
         .filter(|(_, condition)| match condition {
-            Condition::Tag(tag, _) => !tags.contains(tag),
+            Condition::Tag(tag, _) => !proposal && !tags.contains(tag),
             Condition::TaskProject(id) => !projects.contains(id),
             Condition::NoteFolder(id) => !pages.contains(id),
             Condition::TaskAssignee { user, .. } => !people.contains(user),
@@ -1093,47 +1095,7 @@ pub(crate) async fn problems(
                 record_field_problem(conn, account, field, test, starts).await?
             }
             Condition::Tag(tag, _) => {
-                let found: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM tags WHERE account_id = $1 AND name = $2)",
-                )
-                .bind(account)
-                .bind(tag)
-                .fetch_one(&mut *conn)
-                .await?;
-                // A tag no record has yet is made, so a workflow can wait
-                // for its first use. One a saved workflow already names was
-                // deleted since. Made inside the caller's transaction, so a
-                // refused save leaves no tag.
-                let named: bool = if found {
-                    false
-                } else {
-                    sqlx::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM workflows WHERE account_id = $1 \
-                         AND jsonb_path_exists(conditions, \
-                           '$.** ? (@.kind == \"tag\" && @.tag == $t)', jsonb_build_object('t', $2::text)))",
-                    )
-                    .bind(account)
-                    .bind(tag)
-                    .fetch_one(&mut *conn)
-                    .await?
-                };
-                if found {
-                    None
-                } else if !named {
-                    let mut changes = crate::changes::Changes::new(account);
-                    crate::tags::find_or_create(
-                        conn,
-                        &mut changes,
-                        account,
-                        std::slice::from_ref(tag),
-                    )
-                    .await?;
-                    // A tag's change starts no webhook or provider push.
-                    let _ = changes.save(&mut *conn).await?;
-                    None
-                } else {
-                    Some(format!("There is no tag named {tag} in this workspace"))
-                }
+                workflow_starts::tag_problem(conn, account, tag, true).await?
             }
             Condition::TaskProject(id) => {
                 let found: bool = sqlx::query_scalar(

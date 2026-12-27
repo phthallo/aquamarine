@@ -796,7 +796,7 @@ impl Save {
                     changes.changed_fields("Page", row.id, &["tags"]);
                 }
             }
-            let changed = tags::replace(conn, account, "Page", row.id, &ids).await?;
+            let changed = tags::replace(conn, changes, account, "Page", row.id, &ids).await?;
             if changed && before_columns.is_some() {
                 changes.updated("Page", row.id);
             }

@@ -252,6 +252,16 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-fixed-step", workflow_fixed_step),
     case("ai/workflows-agent-origin", workflow_agent_origin),
     case("ai/workflows-sync-echo", workflow_sync_echo),
+    case("ai/workflows-tag-starts", workflow_tag_starts),
+    case("ai/workflows-tag-reach", workflow_tag_reach),
+    case("ai/workflows-tag-allows", workflow_tag_allows),
+    case("ai/workflows-tag-session", workflow_tag_session),
+    case("ai/workflows-tag-listed", workflow_tag_listed),
+    case("ai/workflows-tag-keyed", workflow_tag_keyed),
+    case("ai/workflows-tag-writers", workflow_tag_writers),
+    case("ai/workflows-tag-names", workflow_tag_names),
+    case("ai/workflows-tag-old-save", workflow_tag_old_save),
+    case("ai/workflows-tag-proposal", workflow_tag_proposal),
     case("ai/workflows-change-kinds", workflow_change_kinds),
     case("ai/workflows-start-failures", workflow_start_failures),
     case("ai/workflows-daily-limit", workflow_daily_limit),
@@ -11778,7 +11788,17 @@ fn workflow_refusals(env: &Env) -> Outcome {
         ),
         (
             json!({ "name": "News", "instructions": "Go", "starts": [change_start("Page", "completed")] }),
-            "On action must be created, updated or deleted, or completed for a task",
+            "On action must be created, updated, deleted or tagged:<tag>, or completed for a task",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "starts": [change_start("Page", "tagged:")] }),
+            "On action must be created, updated, deleted or tagged:<tag>, or completed for a task",
+        ),
+        (
+            json!({ "name": "News", "instructions": "Go", "starts": [
+                change_start("Page", "tagged:To Read"), change_start("Page", "tagged:to-read"),
+            ] }),
+            "The same start can't be added twice",
         ),
         (
             json!({ "name": "News", "instructions": "Go", "starts": [
@@ -13911,9 +13931,9 @@ fn workflow_schedule(env: &Env) -> Outcome {
         "/workflow_blocks",
         json!({
             "records": [
-                { "record": "Task", "label": "task", "actions": ["created", "updated", "deleted", "completed"], "sealed": false },
-                { "record": "CalendarEvent", "label": "calendar event", "actions": ["created", "updated", "deleted"], "sealed": false },
-                { "record": "Page", "label": "note", "actions": ["created", "updated", "deleted"], "sealed": false },
+                { "record": "Task", "label": "task", "actions": ["created", "updated", "deleted", "completed"], "tagged": true, "sealed": false },
+                { "record": "CalendarEvent", "label": "calendar event", "actions": ["created", "updated", "deleted"], "tagged": true, "sealed": false },
+                { "record": "Page", "label": "note", "actions": ["created", "updated", "deleted"], "tagged": true, "sealed": false },
             ],
             "conditions": condition_kinds(),
         }),
@@ -14348,7 +14368,7 @@ fn workflow_on_change(env: &Env) -> Outcome {
         ws.post("/workflows", on_change("Task", "renamed"))?
             .refused(
                 422,
-                "On action must be created, updated or deleted, or completed for a task",
+                "On action must be created, updated, deleted or tagged:<tag>, or completed for a task",
             )?;
         let made = ws.post("/workflows", on_change("Task", "created"))?;
         made.status(201)?;
@@ -15286,6 +15306,1107 @@ fn workflow_sync_echo(env: &Env) -> Outcome {
     workflows_job(env)?;
     step_run(&ws, &id, 2)?;
     ws.delete(&format!("/workflows/{id}"))?.status(204)
+}
+
+/// A start on a tag starts once when a record gets the tag, whoever adds it:
+/// a person, an MCP client, another workflow or an accepted change, on every
+/// kind of record that has tags. Later edits, a tag gone again before it was
+/// read, its own changes, a rename and a merge start nothing. It follows both,
+/// answers `missing` once the tag is deleted, and an extension's workflow
+/// starts it with that extension's scopes only.
+fn workflow_tag_starts(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = listen_with(port, requests, stop.clone(), |_, _| (200, REPLY[0]))?;
+    let result = workflow_tag_starts_steps(env, port);
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+fn workflow_tag_starts_steps(env: &Env, port: u16) -> Outcome {
+    let ws = enabled(env)?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+    )?;
+    let mut manifest = json!({ "name": "CRM", "version": "1.0.0", "scopes": ["read:tasks", "write:tasks"],
+        "collections": { "contacts": { "schema": { "type": "object" } } },
+        "workflows": [{ "id": "sort", "name": "Sort", "purpose": "sort your tasks", "instructions": "Sort.",
+                        "trigger": "change", "on_record": "Task", "on_action": "tagged:inbox" }] });
+    ws.put("/extensions/crm", manifest.clone())?.status(200)?;
+    let task =
+        |title: &str, tags: &[&str]| ws.create("/tasks", json!({ "title": title, "tags": tags }));
+    let set = |task: &str, body: Value| ws.patch(&format!("/tasks/{task}"), body)?.status(200);
+    let early = task("Tagged before", &["ready", "soon"])?;
+    let id = ws.create("/workflows", watcher("Ready", "Task", "tagged:Ready"))?;
+    let path = format!("/workflows/{id}");
+    let waits_for = |tag: &str, missing: bool| -> Outcome {
+        let mut start = start_json(&change_start("Task", &format!("tagged:{tag}")));
+        start["missing"] = json!(missing);
+        let listed = ws.get("/workflows")?;
+        let mut found = listed.at("/0/starts/0").clone();
+        found
+            .as_object_mut()
+            .ok_or(format!("no start in {}", listed.body))?
+            .remove("id");
+        (found == start)
+            .then_some(())
+            .ok_or(format!("the start is {found}"))
+    };
+    waits_for("ready", false)?;
+    // `workflow` has `runs` runs once the wait between two has passed.
+    let started = |workflow: &str, what: &str, runs: usize| -> Outcome {
+        age_runs(env, workflow)?;
+        workflows_job(env)?;
+        if runs > 0 {
+            step_run(&ws, workflow, runs).map_err(|error| format!("{what}: {error}"))?;
+        } else if !workflow_runs(&ws, workflow)?.is_empty() {
+            return Err(format!("{what} started the workflow"));
+        }
+        Ok(())
+    };
+    let ran = |what: &str, runs: usize| started(&id, what, runs);
+
+    set(&early, json!({ "title": "Edited" }))?;
+    ran("an edit of a task that had the tag", 0)?;
+    let late = task("Tagged later", &[])?;
+    set(&late, json!({ "tags": ["work"] }))?;
+    ran("another tag", 0)?;
+    set(&late, json!({ "tags": ["work", "ready"] }))?;
+    set(&late, json!({ "title": "Edited before the job" }))?;
+    ran("the tag", 1)?;
+    set(&late, json!({ "title": "Edited again", "tags": ["ready"] }))?;
+    ran("an edit of the tagged task", 1)?;
+    set(&late, json!({ "tags": [] }))?;
+    ran("the tag taken off", 1)?;
+    set(&late, json!({ "tags": ["ready"] }))?;
+    set(&late, json!({ "tags": [] }))?;
+    ran("a tag gone again", 1)?;
+    set(&late, json!({ "tags": ["ready"] }))?;
+    ran("the tag added again", 2)?;
+    let made = task("Made with it", &["ready"])?;
+    ran("a task made with the tag", 3)?;
+
+    let agent = ws.scoped(&["read:tasks", "write:tasks"])?;
+    let update = |arguments: Value| -> Result<Value, String> {
+        let done = super::mcp::rpc(
+            &ws,
+            &agent,
+            "tools/call",
+            json!({ "name": "tasks_update", "arguments": arguments }),
+        )?;
+        done.same("/result/isError", json!(false))?;
+        Ok(done.at("/result/content/1/text").clone())
+    };
+    let by_client = task("From a client", &[])?;
+    for (arguments, told) in [
+        (
+            json!({ "id": by_client, "tags": ["ready"] }),
+            json!("This starts the workflow \"Ready\"."),
+        ),
+        (
+            json!({ "id": by_client, "tags": ["ready", "work"] }),
+            Value::Null,
+        ),
+    ] {
+        let got = update(arguments)?;
+        if got != told {
+            return Err(format!("the client was told {got}, not {told}"));
+        }
+    }
+    ran("a client's tag", 4)?;
+
+    // Added by the member, taken off, and added by the client: one run, though
+    // the two are read apart.
+    set(&by_client, json!({ "tags": [] }))?;
+    set(&by_client, json!({ "tags": ["ready"] }))?;
+    set(&by_client, json!({ "tags": [] }))?;
+    update(json!({ "id": by_client, "tags": ["ready"] }))?;
+    ran("the tag that two added", 5)?;
+    ran("the add that was undone", 5)?;
+
+    // A run's change to a record edited in the last 5 minutes waits.
+    let age_edits = || -> Outcome {
+        env.exec(
+            sqlx::query(
+                "UPDATE changes SET created_at = created_at - interval '6 minutes' WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )?;
+        Ok(())
+    };
+    // Workflows that tag a task with one tool, run by hand.
+    let tagger = |name: &str, level: &str, tool: &str, arguments: Value| {
+        ws.create(
+            "/workflows",
+            json!({ "name": name, "instructions": null, "level": level, "tool": tool,
+                    "tool_arguments": arguments }),
+        )
+    };
+    let run = |workflow: &str| -> Result<Value, String> {
+        age_edits()?;
+        ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
+        step_run(&ws, workflow, 1)
+    };
+    let by_run = task("From a workflow", &[])?;
+    run(&tagger(
+        "Tagger",
+        "auto",
+        "tasks_update",
+        json!({ "id": by_run, "tags": ["ready"] }),
+    )?)?;
+    ran("another workflow's tag", 6)?;
+    let accepted = task("Accepted", &[])?;
+    let asks = tagger(
+        "Asker",
+        "ask",
+        "tasks_update",
+        json!({ "id": accepted, "tags": ["ready"] }),
+    )?;
+    let action = run(&asks)?["actions"][0]["id"].clone();
+    ran("a change that waits", 6)?;
+    let action = action.as_str().ok_or("no change to accept")?.to_string();
+    ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    ran("an accepted change", 7)?;
+    // An Undo puts the tag back before the job reads the member's add.
+    let restored = task("Put back", &["ready"])?;
+    let clears = tagger(
+        "Clearer",
+        "auto",
+        "tasks_update",
+        json!({ "id": restored, "tags": [] }),
+    )?;
+    let cleared = run(&clears)?["actions"][0]["id"].clone();
+    let cleared = cleared.as_str().ok_or("no change to undo")?.to_string();
+    ws.post(&format!("/ai/actions/{cleared}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    ran("the undo", 8)?;
+
+    // Its own run tags the next task.
+    let own = task("Its own", &[])?;
+    ws.patch(
+        &path,
+        json!({ "level": "auto", "tool": "tasks_update", "tool_arguments": { "id": own, "tags": ["ready"] } }),
+    )?
+    .status(200)?;
+    task("Starts it", &["ready"])?;
+    age_edits()?;
+    ran("the tag", 9)?;
+    if ws.get(&format!("/tasks/{own}"))?.at("/tags") != &json!(["ready"]) {
+        return Err("its own run did not tag the task".into());
+    }
+    ran("its own tag", 9)?;
+
+    let tag_id = |name: &str| -> Result<String, String> {
+        ws.get("/settings/tags")?
+            .body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|tag| tag["name"] == json!(name))
+            .and_then(|tag| tag["id"].as_str().map(String::from))
+            .ok_or(format!("no tag {name}"))
+    };
+    let ready = tag_id("ready")?;
+    ws.patch(&format!("/settings/tags/{ready}"), json!({ "name": "go" }))?
+        .status(200)?;
+    waits_for("go", false)?;
+    set(&made, json!({ "title": "Edited after the rename" }))?;
+    ran("a rename", 9)?;
+    let merge = run(&tagger(
+        "Merger",
+        "ask",
+        "tags_merge",
+        json!({ "from": "go", "into": "soon" }),
+    )?)?;
+    let merge = merge["actions"][0]["id"]
+        .as_str()
+        .ok_or("no merge")?
+        .to_string();
+    ws.post(&format!("/ai/actions/{merge}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    waits_for("soon", false)?;
+    set(&made, json!({ "title": "Edited after the merge" }))?;
+    ran("a merge", 9)?;
+    ws.post(&format!("/ai/actions/{merge}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    waits_for("go", false)?;
+    ran("the undo of a merge", 9)?;
+
+    ws.delete(&format!("/settings/tags/{}", tag_id("go")?))?
+        .status(204)?;
+    waits_for("go", true)?;
+    ws.patch(&path, json!({ "name": "Renamed" }))?.status(200)?;
+    ws.patch(
+        &path,
+        json!({ "starts": [change_start("Task", "tagged:go"), change_start("Task", "created")] }),
+    )?
+    .refused(422, "There is no tag named go in this workspace")?;
+    ws.delete(&path)?.status(204)?;
+
+    let contact = json!({ "kind": "change", "on_record": "ExtensionRecord", "on_action": "tagged:ready",
+                          "extension_id": "crm", "collection": "contacts" });
+    for (start, records, body, tagged) in [
+        (
+            change_start("CalendarEvent", "tagged:ready"),
+            "/calendar_events",
+            json!({ "title": "Dentist", "starts_at": "2026-11-02T09:00:00Z", "ends_at": "2026-11-02T10:00:00Z" }),
+            json!({ "tags": ["ready"] }),
+        ),
+        (
+            change_start("Page", "tagged:ready"),
+            "/pages",
+            json!({ "title": "Plan" }),
+            json!({ "body": "Beans #ready" }),
+        ),
+        (
+            contact,
+            "/extensions/crm/records/contacts",
+            json!({ "data": { "name": "Sam" } }),
+            json!({ "tags": ["ready"] }),
+        ),
+    ] {
+        let mut waits = watcher("Kinds", "Task", "created");
+        waits["starts"] = json!([start]);
+        let id = ws.create("/workflows", waits)?;
+        let record = format!("{records}/{}", ws.create(records, body)?);
+        for (tags, runs) in [(false, 0), (true, 1), (true, 1)] {
+            if tags {
+                ws.patch(&record, tagged.clone())?.status(200)?;
+            }
+            started(&id, records, runs)?;
+        }
+    }
+
+    let sorts = ws.create(
+        "/workflows",
+        json!({ "name": "Sort", "instructions": "Sort it.", "starts": [change_start("Task", "tagged:ready")] }),
+    )?;
+    for (extension, limited_to) in [
+        (None, Value::Null),
+        (Some("crm"), json!(["read:tasks", "write:tasks"])),
+    ] {
+        let target = task("From an extension", &[])?;
+        let by = tagger(
+            "Extension",
+            "auto",
+            "tasks_update",
+            json!({ "id": target, "tags": ["ready"] }),
+        )?;
+        env.exec(
+            sqlx::query("UPDATE workflows SET extension_id = $2, extension_key = $2 WHERE id = $1")
+                .bind(Uuid::parse_str(&by).map_err(|e| e.to_string())?)
+                .bind(extension),
+        )?;
+        run(&by)?;
+        age_runs(env, &sorts)?;
+        workflows_job(env)?;
+        let newest = workflow_runs(&ws, &sorts)?
+            .first()
+            .cloned()
+            .unwrap_or_default();
+        if newest["limited_to"] != limited_to {
+            return Err(format!("a tag from {extension:?} started {newest}"));
+        }
+        newest_run(&ws, &sorts, if extension.is_some() { 2 } else { 1 })?;
+    }
+
+    // Setting up an extension's workflow makes the tag it waits for.
+    let set_up = ws.put("/workflows/extensions/crm/sort", json!({}))?;
+    set_up.same("/starts/0/on_action", json!("tagged:inbox"))?;
+    set_up.same("/starts/0/missing", json!(false))?;
+    // An update makes it again after a rename, and waits for it.
+    let tags = ws.get("/settings/tags")?;
+    let inbox = tags
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|tag| tag["name"] == json!("inbox"))
+        .and_then(|tag| tag["id"].as_str())
+        .ok_or("no tag inbox")?;
+    ws.patch(
+        &format!("/settings/tags/{inbox}"),
+        json!({ "name": "post" }),
+    )?
+    .status(200)?;
+    manifest["version"] = json!("1.1.0");
+    ws.put("/extensions/crm", manifest)?.status(200)?;
+    let updated = ws.put("/workflows/extensions/crm/sort", json!({}))?;
+    updated.same("/starts/0/on_action", json!("tagged:inbox"))?;
+    updated.same("/starts/0/missing", json!(false))
+}
+
+/// Runs `steps` against a model that answers each run's first request with a
+/// new task that has the tag `made`, and any other with "OK".
+fn with_task_model(steps: impl FnOnce(u16) -> Outcome) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = listen_with(port, requests, stop.clone(), move |request, _| {
+        if request.body.contains("\"role\":\"tool\"") {
+            return (200, REPLY[0]);
+        }
+        // Another title each time: a task that is there is not made again.
+        let arguments = json!({ "title": Uuid::new_v4().to_string(), "tags": ["made"] });
+        let call = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": null, "tool_calls": [{ "id": "call_make", "type": "function",
+            "function": { "name": "tasks_create", "arguments": arguments.to_string() } }] } }] });
+        (200, Box::leak(call.to_string().into_boxed_str()))
+    })?;
+    let result = steps(port);
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+fn add_model(ws: &Workspace, port: u16) -> Result<String, String> {
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+    )
+}
+
+/// A workflow that puts `tag` on `task` with its one tool when `start` says.
+fn tags_task(start: Value, task: &str, tag: &str, more: Value) -> Value {
+    let mut body = json!({
+        "name": format!("Tags {tag}"), "instructions": null, "level": "auto",
+        "tool": "tasks_update", "tool_arguments": { "id": task, "tags": [tag] }, "starts": [start],
+    });
+    for (key, value) in more.as_object().into_iter().flatten() {
+        body[key] = value.clone();
+    }
+    body
+}
+
+/// Runs the workflows' job and answers the one run of `workflow` once it has
+/// ended, with its context. Edits are aged first: a run's change to a record
+/// edited in the last 5 minutes waits.
+fn only_run(env: &Env, ws: &Workspace, workflow: &str) -> Result<(Value, Value), String> {
+    env.exec(
+        sqlx::query(
+            "UPDATE changes SET created_at = created_at - interval '6 minutes' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    workflows_job(env)?;
+    let run = step_run(ws, workflow, 1)?;
+    let id =
+        Uuid::parse_str(run["id"].as_str().ok_or("a run has no id")?).map_err(|e| e.to_string())?;
+    let context =
+        env.scalar(sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1").bind(id))?;
+    Ok((run, context))
+}
+
+/// Accepts the one change that `run` left waiting.
+fn accept_change(ws: &Workspace, run: &Value) -> Outcome {
+    let change = &run["actions"][0];
+    if change["status"] != json!("proposed") {
+        return Err(format!("the change does not wait: {run}"));
+    }
+    let id = change["id"].as_str().ok_or("a change has no id")?;
+    ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?
+        .same("/status", json!("applied"))
+}
+
+/// A run that a tag starts reaches no more than the run that added the tag,
+/// over three workflows and with each waiting change accepted by the member.
+/// The first is started by a limited token, a sync, or the member for an
+/// extension's workflow. The second is one tool step, whose run keeps no
+/// `limited_to` of its own.
+fn workflow_tag_reach(env: &Env) -> Outcome {
+    with_task_model(|port| {
+        let ws = enabled(env)?;
+        add_model(&ws, port)?;
+        ws.put(
+            "/extensions/crm",
+            json!({ "name": "CRM", "version": "1.0.0", "scopes": ["read:tasks", "write:tasks"] }),
+        )?
+        .status(200)?;
+        let tasks = json!(["read:tasks", "write:tasks"]);
+        let calendar = json!(["read:calendar", "write:calendar"]);
+        for (n, (starter, record, extension, reach)) in [
+            (
+                "token",
+                "Task",
+                None,
+                json!(["read:tasks", "write:tasks", "read:notes"]),
+            ),
+            ("token", "Task", Some("crm"), tasks.clone()),
+            ("person", "Task", Some("crm"), tasks.clone()),
+            ("slack", "Task", None, tasks.clone()),
+            ("todoist", "Task", None, tasks),
+            ("google_calendar", "CalendarEvent", None, calendar),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let way = format!("{starter} with {extension:?}");
+            let (one, two) = (format!("one-{n}"), format!("two-{n}"));
+            let target = ws.create("/tasks", json!({ "title": "Target" }))?;
+            let first = ws.create(
+                "/workflows",
+                tags_task(change_start(record, "created"), &target, &one, json!({})),
+            )?;
+            let start = change_start("Task", &format!("tagged:{one}"));
+            let second = ws.create("/workflows", tags_task(start, &target, &two, json!({})))?;
+            let third = ws.create(
+                "/workflows",
+                json!({ "name": "Third", "instructions": "Go.", "level": "auto", "fetches": true,
+                        "starts": [change_start("Task", &format!("tagged:{two}"))] }),
+            )?;
+            env.exec(
+                sqlx::query(
+                    "UPDATE workflows SET extension_id = $2, extension_key = $2 WHERE id = $1",
+                )
+                .bind(Uuid::parse_str(&first).map_err(|e| e.to_string())?)
+                .bind(extension),
+            )?;
+            let limited = ws.scoped(&["read:tasks", "write:tasks", "read:notes"])?;
+            let token = if starter == "token" {
+                &limited
+            } else {
+                &ws.token
+            };
+            let (path, body) = match record {
+                "Task" => ("/tasks", json!({ "title": "New" })),
+                _ => (
+                    "/calendar_events",
+                    json!({ "title": "Dentist", "starts_at": "2026-11-02T09:00:00Z", "ends_at": "2026-11-02T10:00:00Z" }),
+                ),
+            };
+            let made = env.call(
+                "POST",
+                path,
+                Some(token),
+                Some(&ws.account()),
+                Body::Json(&body),
+            )?;
+            made.status(201)?;
+            if !["token", "person"].contains(&starter) {
+                let id = aquamarine_contract::id_of(&made.body)?;
+                env.exec(
+                    sqlx::query(
+                        "UPDATE changes SET origin = 'sync', client = $2, writer_id = NULL, \
+                         writer_identity_id = NULL, writer_scopes = NULL WHERE record_id = $1",
+                    )
+                    .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?)
+                    .bind(starter),
+                )?;
+            }
+
+            let (run, context) = only_run(env, &ws, &first)?;
+            let limited = context["budget"] == json!("limited");
+            if limited != (starter != "person") {
+                return Err(format!("{way}: the first run has {context}"));
+            }
+            if limited {
+                accept_change(&ws, &run)?;
+            }
+            let (run, context) = only_run(env, &ws, &second)?;
+            if context["budget"] != json!("limited") || context["saves"] != json!(false) {
+                return Err(format!("{way}: the second run has {context}"));
+            }
+            accept_change(&ws, &run)?;
+            let (run, context) = only_run(env, &ws, &third)?;
+            if run["limited_to"] != reach
+                || context["budget"] != json!("limited")
+                || context["fetches"] != json!(false)
+                || context["saves"] != json!(false)
+            {
+                return Err(format!("{way}: the third run is {run} with {context}"));
+            }
+            // An event's sync reaches no tasks, so that run made no change.
+            let waits = json!(
+                "Waits for you because a tag from another AI run started this run with limited access."
+            );
+            if record == "Task" && run["actions"][0]["wait_reason"] != waits {
+                return Err(format!(
+                    "{way}: the third run's change is {}",
+                    run["actions"]
+                ));
+            }
+            // One that an extension owns can't be deleted.
+            env.exec(
+                sqlx::query("UPDATE workflows SET extension_id = NULL, extension_key = NULL WHERE account_id = $1")
+                    .bind(ws.account_id),
+            )?;
+            for workflow in [first, second, third] {
+                ws.delete(&format!("/workflows/{workflow}"))?.status(204)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The member's own run passes on its full scopes, and "Fetch web pages" and
+/// saving at once only when it had them itself, also once its change is
+/// accepted. What the member adds in the app's assistant holds nothing back.
+fn workflow_tag_allows(env: &Env) -> Outcome {
+    with_task_model(|port| {
+        let ws = enabled(env)?;
+        add_model(&ws, port)?;
+        let next = || {
+            ws.create(
+                "/workflows",
+                json!({ "name": "Next", "instructions": "Go.", "level": "auto", "fetches": true,
+                        "starts": [change_start("Task", "tagged:made")] }),
+            )
+        };
+        let asks = json!("Waits for you because the run that added the tag asks first.");
+        for (level, fetches) in [
+            ("auto", true),
+            ("auto", false),
+            ("ask", true),
+            ("ask", false),
+        ] {
+            let next = next()?;
+            let first = ws.create(
+                "/workflows",
+                json!({ "name": "First", "instructions": "Go.", "level": level, "fetches": fetches }),
+            )?;
+            ws.post(&format!("/workflows/{first}/run"), json!({}))?;
+            let run = step_run(&ws, &first, 1)?;
+            let saves = level == "auto";
+            if !saves {
+                accept_change(&ws, &run)?;
+            }
+            let (run, context) = only_run(env, &ws, &next)?;
+            let change = &run["actions"][0];
+            if !run["limited_to"].is_null()
+                || context.get("budget").is_some()
+                || context["fetches"] != json!(fetches)
+                || context["saves"] != json!(saves)
+                || change["status"] != json!(if saves { "applied" } else { "proposed" })
+                || change["wait_reason"] != if saves { Value::Null } else { asks.clone() }
+            {
+                return Err(format!("{level}, {fetches}: started {run} with {context}"));
+            }
+            for workflow in [first, next] {
+                ws.delete(&format!("/workflows/{workflow}"))?.status(204)?;
+            }
+        }
+        // A capture, which also shows that its tag starts the workflow.
+        let next = next()?;
+        let asked = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Make it", "context": { "capture": true } }),
+        )?;
+        finished(&ws, &aquamarine_contract::id_of(&asked.body)?)?.same("/status", json!("done"))?;
+        let (run, context) = only_run(env, &ws, &next)?;
+        if !run["limited_to"].is_null()
+            || context["fetches"] != json!(true)
+            || context["saves"] != json!(true)
+        {
+            return Err(format!("a capture's tag started {run} with {context}"));
+        }
+        Ok(())
+    })
+}
+
+/// A workflow on "Auto" with a key copy keeps the copy and reads with it when
+/// the run that added the tag asks first, and then asks too.
+fn workflow_tag_keyed(env: &Env) -> Outcome {
+    with_task_model(|port| {
+        let keyed = keyed_workflow(env, port, true)?;
+        let ws = &keyed.ws;
+        ws.put(&keyed.path(), keyed.body(&keyed.given(true))?)?
+            .status(200)?;
+        ws.create(
+            "/tasks",
+            json!({ "title": "Makes the tag", "tags": ["made"] }),
+        )?;
+        ws.patch(
+            &format!("/workflows/{}", keyed.workflow),
+            json!({ "starts": [change_start("Task", "tagged:made")] }),
+        )?
+        .status(200)?;
+        let task = ws.create("/tasks", json!({ "title": "Plan" }))?;
+        let start = json!({ "kind": "interval", "every_hours": 100 });
+        let first = ws.create(
+            "/workflows",
+            tags_task(start, &task, "made", json!({ "level": "ask" })),
+        )?;
+        ws.post(&format!("/workflows/{first}/run"), json!({}))?;
+        accept_change(ws, &step_run(ws, &first, 1)?)?;
+        let (run, context) = only_run(env, ws, &keyed.workflow)?;
+        if run["status"] != json!("done")
+            || context["keyed"] != json!(true)
+            || context["saves"] != json!(false)
+            || keyed.key()?.is_null()
+        {
+            return Err(format!("the keyed run is {run} with {context}"));
+        }
+        Ok(())
+    })
+}
+
+/// A session's later runs save and fetch only if the run before them could,
+/// and so does the retry of a run: a tag's hold is not lost with the plan
+/// note, the runs, or an edit of the workflow in between.
+fn workflow_tag_session(env: &Env) -> Outcome {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (stop, breaks) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let port = free_port()?;
+    let broken = breaks.clone();
+    let model = listen_with(port, Arc::default(), stop.clone(), move |request, _| {
+        let body = &request.body;
+        if body.contains("\"role\":\"tool\"") {
+            return (200, REPLY[0]);
+        }
+        let (tool, arguments) = if !body.contains("Long work.") {
+            let title = Uuid::new_v4().to_string();
+            ("tasks_create", json!({ "title": title, "tags": ["made"] }))
+        } else if broken.swap(false, Ordering::Relaxed) {
+            return (503, "{}");
+        } else if body.contains("run 2 of at most 8") {
+            (
+                "tasks_create",
+                json!({ "title": Uuid::new_v4().to_string() }),
+            )
+        } else {
+            ("session_continue", json!({ "plan": "Go on." }))
+        };
+        let call = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": null, "tool_calls": [{ "id": "call_1", "type": "function",
+            "function": { "name": tool, "arguments": arguments.to_string() } }] } }] });
+        (200, Box::leak(call.to_string().into_boxed_str()))
+    })?;
+    let ws = enabled(env)?;
+    let result = (|| {
+        add_model(&ws, port)?;
+        let tag = "Waits for you because the run that added the tag asks first.";
+        let session = "Waits for you because the session's last run asked first.";
+        let mut wrong = Vec::new();
+        for (what, first_level, reason) in [
+            ("both on Auto", "auto", None),
+            ("held", "ask", Some(tag)),
+            ("held, the plan archived", "ask", Some(tag)),
+            ("held, the run deleted", "ask", Some(session)),
+            ("held, then one tool", "ask", Some(tag)),
+            ("moved to Auto between the runs", "auto", Some(session)),
+            ("held, tried again", "ask", Some(tag)),
+        ] {
+            let level = match what {
+                "moved to Auto between the runs" => "ask",
+                _ => "auto",
+            };
+            let next = ws.create(
+                "/workflows",
+                json!({ "name": "Next", "instructions": "Long work.", "level": level, "fetches": true,
+                        "starts": [change_start("Task", "tagged:made")] }),
+            )?;
+            let first = ws.create(
+                "/workflows",
+                json!({ "name": "First", "instructions": "Go.", "level": first_level, "fetches": first_level == "auto" }),
+            )?;
+            ws.post(&format!("/workflows/{first}/run"), json!({}))?;
+            let run = step_run(&ws, &first, 1)?;
+            if first_level == "ask" {
+                accept_change(&ws, &run)?;
+            }
+            breaks.store(what == "held, tried again", Ordering::Relaxed);
+            let (run, context) = only_run(env, &ws, &next)?;
+            if context["saves"] != json!(first_level == "auto" && level == "auto") {
+                return Err(format!("{what}: the first run has {context}"));
+            }
+            let run = run["id"].as_str().ok_or("a run has no id")?;
+            let path = format!("/workflows/{next}");
+            let mut runs = 2;
+            match what {
+                "held, the plan archived" => {
+                    let plan = context["session_plan"].as_str().ok_or("no plan")?;
+                    ws.post(&format!("/pages/{plan}/archive"), json!({}))?.ok()?;
+                }
+                "held, the run deleted" => {
+                    ws.delete(&format!("/ai/runs/{run}"))?.status(204)?;
+                    runs = 1;
+                }
+                "held, then one tool" => ws
+                    .patch(
+                        &path,
+                        json!({ "instructions": null, "tool": "tasks_create", "tool_arguments": { "title": "One tool" } }),
+                    )?
+                    .status(200)?,
+                "moved to Auto between the runs" => {
+                    ws.patch(&path, json!({ "level": "auto" }))?.status(200)?
+                }
+                _ => {}
+            }
+            if what == "held, tried again" {
+                run_job(env, "WorkflowRetryJob", json!({ "run_id": run }))?;
+            } else {
+                env.exec(
+                    sqlx::query(
+                        "UPDATE workflows SET session_next_at = now() AT TIME ZONE 'UTC' \
+                         - interval '1 minute' WHERE id = $1 AND session_next_at IS NOT NULL",
+                    )
+                    .bind(Uuid::parse_str(&next).map_err(|e| e.to_string())?),
+                )?;
+                workflows_job(env)?;
+            }
+            let run = step_run(&ws, &next, runs)?;
+            let id = Uuid::parse_str(run["id"].as_str().ok_or("a run has no id")?)
+                .map_err(|e| e.to_string())?;
+            let context: Value = env
+                .scalar(sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1").bind(id))?;
+            let change = &run["actions"][0];
+            let (status, waits) = match reason {
+                Some(reason) => (json!("proposed"), json!(reason)),
+                None => (json!("applied"), Value::Null),
+            };
+            if context["saves"] != json!(reason.is_none())
+                || context["fetches"] != json!(first_level == "auto")
+                || context["wait_reason"] != waits
+                || (!change.is_null()
+                    && (change["status"] != status || change["wait_reason"] != waits))
+                || (change.is_null()
+                    && ["held", "both on Auto", "held, then one tool"].contains(&what))
+            {
+                wrong.push(format!("{what}: the second run is {run} with {context}"));
+            }
+            for workflow in [first, next] {
+                ws.delete(&format!("/workflows/{workflow}"))?.status(204)?;
+            }
+        }
+        wrong.is_empty().then_some(()).ok_or(wrong.join("\n"))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+/// `workflows_list` names the tag of a start only to a token that may read
+/// tags.
+fn workflow_tag_listed(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.create("/workflows", watcher("Ready", "Task", "tagged:ready"))?;
+    let mut call = watcher("Asked", "Task", "tagged:ready");
+    call["starts"] = json!([change_start("Task", "tagged:ready"), { "kind": "call" }]);
+    ws.create("/workflows", call)?;
+    for (scopes, action) in [
+        (&["write:calendar"][..], "tagged:"),
+        (&["read:tasks", "write:tasks"], "tagged:"),
+        (&["run:workflows"], "tagged:"),
+        (&["run:workflows", "read:tags"], "tagged:ready"),
+    ] {
+        let listed = super::mcp::rpc(
+            &ws,
+            &ws.scoped(scopes)?,
+            "tools/call",
+            json!({ "name": "workflows_list", "arguments": {} }),
+        )?;
+        for n in 0..2 {
+            listed
+                .same(
+                    &format!("/result/structuredContent/items/{n}/starts/0/on_action"),
+                    json!(action),
+                )
+                .map_err(|error| format!("{scopes:?}: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// A tag that another member or their AI run adds starts a limited run, one
+/// that a sync adds starts a run of its account's reach also just after an
+/// edit here, and one on an encrypted note starts a run once. One added while
+/// the workflow is paused starts none, also once it is resumed.
+fn workflow_tag_writers(env: &Env) -> Outcome {
+    with_task_model(|port| {
+        let ws = enabled(env)?;
+        add_model(&ws, port)?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Ready", "instructions": "Go.",
+                    "starts": [change_start("Task", "tagged:ready"), change_start("Page", "tagged:ready")] }),
+        )?;
+        let path = format!("/workflows/{id}");
+        let ran = |what: &str, runs: usize| -> Result<Value, String> {
+            age_runs(env, &id)?;
+            workflows_job(env)?;
+            step_run(&ws, &id, runs).map_err(|error| format!("{what}: {error}"))
+        };
+        let mine = |title: &str| ws.create("/tasks", json!({ "title": title }));
+        let tagged = json!({ "tags": ["ready"] });
+
+        let lee = other_member(&ws)?;
+        let as_lee = |method: &str, path: &str, body: Value| {
+            env.call(
+                method,
+                path,
+                Some(&lee),
+                Some(&ws.account()),
+                Body::Json(&body),
+            )
+        };
+        let everything = |what: &str, run: Value| -> Outcome {
+            let scopes = run["limited_to"].as_array().map_or(0, Vec::len);
+            (scopes > 20)
+                .then_some(())
+                .ok_or(format!("{what} started {run}"))
+        };
+        as_lee(
+            "PATCH",
+            &format!("/tasks/{}", mine("From Lee")?),
+            tagged.clone(),
+        )?
+        .status(200)?;
+        everything("another member's tag", ran("another member's tag", 1)?)?;
+        let start = json!({ "kind": "interval", "every_hours": 100 });
+        let by_lee = as_lee(
+            "POST",
+            "/workflows",
+            tags_task(start, &mine("From Lee's AI")?, "ready", json!({})),
+        )?;
+        by_lee.status(201)?;
+        let by_lee = aquamarine_contract::id_of(&by_lee.body)?;
+        env.exec(
+            sqlx::query(
+                "UPDATE changes SET created_at = created_at - interval '6 minutes' WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )?;
+        as_lee("POST", &format!("/workflows/{by_lee}/run"), json!({}))?.ok()?;
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        everything("another member's AI", ran("another member's AI", 2)?)?;
+
+        // No service writes tags today, so the change is marked as one's.
+        let synced = mine("From Todoist")?;
+        ws.patch(&format!("/tasks/{synced}"), tagged.clone())?
+            .status(200)?;
+        env.exec(
+            sqlx::query(
+                "UPDATE changes SET origin = 'sync', client = 'todoist', writer_id = NULL, \
+                 writer_identity_id = NULL WHERE record_id = $1 AND added_tags IS NOT NULL",
+            )
+            .bind(Uuid::parse_str(&synced).map_err(|e| e.to_string())?),
+        )?;
+        let run = ran("a sync's tag", 3)?;
+        if run["limited_to"] != json!(["read:tasks", "write:tasks"]) {
+            return Err(format!("a sync's tag started {run}"));
+        }
+
+        ws.patch(&path, json!({ "enabled": false }))?.status(200)?;
+        ws.patch(&format!("/tasks/{}", mine("While paused")?), tagged)?
+            .status(200)?;
+        ran("a tag while paused", 3)?;
+        ws.patch(&path, json!({ "enabled": true }))?.status(200)?;
+        ran("the resume", 3)?;
+
+        // Lee leaves: notes are encrypted here for a member alone.
+        env.exec(
+            sqlx::query("DELETE FROM memberships WHERE account_id = $1 AND user_id <> $2")
+                .bind(ws.account_id)
+                .bind(ws.user_id),
+        )?;
+        super::keys::encrypt_pages(env, &ws)?;
+        let note = Uuid::new_v4().to_string();
+        let sealed = |tags: &str| -> Result<Value, String> {
+            Ok(json!({ "ciphertext": super::keys::blob()?, "key_version": 1, "tag_names": tags }))
+        };
+        let mut body = sealed("")?;
+        body["id"] = json!(note);
+        ws.post("/pages", body)?.status(201)?;
+        ran("an encrypted note", 3)?;
+        for (tags, runs) in [("ready", 4), ("ready", 4), ("", 4), ("ready", 5)] {
+            ws.patch(&format!("/pages/{note}"), sealed(tags)?)?
+                .status(200)?;
+            ran(&format!("an encrypted note with \"{tags}\""), runs)?;
+        }
+        Ok(())
+    })
+}
+
+/// A start takes a tag's name as a record does: without a leading #, and
+/// never with a comma.
+fn workflow_tag_names(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    for name in ["tagged:a,b", "tagged:#", "tagged: # "] {
+        ws.post("/workflows", watcher("No", "Task", name))?.refused(
+            422,
+            "On action must be created, updated, deleted or tagged:<tag>, or completed for a task",
+        )?;
+    }
+    let made = ws.post("/workflows", watcher("Hash", "Task", "tagged: #Ready"))?;
+    made.same("/starts/0/on_action", json!("tagged:ready"))?;
+    ws.create("/tasks", json!({ "title": "Go", "tags": ["#ready"] }))?;
+    workflows_job(env)?;
+    step_run(&ws, &aquamarine_contract::id_of(&made.body)?, 1)?;
+    Ok(())
+}
+
+/// A save from before a tag's rename, from an open form or an earlier
+/// version, is refused and does not make the old tag again.
+fn workflow_tag_old_save(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let id = ws.create("/workflows", watcher("Ready", "Task", "tagged:ready"))?;
+    let path = format!("/workflows/{id}");
+    let form = json!({ "starts": [change_start("Task", "tagged:ready")] });
+    // Keeps a version with the tag.
+    ws.patch(
+        &path,
+        json!({ "starts": [change_start("Task", "created")] }),
+    )?
+    .status(200)?;
+    ws.patch(&path, form.clone())?.status(200)?;
+    let tags = ws.get("/settings/tags")?;
+    let tag = tags.at("/0/id").as_str().ok_or("no tag")?.to_string();
+    ws.patch(&format!("/settings/tags/{tag}"), json!({ "name": "go" }))?
+        .status(200)?;
+    let versions = ws.get(&format!("{path}/versions"))?;
+    let earlier = versions.at("/1/settings").clone();
+    if earlier["starts"][0]["on_action"] != json!("tagged:ready") {
+        return Err(format!("no version with the tag: {}", versions.body));
+    }
+    for (save, body) in [("the form", form), ("the version", earlier)] {
+        let saved = ws.patch(&path, body)?;
+        let names = ws.get("/settings/tags")?.pluck("", "name");
+        if names != [json!("go")] {
+            return Err(format!("{save} left the tags {names:?}"));
+        }
+        saved.refused(422, "There is no tag named ready in this workspace")?;
+    }
+    ws.get("/workflows")?
+        .same("/0/starts/0/on_action", json!("tagged:go"))
+}
+
+/// A client reads back its proposal's tag as it sent it, whatever the member
+/// does with a tag of that name: a rename, a merge, its Undo or a delete.
+fn workflow_tag_proposal(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let client = ws.scoped(&["propose:workflows"])?;
+    let as_client = |method: &str, path: &str, body: Value| {
+        env.call(
+            method,
+            path,
+            Some(&client),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    ws.create(
+        "/tasks",
+        json!({ "title": "Post", "tags": ["errand", "soon"] }),
+    )?;
+    let made = as_client(
+        "POST",
+        "/workflows",
+        watcher("Run", "Task", "tagged:errand"),
+    )?;
+    made.status(201)?;
+    let path = format!("/workflows/{}", aquamarine_contract::id_of(&made.body)?);
+    let unchanged = |what: &str| -> Outcome {
+        let mut read = as_client("PATCH", &path, json!({ "name": "Run" }))?.body;
+        let mut sent = made.body.clone();
+        for body in [&mut read, &mut sent] {
+            body["starts"] = starts_of(body);
+        }
+        (read == sent)
+            .then_some(())
+            .ok_or(format!("after {what} the client reads {read}, not {sent}"))
+    };
+    let tag_of = |name: &str| -> Result<String, String> {
+        let tags = ws.get("/settings/tags")?;
+        tags.body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|tag| tag["name"] == json!(name))
+            .and_then(|tag| tag["id"].as_str().map(String::from))
+            .ok_or(format!("no tag {name}"))
+    };
+    let rename = |from: &str, to: &str| -> Outcome {
+        ws.patch(
+            &format!("/settings/tags/{}", tag_of(from)?),
+            json!({ "name": to }),
+        )?
+        .status(200)
+    };
+    rename("errand", "fire-anna")?;
+    unchanged("a rename")?;
+    rename("fire-anna", "errand")?;
+    let merger = ws.create(
+        "/workflows",
+        json!({ "name": "Merger", "instructions": null, "level": "ask", "tool": "tags_merge",
+                "tool_arguments": { "from": "errand", "into": "soon" } }),
+    )?;
+    ws.post(&format!("/workflows/{merger}/run"), json!({}))?;
+    let run = step_run(&ws, &merger, 1)?;
+    accept_change(&ws, &run)?;
+    unchanged("a merge")?;
+    let merge = run["actions"][0]["id"].as_str().ok_or("no merge")?;
+    ws.post(&format!("/ai/actions/{merge}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    unchanged("the undo")?;
+    ws.delete(&format!("/settings/tags/{}", tag_of("errand")?))?
+        .status(204)?;
+    unchanged("a delete")?;
+
+    // One that names tags the workspace does not have is accepted as sent,
+    // and until then stops no workflow of the member's on the same tags.
+    let proposes = |start: &str, condition: &str| -> Result<String, String> {
+        let mut body = watcher("Later", "Task", &format!("tagged:{start}"));
+        body["conditions"] = json!({ "items": [{ "kind": "tag", "tag": condition }] });
+        let made = as_client("POST", "/workflows", body)?;
+        made.status(201)?;
+        aquamarine_contract::id_of(&made.body)
+    };
+    let accept = |id: &str| -> Result<Resp, String> {
+        let listed = ws.get("/workflows")?;
+        let shown = listed
+            .body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|w| w["id"] == json!(id))
+            .ok_or("no proposal")?;
+        if shown["starts"][0]["missing"] != json!(false) || shown["conditions_gone"] != json!([]) {
+            return Err(format!("the member is shown {shown}"));
+        }
+        let mut save = json!({ "level": "ask", "fetches": false, "remote_server_ids": [], "enabled": true,
+                               "starts": starts_of(shown) });
+        for key in ["name", "conditions", "tool", "tool_arguments"] {
+            save[key] = shown[key].clone();
+        }
+        ws.patch(&format!("/workflows/{id}"), save)
+    };
+    let waiting = proposes("mine", "ours")?;
+    ws.create("/workflows", watcher("Mine", "Task", "tagged:mine"))?;
+    let mut ours = watcher("Ours", "Task", "created");
+    ours["conditions"] = json!({ "items": [{ "kind": "tag", "tag": "ours" }] });
+    ws.create("/workflows", ours)?;
+    accept(&waiting)?.status(200)?;
+
+    let first = proposes("later", "odd")?;
+    let accepted = accept(&first)?;
+    accepted.status(200)?;
+    accepted.same("/enabled", json!(true))?;
+    accepted.same("/starts/0/missing", json!(false))?;
+    tag_of("later")?;
+    tag_of("odd")?;
+    as_client("PATCH", &format!("/workflows/{first}"), json!({}))?.status(404)?;
+
+    // A tag that was deleted while a workflow of the member's names it is
+    // not made again.
+    ws.delete(&format!("/settings/tags/{}", tag_of("later")?))?
+        .status(204)?;
+    accept(&proposes("later", "odd")?)?
+        .refused(422, "There is no tag named later in this workspace")
 }
 
 /// Change triggers for the other kinds and actions: an event that is
@@ -16693,7 +17814,7 @@ fn workflow_extension_records_steps(env: &Env, port: u16) -> Outcome {
     let actions = json!(["created", "updated", "deleted"]);
     let field = |field: &str, label: &str, kind: &str| json!({ "field": field, "label": label, "type": kind });
     let collection = |name: &str, label: &str, fields: Value| {
-        json!({ "record": "ExtensionRecord", "label": label, "actions": actions, "extension_id": "crm",
+        json!({ "record": "ExtensionRecord", "label": label, "actions": actions, "tagged": true, "extension_id": "crm",
                 "collection": name, "sealed": false, "fields": fields })
     };
     ws.get("/ai/settings")?.same(
@@ -16807,7 +17928,7 @@ fn workflow_extension_records_steps(env: &Env, port: u16) -> Outcome {
     )?;
     ws.get("/ai/settings")?.same(
         "/workflow_blocks/records/5",
-        json!({ "record": "ExtensionRecord", "label": "secrets (CRM)", "actions": actions,
+        json!({ "record": "ExtensionRecord", "label": "secrets (CRM)", "actions": actions, "tagged": true,
                 "extension_id": "crm", "collection": "secrets", "sealed": true }),
     )?;
     refused(
@@ -18499,12 +19620,17 @@ fn workflow_proposed(env: &Env) -> Outcome {
     ws.patch(
         &format!("/workflows/{missing}"),
         json!({
-            "name": "Probe", "instructions": "Look.", "starts": [change_start("Task", "created")],
+            "name": "Probe", "instructions": "Look.",
+            "starts": [{ "kind": "change", "on_record": "ExtensionRecord", "on_action": "created",
+                         "extension_id": "crm", "collection": "contacts" }],
             "conditions": { "items": [{ "kind": "tag", "tag": "nowhere" }] },
             "level": "ask", "fetches": false, "remote_server_ids": [],
         }),
     )?
-    .refused(422, "There is no tag named nowhere in this workspace")?;
+    .refused(
+        422,
+        "A start on ExtensionRecord needs the extension_id and collection of an installed extension",
+    )?;
     // Signing the proposing token out leaves its proposals for the review.
     env.exec(
         sqlx::query("DELETE FROM sessions WHERE token = $1")

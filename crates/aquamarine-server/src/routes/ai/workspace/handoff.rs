@@ -3,11 +3,11 @@
 //! agent down the chain reads and adds to, and starts that agent's
 //! assigned-tasks workflow (`workflows::hand_off`).
 //!
-//! A change an agent makes never starts a workflow, so this is the only way
-//! one agent's work starts another's. The chain is kept in the started
-//! run's context: it is at most `MAX_DEPTH` handoffs long and never comes
-//! back to an agent already in it. A chain whose runs keep failing stops at
-//! the workflows' own failure pause.
+//! A change an agent makes starts a workflow only by a tag it adds, so this
+//! is the only other way one agent's work starts another's. The chain is kept
+//! in the started run's context: it is at most `MAX_DEPTH` handoffs long and
+//! never comes back to an agent already in it. A chain whose runs keep failing
+//! stops at the workflows' own failure pause.
 use aquamarine_core::untrusted;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
