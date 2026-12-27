@@ -63,6 +63,7 @@ pub const CASES: &[Case] = &[
         ask_picks_by_date_and_state,
     ),
     case("ai/ask-looks-back", ask_looks_back),
+    case("ai/ask-covers-each-part", ask_covers_each_part),
     case("ai/ask-picks-by-real-dates", ask_picks_by_real_dates),
     case(
         "ai/run-context-reads-canvas-cards",
@@ -5321,6 +5322,115 @@ fn ask_picks_by_real_dates(env: &Env) -> Outcome {
             || !sent.contains("\n3 more of the events and tasks asked for did not fit.")
         {
             return Err(format!("{seen:?} from {sent}"));
+        }
+        Ok(())
+    })
+}
+
+/// Each part of a question has a source, a copy of a note takes no place, and
+/// a long weak match past the first ones is sent as one line. A question of one
+/// part has none of this. Nothing the token can't read, and no archived note,
+/// has a part in it.
+fn ask_covers_each_part(env: &Env) -> Outcome {
+    asking(env, |a| {
+        let ws = &a.ws;
+        let note =
+            |title: &str, body: &str| ws.create("/pages", json!({ "title": title, "body": body }));
+        let gap = "Swept the hall and put the boxes back.\n".repeat(30);
+        for n in 1..=9 {
+            note(
+                &format!("Dentist check-up, Ilse, visit {n}"),
+                &format!("Ilse was at the dentist for a check-up, visit {n}."),
+            )?;
+        }
+        // Notes about nothing asked, so that the dentist's words stay rare.
+        env.exec(
+            sqlx::query(
+                "INSERT INTO pages (account_id, title, body, created_at, updated_at) \
+                 SELECT $1, 'Errands ' || n, 'Bread and stamps.', now(), now() \
+                 FROM generate_series(1, 60) n",
+            )
+            .bind(ws.account_id),
+        )?;
+        note("Hall cupboard", "The boiler key hangs behind the meter.")?;
+        let question = "When did Ilse see the dentist for a check-up, and where is the boiler key?";
+        let has = |token: Option<&str>, question: &str, title: &str, wanted: bool| {
+            let (seen, sent) = a.ask(token, question)?;
+            match seen.len() == 8 && seen.iter().any(|t| t == title) == wanted {
+                true => Ok(sent),
+                false => Err(format!("{question:?} gave {seen:?}")),
+            }
+        };
+        let sent = has(None, question, "Hall cupboard", true)?;
+        if !sent.contains("behind the meter") {
+            return Err(format!("the model was sent {sent}"));
+        }
+        // One part, so the best eight by words.
+        has(
+            None,
+            "When did Ilse see the dentist?",
+            "Hall cupboard",
+            false,
+        )?;
+
+        a.event("Choir concert", a.day(9), 19, json!({}))?;
+        let asked = "When did Ilse see the dentist for a check-up, and when is the choir concert?";
+        has(None, asked, "Choir concert", true)?;
+        let notes = ws.scoped(&["read:notes"])?;
+        has(Some(&notes), asked, "Choir concert", false)?;
+        let shed = note("Shed", "The mower lives in the shed.")?;
+        let asked = "When did Ilse see the dentist for a check-up, and where is the mower?";
+        has(None, asked, "Shed", true)?;
+        ws.post(&format!("/pages/{shed}/archive"), json!({}))?
+            .ok()?;
+        has(None, asked, "Shed", false)?;
+
+        for (title, body) in [
+            ("Roof quote", "Oswin mends the roof for 1,400."),
+            (
+                "Roof quote (conflict copy)",
+                "Oswin mends the roof for 1,400.",
+            ),
+            ("Roof quote", "Oswin mends the roof for 1,900."),
+        ] {
+            note(title, body)?;
+        }
+        for (question, count) in [
+            ("What did Oswin quote for the roof?", 3),
+            (
+                "What did Oswin quote for the roof, and where is the boiler key?",
+                2,
+            ),
+        ] {
+            let (mut seen, sent) = a.ask(None, question)?;
+            seen.retain(|title| title.starts_with("Roof quote"));
+            if seen.len() != count || !sent.contains("1,400") || !sent.contains("1,900") {
+                return Err(format!("{question:?} gave {seen:?} in {sent}"));
+            }
+        }
+
+        for n in 1..=7 {
+            note(
+                &format!("Practice {n}"),
+                &format!("---\nuntrusted: true\n---\nPiano scales.\n{gap}Bar {n}."),
+            )?;
+        }
+        note(
+            "Useful people",
+            &format!("The piano tuner is Greta.\n{gap}Her number is 5550."),
+        )?;
+        let line = "\n---\nuntrusted: true\n---\nChanged: ";
+        for (question, lines) in [
+            ("What is the number of the piano tuner?", 0),
+            (
+                "What is the number of the piano tuner, and where is the boiler key?",
+                3,
+            ),
+        ] {
+            let (_, sent) = a.ask(None, question)?;
+            if !sent.contains("5550") || sent.matches(line).count() != lines {
+                return Err(format!("{question:?} sent {sent}"));
+            }
         }
         Ok(())
     })

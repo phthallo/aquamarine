@@ -82,7 +82,7 @@ pub(super) fn day_before(word: &str) -> bool {
     yesterday(word) || last_night_joined(word).is_some()
 }
 
-pub(super) fn quoted(text: &str) -> Vec<Range<usize>> {
+pub(crate) fn quoted(text: &str) -> Vec<Range<usize>> {
     static QUOTED: LazyLock<Regex> =
         LazyLock::new(|| re(r#""[^"]*"|“[^”]*”|(?:^|[\s(])['‘][^'’]+['’](?:$|[\s),.:;!?])"#));
     QUOTED.find_iter(text).map(|m| m.range()).collect()

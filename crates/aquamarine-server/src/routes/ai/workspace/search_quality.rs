@@ -1,9 +1,11 @@
 //! How often the note searches find the right note, over the made-up
 //! workspace and questions in `note_search.json`, and how long one takes.
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
+use aquamarine_core::note_search;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgConnection, PgPool};
@@ -16,7 +18,10 @@ use crate::routes::tasks::Ws;
 
 const FIXTURE: &str =
     include_str!("../../../../../aquamarine-core/tests/fixtures/note_search.json");
+const ASK_FIXTURE: &str =
+    include_str!("../../../../../aquamarine-core/tests/fixtures/ask_sources.json");
 const MANY: usize = 2_000;
+const ASK_MANY: usize = 5_000;
 
 #[tokio::test]
 #[ignore = "needs Postgres"]
@@ -31,6 +36,14 @@ async fn searches_find_the_right_note() {
 #[ignore = "needs Postgres"]
 async fn about_finds_the_connections_that_search_misses() {
     in_its_own_database(measure_about).await;
+}
+
+/// Which records, and how much of each, Ask gives the model for the questions
+/// in `ask_sources.json`, and how long the choice takes over 5,000 notes.
+#[tokio::test]
+#[ignore = "needs Postgres"]
+async fn ask_gives_the_model_what_answers_each_part() {
+    in_its_own_database(measure_ask).await;
 }
 
 /// Runs `measure` in a database it makes and drops. `DATABASE_URL` names a
@@ -646,4 +659,234 @@ async fn measure_about(pool: PgPool) {
             taken[3], taken[6]
         );
     }
+}
+
+async fn measure_ask(pool: PgPool) {
+    crate::migrate::run(&pool).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let fixture: Value = serde_json::from_str(ASK_FIXTURE).unwrap();
+    let ws = workspace(&mut conn).await;
+    let mut keys: HashMap<Uuid, &str> = HashMap::new();
+    let mut bodies: HashMap<&str, String> = HashMap::new();
+    let list = |of: &str| fixture[of].as_array().unwrap().iter().enumerate();
+    fn text<'v>(of: &'v Value, key: &str) -> &'v str {
+        of[key].as_str().unwrap_or_default()
+    }
+    for (n, sent) in list("notes") {
+        let before = sent["after"].as_u64().unwrap_or(0) as usize;
+        let body = format!("{}{}", filler(&fixture, n, before), text(sent, "body"));
+        let id = note(&mut conn, &ws, text(sent, "title"), &body, "page", n as i32).await;
+        keys.insert(id, text(sent, "key"));
+        bodies.insert(text(sent, "key"), body);
+    }
+    for (_, sent) in list("events") {
+        let id = sqlx::query_scalar(
+            "INSERT INTO calendar_events \
+             (account_id, title, location, starts_at, ends_at, created_at, updated_at) \
+             SELECT $1, $2, $3, at, at + interval '1 hour', now(), now() \
+             FROM (SELECT (now() AT TIME ZONE $6)::date + $4::int + make_time($5, 0, 0) AS at) d \
+             RETURNING id",
+        )
+        .bind(ws.account_id)
+        .bind(text(sent, "title"))
+        .bind(sent["location"].as_str())
+        .bind(sent["days"].as_i64().unwrap() as i32)
+        .bind(sent["hour"].as_i64().unwrap() as i32)
+        .bind(ws.home.name())
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        keys.insert(id, text(sent, "key"));
+    }
+    for (_, sent) in list("tasks") {
+        let id = sqlx::query_scalar(
+            "INSERT INTO tasks (account_id, title, notes, due_on, created_at, updated_at) \
+             VALUES ($1, $2, $3, (now() AT TIME ZONE $5)::date + $4::int, now(), now()) \
+             RETURNING id",
+        )
+        .bind(ws.account_id)
+        .bind(text(sent, "title"))
+        .bind(text(sent, "notes"))
+        .bind(sent["due"].as_i64().map(|days| days as i32))
+        .bind(ws.home.name())
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        keys.insert(id, text(sent, "key"));
+    }
+
+    let (mut wanted, mut given, mut characters) = (0, 0, 0);
+    let mut wrong = String::new();
+    for (_, question) in list("questions") {
+        let ask = text(question, "ask");
+        let one_part = note_search::parts(ask).len() == 1;
+        let picked = ask::pick(&mut conn, &ws, ask, |_| true).await.unwrap();
+        let seen: Vec<&str> = picked.sources.iter().map(|s| keys[&s.id]).collect();
+        let sent: usize = picked
+            .sources
+            .iter()
+            .map(|s| s.text().chars().count())
+            .sum();
+        characters += sent;
+        let start: String = ask
+            .chars()
+            .rev()
+            .take(70)
+            .collect::<Vec<_>>()
+            .iter()
+            .rev()
+            .collect();
+        println!("{start:?}: {sent} characters, {}", seen.join(" "));
+        let mut say = |what: String| {
+            let _ = writeln!(
+                wrong,
+                "    {:<20} {start:?}: {what}",
+                text(question, "kind")
+            );
+        };
+        for says in question["says"].as_array().unwrap() {
+            let (key, part) = (says[0].as_str().unwrap(), says[1].as_str().unwrap());
+            let source = picked.sources.iter().find(|s| keys[&s.id] == key);
+            wanted += 1;
+            if source.is_some_and(|s| s.text().contains(part)) {
+                given += 1;
+            } else if one_part {
+                // Not wrong: a question of one part gets what `gives` says.
+                println!("    not sent: {key} {part:?}");
+            } else {
+                say(format!("{key} {part:?}, given {}", source.is_some()));
+            }
+        }
+        let copies = question["one_of"].as_array();
+        if let Some(copies) = copies.filter(|_| !one_part) {
+            let count = seen
+                .iter()
+                .filter(|key| copies.contains(&json!(key)))
+                .count();
+            if count != 1 {
+                say(format!("{count} copies of one text"));
+            }
+        }
+        if one_part || question["gives"].is_array() {
+            if question["gives"] != json!(seen) {
+                say(format!("gave {seen:?}"));
+            }
+            for source in &picked.sources {
+                let key = keys[&source.id];
+                if bodies.get(key).is_some_and(|body| body != source.text()) {
+                    say(format!("{key} is not whole"));
+                }
+            }
+        }
+    }
+    for (_, case) in list("whole") {
+        let ws = workspace(&mut conn).await;
+        for n in 1..=60 {
+            let title = format!("Errand {n}");
+            note(&mut conn, &ws, &title, "Bread and stamps.", "page", n).await;
+        }
+        let notes = case["notes"].as_array().unwrap();
+        for (n, sent) in notes.iter().enumerate() {
+            let (title, body) = (sent[0].as_str().unwrap(), sent[1].as_str().unwrap());
+            note(&mut conn, &ws, title, body, "page", 100 + n as i32).await;
+        }
+        let ask = text(case, "ask");
+        let picked = ask::pick(&mut conn, &ws, ask, |_| true).await.unwrap();
+        let gave = picked.sources.iter().map(ask::Source::sent);
+        let gave: Vec<Value> = gave.map(|(title, text)| json!([title, text])).collect();
+        let whole = case["gives"].as_array().unwrap().iter();
+        let whole: Vec<&Value> = whole
+            .map(|n| &notes[n.as_u64().unwrap() as usize])
+            .collect();
+        if note_search::parts(ask).len() != 1 || gave.iter().ne(whole) {
+            let _ = writeln!(wrong, "    {ask:?} gave {gave:?}");
+        }
+    }
+    // A copy is left out only when the other one is sent with all its lines.
+    let loans = workspace(&mut conn).await;
+    let old = format!(
+        "Oswin asks for the loan.\n{}first payment: in march, by standing order.",
+        "He wrote twice about it.\n".repeat(15)
+    );
+    let new = format!("{old}\n{}", "- more small talk\n".repeat(60));
+    for (n, body) in [&old, &new].into_iter().enumerate() {
+        note(&mut conn, &loans, "Money", body, "page", n as i32).await;
+    }
+    let hangs = "The boiler key hangs by the meter.";
+    note(&mut conn, &loans, "Boiler", hangs, "page", 9).await;
+    for name in ["Ada", "Ben", "Cy", "Di", "Ed"] {
+        let title = format!("Oswin loan boiler {name}");
+        note(&mut conn, &loans, &title, "They say so.", "page", 10).await;
+    }
+    let ask = "What did Oswin say about the loan, and where is the boiler key?";
+    let picked = ask::pick(&mut conn, &loans, ask, |_| true).await.unwrap();
+    let gave = picked.sources.iter().map(ask::Source::sent);
+    let money: Vec<&str> = gave.filter(|s| s.0 == "Money").map(|s| s.1).collect();
+    if money != [&new] {
+        let _ = writeln!(wrong, "    {ask:?} gave {money:?}");
+    }
+    let busy = workspace(&mut conn).await;
+    sqlx::query(
+        "INSERT INTO tasks (account_id, title, notes, created_at, updated_at) \
+         SELECT $1, 'Errand ' || n, 'Bread and stamps.', now(), now() \
+         FROM generate_series(1, $2) n",
+    )
+    .bind(busy.account_id)
+    .bind(ASK_MANY as i32)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    note(&mut conn, &busy, "Boiler", hangs, "page", 1).await;
+    for ask in [
+        "What are my open tasks?",
+        "What are my open tasks, where is the boiler key, and when is the dentist appointment for Ilse?",
+        "What are my open tasks, and where is the boiler key? When is the dentist appointment for Ilse?",
+    ] {
+        let mut taken = Vec::new();
+        for _ in 0..3 {
+            let from = Instant::now();
+            ask::pick(&mut conn, &busy, ask, |_| true).await.unwrap();
+            taken.push(from.elapsed());
+        }
+        taken.sort();
+        println!("{ASK_MANY} open tasks, {ask:?}: middle {:?}", taken[1]);
+        if taken[1] > Duration::from_secs(5) {
+            let _ = writeln!(wrong, "    {ask:?} took {:?}", taken[1]);
+        }
+    }
+    let many = workspace(&mut conn).await;
+    let notes = fixture["notes"].as_array().unwrap();
+    for n in 0..ASK_MANY {
+        let (sent, other) = (&notes[n % notes.len()], &notes[n * 7 % notes.len()]);
+        let (title, before) = (format!("{} {n}", text(sent, "title")), 5 + n % 30);
+        let body = format!(
+            "{}{}\n{}",
+            filler(&fixture, n, before),
+            text(sent, "body"),
+            text(other, "body")
+        );
+        note(&mut conn, &many, &title, &body, "page", n as i32).await;
+    }
+    for ask in [
+        "wifi",
+        "How is the allotment soil?",
+        "When is the dentist appointment for Ilse?",
+        "When is the dentist appointment for Ilse, and where is the boiler key?",
+        "Who fixes the roof? Where is the boiler key? What is the wifi password? Who tunes the piano?",
+    ] {
+        let mut taken = Vec::new();
+        for _ in 0..7 {
+            let from = Instant::now();
+            ask::pick(&mut conn, &many, ask, |_| true).await.unwrap();
+            taken.push(from.elapsed());
+        }
+        taken.sort();
+        println!(
+            "{ASK_MANY} notes, {ask:?}: middle {:?}, slowest {:?}",
+            taken[3], taken[6]
+        );
+    }
+
+    println!("{given} of {wanted} answers reach the model, {characters} characters\n{wrong}");
+    assert!(wrong.is_empty(), "{wrong}");
 }

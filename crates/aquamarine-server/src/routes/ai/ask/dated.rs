@@ -106,7 +106,8 @@ async fn on(
     let shown = calendar::shown(conn, ws.account_id, "e.id").await?;
     let rows: Vec<EventRow> = sqlx::query_as(&format!(
         "SELECT e.id, s.id AS series_id, e.title, e.location, NULL AS description, e.starts_at, \
-         e.ends_at, e.all_day, e.recurrence, e.excluded_dates, e.timezone, false AS outside \
+         e.ends_at, e.all_day, e.recurrence, e.excluded_dates, e.timezone, e.updated_at, \
+         false AS outside \
          FROM calendar_events e LEFT JOIN calendar_events s ON s.id = e.series_id \
            AND s.title = e.title AND coalesce(s.location, '') = coalesce(e.location, '') \
          WHERE e.account_id = $1 AND (e.ciphertext IS NULL OR e.ciphertext = '') \
