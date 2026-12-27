@@ -969,17 +969,13 @@ describe("Today's write box", () => {
     await vi.waitFor(() => expect(held()).toEqual(["r1", "q1"]));
     expect(count()).toBe("2");
 
-    // Its Reply opens the conversation, which has the question again.
+    // Its Reply turns the box to it, and the answer goes to its conversation.
     vi.setSystemTime(Date.now() + 2000);
     fireEvent.click(labelled("Reply", document.querySelector<HTMLElement>("[data-question=r1]")!)!);
-    const chat = await found(".ai-chat");
-    await vi.waitFor(() => expect(labelled("Tea", chat)).toBeDefined());
-    await vi.waitFor(() => expect(held()).toEqual(["q1"]));
-    await vi.waitFor(() => expect(document.activeElement).toBe(chat.querySelector("textarea")));
-    // The reply goes to the question above the field, not to the other one.
-    type(chat.querySelector("textarea")!, "Neither");
+    expect([document.activeElement, box().placeholder]).toEqual([box(), "Reply"]);
+    type(box(), "Neither");
     await vi.waitFor(() => expect(said(w)[1]).toEqual(["Neither", "r1"]));
-    expect(held()).toEqual(["q1"]);
+    await vi.waitFor(() => expect(held()).toEqual(["q1"]));
   });
 
   it("shows a long conversation by its latest messages, with the earlier ones a click away", async () => {

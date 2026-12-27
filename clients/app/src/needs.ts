@@ -4,6 +4,7 @@
 import { createSignal } from "solid-js";
 import { ApiError, Superseded } from "./api";
 import type { Store } from "./store";
+import type { TrayAnswer } from "./screens/today_tray";
 import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
 import { followUps, refreshAgentCards, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
@@ -330,8 +331,8 @@ export interface AskedAbout { ref: string; title: string; shared: boolean }
 export interface Unsaved { text: string; why: string; page: string | null }
 export interface Saved { text: string; undo: () => Promise<unknown> }
 
-// What is typed in the Reply field of a question's card, by the question's id,
-// until the answer is saved. A card with words stays when its question goes,
+// What is typed as the reply to a question, by the question's id, until the
+// answer is saved. A card with words stays when its question goes,
 // with the reason in `gone`. `owner`: the workspace and person it is of.
 export const typedReplies = new Map<string, { owner: string | null; question: RemoteQuestion; text: string; why?: string }>();
 export const replyOwner = (store: Store) => store.keptKey("replies");
@@ -570,8 +571,9 @@ export function openNeeds() {
 // card shows. Set before going to Today.
 export const [questionToShow, setQuestionToShow] = createSignal<string | null>(null);
 
-// The extension question Today's box is answering, picked in Needs you.
-export const [trayAnswering, setTrayAnswering] = createSignal<{ extensionId: string; id: string } | null>(null);
+// The question Today's box is answering, picked in Needs you: an extension's,
+// or with `answer` one the AI asked (question_reply.tsx).
+export const [trayAnswering, setTrayAnswering] = createSignal<{ extensionId: string; id: string; answer?: (store: Store) => TrayAnswer | null } | null>(null);
 
 // "99+" past 99; empty at 0, which shows nothing.
 export function countLabel(n: number) {

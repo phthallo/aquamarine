@@ -60,7 +60,7 @@ const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` a
 
 // `text`: the words typed so far, where the box's own signal doesn't hold
 // them. `error`: why they weren't sent.
-export interface TrayAnswer { question: string; label: string; placeholder: string; text?: Signal<string>; error?: () => string | null; send: (text: string) => Promise<boolean>; cancel: () => void }
+export interface TrayAnswer { question: JSX.Element; label: string; placeholder: string; text?: Signal<string>; error?: () => JSX.Element; send: (text: string) => Promise<boolean>; cancel: () => void }
 
 // Whether today's tray is open as a phone's sheet. Another day's tray on the
 // page is hidden while it is, so only one write box shows.
