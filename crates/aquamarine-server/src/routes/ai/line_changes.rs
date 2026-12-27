@@ -1,0 +1,997 @@
+//! Changes to one line of a note that a nightly look proposes in Needs you:
+//! tidy-ups of the "Memory" note (`memory_tidy.rs`). A [`Pass`] says which look
+//! a change is from. Here is what the looks share: when one may run, which
+//! notes may be sent, how old a line is, the message and its limits, saving
+//! what was found, and whether a change still fits when it is decided on.
+//!
+//! Whoever changes more than one of these tables does it in this order:
+//! `accounts`, `ai_actions`, `ai_runs`, `memberships`. Accepting a change
+//! locks its `ai_actions` row, then the note.
+use std::collections::{HashMap, HashSet};
+
+use aquamarine_core::memory;
+use aquamarine_core::note_write::headings;
+use chrono::{NaiveDateTime, TimeDelta, Timelike};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{FromRow, PgConnection, PgPool};
+use uuid::Uuid;
+
+use super::actions::{Action, ActionStatus};
+use super::member_questions::{
+    Member, cut, members, one_line, sensitive, sources_sql, tell, without_secrets,
+};
+use super::providers::{self, Stored};
+use super::rule_passes::{REPLACE_LINE, replace_line};
+use super::suggestions::structured_counted;
+use super::workspace::versions::version_of;
+use super::{agent, left_off, toolbox, usage};
+use crate::auth::hex;
+use crate::queue::{self, Failure, Job};
+use crate::routes::pages::text::without_frontmatter;
+use crate::routes::web_read::marked_untrusted;
+use crate::routes::workflows;
+use crate::{ApiError, preferences, time};
+
+/// The argument of a `notes_replace_line` that takes its line out. It is in no
+/// tool's schema: only a pass sets it.
+pub(super) const REMOVE: &str = "remove";
+
+/// The local hours in which a pass may start: at night, as a proposal goes
+/// when its note is changed.
+const HOURS: std::ops::Range<u32> = 2..8;
+/// Days a line was left as it is before it may be proposed.
+pub(super) const SETTLED_DAYS: i64 = 7;
+/// Days from a call that failed to the next one.
+const RETRY_DAYS: i64 = 3;
+
+/// The most tokens one pass sends, counted high (`tokens`), and gets back.
+/// `NIGHTLY` in clients/app/src/screens/settings/ai.tsx shows their cost.
+const SENT_TOKENS: usize = 6_000;
+const ANSWER_TOKENS: u32 = 2_000;
+/// Room in the first for the schema.
+const SCHEMA_TOKENS: usize = 400;
+/// The newest changed notes that one pass reads, and those that go with a line.
+pub(super) const NOTES: i64 = 200;
+pub(super) const NOTES_A_LINE: usize = 2;
+pub(super) const PASSAGE_CHARS: usize = 300;
+/// The words of a line that is worth a look, and its most characters.
+const LINE_WORDS: usize = 3;
+pub(super) const LINE_CHARS: usize = 300;
+const QUOTE_CHARS: std::ops::RangeInclusive<usize> = 8..=300;
+const REASON_CHARS: usize = 120;
+const TITLE_CHARS: usize = 120;
+
+/// One kind of nightly look.
+pub(super) struct Pass {
+    pub(super) preference: &'static str,
+    /// The key in the context of its runs.
+    pub(super) context: &'static str,
+    /// What its runs are called in AI history.
+    pub(super) title: &'static str,
+    pub(super) found: &'static str,
+    pub(super) nothing: &'static str,
+    /// The proposals that wait at once, and that a pass makes.
+    pub(super) most: usize,
+    pub(super) full: &'static str,
+    /// SQL for its rows of `ai_actions`.
+    pub(super) rows: &'static str,
+    /// The key of `ai_actions.memory` that stays once a change was dismissed.
+    pub(super) key: &'static str,
+    /// Its columns of `memberships`.
+    pub(super) checked_on: &'static str,
+    pub(super) read_to: &'static str,
+    pub(super) dismissed: &'static str,
+}
+
+const PASSES: [&Pass; 1] = [&super::memory_tidy::PASS];
+
+impl Pass {
+    /// The pass that a change with this `memory` is from.
+    fn of(_memory: &Value) -> &'static Self {
+        &super::memory_tidy::PASS
+    }
+}
+
+fn due(member: &Member, pass: &Pass, now: NaiveDateTime) -> bool {
+    let is = |key: &str| preferences::get(&member.preferences, key) == json!(true);
+    on(member, pass)
+        && !is("background_paused")
+        && HOURS.contains(&time::wall(now, member.zone).hour())
+}
+
+fn on(member: &Member, pass: &Pass) -> bool {
+    member.alone && preferences::get(&member.preferences, pass.preference) == json!(true)
+}
+
+/// Each hour: queues a `job` for each member it may be time for.
+pub(super) async fn queue_due(
+    pool: &PgPool,
+    pass: &Pass,
+    job: &'static str,
+) -> Result<(), Failure> {
+    let mut conn = pool.acquire().await?;
+    let now = time::now();
+    for member in members(&mut conn, None).await? {
+        if due(&member, pass, now) {
+            let args = json!({ "account": member.account, "user": member.user });
+            queue::enqueue(&mut conn, Job::new(job, args)).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The member of a job's `args` and their model, while a pass may run at `now`.
+pub(super) async fn begin(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    args: &Value,
+    now: NaiveDateTime,
+) -> Result<Option<(Member, Stored)>, Failure> {
+    let id = |key: &str| args[key].as_str().and_then(|id| Uuid::parse_str(id).ok());
+    let (Some(account), Some(user)) = (id("account"), id("user")) else {
+        return Ok(None);
+    };
+    let member = members(conn, Some((account, user))).await?.pop();
+    let Some(member) = member.filter(|member| due(member, pass, now)) else {
+        return Ok(None);
+    };
+    let provider = match providers::chosen(conn, user).await? {
+        Some(id) => providers::load(conn, id).await?,
+        None => None,
+    };
+    // Only the member's own devices reach a local model.
+    let provider = provider.filter(|provider| !provider.local);
+    Ok(provider.map(|provider| (member, provider)))
+}
+
+/// When the last good pass started.
+pub(super) async fn read_to(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+) -> Result<Option<NaiveDateTime>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT {} FROM memberships WHERE account_id = $1 AND user_id = $2",
+        pass.read_to
+    ))
+    .bind(member.account)
+    .bind(member.user)
+    .fetch_one(conn)
+    .await
+}
+
+/// How many more proposals may wait.
+pub(super) async fn room(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+) -> Result<usize, sqlx::Error> {
+    drop_stale(conn, member.account, member.user).await?;
+    let waiting = waiting(conn, pass, member.account, member.user).await?;
+    Ok(pass.most.saturating_sub(waiting))
+}
+
+/// Takes today's pass, unless an AI limit is used up. Only one a day gets it,
+/// also when the job is queued twice.
+pub(super) async fn take_day(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+    now: NaiveDateTime,
+) -> Result<bool, sqlx::Error> {
+    if workflows::over_limits(conn, member.account, member.user, now, member.zone).await? {
+        return Ok(false);
+    }
+    let mine = sqlx::query(&format!(
+        "UPDATE memberships SET {0} = $3 WHERE account_id = $1 AND user_id = $2 \
+         AND ({0} IS NULL OR {0} < $3)",
+        pass.checked_on
+    ))
+    .bind(member.account)
+    .bind(member.user)
+    .bind(time::date_in(now, member.zone))
+    .execute(conn)
+    .await?;
+    Ok(mine.rows_affected() > 0)
+}
+
+/// Whether any note that may be read changed after `read_to`.
+pub(super) async fn changed_since(
+    conn: &mut PgConnection,
+    member: &Member,
+    read_to: NaiveDateTime,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM pages x WHERE {})",
+        sources_sql()
+    ))
+    .bind(member.account)
+    .bind(member.user)
+    .bind(read_to)
+    .fetch_one(conn)
+    .await
+}
+
+/// The one call of `run`: the model's answer to `items`, with what it used
+/// saved.
+pub(super) async fn ask(
+    pool: &PgPool,
+    run: Uuid,
+    provider: &Stored,
+    system: &'static str,
+    items: &[Item],
+) -> Result<Result<Value, String>, Failure> {
+    let prompt = prompt(items);
+    let model = provider.clone();
+    let (answer, tokens) = tokio::task::spawn_blocking(move || {
+        structured_counted(
+            &model,
+            system,
+            prompt,
+            "tidy",
+            schema(),
+            ANSWER_TOKENS,
+            true,
+        )
+    })
+    .await
+    .map_err(|_| Failure::Fail("a nightly look at notes panicked".into()))?;
+    usage::add(pool, run, provider, tokens).await?;
+    Ok(answer)
+}
+
+/// A change to propose.
+pub(super) struct Proposal {
+    pub(super) args: Value,
+    pub(super) memory: Value,
+}
+
+/// Whether the last call failed, or never ended, less than [`RETRY_DAYS`] ago
+/// with `provider` as it is now.
+pub(super) async fn failed_lately(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+    provider: Uuid,
+    now: NaiveDateTime,
+) -> Result<bool, sqlx::Error> {
+    let failed: Option<NaiveDateTime> = sqlx::query_scalar(
+        "SELECT r.created_at FROM (SELECT * FROM ai_runs WHERE account_id = $1 AND user_id = $2 \
+           AND context ? $4 AND ai_provider_id IS NOT NULL \
+           ORDER BY created_at DESC, id LIMIT 1) r JOIN ai_providers p ON p.id = r.ai_provider_id \
+         WHERE p.id = $3 AND r.status <> 'done' AND p.updated_at <= r.created_at",
+    )
+    .bind(member.account)
+    .bind(member.user)
+    .bind(provider)
+    .bind(pass.context)
+    .fetch_optional(conn)
+    .await?;
+    let day = |at| time::date_in(at, member.zone);
+    Ok(failed.is_some_and(|at| day(now) - day(at) < TimeDelta::days(RETRY_DAYS)))
+}
+
+async fn waiting(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    account: Uuid,
+    user: Uuid,
+) -> Result<usize, sqlx::Error> {
+    let count: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM ai_actions WHERE account_id = $1 AND user_id = $2 \
+         AND {} AND status = 'proposed'",
+        pass.rows
+    ))
+    .bind(account)
+    .bind(user)
+    .fetch_one(conn)
+    .await?;
+    Ok(usize::try_from(count).unwrap_or(pass.most))
+}
+
+pub(super) fn key_of(line: &str) -> String {
+    hex(&Sha256::digest(line.trim().as_bytes()))
+}
+
+/// The keys of the lines whose change waits, or was dismissed or undone.
+pub(super) async fn taken(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+) -> Result<HashSet<String>, sqlx::Error> {
+    let keys: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT memory ->> '{key}' FROM ai_actions WHERE account_id = $1 AND user_id = $2 \
+           AND {} AND memory ? '{key}' AND status IN ('proposed', 'rejected', 'undone') \
+         UNION ALL SELECT unnest({}) FROM memberships \
+           WHERE account_id = $1 AND user_id = $2",
+        pass.rows,
+        pass.dismissed,
+        key = pass.key
+    ))
+    .bind(member.account)
+    .bind(member.user)
+    .fetch_all(conn)
+    .await?;
+    Ok(keys.into_iter().collect())
+}
+
+/// An earlier text of a note.
+#[derive(FromRow)]
+pub(super) struct Version {
+    pub(super) body: String,
+    pub(super) saved_at: NaiveDateTime,
+    /// When it was replaced.
+    pub(super) created_at: NaiveDateTime,
+}
+
+/// Newest first.
+pub(super) async fn versions(
+    conn: &mut PgConnection,
+    page: Uuid,
+) -> Result<Vec<Version>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT body, saved_at, created_at FROM page_versions \
+         WHERE page_id = $1 AND ciphertext IS NULL ORDER BY created_at DESC, id",
+    )
+    .bind(page)
+    .fetch_all(conn)
+    .await
+}
+
+/// A note, as a pass reads it.
+pub(super) struct Note {
+    pub(super) id: Uuid,
+    pub(super) body: String,
+    pub(super) edited_at: NaiveDateTime,
+}
+
+/// The lines that were left as they are for a week, each with a time at which
+/// the note had it already. History keeps no line's own date, so a line that
+/// the kept versions don't show to be that old counts as new.
+pub(super) async fn settled(
+    conn: &mut PgConnection,
+    note: &Note,
+    now: NaiveDateTime,
+) -> Result<HashMap<String, NaiveDateTime>, sqlx::Error> {
+    fn counts(body: &str) -> HashMap<&str, usize> {
+        let mut counts = HashMap::new();
+        for line in body.lines() {
+            *counts.entry(line).or_default() += 1;
+        }
+        counts
+    }
+    let has = counts(&note.body);
+    let mut since: HashMap<&str, NaiveDateTime> =
+        has.keys().map(|line| (*line, note.edited_at)).collect();
+    let mut there: HashSet<&str> = has.keys().copied().collect();
+    let versions = versions(conn, note.id).await?;
+    for version in &versions {
+        let had = counts(&version.body);
+        there.retain(|line| had.get(line).is_some_and(|n| *n >= has[line]));
+        for line in &there {
+            let at = since.entry(line).or_insert(version.saved_at);
+            *at = version.saved_at.min(*at);
+        }
+    }
+    let old = now - TimeDelta::days(SETTLED_DAYS);
+    since.retain(|_, at| *at <= old);
+    Ok(since
+        .into_iter()
+        .map(|(line, at)| (line.to_string(), at))
+        .collect())
+}
+
+/// What a change keeps of its `line`, for [`fits`] to find it again.
+pub(super) fn kept(line: &memory::Line) -> Value {
+    json!({ "key": key_of(line.text), "path": line.path, "under": line.under })
+}
+
+#[derive(FromRow)]
+pub(super) struct Source {
+    pub(super) id: Uuid,
+    pub(super) title: String,
+    pub(super) body: String,
+    pub(super) note_date: Option<String>,
+    pub(super) edited_at: NaiveDateTime,
+}
+
+impl Source {
+    /// Its text that may be sent. The app has no mark that keeps a note from
+    /// AI: this is what the questions about the member hold every note
+    /// against, all of it and not only the lines that match.
+    pub(super) fn sendable(&self) -> Option<String> {
+        let whole = format!("{}\n{}", self.title, self.body);
+        let open = without_secrets(&self.title) == self.title;
+        (open && !marked_untrusted(&self.body) && !sensitive(&whole))
+            .then(|| without_secrets(without_frontmatter(&self.body)))
+    }
+}
+
+/// The lines of `body` that a pass may send and change, but for those that
+/// [`ruled`] finds.
+pub(super) fn open_lines(body: &str) -> Vec<memory::Line<'_>> {
+    let open = without_secrets(body);
+    let open: Vec<&str> = open.lines().collect();
+    let titles: HashSet<&str> = headings(&open)
+        .into_iter()
+        .map(|(.., title)| title)
+        .collect();
+    let open: HashSet<&str> = open.into_iter().collect();
+    let repeats = memory::repeats(body);
+    let mut lines = memory::lines(body);
+    lines.retain(|line| {
+        let once = body.lines().filter(|l| *l == line.text).count() == 1;
+        let again = repeats.iter().any(|repeat| repeat.text == line.text);
+        once && !again
+            && line.said.chars().count() <= LINE_CHARS
+            && memory::words(&line.said).len() >= LINE_WORDS
+            && open.contains(line.text)
+            && line.under.iter().all(|text| open.contains(text))
+            && line.path.iter().all(|title| titles.contains(title))
+            && line.text.contains(&line.said)
+    });
+    lines
+}
+
+/// Whether `line` of `body` states a rule or a safety fact. The model never
+/// touches one.
+pub(super) fn ruled(body: &str, line: &memory::Line) -> bool {
+    memory::states_rule(&line.said).is_some()
+        || memory::without_last(body, line.text).is_none_or(|rest| !memory::same_rules(body, &rest))
+}
+
+/// A line of a note with the newer notes that share words with it.
+pub(super) struct Item {
+    pub(super) line: String,
+    pub(super) said: String,
+    pub(super) place: String,
+    pub(super) memory: Value,
+    pub(super) since: NaiveDateTime,
+    pub(super) notes: Vec<Passage>,
+}
+
+pub(super) struct Passage {
+    /// Its number in the message.
+    pub(super) note: usize,
+    pub(super) id: Uuid,
+    pub(super) title: String,
+    pub(super) date: String,
+    pub(super) text: String,
+    pub(super) seen: String,
+}
+
+/// Gives each of `items` its passages of `matches`, by their place in `items`,
+/// while the message with `system` has room. Those without any go.
+pub(super) fn fill(
+    mut items: Vec<Item>,
+    matches: impl IntoIterator<Item = (usize, Passage)>,
+    system: &str,
+) -> Vec<Item> {
+    let mut left = SENT_TOKENS - SCHEMA_TOKENS - tokens(system);
+    for (at, passage) in matches {
+        let item = &mut items[at];
+        let mut size = tokens(&passage.json().to_string()) + 1;
+        if item.notes.is_empty() {
+            size += tokens(&item.json(at).to_string()) + 1;
+        }
+        if let Some(rest) = left.checked_sub(size) {
+            left = rest;
+            item.notes.push(passage);
+        }
+    }
+    items.retain(|item| !item.notes.is_empty());
+    items
+}
+
+/// About the tokens of `text`, rather too many: a third of its bytes, which
+/// is one for each character of a script such as Japanese.
+fn tokens(text: &str) -> usize {
+    text.len().div_ceil(3)
+}
+
+impl Item {
+    fn json(&self, at: usize) -> Value {
+        let notes: Vec<Value> = self.notes.iter().map(Passage::json).collect();
+        json!({ "item": at + 1, "line": self.said, "under": cut(&self.place, LINE_CHARS), "notes": notes })
+    }
+}
+
+impl Passage {
+    fn json(&self) -> Value {
+        json!({ "note": self.note, "title": cut(&self.title, TITLE_CHARS), "date": self.date, "text": self.text })
+    }
+}
+
+fn prompt(items: &[Item]) -> String {
+    let items: Vec<Value> = (0..).zip(items).map(|(at, item)| item.json(at)).collect();
+    json!({ "items": items }).to_string()
+}
+
+fn schema() -> Value {
+    let text = json!({ "type": "string" });
+    let number = json!({ "type": "integer" });
+    json!({
+        "type": "object",
+        "properties": { "changes": { "type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "item": number, "note": number, "quote": text, "text": text, "change": text,
+            },
+            "required": ["item", "note", "quote", "text", "change"],
+            "additionalProperties": false,
+        } } },
+        "required": ["changes"],
+        "additionalProperties": false,
+    })
+}
+
+/// One change of the model's answer whose note was sent for its line and has
+/// the quoted words.
+pub(super) struct Reply<'a> {
+    pub(super) at: usize,
+    pub(super) item: &'a Item,
+    pub(super) note: &'a Passage,
+    pub(super) quote: &'a str,
+    pub(super) text: String,
+    reason: String,
+}
+
+pub(super) fn replies<'a>(items: &'a [Item], answer: &'a Value) -> Vec<Reply<'a>> {
+    let changes = answer["changes"].as_array().into_iter().flatten();
+    changes
+        .filter_map(|change| {
+            let number = |key: &str| usize::try_from(change[key].as_i64()?).ok()?.checked_sub(1);
+            let text = |key: &str| one_line(change[key].as_str().unwrap_or_default());
+            let at = number("item")?;
+            let item = items.get(at)?;
+            let sent = number("note")?;
+            let note = item.notes.iter().find(|n| n.note - 1 == sent)?;
+            let quote = change["quote"].as_str().unwrap_or_default().trim();
+            let reason = text("change");
+            let holds = QUOTE_CHARS.contains(&quote.chars().count())
+                && note.text.contains(quote)
+                && !reason.is_empty()
+                && !links(&reason);
+            holds.then(|| Reply {
+                at,
+                item,
+                note,
+                quote,
+                text: text("text"),
+                reason,
+            })
+        })
+        .collect()
+}
+
+impl Reply<'_> {
+    /// The change of the note `id` that makes these `args` of it.
+    pub(super) fn proposal(&self, id: Uuid, mut args: Map<String, Value>) -> Proposal {
+        args.insert("id".into(), json!(id));
+        args.insert("line".into(), json!(self.item.line));
+        args.insert("reason".into(), json!(cut(&self.reason, REASON_CHARS)));
+        let mut memory = self.item.memory.clone();
+        memory["note"] = json!(self.note.id);
+        memory["title"] = json!(self.note.title);
+        memory["seen"] = json!(self.note.seen);
+        Proposal {
+            args: Value::Object(args),
+            memory,
+        }
+    }
+}
+
+/// The arguments that make `item`'s line say `text`. None when the note says
+/// it already, or when that would change what the note states as a rule.
+pub(super) fn reworded(body: &str, item: &Item, text: &str) -> Option<Map<String, Value>> {
+    let same = |line: &memory::Line| line.said.to_lowercase() == text.to_lowercase();
+    if text.chars().count() > LINE_CHARS || memory::lines(body).iter().any(same) {
+        return None;
+    }
+    let line = item.line.replacen(&item.said, text, 1);
+    let after = replace_line(body, &item.line, &line).ok()?;
+    let mut args = Map::new();
+    args.insert("text".into(), json!(line));
+    memory::same_rules(body, &after).then_some(args)
+}
+
+/// Whether `text` has a link or HTML, which a line could bring in from a note.
+pub(super) fn links(text: &str) -> bool {
+    text.contains("](") || text.contains("[[") || text.contains("://") || text.contains('<')
+}
+
+/// Whether the note got the words `quote` after `since`: it was made later, or
+/// a version replaced later didn't have them. A note about an earlier day is
+/// not newer.
+pub(super) async fn newer(
+    conn: &mut PgConnection,
+    note: &Passage,
+    quote: &str,
+    since: NaiveDateTime,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<(NaiveDateTime, Option<String>)> =
+        sqlx::query_as("SELECT created_at, note_date FROM pages WHERE id = $1")
+            .bind(note.id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some((created_at, day)) = row else {
+        return Ok(false);
+    };
+    // `note_date` is text, YYYY-MM-DD, so it sorts as the days do.
+    if day.is_some_and(|day| day < since.date().to_string()) {
+        return Ok(false);
+    }
+    Ok(created_at > since
+        || versions(conn, note.id)
+            .await?
+            .iter()
+            .any(|v| v.created_at > since && !v.body.contains(quote)))
+}
+
+/// Starts what a pass at `now` saves: its `repeats`, and with `provider` the
+/// run of the call to it, so that a call counts also when the server stops
+/// during it. `read`: no line is left to hold against newer notes. None when
+/// there is nothing to save, or when it was switched off, notes were encrypted
+/// or another member joined since the pass began.
+pub(super) async fn start(
+    pool: &PgPool,
+    pass: &Pass,
+    member: &Member,
+    now: NaiveDateTime,
+    provider: Option<Uuid>,
+    repeats: Vec<Proposal>,
+    read: bool,
+) -> Result<Option<Uuid>, ApiError> {
+    let mut tx = pool.begin().await?;
+    left_off::lock_accounts(&mut tx, &[member.account]).await?;
+    if !still_on(&mut tx, pass, member).await? {
+        return Ok(None);
+    }
+    let kept = fitting(&mut tx, pass, member, repeats).await?;
+    let mut run = None;
+    if provider.is_some() || !kept.is_empty() {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
+               conversation_id, status, reply, transcript, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $1, $7, $8, '[]', $9, $9)",
+        )
+        .bind(id)
+        .bind(member.user)
+        .bind(member.account)
+        .bind(provider)
+        .bind(pass.title)
+        .bind(json!({ pass.context: true }))
+        .bind(if provider.is_some() {
+            "running"
+        } else {
+            "done"
+        })
+        .bind((!kept.is_empty()).then_some(pass.found))
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        propose(&mut tx, member, id, &kept).await?;
+        run = Some(id);
+    }
+    if read {
+        mark_read(&mut tx, pass, member, now).await?;
+    }
+    tx.commit().await?;
+    Ok(run)
+}
+
+/// Saves what the call of a pass that started at `started` found, and that
+/// notes up to then are read. A failed one saves neither, so a later pass
+/// reads them again.
+pub(super) async fn finish(
+    pool: &PgPool,
+    pass: &Pass,
+    member: &Member,
+    started: NaiveDateTime,
+    run: Uuid,
+    found: Result<Vec<Proposal>, String>,
+) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    left_off::lock_accounts(&mut tx, &[member.account]).await?;
+    let (found, error) = match found {
+        Ok(found) => (found, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let still = still_on(&mut tx, pass, member).await?;
+    let found = if still { found } else { Vec::new() };
+    let kept = fitting(&mut tx, pass, member, found).await?;
+    propose(&mut tx, member, run, &kept).await?;
+    let reply = match (&error, kept.is_empty()) {
+        (Some(_), _) => None,
+        (None, true) => Some(pass.nothing),
+        (None, false) => Some(pass.found),
+    };
+    // The reply is there already when the run has repeats.
+    sqlx::query(
+        "UPDATE ai_runs SET status = $2, error = $3, reply = COALESCE(reply, $4), updated_at = $5 \
+         WHERE id = $1",
+    )
+    .bind(run)
+    .bind(if error.is_some() { "failed" } else { "done" })
+    .bind(&error)
+    .bind(reply)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    if error.is_none() && still {
+        mark_read(&mut tx, pass, member, started).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn still_on(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+) -> Result<bool, sqlx::Error> {
+    let now = members(conn, Some((member.account, member.user))).await?;
+    Ok(now.first().is_some_and(|member| on(member, pass)))
+}
+
+/// Those of `found` that still fit, as many as may wait.
+async fn fitting(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+    found: Vec<Proposal>,
+) -> Result<Vec<Proposal>, sqlx::Error> {
+    let room = pass
+        .most
+        .saturating_sub(waiting(conn, pass, member.account, member.user).await?);
+    let mut kept = Vec::new();
+    for proposal in found {
+        if kept.len() < room
+            && !stale(conn, member.account, &proposal.args, &proposal.memory).await?
+        {
+            kept.push(proposal);
+        }
+    }
+    Ok(kept)
+}
+
+/// Where a line stands, for the words of its change: the nearest heading and
+/// the nearest text above it.
+fn place(memory: &Value) -> String {
+    let nearest = |key: &str| {
+        memory[key]
+            .as_array()?
+            .last()?
+            .as_str()
+            .map(toolbox::quoted)
+    };
+    let names: Vec<String> = ["path", "under"].into_iter().filter_map(nearest).collect();
+    match names.is_empty() {
+        true => String::new(),
+        false => format!(" (under {})", names.join(", ")),
+    }
+}
+
+async fn propose(
+    conn: &mut PgConnection,
+    member: &Member,
+    run: Uuid,
+    kept: &[Proposal],
+) -> Result<(), ApiError> {
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let (account, user) = (member.account, member.user);
+    let now = time::now();
+    let tool = toolbox::workspace_tool(conn, account, REPLACE_LINE, false, true).await?;
+    let tool = tool.ok_or_else(ApiError::internal)?;
+    for (n, proposal) in (0..).zip(kept) {
+        let mut args = proposal.args.as_object().cloned().unwrap_or_default();
+        let summary = toolbox::summary(conn, &tool, &args, account, member.zone, None).await?;
+        // Both, as app 0.1.11 shows only the summary, and a card with several
+        // changes only the reason.
+        let place = place(&proposal.memory);
+        let summary = summary + &place;
+        let reason = args["reason"].as_str().unwrap_or_default().to_string() + &place;
+        args.insert("reason".into(), json!(reason));
+        let by = (run, user, account);
+        // They are listed by when they were made.
+        let at = now + TimeDelta::microseconds(n);
+        let action =
+            agent::propose(conn, by, &tool, Value::Object(args), &summary, at, None).await?;
+        sqlx::query("UPDATE ai_actions SET memory = $2 WHERE id = $1")
+            .bind(action)
+            .bind(&proposal.memory)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(tell(conn, account, user).await?)
+}
+
+async fn mark_read(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+    at: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE memberships SET {} = $3 WHERE account_id = $1 AND user_id = $2",
+        pass.read_to
+    ))
+    .bind(member.account)
+    .bind(member.user)
+    .bind(at)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Whether the line of a change is still in the note's `body`, in the same
+/// place, and the change leaves every rule as it is.
+fn fits(body: &str, args: &Value, memory: &Value) -> bool {
+    let line = args["line"].as_str().unwrap_or_default();
+    let found = if memory["note"].is_string() {
+        let once = body.lines().filter(|l| *l == line).count() == 1;
+        if once {
+            memory::lines(body)
+        } else {
+            Vec::new()
+        }
+    } else {
+        memory::repeats(body)
+    };
+    let same = |l: &memory::Line| {
+        l.text == line && json!(l.path) == memory["path"] && json!(l.under) == memory["under"]
+    };
+    let after = if args[REMOVE] == json!(true) {
+        memory::without_last(body, line)
+    } else {
+        replace_line(body, line, args["text"].as_str().unwrap_or_default()).ok()
+    };
+    found.iter().any(same) && after.is_some_and(|after| memory::same_rules(body, &after))
+}
+
+/// Whether a proposal no longer fits: its line or the note it came from
+/// changed, or the note is not the member's memory any more.
+async fn stale(
+    conn: &mut PgConnection,
+    account: Uuid,
+    args: &Value,
+    memory: &Value,
+) -> Result<bool, sqlx::Error> {
+    let note = match agent::alone(conn, account).await? {
+        true => agent::memory_note(conn, account).await?,
+        false => None,
+    };
+    let note = note.filter(|(id, body, _)| args["id"] == json!(id) && fits(body, args, memory));
+    if note.is_none() {
+        return Ok(true);
+    }
+    let Some(source) = memory["note"].as_str() else {
+        return Ok(false);
+    };
+    let now: Option<String> = sqlx::query_scalar(
+        "SELECT body FROM pages WHERE account_id = $1 AND id::text = $2 \
+         AND archived_at IS NULL AND ciphertext IS NULL",
+    )
+    .bind(account)
+    .bind(source)
+    .fetch_optional(conn)
+    .await?;
+    Ok(now.is_none_or(|body| memory["seen"] != json!(version_of(&body))))
+}
+
+/// Why the change `action`, which the caller has locked, can't be accepted or,
+/// when it was dismissed, wait again. Locks the note, so that nothing changes
+/// it before that is saved.
+pub(super) async fn refused(
+    conn: &mut PgConnection,
+    account: Uuid,
+    action: &Action,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    let Some(memory) = &action.memory else {
+        return Ok(None);
+    };
+    sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id::text = $2 FOR UPDATE")
+        .bind(account)
+        .bind(action.arguments["id"].as_str())
+        .execute(&mut *conn)
+        .await?;
+    if stale(conn, account, &action.arguments, memory).await? {
+        return Ok(Some(super::actions::NOTE_READ_STALE));
+    }
+    let pass = Pass::of(memory);
+    let full = action.status == ActionStatus::Rejected
+        && waiting(conn, pass, account, action.user_id).await? >= pass.most;
+    Ok(full.then_some(pass.full))
+}
+
+/// For `GET /needs`: drops the waiting changes that no longer fit, and all of
+/// them once the switch is off. None was decided on, so each can come again.
+pub(crate) async fn drop_stale(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(), sqlx::Error> {
+    let rows: Vec<(Uuid, Value, Value)> = sqlx::query_as(
+        "SELECT id, arguments, memory FROM ai_actions WHERE account_id = $1 AND user_id = $2 \
+         AND memory IS NOT NULL AND status = 'proposed' ORDER BY id",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let member = members(conn, Some((account, user))).await?.pop();
+    let mut dropped = false;
+    for (id, args, memory) in rows {
+        let off = !member
+            .as_ref()
+            .is_some_and(|member| on(member, Pass::of(&memory)));
+        if off || stale(conn, account, &args, &memory).await? {
+            sqlx::query(
+                "UPDATE ai_actions SET status = 'replaced', updated_at = $2 \
+                 WHERE id = $1 AND status = 'proposed'",
+            )
+            .bind(id)
+            .bind(time::now())
+            .execute(&mut *conn)
+            .await?;
+            dropped = true;
+        }
+    }
+    if dropped {
+        tell(conn, account, user).await?;
+    }
+    Ok(())
+}
+
+/// Before the run `run` goes with its changes: keeps which lines the member
+/// decided to leave, so that they don't come again.
+pub(super) async fn keep_dismissed(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    for pass in PASSES {
+        sqlx::query(&format!(
+            "UPDATE memberships m SET {0} = m.{0} || d.keys FROM ( \
+               SELECT account_id, user_id, array_agg(memory ->> '{1}') AS keys FROM ai_actions \
+               WHERE ai_run_id = $1 AND {2} AND memory ? '{1}' \
+                 AND status IN ('rejected', 'undone') GROUP BY 1, 2) d \
+             WHERE m.account_id = d.account_id AND m.user_id = d.user_id",
+            pass.dismissed, pass.key, pass.rows
+        ))
+        .bind(run)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Once the workspace's notes are end-to-end encrypted, the server keeps
+/// nothing of what a change to the note was suggested from.
+pub(crate) async fn forget(conn: &mut PgConnection, account: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM ai_actions WHERE account_id = $1 AND memory IS NOT NULL ORDER BY id FOR UPDATE")
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "UPDATE ai_actions SET memory = '{}', \
+           status = CASE WHEN status = 'proposed' THEN 'replaced' ELSE status END \
+         WHERE account_id = $1 AND memory IS NOT NULL",
+    )
+    .bind(account)
+    .execute(&mut *conn)
+    .await?;
+    for pass in PASSES {
+        sqlx::query(&format!(
+            "UPDATE memberships SET {} = NULL, {} = '{{}}' WHERE account_id = $1",
+            pass.read_to, pass.dismissed
+        ))
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}

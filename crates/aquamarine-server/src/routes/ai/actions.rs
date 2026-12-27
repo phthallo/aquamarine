@@ -22,7 +22,7 @@ use super::moved_dates::{self, SHOWN};
 use super::workspace::{
     self, SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions,
 };
-use super::{agent, fixed_step, memory_tidy, merges, require_ai_enabled, toolbox, whats_new};
+use super::{agent, fixed_step, line_changes, merges, require_ai_enabled, toolbox, whats_new};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
 use crate::params::{self, Params};
@@ -169,7 +169,7 @@ pub(super) struct Action {
     pub(super) saved_by_run: bool,
     /// The goal it is suggested for (`goal_keeper.rs`).
     pub(super) goal: Option<Value>,
-    /// What a change to the Memory note is suggested from (`memory_tidy.rs`).
+    /// What a nightly look suggests a change of a line from (`line_changes.rs`).
     pub(super) memory: Option<Value>,
 }
 
@@ -1150,7 +1150,7 @@ async fn decide_half<C: Controller>(
     }
     if matches!(step, Step::Apply { .. })
         && proposed
-        && let Some(why) = memory_tidy::refused(conn, ctx.account.id, action).await?
+        && let Some(why) = line_changes::refused(conn, ctx.account.id, action).await?
     {
         set_status(conn, action.id, ActionStatus::Replaced).await?;
         let body = reload(conn, action.id).await?.json(ctx.zone);
@@ -2392,7 +2392,7 @@ async fn reopen_action(
     if let Some(why) = goal_keeper::stays_dismissed(conn, whose, zone, goal).await? {
         return Err(Failure::Refused(why.into()));
     }
-    if let Some(why) = memory_tidy::refused(conn, account, action).await? {
+    if let Some(why) = line_changes::refused(conn, account, action).await? {
         return Err(Failure::Refused(why.into()));
     }
     set_status(conn, action.id, ActionStatus::Proposed).await?;

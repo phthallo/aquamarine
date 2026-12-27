@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use super::activity::limit_of;
 use super::ai::change_titles::{self, Change};
-use super::ai::{actions, browser, left_off, member_questions, memory_tidy};
+use super::ai::{actions, browser, left_off, line_changes, member_questions};
 use super::{live, workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -355,7 +355,7 @@ async fn index(
         tidy(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
     }
     let of_member = member_questions::waiting(&mut conn, ctx.account.id, ctx.user.id).await?;
-    memory_tidy::drop_stale(&mut conn, ctx.account.id, ctx.user.id).await?;
+    line_changes::drop_stale(&mut conn, ctx.account.id, ctx.user.id).await?;
     let count = count(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
     let today = time::today(ctx.zone);
     let changes_awake = awake_sql("changes", "COALESCE(a.ai_run_id, a.burst_id, a.id)", today);
