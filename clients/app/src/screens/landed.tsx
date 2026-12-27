@@ -1,14 +1,17 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { X } from "lucide-solid";
 import type { Store } from "../store";
 import type { CalendarEvent, Task } from "../types";
 import type { Nav } from "./shell";
+import type { silentUndo } from "../notify";
+import { coveredBy, shownLines } from "../near_open";
 import { useStore } from "../solid";
 import { dayLabel, fmtMinutes } from "../format";
 import { repeatLabel } from "../repeat";
 import { dayOf } from "../zone";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
+import { CoveredLine } from "./covered_line";
 
 import "../styles/landed.css";
 
@@ -16,8 +19,8 @@ import "../styles/landed.css";
 // stays in the box (plan U4). Loaded with the first record made, so the
 // startup bundle stays as it was.
 export type Landed =
-  | { kind: "task"; ids: string[]; undo: () => Promise<boolean> }
-  | { kind: "event"; id: string; attrs: Partial<CalendarEvent>; undo: () => Promise<boolean> };
+  | { kind: "task"; ids: string[]; undo: ReturnType<typeof silentUndo> }
+  | { kind: "event"; id: string; attrs: Partial<CalendarEvent>; undo: ReturnType<typeof silentUndo> };
 
 export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">; landed: Landed; onClose: (made: Landed) => void; focusBox: () => void; ref: (el: HTMLElement) => void }) {
   const store = useStore(props.store);
@@ -27,7 +30,15 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
   const tasks = () => (props.landed.kind === "task" ? props.landed.ids.flatMap((id) => task(id) ?? []) : []);
   const many = () => tasks().length > 1;
   const event = () => (props.landed.kind === "event" ? props.landed.attrs : null);
-  createEffect(() => { if (!event() && !tasks().length) props.onClose(props.landed); });
+  createEffect(() => {
+    const { landed } = props;
+    shownLines.add(landed);
+    onCleanup(() => shownLines.delete(landed));
+  });
+  // The open task that took the record's place.
+  const check = createMemo(() => coveredBy(props.store, props.landed));
+  const covered = () => { const c = check()(); return typeof c === "object" ? c : null; };
+  createEffect(() => { if (check()() === "undone" || (!check()() && !event() && !tasks().length)) props.onClose(props.landed); });
   // A key pressed on a button here goes on in the box, as the button goes.
   const toBox = () => { if (line.contains(document.activeElement)) props.focusBox(); };
   const close = () => { toBox(); props.onClose(props.landed); };
@@ -72,12 +83,14 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
       onMouseDown={(e) => e.preventDefault()}
       onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <div class="landed-row">
-        <span class="landed-title" title={title()}><span class="sr-only">Saved: </span>{title()}</span>
-        <Show when={when()}><span class="landed-when">{when()}</span></Show>
-        <Show when={details().length}><span class="landed-more"><For each={details()}>{(text) => <span>{text}</span>}</For></span></Show>
+        <Show when={!covered()} fallback={<span class="landed-title"><CoveredLine store={props.store} nav={props.nav} tasks={[covered()!]} /></span>}>
+          <span class="landed-title" title={title()}><span class="sr-only">Saved: </span>{title()}</span>
+          <Show when={when()}><span class="landed-when">{when()}</span></Show>
+          <Show when={details().length}><span class="landed-more"><For each={details()}>{(text) => <span>{text}</span>}</For></span></Show>
+        </Show>
         <span class="landed-actions">
           <Button variant="link" tone="quiet" size="sm" disabled={undoing()} onClick={() => void undo()}>{many() ? "Undo all" : "Undo"}</Button>
-          <Show when={!many()}><Button variant="link" tone="quiet" size="sm" aria-label={event() ? "Open calendar" : "Open task"} onClick={open}>Open</Button></Show>
+          <Show when={!many() && !covered()}><Button variant="link" tone="quiet" size="sm" aria-label={event() ? "Open calendar" : "Open task"} onClick={open}>Open</Button></Show>
           <IconButton label="Close" size="sm" onClick={close}><X size={14} aria-hidden="true" /></IconButton>
         </span>
       </div>

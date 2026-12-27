@@ -600,11 +600,12 @@ export function undoNote(text: string, undo: () => unknown, redo?: () => unknown
 
 // A change whose Undo is shown somewhere other than a notice, such as the
 // sheet a new record opens in: Ctrl+Z still undoes it. Answers the undo to
-// run from that button, which resolves true once the change is undone.
+// run from that button, which resolves true once the change is undone, with
+// the change on it.
 export function silentUndo(text: string, undo: () => unknown, redo?: () => unknown, placed: Placed = {}) {
   const change: Change = { text, undo, redo, gone: "That can no longer be undone.", ...placed };
   remember(change);
-  return () => undoChange(change);
+  return Object.assign(() => undoChange(change), { change });
 }
 
 function noticeUndo(n: Notice) {

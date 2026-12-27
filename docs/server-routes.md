@@ -949,6 +949,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] GET /api/v1/ai/actions/:id/thread (Rust only: the conversation that a held message to another person answers, read from its service now and not stored; 409 with a `code` when it can't be read; case `slack/reply-sent-once`)
 - [x] POST /api/v1/ai/actions/:id/send (Rust only: `{ text, seen, again }` sends that message, or saves that mail draft, once; 409 with `code: "newer"` and the conversation when a message came since `seen`; cases `slack/reply-sent-once`, `slack/reply-newer-message`, `slack/reply-not-confirmed`, `mail/draft-saved-once`, `mail/draft-not-confirmed`)
 - [x] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
+- [x] POST /api/v1/ai/covers (Rust only: `{ task_id or event_id, near: [ids] }` asks the member's model whether one of those open tasks covers a record just made and answers `{ same_as }`, null when none does; with `same_as` in place of `near`, that task gets what it lacks and the record goes, and the answer is `{ task, added }`, `task` null when nothing was changed; cases `near-tasks/a-made-record-goes-only-when-nothing-of-it-is-lost`, `near-tasks/an-encrypted-calendar-sends-no-event-text`)
 - [x] POST /api/v1/ai/suggestions (Rust only, no Rails counterpart)
 
 The request may carry `note: {title, tags, kind}`, which the extract prompt
