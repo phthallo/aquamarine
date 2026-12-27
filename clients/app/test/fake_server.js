@@ -1910,6 +1910,8 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   let runs = 0;
   // Each run's conversation: the one it continued, or its own.
   const conversations = new Map();
+  // The id each reply was sent with (`sent_id`).
+  const sent = new Map();
   function apply(a) {
     const args = a.arguments;
     if (a.tool === "tasks_create") {
@@ -1983,13 +1985,18 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
     const method = init.method || "GET";
     requests.push({ method, path, query: new URL(url).search, body: init.body ? JSON.parse(init.body) : null });
     if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: aiProviders, servers: [], ai_instructions: "" });
+    const run = (status, id = `r${runs}`) => ({ id, conversation_id: conversations.get(id) || id, ...(sent.has(id) && { sent_id: sent.get(id) }), prompt, reply, status, error: null, question: null, created_at: "2026-11-01T00:00:00Z", ...(blocks && status === "done" ? { blocks } : {}), actions: status === "done" ? [...stored.values()] : [] });
     if (path === "/ai/runs" && method === "POST") {
       const body = JSON.parse(init.body);
+      const id = body.context?.sent_id;
+      // As `already_sent` in routes/ai/runs.rs.
+      const twin = id && [...sent].find(([r, s]) => s === id && conversations.get(r) === body.conversation_id)?.[0];
+      if (twin) return json(run("done", twin));
       prompt = body.prompt;
       runs++;
+      if (id) sent.set(`r${runs}`, id);
       conversations.set(`r${runs}`, body.conversation_id || `r${runs}`);
     }
-    const run = (status, id = `r${runs}`) => ({ id, conversation_id: conversations.get(id) || id, prompt, reply, status, error: null, question: null, created_at: "2026-11-01T00:00:00Z", ...(blocks && status === "done" ? { blocks } : {}), actions: status === "done" ? [...stored.values()] : [] });
     if (path === "/ai/runs" && method === "POST") return json(run("running"), 202);
     const polled = path.match(/^\/ai\/runs\/(r\d+)$/);
     if (polled) { listed = true; return json(run("done", polled[1])); }

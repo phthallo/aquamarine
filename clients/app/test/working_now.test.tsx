@@ -244,7 +244,7 @@ describe("Working now widget", () => {
     fireEvent.click(rows[1]);
     expect(nav.go).toHaveBeenLastCalledWith("workflows?workflow=w1&run=f2");
     fireEvent.click(rows[2]);
-    expect(nav.go).toHaveBeenLastCalledWith("settings/history");
+    expect(nav.go).toHaveBeenLastCalledWith("settings/history?run=f3");
   });
 
   it("says that a run failed even with changes to review or only notified, and names an agent its title doesn't", async () => {

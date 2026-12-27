@@ -466,6 +466,7 @@ export async function refreshNeeds(store: Store) {
       capped: page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped")
     }));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
+    void store.captureChat.takeAnswers(new Set(remote().items.map((q) => q.id)));
   } catch {
     // Offline or a scoped session: the count leaves these out.
   }
@@ -499,7 +500,8 @@ export async function unlessGone(sent: Promise<unknown>) {
 // capture box's copies of the run are marked as the server marks its own.
 export async function dismissQuestion(store: Store, id: string) {
   await unlessGone(store.api.dismissAiQuestion(id));
-  const runs = [...store.ai.threads.flatMap((t) => t.runs), ...store.captureChat.messages.map((m) => m.run)];
+  const chat = store.captureChat;
+  const runs = [...store.ai.threads.flatMap((t) => t.runs), ...[...chat.restored, ...chat.messages].map((m) => m.run)];
   for (const run of runs) if (run?.id === id && run.question) run.question.dismissed = true;
   dropRemoteQuestion(id);
   store.changed();
