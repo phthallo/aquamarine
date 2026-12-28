@@ -1173,8 +1173,11 @@ pub(crate) const UNTOLD: &str = "transcript = '[]'::jsonb, \
      question = CASE WHEN jsonb_typeof(question) = 'object' \
      THEN question - 'results' - 'call_id' ELSE question END";
 
+/// How a reply that [`REMOVED`] replaced starts.
+pub(crate) const REMOVED_REPLY: &str = "Removed: this answer read ";
+
 pub(crate) fn removed(name: &str) -> String {
-    format!("Removed: this answer read {name} records that are now end-to-end encrypted.")
+    format!("{REMOVED_REPLY}{name} records that are now end-to-end encrypted.")
 }
 
 /// `ExtensionInstall#redact_ai_history`: earlier AI changes to a collection
@@ -1262,7 +1265,9 @@ async fn redact_ai_history(
     // Every provider's transcript names a tool as a JSON string. A removed
     // answer without `search_first` isn't labelled "Not from your notes".
     let named = |name: &str| format!("%{}%", like_escape(&Value::from(name).to_string()));
-    let patterns: Vec<String> = names.iter().map(|name| named(name)).collect();
+    let mut patterns: Vec<String> = names.iter().map(|name| named(name)).collect();
+    // An earlier conversation can quote a record of any collection.
+    patterns.push(named(ai::CONVERSATIONS_SEARCH));
     // `about` reads every collection, so it counts only with a record of
     // this one. Beside an `ask_user` its answer is in the question.
     let told = about::kept_in_transcripts(&install.extension_id, collection);

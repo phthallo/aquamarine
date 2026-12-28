@@ -1546,6 +1546,10 @@ pub(super) const AGREED_HOST: &str = "agreed_host";
 /// names it (`runs::answers`).
 pub(super) const ANSWERS: &str = "answers";
 
+/// The context key of a run that the member started with the app's own
+/// session, not with a token. Only `runs::create` sets it.
+pub(super) const IN_APP: &str = "in_app";
+
 /// Why a run is refused when `context` allows another host than `host`.
 pub(super) fn not_allowed(context: &Map<String, Value>, host: &str) -> Option<&'static str> {
     context
@@ -1889,6 +1893,13 @@ async fn prepare(
     {
         tools.suggesting_browser();
     }
+    if run.context.contains_key(IN_APP)
+        && drafts(&run.context)
+        && run.workflow_id.is_none()
+        && !tools.for_caller_only()
+    {
+        tools.searching_conversations();
+    }
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
     }
@@ -2068,7 +2079,8 @@ impl Calls<'_> {
                 let tools = &self.tools;
                 tools.relied().add(saved);
                 let may_list = |kind: &str, id: &Uuid| tools.may_list(kind, id);
-                let (block, told) = blocks::records(&mut conn, ws, &call.input, may_list).await?;
+                let (block, told) =
+                    blocks::records(&mut conn, ws, run.user_id, &call.input, may_list).await?;
                 if let Some(block) = block {
                     // A search-first answer's notes are its sources, one line.
                     match blocks::only_notes(&block).filter(|_| searches_first(&run.context)) {

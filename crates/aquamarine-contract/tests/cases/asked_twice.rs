@@ -26,6 +26,10 @@ pub const CASES: &[Case] = &[
     case("asked-twice/outside-words-stay-out-of-answers", unmarked),
     case("asked-twice/what-the-run-may-not-know", withheld),
     case("ai/question-holds-only-the-question", only_the_question),
+    case(
+        "ai/another-members-conversation-is-never-found",
+        others_conversation,
+    ),
 ];
 
 fn says(text: &str) -> Value {
@@ -546,4 +550,33 @@ fn only_the_question(env: &Env) -> Outcome {
         )?;
     }
     Ok(())
+}
+
+/// `conversations_search` finds the member's own earlier conversation. To
+/// another member of the workspace it shows and says nothing of it.
+fn others_conversation(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let lee = super::notifications::second_member(env, &ws)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(lee.user_id))?;
+    let (first, _) = ask(
+        &ws,
+        "How much is the stall?",
+        json!({}),
+        &[says("The stall is 40 dollars.")],
+    )?;
+    let search = |member: &Workspace| -> Result<Value, String> {
+        let query = calls("conversations_search", &json!({ "query": "stall" }));
+        let (_, sent) = ask(member, "What was that?", json!({}), &[query, says("Hm.")])?;
+        serde_json::from_str(message(&sent, 1)).map_err(|e| e.to_string())
+    };
+    let own = search(&ws)?;
+    expect(
+        &format!("the member's own search answered {own}"),
+        own["conversations"][0]["id"] == first["id"],
+    )?;
+    let other = search(&lee)?;
+    expect(
+        &format!("another member's search answered {other}"),
+        other == json!({ "conversations": [] }),
+    )
 }

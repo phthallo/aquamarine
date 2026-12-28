@@ -94,7 +94,7 @@ Delete removes the conversation and its runs from the list. Changes it applied s
 
 **Extensions.** No interaction.
 
-**AI and MCP.** MCP client writes are recorded as actions too.
+**AI and MCP.** MCP client writes are recorded as actions too. The assistant can search these conversations for a question the user asks in the app, and its answer lists the ones it used, each a link that opens it here ([asking the AI](ai-bar.md#earlier-conversations)). MCP clients can't.
 
 **Notifications and webhooks.** No interaction.
 
@@ -103,6 +103,8 @@ Delete removes the conversation and its runs from the list. Changes it applied s
 ## Edge cases
 
 - Conversations beyond the 50th are not listed; they are not deleted.
+- A conversation has no end date: its messages and replies stay until the user deletes it, or the workspace or account goes. Only what the tools of a connected service answered is removed, 30 days after the run ([privacy model](../../privacy-model.md)). Among the runs not listed here, a workflow's tries and its runs that found nothing new are removed by themselves.
+- A deleted conversation is not found again. What an answer in another conversation quoted from it, and its title in that answer's list, stay until that conversation is deleted.
 - A run stuck for 15 minutes shows as failed.
 - A run stopped with "Stop" shows "Stopped".
 

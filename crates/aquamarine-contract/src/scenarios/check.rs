@@ -15,6 +15,7 @@ const OTHER_READS: &[&str] = &[
     "about",
     "ask_user",
     "context_now",
+    "conversations_search",
     "left_off",
     "notes_questions",
     "records_history",

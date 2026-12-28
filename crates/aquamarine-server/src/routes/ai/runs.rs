@@ -1490,6 +1490,9 @@ async fn create(
             "Prompt is too long (maximum is {PROMPT_LIMIT} characters)"
         )]));
     }
+    if ctx.session.app() {
+        context.insert(agent::IN_APP.into(), json!(true));
+    }
     if local {
         context.insert("device_loop".into(), json!(true));
         context.insert(left_off::SEALS.into(), json!(seals_left_off));
