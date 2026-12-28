@@ -8,7 +8,7 @@ import { AGENT_LIMIT, type AgentList } from "../../agents";
 import { levelName } from "../../workflow_levels";
 import { inDemo } from "../../extensions/hosts";
 import { Button } from "~/ui/button";
-import { EmptyState } from "~/ui/empty-state";
+import { NothingMatches } from "~/ui/empty-state";
 import { capital, FilterMenu, SearchBox, Table, usesModel, type Loaded } from "./shared";
 
 const KINDS = [...new Set(PACKS.map((p) => p.kind))].sort();
@@ -51,7 +51,7 @@ export function PacksTab(props: { store: Store; list: Loaded<AgentList>; onChang
       <Show when={full()}>
         <p id="packs-full" class="hint">{AGENT_LIMIT} agents is the most a workspace can have.{props.list.value()?.agents.length ? " Remove one to add another." : ""}</p>
       </Show>
-      <Show when={shown().length} fallback={<EmptyState size="line" title="No workflows match" />}>
+      <Show when={shown().length} fallback={<NothingMatches words={q()} filters={!!(kind() || runsWith())} />}>
         <For each={KINDS.filter((k) => shown().some((p) => p.kind === k))}>{(k) => (
           <section class="workflows-group" aria-labelledby={`packs-${k}`}>
             <h2 id={`packs-${k}`}>{capital(k)}</h2>

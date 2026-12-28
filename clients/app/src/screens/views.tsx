@@ -26,7 +26,7 @@ import { DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuGroupLabel, Dr
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { FilterButton } from "~/ui/filter-button";
-import { EmptyState } from "~/ui/empty-state";
+import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { COMPACT_SCREEN_WIDTH, NARROW, atMost, useBox, useMedia, useTileSize } from "~/ui/responsive";
 
 // Every task in one of the views. The chosen view is a workspace
@@ -298,7 +298,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       </Show>
       <Show when={!boxed()}><PendingTasks store={props.store} bulkKey="tasks" where={proposedHere} /></Show>
       <Show when={filterActive(filter()) && tasks().length > 0 && drawn().length === 0}>
-        <EmptyState size="line" title="Nothing matches these filters" action={<Button variant="link" size="sm" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>} />
+        <NothingMatches words={filter().text} filters={filterActive({ ...filter(), text: "" })} onClear={!(showFilter() && filter().text.trim()) && (() => setFilter({ ...EMPTY_FILTER }))} />
       </Show>
       <Show when={owner() === "mine" && !filterActive(filter()) && tasks().length === 0 && allTasks().length > 0}>
         <EmptyState size="line" title="No tasks are yours or unassigned" action={<Button variant="link" size="sm" onClick={() => setOwner("everyone")}>Show everyone's</Button>} />

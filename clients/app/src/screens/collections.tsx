@@ -19,7 +19,7 @@ import { valueText } from "../views/generic/model.js";
 import { AdaptiveButton } from "~/ui/adaptive-button";
 import { Button } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { EmptyState } from "~/ui/empty-state";
+import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { MoreButton } from "~/ui/more-list";
 import { RecordRow } from "~/ui/record-row";
@@ -222,12 +222,6 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
     onCleanup(() => clearTimeout(late));
   }));
 
-  const nothing = () => {
-    const words = answered().query.trim();
-    const some = filtered(answered());
-    if (words) return `Nothing matches “${words}”${some ? " with these filters" : ""}`;
-    return some ? "Nothing matches these filters" : "Nothing added yet";
-  };
   const failure = (failed: Shown["failed"]) => {
     const names = failed.map((f) => named().get(f.key)?.listing.name ?? "a collection");
     return `Couldn't load ${listed.format(names)}. ${[...new Set(failed.map((f) => f.error))].join(" ")}`;
@@ -325,7 +319,7 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
             <>
               <Show when={at().failed.length}><LoadState error={failure(at().failed)} retry={() => { if (!busy()) again(); }} /></Show>
               <For each={at().rows}>{row}</For>
-              <Show when={!at().rows.length && !at().failed.length && !starting()}><EmptyState size="line" title={nothing()} /></Show>
+              <Show when={!at().rows.length && !at().failed.length && !starting()}><Show when={!idle()} fallback={<EmptyState size="line" title="Nothing added yet" />}><NothingMatches words={answered().query} filters={filtered(answered())} /></Show></Show>
               <Show when={at().more}><MoreButton label="Show more" shown={at().rows.length} disabled={busy()} onMore={() => void more()} class="collections-more" /></Show>
             </>
           )}</Show>

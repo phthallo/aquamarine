@@ -744,7 +744,15 @@ function createList(def) {
     filter(filterId) { return state.filters[filterId] || ""; },
     clearAction: action("clear")
   });
-  return { id, act, api };
+  // What takes the list's place when its search and filters match nothing, as
+  // NothingMatches does in the app (ui/empty-state.tsx).
+  function nothing() {
+    const filtered = Object.keys(state.filters).length > 0;
+    if (!state.search && !filtered) return null;
+    const text = state.search ? `Nothing matches “${state.search}”${filtered ? " with these filters" : ""}` : "Nothing matches these filters";
+    return html`<div class="empty empty-line">${text}${state.search ? "" : html`<button type="button" class="link" data-action="${action("clear")}">Clear filters</button>`}</div>`;
+  }
+  return { id, act, api, nothing };
 }
 
 // Tables -----------------------------------------------------------------------
@@ -849,6 +857,13 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     if (lists.has(control.id)) throw new Error(`a list called ${control.id} already exists`);
     lists.set(control.id, control);
     return control.api;
+  }
+
+  // With the clear action of a list that is searched or filtered, the list
+  // words it, so extensions written before `nothing` read the same.
+  function empty(text, options = {}) {
+    const [kind, id, what] = String(options.action).split(":");
+    return (kind === LIST && what === "clear" && lists.get(id)?.nothing()) || emptyState(text, options);
   }
 
   function table(items, opts = {}) {
@@ -959,7 +974,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       ])}</div></header>`;
       const switcher = records.length && def.switcher !== false ? kindToggle(kind) : "";
       const page = !records.length ? emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`)
-        : !total ? html`${toolbar}${emptyState("Nothing matches", { label: "Clear", action: control.clearAction })}`
+        : !total ? html`${toolbar}${empty("", { action: control.clearAction })}`
         : html`${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body(kind, items)}${more}`;
       if (under) return html`${head}<div class="ext-tabs">${under.tabs}${switcher}</div><div id="${under.panel}">${page}</div>`;
       return html`${head}${switcher}${page}`;
@@ -1084,7 +1099,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
 
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read, undo,
-    back: backLink, empty: emptyState,
+    back: backLink, empty,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
     note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, contextMenu, adaptiveButton, mentions, suggestions, part, history, marks, image, imageInput, tabs,
     recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar,

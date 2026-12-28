@@ -19,7 +19,7 @@ import { KeyError, type WorkflowKeyGrant } from "../../account_keys";
 import { AiRunView } from "../ai_bar";
 import { WorkflowTry } from "./workflow_try";
 import { Field, FormActions, LoadState, MoreMenu, NEEDS_AI, UNSAVED, UnsavedStatus, type MenuAction } from "./row";
-import { EmptyState } from "~/ui/empty-state";
+import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { capital, dayAndTime, FilterMenu, LevelMenu, Pane, runState, SearchBox, shortWhen, Table, usesModel, type Loaded } from "../workflows/shared";
 import { aboutCost, lowKept, NOT_ALL_REPORTED, type Agent } from "../../agents";
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
@@ -1294,7 +1294,7 @@ export function Workflows(props: {
                 <FilterMenu label="Changes" all="Any" options={LEVELS} value={levelFilter()} onChange={setLevelFilter} />
               </div>
             </Show>
-            <Show when={rowIds().length} fallback={<Show when={filtered()}><EmptyState size="line" title="No workflows match" /></Show>}>
+            <Show when={rowIds().length} fallback={<Show when={filtered()}><NothingMatches words={q()} filters={!!(withFilter() || levelFilter())} /></Show>}>
               <Table label="Workflows">
                 <thead><tr>
                   <th scope="col">Name</th><th scope="col" class="workflows-starts">Starts</th><th scope="col" class="workflows-with">Runs with</th>
