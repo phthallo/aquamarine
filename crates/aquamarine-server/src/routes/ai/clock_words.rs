@@ -299,7 +299,17 @@ pub(super) fn names(text: &str, ws: &Ws, at: NaiveDateTime, end: bool) -> bool {
     // Written against the word after it, a time is no longer read as one.
     let text = LIMIT.replace_all(&text, "x");
     let clock = Some(time::wall(at, ws.zone).time());
+    // "The review moves from 9pm to 10pm": the end may be the new start.
+    let to = |from: usize, end: usize| {
+        text[from..end]
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| word.eq_ignore_ascii_case("to"))
+    };
     phrases(&text, time::today(ws.zone), ws.date_order)
         .iter()
-        .any(|named| named.exact && (named.time == clock || (end && named.end == clock)))
+        .any(|named| {
+            named.exact
+                && (named.time == clock
+                    || (named.end == clock && (end || to(named.from, named.to))))
+        })
 }
