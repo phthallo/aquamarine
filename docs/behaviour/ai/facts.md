@@ -55,6 +55,22 @@ A project with a name of one word has to be linked or called a project, as "Dinn
 - A fact whose last day has passed has `earlier`. "Away until Monday" is gone on Tuesday. One that begins later has `coming`.
 - Several lines that say the same are one fact, with the newest line as its source.
 
+**Possibly out of date.** Someone who moved may have another gym. A fact that was last said before such a change has `maybe_outdated`, with the day of the change and what changed:
+
+```json
+{ "relation": "goes_to", "value": "gym: the one in Newtown", "said_on": "2026-05-04", "maybe_outdated": { "since": "2026-12-20", "because": "lives in Hobart" } }
+```
+
+| New | What it can upset |
+|---|---|
+| Home (`lives_in`) | `goes_to`, `commutes_by`, `habit_on`, `works_at`, `studies_at` |
+| Employer (`works_at`) | `job`, `commutes_by`, `habit_on` |
+| School (`studies_at`) | `commutes_by`, `habit_on` |
+
+It counts as a change when the line says so ("moved to", "started at") or when an earlier line has another value. A first "I live in Hobart" is none. When several lines say the same, the first gives the day. A gym written down after the move has no mark. Something with an end, and anything unsure, marks nothing, and what is unsure gets no mark.
+
+The mark is worked out for each answer and stored nowhere, so it goes when the newer line does. It is for the assistant only, which is told not to rely on such a fact, to say when it was said, and to change nothing for it. The member sees no mark and is asked nothing.
+
 ### Undoing
 
 There is nothing to undo. Changing or deleting the line, or the note, takes its fact away at once, and the new line is read after two minutes. Archiving the note hides its facts, and restoring it brings them back.
