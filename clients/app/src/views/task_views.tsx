@@ -6,7 +6,7 @@ import { dayLabel, fmtMinutes as minutes, isoDate, localDay, MONTHS_LONG } from 
 import { openBlockers, taskMeta } from "./task_meta";
 import { columnOf, isClosed, isWontDo } from "../task_status";
 import { moveToDay, SETTLE_MS, tagChipClass, taskDay } from "./task_day";
-import { TaskMetaLine, type MetaItem } from "./task_meta_line";
+import { ProjectName, TaskMetaLine, type MetaItem } from "./task_meta_line";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Stepper } from "~/ui/stepper";
@@ -608,7 +608,7 @@ function card(task: Task, ctx: Ctx, options: CardOptions = {}): JSX.Element {
   const compact = options.compact ?? false;
   if (!cache) return drawCard(() => ({ task, ctx, options }), compact);
   const project = ctx.projects.find((p) => p.id === task.project_id);
-  const deps = [task, !!ctx.settling?.has(task.id), options.showDay ?? true, options.groupDay, ctx.today, ctx.tz, ctx.timeFormat, project, (task.tags ?? []).map((t) => ctx.tagColors[t] ?? "").join(" "), journalLabel(task, ctx), ctx.project, ctx.onOpen, ctx.onToggle, ctx.onMove, ctx.onReorder, ctx.onSource, ctx.cardExtra, ctx.cardNotice];
+  const deps = [task, ctx.view, !!ctx.settling?.has(task.id), options.showDay ?? true, options.groupDay, ctx.today, ctx.tz, ctx.timeFormat, project, (task.tags ?? []).map((t) => ctx.tagColors[t] ?? "").join(" "), journalLabel(task, ctx), ctx.project, ctx.onOpen, ctx.onToggle, ctx.onMove, ctx.onReorder, ctx.onSource, ctx.cardExtra, ctx.cardNotice];
   const key = `${task.id} ${compact}`;
   const kept = cache.rows.get(key);
   // A task shown twice in one view gets a second row of its own.
@@ -638,7 +638,7 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
   const done = () => isDone(task()) || settling();
   const priority = () => task().priority || 0;
   const where = () => ({ showDay: row().options.showDay ?? true, compact, groupDay: row().options.groupDay });
-  // List rows put their details on a quiet second line; other views keep chips.
+  // List rows put their details on a quiet second line; other views keep tag chips.
   const line = createMemo(() => (ctx().view === "list" && !compact ? lineOf(task(), ctx(), where()) : null));
   const meta = createMemo(() => (line() ? [] : metaOf(task(), ctx(), where())));
   const id = task().id;
@@ -701,7 +701,7 @@ function metaOf(task: Task, ctx: Ctx, where: MetaWhere) {
       case "blocked": meta.push(<span>{part.text}</span>); break;
       case "minutes": meta.push(<span>{part.text}</span>); break;
       case "subtasks": meta.push(<span title="Subtasks done">{part.text}</span>); break;
-      case "project": meta.push(<span class={`chip proj ${part.project.color ? `c-${part.project.color}` : ""}`.trim()} data-project={part.project.id} data-ref={`project:${part.project.id}`} title={part.project.name}>{part.project.name}</span>); break;
+      case "project": meta.push(<ProjectName project={part.project} />); break;
       case "tag": meta.push(<span class={tagChipClass(ctx.tagColors[part.tag])} data-tag={part.tag}>{part.tag}</span>); break;
     }
   }
