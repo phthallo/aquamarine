@@ -312,7 +312,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_list",
             "read:notes",
-            "List active notes, newest first, without bodies. `query` searches titles and bodies like `search`, best match first, with each note's matching `passage` and `heading`; `archived: true` lists archived notes instead; `starred: true` lists only starred notes (`favorite` on a note).",
+            "List active notes, newest first, without bodies. `query` searches titles and bodies like `search`, best match first, with each note's matching `passage` and `heading`; when a word matched nothing, the answer is `absent`, as in `search`, and the notes as `items`; `archived: true` lists archived notes instead; `starred: true` lists only starred notes (`favorite` on a note).",
             json!({
                 "query": text,
                 "archived": { "type": "boolean" },
@@ -581,7 +581,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "search",
             ANY_READ,
-            "Search notes, tasks, projects (by name and other names), routines, calendar events (by title and location) and extension records (by their title field and other names); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words; the last results may share only one. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`. `cut` says what a long answer left out.",
+            "Search notes, tasks, projects (by name and other names), routines, calendar events (by title and location) and extension records (by their title field and other names); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words; the last results may share only one. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`. `absent`, when there, names the words of the query that no record searched has: then no result matches all of it, so don't give a near match as the answer. When the person asked about one of these words, say that it was not found; leave out words you added yourself. `cut` says what a long answer left out.",
             json!({ "query": text }),
             &["query"],
         ),
@@ -2278,7 +2278,15 @@ async fn result(
             if present(args, "query") {
                 let query = Query::new(&searched(&text(args, "query")), ws.date_order);
                 let notes = found::notes(conn, account, query, &clause, limit as usize).await?;
-                Value::Array(notes.answered(conn, ws, keys).await?)
+                let absent =
+                    found::absent(conn, account, &notes.absent, &["notes"], |_| true).await?;
+                let taken = absent.as_ref().map_or(0, |text| text.chars().count());
+                let listed = Value::Array(notes.answered(conn, ws, keys, taken).await?);
+                match absent {
+                    // The name the list has in an MCP answer's `structuredContent`.
+                    Some(absent) => json!({ "absent": absent, "items": listed }),
+                    None => listed,
+                }
             } else {
                 let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
                     "SELECT id FROM pages WHERE account_id = $1 AND {clause} \
