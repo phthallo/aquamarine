@@ -265,6 +265,9 @@ input[type="text"], input[type="email"], input[type="password"], input[type="num
 /* As in the app, controls with no caret keep the focus ring. */
 :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="date"], [type="time"], [type="datetime-local"]), textarea):focus-visible { outline: none; }
 textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
+@media (pointer: coarse) {
+  :is(.btn, .btn-primary, .btn-danger, .btn-quiet):not(.big), .field :is(input, select) { min-height: 44px; }
+}
 :is(input:user-invalid, [aria-invalid="true"]) { --field-fill: var(--field-fill-bad); --field-fill-on: var(--field-fill-bad-on); }
 select { appearance: auto; }
 .inline-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
