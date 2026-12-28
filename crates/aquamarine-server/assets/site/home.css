@@ -31,7 +31,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home :not(pre) > code { font-size: 0.9em; padding: 0.1em 0.35em; border-radius: var(--radius-sm); background: var(--surface-2); }
 .home a:not(.btn, .btn-primary) { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.22em; }
 .home a:focus-visible, .home button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.home button { font: inherit; color: inherit; cursor: pointer; }
+.home button { cursor: pointer; }
 .home-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Chapters: the app's background, apart by spacing and the dusk as a 1px
