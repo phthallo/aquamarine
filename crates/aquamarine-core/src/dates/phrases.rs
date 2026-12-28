@@ -220,23 +220,40 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 month_day(m.today, m.group(2)?, m.number(1)?, m.group(3))
             },
         },
-        // "2-4pm", "9–10:30", "11am-1pm". Without am/pm or minutes it may be
-        // anything ("pages 2-4"), so one of them must be there.
+        // "2-4pm", "9–10:30", "11am to 1pm". Without am/pm or minutes it may
+        // be anything ("pages 2-4"), so one of them must be there.
         Rule {
             pattern: re(
-                r"(?i)\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?[\t ]?[-–][\t ]?(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?\b",
+                r"(?i)\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?[\t ]?(?:[-–]|(to)\b)[\t ]?(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?\b",
             ),
             after: None,
             read: |m| {
-                let (start_ap, end_ap) = (m.group(3), m.group(6));
+                let (start_ap, end_ap) = (m.group(3), m.group(7));
                 if start_ap.is_none()
                     && end_ap.is_none()
                     && m.group(2).is_none()
-                    && m.group(5).is_none()
+                    && m.group(6).is_none()
                 {
                     return None;
                 }
-                let end_hour = hour_of(m.number(4)?, end_ap)?;
+                if m.group(4).is_some() {
+                    let ends = match end_ap {
+                        Some(end_ap) => end_ap.len() == 2,
+                        None => {
+                            m.group(6).is_some()
+                                || start_ap.is_some_and(|ap| ap.len() == 2)
+                                    && ends_range(
+                                        m.text,
+                                        m.caps.get(1)?.start(),
+                                        m.caps.get(5)?.end(),
+                                    )
+                        }
+                    };
+                    if !ends || moves(&m.text[..m.caps.get(1)?.start()]) {
+                        return None;
+                    }
+                }
+                let end_hour = hour_of(m.number(5)?, end_ap)?;
                 // "2-4pm": the start takes the end's am or pm, unless that
                 // puts it after the end ("11-1pm").
                 let mut start_hour = hour_of(m.number(1)?, start_ap.or(end_ap))?;
@@ -250,14 +267,14 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                     };
                     start_hour = hour_of(m.number(1)?, Some(other))?;
                 }
-                let (sm, em) = (m.number(2).unwrap_or(0), m.number(5).unwrap_or(0));
+                let (sm, em) = (m.number(2).unwrap_or(0), m.number(6).unwrap_or(0));
                 if !(start_hour <= 23 && end_hour <= 23 && sm <= 59 && em <= 59) {
                     return None;
                 }
                 Some(Read {
                     time: NaiveTime::from_hms_opt(start_hour, sm, 0),
                     end: NaiveTime::from_hms_opt(end_hour, em, 0),
-                    exact: end_ap.is_some() || (on_24(m.group(1)?) && on_24(m.group(4)?)),
+                    exact: end_ap.is_some() || (on_24(m.group(1)?) && on_24(m.group(5)?)),
                     ..Read::default()
                 })
             },
@@ -622,6 +639,30 @@ fn day_word_ahead(rest: &str) -> bool {
 pub(crate) fn possessive(text: &str, at: usize) -> bool {
     let mut rest = text[at..].chars();
     matches!(rest.next(), Some('\'' | '’')) && rest.next().is_some_and(char::is_alphabetic)
+}
+
+/// Whether a bare number after "to", which ends at `to`, can end the time
+/// range that starts at `from`: "5pm to 6 on friday", not "5pm to 3 clients"
+/// or "text at 5pm to 3".
+pub(super) fn ends_range(text: &str, from: usize, to: usize) -> bool {
+    static AT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:\bat|@)[\t ]*$"));
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^[\t ]*(?:$|[\r\n,.;!?)@#]|(?:on|at|in|with|for|and|then|every)\b)")
+    });
+    let rest = &text[to..];
+    !AT.is_match(&text[..from]) && (NEXT.is_match(rest) || day_word_ahead(rest))
+}
+
+/// Whether the text before a time asks to change something that is there
+/// already: "pls shift the review" before "3pm to 4pm", where "to" gives the
+/// new time and not an end.
+pub(super) fn moves(before: &str) -> bool {
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)(?:^|[\r\n,.;!?])[\s\-*•\[\]]*(?:(?:please|pls|plz|can|could|would|will|you|u|i|we|need|want|have|has|must|should|gotta|to|and|also|then|just|hey|hi|ok|okay|remember|don['’]?t|forget)\s+)*(?:move|push|shift|shft|shfit|reschedule|reschedul|resched|postpone|bump|defer|punt|slide|kick|delay|put|roll|carry|bring|change|chnage|switch|swap|cancel|extend|delete)\s[^\r\n]*$",
+        )
+    });
+    ASKS.is_match(before)
 }
 
 /// Every rule's phrases, in text order, a day and a time right next to each
