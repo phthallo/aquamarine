@@ -95,7 +95,7 @@ A time that the AI gives a suggestion in the member's [hours without AI](propose
 The device and the server both read the shorthand of notes:
 - days: "tmrw", "tmr", "tdy", "fri", "tue", "tues", "weds", "thu", "thurs", "next wk", "eod" (today), "eow" (Friday this week), "eom" and "end of month" (the month's last day), "in 2 days", "in 3 wks". "mon", "wed", "sat" and "sun" are also words, so the device reads them only where they read as a date (see below). "tom" is often a name, so only the server reads it, when the model names it as the date;
 - times: "3p", "3pm", "3:30p", "15:00", "@ 5" (1 to 7 is afternoon or evening: "@ 5" is 17:00), "noon", "midnight". "fri am" and "fri pm" name the day only;
-- ranges: "2-4pm" and "9–10:30" give an event its start and end. Without am, pm or minutes ("pages 2-4") it is not a time;
+- ranges: "2-4pm", "9–10:30" and "2pm to 4pm" give an event its start and end. Without am, pm or minutes ("pages 2-4") it is not a time;
 - numeric dates: "11/20" is read in the order of the date format chosen in Settings. Without a chosen format only a date that can be read one way counts ("20/11" but not "4/5"). "1/2" and other small fractions are left alone;
 - month names: "december 4th", "Dec 4", "dec 4, 2027", "4th december" and "the 4th of december" are dates. Without a year it is the next such day. "may", "march" and "mar" count as months only with an ordinal ("may 4th"), with "of", with a year, or after "on", "by", "due", "until", "till" or "before". "finish the report by december 4th" is a task due 4 December;
 - "h:mm" with a single-digit hour from 1 to 6 and no am or pm ("2:30") is afternoon;

@@ -6,7 +6,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use regex::{Captures, Regex};
 
 use crate::recurrence;
@@ -125,6 +125,8 @@ pub struct Parsed {
     pub due_on: Option<NaiveDate>,
     pub scheduled_at: Option<NaiveDateTime>,
     pub duration_minutes: Option<i64>,
+    /// From the start to the end of a time range ("2-4pm").
+    pub range_minutes: Option<i64>,
     pub priority: i64,
     pub tags: Vec<String>,
     pub project: Option<usize>,
@@ -271,6 +273,7 @@ fn parse_rest(
         due_on: None,
         scheduled_at: None,
         duration_minutes: None,
+        range_minutes: None,
         priority: 0,
         tags: Vec::new(),
         project: None,
@@ -353,7 +356,8 @@ fn parse_rest(
         midnight = true;
         true
     });
-    let (title, day, clock) = day_and_time(&title, today, order);
+    let (title, day, clock, range) = day_and_time(&title, today, order);
+    r.range_minutes = range;
     if day.is_some() {
         r.due_on = day;
     }
@@ -582,7 +586,7 @@ pub fn parse_candidate(
 /// "10-11:30am", "from 2pm to 3:30pm", "at 9:00 - 10:30".
 static TIME_RANGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)\b(?:(?:from|at){S}+)?({D}{{1,2}})(?::({D}{{2}}))?{S}?(am|pm)?{S}*(?:-|–|—|to){S}*({D}{{1,2}})(?::({D}{{2}}))?{S}?(am|pm)?\b"
+        r"(?i)\b(?:(?:from|at){S}+)?({D}{{1,2}})(?::({D}{{2}}))?{S}?(am|pm)?{S}*(?:-|–|—|(to)){S}*({D}{{1,2}})(?::({D}{{2}}))?{S}?(am|pm)?\b"
     ))
     .expect("a valid pattern")
 });
@@ -595,8 +599,13 @@ pub fn time_range(text: &str) -> Option<(Range<usize>, (u32, u32), i64)> {
     TIME_RANGE.captures_iter(text).find_map(|c| {
         let number = |at: usize| c.get(at).and_then(|m| m.as_str().parse::<u32>().ok());
         let pm = |at: usize| c.get(at).map(|m| m.as_str().eq_ignore_ascii_case("pm"));
-        let (from_hour, to_hour) = (number(1)?, number(4)?);
-        let (from_minute, to_minute) = (number(2), number(5));
+        let (from_hour, to_hour) = (number(1)?, number(5)?);
+        let (from_minute, to_minute) = (number(2), number(6));
+        // "Send it at 5pm to 3 clients".
+        let bare = to_minute.is_none() && pm(7).is_none();
+        if c.get(4).is_some() && bare && !phrases::ends_range(&text[c.get(5)?.end()..]) {
+            return None;
+        }
         if from_minute.unwrap_or(0) > 59 || to_minute.unwrap_or(0) > 59 {
             return None;
         }
@@ -604,7 +613,7 @@ pub fn time_range(text: &str) -> Option<(Range<usize>, (u32, u32), i64)> {
         let at = |hour: u32, minute: Option<u32>, pm: bool| {
             i64::from((hour % 12 + if pm { 12 } else { 0 }) * 60 + minute.unwrap_or(0))
         };
-        let (start, mut end) = match (pm(3), pm(6)) {
+        let (start, mut end) = match (pm(3), pm(7)) {
             (None, None) => {
                 if from_minute.is_none() || to_minute.is_none() || from_hour > 23 || to_hour > 24 {
                     return None;
@@ -652,15 +661,15 @@ pub fn time_range(text: &str) -> Option<(Range<usize>, (u32, u32), i64)> {
     })
 }
 
-/// The day and the time a task line names, and the line without them. Of
-/// several days the first written correctly wins, and a misspelt one
-/// ("fridy") counts only when there is none; the time is the day's own, or
-/// else the first one in the line.
+/// The line without the day and the time that it names, then that day, that
+/// time and the minutes of a time range. Of several days the first written
+/// correctly wins, and a misspelt one ("fridy") counts only when there is
+/// none; the time is the day's own, or else the first one in the line.
 fn day_and_time(
     text: &str,
     today: NaiveDate,
     order: Option<DateOrder>,
-) -> (String, Option<NaiveDate>, Option<NaiveTime>) {
+) -> (String, Option<NaiveDate>, Option<NaiveTime>, Option<i64>) {
     let found = phrases::adjacent(text, today, order);
     let day = found
         .iter()
@@ -669,11 +678,19 @@ fn day_and_time(
     // "dinner last night 7pm": the time is not today's, and a task is not
     // planned for a day already gone.
     if day.is_none() && past::own_day(text, today, &found).is_some() {
-        return (text.to_string(), None, None);
+        return (text.to_string(), None, None, None);
     }
     let time = day
         .filter(|d| d.time.is_some())
         .or_else(|| found.iter().find(|f| f.time.is_some()));
+    // "10pm-2am" ends the next day. Over 12 hours without am or pm at the end
+    // is the other half of the day ("9:30-5", "2pm to 4").
+    let length = time.and_then(|t| {
+        let minutes = (t.end? - t.time?).num_minutes().rem_euclid(1440);
+        let other = minutes > 720 && !t.exact && t.end?.hour() <= 12;
+        Some(if other { minutes - 720 } else { minutes })
+    });
+    let length = length.filter(|minutes| *minutes > 0);
     let mut spans: Vec<Range<usize>> = day
         .iter()
         .chain(&time)
@@ -688,7 +705,8 @@ fn day_and_time(
         kept = span.end;
     }
     rest.push_str(&text[kept..]);
-    (rest, day.and_then(|d| d.date), time.and_then(|t| t.time))
+    let (day, time) = (day.and_then(|d| d.date), time.and_then(|t| t.time));
+    (rest, day, time, length)
 }
 
 /// The project a "#word" or "@word" names: by keyword, or by one of its

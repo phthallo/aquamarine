@@ -74,7 +74,7 @@ The rules run in this order on the whole text. Each match is removed from the ti
 | "at 9:30", "15:00", "@ 9:30" | Clock time; a one-digit hour from 1 to 6 is afternoon ("at 2:30" is 14:30), "02:30" is as written |
 | "@ 5", "3ish", "at 3" at the end of a clause or before a day | Clock time; 1 to 7 is afternoon or evening |
 | "noon", "midday", "midnight" | Clock time |
-| "2-4pm", "11am-12:30pm" | Clock time at the start of the range |
+| "2-4pm", "11am to 12:30pm" | Clock time at the start of the range, and its length unless the line names one. A task that the server reads from a capture (browser extension, integrations) gets only the start. After "to", a number without minutes, am or pm ends a range only after a time with am or pm and before the end of the line, a comma, a day or a word such as "with" ("2pm to 4 friday", not "at 5pm to 3 clients") |
 | "2026-11-05" | Due date |
 | "december 4th", "4 dec", "the 4th of december", "dec 4, 2027" | Due on that day, the next one from today unless a year is written. "may" and "march" need an ordinal, "of", a year, a capital after the day ("12 May"), "on", "by" or "due" before them, or a clock time after them ("12 may 9am"). |
 | "11/20", "20/11", "20/11/2027" | Due date, read in the order of the user's date format; with no format chosen, only when one part is over 12. "1/2" to "3/8" are fractions. |
@@ -105,7 +105,7 @@ The same parser also says what else a typed line could be for, as a list of read
 | Reading | Read from | Example | Gives |
 |---|---|---|---|
 | Task | Every line; always one of the readings | "call mum tomorow 5pm" | The fields above, one task for each line capture would make, or for each deadline in a single line |
-| Event | A day, a time or a repeat, ranked higher with words such as lunch, meeting, dentist or class, and higher again with a time range | "lunch with sam friday 12:30" | Title, date, time, length, repeat rule, place, tags, project |
+| Event | A day, a time or a repeat, ranked higher with words such as lunch, meeting, dentist or class, and higher again with a time range, which alone makes it the first choice ("label the shelf 12:00 to 13:15") unless the line has a priority or a member's "@name", ends in "?", is about a past day or starts with a word such as move or shift | "lunch with sam friday 12:30" | Title, date, time, length, repeat rule, place, tags, project |
 | Routine | The word "routine" (also misspelt), or three or more steps with lengths | "bedtime rutine on weekdays at 9pm - brush teeth 2 min then read for 20 minutes" | Name, days, time, steps with their minutes |
 | Workflow | A repeat or a time with work for the AI after it; "every 2 hours"; "when a task is completed", "whenever I add a note" and other changes | "evry friday at 4pm send me a recap" | The start in the workflow form's fields, and the rest as instructions |
 | Filter | "show", "find", "list", "what's" and the like followed only by things to filter on, or a line of only those ("overdue tasks") | "shwo me tasks due this week #work" | The task filter's fields: status, tag, project, first and last day, lowest priority, text |
