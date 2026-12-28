@@ -146,6 +146,7 @@ a.site-foot-version:hover { color: var(--ink); background: var(--key-pressed); t
 @media (pointer: coarse) {
   .connect-tabs [role="tab"], .connect-open { min-height: 44px; }
   .copy-btn { min-height: 36px; }
+  .copy-btn::after { content: ""; position: absolute; inset: -5px; }
 }
 
 /* Docs */
@@ -252,7 +253,8 @@ ol.docs-list { list-style: decimal; }
 }
 
 @media (pointer: coarse) {
-  .site-actions :is(.btn, .btn-primary), .dropdown-trigger { min-height: 44px; }
+  .site-bar { padding-block: 6px; }
+  .site-bar .site-wordmark, .dropdown-trigger { min-height: 44px; }
   .site-menu-btn { width: 44px; height: 44px; }
   .site-nav a { display: inline-flex; align-items: center; min-height: 44px; }
   .site-foot nav a { display: inline-flex; align-items: center; min-height: 36px; }

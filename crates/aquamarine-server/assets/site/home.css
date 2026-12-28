@@ -427,3 +427,4 @@ body.site:has(> .home) svg.logo { display: inline-block; }
   .home .segment button { min-height: var(--btn-h); padding: 0 8px; font-size: var(--text-md); }
   .home-tile { padding: 20px; }
 }
+@media (pointer: coarse) { .home .segment button { min-height: 44px; } }
