@@ -1083,6 +1083,7 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .tl-head .q-link { min-width: 44px; min-height: 44px; }
   :root :is(.task-editor, .event-editor) :is(input:not([type="checkbox"], [type="radio"]), select, .tz-trigger) { min-height: 44px; }
   :root :is(.tz-trigger, .preset) { min-height: 44px; }
+  :root .erow .pick .box { padding-block: 0; }
   :root button.more { min-width: 44px; }
   :root .format-menu :is(button, .link-form input) { min-width: 44px; height: 44px; }
   :root .tag-menu .open { min-height: 44px; }
