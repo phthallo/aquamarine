@@ -68,7 +68,7 @@ describe("Activity", () => {
     const search = el.querySelector<HTMLInputElement>("input[type=search]")!;
     search.value = "bank";
     search.dispatchEvent(new Event("input", { bubbles: true }));
-    await vi.waitFor(() => expect(el.textContent).toContain("No changes match"));
+    await vi.waitFor(() => expect(el.textContent).toContain("Nothing matches"));
     expect(search.isConnected).toBe(true);
     [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "While you were away")!.click();
     await vi.waitFor(() => expect(asked()).toHaveLength(4));

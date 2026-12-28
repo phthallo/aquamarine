@@ -3753,7 +3753,7 @@ describe("extension tabs", () => {
     expect(found.querySelector("header + .ext-toolbar input")!.getAttribute("aria-label")).toBe("Search personal notes");
     expect(found.querySelector(".personal-memory")).toBeNull();
     expect(found.querySelector(".personal-side")).toBeNull();
-    expect(texts(await search("groceries"), ".personal-main")).toEqual(["Nothing matchesClear"]);
+    expect(texts(await search("groceries"), ".personal-main")).toEqual(["Nothing matches “groceries”"]);
   });
 
   it("lists what people are to the person on the Personal index while its scope option reaches People", async () => {

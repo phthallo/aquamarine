@@ -1,3 +1,4 @@
+import { NothingMatches } from "~/ui/empty-state";
 import { createMemo, createSignal, For, lazy, Show, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -157,7 +158,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: 
   );
   const time = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
   return (
-    <Show when={rows().length} fallback={<WidgetEmpty text={filterActive(props.filter) ? "Nothing matches these filters" : "No open tasks"} />}>
+    <Show when={rows().length} fallback={<Show when={filterActive(props.filter)} fallback={<WidgetEmpty text="No open tasks" />}><NothingMatches words={normalizeFilter(props.filter).text} filters={filterActive({ ...normalizeFilter(props.filter), text: "" })} /></Show>}>
       <div class="simple-tasks" classList={{ grouped: props.grouped }}>
         <Show when={props.grouped} fallback={<For each={rows()}>{(r) => <Row row={r} when={dateCell(r.day)} />}</For>}>
           <For each={groups()}>{(g) => (

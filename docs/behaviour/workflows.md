@@ -78,7 +78,7 @@ stateDiagram-v2
 
 **The list.** Opening the screen reads the member's workflows. While it loads the list shows "Loading". If the read fails it shows "Failed to load" with the error and "Try again". With none, the list reads "No workflows yet" and, with "Use AI" on, offers three examples: "Morning list" (every day at 07:00, "List today's tasks and events in today's daily note."), "Friday review" (Fridays at 16:00) and "Sort new tasks" (when a task is created). Each opens the "New workflow" form filled in, to change before saving. The instructions box's placeholder gives an example too. "New workflow" is disabled until the list has loaded. With "Use AI" off the list still shows, and what needs the AI is disabled with the title "Turn on Use AI first.".
 
-Above the list are a search box, which finds workflows by their own name or an agent's, and two filters: "Runs with" (the default model, "No AI" and each agent that a workflow uses) and "Changes" (the levels). With nothing found the list reads "No workflows match". The whole list shows, without pages.
+Above the list are a search box, which finds workflows by their own name or an agent's, and two filters: "Runs with" (the default model, "No AI" and each agent that a workflow uses) and "Changes" (the levels). With nothing found the list reads "Nothing matches “<search>”" or "Nothing matches these filters". The whole list shows, without pages.
 
 **A row.** Clicking a row, or pressing its name, opens the workflow. The columns are:
 
@@ -354,7 +354,7 @@ The tab lists the runs of every workflow, newest first, 30 at a time with "Older
 
 A press on a failed run's error opens the workflow at that run. A press on the workflow's name opens it at the top of its form.
 
-A search box finds runs by their workflow's name, and filters narrow the list by workflow, by result ("To review", "Running", "Done", "Failed", "Stopped"; "Failed" also finds a run with a change that failed) and by date (the last 24 hours, 7 days or 30 days). While one of the newest 30 runs is in progress, the list is read again every 3 seconds. While one of them waits for its retry or for an answer, that is every 30 seconds. It is not read while the window is hidden, and is read at once when the window shows again. With nothing to show it reads "No runs yet" or "No runs match".
+A search box finds runs by their workflow's name, and filters narrow the list by workflow, by result ("To review", "Running", "Done", "Failed", "Stopped"; "Failed" also finds a run with a change that failed) and by date (the last 24 hours, 7 days or 30 days). While one of the newest 30 runs is in progress, the list is read again every 3 seconds. While one of them waits for its retry or for an answer, that is every 30 seconds. It is not read while the window is hidden, and is read at once when the window shows again. With nothing to show it reads "No runs yet", "Nothing matches “<search>”" or "Nothing matches these filters".
 
 ### The Ready-made tab
 
