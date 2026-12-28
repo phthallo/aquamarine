@@ -57,11 +57,9 @@
 :is(:root[data-phone="on"] .page, .widget-body.screen > .page) > header:not(:has(> :not(.repeats-bar))) { margin: 0; padding: 0; }
 .widget-body.screen > .page > header > h1.repeats-bar + :not(.sub) { margin-left: auto; }
 :root[data-in-screen] .ext-html > header:not(.ext-profile, .ext-record-head) > .actions { margin-left: auto; }
-:root[data-phone="on"] .page > header { margin-bottom: 12px; }
 :root[data-phone="on"] .page > header h1 { font-size: var(--text-lg); }
 :root[data-phone="on"] .page > header.tl-head > .sub { display: inline; }
 :root[data-phone="on"] .page > header.tl-head > h1.repeats-bar + .sub { color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
 :root[data-phone="on"] .notes-head .actions { margin-left: auto; }
 :root[data-phone="on"] .doc .title-heading { font-size: 28px; }
-:root[data-phone="on"] .ext-html > header:not(.ext-profile, .ext-record-head) { margin-bottom: 12px; }
 :root[data-phone="on"] .ext-html > header:not(.ext-profile, .ext-record-head) > .actions { margin-left: auto; }

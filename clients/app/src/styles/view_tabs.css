@@ -1,6 +1,6 @@
 /* The row of saved views (views/generic/view_tabs.tsx). It is one line in both
    looks, and what doesn't fit is in More. */
-.view-tabs { --drop-gap: 4px; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; }
+.view-tabs { --drop-gap: 4px; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .view-tabs > .tab-row { flex: 1 1 0; align-items: center; min-width: 0; margin: 0; }
 .view-tabs .tab-row .tab-label { -webkit-line-clamp: 1; overflow-wrap: normal; word-break: break-all; }
 /* A long name leaves room for the tabs beside it, and in a narrow pane for More
@@ -24,4 +24,3 @@
 :root[data-tab-look="tiles"] .view-tabs > .tab-row:not([data-look="text"]) > .tab-more:not([hidden]) { display: block; }
 :root[data-tab-look="tiles"] .view-tabs > .tab-row:not([data-look="text"]) > .tab-more > button { min-height: 44px; }
 @media (pointer: coarse) { .view-tabs .tab-row [role="tab"] { min-width: 44px; justify-content: center; } .view-tabs :is(.view-add, .view-controls button) { min-width: 44px; min-height: 44px; } }
-[role="tabpanel"] > .vfilter { margin-top: 0; }

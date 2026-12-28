@@ -1,6 +1,6 @@
 // The heading that Collections shares with each collection an extension's
 // `listing` names, and the tabs of one collection.
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { Check, ChevronDown, Ellipsis, Eye, EyeOff, PanelTop, Plus } from "lucide-solid";
 import { useStore } from "../solid";
@@ -17,6 +17,7 @@ import { ActionMenuItems } from "../actions/menu";
 import { COLLECTIONS, viewIcon } from "./nav";
 import { isShown, setShown } from "./sidebar";
 import { AdaptiveButton } from "~/ui/adaptive-button";
+import { barFree, setTitleMenu } from "~/ui/bar_title";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { IconButton } from "~/ui/icon-button";
 import { TabMenuItem } from "~/ui/tab_menu_item";
@@ -76,7 +77,9 @@ export const collectionViewRoute = (extensionId: string, collection: string, id:
 
 // The heading, a menu of the collections with the one open here in it. In a
 // widget or a split pane it opens a collection in the main view, as a link
-// there does. `current` is the route of the collection, `label` its name.
+// there does. `current` is the route of the collection, `label` its name. On a
+// phone the menu is the title in the top bar, and the heading is only for
+// screen readers.
 export function CollectionHead(props: { store: Store; nav: Nav; current: string; label?: string | undefined; children?: JSX.Element }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
@@ -87,26 +90,35 @@ export function CollectionHead(props: { store: Store; nav: Nav; current: string;
     ...views().map((v) => ({ route: viewRoute(v.extensionId, v.id), label: v.listing.name, icon: viewIcon(v.listing.icon), menu: () => menuOf(props.store, props.nav, v) }))
   ];
   const name = () => props.label ?? COLLECTIONS.label;
+  const menu = (trigger: string) => (
+    <DropdownMenu open={open()} onOpenChange={setOpen}>
+      <DropdownMenuTrigger class={trigger}><span>{name()}</span><ChevronDown size={18} aria-hidden="true" /></DropdownMenuTrigger>
+      <DropdownMenuContent sheet={COLLECTIONS.label}>
+        <For each={places().map((p) => p.route)}>{(route) => (
+          <Show when={places().find((p) => p.route === route)}>{(p) => (
+            <TabMenuItem row={() => head} close={() => setOpen(false)} current={route === props.current} menu={() => p().menu()}
+              onPick={() => { if (route !== props.current) props.nav.go(route); }} onNewTab={() => props.nav.openTab(route)}>
+              <Dynamic component={p().icon} size={14} aria-hidden="true" />
+              <span class="collection-name">{p().label}</span>
+              <Show when={route === props.current}><Check size={14} aria-hidden="true" /></Show>
+            </TabMenuItem>
+          )}</Show>
+        )}</For>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const some = createMemo(() => views().length > 0);
+  createEffect(() => {
+    if (!barFree() || !some()) return;
+    const bar = () => menu("pane-title pane-pick");
+    setTitleMenu(() => bar);
+    // The next screen's heading can be there before this one goes.
+    onCleanup(() => setTitleMenu((now) => (now === bar ? null : now)));
+  });
   return (
     <header ref={head} class="collections-head">
-      <h1>
-        <Show when={views().length} fallback={name()}>
-          <DropdownMenu open={open()} onOpenChange={setOpen}>
-            <DropdownMenuTrigger class="collection-switch"><span>{name()}</span><ChevronDown size={18} aria-hidden="true" /></DropdownMenuTrigger>
-            <DropdownMenuContent sheet={COLLECTIONS.label}>
-              <For each={places().map((p) => p.route)}>{(route) => (
-                <Show when={places().find((p) => p.route === route)}>{(p) => (
-                  <TabMenuItem row={() => head} close={() => setOpen(false)} current={route === props.current} menu={() => p().menu()}
-                    onPick={() => { if (route !== props.current) props.nav.go(route); }} onNewTab={() => props.nav.openTab(route)}>
-                    <Dynamic component={p().icon} size={14} aria-hidden="true" />
-                    <span class="collection-name">{p().label}</span>
-                    <Show when={route === props.current}><Check size={14} aria-hidden="true" /></Show>
-                  </TabMenuItem>
-                )}</Show>
-              )}</For>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </Show>
+      <h1 classList={{ "repeats-bar": barFree() }}>
+        <Show when={some() && !barFree()} fallback={name()}>{menu("collection-switch")}</Show>
       </h1>
       <div class="actions">{props.children}</div>
     </header>

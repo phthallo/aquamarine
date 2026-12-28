@@ -9,18 +9,25 @@
 :where(.page > p, .ext-view-body .ext-reading > p) { max-width: var(--reading-max); }
 .ext-view-body { container: ext-view / inline-size; }
 .page.wide { padding-bottom: 40px; }
-.page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding-bottom: var(--heading-rule-gap); }
+.page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: var(--heading-rule-gap); }
 .page > header h1 { margin: 0; font-size: var(--text-page-title); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
 .page > header .sub { color: var(--ink-2); font-size: var(--text-md); }
 .page > header .actions { display: flex; gap: 6px; align-items: center; }
 .page > header .vselect { min-height: 28px; padding-block: 0; padding-left: 6px; font-size: var(--text-sm); width: auto; }
 .page > header .btn.icon { padding: 0 6px; display: inline-flex; align-items: center; }
 
-.section { margin-bottom: calc(var(--space) * 4); margin-top: 28px; }
+/* The gaps of every screen: 16px under the header and under the controls, 4px
+   under a section's heading, 24px between sections. Every kit class that is
+   one of these parts is listed here and sets no margin of its own. The kit
+   switch's control, after its input, also carries Tailwind's `group` class. */
+.page > header, .ext-html > header, .tab-row, .view-tabs, .ext-tabs, .ext-toolbar, .ext-search, .ext-summary, .vfilter, .vnav, .search-filters, .history-search, .tag-search, .collections-find, .workflows-filters, .workflows-paused, .activity-filters { margin: 0 0 16px; }
+.section > h2, .ext-section-head, .ext-subhead, .view-list .vlist .vgroup > h2, .collections-rows h2, .workflows-screen h3, .workflows-group h2, .settings .group :is(h2, h3), .settings .group-head { margin: 0 0 4px; }
+.section, .workflows-group, .activity-day, .vlist .vgroup { margin: 0 0 24px; }
+* + .section, * + .workflows-group, .workflows-screen h3, .settings .group h2.spaced, .settings .group h3, .settings .group:not(:where(input + .group)) { margin-top: 24px; }
+:is(header, .view-tabs, .tab-row, .ext-tabs, .ext-toolbar, .ext-summary, .search-filters, .tag-edit) + .section, .workflows-filters + .workflows-group, .grid-2 > .section, .settings .group > :is(h3:first-child, .history-search + h3) { margin-top: 0; }
 .section > h2 {
   font-size: var(--text-base);
   color: var(--ink);
-  margin: 0 0 6px;
   padding-bottom: var(--heading-rule-gap);
   font-weight: 600;
   display: flex;

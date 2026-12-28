@@ -413,8 +413,9 @@ aquamarine.ui.style(`
 .goal-main:only-child { grid-column: 1 / -1; }
 .goal-main > .ext-record-head { position: static; display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .goal-page .goal-main > .ext-back + .ext-record-head > .actions { position: static; flex: none; margin-inline-start: auto; }
-.goal-tasks { margin-top: 28px; }
-.goal-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 28px; min-width: 0; padding-top: 34px; overflow-wrap: anywhere; }
+.goal-tasks { margin-top: 24px; }
+.goal-tasks > h2 { margin-bottom: 4px; }
+.goal-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; min-width: 0; padding-top: 34px; overflow-wrap: anywhere; }
 .goal-facts { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: var(--text-sm); color: var(--ink-2); }
 .goal-facts > strong { font-size: var(--text-base); font-weight: 600; color: var(--ink); }
 .goal-facts > span { margin-inline-start: auto; }
@@ -427,7 +428,7 @@ aquamarine.ui.style(`
 .goal-time .ext-chart-svg .mark { fill: var(--line-strong); }
 .goal-why > p { margin: 0 0 10px; font-size: var(--text-base); color: var(--ink-2); white-space: pre-line; }
 @container ext-view (width < 720px) {
-  .goal-page { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .goal-page { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .goal-side { padding-top: 0; }
 }
 .goal-total { margin: 0 0 var(--space-2, 8px); }

@@ -1,7 +1,7 @@
 /* The tabs of a page (ui/tabs.tsx, and aquamarine.ui.tabs in a frame), in two
    looks. The `tabs` preference sets data-tab-look on the root; data-look on a
    row keeps the Text look there. */
-.tab-row { display: flex; gap: 4px; margin: 0 0 12px; }
+.tab-row { display: flex; gap: 4px; }
 /* As wide as its tabs, so More and what follows come right after them. */
 .tab-row > [role="tablist"] { display: flex; flex: 0 1 auto; gap: 4px; min-width: 0; }
 .tab-row > .tab-more { flex: none; display: block; }
