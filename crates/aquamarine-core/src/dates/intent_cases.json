@@ -411,9 +411,16 @@
     {
       "text": "CS101 every mon and wed 10-11:30am @ Room 204",
       "readings": [
-        {"score": 70, "kind": "task", "tasks": [{"title": "CS101", "due_on": "2026-11-04", "scheduled_at": "2026-11-04T10:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "FREQ=WEEKLY;BYDAY=MO,WE", "location": "Room 204"}]},
-        {"score": 65, "kind": "event", "title": "CS101", "date": "2026-11-04", "time": "10:00", "duration_minutes": 90, "repeat": "FREQ=WEEKLY;BYDAY=MO,WE", "location": "Room 204", "tags": [], "project_id": null},
+        {"score": 75, "kind": "event", "title": "CS101", "date": "2026-11-04", "time": "10:00", "duration_minutes": 90, "repeat": "FREQ=WEEKLY;BYDAY=MO,WE", "location": "Room 204", "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "CS101", "due_on": "2026-11-04", "scheduled_at": "2026-11-04T10:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "FREQ=WEEKLY;BYDAY=MO,WE", "location": "Room 204"}]},
         {"score": 30, "kind": "workflow", "start": {"kind": "schedule", "days": "MO,WE", "run_at": "10:00"}, "instructions": "CS101 @ Room 204"}
+      ]
+    },
+    {
+      "text": "label the jar shelf today 12:00 to 13:15",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "label the jar shelf", "date": "2026-11-03", "time": "12:00", "duration_minutes": 75, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "label the jar shelf", "due_on": "2026-11-03", "scheduled_at": "2026-11-03T12:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
       ]
     },
     {

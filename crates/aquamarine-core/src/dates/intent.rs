@@ -904,6 +904,7 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
         (true, true) if told => 65,
         (true, true) => 75,
         (true, false) => 45,
+        (false, true) if event.time.is_some() && range => 65,
         (false, true) if event.time.is_some() => 55,
         (false, true) => 35,
         (false, false) => return None,

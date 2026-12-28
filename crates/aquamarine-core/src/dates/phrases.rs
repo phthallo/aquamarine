@@ -220,11 +220,11 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 month_day(m.today, m.group(2)?, m.number(1)?, m.group(3))
             },
         },
-        // "2-4pm", "9–10:30", "11am-1pm". Without am/pm or minutes it may be
-        // anything ("pages 2-4"), so one of them must be there.
+        // "2-4pm", "9–10:30", "11am to 1pm". Without am/pm or minutes it may
+        // be anything ("pages 2-4"), so one of them must be there.
         Rule {
             pattern: re(
-                r"(?i)\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?[\t ]?[-–][\t ]?(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?\b",
+                r"(?i)\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?[\t ]?(?:[-–]|to\b)[\t ]?(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?\b",
             ),
             after: None,
             read: |m| {
