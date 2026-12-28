@@ -2,7 +2,7 @@
 
 ## Summary
 
-The AI compares what the member wrote lately with older lines of their other notes at night, and suggests a change when two of them contradict each other. The suggestion changes one line of the older note. Each is a [proposed change](proposed-actions.md) in [Needs you](../today/needs-you.md), with a reason and Undo. No note ever changes by itself. It is off by default; the switch "Contradicting notes" is in Settings, Behaviour, under "Memory tidy-ups". Its hint reads "Once a night at most.", or "Once a night at most, about 0.02 each time." with the most a night can cost once the member set a price per million tokens. Its tooltip says what is sent: "Sends lines of your notes that may contradict each other to your model, and suggests what to change."
+The AI compares what the member wrote lately with older lines of their other notes at night, and suggests a change when two of them contradict each other. The suggestion changes one line of the older note. Each is a [proposed change](proposed-actions.md) in [Needs you](../today/needs-you.md), with a reason and Undo. No note ever changes by itself. The same look asks whether an [old instruction](#old-instructions) is still true. It is off by default; the switch "Contradicting notes" is in Settings, Behaviour, under "Memory tidy-ups". Its hint reads "Once a night at most.", or "Once a night at most, about 0.02 each time." with the most a night can cost once the member set a price per million tokens. Its tooltip says what is sent: "Sends lines of your notes that may contradict each other to your model, and suggests what to change. Also asks about old instructions that a newer note contradicts."
 
 The note "Memory" is not part of this, as [memory tidy-ups](memory-tidy-ups.md) cover it.
 
@@ -48,6 +48,29 @@ It is the card of [memory tidy-ups](memory-tidy-ups.md#the-card). A single one i
 - **Dismiss** leaves the pair alone until one of its two texts changes: the older line, or what the newer note says. Only words written in the newer note after the suggestion can bring it back. Undo of a dismiss puts the suggestion back, unless three others wait: "Three changes to contradicting notes already wait."
 - **Changed since.** The suggestion goes when Needs you is opened after the line changed, stands under another heading or text, has something nested under it or became part of a rule, after anything in the newer note changed, or after either note was renamed. It also goes when the older note was published since. One accepted from a window that still showed it is refused: "This note changed after the update read it." When the older line still says the same, the next look compares it with the newer note again. When a note was edited while the model was asked, or the switch was turned off meanwhile, nothing is suggested, and the two texts are compared again only once the newer one changes.
 
+### Old instructions
+
+"Instructions" in Settings reach the model as orders, without dates, so one that stopped being true is still followed. The instruction "Keep Fridays free" is four months old. Last week the member wrote "Started the Friday shift at the library, every week" in the note "Library". The next morning Needs you has a card "Still true? “Keep Fridays free”", with "You work at the library on Fridays now.", a link to "Library", and the buttons "Remove" and "Keep". A line over 80 characters is cut in the title and shown whole under it.
+
+- **Until the member answers**, the instruction is followed as before, and nothing sent to a model says how old it is, apart from this look. No answer means that it stays.
+- **Remove** takes out that line with its line break. Every other character stays. **Undo** puts it back in its place, which counts as "Keep". It is refused once the instructions were edited: "This was edited after the change, so undo would lose that edit." When it was the only line, the default instructions apply, as after clearing the field.
+- **Keep** leaves the line, and counts as confirming it that day. Undo of it brings the question back. The line isn't asked about again until its words change or, 90 days later, another note contradicts it.
+- **Changed since.** After any change to the instructions, or to the note's text or title, the question goes when Needs you is opened. "Remove" from a window that still showed it is refused: "Your instructions or the note changed since this was asked."
+
+**Which lines.** A line whose words were saved or kept at least 90 days ago. Lines that were there when this came count from that day. Moving a line, or changing its case, spaces or list mark, keeps its date. Only what was written lately is held against it: since the last look, or in the week before it for a line that just turned 90 days old. The default instructions and those of an [agent](../settings/members.md) are not looked at.
+
+**One at a time.** Instructions belong to the person and apply in all their workspaces, so one question waits at most, in any of them. It is only in the workspace whose note it cites, and an answer there settles it in all.
+
+**Never sent and never asked about.** The guard knows words, mostly English ones, with a few in German, French, Spanish, Dutch and Italian.
+
+- A line on health, an allergy, safety, money, privacy, a secret or [another sensitive subject](questions-about-you.md).
+- A line on what the AI deletes, sends, shares or has to ask before.
+- A ban, such as "Never book meetings before 10" or "No meetings on Fridays", as it may be what the AI must never do. What the member says they never do themselves is a habit and can be asked about: "I never work on Fridays". One with "you", or on eating, drinking or taking something, is left out again.
+- A line under a heading or text that has any of these words, and one in a script other than Latin.
+- A line there twice, one of fewer than three words or over 300 characters, and part of a longer text. Lines right below each other count as one text unless each starts with a capital letter and the one before it ends what it says.
+
+It goes with the one call of the night, after the pairs of notes, and only where they leave room. While three suggestions for notes wait there is no look, so no question either.
+
 ## Modifiers
 
 | Variant | Effect |
@@ -83,7 +106,7 @@ It is the card of [memory tidy-ups](memory-tidy-ups.md#the-card). A single one i
 
 **Other devices and members.** The card goes on every device once it is decided.
 
-**History and undo.** A night that asked the model is a row "Contradicting notes" in [AI history](ai-history.md). It is not in [Working now](../today/working-now.md).
+**History and undo.** A night that asked the model is a row "Contradicting notes" in [AI history](ai-history.md). A question about an instruction is a row of its own with that name. It is not in [Working now](../today/working-now.md).
 
 **Containers.** A note counts wherever it is filed.
 
@@ -104,6 +127,9 @@ It is the card of [memory tidy-ups](memory-tidy-ups.md#the-card). A single one i
 ## Edge cases
 
 - When the model fails, it is asked again on the third night after, or on the next one when the member changes the provider, and reads the same notes again. A first look that failed reads the last 30 days before the new one.
+- An instruction needs only one telling word in common with the new line. A night on which nothing else would be asked can so ask the model about an instruction alone.
+- What was written while an instruction was younger than 90 days, more than a week before the look at which it turned that old, is not held against it. Nor is what was written while another question waited.
+- An app from before this feature titles the card "Remove “Keep Fridays free” from your instructions", with the reason and the buttons "Accept" and "Dismiss".
 - Pairs that don't fit in one message are not read on a later night unless one of their texts changes again.
 - A line that turns a week old is compared with what was written since, at the next look.
 - A contradiction in words that the older line doesn't share is not found.
@@ -114,4 +140,4 @@ It is the card of [memory tidy-ups](memory-tidy-ups.md#the-card). A single one i
 ## Open questions and verification
 
 - How often a real model is right was not checked.
-- Contract cases: `crates/aquamarine-contract/tests/cases/note_conflicts.rs`.
+- Contract cases: `crates/aquamarine-contract/tests/cases/note_conflicts.rs` and `old_instructions.rs`.

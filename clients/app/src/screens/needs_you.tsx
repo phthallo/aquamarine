@@ -46,7 +46,7 @@ import { timePassed } from "../event_times";
 import { heldReason, TimePassed } from "~/ui/proposal-row";
 import { CARD, createPlace, flash, holderOf, isDrawn, placesMoved, questionKey, TALK, talkCards } from "../one_place";
 import { Leads } from "../one_place_links";
-import { ActionArgs, hasDetails } from "./ai_args";
+import { ActionArgs, hasDetails, oldInstruction } from "./ai_args";
 import { MoreMenu } from "./settings/row";
 
 import "../styles/needs_you.css";
@@ -312,7 +312,7 @@ function Waiting(props: NeedsProps) {
       }
       return;
     }
-    const text = `${isResults(actions) ? "Discarded" : "Dismissed"} ${quoteTitle(title)}`;
+    const text = oldInstruction(actions[0]) ? `Kept ${oldInstruction(actions[0])}` : `${isResults(actions) ? "Discarded" : "Dismissed"} ${quoteTitle(title)}`;
     // The server can't put back what a dismiss strips: changes of runs
     // that read encrypted records (`read_updated_at` marks a device's) or
     // that write an encrypted note.
@@ -1072,6 +1072,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   const first = () => props.actions[0];
   const title = () => setTitle(props.store, actions());
   const burst = () => !!first().burst_id;
+  const asks = () => oldInstruction(first());
   const from = () => first().booking ?? props.agent?.name ?? first().workflow_name ?? first().client ?? "AI";
   // An offer of Auto says why in its title.
   const [card, setCard] = createSignal<HTMLElement>();
@@ -1128,8 +1129,8 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   return (
     <section class="needs-card needs-set" data-need tabindex="-1" aria-busy={busy()} ref={(el) => { ref(el); setCard(el); }}>
       <Show when={!burst() && (props.alone || !props.agent)}><p class="needs-from">{from()}</p></Show>
-      <ChangeSet label={burst() ? burstTitle(actions()) : title()} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
-        verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
+      <ChangeSet label={burst() ? burstTitle(actions()) : asks() ? `Still true? ${asks()}` : title()} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
+        verbs={asks() ? { accept: "Remove", dismiss: "Keep" } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}

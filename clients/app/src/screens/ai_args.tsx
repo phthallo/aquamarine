@@ -12,10 +12,21 @@ import { asText, SentArgs } from "./sent_args";
 // The text a note tool writes, under the argument that holds it.
 const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_upsert: "entries", notes_replace_section: "text" };
 
+// The instruction, in quotes, that a newer note may contradict
+// (routes/ai/old_instructions.rs). Its card asks whether it is still true.
+export const oldInstruction = (action: AiAction | undefined): string | undefined =>
+  action?.tool === "instructions_remove_line" ? action.summary.match(/“.*”(?= from your instructions)/s)?.[0] : undefined;
+
 // The note as it would read after the change, next to how it reads now.
 // Only a waiting change is compared with the note: once applied, the note
 // already holds it. A change sent to another server shows its arguments.
 function noteChange(action: AiAction, store: Store | undefined): { before: string; after: string } | null {
+  // Its title quotes the line, a long one only in part.
+  const asked = oldInstruction(action);
+  if (asked) {
+    const line = asText(action.arguments.line);
+    return asked.endsWith("...”") ? { before: line, after: line } : null;
+  }
   if (action.memory) return { before: asText(action.arguments.line), after: action.arguments.remove ? "" : asText(action.arguments.text) };
   const key = NOTE_TEXT[action.tool];
   const args = action.arguments;
