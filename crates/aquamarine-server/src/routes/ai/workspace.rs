@@ -190,6 +190,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     handoff::TOOL,
     super::self_tuning::TOOL,
     super::auto_offer::TOOL,
+    super::old_instructions::TOOL,
     results::TOOL,
 ];
 /// Tells the member a run works for something, as a notification; it
@@ -985,6 +986,13 @@ pub(super) fn tools() -> Vec<Tool> {
             super::auto_offer::DESCRIPTION,
             super::auto_offer::input_schema(),
             &["workflow", "level", "before"],
+        ),
+        tool(
+            super::old_instructions::TOOL,
+            "write:settings",
+            super::old_instructions::DESCRIPTION,
+            super::old_instructions::input_schema(),
+            &["line"],
         ),
         tool(
             results::TOOL,
@@ -2498,6 +2506,11 @@ async fn result(
         }
         super::auto_offer::TOOL => {
             let (reply, undo) = super::auto_offer::apply(conn, ws, writes.user, args).await?;
+            writes.undo = Some(undo);
+            reply
+        }
+        super::old_instructions::TOOL => {
+            let (reply, undo) = super::old_instructions::apply(conn, writes.user, args).await?;
             writes.undo = Some(undo);
             reply
         }

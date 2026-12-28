@@ -99,6 +99,7 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
       counts.failed && `${counts.failed} ${counts.failed === 1 ? "change" : "changes"} failed`,
       counts.undone && `${counts.undone} undone`,
       counts.rejected && `${counts.rejected} dismissed`,
+      counts.kept && `${counts.kept} kept`,
       counts.sent && `${counts.sent} ${counts.sent === 1 ? "notification" : "notifications"} sent`
     ].filter(Boolean).join(" · ");
   };

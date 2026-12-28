@@ -590,9 +590,18 @@ fn rules_below(text: &str) -> bool {
 
 /// The lines of `note` that can be changed one by one, in its order.
 pub fn lines(note: &str) -> Vec<Line<'_>> {
-    let placed = placed(note).into_iter();
-    let free = placed.filter_map(|(line, free)| free.then_some(line));
+    let placed = placed(note, |_, _| false).into_iter();
+    let free = placed.filter_map(|(line, alone, ruled)| (alone && !ruled).then_some(line));
     free.collect()
+}
+
+/// As [`lines`], with those that something around them makes a rule of.
+/// `ends`: whether a line of a paragraph ends what it says before the next.
+pub fn alone(text: &str, ends: impl Fn(&str, &str) -> bool) -> Vec<Line<'_>> {
+    let placed = placed(text, ends).into_iter();
+    placed
+        .filter_map(|(line, alone, _)| alone.then_some(line))
+        .collect()
 }
 
 /// The lines of `note` that say something in its own words, with where they
@@ -606,12 +615,13 @@ pub fn said(note: &str) -> Vec<Line<'_>> {
 /// The lines of `note` with text, quotes, tables and HTML too, but no heading
 /// or code.
 pub fn texts(note: &str) -> Vec<Line<'_>> {
-    placed(note).into_iter().map(|(line, _)| line).collect()
+    let placed = placed(note, |_, _| false).into_iter();
+    placed.map(|(line, ..)| line).collect()
 }
 
-/// Each line of `note` with text that is no heading or code, and whether it
-/// can be changed by itself.
-fn placed(note: &str) -> Vec<(Line<'_>, bool)> {
+/// Each line of `note` with text that is no heading or code, whether it stands
+/// by itself, and whether something around it makes a rule of it.
+fn placed(note: &str, ends: impl Fn(&str, &str) -> bool) -> Vec<(Line<'_>, bool, bool)> {
     let lines: Vec<&str> = note.lines().collect();
     let code = code_lines(&lines);
     let heads = headings(&lines);
@@ -624,7 +634,12 @@ fn placed(note: &str) -> Vec<(Line<'_>, bool)> {
         |at: usize| !code[at] && !blank(at) && !head(at) && marker(lines[at]).is_none();
     // Whether the text of line `at` goes on in the next one.
     let goes_on = |at: usize| {
-        at + 1 < lines.len() && !code[at] && !blank(at) && !head(at) && plain_text(at + 1)
+        at + 1 < lines.len()
+            && !code[at]
+            && !blank(at)
+            && !head(at)
+            && plain_text(at + 1)
+            && !ends(lines[at], lines[at + 1])
     };
     let mut out = Vec::new();
     let mut above: Vec<(usize, &str)> = Vec::new();
@@ -684,11 +699,10 @@ fn placed(note: &str) -> Vec<(Line<'_>, bool)> {
         });
         let below = (at + 1..lines.len()).find(|n| code[*n] || !blank(*n));
         let owns = below.is_some_and(|n| !head(n) && indent(n) > indent(at));
-        let free = !(start.starts_with(['>', '|', '<', '#'])
+        let alone = !(start.starts_with(['>', '|', '<', '#'])
             || boxed
             || said.ends_with(':')
             || owns
-            || ruled
             || goes_on(at)
             || at > from && goes_on(at - 1));
         let line = Line {
@@ -699,7 +713,7 @@ fn placed(note: &str) -> Vec<(Line<'_>, bool)> {
             list,
             at,
         };
-        out.push((line, free));
+        out.push((line, alone, ruled));
     }
     out
 }
