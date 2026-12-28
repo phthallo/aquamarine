@@ -6,11 +6,16 @@
   <link rel="stylesheet" href="popup.css">
   <style>
     body { width: auto; max-width: 560px; }
-    form { display: grid; gap: 12px; }
+    main { padding: 16px; gap: 24px; }
+    h2 { margin-bottom: 8px; }
+    form, form > div, #device { display: grid; gap: 16px; }
     label { display: grid; gap: 4px; font-weight: 500; }
-    .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .code { font-family: ui-monospace, monospace; font-size: 28px; letter-spacing: 2px; user-select: all; }
     details summary { cursor: pointer; font-weight: 500; }
+    details > * + * { margin-top: 16px; }
+    details > label + p { margin-top: 8px; }
+    #remove-logins { margin-top: 8px; }
   </style>
 </head>
 <body>
