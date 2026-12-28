@@ -547,13 +547,15 @@ export function waitingCards(store: Store, order: string[] = []): string[] {
   const chat = store.captureChat;
   const hidden = laterDismissed();
   const groups = inOrder(agentGroups({ sets: proposalSets(store), stuck: stuckTasks(store), followUps: followUps(store) }), order);
+  const cards = (g: AgentGroup) => [
+    ...g.stuck.map(cardKey.stuck),
+    ...g.followUps.map(cardKey.followUp),
+    ...[...g.sets.filter((s) => s[0].reply), ...g.sets.filter((s) => !s[0].reply)].map(cardKey.changes)
+  ];
   return [
-    ...groups.flatMap((g) => [
-      ...g.stuck.map(cardKey.stuck),
-      ...g.followUps.map(cardKey.followUp),
-      ...[...g.sets.filter((s) => s[0].reply), ...g.sets.filter((s) => !s[0].reply)].map(cardKey.changes)
-    ]),
+    ...groups.filter((g) => !g.agent).flatMap(cards),
     ...waitingQuestions(store).map((q) => laterKey.question(q.id)),
+    ...groups.filter((g) => g.agent).flatMap(cards),
     ...workflowsToStart(store).sort((a, b) => b.at.localeCompare(a.at)).map(laterKey.start),
     ...browserNeeds(store).map(cardKey.browser),
     ...(host?.trayRows(today).map(laterKey.offer) ?? []),

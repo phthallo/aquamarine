@@ -1452,21 +1452,22 @@ describe("The ten-minute run", () => {
 
   it("says that a talk pressed twice was accepted only once it was", async () => {
     let fail = () => {};
-    const { el, store, line, start, settle } = await begin({ needs: [question], changes: [talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue")] }, (fetch) => async (url, init) => {
+    const { el, store, line, start, press, settle } = await begin({ needs: [question], changes: [talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue")] }, (fetch) => async (url, init) => {
       if (!String(url).endsWith("/ai/actions/batch")) return fetch(url, init);
       await new Promise<void>((resolve) => { fail = resolve; });
       return Response.json({ error: "The People pages are locked" }, { status: 422 });
     });
     await start();
+    await press("Skip");
     await settle();
     const add = buttonIn(el, "Add");
     add.click();
     add.click();
     await vi.advanceTimersByTimeAsync(50);
-    expect(line()).toBeUndefined();
+    expect(line()).toContain("Skipped");
     fail();
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("The People pages are locked"));
-    expect(line()).toBeUndefined();
+    expect(line()).toContain("Skipped");
     expect(store.ai.proposals.map((a) => a.id)).toEqual(["p1", "p2"]);
     clearNote();
   });
@@ -1525,7 +1526,7 @@ describe("The ten-minute run", () => {
     for (const [id, day] of [["room", "2026-11-02"], ["project", "2026-10-27"]]) store.ai.threads.push({ id: `t-${id}`, busy: false, runs: [run(id, day)] } as never);
     store.changed();
     await start();
-    for (let i = 0; i < 6; i++) await press("Skip");
+    for (let i = 0; i < 6 && title() !== "Which room?"; i++) await press("Skip");
     expect(title()).toBe("Which room?");
     expect(buttonIn(el, "Tomorrow")).toBeTruthy();
     await press("Skip");
