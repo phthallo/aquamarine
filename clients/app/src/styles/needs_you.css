@@ -2,7 +2,7 @@
    status last, in the periphery. Cards are quiet: a tint, no accent
    fill. The page's one filled button is the focused
    card's accept. */
-.needs { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.needs { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 /* How many cards wait and the start of a run; in a run its place and the
    minutes left. As high as Stop, so that the page stays where it is. */
 .needs-bar { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: -8px; font-size: var(--text-sm); color: var(--ink-2); }
@@ -79,6 +79,7 @@
 .needs-more { align-self: flex-start; font-size: var(--text-sm); }
 
 .needs-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+:is(.needs-group-head, .needs-agent-head):not(:last-child) { margin-bottom: -4px; }
 .needs-group-head { display: flex; align-items: center; gap: 4px; }
 .needs-group-head h2 { flex: 1; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink); }
 /* An agent's heading: a button that folds its group to this one line,

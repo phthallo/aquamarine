@@ -13,9 +13,9 @@
     "name": "Recipes",
     "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. Import a recipe from a web page's address, or have an MCP client import one it read online.",
     "author": "Aquamarine",
-    "version": "1.18.1",
+    "version": "1.18.2",
     "url": "recipes/",
-    "sha256": "a82163fb7e39e0b503ee2d5f0f28fb87547c15e7dd1696cbf7649a1e45a33e52"
+    "sha256": "25c0dcc8a909bc7446de3617f7b482cb6ad4c18b3a1f21aa3908b88c921addfa"
   },
   {
     "id": "people",
@@ -31,9 +31,9 @@
     "name": "Personal",
     "description": "Your notes tagged personal, grouped by their category into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "2.12.3",
+    "version": "2.12.4",
     "url": "personal/",
-    "sha256": "7d8c03777d8ca5aab0784202c22a206fca83f0a26e09a481d3960fec6b1b2e98"
+    "sha256": "116d596c7a4e461878ad14a0012e22fa50c157b817d83507b36a0d24e3c4bb3b"
   },
   {
     "id": "subscriptions",
@@ -112,9 +112,9 @@
     "name": "Goals",
     "description": "A Goals tab: goals tied to a project or tag, with progress from their tasks, hours this week against a target, where your time went by project and tag, and a weekly review note.",
     "author": "Aquamarine",
-    "version": "0.1.7",
+    "version": "0.1.8",
     "url": "goals/",
-    "sha256": "434d63c3c6e01b65fa8fc2c31a1461e07125e3d31e26517daa13b2bb51732377"
+    "sha256": "886443212cc48b136ecf8df0ce417b2cbd632e7a95f4d716a16de20d0d13e453"
   },
   {
     "id": "meetings",
