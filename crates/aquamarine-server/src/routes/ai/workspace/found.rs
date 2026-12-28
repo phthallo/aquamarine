@@ -15,6 +15,7 @@ use super::{RESULT_LIMIT, compact, listed, searched, serialized};
 use crate::ApiError;
 use crate::key_ring::Keys;
 use crate::routes::calendar;
+use crate::routes::extensions::{self, Install};
 use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::pages::canvas;
 use crate::routes::tasks::Ws;
@@ -34,6 +35,18 @@ const PASSAGES_CHARS: usize = 4_000;
 const ANSWER_CHARS: usize = RESULT_LIMIT - 500;
 /// The most characters of one field in an answer that would be longer.
 const FIELD_CHARS: usize = 400;
+/// The most words that `absent` names, and the most characters of one.
+const ABSENT_WORDS: usize = 20;
+const ABSENT_CHARS: usize = 40;
+/// What `search` reads, besides extension records: each family's read scope,
+/// and its collection when that can be end-to-end encrypted.
+const FAMILIES: [(&str, &str, &str); 5] = [
+    ("notes", "read:notes", "pages"),
+    ("tasks", "read:tasks", ""),
+    ("projects", "read:projects", ""),
+    ("routines", "read:routines", ""),
+    ("events", "read:calendar", "calendar_events"),
+];
 /// Kept on a cut clip, so its text still counts as outside text.
 pub(in crate::routes::ai) const UNTRUSTED: &str = "---\nuntrusted: true\n---\n";
 
@@ -42,13 +55,77 @@ fn size(record: &Value) -> usize {
     compact(record).chars().count() + 1
 }
 
-/// Makes an answer longer than `ANSWER_CHARS` fit: long fields are cut to
+/// The sentence that names `words`, those of a query that matched nothing in
+/// `families`, and what of these was not read. None without such a word.
+pub(in crate::routes::ai) async fn absent(
+    conn: &mut PgConnection,
+    account: Uuid,
+    words: &[String],
+    families: &[&str],
+    reads: impl Fn(&str) -> bool,
+) -> Result<Option<String>, ApiError> {
+    if words.is_empty() {
+        return Ok(None);
+    }
+    let installs = extensions::all(conn, account).await?;
+    let mut unread: Vec<String> = Vec::new();
+    for (family, scope, collection) in FAMILIES {
+        if !families.contains(&family) {
+            continue;
+        }
+        if !reads(scope) {
+            unread.push(family.into());
+        } else if installs.iter().any(|i| i.core() && i.encrypted(collection)) {
+            unread.push(format!("encrypted {family}"));
+        }
+    }
+    if families.contains(&"records") {
+        let others = || installs.iter().filter(|install| !install.core());
+        let seals = |install: &Install| {
+            let collections = install.declaration["collections"].as_object();
+            let mut names = collections.into_iter().flat_map(Map::keys);
+            names.any(|name| install.encrypted(name))
+        };
+        let readable = |id: &str| reads(&crate::auth::extension_scope("read:extensions", id));
+        if others().any(|install| !readable(&install.extension_id)) {
+            unread.push("some extension records".into());
+        } else if others().any(seals) {
+            unread.push("encrypted extension records".into());
+        }
+    }
+    Ok(Some(absent_text(words, &unread)))
+}
+
+fn absent_text(words: &[String], unread: &[String]) -> String {
+    let named: Vec<String> = words
+        .iter()
+        .take(ABSENT_WORDS)
+        .map(|word| match word.char_indices().nth(ABSENT_CHARS) {
+            Some((end, _)) => format!("“{}…”", &word[..end]),
+            None => format!("“{word}”"),
+        })
+        .collect();
+    let mut text = format!(
+        "Words that matched no record searched: {}",
+        named.join(", ")
+    );
+    if words.len() > ABSENT_WORDS {
+        text += &format!(" and {} more", words.len() - ABSENT_WORDS);
+    }
+    text.push('.');
+    if !unread.is_empty() {
+        text += &format!(" Not searched, so may have them: {}.", unread.join(", "));
+    }
+    text
+}
+
+/// Makes an answer longer than `limit` characters fit: long fields are cut to
 /// the part that matches, then the last, weakest matches of the largest
 /// family are taken off, never its first. Answers what was left out.
-fn fit(families: &mut [(&str, Vec<Value>)], query: &Query) -> Option<String> {
+fn fit(families: &mut [(&str, Vec<Value>)], query: &Query, limit: usize) -> Option<String> {
     let all =
         |(_, records): &(&str, Vec<Value>)| -> Vec<usize> { records.iter().map(size).collect() };
-    if families.iter().flat_map(all).sum::<usize>() <= ANSWER_CHARS {
+    if families.iter().flat_map(all).sum::<usize>() <= limit {
         return None;
     }
     for record in families.iter_mut().flat_map(|(_, records)| records) {
@@ -56,7 +133,7 @@ fn fit(families: &mut [(&str, Vec<Value>)], query: &Query) -> Option<String> {
     }
     let mut sizes: Vec<Vec<usize>> = families.iter().map(all).collect();
     let whole: Vec<usize> = sizes.iter().map(Vec::len).collect();
-    while sizes.iter().flatten().sum::<usize>() > ANSWER_CHARS {
+    while sizes.iter().flatten().sum::<usize>() > limit {
         let largest = (0..sizes.len())
             .filter(|n| sizes[*n].len() > 1)
             .max_by_key(|n| sizes[*n].iter().sum::<usize>());
@@ -123,6 +200,8 @@ pub(in crate::routes::ai) struct Notes {
     pub(in crate::routes::ai) parts: Vec<Vec<Uuid>>,
     /// Those that match nearly as much of the query as any does.
     pub(in crate::routes::ai) strong: HashSet<Uuid>,
+    /// The words of the query that matched none.
+    pub(in crate::routes::ai) absent: Vec<String>,
     query: Query,
     weights: Weights,
 }
@@ -157,12 +236,14 @@ async fn ranked(
         let parts = parts.map(|best| best.into_iter().copied().collect());
         let parts = parts.collect();
         let strong = scan.strong().into_iter().copied().collect();
+        let absent = scan.absent();
         let (mut ids, weights) = scan.ranked();
         ids.truncate(limit);
         Ok(Notes {
             ids,
             parts,
             strong,
+            absent,
             query,
             weights,
         })
@@ -252,6 +333,11 @@ pub(in crate::routes::ai) async fn with_records(
 }
 
 impl Notes {
+    /// The words of the query that `text` doesn't match.
+    pub(in crate::routes::ai) fn absent_in(&self, text: &str) -> Vec<String> {
+        self.query.absent_in(text)
+    }
+
     /// `text`, a found note's, cut to its best passages.
     pub(in crate::routes::ai) fn excerpt(&self, text: &str, limit: usize) -> String {
         let cut = |limit| note_search::excerpt(&self.query, &self.weights, text, limit);
@@ -277,12 +363,14 @@ impl Notes {
     }
 
     /// The found notes without their bodies, each with the `passage` that
-    /// matched and the `heading` it is under.
+    /// matched and the `heading` it is under. The rest of the answer has
+    /// `taken` characters.
     pub(super) async fn answered(
         &self,
         conn: &mut PgConnection,
         ws: &Ws,
         keys: Option<&Keys>,
+        taken: usize,
     ) -> Result<Vec<Value>, ApiError> {
         let mut found = listed(conn, ws, keys, &self.ids).await?;
         let rows = sqlx::query(&format!(
@@ -302,14 +390,19 @@ impl Notes {
                 (row.try_get("canvas")?, text.unwrap_or_default()),
             );
         }
-        self.add_passages(&mut found, texts);
+        self.add_passages(&mut found, texts, taken);
         Ok(found)
     }
 
     /// Gives each of the `found` notes its `passage`, while there is room.
     /// `texts` has each note's text by id, and whether it is a canvas. Every
     /// clip is marked, since its title is outside text too.
-    fn add_passages(&self, found: &mut [Value], mut texts: HashMap<&str, (bool, &str)>) {
+    fn add_passages(
+        &self,
+        found: &mut [Value],
+        mut texts: HashMap<&str, (bool, &str)>,
+        taken: usize,
+    ) {
         for note in found.iter_mut() {
             let id = note.get("id").and_then(Value::as_str).unwrap_or_default();
             if texts
@@ -320,7 +413,7 @@ impl Notes {
             }
         }
         let listed: usize = found.iter().map(size).sum();
-        let mut left = PASSAGES_CHARS.min(ANSWER_CHARS.saturating_sub(listed));
+        let mut left = PASSAGES_CHARS.min(ANSWER_CHARS.saturating_sub(listed + taken));
         for (n, note) in found.iter_mut().enumerate() {
             let id = note.get("id").and_then(Value::as_str).unwrap_or_default();
             let Some((canvas, text)) = texts.remove(id) else {
@@ -360,11 +453,11 @@ pub(in crate::routes::ai) async fn search(
     let account = ws.account_id;
     let text = searched(text);
     let query = || Query::new(&text, ws.date_order);
+    let mut words = query().absent_in("");
     let pages = if reads("read:notes") {
-        notes(conn, account, query(), "archived_at IS NULL", 20)
-            .await?
-            .answered(conn, ws, None)
-            .await?
+        let notes = notes(conn, account, query(), "archived_at IS NULL", 20).await?;
+        words.retain(|word| notes.absent.contains(word));
+        notes.answered(conn, ws, None, 0).await?
     } else {
         Vec::new()
     };
@@ -400,8 +493,9 @@ pub(in crate::routes::ai) async fn search(
         ("events", "read:calendar", "CalendarEvent", events.as_str()),
     ] {
         let matches = if reads(scope) {
-            let ids = ranked(conn, account, query(), sql, FAMILY_LIMIT).await?.ids;
-            serialized(conn, ws, record_type, &ids).await?
+            let matched = ranked(conn, account, query(), sql, FAMILY_LIMIT).await?;
+            words.retain(|word| matched.absent.contains(word));
+            serialized(conn, ws, record_type, &matched.ids).await?
         } else {
             Vec::new()
         };
@@ -420,18 +514,29 @@ pub(in crate::routes::ai) async fn search(
         {
             scan.add(record, &title, &others, false);
         }
+        let absent = scan.absent();
+        words.retain(|word| absent.contains(word));
         let mut records = scan.ranked().0;
         records.truncate(FAMILY_LIMIT);
         records
     };
     found.push(("records", records));
-    let cut = fit(&mut found, &query());
+    let families = [
+        "notes", "tasks", "projects", "routines", "events", "records",
+    ];
+    let absent = absent(conn, account, &words, &families, reads).await?;
+    let absent = absent.map(Value::String);
+    let taken = absent.as_ref().map_or(0, size);
+    let cut = fit(&mut found, &query(), ANSWER_CHARS - taken);
     let mut answer: Map<String, Value> = found
         .into_iter()
         .map(|(family, records)| (family.to_string(), json!(records)))
         .collect();
     if let Some(cut) = cut {
         answer.insert("cut".into(), json!(cut));
+    }
+    if let Some(absent) = absent {
+        answer.insert("absent".into(), absent);
     }
     Ok(Value::Object(answer))
 }
@@ -457,7 +562,8 @@ mod tests {
                 ("tasks", tasks),
                 ("events", vec![event.clone()]),
             ];
-            let cut = fit(&mut found, &Query::new("plumber", None)).unwrap_or_default();
+            let cut =
+                fit(&mut found, &Query::new("plumber", None), ANSWER_CHARS).unwrap_or_default();
             let [_, (_, tasks), (_, events)] = &found;
             assert!(tasks.iter().chain(events).map(size).sum::<usize>() <= ANSWER_CHARS);
             assert_eq!(events, &[event]);
@@ -504,10 +610,11 @@ mod tests {
             ids,
             parts: Vec::new(),
             strong: HashSet::new(),
+            absent: Vec::new(),
             query,
             weights,
         };
-        notes.add_passages(&mut found, texts);
+        notes.add_passages(&mut found, texts, 0);
         assert!(found[0]["passage"].is_string());
         assert!(found[29]["passage"].is_null());
         for note in &found {
