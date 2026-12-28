@@ -50,6 +50,26 @@ pub fn daily_title_matches(title: &str, patterns: &[DayPattern]) -> bool {
 /// to a number or another date word.
 pub(super) const ALSO_WORDS: [&str; 7] = ["may", "march", "mar", "sat", "sun", "wed", "mon"];
 
+/// Whether `word` can name a day or a month on its own, also as an ordinary
+/// word ("march") or from today ("tomorrow", the "week" of "next week").
+pub(crate) fn may_name_a_day(word: &str, order: Option<DateOrder>) -> bool {
+    const FROM_TODAY: [&str; 9] = [
+        "today",
+        "tonight",
+        "tomorrow",
+        "yesterday",
+        "week",
+        "weekend",
+        "month",
+        "year",
+        "next",
+    ];
+    let lower = word.to_lowercase();
+    ALSO_WORDS.contains(&lower.as_str())
+        || FROM_TODAY.contains(&lower.as_str())
+        || !day_patterns(word, order).is_empty()
+}
+
 /// The readings of `query` as part of a date, or none when a word of it is
 /// not part of one. A day and month written as numbers that could each be
 /// the month ("3/4") read as `order` says, or both ways when it says

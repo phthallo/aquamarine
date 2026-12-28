@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
-use crate::dates::{DateOrder, DayPattern, daily_title_matches, day_patterns, quoted};
+use crate::dates::{
+    DateOrder, DayPattern, daily_title_matches, day_patterns, may_name_a_day, quoted,
+};
 use crate::note_write::{headings, section};
 use crate::typo;
 
@@ -249,6 +251,23 @@ fn words(text: &str, mut each: impl FnMut(usize, &str)) {
     }
 }
 
+/// The words of `text` as written, given where each starts in it folded.
+fn written<'t>(text: &'t str, starts: &[usize]) -> Vec<&'t str> {
+    // Where each byte of the folded text comes from.
+    let mut from: Vec<usize> = Vec::new();
+    for (at, c) in text.char_indices() {
+        let folded = folded(c.encode_utf8(&mut [0; 4]));
+        from.extend(std::iter::repeat_n(at, folded.len()));
+    }
+    let place = |start: usize| from.get(start).copied().unwrap_or(text.len());
+    let inside = |c: char| c.is_alphanumeric() || unspaced(c) || matches!(c, '\u{300}'..='\u{36f}');
+    let nexts = starts.iter().skip(1).copied().chain([usize::MAX]);
+    let ranges = starts.iter().zip(nexts);
+    ranges
+        .map(|(start, next)| text[place(*start)..place(next)].trim_end_matches(|c| !inside(c)))
+        .collect()
+}
+
 /// The words that say what `text` is about, each as the part its other forms
 /// share. A script without spaces between words gives each two characters in a
 /// row. Numbers are left out, as they are what is said, not about what.
@@ -429,6 +448,8 @@ fn forms_of(word: &str) -> Vec<String> {
 #[derive(Debug)]
 struct Word {
     text: String,
+    /// As the query has it: "Harbour", "1,975", "Maya's".
+    written: String,
     stem: String,
     /// Letters only, so a misspelling can be told from another code.
     letters: bool,
@@ -495,6 +516,8 @@ pub struct Query {
     /// The days the query names, and whether it says nothing else.
     days: Vec<DayPattern>,
     only_days: bool,
+    /// The words that can name a day or a month, by place.
+    day_words: Vec<usize>,
     /// The words of each part of a question, by place, when it has several.
     parts: Vec<Vec<usize>>,
     /// Whether text that holds the query without a word of it matches.
@@ -502,8 +525,9 @@ pub struct Query {
 }
 
 /// The day that part of a longer query names: "what did I do on 10
-/// November". A part that names a month or a weekday alone is not enough.
-fn day_within(query: &str, order: Option<DateOrder>) -> Vec<DayPattern> {
+/// November", and that part. One that names a month or a weekday alone is not
+/// enough.
+fn day_within(query: &str, order: Option<DateOrder>) -> (Vec<DayPattern>, String) {
     let words: Vec<&str> = query
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
@@ -511,7 +535,8 @@ fn day_within(query: &str, order: Option<DateOrder>) -> Vec<DayPattern> {
         .collect();
     for length in (1..=4).rev() {
         for (at, part) in words.windows(length).enumerate() {
-            let days = day_patterns(&part.join(" "), order);
+            let part = part.join(" ");
+            let days = day_patterns(&part, order);
             let full = |d: &DayPattern| d.month.is_some() && d.day.is_some();
             // "3/4" on its own is as likely an amount as a date.
             let dated = length > 1
@@ -520,11 +545,11 @@ fn day_within(query: &str, order: Option<DateOrder>) -> Vec<DayPattern> {
                     .checked_sub(1)
                     .is_some_and(|before| words[before] == "on");
             if !days.is_empty() && days.iter().all(full) && dated {
-                return days;
+                return (days, part);
             }
         }
     }
-    Vec::new()
+    (Vec::new(), String::new())
 }
 
 /// The parts of a question, split only where both sides are clearly questions
@@ -658,11 +683,13 @@ impl Query {
     /// `order` says how a date such as "3/4" in it is read.
     pub fn new(text: &str, order: Option<DateOrder>) -> Self {
         let end = text.char_indices().nth(QUERY_CHARS);
-        let text = folded(end.map_or(text, |(end, _)| &text[..end]));
+        let asked = end.map_or(text, |(end, _)| &text[..end]);
+        let text = folded(asked);
         let mut days = day_patterns(&text, order);
         let only_days = !days.is_empty();
+        let mut day = text.clone();
         if !only_days {
-            days = day_within(&text, order);
+            (days, day) = day_within(&text, order);
         }
         let whole = text.trim();
         let phrase = whole
@@ -671,10 +698,15 @@ impl Query {
             .trim();
         let phrase = if phrase.is_empty() { whole } else { phrase };
         let mut all: Vec<String> = Vec::new();
-        words(&text, |_, word| all.push(word.to_string()));
+        let mut starts: Vec<usize> = Vec::new();
+        words(&text, |at, word| {
+            all.push(word.to_string());
+            starts.push(at);
+        });
+        let written = written(asked, &starts);
         let mut found: Vec<Word> = Vec::new();
         let mut places: Vec<Option<usize>> = Vec::new();
-        for word in &all {
+        for (word, written) in all.iter().zip(written) {
             let place = found.iter().position(|w| w.text == *word);
             places.push(place.or_else(|| {
                 if COMMON.contains(&word.as_str()) || found.len() == QUERY_WORDS {
@@ -682,6 +714,7 @@ impl Query {
                 }
                 found.push(Word {
                     text: word.clone(),
+                    written: written.to_string(),
                     stem: stem(word),
                     letters: word.chars().all(char::is_alphabetic),
                     unspaced: word.starts_with(unspaced),
@@ -695,12 +728,19 @@ impl Query {
             .map(|(pair, places)| (pair.concat(), places.iter().copied().flatten().collect()))
             .filter(|(_, stands): &(String, Vec<usize>)| !stands.is_empty())
             .collect();
+        let mut day_words = Vec::new();
+        words(&day, |_, word| {
+            day_words.extend(found.iter().position(|w| w.text == word));
+        });
+        let alone = |place: &usize| may_name_a_day(&found[*place].text, order);
+        day_words.extend((0..found.len()).filter(alone));
         Self {
             phrase: phrase.to_string(),
             words: found,
             joined,
             days,
             only_days,
+            day_words,
             parts: Vec::new(),
             loose: true,
         }
@@ -742,6 +782,13 @@ impl Query {
     /// Whether it has no word to search for.
     pub fn is_empty(&self) -> bool {
         self.words.is_empty()
+    }
+
+    /// Its words that `text` doesn't match, as [`Scan::absent`] has them.
+    pub fn absent_in(&self, text: &str) -> Vec<String> {
+        let mut scan = Scan::new(self);
+        scan.add((), "", text, false);
+        scan.absent()
     }
 
     /// The query's words that `seen` matches, by place, and how well.
@@ -871,6 +918,8 @@ pub struct Scan<'q, T> {
     matcher: Matcher<'q>,
     all: usize,
     seen: Vec<Seen<T>>,
+    /// Whether a record that was found has the whole query.
+    whole: bool,
 }
 
 impl<'q, T> Scan<'q, T> {
@@ -879,6 +928,7 @@ impl<'q, T> Scan<'q, T> {
             matcher: Matcher::new(query),
             all: 0,
             seen: Vec::new(),
+            whole: false,
         }
     }
 
@@ -903,6 +953,7 @@ impl<'q, T> Scan<'q, T> {
                 _ => WORDS,
             }
         };
+        let whole = group != WORDS;
         if named {
             group = group.min(if query.only_days {
                 TITLE_STARTS
@@ -918,6 +969,7 @@ impl<'q, T> Scan<'q, T> {
         if (group == WORDS || !(query.loose || named)) && best.iter().all(|q| *q == 0) {
             return;
         }
+        self.whole |= whole;
         hits.truncate(NOTE_HITS);
         hits.shrink_to_fit();
         self.seen.push(Seen {
@@ -927,6 +979,25 @@ impl<'q, T> Scan<'q, T> {
             best,
             hits,
         });
+    }
+
+    /// The query's words, as written there, that no record added so far has.
+    /// Whatever finds a record counts: a near spelling, and part of a word when
+    /// that is the whole query. Left out are words that name a day, which a
+    /// record can have as its date, and those of a script without spaces, where
+    /// a whole clause is one word.
+    pub fn absent(&self) -> Vec<String> {
+        let query = self.matcher.query;
+        if self.whole {
+            return Vec::new();
+        }
+        let absent = |place: &usize| {
+            !query.day_words.contains(place)
+                && !query.words[*place].unspaced
+                && self.seen.iter().all(|note| note.best[*place] == 0)
+        };
+        let places = (0..query.words.len()).filter(absent);
+        places.map(|n| query.words[n].written.clone()).collect()
     }
 
     fn weights(&self) -> Weights {

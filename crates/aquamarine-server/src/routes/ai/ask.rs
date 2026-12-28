@@ -183,6 +183,8 @@ pub(super) struct Picked {
     pub(super) sources: Vec<Source>,
     /// How many more events and tasks fit the days or the state asked about.
     left_out: usize,
+    /// The question's words that matched nothing and that no source has.
+    absent: Vec<String>,
 }
 
 fn failed(message: &str, sources: &[Source]) -> Response {
@@ -227,6 +229,22 @@ async fn create(
     }
     let ws = Ws::of(&ctx);
     let picked = pick(&mut conn, &ws, &question, |scope| ctx.session.allows(scope)).await?;
+    let absent = if picked.sources.is_empty() {
+        None
+    } else {
+        let families = ["notes", "events", "tasks"];
+        let reads = |scope: &str| ctx.session.allows(scope);
+        let (account, words) = (ws.account_id, &picked.absent);
+        found::absent(
+            &mut conn,
+            account,
+            words,
+            &families,
+            "archived notes",
+            reads,
+        )
+        .await?
+    };
     drop((conn, turn));
     if picked.sources.is_empty() {
         return Ok((
@@ -239,7 +257,7 @@ async fn create(
         )
             .into_response());
     }
-    let user = prompt(&question, &picked, time::today(ws.home));
+    let user = prompt(&question, &picked, absent.as_deref(), time::today(ws.home));
     let sources = picked.sources;
     let asked =
         tokio::task::spawn_blocking(move || text_reply(&provider, SYSTEM, &user, MAX_TOKENS))
@@ -320,7 +338,11 @@ pub(super) async fn pick(
     .collect();
     let asked = dates(&start);
     let (mut spans, mut dated) = (Vec::new(), dated::Dated::default());
+    let mut absent = std::mem::take(&mut found.absent);
     if let Some(asked) = asked {
+        // The other words name a day or a state, which `dated` looks up.
+        let other = found.absent_in(&asked.about);
+        absent.retain(|word| !other.contains(word));
         spans = dated::spans(&asked, ws.home);
         dated = dated::dated(conn, ws, &asked, &spans, families).await?;
     }
@@ -356,10 +378,20 @@ pub(super) async fn pick(
     let mut sources = records(conn, ws, &found.ids, now, &spans, projects).await?;
     for source in &mut sources {
         source.cut(&found, !several || full.contains(&source.id), ws.home);
+        if !absent.is_empty() {
+            // It also says what no scan read, such as an event's description.
+            let body = source.body.as_deref().unwrap_or_default();
+            let lacks = found.absent_in(&format!("{}\n{body}", source.display_title()));
+            absent.retain(|word| lacks.contains(word));
+        }
     }
     let given = |(id, _): &&(Uuid, _)| found.ids.contains(id);
     let left_out = dated.records.len() - dated.records.iter().filter(given).count();
-    Ok(Picked { sources, left_out })
+    Ok(Picked {
+        sources,
+        left_out,
+        absent,
+    })
 }
 
 /// The notes, events and tasks among `ids` with all their text, in that order.
@@ -1016,7 +1048,7 @@ fn unwrapped(text: &str) -> String {
 /// must not have the model repeat it. A space takes its place, so what is
 /// left around it can't join up into another one. `today` is the day in the
 /// workspace's zone, to read the dates of events and tasks against.
-fn prompt(question: &str, picked: &Picked, today: NaiveDate) -> String {
+fn prompt(question: &str, picked: &Picked, absent: Option<&str>, today: NaiveDate) -> String {
     let sources: Vec<String> = picked
         .sources
         .iter()
@@ -1043,8 +1075,13 @@ fn prompt(question: &str, picked: &Picked, today: NaiveDate) -> String {
             "\n{n} more of the events and tasks asked for did not fit. If you list them, say that the list is not complete."
         ),
     };
+    let absent = absent.map_or_else(String::new, |absent| {
+        format!(
+            "\n{absent} Pass over those that only phrase the question. If the question is about one of the others, say that nothing searched covers that part, unless a source says it in other words. Don't give a near match as the answer."
+        )
+    });
     let sent = format!(
-        "{}\n\nToday: {}{left_out}\nQuestion: {question}",
+        "{}\n\nToday: {}{left_out}{absent}\nQuestion: {question}",
         sources.join("\n\n"),
         day(today)
     );
@@ -1248,8 +1285,9 @@ mod tests {
             let picked = Picked {
                 sources: vec![source],
                 left_out: 0,
+                absent: Vec::new(),
             };
-            let sent = prompt("why?", &picked, NaiveDate::MIN);
+            let sent = prompt("why?", &picked, None, NaiveDate::MIN);
             let tags: Vec<&str> = SOURCE_TAG
                 .find_iter(&sent)
                 .map(|tag| tag.as_str())
@@ -1285,8 +1323,9 @@ mod tests {
         let picked = Picked {
             sources: vec![note],
             left_out: 0,
+            absent: Vec::new(),
         };
-        let sent = prompt(NOT_COVERED, &picked, NaiveDate::MIN);
+        let sent = prompt(NOT_COVERED, &picked, None, NaiveDate::MIN);
         assert!(!ESCAPED.is_match(&sent));
     }
 

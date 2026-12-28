@@ -191,9 +191,14 @@ fn ids(found: &Value) -> Vec<Uuid> {
 async fn notes_list(conn: &mut PgConnection, ws: &Ws, query: &str) -> Value {
     let args: Map<String, Value> = json!({ "query": query }).as_object().unwrap().clone();
     let mut writes = Writes::new(ws.account_id);
-    result(conn, ws, None, &mut writes, "notes_list", &args)
+    let mut listed = result(conn, ws, None, &mut writes, "notes_list", &args)
         .await
-        .unwrap()
+        .unwrap();
+    // A list with words that matched nothing is beside them.
+    match listed.get_mut("items") {
+        Some(items) => items.take(),
+        None => listed,
+    }
 }
 
 #[derive(Default)]
