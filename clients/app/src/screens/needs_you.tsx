@@ -759,6 +759,12 @@ function Waiting(props: NeedsProps) {
       default: return peopleCard();
     }
   });
+  // By id, so that a sync, which makes new groups, keeps the cards with what
+  // is being typed in them.
+  const groupOf = (id: string) => {
+    const group = createMemo((last: AgentGroup) => deciding().find((g) => idOf(g) === id) ?? last, deciding().find((g) => idOf(g) === id)!);
+    return <AgentSets store={props.store} nav={props.nav} group={group()} open={compact() || isOpen(group())} toggle={() => toggle(group())} />;
+  };
   const lastLine = () => <Show when={shownLine()} keyed>{(line) => <DismissedLine line={line} />}</Show>;
 
   return (
@@ -771,12 +777,7 @@ function Waiting(props: NeedsProps) {
         </>}>
         <Show when={compact() || (!nothing() && !last()?.placed)}>{lastLine()}</Show>
         <Show when={!nothing()} fallback={<Show when={!compact()}><EmptyState title="Nothing needs you">{putOffCount(store()) ? `${putOffCount(store())} back tomorrow` : undefined}</EmptyState>{lastLine()}</Show>}>
-          <For each={deciding().map(idOf)}>{(id) => {
-            // By id, so that a sync, which makes new groups, keeps the cards
-            // with what is being typed in them.
-            const group = createMemo((last: AgentGroup) => deciding().find((g) => idOf(g) === id) ?? last, deciding().find((g) => idOf(g) === id)!);
-            return <AgentSets store={props.store} nav={props.nav} group={group()} open={compact() || isOpen(group())} toggle={() => toggle(group())} />;
-          }}</For>
+          <For each={deciding().map(idOf).filter((id) => !id)}>{groupOf}</For>
           <For each={asked().map((r) => r.id).filter((id) => shows(laterKey.question(id)))}>{(id) => (
             <Show when={!hidden(laterKey.question(id))} fallback={<DismissedLine line={lineOf(laterKey.question(id))} />}>{askedCard(id)}</Show>
           )}</For>
@@ -784,6 +785,7 @@ function Waiting(props: NeedsProps) {
           <For each={remote().map((q) => q.id).filter((id) => shows(laterKey.question(id)))}>{(id) => (
             <Show when={!hidden(laterKey.question(id))} fallback={<DismissedLine line={lineOf(laterKey.question(id))} />}>{remoteCard(id)}</Show>
           )}</For>
+          <For each={deciding().map(idOf).filter((id) => id)}>{groupOf}</For>
           {startGroup()}
           <For each={browsing().filter((b) => shows(cardKey.browser(b))).map((b) => b.id)}>{browserCard}</For>
           <For each={offers().filter((o) => shows(laterKey.offer(o)))}>{(offer) => (
@@ -1297,7 +1299,7 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
         <div class="needs-actions">
           <Show when={!gone()} fallback={discard()}>
             <For each={options}>{(option, i) => (
-              <Button variant={i() > 0 && needs.compact() ? "ghost" : i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
+              <Button variant={i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
             )}</For>
             <Button variant="ghost" size="sm" data-key="e" onClick={() => { if (props.open?.() || reply.open(card()!)) return; pressed = true; setTyping(true); }}>Reply</Button>
             <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
