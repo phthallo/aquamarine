@@ -279,6 +279,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go calendar`, point at an event and press Ctrl+J; at 390 px wide, `go today` and press Ctrl+J.
 - **Proof:** `ai_anchored.test.tsx` (wide), `ai_answer.test.tsx` and `ai.test.tsx` (narrow), `ai_chat_widget.test.tsx` (the widget). Behaviour: [asking the AI](behaviour/ai/ai-bar.md).
 
+### Earlier conversations in an answer
+- **Reach:** ask the AI "what did we decide about the stall?"; the list under the answer links to each conversation it used, which opens in AI history. The `conversations_search` tool, only in a question or message sent from the app.
+- **Route:** `go today`, then ask the AI. A press goes to `settings/history?run=<id>`.
+- **Behaviour:** [asking the AI](behaviour/ai/ai-bar.md#earlier-conversations).
+- **Proof:** contract cases `ai/another-members-conversation-is-never-found`, `services/earlier-conversation`, `ai/encrypting-removes-quotes-of-what-it-removes`.
+
 ### Change sets (AI answers)
 - **Reach:** a run with two or more changes shows them as one set in its answer; over 10, "Review" opens the list in a sheet.
 - **Route:** `go today`, then ask the AI for several changes.

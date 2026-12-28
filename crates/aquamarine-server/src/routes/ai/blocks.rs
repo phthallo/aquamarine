@@ -4,6 +4,7 @@
 //! around the reply and the run's proposed changes.
 use std::collections::HashSet;
 
+use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -52,7 +53,7 @@ pub(super) fn definitions() -> [Value; 2] {
     [
         json!({
             "name": SHOW_RECORDS,
-            "description": "Show tasks, events, notes or people you looked up as a list under your reply, each with its title, date and status, which the user can open. Use it instead of naming them in your reply. The app shows overdue tasks first, then the rest by date. For a period with nothing in it, call it with no records.",
+            "description": "Show tasks, events, notes, people or earlier conversations you looked up as a list under your reply, each with its title, date and status, which the user can open. Use it instead of naming them in your reply. The app shows overdue tasks first, then the rest by date. For a period with nothing in it, call it with no records.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -63,7 +64,7 @@ pub(super) fn definitions() -> [Value; 2] {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "kind": { "type": "string", "enum": ["task", "event", "note", "person"] },
+                                "kind": { "type": "string", "enum": ["task", "event", "note", "person", "conversation"] },
                                 "id": { "type": "string", "description": "The id a tool gave you" },
                                 "reason": { "type": "string", "maxLength": REASON_LIMIT, "description": "A few words on why it is in the list, when its title and date don't say, such as \"waits on the printer\". Never its day or time: the app shows them" },
                             },
@@ -115,7 +116,7 @@ pub(super) fn squished(value: Option<&Value>, limit: usize) -> String {
 }
 
 /// `text` within `limit` characters, cut after a whole word with "…".
-fn cut_at_word(text: &str, limit: usize) -> String {
+pub(super) fn cut_at_word(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_string();
     }
@@ -163,12 +164,13 @@ pub(super) fn actions(input: &Value) -> (Option<Value>, String) {
 }
 
 /// A `show_records` call as a block, with each record read from this
-/// workspace, and what the model is told. Ids that it may not list and ids
-/// that are not found are left out, and when that leaves none of those asked
-/// for, there is no block.
+/// workspace, a conversation only of member `user`, and what the model is
+/// told. Ids that it may not list and ids that are not found are left out, and
+/// when that leaves none of those asked for, there is no block.
 pub(super) async fn records(
     conn: &mut PgConnection,
     ws: &Ws,
+    user: Uuid,
     input: &Value,
     may_list: impl Fn(&str, &Uuid) -> bool,
 ) -> Result<(Option<Value>, String), ApiError> {
@@ -184,6 +186,7 @@ pub(super) async fn records(
             Some("event") => "event",
             Some("note" | "page") => "note",
             Some("person") => "person",
+            Some("conversation") => "conversation",
             _ => continue,
         };
         let sent = item.get("id").map(params::to_s).unwrap_or_default();
@@ -231,6 +234,27 @@ pub(super) async fn records(
         for person in task_agents::people(conn, ws.account_id).await? {
             let record = json!({ "id": person.id, "title": person.names[0] });
             found.insert(format!("person:{}", person.id), item("person", &record));
+        }
+    }
+    let conversations: Vec<Uuid> = wanted
+        .iter()
+        .filter(|(kind, _)| *kind == "conversation")
+        .map(|(_, id)| *id)
+        .collect();
+    if !conversations.is_empty() {
+        let rows: Vec<(Uuid, String, NaiveDateTime)> = sqlx::query_as(
+            "SELECT id, prompt, created_at FROM ai_runs WHERE id = ANY($1) AND user_id = $2 \
+             AND account_id = $3 AND id = conversation_id AND workflow_id IS NULL",
+        )
+        .bind(&conversations)
+        .bind(user)
+        .bind(ws.account_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        for (id, prompt, at) in rows {
+            let title = cut_at_word(&squished(Some(&json!(prompt)), usize::MAX), TITLE_LIMIT);
+            let record = json!({ "id": id, "title": title, "at": time::json(at, ws.zone) });
+            found.insert(format!("conversation:{id}"), item("conversation", &record));
         }
     }
     let shown: Vec<Value> = wanted
@@ -302,6 +326,7 @@ fn item(kind: &str, record: &Value) -> Value {
             ),
             Value::Null,
         ),
+        "conversation" => (text("at"), json!(false), Value::Null),
         _ => (Value::Null, json!(false), Value::Null),
     };
     json!({

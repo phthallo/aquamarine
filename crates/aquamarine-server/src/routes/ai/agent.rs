@@ -48,6 +48,7 @@ use super::sources::{self, Checked};
 use super::toolbox::call_tool::CALL_TOOL;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
 use super::usage::{self, Tokens};
+use super::workspace::found::conversations;
 use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
@@ -296,7 +297,9 @@ pub(crate) fn is_light(context: &Value) -> bool {
 /// Any run that ended loses the memory note text that the app sent, also from
 /// its transcript ([`member_memory::forget`]), and the destination
 /// titles and record labels the app sent, and the titles it showed or was
-/// told of records that are encrypted by now. It loses the calls that waited
+/// told of records that are encrypted by now. One that quoted an earlier
+/// conversation can lose its reply too ([`conversations::forget_quotes`]). It
+/// loses the calls that waited
 /// for an answer about open tasks ([`near_tasks::KEY`]). One that a device drove
 /// loses the ids of the records it read ([`relied::KEY`]). A run that stopped or failed
 /// while the model wrote its reply again gets the first reply back
@@ -308,6 +311,7 @@ pub(crate) async fn forget_sealed_text(
     crate::routes::workflows::forget_device_notes(conn, run).await?;
     blocks::forget_sealed_titles(conn, run).await?;
     about::forget_sealed(conn, run).await?;
+    conversations::forget_quotes(conn, "id", run).await?;
     left_off::forget_transcript(conn, run).await?;
     sqlx::query(
         "UPDATE ai_runs SET context = context - $2::text \
@@ -1546,6 +1550,10 @@ pub(super) const AGREED_HOST: &str = "agreed_host";
 /// names it (`runs::answers`).
 pub(super) const ANSWERS: &str = "answers";
 
+/// The context key of a run that the member started with the app's own
+/// session, not with a token. Only `runs::create` sets it.
+pub(super) const IN_APP: &str = "in_app";
+
 /// Why a run is refused when `context` allows another host than `host`.
 pub(super) fn not_allowed(context: &Map<String, Value>, host: &str) -> Option<&'static str> {
     context
@@ -1863,6 +1871,7 @@ async fn prepare(
         previous.and_then(|row| row.try_get::<Value, _>("context").ok())
     {
         tools.read_outside(Outside::of_context(&earlier));
+        conversations::carry_quotes(conn, run.account_id, run.id, &earlier).await?;
     }
     // Kept on this run too, so a reply to it that makes no tool call still
     // passes the label on.
@@ -1888,6 +1897,13 @@ async fn prepare(
         && suggest::can_start(conn, run.user_id, run.account_id).await?
     {
         tools.suggesting_browser();
+    }
+    if run.context.contains_key(IN_APP)
+        && drafts(&run.context)
+        && run.workflow_id.is_none()
+        && !tools.for_caller_only()
+    {
+        tools.searching_conversations();
     }
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
@@ -2068,7 +2084,8 @@ impl Calls<'_> {
                 let tools = &self.tools;
                 tools.relied().add(saved);
                 let may_list = |kind: &str, id: &Uuid| tools.may_list(kind, id);
-                let (block, told) = blocks::records(&mut conn, ws, &call.input, may_list).await?;
+                let (block, told) =
+                    blocks::records(&mut conn, ws, run.user_id, &call.input, may_list).await?;
                 if let Some(block) = block {
                     // A search-first answer's notes are its sources, one line.
                     match blocks::only_notes(&block).filter(|_| searches_first(&run.context)) {

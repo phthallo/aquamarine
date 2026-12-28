@@ -167,7 +167,7 @@ pub fn day_patterns(query: &str, order: Option<DateOrder>) -> Vec<DayPattern> {
 }
 
 /// The digits of `word`, or of an ordinal such as "14th".
-fn number(word: &str) -> Option<u32> {
+pub(super) fn number(word: &str) -> Option<u32> {
     let digits = if ordinal(word) {
         &word[..word.len() - 2]
     } else {

@@ -1309,12 +1309,12 @@ export interface BrowserSite {
 }
 
 export interface AiRecordItem {
-  kind: "task" | "event" | "note" | "person";
+  kind: "task" | "event" | "note" | "person" | "conversation";
   id: string;
   title: string | null;
   // Why the record is in the list, in a few words.
   reason?: string;
-  // A task's scheduled time or due date, an event's start.
+  // A task's scheduled time or due date, an event's or a conversation's start.
   when: string | null;
   all_day: boolean;
   status: string | null;

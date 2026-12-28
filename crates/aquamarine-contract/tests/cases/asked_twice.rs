@@ -26,6 +26,14 @@ pub const CASES: &[Case] = &[
     case("asked-twice/outside-words-stay-out-of-answers", unmarked),
     case("asked-twice/what-the-run-may-not-know", withheld),
     case("ai/question-holds-only-the-question", only_the_question),
+    case(
+        "ai/another-members-conversation-is-never-found",
+        others_conversation,
+    ),
+    case(
+        "ai/encrypting-removes-quotes-of-what-it-removes",
+        quotes_removed,
+    ),
 ];
 
 fn says(text: &str) -> Value {
@@ -543,6 +551,73 @@ fn only_the_question(env: &Env) -> Outcome {
         expect(
             &format!("{asked:?} shows {}", run["question"]),
             run["question"]["text"] == json!(shown),
+        )?;
+    }
+    Ok(())
+}
+
+/// `conversations_search` finds the member's own earlier conversation. To
+/// another member of the workspace it shows and says nothing of it.
+fn others_conversation(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let lee = super::notifications::second_member(env, &ws)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(lee.user_id))?;
+    let (first, _) = ask(
+        &ws,
+        "How much is the stall?",
+        json!({}),
+        &[says("The stall is 40 dollars.")],
+    )?;
+    let search = |member: &Workspace| -> Result<Value, String> {
+        let query = calls("conversations_search", &json!({ "query": "stall" }));
+        let (_, sent) = ask(member, "What was that?", json!({}), &[query, says("Hm.")])?;
+        serde_json::from_str(message(&sent, 1)).map_err(|e| e.to_string())
+    };
+    let own = search(&ws)?;
+    expect(
+        &format!("the member's own search answered {own}"),
+        own["conversations"][0]["id"] == first["id"],
+    )?;
+    // Found, then left out as one that read encrypted records, which the
+    // answer would tell.
+    for context in ["{}", r#"{"read_encrypted": []}"#] {
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET context = context || $2::jsonb WHERE id::text = $1")
+                .bind(first["id"].as_str())
+                .bind(context),
+        )?;
+        let other = search(&lee)?;
+        expect(
+            &format!("another member's search answered {other}"),
+            other == json!({ "conversations": [] }),
+        )?;
+    }
+    Ok(())
+}
+
+/// Encrypting a collection removes an answer that used its tools, and one that
+/// quoted that conversation. One that quoted another conversation stays.
+fn quotes_removed(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    ws.put("/extensions/people", super::extensions::manifest("people")?)?
+        .ok()?;
+    let said = |prompt: &str, tool: &str, input: Value, reply: &str| -> Result<Value, String> {
+        let answers = [calls(tool, &input), says(reply)];
+        Ok(ask(&ws, prompt, json!({}), &answers)?.0["id"].clone())
+    };
+    let search = |words: &str| json!({ "query": words });
+    let read = said("Who feeds the cat?", "people_find", json!({}), "Quince.")?;
+    said("How much is flour?", "tasks_list", json!({}), "2 dollars.")?;
+    let tool = "conversations_search";
+    let quoted = said("Who was it?", tool, search("cat"), "Quince.")?;
+    let other = said("How much was it?", tool, search("flour"), "2 dollars.")?;
+    super::keys::encrypt(env, &ws, "people", "people")?;
+    for (run, removed) in [(read, true), (quoted, true), (other, false)] {
+        let kept = ws.get(&format!("/ai/runs/{}", run.as_str().unwrap_or_default()))?;
+        let reply = kept.body["reply"].as_str().unwrap_or_default();
+        expect(
+            &format!("{} kept {reply}", kept.body["prompt"]),
+            reply.starts_with("Removed: ") == removed,
         )?;
     }
     Ok(())

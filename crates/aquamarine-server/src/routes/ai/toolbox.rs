@@ -27,6 +27,7 @@ use super::history;
 use super::left_off;
 use super::relied::{self, Relied};
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
+use super::workspace::found::conversations;
 use super::workspace::{self, Writes};
 use super::{
     existing_records, github, internal, mail, meeting_notes, near_tasks, servers, sources,
@@ -68,6 +69,7 @@ const RESERVED: &[&str] = &[
     SUGGEST_BROWSER_TASK,
     OFFER_SIGN_IN,
     left_off::TOOL,
+    conversations::TOOL,
 ];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
@@ -691,6 +693,14 @@ impl Outside {
         Self {
             services: BTreeSet::from([id]),
             ..Self::default()
+        }
+    }
+
+    /// Text of a connected server whose id is not known.
+    pub(super) fn of_a_server() -> Self {
+        Self {
+            server: true,
+            ..Self::elsewhere()
         }
     }
 
@@ -1600,6 +1610,26 @@ impl Toolbox {
         self.left_off = true;
     }
 
+    /// Adds `conversations_search`, for a run that the member started in the
+    /// app. No other list of tools has it.
+    pub(super) fn searching_conversations(&mut self) {
+        self.tools.push(Tool {
+            name: conversations::TOOL.into(),
+            description: conversations::DESCRIPTION.into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": conversations::QUERY },
+                },
+                "required": ["query"],
+            }),
+            write: false,
+            server: None,
+            remote_name: None,
+            extension: None,
+        });
+    }
+
     pub(super) fn suggesting_browser(&mut self) {
         self.browser = true;
     }
@@ -1969,6 +1999,13 @@ impl Toolbox {
             (LINKS_ONLY.to_string(), true)
         } else if tool.name == WEB_FETCH {
             fetch(&args).await?
+        } else if tool.name == conversations::TOOL {
+            let query = args.get("query").map(params::to_s).unwrap_or_default();
+            let mut tx = self.author.pool.begin().await?;
+            let (answer, outside) = conversations::search(&mut tx, ws, by, &query).await?;
+            tx.commit().await?;
+            self.read_outside(outside);
+            (answer.to_string(), false)
         } else if workspace::PUBLICATION_TOOLS.contains(&tool.name.as_str()) {
             let by = Publisher {
                 account_id: ws.account_id,

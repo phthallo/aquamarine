@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::catalog::Service;
 use super::toolbox::{Tool, WEB_FETCH, WEB_SEARCH, kind_label};
+use super::workspace::found::conversations;
 
 /// The verb and plural of a line for several calls.
 type Several = Option<(&'static str, &'static str)>;
@@ -60,6 +61,7 @@ const LINES: &[(&str, &str, Several)] = &[
         "Reading earlier changes",
         None,
     ),
+    (conversations::TOOL, "Searching earlier conversations", None),
     ("meetings_tasks", "Finding tasks in meeting notes", None),
     ("notes_check_watches", "Checking watched pages", None),
     ("notes_reading_digest", "Preparing the reading digest", None),
