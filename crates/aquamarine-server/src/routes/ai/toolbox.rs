@@ -493,31 +493,67 @@ pub(super) struct Author {
     pub(super) preferences: Value,
 }
 
-/// `find_tools`: searches the tools of the user's other services.
+/// `find_tools`: searches the tools the model is not sent.
 fn find_definition() -> Value {
     json!({
         "name": FIND_TOOLS,
-        "description": "Search the tools of the user's other services (listed in the system prompt) by name and description. Answers each matching tool's name, description and input schema; call one with call_tool.",
+        "description": "Search the tools that the system prompt names but you are not given, such as those of the user's other services, by name and description. Answers each matching tool's name, description and input schema; call one with call_tool.",
         "input_schema": {
             "type": "object",
             "properties": {
-                "query": { "type": "string", "description": "Words to look for, such as a service name or an action" },
+                "query": { "type": "string", "description": "Words to look for, such as a service name, an action or the names of tools" },
             },
             "required": ["query"],
         },
     })
 }
 
+/// The workspace's own tools that a workflow's run is always sent. It finds
+/// the others, and those of extensions it isn't about, with `find_tools`
+/// (`Toolbox::sending_fewer`).
+const SENT: &[&str] = &[
+    "search",
+    about::TOOL,
+    "today",
+    "notes_list",
+    "notes_get",
+    "notes_create",
+    "notes_update",
+    "notes_append",
+    "notes_upsert",
+    "notes_replace_section",
+    "notes_replace_line",
+    workspace::in_place::INSERT_AFTER,
+    "tasks_list",
+    "tasks_get",
+    "tasks_create",
+    "tasks_update",
+    "tasks_complete",
+    "events_list",
+    "events_create",
+    "events_update",
+    "projects_list",
+    "notify_me",
+    workspace::handoff::TOOL,
+    crate::routes::workflow_sessions::TOOL,
+    WEB_SEARCH,
+    WEB_FETCH,
+];
+/// With fewer characters of tools to leave out, all are sent: a search for
+/// one takes a request of its own.
+const LEAVES_OUT: usize = 4_000;
+
 /// Tools that `find_tools` answers at most per call.
 const FOUND_LIMIT: usize = 10;
 
 /// The tools of `remote` that best match `query`: every word of the query
-/// found in a tool's name or description counts once.
+/// found in a tool's name or description counts once, but for the words that
+/// nearly every description has.
 fn matching<'a>(remote: &'a [Tool], query: &str) -> Vec<&'a Tool> {
     let words: Vec<String> = query
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
+        .filter(|w| !matches!(*w, "" | "a" | "an" | "and" | "or" | "the" | "to"))
         .map(str::to_string)
         .collect();
     let mut scored: Vec<(usize, &Tool)> = remote
@@ -590,6 +626,9 @@ pub(super) struct Toolbox {
     /// Other services' tools, which `find_tools` answers and `call_tool`
     /// calls.
     remote: Vec<Tool>,
+    /// The names of those of `tools` that the model is not sent, which it
+    /// finds and calls as it does `remote`.
+    unsent: HashSet<String>,
     search: Option<web_search::Stored>,
     author: Author,
     /// Without ask_user and the display blocks, for an answer shown as text.
@@ -1017,6 +1056,7 @@ impl Toolbox {
         Ok(Self {
             tools,
             remote: others,
+            unsent: HashSet::new(),
             search,
             author,
             bare: false,
@@ -1311,34 +1351,46 @@ impl Toolbox {
     /// connected, `find_tools` and `call_tool`. They stay the same during a
     /// run: what a run may no longer do is refused when it is called.
     pub(super) fn definitions(&self) -> Vec<Value> {
+        let sent = self.tools.iter().filter(|t| !self.unsent.contains(&t.name));
+        let mut out = self.display_definitions();
+        out.extend(sent.map(|t| self.definition(t)));
+        if !self.remote.is_empty() || !self.unsent.is_empty() {
+            out.push(find_definition());
+            out.push(call_tool::definition());
+        }
+        out
+    }
+
+    /// What the model is told of `t`, one of the workspace's own tools.
+    fn definition(&self, t: &Tool) -> Value {
         let listed = |t: &Tool| t.server.as_ref().is_some_and(|s| s.reached().is_some());
         let connected = self.remote.iter().any(listed);
-        let definition = |t: &Tool| {
-            let mut schema = t.input_schema.clone();
-            if connected && t.server.is_none() && sources::Kind::of(t).is_some() {
-                schema["properties"][sources::ABOUT] = sources::about_schema();
-            }
-            let declared = t.extension.as_ref().filter(|d| d.creates());
-            if let Some(declared) = declared {
-                existing_records::offer_separate(declared, &mut schema);
-            }
-            let own = t.server.is_none() && t.extension.is_none();
-            if own
-                && near_tasks::CHECKED.contains(&t.name.as_str())
-                && self.find("tasks_list").is_some()
-            {
-                near_tasks::offer(&mut schema);
-            }
-            let own = own && !self.bare && REPLACING.contains(&t.name.as_str());
-            if own && t.name.ends_with("_create") {
-                schema["properties"][existing_records::SEPARATE] =
-                    existing_records::separate_schema();
-            }
-            if declared.is_some() || own {
-                schema["properties"][REPLACES] = json!({ "type": "string", "description": "Only when this corrects a change you proposed that still waits for the user, such as its day or its words: that change's id. This one takes its place." });
-            }
-            json!({ "name": t.name, "description": t.description, "input_schema": schema })
-        };
+        let mut schema = t.input_schema.clone();
+        if connected && t.server.is_none() && sources::Kind::of(t).is_some() {
+            schema["properties"][sources::ABOUT] = sources::about_schema();
+        }
+        let declared = t.extension.as_ref().filter(|d| d.creates());
+        if let Some(declared) = declared {
+            existing_records::offer_separate(declared, &mut schema);
+        }
+        let own = t.server.is_none() && t.extension.is_none();
+        if own
+            && near_tasks::CHECKED.contains(&t.name.as_str())
+            && self.find("tasks_list").is_some()
+        {
+            near_tasks::offer(&mut schema);
+        }
+        let own = own && !self.bare && REPLACING.contains(&t.name.as_str());
+        if own && t.name.ends_with("_create") {
+            schema["properties"][existing_records::SEPARATE] = existing_records::separate_schema();
+        }
+        if declared.is_some() || own {
+            schema["properties"][REPLACES] = json!({ "type": "string", "description": "Only when this corrects a change you proposed that still waits for the user, such as its day or its words: that change's id. This one takes its place." });
+        }
+        json!({ "name": t.name, "description": t.description, "input_schema": schema })
+    }
+
+    fn display_definitions(&self) -> Vec<Value> {
         let mut out = Vec::new();
         if !self.bare {
             out.push(ask_definition());
@@ -1362,11 +1414,6 @@ impl Toolbox {
         }
         if self.left_off {
             out.push(left_off::definition());
-        }
-        out.extend(self.tools.iter().map(definition));
-        if !self.remote.is_empty() {
-            out.push(find_definition());
-            out.push(call_tool::definition());
         }
         out
     }
@@ -1604,6 +1651,48 @@ impl Toolbox {
                 false,
             ),
         ];
+    }
+
+    /// For a workflow's run, after every other mode: the model is sent only
+    /// the tools that most runs use, those `prompt` names and those of the
+    /// extensions it names. The run may still call every other one.
+    pub(super) fn sending_fewer(&mut self, prompt: &str) {
+        let about = |t: &Tool| {
+            t.extension.as_ref().is_some_and(|declared| {
+                let install = &declared.install;
+                prompt.contains(&install.name)
+                    || prompt.contains(&format!("ExtensionRecord:{}/", install.extension_id))
+            })
+        };
+        let others = self.tools.iter().filter(|t| {
+            let sent = t.extension.is_none() && SENT.contains(&t.name.as_str());
+            !(sent || prompt.contains(&t.name) || about(t))
+        });
+        let others: Vec<&Tool> = others.collect();
+        let size: usize = others
+            .iter()
+            .map(|t| self.definition(t).to_string().len())
+            .sum();
+        if size >= LEAVES_OUT {
+            self.unsent = others.into_iter().map(|t| t.name.clone()).collect();
+        }
+    }
+
+    /// The system prompt's sentence that names the tools the model is not
+    /// sent.
+    pub(super) fn unsent_prompt(&self) -> String {
+        if self.unsent.is_empty() {
+            return String::new();
+        }
+        let names: Vec<&str> = self.unsent().map(|t| t.name.as_str()).collect();
+        format!(
+            "You also have these tools of the workspace and its extensions: {}. Before you use one, get its description and arguments with find_tools, all those you need at once, then call it with call_tool.\n",
+            names.join(", ")
+        )
+    }
+
+    fn unsent(&self) -> impl Iterator<Item = &Tool> {
+        self.tools.iter().filter(|t| self.unsent.contains(&t.name))
     }
 
     pub(super) fn leaving_off(&mut self) {
@@ -1846,15 +1935,15 @@ impl Toolbox {
             .find(|t| t.name == name)
     }
 
-    /// The call that `call` stands for: a `call_tool` that names another
-    /// service's tool becomes the call of that tool, so that every check
+    /// The call that `call` stands for: a `call_tool` that names a tool the
+    /// model is not sent becomes the call of that tool, so that every check
     /// sees the tool itself. Any other call stays as it is, and so does one
     /// whose arguments are in the wrong place.
     pub(super) fn meant(&self, call: &Call) -> Call {
         let named = (call.name == CALL_TOOL && !call_tool::misplaced(&call.input))
             .then(|| call_tool::named(&call.input))
             .flatten()
-            .filter(|name| self.remote.iter().any(|t| &t.name == name));
+            .filter(|name| self.finds(name));
         match named {
             Some(name) => call_tool::meant(call, name),
             None => Call {
@@ -1865,13 +1954,18 @@ impl Toolbox {
         }
     }
 
+    /// Whether `find_tools` answers the tool `name`.
+    fn finds(&self, name: &str) -> bool {
+        self.unsent.contains(name) || self.remote.iter().any(|t| t.name == name)
+    }
+
     /// What a `call_tool` that `meant` left as it is gets told.
     pub(super) fn not_called(&self, input: &Value) -> String {
         let Some(name) = call_tool::named(input) else {
             return "Give the name of a tool that find_tools answered, and its arguments as JSON."
                 .into();
         };
-        if self.remote.iter().any(|t| t.name == name) {
+        if self.finds(&name) {
             return "Not done: put the tool's arguments inside \"arguments\".".into();
         }
         let offered = self.definitions().iter().any(|d| d["name"] == json!(name));
@@ -1888,11 +1982,28 @@ impl Toolbox {
         if params::blank(&query) {
             return ("Give words to search for.".into(), true);
         }
-        let found = matching(&self.remote, &query);
-        if found.is_empty() {
-            return (format!("No tools match {query}."), false);
-        }
-        (call_tool::found(&found), false)
+        // A name asks for that tool alone; the other words are searched for.
+        let (names, words): (Vec<&str>, Vec<&str>) = query
+            .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-')))
+            .partition(|word| self.unsent.contains(*word));
+        let (named, others): (Vec<Tool>, Vec<Tool>) = self
+            .unsent()
+            .cloned()
+            .partition(|t| names.contains(&t.name.as_str()));
+        let words = words.join(" ");
+        let own = named.iter().chain(matching(&others, &words));
+        let own = call_tool::found_own(own.map(|t| self.definition(t)).collect());
+        let found = matching(&self.remote, &words);
+        let text = match (own.is_empty(), found.is_empty()) {
+            (true, true) => format!("No tools match {query}."),
+            (false, true) => own,
+            (true, false) => call_tool::found(&found, RESULT_LIMIT),
+            (false, false) => {
+                let left = RESULT_LIMIT.saturating_sub(own.chars().count() + 2);
+                format!("{own}\n\n{}", call_tool::found(&found, left))
+            }
+        };
+        (text, false)
     }
 
     /// One line per connected service for the system prompt: its name,
