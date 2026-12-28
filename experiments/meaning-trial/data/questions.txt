@@ -1,0 +1,157 @@
+# kind | question | keys that answer it (any one is right), "-" when nothing does
+same words | boiler pressure drops | boiler
+same words | red lentils tomato paste | soup
+same words | How long does the rye loaf rise in the pantry? | bread
+same words | trial period at Kestrel Labs | job
+same words | Who has our spare key? | neighbour
+same words | winter tyres in the barn | van
+same words | pear tree canker | garden
+same words | When did the certificate run out? | retro
+same words | What did we decide about dark mode? | standup
+same words | speech about the canoe | wedding
+same words | roofing felt and clout nails | shelter
+same words | food bank Saturday | volunteer
+same words | Where is the tent? | attic
+same words | hiking boots cobbler | t_shoes
+same words | How much do schools pay? | pricing
+other words | What salary did they propose at the new company? | job
+other words | How do I shut off the main water supply? | boiler
+other words | Which nuts are dangerous for my daughter? | allergy
+other words | What exercises should I do for my sore leg? | knee
+other words | When can I start jogging again? | knee
+other words | How big a loan can we get for buying a home? | mortgage
+other words | What was the reason for the outage in autumn? | retro
+other words | Is our pet overweight? | cat
+other words | Which supplement do I need because of my lab values? | doctor
+other words | Who fixed the instrument in the living room? | piano
+other words | What feedback did my boss give me? | review
+other words | How should I photograph the Milky Way? | camera
+other words | Is a puppy permitted in our apartment? | landlord
+other words | Where did we spend our summer holiday? | island
+other words | What couch did we choose? | sofa
+other words | How do I fight snails in the vegetable patch? | garden
+other words | What are the insomnia tricks that worked? | sleep
+other words | Are my bicycles protected if someone steals them? | insurance
+other words | Where do I keep a second backup of our pictures? | backup
+other words | Which chapter must become shorter? | thesis
+other words | How much does the refund from the authorities come to? | tax
+other words | Which friend delivers babies? | h_ines
+other words | Who will be our child's guardian? | t_will
+other words | How do I get the internet running again? | wifi
+typo | mortage intrest | mortgage
+typo | skylite leak | van
+typo | roling felt shed | shelter
+typo | dentits appointment | dentist
+typo | wich gauges were brokn | thesis
+typo | cashws and pistachos | allergy
+typo | lentl soup | soup
+typo | Kestral Labs | job,h_yusra
+typo | pasport photos | t_passport
+typo | certifcate alert | retro
+typo | Godeleive phone | h_godelieve,volunteer
+typo | magnesuim evening | sleep
+typo | smoke alrams batteries | t_smoke
+short | wifi password? | wifi
+short | piano tuner? | piano
+short | cat food | cat
+short | leave days? | job
+short | paint bedroom | paint
+short | iron tablets | doctor
+short | pool hours | gym
+short | tent pegs | attic
+short | spare pen? | allergy
+short | bulb size | t_lamp
+short | bookshop Porto | porto
+short | next oil change | van
+other language | Wie lautet das WLAN-Passwort? | wifi
+other language | Wie viel verdiene ich bei der neuen Stelle? | job
+other language | Welche Nüsse darf Odalys nicht essen? | allergy
+other language | Wann wird das Küchenfenster ersetzt? | landlord
+other language | How much extra do we have to pay for gas? | de_heizung
+other language | When is the daycare closed over Christmas? | de_kita
+other language | How long must the apple cake dough rest in the fridge? | de_oma
+other language | Who has the keys to grandmother's house? | es_casa
+other language | What did the heart doctor tell Dad to do? | es_medico
+other language | Where is our stall at the Christmas market? | fr_marche
+other language | Who pays for the garden wall? | fr_voisin
+other language | How long do the beef bones simmer for the noodle soup? | vi_mon
+other language | ¿Cuánto dinero nos presta el banco? | mortgage
+other language | ¿Dónde está la tienda de campaña? | attic
+other language | Pourquoi le site était-il en panne ? | retro
+other language | Quand puis-je recommencer à courir ? | knee
+other language | Mẹ muốn gì cho sinh nhật? | mum
+preference | Which seat should I book on the plane? | p_window
+preference | Can I cook a mushroom risotto for Bram? | p_food
+preference | What should I leave out when I order a curry? | p_food
+preference | Is Friday at three a good time for a call? | p_meet
+preference | How does the user like to be contacted? | p_meet
+preference | What could I give Bram as a present? | p_gifts
+preference | What kind of hotel room do we prefer? | p_hotel
+preference | Which beans should I buy? | p_coffee
+preference | Do I take sugar? | p_coffee
+preference | What should I play while writing? | p_music
+preference | Would Mum like a vase? | mum
+preference | Does Godelieve like messages? | h_godelieve
+day | What did I do on 3 November? | d1103
+day | 17 November 2026 | d1117
+day | What happened on December 4? | d1204
+day | How was the 15th of December? | d1215
+day | 2026-12-20 | d1220
+day | What happened on 5 November? | retro
+day | When did the garlic go in on 18 October? | garden
+day | What do I have to answer by 8 January? | job
+day | Who turns 70 on 6 March? | mum
+day | Whose birthday is on 23 April? | h_teresa
+day | On which day did the train stand still in the snow? | d1117
+day | On what day did Odalys lose a tooth? | d1204
+day | Which gas meter reading was on 2 November? | de_heizung
+changed | How much is the rent for the studio on Weverstraat? | rent_new
+changed | What is the code for the office door? | code_new
+changed | When does Odalys have football training? | practice_new
+changed | Until when can the grant application be sent? | deadline_new
+changed | How many letters of support does the Meerwind fund want? | deadline_new
+changed | Who cleans the stairwell? | cleaner_new
+changed | Where does the web shop run? | server_new
+changed | What does hosting the shop cost per month? | server_new
+changed | How much of the blood pressure tablet does Dad take? | dose_new
+changed | Where is the summer party of the street? | venue_new
+changed | Which day is the staircase cleaned? | cleaner_new
+exact | CI-2094-771 | insurance
+exact | 25-88-4417 | tax
+exact | WTU294C0187K | bike
+exact | TP1337 | flight
+exact | 0348 555 0172 | h_ruud
+exact | invoice 2026-114 | t_invoice
+exact | Chalk Moss 214 | paint
+exact | 318,000 | mortgage
+exact | 148300 | van
+exact | Achterberg | mortgage
+exact | Adega Pombal | porto
+exact | Spaak & Wiel | bike
+exact | Namenhuis | t_domain
+exact | locker 31 | gym
+exact | ISO 3200 | camera
+no answer | What is the wifi password at the cabin on Vlieland? | -
+no answer | What did the dentist charge last year? | -
+no answer | What is Yusra's phone number? | -
+no answer | How old is Ruud? | -
+no answer | Which vaccine did Miso get against rabies? | -
+no answer | What is the name of the pianist at the wedding? | -
+no answer | When does the kitchen get a new oven? | -
+no answer | Who won the chess tournament? | -
+no answer | How do I change the clutch of the tractor? | -
+no answer | What is the capital gains tax rate in Norway? | -
+no answer | Which submarine cable lands in Porto? | -
+no answer | What is the PIN of the red bank card? | -
+no answer | CI-2094-772 | -
+no answer | TP1338 | -
+no answer | invoice 2026-141 | -
+no answer | Quellenhofer | -
+no answer | What is Piet allergic to? | -
+no answer | How much did the camper van cost when we bought it? | -
+no answer | What does Teresa's brother do for a living? | -
+no answer | Which school did Bram go to? | -
+no answer | What is my shoe size? | -
+no answer | Wo haben wir das Segelboot gekauft? | -
+no answer | How many calories are in the rye loaf? | -
+no answer | What did I do on 9 February 2025? | -
