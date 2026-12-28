@@ -1376,13 +1376,54 @@ pub(super) fn compact(data: &Value) -> String {
 
 const SEALED_NOTE: &str = "End-to-end encrypted: its text can't be read here.";
 
-/// What the agent's model reads of a reply: a JSON answer without its nulls.
+/// The fields of a listed record that say nothing when they are empty.
+const EMPTY_FIELDS: &[&str] = &[
+    "aliases",
+    "blocked_by",
+    "board_column",
+    "draft",
+    "favorite",
+    "links",
+    "position",
+    "record_refs",
+    "repeat_from_completion",
+    "subtasks_done",
+    "subtasks_total",
+    "tags",
+    "template",
+];
+
+/// Takes the empty ones of `EMPTY_FIELDS` off each record of a list, or of
+/// the lists in `answer`: most of a long list is these.
+fn without_empty_fields(answer: &mut Value) {
+    let lists = match answer {
+        Value::Array(records) => vec![records],
+        Value::Object(fields) => fields
+            .values_mut()
+            .filter_map(Value::as_array_mut)
+            .collect(),
+        _ => return,
+    };
+    for record in lists.into_iter().flatten().filter_map(Value::as_object_mut) {
+        let no_subtasks = record.get("subtasks_total") == Some(&json!(0));
+        record.retain(|key, value| {
+            let empty = *value == json!([]) || *value == json!(0) || *value == json!(false);
+            // None done of several says something.
+            let kept = key == "subtasks_done" && !no_subtasks;
+            !empty || kept || !EMPTY_FIELDS.contains(&key.as_str())
+        });
+    }
+}
+
+/// What the agent's model reads of a reply: a JSON answer without its nulls
+/// and the empty fields of its records.
 pub(super) fn for_model(reply: Reply) -> (String, bool) {
     if reply.error {
         return (reply.text, true);
     }
     match serde_json::from_str::<Value>(&reply.text) {
         Ok(mut data) => {
+            without_empty_fields(&mut data);
             fit_canvas_answer(&mut data);
             fit_events(&mut data);
             (compact(&data), false)
