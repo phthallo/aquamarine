@@ -1131,16 +1131,13 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .page-tree .tree-star { opacity: 1; }
   :root .page-tree .tree-row:not([aria-current="page"]) .tree-star:not([aria-pressed="true"]) { display: none; }
   /* Calendar. Only the event tapped last shows the grip on its end, with a
-     44px area across the edge, so a swipe over the others scrolls. Task
-     blocks let their circle's area out; the small buttons take their own. */
+     44px area across the edge, so a swipe over the others scrolls. */
   :root .week .block .resize { display: none; }
   :root .week .block[data-chosen] { overflow: visible; z-index: 2; }
   :root .week .block[data-chosen] .resize { display: block; height: 44px; bottom: -22px; }
   :root .week .block[data-chosen] .resize::after { content: ""; position: absolute; left: calc(50% - 8px); top: 19px; width: 16px; height: 3px; border-radius: 2px; background: currentColor; opacity: 0.5; }
-  :root .week .block.task { overflow: visible; }
-  :root .week .block .check-btn { z-index: 1; }
-  :root :is(.week .allday-more, .week .allday .block .open) { position: relative; }
-  :root :is(.week .block-more, .week .allday-more, .week .allday .block .open)::before { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+  :root .week .allday-more { position: relative; }
+  :root :is(.week .block-more, .week .allday-more)::before { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
   /* Inline text buttons and small pills keep their drawn size; an invisible
      area grows each side under 44px to 44px and never shrinks a larger one.
      Only where nothing else sits within 12px above or below. */
