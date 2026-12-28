@@ -139,7 +139,7 @@ export function BlockedByField(props: { store: Store; id: string; self?: string 
   };
   return (
     <Field id={props.id} label="Blocked by" class="shown">
-      <ChipCombobox id={props.id} placeholder="Blocked by" search={search} chip={chip} value={props.value} onChange={props.onChange} {...(props.onOpen && { onOpen: props.onOpen })} />
+      <ChipCombobox id={props.id} placeholder="Find a task" search={search} chip={chip} value={props.value} onChange={props.onChange} {...(props.onOpen && { onOpen: props.onOpen })} />
     </Field>
   );
 }
