@@ -190,7 +190,7 @@ fn pair_of(key: &str) -> Option<((String, Uuid), NaiveDateTime)> {
 
 /// The key of `line` in the note `id`: the same line of another note is
 /// another one.
-fn line_key(id: Uuid, line: &str) -> String {
+pub(crate) fn line_key(id: Uuid, line: &str) -> String {
     key_of(&format!("{id} {}", line.trim()))
 }
 

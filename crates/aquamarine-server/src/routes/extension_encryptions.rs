@@ -627,7 +627,9 @@ async fn update_once(
             .await?;
         if install.core() && collection == PAGES.table {
             ai::line_changes::forget(&mut tx, account).await?;
+            super::facts::forget(&mut tx, account).await?;
         }
+        super::facts::forget_collection(&mut tx, account, extension_id, collection).await?;
     }
     rewrite_attached(
         &mut tx,

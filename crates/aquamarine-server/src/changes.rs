@@ -234,6 +234,27 @@ impl Changes {
         self.client = Some(name.to_string());
     }
 
+    /// The member who makes these changes in the app themselves, and not a run,
+    /// a service, an extension or another app.
+    pub(crate) async fn member(
+        &self,
+        conn: &mut PgConnection,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        let marked = self.origin.is_some() || self.client.is_some() || self.run.is_some();
+        let writer = current_writer().filter(|w| w.scopes.is_none() && w.call.is_none());
+        let Some(writer) = writer.filter(|_| !marked && current_made_for().is_none()) else {
+            return Ok(None);
+        };
+        sqlx::query_scalar(
+            "SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id \
+             WHERE u.identity_id = $1 AND m.account_id = $2 AND NOT u.is_agent",
+        )
+        .bind(writer.identity)
+        .bind(self.account_id)
+        .fetch_optional(conn)
+        .await
+    }
+
     /// Who these changes are marked as made by, for a row logged apart from
     /// them in the same write.
     pub fn maker(&self) -> Maker {

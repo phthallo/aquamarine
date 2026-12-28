@@ -324,7 +324,9 @@ Each task a capture makes sends `task.created` through `webhooks.rs`.
 
 `GET /about?ref=` answers what is connected to one record (`routes/about.rs`).
 It takes any `read:` scope, and each kind of record needs its own. A record
-that the caller may not read answers 404, as a deleted one does. `linking=1`,
+that the caller may not read answers 404, as a deleted one does. `facts` has
+what the record's fields and the members' notes say about it, the latter only
+with `read:notes`. `ref=me` answers what the caller wrote about themselves. `linking=1`,
 which the app sends, answers only what links the record.
 
 `POST /journal` adds one entry (`id`, `text`, `written_at`, all required) to
@@ -1657,6 +1659,9 @@ Cases: `auth/session-code-mails-the-code`,
   `memory: {note}`, always with a note, and are refused the same way. One with
   the tool `instructions_remove_line` asks whether an instruction is still
   true: `apply` takes the line out of `ai_instructions`, and `reject` keeps it
+- [x] `FactsJob`, each minute (new in Rust), which reads up to 200 new lines of
+  members' notes by rules (`routes/facts.rs`), and `FactsLookBackJob`, every 5
+  minutes, which finds the lines of the last 90 days once for each member
 
 Files: `queue.rs` (worker and scheduler), `jobs.rs` (job names and
 dispatch, `SessionCleanupJob`), `mailer.rs`, `reports.rs` (the report data
