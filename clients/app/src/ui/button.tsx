@@ -30,8 +30,8 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        // Brightened on hover, like .btn-primary and .btn-danger.
-        default: "ui-key-accent bg-primary text-primary-foreground hover:brightness-[1.08]",
+        // Its hover is .btn-primary's, in application.css.
+        default: "ui-key-accent bg-primary text-primary-foreground",
         destructive: "ui-key-danger bg-destructive text-destructive-foreground hover:brightness-[1.08]",
         "danger-quiet": "bg-transparent text-[color:var(--danger)] hover:bg-accent data-disabled:text-(--ink-3) data-disabled:hover:bg-transparent",
         // Preflight is not loaded, so the backgrounds are explicit.
