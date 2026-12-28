@@ -86,7 +86,7 @@ Other formatting:
 
 ### The list and deleting
 
-Each row shows the title with the journal, book or site under it, and the label on the right, or the year when the work has no author. The search box, "Search references", shows from the first reference, and the list follows as you type. It matches what the reference page shows, with or without accents. Sorts (Author, Newest, Recently added) and a Type filter show from ten references, or while one of them is in use. A search or filter that matches nothing leaves "Nothing matches" with "Clear". "Delete reference" deletes at once and shows "Deleted <label>" with Undo, which brings it back with its id, so the notes citing it link again.
+Each row shows the title with the journal, book or site under it, and the label on the right, or the year when the work has no author. The search box, "Search references", shows from the first reference, and the list follows as you type. It matches what the reference page shows, with or without accents. Sorts (Author, Newest, Recently added) and a Type filter show from ten references, or while one of them is in use. A search or filter that matches nothing leaves "Nothing matches “<search>”", or "Nothing matches these filters" with "Clear filters". "Delete reference" deletes at once and shows "Deleted <label>" with Undo, which brings it back with its id, so the notes citing it link again.
 
 ## Design choice: adding a reference
 

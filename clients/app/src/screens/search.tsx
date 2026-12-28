@@ -13,7 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, D
 import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
 import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
-import { EmptyState } from "~/ui/empty-state";
+import { NothingMatches } from "~/ui/empty-state";
 import { Snippet, snippetOf } from "~/ui/snippet";
 import { TaskRow } from "./tasks";
 import { createListSelection, SelectionSlot } from "../views/selection";
@@ -398,7 +398,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         return (
           // A result opened from here makes its query one of the recent searches.
           <div class="search-results" ref={selection.attach} onClick={() => noteSearched(props.store, r().query)}>
-            <Show when={total() === 0 && !searching() && !answer()}><EmptyState title={r().query ? `Nothing matches “${r().query}”` : "Nothing matches these filters"} /></Show>
+            <Show when={total() === 0 && !searching() && !answer()}><NothingMatches words={r().query} filters={anyFilter(filters())} /></Show>
             <Show when={r().pages.length}>
               <section class="section">
                 <h2>Notes <span class="count">{r().pages.length}</span></h2>

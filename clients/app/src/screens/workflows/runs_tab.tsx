@@ -10,7 +10,7 @@ import { asSentence, causeOf, mayRetry } from "../../run_result";
 import { startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
 import { Button } from "~/ui/button";
-import { EmptyState } from "~/ui/empty-state";
+import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { MoreButton } from "~/ui/more-list";
 import { LoadState } from "../load_state";
 import { FilterMenu, runState, SearchBox, shortWhen, Table } from "./shared";
@@ -141,7 +141,7 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
       </div>
       <Show when={!error()} fallback={<LoadState error={error()} retry={() => void load()} />}>
         <Show when={runs().length} fallback={
-          <Show when={!loading()} fallback={<LoadState retry={() => void load()} />}><EmptyState size="line" title={filtered() ? "No runs match" : "No runs yet"} /></Show>
+          <Show when={!loading()} fallback={<LoadState retry={() => void load()} />}><Show when={filtered()} fallback={<EmptyState size="line" title="No runs yet" />}><NothingMatches words={q()} filters={!!(workflow() || result() || days())} /></Show></Show>
         }>
           <Table label="Runs">
             <thead><tr>

@@ -151,7 +151,7 @@ describe("views screen filters", () => {
     const search = el.querySelector<HTMLInputElement>("input[type=search]")!;
     search.value = "no such task";
     search.dispatchEvent(new Event("input", { bubbles: true }));
-    await vi.waitFor(() => expect(el.textContent).toContain("Nothing matches these filters"));
+    await vi.waitFor(() => expect(el.textContent).toContain("Nothing matches “no such task” with these filters"));
     expect(titles(el)).toEqual([]);
   });
 

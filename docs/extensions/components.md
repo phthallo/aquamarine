@@ -338,7 +338,7 @@ async function render() {
 - The toolbar decides what it shows, so put it directly under the header with no condition of your own. It is empty for an empty collection. The search box shows from the first record. The sort and filter menus show from ten records, and with fewer while one is in use. A Clear button shows beside them while a filter is set, and not for search text alone, so the list stays in place as the person types.
 - The list follows as the person types, and the search box keeps focus and the caret. The render runs on each pause in typing, so leave slow work out of it.
 - Keyboard focus stays on the control that was used after a sort, a filter or "Show more", and goes to the search box after Clear. The app reads out the number of results to a screen reader.
-- When nothing matches, show one line with the clear button: `aquamarine.ui.empty("Nothing matches", { label: "Clear", action: list.clearAction })`.
+- When nothing matches, show `aquamarine.ui.empty("Nothing matches", { label: "Clear", action: list.clearAction })`. The app draws it as its own lists do: one line that names the search, "Nothing matches “fern”", or "Nothing matches these filters" with "Clear filters" when only filters hide everything.
 - `list.search`, `list.sort` and `list.filter(id)` read the current state. A button with `data-action` set to `list.clearAction` clears the search and filters.
 
 ## ui.table
