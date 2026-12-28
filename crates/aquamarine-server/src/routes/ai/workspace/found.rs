@@ -2,9 +2,10 @@
 //! search-first answers and Ask share. Records are ranked by
 //! `aquamarine_core::note_search`, which reads each one's text once.
 use std::collections::{HashMap, HashSet};
+use std::pin::pin;
 
 use aquamarine_core::note_search::{self, Query, Scan, Weights};
-use futures_util::TryStreamExt;
+use futures_util::{Stream, TryStreamExt};
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -21,6 +22,8 @@ use crate::routes::pages::canvas;
 use crate::routes::tasks::Ws;
 use crate::routes::views;
 use crate::routes::web_read::marked_untrusted;
+
+pub(crate) mod conversations;
 
 /// How many of each family, other than notes, `search` answers.
 const FAMILY_LIMIT: usize = 20;
@@ -235,13 +238,22 @@ pub(in crate::routes::ai) struct Notes {
 
 /// The records `sql` reads, best match first. It selects `id`, `title`,
 /// `text` and `daily` (whether a date for a title makes it a daily note) of
-/// workspace `$1`, in the order that equal matches keep. The comparing runs
-/// on a blocking thread.
+/// workspace `$1`, in the order that equal matches keep.
 async fn ranked(
     conn: &mut PgConnection,
     account: Uuid,
     query: Query,
     sql: &str,
+    limit: usize,
+) -> Result<Notes, sqlx::Error> {
+    scan(sqlx::query(sql).bind(account).fetch(conn), query, limit).await
+}
+
+/// The records in `rows`, with the columns [`ranked`] names, best match
+/// first. The comparing runs on a blocking thread.
+async fn scan(
+    rows: impl Stream<Item = Result<PgRow, sqlx::Error>>,
+    query: Query,
     limit: usize,
 ) -> Result<Notes, sqlx::Error> {
     let place = SCANS.acquire().await.ok();
@@ -275,7 +287,7 @@ async fn ranked(
             weights,
         })
     });
-    let mut rows = sqlx::query(sql).bind(account).fetch(conn);
+    let mut rows = pin!(rows);
     while let Some(row) = rows.try_next().await? {
         if sender.send(row).await.is_err() {
             break;
