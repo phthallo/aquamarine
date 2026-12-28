@@ -1676,7 +1676,8 @@ async fn system(
         &setting.timezone,
         &tools.services(),
         &extensions,
-    ) + history_rule(tools)
+    ) + &tools.unsent_prompt()
+        + history_rule(tools)
         + &mode_prompt(capture, unattended, saves, tools.files())
         + link_rules
         + &blocks::workflows_listing(tools.workflows())
@@ -1907,6 +1908,17 @@ async fn prepare(
     {
         let offers = sign_in_offer::offers(conn, run.user_id).await?;
         tools.offering_sign_in(offers);
+    }
+    // A device, which may be older, and a run that reads with keys are sent
+    // the descriptions that say what is encrypted.
+    if unattended
+        && !on_device
+        && reads.is_none()
+        && !from_meeting
+        && !for_goals
+        && !tools.for_extension()
+    {
+        tools.sending_fewer(&run.prompt);
     }
     Ok((tools, reads))
 }
