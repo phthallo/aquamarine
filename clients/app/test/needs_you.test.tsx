@@ -573,7 +573,7 @@ describe("Needs you with agents and the Reviewer", () => {
 
       key(name);
       await vi.waitFor(() => expect(needsCount(store)).toBe(3));
-      expect(line("Follow up")).toBe(name === "a" ? undefined : "Dismissed “Add task ‘Call Maya’” Undo");
+      expect(line("Follow up")).toBe(name === "a" ? "Added task “Call Maya” Undo" : "Dismissed “Add task ‘Call Maya’” Undo");
       expect(groups()).toEqual(["Weekly review open", "Follow up open", "Stand-up"]);
     });
 
@@ -769,10 +769,10 @@ describe("Needs you with agents and the Reviewer", () => {
     await vi.waitFor(() => expect(row("Sam Ito")).toBeUndefined());
     row("Jo Park")!.querySelector<HTMLButtonElement>("button[aria-label^='Dismiss']")!.click();
     const lines = () => [...group().querySelectorAll(".needs-done")].map(text);
-    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Sam Ito · last talked about: venue, 18 Dec” Undo", "Dismissed “Jo Park · last talked about: catering, 18 Dec” Undo"]));
-    buttonIn(group().querySelector(".needs-done")!, "Undo").click();
+    await vi.waitFor(() => expect(lines()).toEqual(["Accepted “Maya Chen · last talked about: budget, 18 Dec” Undo", "Dismissed “Sam Ito · last talked about: venue, 18 Dec” Undo", "Dismissed “Jo Park · last talked about: catering, 18 Dec” Undo"]));
+    buttonIn(group().querySelectorAll(".needs-done")[1]!, "Undo").click();
     await vi.waitFor(() => expect(row("Sam Ito")).toBeDefined());
-    expect(lines()).toEqual(["Dismissed “Jo Park · last talked about: catering, 18 Dec” Undo"]);
+    expect(lines()).toEqual(["Accepted “Maya Chen · last talked about: budget, 18 Dec” Undo", "Dismissed “Jo Park · last talked about: catering, 18 Dec” Undo"]);
     expect(decided).toEqual(["accept p1", "skip p2", "skip p3", "reopen p2"]);
   });
 });

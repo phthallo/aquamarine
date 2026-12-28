@@ -46,6 +46,7 @@ mod near_tasks;
 mod note_conflicts;
 mod notes_agents;
 mod notifications;
+mod old_instructions;
 mod pages;
 mod people_pages;
 mod presence;
@@ -115,6 +116,7 @@ pub fn all() -> Vec<Case> {
         memory::CASES,
         memory_tidy::CASES,
         note_conflicts::CASES,
+        old_instructions::CASES,
         goal_keeper::CASES,
         ink::CASES,
         attachments::CASES,

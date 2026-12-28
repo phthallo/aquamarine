@@ -35,7 +35,7 @@ pub(super) static PASS: Pass = Pass {
     nothing: "Nothing to change in your Memory note.",
     most: 5,
     full: "Five changes to your Memory note already wait.",
-    rows: "memory IS NOT NULL AND NOT memory ? 'older'",
+    rows: "memory IS NOT NULL AND NOT memory ?| array['older', 'instruction']",
     key: "key",
     checked_on: "memory_checked_on",
     read_to: "memory_read_to",
@@ -142,7 +142,7 @@ async fn gather(
 ) -> Result<Vec<Item>, ApiError> {
     let mut lines = Vec::new();
     let repeats = memory::repeats(&note.body);
-    for (line, place) in line_changes::open_lines(&note.body) {
+    for (line, place) in line_changes::open_lines(&note.body, memory::lines(&note.body)) {
         let again = repeats.iter().any(|repeat| repeat.text == line.text);
         if again || line_changes::ruled(&note.body, &line) {
             continue;
@@ -263,7 +263,7 @@ async fn checked(
             continue;
         }
         done.insert(reply.at);
-        found.push(reply.proposal(memory.id, args));
+        found.push(reply.proposal(Some(memory.id), args));
     }
     Ok(found)
 }

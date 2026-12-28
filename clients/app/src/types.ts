@@ -1363,7 +1363,7 @@ export type RunAgain = { retries: string } | { after_sign_in: string };
 // A past conversation as its first run, with how many runs it holds.
 // `outcomes`: how many of its changes stand at each status, with sent
 // notifications under `sent` and not `applied`. `failed`: its latest run did.
-export type AiConversation = Omit<AiRun, "actions"> & { runs: number; failed?: true; outcomes?: Partial<Record<AiAction["status"] | "sent", number>> };
+export type AiConversation = Omit<AiRun, "actions"> & { runs: number; failed?: true; outcomes?: Partial<Record<AiAction["status"] | "sent" | "kept", number>> };
 
 // "manual" is a workflow with no start.
 export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call" | "relative" | "presence";

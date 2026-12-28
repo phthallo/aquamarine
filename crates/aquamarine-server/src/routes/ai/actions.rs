@@ -22,7 +22,10 @@ use super::moved_dates::{self, SHOWN};
 use super::workspace::{
     self, SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions,
 };
-use super::{agent, fixed_step, line_changes, merges, require_ai_enabled, toolbox, whats_new};
+use super::{
+    agent, fixed_step, line_changes, merges, old_instructions, require_ai_enabled, toolbox,
+    whats_new,
+};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
 use crate::params::{self, Params};
@@ -2264,6 +2267,7 @@ async fn reject_action(
         return Err(Failure::Refused(message.unwrap_or(BEING_SAVED).into()));
     }
     skip(conn, action.id, account).await?;
+    old_instructions::keep(conn, action).await?;
     super::self_tuning::after_dismissal(conn, action.ai_run_id).await?;
     Ok(())
 }
@@ -2395,6 +2399,7 @@ async fn reopen_action(
     if let Some(why) = line_changes::refused(conn, account, action).await? {
         return Err(Failure::Refused(why.into()));
     }
+    old_instructions::unkeep(conn, action).await?;
     set_status(conn, action.id, ActionStatus::Proposed).await?;
     Ok(())
 }

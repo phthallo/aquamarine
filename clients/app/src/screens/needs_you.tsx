@@ -47,7 +47,7 @@ import { timePassed } from "../event_times";
 import { heldReason, TimePassed } from "~/ui/proposal-row";
 import { CARD, createPlace, flash, holderOf, isDrawn, placesMoved, questionKey, TALK, talkCards } from "../one_place";
 import { Leads } from "../one_place_links";
-import { ActionArgs, hasDetails } from "./ai_args";
+import { ActionArgs, hasDetails, oldInstruction } from "./ai_args";
 import { MoreMenu } from "./settings/row";
 
 import "../styles/needs_you.css";
@@ -91,7 +91,7 @@ interface Needs {
   card: () => string | null;
   decided: (placed?: boolean) => Decided;
   answered: (q: RemoteQuestion) => (done: true | Saved) => void;
-  accept: (key: string, actions: AiAction[]) => Promise<void>;
+  accept: (key: string, actions: AiAction[], agent: AgentRef | null) => Promise<void>;
   dismissSet: (actions: AiAction[], agent: AgentRef | null, title: string) => Promise<void>;
   dismissLater: (key: string, text: string, send: () => Promise<unknown>) => void;
   lines: () => Dismissed[];
@@ -293,14 +293,18 @@ function Waiting(props: NeedsProps) {
       else addLine({ key: laterKey.question(id), agent: null, ...done }, of);
     };
   };
-  const accept = async (key: string, actions: AiAction[]) => {
-    const say = decided();
+  const accept = async (key: string, actions: AiAction[], agent: AgentRef | null) => {
+    const say = decided(), of = decidedOn();
     await bulk(key, actions, "apply");
     // Also when others of the set were refused.
     const made = actions.map((a) => props.store.ai.latest(a)).filter((a) => a.status === "applied");
     if (!made.length || props.store.stale(generation)) return;
     const undoable = made.filter((a) => a.undoable);
-    say(acceptedText(setTitle(props.store, made)), undoable.length ? () => bulk(`${key}:undo`, undoable, "undo") : undefined);
+    const asked = oldInstruction(made[0]);
+    const text = asked ? `Removed ${asked}` : acceptedText(setTitle(props.store, made));
+    const undo = undoable.length ? () => bulk(`${key}:undo`, undoable, "undo") : undefined;
+    if (of) say(text, undo);
+    else addLine({ key: `needs:${made.map((a) => a.id).join(",")}`, agent, text, ...(undo && { undo }) }, of);
   };
   // A dismiss that waits, sent when its line goes. A switch of workspace
   // clears the notices shown before it ends.
@@ -321,7 +325,7 @@ function Waiting(props: NeedsProps) {
       }
       return;
     }
-    const text = `${isResults(actions) ? "Discarded" : "Dismissed"} ${quoteTitle(title)}`;
+    const text = oldInstruction(actions[0]) ? `Kept ${oldInstruction(actions[0])}` : `${isResults(actions) ? "Discarded" : "Dismissed"} ${quoteTitle(title)}`;
     // The server can't put back what a dismiss strips: changes of runs
     // that read encrypted records (`read_updated_at` marks a device's) or
     // that write an encrypted note.
@@ -569,7 +573,7 @@ function Waiting(props: NeedsProps) {
       all[Math.max(0, Math.min(all.length - 1, asked === "next" ? i + 1 : i < 0 ? 0 : i - 1))]?.focus();
     } else if (asked) return;
     else if (key === "a") press("[data-key=a], .uc-decide .accept");
-    else if (key === "d") press("[data-key=d], .uc-decide button:last-child");
+    else if (key === "d") press("[data-key=d], .uc-decide button:not(.accept)");
     else if (key === "e") press("[data-key=e]", false);
     else return;
     e.preventDefault();
@@ -984,10 +988,11 @@ function Reply(props: { store: Store; nav: Nav; id: string; agent: AgentRef | nu
   );
 }
 
-// Focuses `el` when the card it stands for took the focus with it.
+// Focuses `el` when the card it stands for took the focus with it, also after
+// the app's focus watcher chose the page's heading.
 const take = (el: HTMLElement) => queueMicrotask(() => {
   const at = document.activeElement;
-  if (!at || at === document.body) el.focus();
+  if (!at || at === document.body || at.matches("h1")) el.focus();
 });
 
 // What was done, in the item's place, with what to open next.
@@ -1055,6 +1060,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   const first = () => props.actions[0];
   const title = () => setTitle(props.store, actions());
   const burst = () => !!first().burst_id;
+  const asks = () => oldInstruction(first());
   const from = () => first().booking ?? props.agent?.name ?? first().workflow_name ?? first().client ?? "AI";
   // An offer of Auto says why in its title.
   const [card, setCard] = createSignal<HTMLElement>();
@@ -1084,7 +1090,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     setBusy(true);
     try {
       if (verb === "reject") await needs.dismissSet(list, props.agent, there().length ? setTitle(props.store, list) : title());
-      else await needs.accept(bulkKey, list);
+      else await needs.accept(bulkKey, list, props.agent);
     } finally {
       setBusy(false);
       if (card && card !== at && document.activeElement === card) {
@@ -1109,10 +1115,10 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     </Show>
   );
   return (
-    <section class="needs-card needs-set" data-need tabindex="-1" aria-busy={busy()} ref={(el) => { ref(el); setCard(el); }}>
+    <section class="needs-card needs-set" data-need data-asks={asks() ? "" : undefined} tabindex="-1" aria-busy={busy()} ref={(el) => { ref(el); setCard(el); }}>
       <Show when={!burst() && (props.alone || !props.agent)}><p class="needs-from">{from()}</p></Show>
-      <ChangeSet label={burst() ? burstTitle(actions()) : title()} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
-        verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
+      <ChangeSet label={burst() ? burstTitle(actions()) : asks() ? `Still true? ${asks()}` : title()} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
+        verbs={asks() ? { accept: "Remove", dismiss: "Keep", dismissFirst: true } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}
@@ -1180,7 +1186,7 @@ function TalkRow(props: { store: Store; action: AiAction; agent: AgentRef | null
     <div class="needs-card needs-small" data-need tabindex="-1" ref={(el) => { ref(el); setCard(el); }}>
       <span class="needs-text">{summaryText(props.action)}</span>
       <Show when={!place.elsewhere(props.action.id)} fallback={<Leads place={place} actions={[props.action]} />}>
-      <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={() => void needs.accept(`needs:${props.action.id}`, [props.action])}>Add</Button>
+      <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={() => void needs.accept(`needs:${props.action.id}`, [props.action], props.agent)}>Add</Button>
       <Dismiss label={summaryText(props.action)} onClick={() => void needs.dismissSet([props.action], props.agent, summaryText(props.action))} />
       </Show>
     </div>
