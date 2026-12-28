@@ -19,9 +19,9 @@ const OLD_APP_ROWS = `
 @media (hover: hover) and (pointer: fine) { .ext-rows > li > button.personal-row:hover { background: var(--state-hover); } }`;
 
 aquamarine.ui.style(`
-.personal-main > .ext-lede { margin: 0 0 28px; font-size: var(--text-lg); line-height: 1.55; color: var(--ink); }
+.personal-main > .ext-lede { margin: 0 0 24px; font-size: var(--text-lg); line-height: 1.55; color: var(--ink); }
 .personal-main > .ext-lede:has(+ .muted) { margin-bottom: 6px; }
-.personal-main > .muted { margin: 0 0 28px; font-size: var(--text-sm); }
+.personal-main > .muted { margin: 0 0 24px; font-size: var(--text-sm); }
 .personal-memory { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .ext-rows > li > button.personal-row { flex-direction: column; align-items: stretch; gap: 2px; }
 ${aquamarine.ui.undo ? "" : OLD_APP_ROWS}

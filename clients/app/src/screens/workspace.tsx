@@ -11,6 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { appShortcut, keysOf, withKeys } from "../shortcuts";
 import { NARROW } from "~/ui/responsive";
 import { arrowKeys } from "~/ui/arrow_keys";
+import { setBarFree, titleMenu } from "~/ui/bar_title";
 import { normalizeLayout, withoutText, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, preloadWidgets, type View, type WidgetDef } from "./widgets";
 import { draggable, dragging, dropTarget, markAt, type Payload } from "../dnd";
@@ -681,6 +682,13 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     );
   }
 
+  // The title of the only pane, or the menu that its screen puts there.
+  function BarTitle(props: { title: string }) {
+    setBarFree(true);
+    onCleanup(() => setBarFree(false));
+    return <Show when={titleMenu()} keyed fallback={<div class="pane-title"><span>{props.title}</span></div>}>{(menu) => menu()}</Show>;
+  }
+
   // The shown pane's title for narrow screens, where the leaves are shown
   // one at a time and their own headers are hidden. With more than one
   // pane it opens a menu of every pane's widgets; the main view is one
@@ -719,7 +727,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     };
     return (
       <Show when={narrow()}>
-        <Show when={panes().length > 1} fallback={<div class="pane-title"><span>{title()}</span></div>}>
+        <Show when={panes().length > 1} fallback={<BarTitle title={title()} />}>
           <DropdownMenu>
             <DropdownMenuTrigger class="pane-title pane-pick" aria-label={`Panes: ${title()}`}>
               <span>{title()}</span><ChevronDown size={16} aria-hidden="true" />

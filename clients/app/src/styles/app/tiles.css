@@ -105,7 +105,6 @@
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
 [data-tile="medium"] .page > header h1 { font-size: var(--text-3xl); }
 [data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
-[data-tile="compact"] .page > header { margin-bottom: 14px; }
 [data-tile="compact"] .page > header h1 { font-size: var(--text-2xl); }
 /* A compact pane keeps the title and its actions on one row: the actions
    fold into an overflow menu (src/ui/overflow-menu.tsx) rather than wrap. */
@@ -119,7 +118,6 @@
   [data-tile="compact"] .page > header:has(.overflow-menu) :is(.actions, .overflow-menu, .stepper) { gap: 0; }
   [data-tile="compact"] .page > header .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 0; margin-left: 0; }
 }
-[data-tile-short] .page > header { margin-bottom: 10px; }
 [data-tile-short] .doc .doc-status { display: none; }
 [data-tile-short] .doc .title-heading { font-size: var(--text-3xl); margin-bottom: 4px; }
 

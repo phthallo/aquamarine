@@ -120,15 +120,19 @@ export function AiSettingsPanel(props: { store: Store }) {
           <MistakeChecks store={props.store} enabled={s().ai_enabled} />
         </div>
         <SuggestionKinds store={props.store} />
-        <fieldset class="group plain" disabled={!s().ai_enabled} title={s().ai_enabled ? undefined : NEEDS_AI}>
-          <h2>Sending out</h2>
-          <PrefRow store={props.store} name="ai_after_outside_send" />
-          <PrefRow store={props.store} name="ai_after_sealed_send" />
+        <fieldset class="plain" disabled={!s().ai_enabled} title={s().ai_enabled ? undefined : NEEDS_AI}>
+          <div class="group">
+            <h2>Sending out</h2>
+            <PrefRow store={props.store} name="ai_after_outside_send" />
+            <PrefRow store={props.store} name="ai_after_sealed_send" />
+          </div>
         </fieldset>
-        <fieldset class="group plain" disabled={!s().ai_enabled} title={s().ai_enabled ? undefined : NEEDS_AI}>
-          <ManagersOnly store={props.store}>
-            <PrefRow store={props.store} name="journal_sweep" />
-          </ManagersOnly>
+        <fieldset class="plain" disabled={!s().ai_enabled} title={s().ai_enabled ? undefined : NEEDS_AI}>
+          <div class="group">
+            <ManagersOnly store={props.store}>
+              <PrefRow store={props.store} name="journal_sweep" />
+            </ManagersOnly>
+          </div>
         </fieldset>
       </>
     )}</Show>

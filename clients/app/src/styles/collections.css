@@ -13,7 +13,7 @@
 .collection-name { flex: 1; min-width: 0; }
 .collections-singular::first-letter { text-transform: uppercase; }
 
-.collections-find { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+.collections-find { display: flex; align-items: baseline; gap: 12px; }
 .collections-search { position: relative; flex: none; width: 240px; color: var(--ink-3); }
 .collections-search > svg { position: absolute; left: 10px; top: 50%; translate: 0 -50%; pointer-events: none; }
 .collections-search > .spin { top: calc(50% - 8px); translate: none; animation: spin 1s linear infinite; }
@@ -26,7 +26,7 @@
 .collections-pick { max-width: 240px; font-weight: 400; }
 .collections-pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-.collections-rows h2 { margin: 0 0 4px; font-size: var(--text-base); font-weight: 500; color: var(--ink-2); }
+.collections-rows h2 { font-size: var(--text-base); font-weight: 500; color: var(--ink-2); }
 .collections-rows .page-row { min-height: 48px; box-sizing: border-box; background-image: linear-gradient(var(--line), var(--line)); background-repeat: no-repeat; background-position: 8px 100%; background-size: calc(100% - 16px) 1px; }
 .collections-rows .page-row .title { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: baseline; }
 .collections-rows .page-row:last-child { background-image: none; }
@@ -40,7 +40,7 @@
 /* Too narrow for a collection's own filters beside the search field, which
    then has a row of its own. */
 @container (max-width: 760px) {
-  .collections-find { flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 8px; }
+  .collections-find { flex-direction: column; align-items: stretch; gap: 8px; }
   .collections-search { width: auto; }
 }
 /* A phone or a narrow tile. */
