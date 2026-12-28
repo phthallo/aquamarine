@@ -3369,10 +3369,10 @@ describe("end-to-end encrypted note bodies", () => {
     // encoders here answer another realm's.
     const u8 = (s: string) => new Uint8Array(Buffer.from(s));
     const zip = zipSync({
-      "Trips/Oslo.md": u8("Fjords with [[Diary]]"),
+      "Trip plans/Oslo stay.md": u8("Fjords with [[Diary]]"),
       "Diary.md": u8("new text"),
-      ".obsidian/workspace.md": u8("hidden"),
-      "Trips/photo.png": u8("png")
+      ".obsidian/workspace.md": u8("hidden text"),
+      "Trip plans/photo.png": u8("png")
     });
     const from = server.state.requests.length;
     // Node's File and Blob: jsdom's have no arrayBuffer().
@@ -3380,14 +3380,15 @@ describe("end-to-end encrypted note bodies", () => {
     Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile });
     try {
       expect(await importAll(store, [new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 2, skipped: 0, files: 1 });
-      const oslo = store.pageByTitle("Oslo")!;
-      expect(store.pages.get(oslo.parent_id!)).toMatchObject({ title: "Trips", kind: "folder" });
+      const oslo = store.pageByTitle("Oslo stay")!;
+      expect(store.pages.get(oslo.parent_id!)).toMatchObject({ title: "Trip plans", kind: "folder" });
       // Diary has other text, so it stays and the file comes in as a copy.
       expect(store.pages.get(id)!.body).toBe("old text");
       expect(store.pageByTitle("Diary (imported)")?.body).toBe("new text");
       const sent = server.state.requests.slice(from);
       expect(sent.map((r) => r.path)).not.toContain("/settings/import");
-      expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden|photo/);
+      // Each has a character that base64 lacks, so ciphertext can't match.
+      expect(JSON.stringify(sent)).not.toMatch(/Fjords with|Oslo stay|Trip plans|new text|hidden text|photo\.png/);
       expect(server.state.attachments.map((a: { name: string | null; sealed: boolean }) => [a.name, a.sealed])).toEqual([[null, true]]);
       // The same vault again matches the copy, so nothing is written.
       expect(await importAll(store, [new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 0, skipped: 0 });
