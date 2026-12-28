@@ -45,6 +45,7 @@ pub(crate) mod moved_dates;
 pub mod near_tasks;
 pub(crate) mod note_conflicts;
 pub(crate) mod oauth;
+mod old_instructions;
 pub mod onboarding;
 pub mod people;
 pub mod providers;

@@ -1654,7 +1654,9 @@ Cases: `auth/session-code-mails-the-code`,
 - [x] `NoteConflictsDueJob`, each hour (new in Rust), which queues a
   `NoteConflictsJob` for each member with "Contradicting notes" on, in the same
   hours and counting toward the same two at once. Its changes have the same
-  `memory: {note}`, always with a note, and are refused the same way
+  `memory: {note}`, always with a note, and are refused the same way. One with
+  the tool `instructions_remove_line` asks whether an instruction is still
+  true: `apply` takes the line out of `ai_instructions`, and `reject` keeps it
 
 Files: `queue.rs` (worker and scheduler), `jobs.rs` (job names and
 dispatch, `SessionCleanupJob`), `mailer.rs`, `reports.rs` (the report data

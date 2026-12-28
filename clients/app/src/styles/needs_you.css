@@ -135,6 +135,8 @@
 /* Scrolling cuts what is outside, so its sides leave room for a focus ring. */
 .needs[data-compact] > .needs-status { min-height: 0; margin-inline: -4px; padding: 0 4px; border-top: 0; overflow-y: auto; }
 .needs[data-compact] :is(.uc-label, .stuck-title, .reply-title, .reply-to, .reply-text, .needs-why, .needs-detail, .needs-change-text:not(:has(> *))) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* The member decides on the whole instruction. */
+.needs[data-compact] [data-asks] .uc-label { -webkit-line-clamp: none; }
 .needs[data-compact] .reply-said .reply-more, .needs[data-compact] .reply-said + .reply-by { display: none; }
 /* By the tile's height and not the card's, on which fit depends. */
 [data-tile-short] .needs[data-compact] :is(.reply-said, a.reply-after) { display: none; }

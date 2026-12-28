@@ -70,8 +70,9 @@ export type ChangeSetProps = {
   arrivals?: "unticked" | undefined
   // Why the last decision refused a change, which then always has its row.
   refused?: ((action: AiAction) => string | undefined) | undefined
-  // The two buttons' own words, for a set of one change.
-  verbs?: { accept: string; dismiss: string } | undefined
+  // The two buttons' own words, for a set of one change. `dismissFirst`: as a
+  // question, with neither button filled.
+  verbs?: { accept: string; dismiss: string; dismissFirst?: boolean } | undefined
   // False: no rows, as when the one change is the title itself.
   list?: boolean
   // Links to changes of the set that another place on the screen decides
@@ -166,7 +167,9 @@ export function ChangeSet(props: ChangeSetProps) {
     const set = e.currentTarget instanceof Element ? e.currentTarget.closest(".uc-set") : null
     return pressAccept(e, () => props.decide(ticked(), "apply"), () => set?.querySelector<HTMLElement>(":is(.uc-head, .ai-decide) button") ?? null)
   }
-  const main = () => (props.inDialog || props.primary ? "default" : "outline")
+  const asks = () => !!props.verbs?.dismissFirst
+  const main = () => (!asks() && (props.inDialog || props.primary) ? "default" : "outline")
+  const dismiss = () => <Button variant={passed() || asks() ? main() : "ghost"} size="sm" onClick={() => props.decide(proposed(), "reject")}>{dismissLabel()}</Button>
   const buttons = () => (
     <>
       <Show when={!settled() && applied().length}>
@@ -179,8 +182,9 @@ export function ChangeSet(props: ChangeSetProps) {
       </Show>
       <Show when={!props.busy && proposed().length}>
         <span class="uc-decide">
+          <Show when={asks()}>{dismiss()}</Show>
           <Button variant={passed() ? "ghost" : main()} size="sm" class="accept" disabled={!ticked().length} onClick={accept}>{acceptLabel()}</Button>
-          <Button variant={passed() ? main() : "ghost"} size="sm" onClick={() => props.decide(proposed(), "reject")}>{dismissLabel()}</Button>
+          <Show when={!asks()}>{dismiss()}</Show>
         </span>
       </Show>
     </>

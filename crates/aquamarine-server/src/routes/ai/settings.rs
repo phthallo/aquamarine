@@ -13,7 +13,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::decision::Saved;
-use super::{decrypt, internal, providers, require_ai_enabled, web_search};
+use super::{decrypt, internal, old_instructions, providers, require_ai_enabled, web_search};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::routes::workflow_starts;
@@ -206,16 +206,16 @@ async fn update(
         .await?
         .update(&mut conn, ctx.user.id, &params)
         .await?;
-    for (column, text) in [("ai_instructions", instructions), ("ai_about_me", about_me)] {
-        let Some(text) = text else { continue };
-        sqlx::query(&format!(
-            "UPDATE users SET {column} = $2, updated_at = $3 WHERE id = $1"
-        ))
-        .bind(ctx.user.id)
-        .bind(text)
-        .bind(time::now())
-        .execute(&mut *conn)
-        .await?;
+    if let Some(text) = instructions {
+        old_instructions::save(&mut conn, ctx.user.id, &text).await?;
+    }
+    if let Some(text) = about_me {
+        sqlx::query("UPDATE users SET ai_about_me = $2, updated_at = $3 WHERE id = $1")
+            .bind(ctx.user.id)
+            .bind(text)
+            .bind(time::now())
+            .execute(&mut *conn)
+            .await?;
     }
     let mut enabled = ctx.user.ai_enabled;
     // A null or "" casts to nil, which the NOT NULL column refuses with a

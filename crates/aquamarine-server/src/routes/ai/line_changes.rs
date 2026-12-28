@@ -7,8 +7,9 @@
 //! decided on.
 //!
 //! Whoever changes more than one of these tables does it in this order:
-//! `accounts`, `ai_actions`, `ai_runs`, `memberships`. Accepting a change
-//! locks its `ai_actions` row, then the note.
+//! `accounts`, `ai_actions`, `ai_runs`, `users`, `memberships`. Accepting a
+//! change locks its `ai_actions` row, then the note or, for an instruction
+//! (`old_instructions.rs`), the member's row of `users`.
 use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::memory;
@@ -27,7 +28,7 @@ use super::providers::{self, Stored};
 use super::rule_passes::{REPLACE_LINE, replace_line};
 use super::suggestions::structured_counted;
 use super::workspace::versions::version_of;
-use super::{agent, left_off, note_conflicts, toolbox, usage};
+use super::{agent, left_off, note_conflicts, old_instructions, toolbox, usage};
 use crate::auth::hex;
 use crate::queue::{self, Failure, Job};
 use crate::routes::pages::text::without_frontmatter;
@@ -91,7 +92,7 @@ const PASSES: [&Pass; 2] = [&super::memory_tidy::PASS, &super::note_conflicts::P
 impl Pass {
     /// The pass that a change with this `memory` is from.
     fn of(memory: &Value) -> &'static Self {
-        match memory["older"].is_string() {
+        match memory["older"].is_string() || old_instructions::is_one(memory) {
             true => &super::note_conflicts::PASS,
             false => &super::memory_tidy::PASS,
         }
@@ -547,15 +548,17 @@ impl<'a> Open<'a> {
     }
 }
 
-/// The lines of `body` that a pass may send and change, each with its
-/// [`Open::place`], but for those that [`ruled`] finds.
-pub(super) fn open_lines(body: &str) -> Vec<(memory::Line<'_>, String)> {
+/// Those of the `lines` of `body` that a pass may send and change, each with
+/// its [`Open::place`], but for those that [`ruled`] finds.
+pub(super) fn open_lines<'a>(
+    body: &'a str,
+    mut lines: Vec<memory::Line<'a>>,
+) -> Vec<(memory::Line<'a>, String)> {
     let open = Open::of(body);
     let mut times: HashMap<&str, usize> = HashMap::new();
     for line in body.lines() {
         *times.entry(line).or_default() += 1;
     }
-    let mut lines = memory::lines(body);
     lines.retain(|line| {
         times.get(line.text) == Some(&1)
             && line.said.chars().count() <= LINE_CHARS
@@ -642,6 +645,9 @@ impl Item {
         if let Some(date) = &self.date {
             out["date"] = json!(date);
         }
+        if old_instructions::is_one(&self.memory) {
+            out["instruction"] = json!(true);
+        }
         out
     }
 }
@@ -719,9 +725,12 @@ pub(super) fn replies<'a>(items: &'a [Item], answer: &'a Value) -> Vec<Reply<'a>
 }
 
 impl Reply<'_> {
-    /// The change of the note `id` that makes these `args` of it.
-    pub(super) fn proposal(&self, id: Uuid, mut args: Map<String, Value>) -> Proposal {
-        args.insert("id".into(), json!(id));
+    /// The change of the note `id`, or of the instructions, that makes these
+    /// `args` of it.
+    pub(super) fn proposal(&self, id: Option<Uuid>, mut args: Map<String, Value>) -> Proposal {
+        if let Some(id) = id {
+            args.insert("id".into(), json!(id));
+        }
         args.insert("line".into(), json!(self.item.line));
         args.insert("reason".into(), json!(cut(&self.reason, REASON_CHARS)));
         let mut memory = self.item.memory.clone();
@@ -854,6 +863,9 @@ pub(super) async fn finish(
     };
     let still = still_on(&mut tx, pass, member).await?;
     let found = if still { found } else { Vec::new() };
+    let (questions, found) = found
+        .into_iter()
+        .partition(|proposal| old_instructions::is_one(&proposal.memory));
     let kept = fitting(&mut tx, pass, member, found).await?;
     propose(&mut tx, member, run, &kept).await?;
     let reply = match (&error, kept.is_empty()) {
@@ -873,11 +885,54 @@ pub(super) async fn finish(
     .bind(time::now())
     .execute(&mut *tx)
     .await?;
+    ask_about(&mut tx, pass, member, questions).await?;
     if error.is_none() && still {
         mark_read(&mut tx, pass, member, started).await?;
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Asks about the first instruction of `questions`, unless one waits already.
+/// It is in a run of its own, as Needs you has one card for each run.
+async fn ask_about(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+    questions: Vec<Proposal>,
+) -> Result<(), ApiError> {
+    let Some(question) = questions.into_iter().next() else {
+        return Ok(());
+    };
+    old_instructions::lock(conn, member.user).await?;
+    if old_instructions::waits(conn, member.user).await?
+        || stale(
+            conn,
+            member.account,
+            member.user,
+            &question.args,
+            &question.memory,
+        )
+        .await?
+    {
+        return Ok(());
+    }
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, status, \
+           reply, transcript, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $1, 'done', $6, '[]', $7, $7)",
+    )
+    .bind(id)
+    .bind(member.user)
+    .bind(member.account)
+    .bind(pass.title)
+    .bind(json!({ pass.context: true }))
+    .bind(old_instructions::FOUND)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    propose(conn, member, id, &[question]).await
 }
 
 async fn still_on(
@@ -902,7 +957,14 @@ async fn fitting(
     let mut kept = Vec::new();
     for proposal in found {
         if kept.len() < room
-            && !stale(conn, member.account, &proposal.args, &proposal.memory).await?
+            && !stale(
+                conn,
+                member.account,
+                member.user,
+                &proposal.args,
+                &proposal.memory,
+            )
+            .await?
         {
             kept.push(proposal);
         }
@@ -938,14 +1000,22 @@ async fn propose(
     }
     let (account, user) = (member.account, member.user);
     let now = time::now();
-    let tool = toolbox::workspace_tool(conn, account, REPLACE_LINE, false, true).await?;
-    let tool = tool.ok_or_else(ApiError::internal)?;
     for (n, proposal) in (0..).zip(kept) {
+        let tool = match old_instructions::is_one(&proposal.memory) {
+            true => old_instructions::TOOL,
+            false => REPLACE_LINE,
+        };
+        let tool = toolbox::workspace_tool(conn, account, tool, false, true).await?;
+        let tool = tool.ok_or_else(ApiError::internal)?;
         let mut args = proposal.args.as_object().cloned().unwrap_or_default();
         let summary = toolbox::summary(conn, &tool, &args, account, member.zone, None).await?;
         // Both, as app 0.1.11 shows only the summary, and a card with several
         // changes only the reason.
-        let place = place(&proposal.memory);
+        // The line above an instruction can be another one, which it isn't under.
+        let place = match old_instructions::is_one(&proposal.memory) {
+            true => String::new(),
+            false => place(&proposal.memory),
+        };
         let summary = summary + &place;
         // A card with several changes doesn't name their notes otherwise.
         let place = match proposal.memory["older"].as_str().map(toolbox::quoted) {
@@ -1025,6 +1095,7 @@ fn fits(body: &str, args: &Value, memory: &Value) -> bool {
 async fn stale(
     conn: &mut PgConnection,
     account: Uuid,
+    user: Uuid,
     args: &Value,
     memory: &Value,
 ) -> Result<bool, sqlx::Error> {
@@ -1032,6 +1103,10 @@ async fn stale(
         return Ok(true);
     }
     let pair = memory["older"].is_string();
+    if old_instructions::is_one(memory) {
+        return Ok(!old_instructions::unchanged(conn, user, memory).await?
+            || source_changed(conn, account, memory, true).await?);
+    }
     let note = match pair {
         true => note_conflicts::older(conn, account, args, memory).await?,
         false => agent::memory_note(conn, account)
@@ -1042,6 +1117,18 @@ async fn stale(
     if note.is_none() {
         return Ok(true);
     }
+    source_changed(conn, account, memory, pair).await
+}
+
+/// Whether the newer note that a change came from is gone or says something
+/// else. `titled`: or has another title, under which a line can be about
+/// something else.
+async fn source_changed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    memory: &Value,
+    titled: bool,
+) -> Result<bool, sqlx::Error> {
     let Some(source) = memory["note"].as_str() else {
         return Ok(false);
     };
@@ -1053,9 +1140,8 @@ async fn stale(
     .bind(source)
     .fetch_optional(conn)
     .await?;
-    // Under another title, a line can be about something else.
     Ok(now.is_none_or(|(title, body)| {
-        memory["seen"] != json!(version_of(&body)) || pair && memory["title"] != json!(title)
+        memory["seen"] != json!(version_of(&body)) || titled && memory["title"] != json!(title)
     }))
 }
 
@@ -1070,12 +1156,21 @@ pub(super) async fn refused(
     let Some(memory) = &action.memory else {
         return Ok(None);
     };
+    if old_instructions::is_one(memory) {
+        old_instructions::lock(conn, action.user_id).await?;
+        if stale(conn, account, action.user_id, &action.arguments, memory).await? {
+            return Ok(Some(old_instructions::STALE));
+        }
+        let full = action.status == ActionStatus::Rejected
+            && old_instructions::waits(conn, action.user_id).await?;
+        return Ok(full.then_some(old_instructions::FULL));
+    }
     sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id::text = $2 FOR UPDATE")
         .bind(account)
         .bind(action.arguments["id"].as_str())
         .execute(&mut *conn)
         .await?;
-    if stale(conn, account, &action.arguments, memory).await? {
+    if stale(conn, account, action.user_id, &action.arguments, memory).await? {
         return Ok(Some(super::actions::NOTE_READ_STALE));
     }
     let pass = Pass::of(memory);
@@ -1108,7 +1203,7 @@ pub(crate) async fn drop_stale(
         let off = !member
             .as_ref()
             .is_some_and(|member| on(member, Pass::of(&memory)));
-        if off || stale(conn, account, &args, &memory).await? {
+        if off || stale(conn, account, user, &args, &memory).await? {
             sqlx::query(
                 "UPDATE ai_actions SET status = 'replaced', updated_at = $2 \
                  WHERE id = $1 AND status = 'proposed'",

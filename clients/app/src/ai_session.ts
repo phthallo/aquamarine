@@ -1377,7 +1377,7 @@ export const CORE: Record<string, [string, string]> = {
   routines_abandon: ["Stop", "routine"], routines_create: ["Add", "routine"], workflows_create: ["Add", "workflow"],
   views_create: ["Add", "saved view"],
   notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"],
-  workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], notify_me: ["Send", "notification"],
+  workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], instructions_remove_line: ["Remove", "instruction"], notify_me: ["Send", "notification"],
   tasks_hand_off: ["Hand off", "task"], notes_add_card: ["Add", "card"], notes_edit_canvas: ["Change", "canvas"],
   notes_add_results: ["Add", "result list"], notes_draft_answer: ["Draft", "answer"], notes_check_watches: ["Check", "watch list"],
   notes_reading_digest: ["Write", "reading digest"], meetings_tasks: ["Add", "meeting task list"]

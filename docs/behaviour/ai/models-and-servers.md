@@ -103,7 +103,7 @@ The row shows its state: "Ready", "Needs sign-in" or "Error". A saved key shows 
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** "Use AI", "Instructions" and "About me" are saved on the server for the user.
+**Preferences.** "Use AI", "Instructions" and "About me" are saved on the server for the user. The server also keeps since when each line of the instructions is there, for [old instructions](contradicting-notes.md#old-instructions).
 
 ## Edge cases
 

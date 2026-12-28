@@ -549,12 +549,14 @@ pub(super) async fn own_tools(
     let mut tools = Vec::new();
     for tool in workspace::tools() {
         // Only an agent's run hands work on (`handing_off`), and only the
-        // Self-tuning and Auto offer jobs propose a tuning or a tier, and
-        // only a browser task its results.
+        // Self-tuning and Auto offer jobs propose a tuning or a tier, only
+        // a nightly look a removed instruction, and only a browser task its
+        // results.
         if workspace::MCP_TOOLS.contains(&tool.name)
             || tool.name == workspace::handoff::TOOL
             || tool.name == super::self_tuning::TOOL
             || tool.name == super::auto_offer::TOOL
+            || tool.name == super::old_instructions::TOOL
             || tool.name == super::browser::results::TOOL
         {
             continue;
@@ -2269,6 +2271,13 @@ pub(super) async fn summary(
             quoted(&arg("line")),
             page(conn, account, &arg("id")).await?
         ),
+        super::old_instructions::TOOL => {
+            let line = arg("line");
+            let said = super::old_instructions::said(&line).unwrap_or(line);
+            // In full: its card asks about the whole line.
+            let said: Vec<&str> = said.split_whitespace().collect();
+            format!("Remove “{}” from your instructions", said.join(" "))
+        }
         "notes_replace_line" => format!(
             "Edit {}: {}",
             page(conn, account, &arg("id")).await?,

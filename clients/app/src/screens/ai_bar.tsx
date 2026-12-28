@@ -25,7 +25,7 @@ import { NARROW, useMedia } from "~/ui/responsive";
 import { todayOf } from "../needs";
 import { saysDay, type RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
-import { ActionArgs, hasDetails, isTask, taskText } from "./ai_args";
+import { ActionArgs, hasDetails, isTask, oldInstruction, taskText } from "./ai_args";
 import { changeDetail } from "../change_detail";
 import { type CoveredBlock, CoveredLine } from "./covered_line";
 import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
@@ -106,6 +106,7 @@ function outcome(action: AiAction) {
   if (isDraftAction(action)) return action.status === "proposed" ? "Draft" : STATUS[action.status];
   if (action.auto_apply && action.status === "proposed") return "Waiting for one of your devices";
   if (action.auto_apply && action.status === "applied") return "Added when you opened the app";
+  if (action.status === "rejected" && oldInstruction(action)) return "Kept";
   return STATUS[action.status];
 }
 
@@ -156,7 +157,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
                 <Show when={action().error}><span class="hint">{action().error}</span></Show>
                 <Show when={!props.onUndo && props.store} fallback={
                   <>
-                    <span class="muted">{outcome(action()) || "Dismissed"}</span>
+                    <span class="muted">{outcome(action()) || (action().status === "proposed" ? "Waiting" : "Dismissed")}</span>
                     <Show when={props.onUndo && action().status === "applied" && action().undoable}>
                       <Button variant="ghost" size="sm" onClick={() => props.onUndo!(action())}>Undo</Button>
                     </Show>

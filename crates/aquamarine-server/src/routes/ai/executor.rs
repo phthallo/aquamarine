@@ -1937,6 +1937,7 @@ pub(super) async fn undo(
             _ => Failure::Api(error),
         })?;
     super::left_off::put_back(conn, action.id, &mut changes).await?;
+    super::old_instructions::keep(conn, action).await?;
     crate::routes::workflow_levels::step_down(conn, action.id).await?;
     if kept_ciphertext {
         sqlx::query("UPDATE ai_actions SET undo = NULL WHERE id = $1")
@@ -2160,6 +2161,11 @@ async fn revert(
         }
         Some(super::auto_offer::UNDO) => {
             super::auto_offer::revert(conn, ws, undo).await?;
+        }
+        Some(super::old_instructions::UNDO) => {
+            if !super::old_instructions::revert(conn, undo).await? {
+                return Err(refused(tasks::EDITED_SINCE));
+            }
         }
         // A merge's parts, last first.
         Some(merges::MANY) => {

@@ -105,7 +105,7 @@ export function AiSettingsPanel(props: { store: Store }) {
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="memory_tidy"
             title="Sends lines of your Memory note and of your newer notes to your model, and suggests what to change." />
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="note_conflicts"
-            title="Sends lines of your notes that may contradict each other to your model, and suggests what to change." />
+            title="Sends lines of your notes that may contradict each other to your model, and suggests what to change. Also asks about old instructions that a newer note contradicts." />
         </div>
         <div class="group">
           <h2>While writing</h2>
