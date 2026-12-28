@@ -1,0 +1,26 @@
+# An experiment, outside the workspace: nothing in Aquamarine uses it.
+[package]
+name = "meaning-trial"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[features]
+# Runs the embedding model.
+model = ["dep:tokenizers", "dep:tract-onnx"]
+
+[dependencies]
+aquamarine-core = { path = "../../crates/aquamarine-core", features = ["dates"] }
+futures-util = "0.3"
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }
+tract-onnx = { version = "0.22", optional = true }
+
+[profile.release]
+debug = false

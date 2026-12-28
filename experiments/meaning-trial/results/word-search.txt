@@ -1,0 +1,210 @@
+
+==== present questions: 1249 records, 59 questions
+word search: middle 5.3 ms for a question, one thread, peak 6 MB
+
+words: first / in 5 / in 10 of
+  present, other words     0   0   0 of 6
+  present, words          49  49  49 of 49
+  ~ all with an answer    49  49  49 of 55
+  nothing found for 3 of 4 without an answer
+  doubt from 0.2: 4 of 4 without an answer, and 7 of 55 that have one
+  doubt from 0.34: 4 of 4 without an answer, and 3 of 55 that have one
+  doubt from 0.5: 4 of 4 without an answer, and 3 of 55 that have one
+  doubt from 0.67: 4 of 4 without an answer, and 1 of 55 that have one
+  doubt from 1: 3 of 4 without an answer, and 1 of 55 that have one
+
+words, sorted again: first / in 5 / in 10 of
+  present, other words     0   0   0 of 6
+  present, words          45  46  46 of 49
+  ~ all with an answer    45  46  46 of 55
+  nothing found for 3 of 4 without an answer
+  doubt from 0.2: 4 of 4 without an answer, and 7 of 55 that have one
+  doubt from 0.34: 4 of 4 without an answer, and 3 of 55 that have one
+  doubt from 0.5: 4 of 4 without an answer, and 3 of 55 that have one
+  doubt from 0.67: 4 of 4 without an answer, and 1 of 55 that have one
+  doubt from 1: 3 of 4 without an answer, and 1 of 55 that have one
+
+words doesn't have first:
+  present, other words how much will I earn in the new job: not found
+  present, other words medicine I must never take: not found
+  present, other words who looks after our pet on holidays: not found
+  present, other words astrophotography exposure: not found
+  present, other words elevator out of service dates: not found
+  present, other words sore leg stretches: not found
+
+words, sorted again doesn't have first:
+  present, words   penicilin allergy: at 46
+  present, words   14 dec: at 45
+  present, words   9 November 2026: at 2
+  present, words   what did I do on 10 November: at 50
+  present, other words how much will I earn in the new job: not found
+  present, other words medicine I must never take: not found
+  present, other words who looks after our pet on holidays: not found
+  present, other words astrophotography exposure: not found
+  present, other words elevator out of service dates: not found
+  present, other words sore leg stretches: not found
+
+==== new questions: 1305 records, 156 questions
+word search: middle 5.5 ms for a question, one thread, peak 7 MB
+
+words: first / in 5 / in 10 of
+  changed                  5  10  11 of 11
+  day                     12  12  12 of 13
+  exact                   14  14  14 of 15
+  other language           1   2   2 of 17
+  other words              2   2   2 of 24
+  preference               6   9   9 of 12
+  same words              14  14  14 of 15
+  short                    8   9   9 of 12
+  typo                    10  10  10 of 13
+  ~ all with an answer    72  82  83 of 132
+  nothing found for 3 of 24 without an answer
+  doubt from 0.2: 17 of 24 without an answer, and 47 of 132 that have one
+  doubt from 0.34: 9 of 24 without an answer, and 32 of 132 that have one
+  doubt from 0.5: 9 of 24 without an answer, and 31 of 132 that have one
+  doubt from 0.67: 5 of 24 without an answer, and 11 of 132 that have one
+  doubt from 1: 3 of 24 without an answer, and 6 of 132 that have one
+
+words, sorted again: first / in 5 / in 10 of
+  changed                  9  11  11 of 11
+  day                      8  10  10 of 13
+  exact                   14  14  14 of 15
+  other language           1   2   2 of 17
+  other words              2   2   2 of 24
+  preference               6   9   9 of 12
+  same words              14  14  14 of 15
+  short                    8   9   9 of 12
+  typo                    10  10  10 of 13
+  ~ all with an answer    72  81  81 of 132
+  nothing found for 3 of 24 without an answer
+  doubt from 0.2: 17 of 24 without an answer, and 47 of 132 that have one
+  doubt from 0.34: 9 of 24 without an answer, and 32 of 132 that have one
+  doubt from 0.5: 9 of 24 without an answer, and 31 of 132 that have one
+  doubt from 0.67: 5 of 24 without an answer, and 11 of 132 that have one
+  doubt from 1: 3 of 24 without an answer, and 6 of 132 that have one
+
+words doesn't have first:
+  same words       When did the certificate run out?: at 14
+  other words      What salary did they propose at the new company?: not found
+  other words      Which nuts are dangerous for my daughter?: not found
+  other words      What exercises should I do for my sore leg?: not found
+  other words      When can I start jogging again?: not found
+  other words      How big a loan can we get for buying a home?: not found
+  other words      What was the reason for the outage in autumn?: not found
+  other words      Is our pet overweight?: not found
+  other words      Which supplement do I need because of my lab values?: not found
+  other words      Who fixed the instrument in the living room?: not found
+  other words      What feedback did my boss give me?: not found
+  other words      How should I photograph the Milky Way?: not found
+  other words      Is a puppy permitted in our apartment?: not found
+  other words      Where did we spend our summer holiday?: not found
+  other words      What couch did we choose?: not found
+  other words      How do I fight snails in the vegetable patch?: not found
+  other words      What are the insomnia tricks that worked?: not found
+  other words      Are my bicycles protected if someone steals them?: not found
+  other words      Where do I keep a second backup of our pictures?: at 77
+  other words      How much does the refund from the authorities come to?: not found
+  other words      Which friend delivers babies?: not found
+  other words      Who will be our child's guardian?: not found
+  other words      How do I get the internet running again?: not found
+  typo             mortage intrest: not found
+  typo             dentits appointment: at 44
+  typo             certifcate alert: at 11
+  short            wifi password?: at 21
+  short            cat food: at 12
+  short            spare pen?: at 2
+  short            bulb size: at 43
+  other language   Wie lautet das WLAN-Passwort?: at 21
+  other language   Wie viel verdiene ich bei der neuen Stelle?: not found
+  other language   Welche Nüsse darf Odalys nicht essen?: at 4
+  other language   Wann wird das Küchenfenster ersetzt?: not found
+  other language   When is the daycare closed over Christmas?: not found
+  other language   How long must the apple cake dough rest in the fridge?: not found
+  other language   Who has the keys to grandmother's house?: not found
+  other language   What did the heart doctor tell Dad to do?: not found
+  other language   Where is our stall at the Christmas market?: not found
+  other language   Who pays for the garden wall?: not found
+  other language   How long do the beef bones simmer for the noodle soup?: not found
+  other language   ¿Cuánto dinero nos presta el banco?: not found
+  other language   ¿Dónde está la tienda de campaña?: not found
+  other language   Pourquoi le site était-il en panne ?: at 77
+  other language   Quand puis-je recommencer à courir ?: not found
+  other language   Mẹ muốn gì cho sinh nhật?: not found
+  preference       What should I leave out when I order a curry?: not found
+  preference       How does the user like to be contacted?: not found
+  preference       What kind of hotel room do we prefer?: at 4
+  preference       Which beans should I buy?: not found
+  preference       What should I play while writing?: at 3
+  preference       Does Godelieve like messages?: at 2
+  day              Whose birthday is on 23 April?: not found
+  changed          How many letters of support does the Meerwind fund want?: at 2
+  changed          Where does the web shop run?: at 2
+  changed          What does hosting the shop cost per month?: at 6
+  changed          How much of the blood pressure tablet does Dad take?: at 2
+  changed          Where is the summer party of the street?: at 2
+  changed          Which day is the staircase cleaned?: at 2
+  exact            0348 555 0172: not found
+
+words, sorted again doesn't have first:
+  same words       When did the certificate run out?: at 16
+  other words      What salary did they propose at the new company?: not found
+  other words      Which nuts are dangerous for my daughter?: not found
+  other words      What exercises should I do for my sore leg?: not found
+  other words      When can I start jogging again?: not found
+  other words      How big a loan can we get for buying a home?: not found
+  other words      What was the reason for the outage in autumn?: not found
+  other words      Is our pet overweight?: not found
+  other words      Which supplement do I need because of my lab values?: not found
+  other words      Who fixed the instrument in the living room?: not found
+  other words      What feedback did my boss give me?: not found
+  other words      How should I photograph the Milky Way?: not found
+  other words      Is a puppy permitted in our apartment?: not found
+  other words      Where did we spend our summer holiday?: not found
+  other words      What couch did we choose?: not found
+  other words      How do I fight snails in the vegetable patch?: not found
+  other words      What are the insomnia tricks that worked?: not found
+  other words      Are my bicycles protected if someone steals them?: not found
+  other words      Where do I keep a second backup of our pictures?: at 77
+  other words      How much does the refund from the authorities come to?: not found
+  other words      Which friend delivers babies?: not found
+  other words      Who will be our child's guardian?: not found
+  other words      How do I get the internet running again?: not found
+  typo             mortage intrest: not found
+  typo             dentits appointment: at 44
+  typo             certifcate alert: at 27
+  short            wifi password?: at 21
+  short            cat food: at 37
+  short            spare pen?: at 2
+  short            bulb size: at 43
+  other language   Wie lautet das WLAN-Passwort?: at 21
+  other language   Wie viel verdiene ich bei der neuen Stelle?: not found
+  other language   Welche Nüsse darf Odalys nicht essen?: at 4
+  other language   Wann wird das Küchenfenster ersetzt?: not found
+  other language   When is the daycare closed over Christmas?: not found
+  other language   How long must the apple cake dough rest in the fridge?: not found
+  other language   Who has the keys to grandmother's house?: not found
+  other language   What did the heart doctor tell Dad to do?: not found
+  other language   Where is our stall at the Christmas market?: not found
+  other language   Who pays for the garden wall?: not found
+  other language   How long do the beef bones simmer for the noodle soup?: not found
+  other language   ¿Cuánto dinero nos presta el banco?: not found
+  other language   ¿Dónde está la tienda de campaña?: not found
+  other language   Pourquoi le site était-il en panne ?: at 77
+  other language   Quand puis-je recommencer à courir ?: not found
+  other language   Mẹ muốn gì cho sinh nhật?: not found
+  preference       What should I leave out when I order a curry?: not found
+  preference       How does the user like to be contacted?: not found
+  preference       What kind of hotel room do we prefer?: at 4
+  preference       Which beans should I buy?: not found
+  preference       What should I play while writing?: at 3
+  preference       Does Godelieve like messages?: at 2
+  day              What did I do on 3 November?: at 37
+  day              17 November 2026: at 4
+  day              What happened on December 4?: at 47
+  day              How was the 15th of December?: at 3
+  day              Whose birthday is on 23 April?: not found
+  changed          What does hosting the shop cost per month?: at 5
+  changed          Which day is the staircase cleaned?: at 2
+  exact            0348 555 0172: not found
+1305 records, by section false: 2550 passages, 1.95 each
+1305 records, by section true: 1317 passages, 1.01 each

@@ -1,0 +1,12 @@
+bytes       1000: middle 1.0 ms, slowest 1.5 ms, 100.0% of the true best 50, this process 5 -> 5 MB, its Postgres backend 3 MB of its own
+small       1000: middle 0.5 ms, slowest 0.6 ms, 98.1% of the true best 50, this process 4 -> 5 MB, its Postgres backend 3 MB of its own
+pgvector    1000: middle 0.6 ms, slowest 31.3 ms, 100.0% of the true best 50, this process 4 -> 5 MB, its Postgres backend 4 MB of its own
+bytes      10000: middle 15.4 ms, slowest 17.6 ms, 100.0% of the true best 50, this process 5 -> 5 MB, its Postgres backend 3 MB of its own
+small      10000: middle 4.8 ms, slowest 5.3 ms, 100.0% of the true best 50, this process 4 -> 5 MB, its Postgres backend 3 MB of its own
+pgvector   10000: middle 5.5 ms, slowest 9.4 ms, 100.0% of the true best 50, this process 5 -> 5 MB, its Postgres backend 4 MB of its own
+bytes      50000: middle 74.8 ms, slowest 89.6 ms, 100.0% of the true best 50, this process 5 -> 7 MB, its Postgres backend 3 MB of its own
+small      50000: middle 24.7 ms, slowest 25.3 ms, 97.9% of the true best 50, this process 5 -> 7 MB, its Postgres backend 3 MB of its own
+pgvector   50000: middle 26.3 ms, slowest 27.8 ms, 100.0% of the true best 50, this process 5 -> 6 MB, its Postgres backend 4 MB of its own
+hnsw        1000: middle 2.2 ms, slowest 2.4 ms, 100.0% of the true best 50, this process 5 -> 5 MB, its Postgres backend 4 MB of its own, index made in 0.2 s, 2.1 MB
+hnsw       10000: middle 3.4 ms, slowest 3.7 ms, 100.0% of the true best 50, this process 4 -> 5 MB, its Postgres backend 5 MB of its own, index made in 1.5 s, 20.5 MB
+hnsw       50000: middle 3.0 ms, slowest 3.7 ms, 100.0% of the true best 50, this process 4 -> 6 MB, its Postgres backend 7 MB of its own, index made in 13.4 s, 102.4 MB
