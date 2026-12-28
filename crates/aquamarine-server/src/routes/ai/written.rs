@@ -175,7 +175,7 @@ fn squished(text: &str) -> String {
 
 /// Every string in `value`: the messages that the model's buttons send and
 /// the answers its question offers are among them.
-fn strings(value: &Value, out: &mut Vec<String>) {
+pub(super) fn strings(value: &Value, out: &mut Vec<String>) {
     match value {
         Value::String(text) => out.push(squished(text)),
         Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
