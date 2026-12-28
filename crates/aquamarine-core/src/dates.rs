@@ -11,6 +11,7 @@ use regex::{Captures, Regex};
 
 use crate::recurrence;
 
+mod ago;
 mod asked;
 pub mod intent;
 mod lead;
@@ -19,6 +20,7 @@ mod phrases;
 pub mod run_line;
 mod search;
 
+pub use ago::{Ago, ago};
 pub use asked::{Asked, asked};
 pub(crate) use past::quoted;
 pub(crate) use phrases::possessive;

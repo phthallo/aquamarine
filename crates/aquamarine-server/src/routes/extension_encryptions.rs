@@ -1162,7 +1162,8 @@ async fn rewrite_attachments(
 /// [`removed`] and `$3` the time. A failed workflow's error starts with the
 /// replies of its earlier steps, so only the reason stays.
 pub(crate) const REMOVED: &str = "transcript = '[]'::jsonb, question = NULL, \
-     blocks = '[]'::jsonb, context = context - 'search_first' - 'held_reply', \
+     blocks = '[]'::jsonb, \
+     context = context - 'search_first' - 'held_reply' - 'quoted_conversations', \
      reply = $2, updated_at = $3, \
      error = coalesce(substring(btrim(error) from '(?:^|\\n)(Step [0-9]+ stopped: [^\\n]*)$'), \
      split_part(btrim(error), E'\\n', 1))";
@@ -1173,8 +1174,11 @@ pub(crate) const UNTOLD: &str = "transcript = '[]'::jsonb, \
      question = CASE WHEN jsonb_typeof(question) = 'object' \
      THEN question - 'results' - 'call_id' ELSE question END";
 
+/// How a reply that [`REMOVED`] replaced starts.
+pub(crate) const REMOVED_REPLY: &str = "Removed: this answer read ";
+
 pub(crate) fn removed(name: &str) -> String {
-    format!("Removed: this answer read {name} records that are now end-to-end encrypted.")
+    format!("{REMOVED_REPLY}{name} records that are now end-to-end encrypted.")
 }
 
 /// `ExtensionInstall#redact_ai_history`: earlier AI changes to a collection
@@ -1289,6 +1293,7 @@ async fn redact_ai_history(
         .execute(&mut *tx)
         .await?;
     }
+    ai::forget_quotes(tx, "account_id", account).await?;
     // The prompts and quotes cleared above are in the transcripts too. After
     // the statements above, so an answer that read notes still says so.
     if install.core() && collection == PAGES.table {

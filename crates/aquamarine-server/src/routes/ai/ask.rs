@@ -294,6 +294,21 @@ pub(crate) async fn answering<C: Controller>(
     providers::own_or_chosen(conn, ctx.user.id, &picked).await
 }
 
+/// The day that weeks start on in the workspace.
+pub(super) async fn week_start(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<Weekday, sqlx::Error> {
+    let preferences = preferences::of_account(conn, account).await?;
+    Ok(
+        if preferences::get(&preferences, "week_start") == "sunday" {
+            Weekday::Sun
+        } else {
+            Weekday::Mon
+        },
+    )
+}
+
 /// `pick`: the active notes, and the events and tasks that `reads` allows,
 /// that the question names by a day or a state or that match its words, best
 /// first. A canvas is read, matched and quoted by its cards' text, not its
@@ -305,12 +320,7 @@ pub(super) async fn pick(
     reads: impl Fn(&str) -> bool,
 ) -> Result<Picked, sqlx::Error> {
     let now = time::now();
-    let preferences = preferences::of_account(conn, ws.account_id).await?;
-    let first = if preferences::get(&preferences, "week_start") == "sunday" {
-        Weekday::Sun
-    } else {
-        Weekday::Mon
-    };
+    let first = week_start(conn, ws.account_id).await?;
     let today = time::date_in(now, ws.home);
     let dates = |text: &str| asked(text, today, ws.date_order, first);
     let start: String = question.chars().take(QUESTION_CHARS).collect();

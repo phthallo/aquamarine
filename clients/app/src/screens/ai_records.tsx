@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { CalendarDays, FileText, SquareCheckBig, User } from "lucide-solid";
+import { CalendarDays, FileText, MessageCircle, SquareCheckBig, User } from "lucide-solid";
 import { draggable } from "../dnd";
 import type { Store } from "../store";
 import type { AiBlock, AiRecordItem } from "../types";
@@ -86,7 +86,7 @@ export function repeatedNames(names: string[]) {
   return twice;
 }
 
-const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText, person: User };
+const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText, person: User, conversation: MessageCircle };
 const SHOWN = 5;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -135,6 +135,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
     if (item.kind === "task") props.nav.task(item.id);
     else if (item.kind === "note") props.nav.page(item.id);
     else if (item.kind === "person") openRecord(props.store, props.nav, "people", item.id);
+    else if (item.kind === "conversation") props.nav.go(`settings/history?run=${item.id}`);
     else props.nav.go("calendar");
   };
   return (
@@ -146,7 +147,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
             const Icon = RECORD_ICONS[item.kind] || FileText;
             const { kind, id } = item;
             const drag = kind === "person" ? { "data-ref": `record:people/people/${id}` }
-              : draggable(() => ({ type: "record", kind, id, title: titleOf(item) }), () => titleOf(item));
+              : kind === "conversation" ? {} : draggable(() => ({ type: "record", kind, id, title: titleOf(item) }), () => titleOf(item));
             const state = createMemo(() => stateOf(item));
             const when = () => whenText(state().when, item.all_day, todayOf(store()), store().timeFormat, store().timezone) || (twice().has(titleOf(item)) && savedWhen(store(), kind, id));
             return (
