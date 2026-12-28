@@ -889,6 +889,8 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
     parsed.due_on = parsed
         .due_on
         .or_else(|| first_meeting(repeat.as_deref(), time_day(&parsed, s.today)));
+    // An event has no priority, so a line with one stays a task.
+    let priority = parsed.priority > 0;
     let event = event_of(parsed, repeat, s);
     let noun = words.iter().any(|w| {
         EVENT_WORDS.contains(&w.lower.as_str())
@@ -898,12 +900,21 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
     let when = event.date.is_some() || event.time.is_some() || event.repeat.is_some();
     // "Dinner last night was so good" is more likely a diary line, so the
     // event is offered and not picked.
-    let told = event.time.is_none()
-        && past::own_day(text, s.today, &adjacent(text, s.today, s.order)).is_some();
+    let gone = past::own_day(text, s.today, &adjacent(text, s.today, s.order)).is_some();
+    let told = event.time.is_none() && gone;
+    // Its 72 is over a task's 70 and under the 75 of a line that names an
+    // event, so a client can still prefer a task given to a member.
+    // "Shift the review 3pm to 4pm" is about an event that is there already.
+    let moves = words
+        .first()
+        .is_some_and(|w| MOVE_VERBS.contains(&w.lower.as_str()));
+    let planned =
+        event.time.is_some() && range && !(priority || gone || moves || text.ends_with('?'));
     let value = match (noun, when) {
         (true, true) if told => 65,
         (true, true) => 75,
         (true, false) => 45,
+        (false, true) if planned => 62,
         (false, true) if event.time.is_some() => 55,
         (false, true) => 35,
         (false, false) => return None,
@@ -1927,9 +1938,13 @@ fn selector(text: &str, words: &[Word], s: &Settings) -> Selector {
         used[i] = true;
         i += 1;
     }
-    // Any other date, written as a date ("dec 12", "12/4").
+    // Any other date, written as a date ("dec 12", "12/4"). One that goes on
+    // after the words is where to move them ("the review 3pm to 4pm friday").
+    let end = words.last().map_or(0, |w| w.end);
     for p in phrases(text, s.today, s.order) {
-        let Some(day) = p.date else { continue };
+        let Some(day) = p.date.filter(|_| p.to <= end) else {
+            continue;
+        };
         let covered: Vec<usize> = (0..words.len())
             .filter(|&k| words[k].start >= p.from && words[k].end <= p.to)
             .collect();

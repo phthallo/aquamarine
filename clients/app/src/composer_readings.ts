@@ -156,7 +156,9 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   else if (boxes) fallback = "task";
   else if (asked.command && run.length && !opts.workflowsLate) fallback = `run:${run[0].id}`;
   else if (lines.length === 1) {
-    const best = [task, event, workflow].filter((r): r is TaskReading | EventReading | WorkflowReading => !!r && r.score >= SURE).sort((a, b) => b.score - a.score)[0];
+    // An event has nobody to do it, so a line the core is sure is a task stays one.
+    const given = assignees.some(Boolean) && !!task && task.score >= SURE;
+    const best = [task, given ? null : event, workflow].filter((r): r is TaskReading | EventReading | WorkflowReading => !!r && r.score >= SURE).sort((a, b) => b.score - a.score)[0];
     if (best) fallback = best.kind;
     else if (opts.ai && (trimmed.endsWith("?") || other >= 80)) fallback = "ask";
   }
