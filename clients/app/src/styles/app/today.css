@@ -45,7 +45,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .today-timeline { display: flex; flex-direction: column; gap: 16px; }
 .tl-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 /* The heading and the arrow of Needs you, as the note's. */
-.tl-needs { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tl-needs { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .tl-needs-head { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 20px; color: var(--ink-3); }
 .tl-needs-head > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; }
 .tl-needs-head .count { margin-left: 4px; font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -351,12 +351,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-question { display: grid; gap: 6px; margin: 0; font-size: var(--text-sm); }
 .tray-question p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .tray-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-/* An extension's question: one muted line, the question its own button. */
-.tray-ask { display: flex; align-items: center; gap: 2px; }
-.tray-ask > :is(button, [role="button"]) { flex: none; color: var(--ink-3); }
-.tray-ask > .tray-ask-text { flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-.tray-ask-text > span { color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
-@media (hover: hover) and (pointer: fine) { .tray-ask-text:hover > span { color: var(--ink); text-decoration-color: currentColor; } }
 .tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* An entry shows its words in full. Under the timeline, every entry of the
    day shows in a scroll box that opens on the newest. */

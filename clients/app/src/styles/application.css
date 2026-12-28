@@ -465,11 +465,6 @@ details[open] > summary::before { content: "▾ "; }
   .main { padding: 16px; }
 }
 
-.published-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.published-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
-.published-list a { min-width: 0; overflow-wrap: anywhere; }
-.published-list time { flex-shrink: 0; color: var(--ink-3); font-size: var(--text-sm); }
-
 /* Blocks */
 .stack { display: flex; flex-direction: column; gap: calc(var(--space) * 2); }
 .stack.tight { gap: var(--space); }
@@ -638,22 +633,13 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .prio { flex: none; font-size: var(--text-xs); color: var(--warn); letter-spacing: -1px; white-space: nowrap; }
 .prio.p3 { color: var(--danger); }
 
-/* Today */
-.timeline { display: flex; flex-direction: column; gap: 2px; }
-.timeline .item { display: grid; grid-template-columns: 56px 1fr auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: var(--radius); }
-.timeline .item.event { background: var(--surface); }
-.timeline .item.task .when { color: var(--accent-text); }
-.timeline .item.done { opacity: 0.55; }
-.timeline .item.now { background: var(--accent-soft); }
-.timeline .when { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: var(--text-sm); }
-
 .project-row .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
 .project-row a { color: var(--ink); font-weight: 500; }
 .project-row .count { margin-left: auto; color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 
 /* Task views (shared with the desktop app) */
 .view { min-width: 0; }
-.vfilter { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: -8px 0 12px; }
+.vfilter { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .vfilter input, .vfilter select { min-height: 30px; padding-block: 0; padding-left: 8px; font-size: var(--text-sm); width: auto; }
 .vfilter input { padding-right: 8px; }
 .vfilter input[type="search"] { flex: 1 1 100px; max-width: 200px; }
@@ -708,7 +694,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: var(--text-xs); }
 .vcard.compact .check-btn { width: 14px; height: 14px; font-size: calc(var(--text-2xs) - 2px); margin-top: 3px; }
 .vcard.compact .vtitle { font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
-.vlist .vgroup { margin-bottom: 20px; display: flex; flex-direction: column; gap: calc(var(--space) - 2px); }
+.vlist .vgroup { display: flex; flex-direction: column; gap: 4px; }
 /* The list reads as rows, the title with its details on a quiet line under
    it: plain rows in a compact tile or a widget, ruled apart on a phone. */
 .view-list .vlist .vgroup { gap: 0; }
@@ -723,13 +709,13 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
    2px of module between rows, the block's outer corners rounder than the
    inner ones. Selected rows keep the selection tint (selection.css). */
 :where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vgroup { gap: 2px; }
-:where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vgroup > h2 { margin-bottom: 6px; }
+:where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vgroup > h2 { margin-bottom: 2px; }
 :where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vcard { padding: 8px 12px; border-radius: 6px; }
 :where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vcard:not([data-selected]) { background: var(--surface); }
 :where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vgroup > h2 + .vcard { border-top-left-radius: var(--radius-lg); border-top-right-radius: var(--radius-lg); }
 :where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vgroup > .vcard:not(:has(~ .vcard)) { border-bottom-left-radius: var(--radius-lg); border-bottom-right-radius: var(--radius-lg); }
 @media (hover: hover) and (pointer: fine) { :where(:root:not([data-phone="on"]) :is([data-tile="medium"], [data-tile="full"])) .lists-page .view-list .vlist .vcard:not([data-selected]):hover { background: var(--surface-2); } }
-.view-list .vlist .vmore { align-self: flex-start; margin: -12px 0 20px; }
+.view-list .vlist .vmore { align-self: flex-start; margin: -16px 0 24px; }
 /* "Show N more" under a group's rows, in line with the titles. */
 .view-list .vlist .vgroup > .vmore { margin: 6px 0 0 calc(var(--check-size) + var(--space) + 4px); }
 .vlist .vgroup > h2, .vcol > h2 { font-size: var(--text-base); color: var(--ink); font-weight: 600; display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
@@ -766,13 +752,13 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 /* Columns and Matrix boxes scroll on their own, so the whole board fits the
    pane: every column, and all four boxes, are seen at once. */
 .vboard > .vcol { max-height: calc(100cqh - 200px); }
-.vnav + .vboard > .vcol { max-height: calc(100cqh - 245px); }
+.vnav + .vboard > .vcol { max-height: calc(100cqh - 249px); }
 .vmatrix > .vcol { max-height: calc((100cqh - 210px) / 2); min-height: 160px; }
 :is(.vboard, .vmatrix) > .vcol .vcards { overflow-y: auto; min-height: 40px; }
 :is(.vboard, .vmatrix) > .vcol .vcards > .vcard { flex: none; }
 .vmatrix .vcol:first-child { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
 .vmatrix .vcol:nth-child(2) { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
-.vnav { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; }
+.vnav { display: flex; align-items: center; gap: 4px; }
 .vnav .range { margin-left: 8px; font-weight: 500; }
 .vcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-radius: var(--radius-lg); overflow: hidden; background: var(--line); gap: 1px; }
 .vcal-head { background: var(--surface); padding: 6px; font-size: var(--text-xs); color: var(--ink-2); text-align: center; }
@@ -1101,7 +1087,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root button.more { min-width: 44px; }
   :root .format-menu :is(button, .link-form input) { min-width: 44px; height: 44px; }
   :root .tag-menu .open { min-height: 44px; }
-  :root .vfilter :is(input, select) { min-height: 44px; }
   :root :is(.segment, .ext-toggle) button { min-height: 44px; min-width: 44px; }
   :root .split-btn > .split-more { width: 44px; }
   :root :is(.adaptive-btn.icon-only, .view-picker, .filter-btn) { min-width: 44px; }

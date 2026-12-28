@@ -27,7 +27,7 @@ stateDiagram-v2
 
 ### Starting
 
-The menu in the heading lists "All" and then the collections in the order their extensions were installed, with a check on the one that is open. It is there at once, before the extensions have started, from the views this device kept from the last run. With no collection the heading is plain text.
+The menu in the heading lists "All" and then the collections in the order their extensions were installed, with a check on the one that is open. It is there at once, before the extensions have started, from the views this device kept from the last run. On a phone the title in the top bar is this menu and the page has no heading of its own, unless several panes are open: then the top bar's title is the menu of panes and the heading stays in the page. With no collection the heading is plain text.
 
 - **Choosing a collection** opens the view that its listing names. Each has its own address, so Back returns to the one before. The path in the desktop header reads "Collections / People", and "Collections" leads back to All.
 - **Ctrl+click (⌘+click on a Mac) and middle-click** in the menu open a collection in a new tab of the app. A right-click has the collection's "⋯" menu, described below; on "All" it has only "Open in new tab". The menu closes first.

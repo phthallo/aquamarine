@@ -7,7 +7,7 @@
 .widget-body.ext-frame-host > .ext-frame-slot[hidden] { display: none; }
 .widget-body.ext-frame-host .ext-frame { flex: 1; height: 100%; }
 .ext-error { margin-bottom: 16px; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--danger-bg); color: var(--danger); font-size: var(--text-base); }
-.ext-html > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+.ext-html > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .ext-html > header h1 { margin: 0; font-size: var(--text-page-title); font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
 .ext-html > header .actions { display: flex; gap: 6px; align-items: center; }
 .ext-notice { margin: 0 0 16px; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--ok-bg); color: var(--ok); font-size: var(--text-base); }
@@ -29,18 +29,18 @@
 @media (prefers-color-scheme: dark) { [data-theme="system"] [class*="ext-hue-"] { --hue: var(--hue-d); } }
 .ext-dot::before { content: ""; display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--hue, var(--line-strong)); }
 /* A view's summary: figures, with one control at the end of the row. */
-.ext-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 20px; }
+.ext-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; }
 .ext-summary > :is(.ext-toggle, .actions) { margin-left: auto; }
 .ext-figures > p { margin: 0; font-variant-numeric: tabular-nums; }
 .ext-figures > p + p { margin-top: 2px; font-size: var(--text-sm); }
 .ext-figure { font-size: var(--text-2xl); font-weight: 600; color: var(--ink); }
 /* The tabs over a ui.crud list, with its "Show as" choice at the row's end. */
-.ext-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.ext-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .ext-tabs > .tab-row { flex: 1 1 0; min-width: min(100%, 320px); margin: 0; }
 /* More follows the last tab, away from "Show as". */
 :root:not([data-tab-look="tiles"]) .ext-tabs > .tab-row > [role="tablist"] { flex: 0 1 auto; }
 .ext-tabs > .ext-toggle { flex: none; margin-left: auto; }
-.ext-search { position: relative; display: flex; gap: 6px; margin-bottom: 8px; }
+.ext-search { position: relative; display: flex; gap: 6px; }
 .ext-search input { flex: 1; }
 /* The same field as in Collections' All tab. */
 .ext-search > .ext-icon { position: absolute; left: 10px; top: 50%; translate: 0 -50%; color: var(--ink-3); pointer-events: none; }
@@ -51,14 +51,13 @@
 @media (hover: hover) and (pointer: fine) { .ext-search input::-webkit-search-cancel-button:hover { background: var(--ink); } }
 @media (pointer: coarse) { .ext-search input::-webkit-search-cancel-button { width: 44px; height: 44px; margin: -12px -12px -12px 0; } }
 :root[data-eink="on"] .ext-search input::-webkit-search-cancel-button { width: 48px; height: 48px; margin: -12px -12px -12px 0; background: var(--ink); }
-.ext-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+.ext-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ext-toolbar .ext-search { flex: 1 1 220px; margin: 0; }
 .ext-toolbar select { flex: 0 0 auto; width: auto; }
 /* An extension tab in a compact pane drops its page title, as Lists does,
    since the pane's header names it; its actions stay at the end. The search
    takes its own row and the filter menus share the one under it, as they do
    in a medium pane once there are three. */
-[data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) { margin-bottom: 12px; }
 [data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) > h1 { display: none; }
 [data-tile="compact"] > .widget-body.screen .ext-html > header:not(.ext-profile) > .actions { margin-left: auto; }
 [data-tile="compact"] .ext-toolbar .ext-search,
@@ -91,15 +90,15 @@
 .ext-split > * > .ext-section:first-child > .ext-section-head { min-height: 28px; }
 .ext-side .ext-facts-aligned { grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr); }
 .ext-side .ext-tag-chips { margin: 8px 0 0; }
-.ext-split-even { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 20px; }
-.ext-split-even > .section { margin: 0 0 8px; }
+.ext-split-even { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 24px; }
+.ext-split-even > .section { margin: 0; }
+.ext-split > * > .section:last-child { margin-bottom: 0; }
 /* A side block that comes before the main column once they stack. */
 .ext-split:has(> .ext-side-first) { grid-template-rows: auto 1fr; }
 .ext-split:has(> .ext-side-first) > .ext-main { grid-column: 1; grid-row: 1 / span 2; }
 .ext-split > .ext-side-first { grid-column: 2; }
-.ext-side-first > .section { margin-bottom: 0; }
 @container ext-view (max-width: 760px) {
-  .ext-split, .ext-split-even { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .ext-split, .ext-split-even { grid-template-columns: minmax(0, 1fr); }
   .ext-split-facts-first > .ext-side { order: -1; }
   .ext-split:has(> .ext-side-first) { grid-template-rows: none; }
   .ext-split:has(> .ext-side-first) > .ext-main, .ext-split > .ext-side-first { grid-column: 1; grid-row: auto; }
@@ -140,7 +139,7 @@
    being studied. Nothing inside it takes another tint. */
 .ext-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 16px; border-radius: var(--radius-lg); background: var(--surface); overflow-wrap: anywhere; }
 /* A heading inside a view, quieter than a section's own. */
-.ext-subhead { margin: 0 0 8px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.ext-subhead { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .ext-mono { font-family: var(--font-mono); font-size: var(--text-sm); }
 /* Code or other text kept as written, on a tint, scrolling sideways. */
 .ext-code { margin: 0 0 12px; padding: 12px; overflow-x: auto; border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; white-space: pre; tab-size: 2; }
@@ -259,7 +258,7 @@ details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0;
 .ext-form > header.ext-form-head h1 { flex: 1; min-width: 0; font-size: var(--text-page-title); overflow-wrap: anywhere; }
 .ext-form-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
 .ext-form-group > legend { padding: 0; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
-.ext-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; }
+.ext-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .section > .ext-section-head > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
 .section > .ext-section-head .count { font-weight: 400; color: var(--ink-3); }
 /* ui.mentions with an empty `empty` takes its heading away with it. */

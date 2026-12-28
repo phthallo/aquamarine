@@ -4,7 +4,7 @@
 const COLLECTION = "recipes";
 
 aquamarine.ui.style(`
-.recipe-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin: 4px 0 20px; font-variant-numeric: tabular-nums; }
+.recipe-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 16px; font-variant-numeric: tabular-nums; }
 .recipe-bar > .ext-toggle { margin-left: auto; }
 .recipe-fact { white-space: nowrap; }
 .recipe-scaler { display: inline-flex; align-items: center; gap: 4px; }
@@ -28,7 +28,7 @@ aquamarine.ui.style(`
 [data-tile="compact"] .recipe-scaler { margin-left: -14px; gap: 0; }
 .recipe-photo:not(.recipe-lead *) { max-width: 420px; }
 [data-tile="compact"] .recipe-facts { flex-basis: 100%; }
-:is([data-tile="compact"], [data-tile="medium"]) .recipe-body { grid-template-columns: 1fr; gap: 20px; }
+:is([data-tile="compact"], [data-tile="medium"]) .recipe-body { grid-template-columns: 1fr; gap: 24px; }
 :is([data-tile="compact"], [data-tile="medium"]) .recipe-ingredients { position: static; }
 .recipe-checks { margin: 0; }
 .recipe-step-text { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: baseline; align-content: center; cursor: pointer; }

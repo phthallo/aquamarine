@@ -225,7 +225,8 @@
 .menu-scope { display: contents; }
 /* Groups fields to disable them together, without a box of its own. */
 fieldset.plain { display: contents; }
-fieldset.plain:disabled :is(input, textarea, select, .check, [role="switch"] + *) { opacity: 0.6; cursor: not-allowed; }
+fieldset.plain:disabled :is(input, textarea, select, .check) { opacity: 0.6; cursor: not-allowed; }
+fieldset.plain:disabled [role="switch"] + * { cursor: not-allowed; }
 fieldset.plain:disabled ::placeholder { color: transparent; }
 .settings .row.flash { animation: row-flash 1.6s var(--ease-out); }
 @keyframes row-flash { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } }
