@@ -1183,7 +1183,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   const done = isClosed(task);
                   return (
                     <div
-                      class={`block task${done ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}${short(block) ? " short" : ""}${notSaved(block.item) ? " not-saved" : ""}`}
+                      class={`block task${done ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}${short(block) ? " short" : ""}${block.end.getTime() - block.start.getTime() <= 15 * 60_000 ? " quarter" : ""}${notSaved(block.item) ? " not-saved" : ""}`}
                       data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                       style={blockBox(block)}
                       title={`${task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
