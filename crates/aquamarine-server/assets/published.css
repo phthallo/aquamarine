@@ -195,3 +195,4 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published-lock button { margin-top: 8px; min-height: var(--btn-h); font: inherit; font-weight: 500; padding: 0 12px; color: var(--accent-ink); background: var(--accent); border: 1px solid transparent; border-radius: var(--radius-key); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .published-lock button:hover { background: color-mix(in srgb, var(--accent-ledge) 15%, var(--accent)); } }
 .published-lock button:active { background: color-mix(in srgb, var(--accent-ledge) 30%, var(--accent)); }
+@media (pointer: coarse) { .published-lock :is(input, button) { min-height: 44px; } }
