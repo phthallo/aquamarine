@@ -142,11 +142,16 @@ export function canPutOff(store: Store, key: string): boolean {
   }
 }
 
-// "Added 2 tasks" for the set titled "Add 2 tasks".
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// "Added 2 tasks, changed 1 event" for the set titled "Add 2 tasks, change 1
+// event". A title with a name in quotes is one change.
 export function acceptedText(title: string) {
   const [verb = "", ...rest] = title.split(" ");
   const past = verb === "Check" ? "accepted" : PAST[verb];
-  return past ? `${past.charAt(0).toUpperCase()}${past.slice(1)} ${rest.join(" ")}` : `Accepted “${title}”`;
+  if (!past) return `Accepted “${title}”`;
+  const what = rest.join(" ");
+  return `${upper(past)} ${title.includes("“") ? what : what.replace(/, ([a-z]+(?: back| off)?)(?= \d)/g, (_, next: string) => `, ${PAST[upper(next)] ?? "accepted"}`)}`;
 }
 
 const TITLES = ".uc-label, .needs-question, .reply-title, .stuck-title, .pp-title, .needs-text";

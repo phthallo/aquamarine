@@ -1244,7 +1244,7 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
   const needs = useNeeds();
   const { store, question: q } = untrack(() => ({ store: props.store, question: props.question }));
   const { id, question: { text: title, options, about } } = q;
-  const [ref, primary] = usePrimary(laterKey.question(id));
+  const [ref] = usePrimary(laterKey.question(id));
   const reply = replyTo(store, q);
   const [busy, setBusy] = reply.busy;
   const { unsaved } = reply;
@@ -1299,7 +1299,7 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
         <div class="needs-actions">
           <Show when={!gone()} fallback={discard()}>
             <For each={options}>{(option, i) => (
-              <Button variant={i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
+              <Button variant="outline" size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
             )}</For>
             <Button variant="ghost" size="sm" data-key="e" onClick={() => { if (props.open?.() || reply.open(card()!)) return; pressed = true; setTyping(true); }}>Reply</Button>
             <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
