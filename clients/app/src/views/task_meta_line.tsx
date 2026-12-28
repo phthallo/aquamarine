@@ -24,16 +24,20 @@ export function TaskMetaLine(props: { parts: MetaItem[]; hideProject?: boolean |
   );
 }
 
+export function ProjectName(props: { project: Extract<MetaPart, { kind: "project" }>["project"] }) {
+  return (
+    <span class="project-link" data-project={props.project.id} data-ref={`project:${props.project.id}`} ref={(el) => tip(el, () => props.project.name)}>
+      <span class={props.project.color ? `dot c-${props.project.color}` : "dot"} /><span class="name">{props.project.name}</span>
+    </span>
+  );
+}
+
 function part(p: MetaItem) {
   switch (p.kind) {
     case "planned": return <span class={p.late ? "vday late" : "vday"}>{p.text}</span>;
     case "due": return <span class={p.late ? "vday due late" : "vday due"}>{p.text}</span>;
     case "subtasks": return <span ref={(el) => tip(el, () => "Subtasks done")}>{p.text}</span>;
-    case "project": return (
-      <span class="project-link" data-project={p.project.id} data-ref={`project:${p.project.id}`} ref={(el) => tip(el, () => p.project.name)}>
-        <span class={p.project.color ? `dot c-${p.project.color}` : "dot"} /><span class="name">{p.project.name}</span>
-      </span>
-    );
+    case "project": return <ProjectName project={p.project} />;
     case "tag": return <span class="tag-link" data-tag={p.tag}>#{p.tag}</span>;
     case "source": return <button type="button" class="meta-source" ref={(el) => tip(el, () => "Open the journal entry")} onClick={(e) => { e.stopPropagation(); p.onOpen(); }}>{p.text}</button>;
     default: return <span>{p.text}</span>;

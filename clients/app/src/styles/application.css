@@ -671,8 +671,6 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcard .vtitle { font-size: var(--text-base); line-height: 1.35; display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; }
 .vcard.done .vtitle { color: var(--ink-3); text-decoration: line-through; }
 .vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: var(--text-xs); color: var(--ink-2); margin-top: 3px; align-items: center; }
-/* A long project name is cut to the card; the chip's title has it whole. */
-.vcard .vmeta .chip.proj { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .vcard .late, .vcol > h2 .late { color: var(--ink); font-weight: 600; }
 /* views/task_meta_line.tsx: the quiet line under a task's title in note task
    rows and Lists rows. Each part after the first draws its own "·", so a
@@ -686,9 +684,9 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .meta-line > *::before { content: "·"; display: inline-block; flex: none; width: 18px; margin-left: -18px; text-align: center; color: var(--ink-3); font-weight: 400; }
 .meta-line .due.late, .meta-line .vday.late { color: var(--ink); font-weight: 600; }
 /* A long project name ends in an ellipsis; the title has it whole. */
-.meta-line .project-link { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
-.meta-line .project-link > .dot { flex: none; width: 7px; height: 7px; margin-right: 5px; }
-.meta-line .project-link > .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-link { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.project-link > .dot { flex: none; width: 7px; height: 7px; margin-right: 5px; }
+.project-link > .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta-line .meta-source { margin: 0; padding: 0 0 0 18px; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .meta-line .meta-source:hover { color: var(--ink); text-decoration: underline; } }
 .vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: var(--text-xs); }
