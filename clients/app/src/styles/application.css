@@ -505,7 +505,8 @@ details[open] > summary::before { content: "▾ "; }
 .btn-danger { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
 @media (hover: hover) and (pointer: fine) {
   .btn:not(.btn-quiet, .btn-primary, .btn-danger, :disabled, [aria-pressed="true"]):hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); text-decoration: none; }
-  :is(.btn-primary, .btn-danger):not(:disabled):hover { filter: brightness(1.08); text-decoration: none; }
+  :is(.btn-primary, .ui-key-accent):not(:disabled):hover { background: color-mix(in srgb, var(--accent-ledge) 15%, var(--accent)); text-decoration: none; }
+  .btn-danger:not(:disabled):hover { filter: brightness(1.08); text-decoration: none; }
 }
 :is(.btn:not(.btn-quiet, .btn-primary, .btn-danger), .ui-key:not(.ui-key-accent, .ui-key-danger)):not(:disabled):active { background: var(--key-pressed); color: var(--key-pressed-ink); }
 :is(.btn-primary, .ui-key-accent):not(:disabled):active { background: color-mix(in srgb, var(--accent-ledge) 30%, var(--accent)); }
