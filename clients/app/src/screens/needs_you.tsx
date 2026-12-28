@@ -18,7 +18,7 @@ import { hostFor } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { attempt, notice } from "../notify";
 import { causeOf, fixOf } from "../run_result";
-import { hideUntilSent, summaryText, type BulkVerb } from "../ai_session";
+import { hideUntilSent, kindSummary, summaryText, type BulkVerb } from "../ai_session";
 import { fmtDate, localDay, noteTitle } from "../format";
 import { dayOf } from "../zone";
 import { pageOf } from "../filing";
@@ -301,7 +301,9 @@ function Waiting(props: NeedsProps) {
     if (!made.length || props.store.stale(generation)) return;
     const undoable = made.filter((a) => a.undoable);
     const asked = oldInstruction(made[0]);
-    const text = asked ? `Removed ${asked}` : acceptedText(setTitle(props.store, made));
+    const title = setTitle(props.store, made);
+    const byKind = title === kindSummary(made, false, ", ");
+    const text = asked ? `Removed ${asked}` : byKind ? kindSummary(made, true, ", ") : acceptedText(title);
     const undo = undoable.length ? () => bulk(`${key}:undo`, undoable, "undo") : undefined;
     if (of) say(text, undo);
     else addLine({ key: `needs:${made.map((a) => a.id).join(",")}`, agent, text, ...(undo && { undo }) }, of);
@@ -1244,7 +1246,7 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
   const needs = useNeeds();
   const { store, question: q } = untrack(() => ({ store: props.store, question: props.question }));
   const { id, question: { text: title, options, about } } = q;
-  const [ref, primary] = usePrimary(laterKey.question(id));
+  const [ref] = usePrimary(laterKey.question(id));
   const reply = replyTo(store, q);
   const [busy, setBusy] = reply.busy;
   const { unsaved } = reply;
@@ -1299,7 +1301,7 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
         <div class="needs-actions">
           <Show when={!gone()} fallback={discard()}>
             <For each={options}>{(option, i) => (
-              <Button variant={i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
+              <Button variant="outline" size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
             )}</For>
             <Button variant="ghost" size="sm" data-key="e" onClick={() => { if (props.open?.() || reply.open(card()!)) return; pressed = true; setTyping(true); }}>Reply</Button>
             <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
