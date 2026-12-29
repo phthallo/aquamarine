@@ -12,6 +12,7 @@ pub mod estimate;
 #[cfg(feature = "dates")]
 pub mod facts;
 pub mod failure;
+pub mod found_order;
 #[cfg(feature = "dates")]
 pub mod ics;
 pub mod identity;

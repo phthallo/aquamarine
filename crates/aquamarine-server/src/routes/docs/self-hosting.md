@@ -195,7 +195,7 @@ Check: `docker compose logs aquamarine | grep "push notifications are off"` prin
 
 ## Search by meaning
 
-This is being built, and search doesn't use it yet. Turning it on only prepares notes for it: a small model in a container of its own turns the notes and canvases of the workspaces you list into vectors, lists of numbers that are close together when texts mean something similar. It's off by default.
+With this, the assistant and MCP clients also find notes that say the same in other words. The Search screen doesn't change. A small model in a container of its own turns the notes and canvases of the workspaces you list into vectors, lists of numbers that are close together when texts mean something similar. It does the same with the query of each search by the assistant or an MCP client. If the container is down or slow, they search by words only. It's off by default.
 
 It needs 2 GB of RAM in all. The container can't reach the internet, and the server sends it notes over a network that only the two share. The first run over many notes takes hours and uses up to one processor.
 

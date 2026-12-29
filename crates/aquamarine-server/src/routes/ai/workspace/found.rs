@@ -4,16 +4,18 @@
 use std::collections::{HashMap, HashSet};
 use std::pin::pin;
 
+use aquamarine_core::found_order;
 use aquamarine_core::note_search::{self, Query, Scan, Weights};
+use aquamarine_core::note_write::{self, passages::Passage};
 use futures_util::{Stream, TryStreamExt};
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::{Semaphore, SemaphorePermit, mpsc};
 use uuid::Uuid;
 
 use super::{RESULT_LIMIT, compact, listed, searched, serialized};
-use crate::ApiError;
+use crate::meaning::{self, Asked, Part, Question};
 use crate::routes::calendar;
 use crate::routes::extensions::{self, Install};
 use crate::routes::identity::PROJECT_SHOWN;
@@ -21,6 +23,7 @@ use crate::routes::pages::canvas;
 use crate::routes::tasks::Ws;
 use crate::routes::views;
 use crate::routes::web_read::marked_untrusted;
+use crate::{ApiError, params};
 
 pub(crate) mod conversations;
 
@@ -40,6 +43,13 @@ const FIELD_CHARS: usize = 400;
 /// The most words that `absent` names, and the most characters of one.
 const ABSENT_WORDS: usize = 20;
 const ABSENT_CHARS: usize = 40;
+/// How many times as many notes as it needs a search by meaning reads at most.
+const MOST_BATCHES: usize = 10;
+/// The longest heading that a result names in what to call.
+const HEADING_CHARS: usize = 200;
+/// Added to `inexact` and `absent` when notes were found by meaning.
+const NEAREST: &str = " Notes marked meaning are only the nearest there are. If their passages don't say it, also when read whole where they end in …, it wasn't found. Then search again in the words that the results use.";
+const IN_OTHER_WORDS: &str = " A code, number or quoted phrase among them was not found. For another word, a passage that says the same in other words counts.";
 /// What `search` reads, besides extension records: each family's read scope,
 /// and its collection when that can be end-to-end encrypted.
 const FAMILIES: [(&str, &str, &str); 5] = [
@@ -279,18 +289,23 @@ pub(in crate::routes::ai) async fn turn() -> Option<SemaphorePermit<'static>> {
 /// What each record that matched lacks of the query, as [`Scan::lacks`] has it.
 type Lacks = HashMap<Uuid, Vec<usize>>;
 
-fn lacks_of<'l>(lacks: &'l Lacks, record: &Value) -> Option<&'l Vec<usize>> {
-    lacks.get(&record["id"].as_str()?.parse().ok()?)
+fn id_of(record: &Value) -> Option<Uuid> {
+    record.get("id")?.as_str()?.parse().ok()
 }
 
-/// Whether records matched and none exactly, also with the fields in `listed`,
-/// which no scan read.
+fn lacks_of<'l>(lacks: &'l Lacks, record: &Value) -> Option<&'l Vec<usize>> {
+    lacks.get(&id_of(record)?)
+}
+
+/// Whether records matched, or some are `meant`, and none exactly, also with the
+/// fields in `listed`, which no scan read.
 pub(super) fn inexact<'v>(
     query: &Query,
     lacks: &Lacks,
+    meant: bool,
     mut listed: impl Iterator<Item = &'v Value>,
 ) -> bool {
-    !lacks.is_empty()
+    (meant || !lacks.is_empty())
         && !lacks.values().any(Vec::is_empty)
         && !listed.any(|record| {
             lacks_of(lacks, record).is_some_and(|lacks| query.completes(lacks, &texts(record)))
@@ -299,11 +314,38 @@ pub(super) fn inexact<'v>(
 
 /// Gives each of `notes` its `match`. It comes after [`inexact`] and the look
 /// for absent words, which would read it as text.
-pub(super) fn add_match(notes: &mut [Value], lacks: &Lacks) {
+pub(super) fn add_match(notes: &mut [Value], lacks: &Lacks, meant: &HashMap<Uuid, Part>) {
     for note in notes {
-        let exact = lacks_of(lacks, note).is_some_and(Vec::is_empty);
-        note["match"] = json!(if exact { "exact" } else { "words" });
+        let by_meaning = id_of(note).is_some_and(|id| meant.contains_key(&id));
+        note["match"] = json!(match lacks_of(lacks, note) {
+            Some(lacks) if lacks.is_empty() => "exact",
+            _ if by_meaning => "meaning",
+            _ => "words",
+        });
     }
+}
+
+/// SQL for the notes in `p` that a caller who may read the notes of workspace
+/// `$1` may read, narrowed by `clause`. Words, meaning, passages and the counts
+/// all go by it, so what a caller may not read is left out here.
+fn readable(clause: &str) -> String {
+    format!("p.account_id = $1 AND ({clause})")
+}
+
+/// What search by meaning has for the `query` of `search` or `notes_list`.
+/// The caller holds no connection and no [`turn`] yet.
+pub(in crate::routes::ai) async fn asked(
+    pool: &PgPool,
+    account: Uuid,
+    name: &str,
+    args: &Map<String, Value>,
+    reads_notes: bool,
+) -> Result<Asked, ApiError> {
+    if !reads_notes || !matches!(name, "search" | "notes_list") {
+        return Ok(Asked::Off);
+    }
+    let query = args.get("query").map(params::to_s).unwrap_or_default();
+    Ok(meaning::ask(pool, account, &searched(&query)).await?)
 }
 
 /// The records a scan found, best first, and what cuts their text to the
@@ -319,6 +361,10 @@ pub(in crate::routes::ai) struct Notes {
     pub(super) lacks: Lacks,
     pub(super) query: Query,
     weights: Weights,
+    /// The passages of the notes that have their place by meaning.
+    pub(super) meant: HashMap<Uuid, Part>,
+    /// What the answer says of search by meaning itself.
+    said: Option<String>,
 }
 
 /// The records `sql` reads, best match first. It selects `id`, `title`,
@@ -373,6 +419,8 @@ async fn scan(
             lacks,
             query,
             weights,
+            meant: HashMap::new(),
+            said: None,
         })
     });
     let mut rows = pin!(rows);
@@ -413,11 +461,132 @@ pub(in crate::routes::ai) async fn notes(
     limit: usize,
 ) -> Result<Notes, sqlx::Error> {
     let sql = format!(
-        "SELECT id, title, {} AS text, kind = 'page' AS daily FROM pages \
-         WHERE account_id = $1 AND {clause} ORDER BY updated_at DESC",
-        canvas::SEARCHED_BODY
+        "SELECT id, title, {} AS text, kind = 'page' AS daily FROM pages p \
+         WHERE {} ORDER BY updated_at DESC",
+        canvas::SEARCHED_BODY,
+        readable(clause)
     );
     ranked(conn, account, query, &sql, limit).await
+}
+
+/// [`notes`], with those that are near in meaning where search by meaning has
+/// something to go on.
+pub(super) async fn notes_and_near(
+    conn: &mut PgConnection,
+    account: Uuid,
+    query: Query,
+    clause: &str,
+    limit: usize,
+    asked: &Asked,
+) -> Result<Notes, sqlx::Error> {
+    let Asked::Vector(question) = asked else {
+        let mut found = notes(conn, account, query, clause, limit).await?;
+        if matches!(asked, Asked::Away) {
+            found.said = Some("Searched by words only, meaning is not available.".into());
+        }
+        return Ok(found);
+    };
+    let mut found = notes(conn, account, query, clause, usize::MAX).await?;
+    let mut parts = near(conn, account, question, clause, limit).await?;
+    let near: Vec<Uuid> = parts.iter().map(|(id, _)| *id).collect();
+    let is_exact = |id: &Uuid| found.lacks.get(id).is_some_and(Vec::is_empty);
+    let exact: Vec<Uuid> = found.ids.iter().copied().filter(is_exact).collect();
+    let order = found_order::order(&exact, &near, &found.ids, limit);
+    let by_meaning = |id: &Uuid| order.contains(&(*id, true)) && !is_exact(id);
+    parts.retain(|(id, _)| by_meaning(id));
+    found.meant = parts.into_iter().collect();
+    found.ids = order.into_iter().map(|(id, _)| id).collect();
+    let (ready, all) = meaning::ready(conn, account, question, &readable(clause)).await?;
+    if ready < all {
+        found.said = Some(format!(
+            "{ready} of {all} notes are ready for meaning. Only words can find the others."
+        ));
+    }
+    Ok(found)
+}
+
+/// The `limit` notes nearest to the question, each with the nearest of the
+/// passages that it still has. One without any is left out.
+async fn near(
+    conn: &mut PgConnection,
+    account: Uuid,
+    question: &Question,
+    clause: &str,
+    limit: usize,
+) -> Result<Vec<(Uuid, Part)>, sqlx::Error> {
+    let mut rest = meaning::nearest(conn, account, question, &readable(clause)).await?;
+    let mut found: Vec<(Uuid, Part)> = Vec::new();
+    // Nearly always one batch: more only when notes were changed since.
+    for _ in 0..MOST_BATCHES {
+        let Some((_, next)) = rest.first() else { break };
+        // A note whose nearest passage is gone can come after the next ones.
+        if found.len() >= limit && found[limit - 1].1.near >= next[0].near {
+            break;
+        }
+        let batch: Vec<_> = rest.drain(..limit.min(rest.len())).collect();
+        let ids = batch.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let texts = texts_of(conn, account, clause, &ids).await?;
+        for (id, parts) in batch {
+            let Some(text) = texts.get(&id) else { continue };
+            if let Some((part, _)) = text.present(question, id, &parts) {
+                found.push((id, part.clone()));
+            }
+        }
+        found.sort_by(|a, b| b.1.near.total_cmp(&a.1.near).then(a.0.cmp(&b.0)));
+    }
+    found.truncate(limit);
+    Ok(found)
+}
+
+/// A note as it is now.
+struct Text {
+    title: String,
+    /// What the search by words reads.
+    text: String,
+    /// The JSON of a canvas.
+    canvas: Option<String>,
+}
+
+impl Text {
+    fn present<'p>(
+        &self,
+        question: &Question,
+        id: Uuid,
+        parts: &'p [Part],
+    ) -> Option<(&'p Part, Passage)> {
+        let body = self.canvas.as_ref().unwrap_or(&self.text);
+        question.present(id, parts, &self.title, body, self.canvas.is_some())
+    }
+}
+
+/// Those of the notes `ids` that may still be read.
+async fn texts_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    clause: &str,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Text>, sqlx::Error> {
+    let sql = format!(
+        "SELECT id, title, {} AS text, CASE WHEN kind = 'canvas' THEN body END AS canvas \
+         FROM pages p WHERE {} AND id = ANY($2)",
+        canvas::SEARCHED_BODY,
+        readable(clause)
+    );
+    let rows = sqlx::query(&sql).bind(account).bind(ids);
+    let rows = rows.fetch_all(conn).await?;
+    let text = |row: &PgRow, name| -> Result<String, sqlx::Error> {
+        Ok(row.try_get::<Option<String>, _>(name)?.unwrap_or_default())
+    };
+    rows.iter()
+        .map(|row| {
+            let note = Text {
+                title: text(row, "title")?,
+                text: text(row, "text")?,
+                canvas: row.try_get("canvas")?,
+            };
+            Ok((row.try_get("id")?, note))
+        })
+        .collect()
 }
 
 /// The notes that `clause` allows, and the `events` and `tasks`, that share a
@@ -434,8 +603,9 @@ pub(in crate::routes::ai) async fn with_records(
 ) -> Result<Notes, sqlx::Error> {
     let mut sql = format!(
         "SELECT id, title, {} AS text, kind = 'page' AS daily, 0 AS family, false AS later, \
-         -extract(epoch FROM updated_at) AS place FROM pages WHERE account_id = $1 AND {clause}",
-        canvas::SEARCHED_BODY
+         -extract(epoch FROM updated_at) AS place FROM pages p WHERE {}",
+        canvas::SEARCHED_BODY,
+        readable(clause)
     );
     if events {
         let shown = calendar::shown(conn, account, "e.id").await?;
@@ -489,59 +659,76 @@ impl Notes {
         words.join(" ")
     }
 
-    /// Gives each of the `found` notes the `passage` that matched and the
-    /// `heading` it is under. The rest of the answer has `taken` characters.
+    /// Adds to `remarks` what search by meaning changes in them.
+    pub(super) fn add_meaning(&self, remarks: &mut Map<String, Value>) {
+        if let Some(said) = &self.said {
+            remarks.insert("meaning".into(), json!(said));
+        }
+        for (name, more) in [("inexact", NEAREST), ("absent", IN_OTHER_WORDS)] {
+            if let Some(Value::String(text)) = remarks.get_mut(name)
+                && !self.meant.is_empty()
+            {
+                *text += more;
+            }
+        }
+    }
+
+    /// Reads the `found` notes again, by the same `clause`, and takes off those
+    /// that may no longer be read. Gives each the `passage` that matched, and
+    /// the `heading` it is under, or for one found by meaning how to `read`
+    /// around it. The rest of the answer has `taken` characters.
     pub(super) async fn read_passages(
         &self,
         conn: &mut PgConnection,
         account: Uuid,
-        found: &mut [Value],
+        clause: &str,
+        asked: &Asked,
+        found: &mut Vec<Value>,
         taken: usize,
     ) -> Result<(), ApiError> {
-        let rows = sqlx::query(&format!(
-            "SELECT id::text AS id, kind = 'canvas' AS canvas, {} AS text FROM pages \
-             WHERE account_id = $1 AND id = ANY($2)",
-            canvas::SEARCHED_BODY
-        ))
-        .bind(account)
-        .bind(&self.ids)
-        .fetch_all(&mut *conn)
-        .await?;
-        let mut texts: HashMap<&str, (bool, &str)> = HashMap::new();
-        for row in &rows {
-            let text: Option<&str> = row.try_get("text")?;
-            texts.insert(
-                row.try_get("id")?,
-                (row.try_get("canvas")?, text.unwrap_or_default()),
-            );
+        let mut texts = texts_of(conn, account, clause, &self.ids).await?;
+        let mut near = HashMap::new();
+        if let Asked::Vector(question) = asked {
+            for (id, part) in &self.meant {
+                let text = texts.get(id);
+                let part = std::slice::from_ref(part);
+                match text.and_then(|text| text.present(question, *id, part)) {
+                    Some((_, passage)) => {
+                        near.insert(*id, passage);
+                    }
+                    // It was changed since its place was found.
+                    None => {
+                        texts.remove(id);
+                    }
+                }
+            }
         }
-        self.add_passages(found, texts, taken);
+        found.retain(|note| id_of(note).is_some_and(|id| texts.contains_key(&id)));
+        self.add_passages(found, &texts, &near, taken);
         Ok(())
     }
 
-    /// Gives each of the `found` notes its `passage`, while there is room.
-    /// `texts` has each note's text by id, and whether it is a canvas. Every
-    /// clip is marked, since its title is outside text too.
+    /// Gives each of the `found` notes its `passage`, while there is room; one
+    /// that is `near` always gets it. Every clip is marked, since its title is
+    /// outside text too.
     fn add_passages(
         &self,
         found: &mut [Value],
-        mut texts: HashMap<&str, (bool, &str)>,
+        texts: &HashMap<Uuid, Text>,
+        near: &HashMap<Uuid, Passage>,
         taken: usize,
     ) {
+        let text_of = |note: &Value| id_of(note).and_then(|id| Some((id, texts.get(&id)?)));
         for note in found.iter_mut() {
-            let id = note.get("id").and_then(Value::as_str).unwrap_or_default();
-            if texts
-                .get(id)
-                .is_some_and(|(_, text)| marked_untrusted(text))
-            {
+            if text_of(note).is_some_and(|(_, note)| marked_untrusted(&note.text)) {
                 note["untrusted"] = json!(true);
             }
         }
         let listed: usize = found.iter().map(size).sum();
         let mut left = PASSAGES_CHARS.min(ANSWER_CHARS.saturating_sub(listed + taken));
+        let mut full = false;
         for (n, note) in found.iter_mut().enumerate() {
-            let id = note.get("id").and_then(Value::as_str).unwrap_or_default();
-            let Some((canvas, text)) = texts.remove(id) else {
+            let Some((id, text)) = text_of(note) else {
                 continue;
             };
             let limit = if n < FULL_PASSAGES {
@@ -549,22 +736,59 @@ impl Notes {
             } else {
                 SHORT_PASSAGE_CHARS
             };
-            if left < limit {
-                break;
-            }
-            let Some(passage) = note_search::passage(&self.query, &self.weights, text, limit)
-            else {
-                continue;
-            };
+            full |= left < limit;
             let before = size(note);
-            note["passage"] = json!(passage.text);
-            // A canvas is read whole, not by heading.
-            if let Some(heading) = passage.heading.filter(|_| !canvas) {
-                note["heading"] = json!(heading);
+            if let Some(passage) = near.get(&id) {
+                note["passage"] = json!(self.part(&passage.text[passage.start..], limit));
+                note["read"] = around(id, text, passage);
+            } else if full {
+                continue;
+            } else if let Some(passage) =
+                note_search::passage(&self.query, &self.weights, &text.text, limit)
+            {
+                note["passage"] = json!(passage.text);
+                // A canvas is read whole, not by heading.
+                if let Some(heading) = passage.heading.filter(|_| text.canvas.is_none()) {
+                    note["heading"] = json!(heading);
+                }
             }
             left = left.saturating_sub(size(note) - before);
         }
     }
+
+    /// `text`, a passage near in meaning, cut to `limit` characters: where words
+    /// of the query are, or else its start. "…" says that it was cut.
+    fn part(&self, text: &str, limit: usize) -> String {
+        if text.chars().count() <= limit {
+            return text.into();
+        }
+        let part = note_search::passage(&self.query, &self.weights, text, limit - 1);
+        let part = part.map_or_else(|| text.chars().take(limit - 1).collect(), |p| p.text);
+        format!("{}…", part.trim_end())
+    }
+}
+
+/// The call that reads the text around `passage` of note `id`: its section,
+/// where its heading leads there, or else the note.
+fn around(id: Uuid, note: &Text, passage: &Passage) -> Value {
+    let mut arguments = json!({ "id": id });
+    let lines = passage.text[passage.start..].lines();
+    let said: Vec<&str> = lines
+        .skip_while(|line| line.trim().is_empty() || line.starts_with('#'))
+        .collect();
+    let leads = |heading: &str| {
+        let section = note_write::section(&note.text, heading);
+        section.is_ok_and(|section| section.contains(&said.join("\n")))
+    };
+    let heading = &passage.heading;
+    if note.canvas.is_none()
+        && !heading.is_empty()
+        && heading.chars().count() <= HEADING_CHARS
+        && leads(heading)
+    {
+        arguments["heading"] = json!(heading);
+    }
+    json!({ "tool": "notes_get", "arguments": arguments })
 }
 
 /// `search`: the families whose read scope `reads` allows; the in-app
@@ -574,22 +798,23 @@ pub(in crate::routes::ai) async fn search(
     ws: &Ws,
     text: &str,
     reads: impl Fn(&str) -> bool,
+    asked: &Asked,
 ) -> Result<Value, ApiError> {
     let account = ws.account_id;
     let text = searched(text);
     let query = || Query::new(&text, ws.date_order);
     let mut words = query().absent_in("");
     let mut lacks = Lacks::new();
-    let pages = if reads("read:notes") {
-        let notes = notes(conn, account, query(), "archived_at IS NULL", 20).await?;
-        words.retain(|word| notes.absent.contains(word));
-        let mut pages = listed(conn, ws, None, &notes.ids).await?;
-        notes.read_passages(conn, account, &mut pages, 0).await?;
-        lacks.extend(notes.lacks);
-        pages
-    } else {
-        Vec::new()
-    };
+    let clause = "archived_at IS NULL";
+    let mut notes = None;
+    let mut pages = Vec::new();
+    if reads("read:notes") {
+        let matched = notes_and_near(conn, account, query(), clause, 20, asked).await?;
+        words.retain(|word| matched.absent.contains(word));
+        pages = listed(conn, ws, None, &matched.ids).await?;
+        lacks.extend(matched.lacks.clone());
+        notes = Some(matched);
+    }
     let mut found = vec![("pages", pages)];
     let projects = format!(
         "SELECT id, name AS title, array_to_string(other_names, E'\\n') AS text, \
@@ -667,11 +892,19 @@ pub(in crate::routes::ai) async fn search(
         words.retain(|word| lacks.contains(word));
     }
     let listed = found.iter().flat_map(|(_, records)| records);
-    let none = inexact(&query(), &lacks, listed).then_some("Nothing");
+    let meant = notes.as_ref().is_some_and(|notes| !notes.meant.is_empty());
+    let none = inexact(&query(), &lacks, meant, listed).then_some("Nothing");
     let others = "archived notes";
-    let remarks = remarks(conn, account, &words, none, &families, others, reads).await?;
+    let mut remarks = remarks(conn, account, &words, none, &families, others, reads).await?;
+    if let Some(notes) = &notes {
+        let pages = &mut found[0].1;
+        notes
+            .read_passages(conn, account, clause, asked, pages, 0)
+            .await?;
+        notes.add_meaning(&mut remarks);
+        add_match(pages, &notes.lacks, &notes.meant);
+    }
     let taken: usize = remarks.values().map(size).sum();
-    add_match(&mut found[0].1, &lacks);
     let cut = fit(&mut found, &query(), ANSWER_CHARS - taken);
     let mut answer: Map<String, Value> = found
         .into_iter()
@@ -745,10 +978,12 @@ mod tests {
             .iter()
             .map(|id| json!({ "id": id, "title": "Clip" }))
             .collect();
-        let texts = named
-            .iter()
-            .map(|id| (id.as_str(), (false, text.as_str())))
-            .collect();
+        let note = || Text {
+            title: "Clip".into(),
+            text: text.clone(),
+            canvas: None,
+        };
+        let texts = ids.iter().map(|id| (*id, note())).collect();
         let notes = Notes {
             ids,
             parts: Vec::new(),
@@ -757,8 +992,10 @@ mod tests {
             lacks: HashMap::new(),
             query,
             weights,
+            meant: HashMap::new(),
+            said: None,
         };
-        notes.add_passages(&mut found, texts, 0);
+        notes.add_passages(&mut found, &texts, &HashMap::new(), 0);
         assert!(found[0]["passage"].is_string());
         assert!(found[29]["passage"].is_null());
         for note in &found {

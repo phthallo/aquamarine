@@ -166,7 +166,7 @@ pub(super) fn call_tool(ws: &Workspace, name: &str, arguments: Value) -> Result<
 
 /// A tool result's `structuredContent`, which must equal its parsed text
 /// (a list's text is the bare array, its structured content `{items}`).
-fn structured(resp: &Resp) -> Result<Value, String> {
+pub(super) fn structured(resp: &Resp) -> Result<Value, String> {
     if resp.at("/result/isError") != &json!(false) {
         return Err(format!("the tool answered {}", excerpt(&resp.body)));
     }

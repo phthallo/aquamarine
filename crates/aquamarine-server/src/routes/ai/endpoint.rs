@@ -1182,10 +1182,14 @@ async fn call(
                 .map(alone);
         }
         "search" => {
+            let reads_notes = caller.allowed("read:notes");
+            let asked =
+                workspace::found::asked(pool, ws.account_id, name, &args, reads_notes).await?;
             let _turn = workspace::found::turn().await;
             let mut conn = pool.acquire().await?;
             let query = args.get("query").map(params::to_s).unwrap_or_default();
-            let found = workspace::search(&mut conn, &ws, &query, |s| caller.allowed(s)).await;
+            let reads = |scope: &str| caller.allowed(scope);
+            let found = workspace::search(&mut conn, &ws, &query, reads, &asked).await;
             return workspace::reply(found).map(alone);
         }
         about::TOOL => {
@@ -1322,6 +1326,7 @@ async fn call(
             return workspace::reply(proposed).map(alone);
         }
         _ if !tool.write => {
+            let asked = workspace::found::asked(pool, ws.account_id, name, &args, true).await?;
             let query = args.get("query").map(params::to_s).unwrap_or_default();
             let _turn = match name {
                 "notes_list" if !query.is_empty() => workspace::found::turn().await,
@@ -1331,7 +1336,7 @@ async fn call(
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::of(ws.account_id, caller.user.id);
             let keys_from = Some(KeySource::Token(&caller.session));
-            return workspace::run(&mut conn, &ws, keys_from, &mut writes, name, &args)
+            return workspace::run(&mut conn, &ws, keys_from, &mut writes, name, &args, &asked)
                 .await
                 .map(alone);
         }
