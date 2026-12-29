@@ -103,11 +103,30 @@ fn frontmatter(lines: &[&str]) -> usize {
 pub fn headings<'a>(lines: &[&'a str]) -> Vec<(usize, usize, &'a str)> {
     let mut found = Vec::new();
     let mut i = frontmatter(lines);
+    // For ` and ~, the last line that closes a fence of each length, by
+    // length: without it, every fence that never closes reads the whole rest.
+    let mut last_close: [Vec<usize>; 2] = Default::default();
+    for (at, line) in lines.iter().enumerate().skip(i) {
+        for (mark, last) in ['`', '~'].into_iter().zip(&mut last_close) {
+            if fence_closes(line, mark, 3) {
+                let run = line.trim().len();
+                last.resize(last.len().max(run + 1), 0);
+                last[run] = at;
+            }
+        }
+    }
+    for last in &mut last_close {
+        for length in (1..last.len()).rev() {
+            last[length - 1] = last[length - 1].max(last[length]);
+        }
+    }
     while i < lines.len() {
         if let Some((mark, length)) = fence_open(lines[i]) {
-            if let Some(close) = lines[i + 1..]
-                .iter()
-                .position(|l| fence_closes(l, mark, length))
+            let last = &last_close[usize::from(mark == '~')];
+            if last.get(length).is_some_and(|last| *last > i)
+                && let Some(close) = lines[i + 1..]
+                    .iter()
+                    .position(|l| fence_closes(l, mark, length))
             {
                 i += close + 2;
                 continue;
