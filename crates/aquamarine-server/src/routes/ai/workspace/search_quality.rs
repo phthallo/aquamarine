@@ -460,6 +460,7 @@ async fn measure(pool: PgPool) {
 async fn connections(conn: &mut PgConnection, ws: &Ws, record: &str) -> Value {
     let args = json!({ "record": record }).as_object().unwrap().clone();
     let reader = about::Reader {
+        user: Uuid::nil(),
         preferences: &Value::Null,
         allows: &|_| true,
     };
@@ -644,6 +645,7 @@ async fn measure_about(pool: PgPool) {
         );
     }
     let reader = about::Reader {
+        user: Uuid::nil(),
         preferences: &Value::Null,
         allows: &|_| true,
     };

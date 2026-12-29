@@ -701,6 +701,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261227080000_add_ai_instruction_dates.sql"),
     ),
     (
+        "20261227090000",
+        include_str!("../migrations/20261227090000_create_facts.sql"),
+    ),
+    (
         "20261229090000",
         include_str!("../migrations/20261229090000_create_channels.sql"),
     ),
