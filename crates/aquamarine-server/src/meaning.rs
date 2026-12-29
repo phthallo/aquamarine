@@ -304,7 +304,10 @@ async fn work(
         return conn.close().await.map(|()| true);
     }
     let key = tokio::task::spawn_blocking(|| verifier::signing_key("page_passages"));
-    let Ok(key) = key.await else { return Ok(true) };
+    let Ok(key) = key.await else {
+        tracing::warn!("search by meaning: indexing stops, as its signing key can't be made");
+        return Ok(true);
+    };
     let mut indexer = Indexer {
         conn,
         service,
