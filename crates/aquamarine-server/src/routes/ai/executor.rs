@@ -33,6 +33,7 @@ use super::{
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::key_ring::KeySource;
+use crate::meaning::Asked;
 use crate::params::{self, Params};
 use crate::routes::goal_keeper;
 use crate::routes::pages::publications::Publisher;
@@ -393,7 +394,7 @@ async fn run(
         }
         None => {
             let keys_from = session.filter(|_| unlogged).map(KeySource::Token);
-            workspace::run(conn, ws, keys_from, writes, &tool.name, args).await
+            workspace::run(conn, ws, keys_from, writes, &tool.name, args, &Asked::Off).await
         }
     }
 }

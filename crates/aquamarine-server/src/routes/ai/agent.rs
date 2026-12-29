@@ -58,6 +58,7 @@ use super::{
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
+use crate::meaning::Asked;
 use crate::params;
 use crate::preferences;
 use crate::queue::{self, Failure, GaveUp, Job, boxed};
@@ -7017,7 +7018,16 @@ async fn note_read(
         asked.insert("heading".into(), json!(heading));
     }
     let mut writes = workspace::Writes::new(ws.account_id);
-    let read = workspace::run(conn, ws, None, &mut writes, "notes_get", &asked).await?;
+    let read = workspace::run(
+        conn,
+        ws,
+        None,
+        &mut writes,
+        "notes_get",
+        &asked,
+        &Asked::Off,
+    )
+    .await?;
     let (text, error) = workspace::for_model(read);
     Ok(if error { String::new() } else { text })
 }

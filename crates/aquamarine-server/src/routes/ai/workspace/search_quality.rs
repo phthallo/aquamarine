@@ -12,6 +12,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{Writes, result, search};
+use crate::meaning::Asked;
 use crate::routes::about;
 use crate::routes::ai::ask;
 use crate::routes::tasks::Ws;
@@ -191,9 +192,17 @@ fn ids(found: &Value) -> Vec<Uuid> {
 async fn notes_list(conn: &mut PgConnection, ws: &Ws, query: &str) -> Value {
     let args: Map<String, Value> = json!({ "query": query }).as_object().unwrap().clone();
     let mut writes = Writes::new(ws.account_id);
-    let mut listed = result(conn, ws, None, &mut writes, "notes_list", &args)
-        .await
-        .unwrap();
+    let mut listed = result(
+        conn,
+        ws,
+        None,
+        &mut writes,
+        "notes_list",
+        &args,
+        &Asked::Off,
+    )
+    .await
+    .unwrap();
     // A list with words that matched nothing is beside them.
     match listed.get_mut("items") {
         Some(items) => items.take(),
@@ -270,7 +279,9 @@ async fn measure(pool: PgPool) {
                     .collect::<Result<_, _>>()
                     .unwrap();
                 let found = match entry {
-                    "search" => ids(&search(&mut conn, &ws, ask, |_| true).await.unwrap()["pages"]),
+                    "search" => ids(&search(&mut conn, &ws, ask, |_| true, &Asked::Off)
+                        .await
+                        .unwrap()["pages"]),
                     "notes_list" => ids(&notes_list(&mut conn, &ws, ask).await),
                     "found" => ask::found(&mut conn, ws.account_id, ask)
                         .await
@@ -306,7 +317,9 @@ async fn measure(pool: PgPool) {
         "offsite budget",
         "What is the budget for the offsite in Lisbon?",
     ] {
-        let found = search(&mut conn, &ws, query, |_| true).await.unwrap();
+        let found = search(&mut conn, &ws, query, |_| true, &Asked::Off)
+            .await
+            .unwrap();
         println!(
             "search {query:?}: {} notes, {} characters",
             found["pages"].as_array().unwrap().len(),
@@ -344,7 +357,9 @@ async fn measure(pool: PgPool) {
         let mut taken: [Vec<Duration>; 3] = Default::default();
         for _ in 0..7 {
             let from = Instant::now();
-            search(&mut conn, &many, ask, |_| true).await.unwrap();
+            search(&mut conn, &many, ask, |_| true, &Asked::Off)
+                .await
+                .unwrap();
             taken[0].push(from.elapsed());
             let from = Instant::now();
             ask::found(&mut conn, many.account_id, ask).await.unwrap();
@@ -368,7 +383,9 @@ async fn measure(pool: PgPool) {
     let request = async |ask: &str| {
         let _turn = super::found::turn().await;
         let mut conn = pool.acquire().await.unwrap();
-        search(&mut conn, &many, ask, |_| true).await.unwrap();
+        search(&mut conn, &many, ask, |_| true, &Asked::Off)
+            .await
+            .unwrap();
     };
     let plain = async || {
         let mut slowest = Duration::ZERO;
@@ -408,7 +425,7 @@ async fn measure(pool: PgPool) {
     // full answer drops whole records in place of being cut.
     let few = workspace(&mut conn).await;
     other_families(&mut conn, &few, 2).await;
-    let found = search(&mut conn, &few, "plumber sink", |_| true)
+    let found = search(&mut conn, &few, "plumber sink", |_| true, &Asked::Off)
         .await
         .unwrap();
     for (family, name) in [
@@ -422,7 +439,7 @@ async fn measure(pool: PgPool) {
         assert_eq!(found[family][0][name], "Sink, and the plumber", "{family}");
     }
     other_families(&mut conn, &many, 30).await;
-    let found = search(&mut conn, &many, "plumber sink", |_| true)
+    let found = search(&mut conn, &many, "plumber sink", |_| true, &Asked::Off)
         .await
         .unwrap();
     let characters = super::compact(&found).chars().count();
@@ -442,7 +459,7 @@ async fn measure(pool: PgPool) {
     let long = "The plumber came about the sink.\n".repeat(45_000);
     note(&mut conn, &many, "Sink diary", &long, "page", 0).await;
     let from = Instant::now();
-    search(&mut conn, &many, "plumber sink", |_| true)
+    search(&mut conn, &many, "plumber sink", |_| true, &Asked::Off)
         .await
         .unwrap();
     let searched = from.elapsed();
@@ -553,7 +570,9 @@ async fn measure_about(pool: PgPool) {
     ];
     let mut before = 0;
     for (ask, subject, expected) in &questions {
-        let found = search(&mut conn, &ws, ask, |_| true).await.unwrap();
+        let found = search(&mut conn, &ws, ask, |_| true, &Asked::Off)
+            .await
+            .unwrap();
         before += usize::from(found.to_string().contains(&expected.to_string()));
         let found = connections(&mut conn, &ws, subject).await;
         let ids = ids(&found["connections"]);

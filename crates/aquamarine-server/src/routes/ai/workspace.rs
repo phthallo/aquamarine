@@ -42,6 +42,7 @@ use super::history;
 use super::toolbox::RESULT_LIMIT;
 use crate::changes::Changes;
 use crate::key_ring::{KeySource, Keys};
+use crate::meaning::Asked;
 use crate::params::{self, Params};
 use crate::queue::boxed;
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
@@ -317,7 +318,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_list",
             "read:notes",
-            "List active notes, newest first, without bodies. `query` searches titles and bodies like `search`, best match first, with each note's `match`, `passage` and `heading`; when there is `inexact`, `absent` or `cut` to say, as in `search`, the answer is that and the notes as `items`; `archived: true` lists archived notes instead; `starred: true` lists only starred notes (`favorite` on a note).",
+            "List active notes, newest first, without bodies. `query` searches titles and bodies like `search`, best match first, with each note's `match`, `passage` and `heading`; when there is `inexact`, `absent`, `meaning` or `cut` to say, as in `search`, the answer is that and the notes as `items`; `archived: true` lists archived notes instead; `starred: true` lists only starred notes (`favorite` on a note).",
             json!({
                 "query": text,
                 "archived": { "type": "boolean" },
@@ -586,7 +587,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "search",
             ANY_READ,
-            "Search notes, tasks, projects (by name and other names), routines, calendar events (by title and location) and extension records (by their title field and other names); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words; the last results may share only one. A note's `match` is `exact` when it has every word of the query but common ones such as `for`, or its plural, singular or possessive, and each code, number and quoted phrase as it is written. Otherwise it is `words`, and the note answers only if its passage does. `inexact`, when there, says that nothing searched is exact, and what was not searched. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`. `absent`, when there, names the words of the query that no record searched has: then don't give a near match as the answer. It never names a day or a time, so compare those with the dates in the results. When the person asked about one of these words, say that it was not found, unless a passage says the same in other words or shows the same number written another way. For a code or a quoted phrase, other words are not enough. Leave out words you added yourself. `cut` says what a long answer left out.",
+            "Search notes, tasks, projects (by name and other names), routines, calendar events (by title and location) and extension records (by their title field and other names); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words, and notes near in meaning stand between these; the last results may share only one. A note's `match` is `exact` when it has every word of the query but common ones such as `for`, or its plural, singular or possessive, and each code, number and quoted phrase as it is written. Otherwise it is `words`, or `meaning` for a note that is near in meaning and may share no word, and the note answers only if its passage does. `inexact`, when there, says that nothing searched is exact, and what was not searched. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`, or make the call in `read` when there is one. `meaning`, when there, says which notes could not be compared by meaning. `absent`, when there, names the words of the query that no record searched has: then don't give a near match as the answer. It never names a day or a time, so compare those with the dates in the results. When the person asked about one of these words, say that it was not found, unless a passage says the same in other words or shows the same number written another way. For a code or a quoted phrase, other words are not enough. Leave out words you added yourself. `cut` says what a long answer left out.",
             json!({ "query": text }),
             &["query"],
         ),
@@ -1017,7 +1018,8 @@ pub(super) fn tools() -> Vec<Tool> {
 /// aqm_ token, or a keyed workflow run's copies, which may hold the keys of
 /// end-to-end encrypted notes and events; the tool then reads and writes
 /// them as the REST controllers do. Only callers that keep no copy of the
-/// text pass it, and a workflow's copies only for a read.
+/// text pass it, and a workflow's copies only for a read. `asked` is what
+/// [`found::asked`] gives for a search, or `Asked::Off`.
 pub(super) async fn run(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -1025,6 +1027,7 @@ pub(super) async fn run(
     writes: &mut Writes,
     name: &str,
     args: &Map<String, Value>,
+    asked: &Asked,
 ) -> Result<Reply, ApiError> {
     if name == "context_now" {
         let user = writes.user.ok_or_else(ApiError::not_found)?;
@@ -1050,7 +1053,7 @@ pub(super) async fn run(
         }
         _ => None,
     };
-    let answer = boxed(|| result(conn, ws, keys.as_ref(), writes, name, args)).await;
+    let answer = boxed(|| result(conn, ws, keys.as_ref(), writes, name, args, asked)).await;
     let mut reply = reply(answer)?;
     reply.outdated = writes.outdated;
     reply.replaced = writes.replaced.take();
@@ -2314,6 +2317,7 @@ async fn result(
     writes: &mut Writes,
     name: &str,
     args: &Map<String, Value>,
+    asked: &Asked,
 ) -> Result<Value, ApiError> {
     let account = ws.account_id;
     let id = text(args, "id");
@@ -2326,7 +2330,9 @@ async fn result(
                 format!("(archived_at IS NOT NULL) = {archived} AND (NOT {starred} OR favorite)");
             if present(args, "query") {
                 let query = Query::new(&searched(&text(args, "query")), ws.date_order);
-                let notes = found::notes(conn, account, query, &clause, limit as usize).await?;
+                let limit = limit as usize;
+                let notes =
+                    found::notes_and_near(conn, account, query, &clause, limit, asked).await?;
                 let families = ["notes"];
                 let others = if archived || starred {
                     "other notes"
@@ -2340,15 +2346,21 @@ async fn result(
                     let lacks = notes.absent_in(&found::texts(note));
                     words.retain(|word| lacks.contains(word));
                 }
-                let none = found::inexact(&notes.query, &notes.lacks, listed.iter());
+                let none = found::inexact(
+                    &notes.query,
+                    &notes.lacks,
+                    !notes.meant.is_empty(),
+                    listed.iter(),
+                );
                 let none = none.then_some("No note");
                 let mut answer =
                     found::remarks(conn, account, &words, none, &families, others, |_| true)
                         .await?;
+                notes.add_meaning(&mut answer);
                 let taken = answer.values().map(found::size).sum();
-                found::add_match(&mut listed, &notes.lacks);
+                found::add_match(&mut listed, &notes.lacks, &notes.meant);
                 notes
-                    .read_passages(conn, account, &mut listed, taken)
+                    .read_passages(conn, account, &clause, asked, &mut listed, taken)
                     .await?;
                 let mut fitted = [("notes", listed)];
                 let room = found::ANSWER_CHARS - taken;
@@ -3086,7 +3098,7 @@ async fn result(
                 "routines": routines,
             })
         }
-        "search" => search(conn, ws, &text(args, "query"), |_| true).await?,
+        "search" => search(conn, ws, &text(args, "query"), |_| true, asked).await?,
         _ => return Err(ApiError::not_found()),
     })
 }

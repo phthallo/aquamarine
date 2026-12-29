@@ -2131,7 +2131,9 @@ impl Toolbox {
             let reply = workspace::publication(&self.author.pool, &by, &tool.name, &args).await?;
             workspace::for_model(reply)
         } else {
-            let mut conn = self.author.pool.acquire().await?;
+            let (pool, account) = (&self.author.pool, ws.account_id);
+            let asked = workspace::found::asked(pool, account, &tool.name, &args, true).await?;
+            let mut conn = pool.acquire().await?;
             let reply = if tool.name == about::TOOL {
                 let reader = about::Reader {
                     user: self.author.id,
@@ -2142,7 +2144,16 @@ impl Toolbox {
             } else {
                 // Reads only: whatever a read logs is dropped.
                 let mut writes = Writes::of(ws.account_id, self.author.id);
-                workspace::run(&mut conn, ws, keys_from, &mut writes, &tool.name, &args).await?
+                workspace::run(
+                    &mut conn,
+                    ws,
+                    keys_from,
+                    &mut writes,
+                    &tool.name,
+                    &args,
+                    &asked,
+                )
+                .await?
             };
             let (text, error) = workspace::for_model(reply);
             if !error {
