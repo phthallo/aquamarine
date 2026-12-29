@@ -90,7 +90,7 @@ export function FallbackInfo(props: { hosts: string[] }) {
   return (
     <Popover {...info.root} placement="bottom-start">
       <PopoverTrigger as={IconButton} size="sm" label="About running workflows while your devices are off" title="" {...info.trigger}>
-        <Info size={14} aria-hidden="true" />
+        <Info size={16} aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent class="fallback-info w-96" {...info.content}>
         <p>When none of your devices or runners is online, workflows run on the server instead. While this is on, the server stores:</p>

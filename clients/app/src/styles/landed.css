@@ -1,5 +1,5 @@
 /* The record the composer just made (screens/landed.tsx), above its box. */
-.landed { flex: none; container: landed / inline-size; font-size: var(--text-sm); line-height: 20px; color: var(--ink-3); }
+.landed { flex: none; container: landed / inline-size; font-size: var(--text-sm); color: var(--ink-3); }
 .landed-row { display: grid; grid-template: "title when actions" auto "more more more" auto / minmax(0, auto) 1fr auto; align-items: center; }
 .landed-title { grid-area: title; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .landed-when { grid-area: when; margin-left: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }

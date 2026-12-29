@@ -45,7 +45,7 @@ export function SelectionBar(props: { count: number; entries: MenuEntry[]; onDon
   // own ref is taken by the menu.
   const size = useTileSize(() => bar);
   const narrow = () => atMost(size(), "medium");
-  const glyph = (g: Action["glyph"]) => (g && typeof g !== "string" ? <Dynamic component={g} size={14} aria-hidden="true" /> : null);
+  const glyph = (g: Action["glyph"]) => (g && typeof g !== "string" ? <Dynamic component={g} size={16} aria-hidden="true" /> : null);
   const look = (label: string) => ({ "aria-label": narrow() ? label : undefined, title: narrow() ? label : undefined });
   return (
     <div class="sel-bar" role="toolbar" aria-label="Selected" ref={(el) => { bar = el; onCleanup(observeTile(el)); }}>

@@ -134,7 +134,7 @@ export function MoreSteps(props: {
       <Show when={props.steps.length + 1 < MAX_STEPS}>
         <div>
           <Button variant="ghost" size="sm" onClick={() => props.setSteps([...props.steps, props.aiOff ? { kind: "tool", tool: "", values: {} } : { kind: "ai", instructions: "" }])}>
-            <Plus size={14} aria-hidden="true" />Add step
+            <Plus size={16} aria-hidden="true" />Add step
           </Button>
         </div>
       </Show>

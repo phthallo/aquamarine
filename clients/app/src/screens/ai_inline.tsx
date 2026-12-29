@@ -386,8 +386,8 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
                 <For each={split(s.parts).parts}>{(p) => p.op === "eq" ? p.text : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
                 <Show when={total() > 1 && !there() && !choices().has(s.hunk)}>
                   <span class="ai-decide">
-                    <IconButton class="accept" label="Keep this change" disabled={busy()} onClick={() => choose(s.hunk!, true)}><Check size={14} /></IconButton>
-                    <IconButton label="Dismiss this change" disabled={busy()} onClick={() => choose(s.hunk!, false)}><X size={14} /></IconButton>
+                    <IconButton class="accept" label="Keep this change" disabled={busy()} onClick={() => choose(s.hunk!, true)}><Check size={12} /></IconButton>
+                    <IconButton label="Dismiss this change" disabled={busy()} onClick={() => choose(s.hunk!, false)}><X size={16} /></IconButton>
                   </span>
                 </Show>
                 {split(s.parts).br}

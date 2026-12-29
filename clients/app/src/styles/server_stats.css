@@ -6,7 +6,7 @@
 .server-stats .stats-activity { display: flex; flex-direction: column; gap: 16px; }
 .server-stats .request > div:first-child { display: flex; flex-direction: column; gap: 2px; }
 .server-stats .request-email { overflow-wrap: anywhere; }
-.server-stats .request-note { all: unset; display: block; max-width: 60ch; font-size: var(--text-sm); line-height: 1.35; color: var(--ink-2); overflow-wrap: anywhere; cursor: pointer; }
+.server-stats .request-note { all: unset; display: block; max-width: 60ch; font-size: var(--text-sm); color: var(--ink-2); overflow-wrap: anywhere; cursor: pointer; }
 .server-stats .request-note.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .server-stats .request-note:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .server-stats .group-head h2:focus { outline: none; }

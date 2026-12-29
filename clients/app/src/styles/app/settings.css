@@ -46,7 +46,7 @@
 .settings-back:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .settings .about .version { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-2); }
 .settings .about .version, .failure-log { user-select: text; -webkit-user-select: text; }
-.failure-log { list-style: none; margin: 8px 0 0; padding: 0; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--ink-2); max-height: 320px; overflow: auto; overflow-wrap: anywhere; }
+.failure-log { list-style: none; margin: 8px 0 0; padding: 0; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-2); max-height: 320px; overflow: auto; overflow-wrap: anywhere; }
 .failure-log li { padding: 2px 0; }
 .failure-log .at, .failure-log .id { color: var(--ink-3); }
 .failure-log strong { color: var(--danger); font-weight: 500; }
@@ -98,8 +98,7 @@
 @keyframes settings-loading { to { opacity: 1; } }
 .settings .group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
 /* A label and a one-line hint fit the 48px row. */
-.settings .row .hint { font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); line-height: 1.25; }
-.settings .row:not(.block) > div:first-child > label { line-height: 1.35; }
+.settings .row .hint { font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); }
 .settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 /* Several controls keep their own width and go under the text when it would
    get less than 14rem beside them, or less than its own width when that is
@@ -165,7 +164,7 @@
 .settings .secret .token { flex: 1; min-width: 0; }
 .settings .row.block textarea { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
 /* Prose, so it reads in the body font and grows with what is written. */
-.settings textarea.css-editor { width: 100%; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; tab-size: 2; field-sizing: content; min-height: 6lh; max-height: 30lh; resize: vertical; }
+.settings textarea.css-editor { width: 100%; font-family: var(--font-mono); font-size: var(--text-sm); tab-size: 2; field-sizing: content; min-height: 6lh; max-height: 30lh; resize: vertical; }
 .settings textarea.css-editor + .row-warning:empty { display: none; }
 .settings .row.block textarea.instructions { font-family: inherit; font-size: var(--text-sm); line-height: 1.5; field-sizing: content; min-height: 4lh; resize: vertical; }
 .settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
@@ -180,7 +179,7 @@
 .settings input[type="number"] { width: 72px; }
 .settings .unit { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--text-sm); }
 .settings .unit input { color: var(--ink); }
-.settings .settings-title { font-size: var(--text-2xl); font-weight: 600; letter-spacing: -0.01em; color: var(--ink); margin: 0 0 16px; }
+.settings .settings-title { font-size: var(--text-page-title); line-height: 1.25; margin: 0 0 16px; }
 .settings .settings-title + .group, .settings .settings-title + fieldset.plain > .group:first-child, .settings-subpage > :first-child, .settings-subpage > :first-child > .group:first-child { margin-top: 0; }
 .settings .row.add { border: 0; min-height: 0; padding: 8px 0 0; justify-content: flex-start; }
 /* ui/add-row.tsx: the field and Add, the fields that follow from it, and an
@@ -191,7 +190,7 @@
 .add-row-line > input { flex: 1 1 auto; min-width: 0; width: auto; }
 .add-row-line > button { flex: none; min-width: 64px; }
 .add-row-details { display: flex; flex-direction: column; gap: 10px; }
-.add-row-error { min-height: calc(var(--text-xs) * 1.5); margin-top: -4px; font-size: var(--text-xs); line-height: 1.5; color: var(--danger); }
+.add-row-error { min-height: var(--text-line); margin-top: -4px; font-size: var(--text-xs); color: var(--danger); }
 /* A borderless button alone on a row: its text lines up with the labels above. */
 .settings .row > .edge:only-child { margin-left: calc(-1 * var(--btn-pad-sm)); }
 .settings .row.empty { color: var(--ink-3); font-size: var(--text-base); }

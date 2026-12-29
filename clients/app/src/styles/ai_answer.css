@@ -1,6 +1,6 @@
 /* The AI's answer above the composer (screens/ai_answer.tsx). It scrolls on
    its own, so the box under it stays in view. */
-.ai-answer { margin: 0 0 8px; padding: 10px 14px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); line-height: 1.45; max-height: min(45dvh, 420px); overflow-y: auto; overscroll-behavior: contain; }
+.ai-answer { margin: 0 0 8px; padding: 10px 14px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); max-height: min(45dvh, 420px); overflow-y: auto; overscroll-behavior: contain; }
 .ai-answer:focus { outline: none; }
 /* Stays as a long conversation scrolls under it. */
 .ai-answer-head { position: sticky; top: -10px; z-index: 1; display: flex; align-items: center; margin: -12px -6px 2px 0; padding-top: 10px; background: var(--surface); }

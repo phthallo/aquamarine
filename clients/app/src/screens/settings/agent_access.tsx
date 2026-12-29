@@ -98,7 +98,7 @@ export function AccessFields(props: { access: AgentAccess; full?: boolean; keys?
         <Row label={nameOf(key)}>
           <div class="row agent-level">
             <LevelControl label={nameOf(key)} levels={AREAS.find((a) => a.key === key)?.levels ?? ORDER} value={props.access.areas[key] ?? base(key)} onChange={(level) => set(key, level)} />
-            <IconButton ref={(el: HTMLElement) => buttons.set(key, el)} size="sm" label={`Remove the exception for ${nameOf(key)}`} onClick={() => remove(key)}><X size={14} aria-hidden="true" /></IconButton>
+            <IconButton ref={(el: HTMLElement) => buttons.set(key, el)} size="sm" label={`Remove the exception for ${nameOf(key)}`} onClick={() => remove(key)}><X size={16} aria-hidden="true" /></IconButton>
           </div>
         </Row>
       )}</For>

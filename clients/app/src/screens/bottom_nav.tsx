@@ -74,7 +74,7 @@ export function BottomNav(props: {
   return (
     <nav class="bottom-nav" aria-label="Main" data-bottom-chrome hidden={keyboard()} ref={(el) => onCleanup(trackHeight(el, "--bnav-h"))}>
       <For each={LINKS.slice(0, 2)}>{link}</For>
-      <button type="button" class="capture" aria-label="Capture" aria-expanded={props.trayOpen ? "true" : head() === "today" ? undefined : "false"} ref={(el) => { capture = el; }} onClick={() => props.onCapture()}><span><Plus size={24} aria-hidden="true" /></span></button>
+      <button type="button" class="capture" aria-label="Capture" aria-expanded={props.trayOpen ? "true" : head() === "today" ? undefined : "false"} ref={(el) => { capture = el; }} onClick={() => props.onCapture()}><span><Plus size={20} aria-hidden="true" /></span></button>
       <For each={LINKS.slice(2)}>{link}</For>
     </nav>
   );
@@ -99,7 +99,7 @@ export function MoreButton(props: {
 }) {
   return (
     <IconButton size="touch" class="more" ref={props.ref} label={props.badge ? `More, ${props.badge.label}` : "More"} title="More" aria-haspopup="dialog" aria-expanded={props.open ? "true" : "false"} onClick={() => props.onOpen()}>
-      <Ellipsis size={18} aria-hidden="true" />
+      <Ellipsis size={16} aria-hidden="true" />
       <Show when={props.badge}>{(b) => <span class="badge" aria-hidden="true">{b().text}</span>}</Show>
     </IconButton>
   );

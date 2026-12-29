@@ -22,7 +22,7 @@ const CheckButton = (props: CheckButtonProps) => {
       onClick={(e) => local.onCheck(e)}
       {...others}
     >
-      {local.wontDo ? <X size={12} stroke-width={3} /> : <Check size={12} stroke-width={3} />}
+      {local.wontDo ? <X size={12} /> : <Check size={12} />}
     </button>
   )
 }

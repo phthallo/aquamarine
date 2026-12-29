@@ -1,6 +1,6 @@
 import { createComputed, createEffect, createMemo, For, on, Show, type Accessor, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
-import { Bot, MessageCircle, Workflow } from "lucide-solid"
+import { Bot, MessageSquare, Workflow } from "lucide-solid"
 
 import { Button } from "~/ui/button"
 
@@ -67,7 +67,7 @@ export type WorkWriter = "workflow" | "agent" | "ai"
 export const WRITERS = {
   workflow: { icon: Workflow, label: "Workflow" },
   agent: { icon: Bot, label: "Agent" },
-  ai: { icon: MessageCircle, label: "You asked" },
+  ai: { icon: MessageSquare, label: "You asked" },
 }
 
 const WriterIcon = (props: { kind: WorkWriter }) => (

@@ -94,18 +94,18 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             phone the workspace switcher is in the drawer and the bar names
             the screen. */}
         <header class="mobile-bar">
-          <IconButton size="touch" label="Open sidebar"><Menu size={18} /></IconButton>
+          <IconButton size="touch" label="Open sidebar"><Menu size={16} /></IconButton>
           <div class="pane-switch-slot"><div class="pane-title"><span>Today</span></div></div>
-          <IconButton size="touch" label="Notifications"><Bell size={18} /></IconButton>
-          <IconButton size="touch" label="Search and commands"><Search size={18} /></IconButton>
-          <IconButton size="touch" label="More"><Ellipsis size={18} /></IconButton>
+          <IconButton size="touch" label="Notifications"><Bell size={16} /></IconButton>
+          <IconButton size="touch" label="Search and commands"><Search size={16} /></IconButton>
+          <IconButton size="touch" label="More"><Ellipsis size={16} /></IconButton>
         </header>
         <Show when={!narrow()}>
           <header class="app-head">
             <span class="app-head-logo"><Logo size={18} /></span>
             <nav class="path-crumbs"><span class="crumb-head">{workspace()}</span></nav>
             <div class="head-search">
-              <label class="head-field"><Search size={14} /><input type="search" placeholder="Search or run a command" tabIndex={-1} /></label>
+              <label class="head-field"><Search size={16} /><input type="search" placeholder="Search or run a command" tabIndex={-1} /></label>
             </div>
             <div class="head-status">
               <div class="head-status-row">
@@ -122,7 +122,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             <div class="side-panel">
               <div class="note-actions" classList={{ hl: props.highlight === "notes" }}>
                 <div class="split-icon-btn labelled">
-                  <button type="button" class="icon-btn split-icon-text"><Plus size={14} aria-hidden="true" /><span>New note</span></button>
+                  <button type="button" class="icon-btn split-icon-text"><Plus size={16} aria-hidden="true" /><span>New note</span></button>
                   <IconButton class="split-icon-more" label="More new items" aria-haspopup="menu"><ChevronDown size={12} /></IconButton>
                 </div>
                 <IconButton label="New folder"><FolderPlus size={16} /></IconButton>
@@ -136,10 +136,10 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             <div class="leaf main-leaf">
               <div class="tabs">
                 <IconButton class="sidebar-toggle" label="Collapse sidebar"><PanelLeftClose size={16} /></IconButton>
-                <div class="tab-list"><div class="tab-item"><span class="tab" aria-selected="true"><span class="label">Today</span></span><span class="close"><X size={14} /></span></div></div>
-                <IconButton label="New tab"><Plus size={14} /></IconButton>
+                <div class="tab-list"><div class="tab-item"><span class="tab" aria-selected="true"><span class="label">Today</span></span><span class="close"><X size={16} /></span></div></div>
+                <IconButton label="New tab"><Plus size={16} /></IconButton>
                 <span class="spacer" />
-                <IconButton class="full-toggle" label="Full screen"><Maximize2 size={14} /></IconButton>
+                <IconButton class="full-toggle" label="Full screen"><Maximize2 size={16} /></IconButton>
               </div>
               <div class="leaf-body">
                 <div class="main">
@@ -152,7 +152,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
           </div>
         </main>
         <Show when={!narrow()} fallback={<BottomNav route="today" trayOpen={false} onCapture={() => {}} />}>
-          <footer class="status"><span class="sync"><RefreshCw size={12} />Synced just now</span><span class="spacer" /><a aria-label="Settings"><Settings size={13} /></a></footer>
+          <footer class="status"><span class="sync"><RefreshCw size={12} />Synced just now</span><span class="spacer" /><a aria-label="Settings"><Settings size={16} /></a></footer>
         </Show>
       </div>
     </div>

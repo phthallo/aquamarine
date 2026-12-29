@@ -36,7 +36,7 @@ const AdaptiveButton = (props: AdaptiveButtonProps) => {
       title={local.title ?? (iconOnly() ? local.label : undefined)}
       {...others}
     >
-      <local.icon size={14} aria-hidden="true" />
+      <local.icon size={16} aria-hidden="true" />
       <Show when={!iconOnly()}><span>{local.label}</span></Show>
     </Button>
   )

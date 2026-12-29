@@ -22,7 +22,7 @@
 .canvas-actions .page-actions { display: inline-flex; gap: 2px; }
 .canvas-linked-button { position: relative; }
 /* Pinned to the icon, so it sits the same on 28 and 44 px buttons. */
-.canvas-linked-button .canvas-count { position: absolute; top: calc(50% - 14px); left: calc(50% + 3px); min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--surface-2); color: var(--ink-2); font-size: 10px; font-weight: 600; line-height: 14px; text-align: center; }
+.canvas-linked-button .canvas-count { position: absolute; top: calc(50% - 14px); left: calc(50% + 3px); min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--surface-2); color: var(--ink-2); font-size: var(--text-2xs); font-weight: 600; line-height: 14px; text-align: center; }
 .canvas-linked-popover { width: min(360px, calc(100vw - 16px)); max-height: min(480px, 70dvh); overflow-y: auto; padding: 12px; }
 .canvas-linked { display: flex; flex-direction: column; gap: 16px; }
 .canvas-notices { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 560px; }
@@ -144,7 +144,7 @@
 .canvas-card[data-shape]:not([data-shape="sticky"]) :is(.card-prose, .card-editor) { flex: 0 1 auto; }
 .canvas-card[data-shape] .card-prose > :last-child { margin-bottom: 0; }
 .canvas-card[data-shape="sticky"] { justify-content: flex-start; text-align: start; }
-.canvas-card[data-shape="sticky"] .card-prose { text-align: start; font-size: var(--text-md); }
+.canvas-card[data-shape="sticky"] .card-prose { text-align: start; font-size: var(--note-text); }
 .canvas-card[data-shape="ellipse"] { border-radius: 50%; padding: var(--space) calc(var(--space) * 3); }
 .canvas-card[data-shape="diamond"] { isolation: isolate; border-color: transparent; background: none; padding: 20% 22%; overflow: visible; }
 .canvas-card[data-shape="diamond"].selected { box-shadow: none; }
@@ -175,7 +175,7 @@
   border-radius: var(--radius);
   background: var(--canvas-card);
   color: var(--ink);
-  font-size: var(--text-md);
+  font-size: var(--note-text);
   line-height: 1.4;
   overflow: clip;
   overflow-clip-margin: 12px;
@@ -209,7 +209,7 @@
 .canvas-card-link { font-weight: 400; color: var(--ink-2); }
 .canvas-world[data-level="title"] .canvas-card { justify-content: center; }
 /* Readable on screen down to the rects level; canvas_cards.css sizes .card-heading alike. */
-.canvas-world[data-level="title"] .canvas-card-title { font-size: max(var(--text-md), calc(var(--text-xs) / var(--canvas-zoom, 1))); }
+.canvas-world[data-level="title"] .canvas-card-title { font-size: max(var(--note-text), calc(var(--text-xs) / var(--canvas-zoom, 1))); }
 .canvas-group-label { position: absolute; bottom: 100%; left: 0; max-width: 100%; padding: 0 2px calc(var(--space) / 2); font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Above the arrows, whose hit lines start at the side handles. */
@@ -282,7 +282,7 @@
 
 /* The list view (canvas/card_list.tsx). */
 .canvas-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 16px; }
-.canvas-list-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--canvas-card, var(--surface)); color: var(--ink); font-size: var(--text-md); line-height: 1.4; outline: none; }
+.canvas-list-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--canvas-card, var(--surface)); color: var(--ink); font-size: var(--note-text); line-height: 1.4; outline: none; }
 .canvas-list-item:focus-within { border-color: var(--accent); }
 .canvas-list-item.group { padding: 12px 0 0; border: 0; background: none; }
 /* The page editor's own height (.doc .rich-host) would fill the screen. */

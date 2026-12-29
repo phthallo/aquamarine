@@ -10,8 +10,8 @@
 .ext-view-body { container: ext-view / inline-size; }
 .page.wide { padding-bottom: 40px; }
 .page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: var(--heading-rule-gap); }
-.page > header h1 { margin: 0; font-size: var(--text-page-title); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
-.page > header .sub { color: var(--ink-2); font-size: var(--text-md); }
+.page > header h1 { line-height: 1.25; letter-spacing: -0.01em; }
+.page > header .sub { color: var(--ink-2); }
 .page > header .actions { display: flex; gap: 6px; align-items: center; }
 .page > header .vselect { min-height: 28px; padding-block: 0; padding-left: 6px; font-size: var(--text-sm); width: auto; }
 .page > header .btn.icon { padding: 0 6px; display: inline-flex; align-items: center; }
@@ -39,7 +39,7 @@
 .task .body { flex: 1; min-width: 0; }
 /* A task's title is the button that opens it; the row's click handler does the opening. */
 .open-task { width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.task .title { display: block; color: var(--ink); min-width: 0; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task .title { display: block; color: var(--ink); min-width: 0; gap: 8px; align-items: baseline; flex-wrap: wrap; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task.done .title { color: var(--ink-3); text-decoration: line-through; }
 .task .meta { font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 /* The details under a task's title stay inside its row at any width. */

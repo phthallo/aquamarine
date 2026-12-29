@@ -303,7 +303,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           </Chip>
         )}</For>
         <DropdownMenu>
-          <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}><Plus size={14} />Filter</DropdownMenuTrigger>
+          <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}><Plus size={16} />Filter</DropdownMenuTrigger>
           <DropdownMenuContent>
             <DropdownMenuSub gutter={4}>
               <DropdownMenuSubTrigger>Type</DropdownMenuSubTrigger>

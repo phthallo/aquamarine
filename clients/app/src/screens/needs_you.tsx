@@ -862,7 +862,7 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boo
         <div class="needs-agent-head">
           <button type="button" class="needs-agent" data-group aria-expanded={props.open} aria-label={named().name} aria-describedby={props.open ? undefined : about} onClick={props.toggle}
             ref={(el) => tip(el, () => (!props.open && count() > 1 ? `${count()} waiting` : ""), "bottom-start")}>
-            <ChevronRight class="needs-chevron" size={14} aria-hidden="true" />
+            <ChevronRight class="needs-chevron" size={12} aria-hidden="true" />
             <span class="needs-dot" data-workflow={named().workflow ? "" : undefined} aria-hidden="true" />
             <span class="needs-agent-name">{named().name}</span>
             <Show when={!props.open && count()}>
@@ -1199,7 +1199,7 @@ function TalkRow(props: { store: Store; action: AiAction; agent: AgentRef | null
 
 // The plain ✕ that dismisses one row.
 function Dismiss(props: { label: string; onClick: () => void; children?: JSX.Element }) {
-  return <IconButton label={`Dismiss ${props.label}`} size="sm" class="needs-x" data-key="d" onClick={props.onClick}><X size={14} aria-hidden="true" /></IconButton>;
+  return <IconButton label={`Dismiss ${props.label}`} size="sm" class="needs-x" data-key="d" onClick={props.onClick}><X size={16} aria-hidden="true" /></IconButton>;
 }
 
 // The message a booking page's visitor wrote, which the request keeps as
@@ -1339,7 +1339,7 @@ function Offer(props: { store: Store; offer: TrayOffer; today: string }) {
     <section class="needs-card needs-small" data-need tabindex="-1" data-extension={props.offer.extensionId} ref={ref}>
       <span class="needs-text"><span class="needs-from">{props.offer.extensionName} asks</span> {props.offer.text}</span>
       <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={() => setTrayAnswering({ extensionId: props.offer.extensionId, id: props.offer.id })}>Answer</Button>
-      <IconButton label="Not now" size="sm" class="needs-x" data-key="d" onClick={notNow}><X size={14} aria-hidden="true" /></IconButton>
+      <IconButton label="Not now" size="sm" class="needs-x" data-key="d" onClick={notNow}><X size={16} aria-hidden="true" /></IconButton>
       <MoreMenu label={`${props.offer.extensionName} questions`} actions={[{ label: "Stop asking", run: () => host().trayStop(props.offer.extensionId) }]} />
     </section>
   );
@@ -1561,7 +1561,7 @@ function LeftOff(props: { store: Store }) {
       <section class="needs-group" aria-label="Left off" data-left-off ref={watchWidth}>
         <div class="needs-agent-head" data-focus-key="left-off">
           <button ref={head} type="button" class="needs-agent" data-group aria-expanded={open()} onClick={() => setOpen(!open())} onBlur={() => nextTask(() => setBlurred(blurred() + 1))}>
-            <ChevronRight class="needs-chevron" size={14} aria-hidden="true" />
+            <ChevronRight class="needs-chevron" size={12} aria-hidden="true" />
             <span class="needs-agent-name">{count() ? `${count()} left off` : "Left off"}</span>
           </button>
         </div>

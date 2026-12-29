@@ -144,7 +144,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
             panel={{ open: displayOpen, setOpen: setDisplayOpen, closed: () => props.controls?.()?.closed() }}
             filters={props.headSlot ? { open: filterOpen(), count: count(), toggle: () => setFilterOpen(!filterOpen()) } : undefined} />
           <Show when={props.compact}>
-            <IconButton label="Open view" onClick={() => props.nav.open(`view/${view().id}`)}><ArrowUpRight size={14} /></IconButton>
+            <IconButton label="Open view" onClick={() => props.nav.open(`view/${view().id}`)}><ArrowUpRight size={16} /></IconButton>
           </Show>
           <Show when={!props.compact && !props.controls}>
             <OverflowMenu actions={[
@@ -226,11 +226,11 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
     <Popover open={props.panel.open()} onOpenChange={props.panel.setOpen}>
       <Show when={props.pane} fallback={
         <PopoverTrigger as={Button} size="sm" variant="outline" class="view-picker" aria-label={`Display: ${current().name}`} title="Display">
-          <SlidersHorizontal size={14} aria-hidden="true" />
+          <SlidersHorizontal size={16} aria-hidden="true" />
           <Show when={!props.compact}><span>Display</span></Show>
         </PopoverTrigger>
       }>
-        <PopoverTrigger as={IconButton} class="widget-settings" label="View settings"><Ellipsis size={14} aria-hidden="true" /></PopoverTrigger>
+        <PopoverTrigger as={IconButton} class="widget-settings" label="View settings"><Ellipsis size={16} aria-hidden="true" /></PopoverTrigger>
       </Show>
       <PopoverContent class="gview-display" data-view={props.pane ? undefined : props.view.id} trapFocus onCloseAutoFocus={() => props.panel.closed()}>
         <div class="gview-kinds" role="radiogroup" aria-label="Show as">
@@ -510,7 +510,7 @@ function SavedViewsIndex(props: { store: Store; nav: Nav }) {
     <>
       <header>
         <h1 class="repeats-bar">Saved views</h1>
-        <div class="actions"><Button size="sm" onClick={add}><Plus size={14} aria-hidden="true" />New view</Button></div>
+        <div class="actions"><Button size="sm" onClick={add}><Plus size={16} aria-hidden="true" />New view</Button></div>
       </header>
       <Show when={views().length} fallback={<EmptyState title="No saved views" action={<Button size="sm" variant="outline" onClick={add}>New view</Button>} />}>
         <ul class="gview-index">

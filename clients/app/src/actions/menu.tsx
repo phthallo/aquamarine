@@ -6,7 +6,7 @@ import { SEPARATOR, isGroup, type Action, type ActionGroup, type MenuEntry } fro
 function Glyph(props: { of: Action["glyph"]; slot: boolean }) {
   return (
     <Show when={props.of} fallback={<Show when={props.slot}><span class="menu-icon-slot" aria-hidden="true" /></Show>}>{(glyph) => (
-      <Show when={typeof glyph() !== "string"} fallback={glyph() as string}><Dynamic component={glyph() as Exclude<Action["glyph"], string | undefined>} size={14} /></Show>
+      <Show when={typeof glyph() !== "string"} fallback={glyph() as string}><Dynamic component={glyph() as Exclude<Action["glyph"], string | undefined>} size={16} /></Show>
     )}</Show>
   );
 }
@@ -22,7 +22,7 @@ function Item(props: { action: Action; slot: boolean }) {
 function Group(props: { group: ActionGroup }) {
   return (
     <DropdownMenuSub gutter={4}>
-      <DropdownMenuSubTrigger><Dynamic component={props.group.glyph} size={14} />{props.group.label}</DropdownMenuSubTrigger>
+      <DropdownMenuSubTrigger><Dynamic component={props.group.glyph} size={16} />{props.group.label}</DropdownMenuSubTrigger>
       <DropdownMenuSubContent>
         <Index each={props.group.items}>{(action) => <Item action={action()} slot={false} />}</Index>
       </DropdownMenuSubContent>

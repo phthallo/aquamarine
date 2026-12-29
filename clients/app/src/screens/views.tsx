@@ -288,9 +288,9 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       <Show when={!savedId()} fallback={<OpenView store={props.store} nav={props.nav} id={savedId()!} slot={slot()} />}>
       <Show when={props.compact && props.showFilter === undefined}>
         <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={toggleFilter}>
-          <ListFilter size={13} />
+          <ListFilter size={16} />
           <span>{filterCount(filter()) ? `Filters · ${filterCount(filter())}` : "Filters"}</span>
-          <ChevronDown size={13} class="chev" />
+          <ChevronDown size={12} class="chev" />
         </button>
       </Show>
       <Show when={showFilter()}>
@@ -362,11 +362,11 @@ export function TaskViewsMenuItems(props: {
       <DropdownMenuGroup>
         <DropdownMenuGroupLabel>View</DropdownMenuGroupLabel>
         <DropdownMenuRadioGroup value={shown()} onChange={props.onView}>
-          <For each={props.extra ?? []}>{([id, name]) => <DropdownMenuRadioItem value={id} closeOnSelect><List size={14} aria-hidden="true" />{name}</DropdownMenuRadioItem>}</For>
+          <For each={props.extra ?? []}>{([id, name]) => <DropdownMenuRadioItem value={id} closeOnSelect><List size={16} aria-hidden="true" />{name}</DropdownMenuRadioItem>}</For>
           {/* The marked item fires no change, so picking the drawn view to keep it is an onSelect. */}
           <For each={VIEWS}>{(o) => (
             <DropdownMenuRadioItem value={o.id} closeOnSelect onSelect={() => { if (o.id === shown() && fallback()) props.onView(o.id); }}>
-              <o.icon size={14} aria-hidden="true" />{cramped(o.id) ? `${o.name} (needs more room)` : o.name}
+              <o.icon size={16} aria-hidden="true" />{cramped(o.id) ? `${o.name} (needs more room)` : o.name}
             </DropdownMenuRadioItem>
           )}</For>
         </DropdownMenuRadioGroup>

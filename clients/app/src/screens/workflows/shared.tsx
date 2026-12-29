@@ -65,7 +65,7 @@ export function LevelMenu(props: { name: string; level: Level; disabled?: (level
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="workflows-pick" aria-label={`Changes for ${props.name}: ${levelName(props.level)}`}>
-        {levelName(props.level)}<ChevronDown size={14} aria-hidden="true" />
+        {levelName(props.level)}<ChevronDown size={12} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent sheet={`Changes for ${props.name}`}>
         <DropdownMenuRadioGroup value={props.level} onChange={(next: string) => { if (next !== props.level) props.onLevel(next as Level); }}>
@@ -87,7 +87,7 @@ export function FilterMenu(props: { label: string; all: string; showAll?: boolea
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="workflows-pick" aria-label={chosen() ? `${props.label}: ${chosen()}` : props.label}>
-        {chosen() ?? props.label}<ChevronDown size={14} aria-hidden="true" />
+        {chosen() ?? props.label}<ChevronDown size={12} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent sheet={props.label}>
         <DropdownMenuRadioGroup value={props.value} onChange={props.onChange}>
@@ -141,7 +141,7 @@ export function Pane(props: { id: string; title: string; record?: string | undef
     // `settings`: the forms in it are drawn by styles/app/settings.css.
     <aside ref={pane} class="workflow-pane settings" aria-labelledby={props.id} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); props.onClose(); } }}>
       <header class="workflow-pane-head">
-        <IconButton label="Back" size="sm" class="workflow-pane-back" onClick={() => props.onBack()}><ArrowLeft size={18} aria-hidden="true" /></IconButton>
+        <IconButton label="Back" size="sm" class="workflow-pane-back" onClick={() => props.onBack()}><ArrowLeft size={16} aria-hidden="true" /></IconButton>
         <h2 id={props.id} tabIndex={-1}>{props.title}</h2>
         {props.actions}
         <IconButton label="Close" size="sm" class="workflow-pane-close" onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>

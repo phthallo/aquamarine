@@ -367,9 +367,9 @@ export default function InkSurface(props: InkSurfaceProps) {
     >
       <Show when={mouseTool() && props.setTool}>
         <div class="ink-tools" role="toolbar" aria-label="Handwriting">
-          <IconButton size="sm" label="Pen" pressed={mouseTool() === "pen"} onClick={() => props.setTool!("pen")}><PenTool size={14} /></IconButton>
-          <IconButton size="sm" label="Eraser" pressed={mouseTool() === "eraser"} onClick={() => props.setTool!("eraser")}><Eraser size={14} /></IconButton>
-          <IconButton size="sm" label="Undo" disabled={!undoing.canUndo()} onClick={undoing.undo}><Undo2 size={14} /></IconButton>
+          <IconButton size="sm" label="Pen" pressed={mouseTool() === "pen"} onClick={() => props.setTool!("pen")}><PenTool size={16} /></IconButton>
+          <IconButton size="sm" label="Eraser" pressed={mouseTool() === "eraser"} onClick={() => props.setTool!("eraser")}><Eraser size={16} /></IconButton>
+          <IconButton size="sm" label="Undo" disabled={!undoing.canUndo()} onClick={undoing.undo}><Undo2 size={16} /></IconButton>
         </div>
       </Show>
       {props.children}
@@ -396,7 +396,7 @@ export default function InkSurface(props: InkSurfaceProps) {
               return (
                 <li>
                   <svg viewBox={box()} class="ink-loose-group" role="img" aria-label="Ink whose words were removed"><path d={g.d} class="ink-group" /></svg>
-                  <IconButton size="sm" label="Erase" onClick={() => eraseGroups([g.id])}><Eraser size={14} /></IconButton>
+                  <IconButton size="sm" label="Erase" onClick={() => eraseGroups([g.id])}><Eraser size={16} /></IconButton>
                 </li>
               );
             }}</For>

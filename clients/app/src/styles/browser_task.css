@@ -15,7 +15,7 @@
 .browser-task-count { float: right; margin-left: 12px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .browser-task-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: var(--text-sm); color: var(--ink-2); }
 .browser-task-line[data-waiting] { color: var(--ink); }
-.browser-task-reply { color: var(--ink); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.browser-task-reply { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .browser-task-view .ai-error { color: var(--danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* What the browser's tab asks, before the sites. */
 .browser-task-asks { clear: right; list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; color: var(--ink); font-weight: 600; }

@@ -1,6 +1,7 @@
 import type { Component, ComponentProps, JSX, ValidComponent } from "solid-js"
 import { createContext, splitProps, useContext } from "solid-js"
 
+import { Check, ChevronRight } from "lucide-solid"
 import * as DropdownMenuPrimitive from "@kobalte/core/dropdown-menu"
 import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 
@@ -115,18 +116,7 @@ const DropdownMenuSubTrigger = <T extends ValidComponent = "div">(
       {...rest}
     >
       {props.children}
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        class={chevron()}
-      >
-        <path d="M9 6l6 6l-6 6" />
-      </svg>
+      <ChevronRight size={12} class={chevron()} aria-hidden="true" />
     </DropdownMenuPrimitive.SubTrigger>
   )
 }
@@ -173,18 +163,7 @@ const DropdownMenuCheckboxItem = <T extends ValidComponent = "div">(
     >
       <span class="absolute left-2 flex size-3.5 items-center justify-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            class="size-4"
-          >
-            <path d="M5 12l5 5l10 -10" />
-          </svg>
+          <Check size={12} aria-hidden="true" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {props.children}

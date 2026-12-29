@@ -202,7 +202,7 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
   const due = () => task().due_on;
   return (
     <>
-      <SquareCheckBig size={14} class="ai-kind" aria-hidden="true" />
+      <SquareCheckBig size={16} class="ai-kind" aria-hidden="true" />
       {/* data-value is a hidden copy of the title that sizes the field, so a
           long title wraps instead of being cut off (ai.css). */}
       <span class="ai-title" data-value={task().title}>
@@ -282,7 +282,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
         <>
           <Show when={STATUS[action().status] && !(props.headSaysDone && action().status === "applied")}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
           <Show when={!waitsToSend() && folds()}>
-            <button type="button" class="ai-more" aria-expanded={details() ? "true" : "false"} aria-label="Details" title={argsHeading(action())} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
+            <button type="button" class="ai-more" aria-expanded={details() ? "true" : "false"} aria-label="Details" title={argsHeading(action())} onClick={() => setDetails(!details())}><ChevronRight size={12} class="chev" /></button>
           </Show>
         </>
       }>
@@ -435,7 +435,7 @@ function ToCanvas(props: { store: Store; route: () => string; run: AiRun; block:
       <div class="ai-to-canvas">
         {/* A drag handle only: "Place on canvas" beside it is the keyboard's way. */}
         <IconButton size="sm" class="ai-grip" label="Drag onto the canvas" title="Drag onto the canvas" tabindex="-1" {...draggable({ type: "answer", run_id: props.run.id, block: props.block }, () => props.text.slice(0, 40), true)}>
-          <GripVertical size={14} />
+          <GripVertical size={16} />
         </IconButton>
         <button type="button" class="link ai-link" data-tone="quiet" onClick={(e) => { if (canvas().place(card(), spot())) e.currentTarget.dispatchEvent(new CustomEvent(AI_PLACED, { bubbles: true })); }}>Place on canvas</button>
       </div>

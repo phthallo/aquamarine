@@ -8,7 +8,7 @@
   .app > .mobile-bar { grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; min-height: calc(var(--phone-bar) + var(--safe-under-note)); padding: var(--safe-under-note) max(4px, var(--safe-right)) 0 max(4px, var(--safe-left)); background: var(--case); color: var(--case-ink); }
   .mobile-bar .icon-btn { min-width: 44px; min-height: 44px; color: var(--case-ink-3); }
   @media (hover: hover) and (pointer: fine) { .mobile-bar .icon-btn:hover { background: var(--case-fill); color: var(--case-ink); } }
-  .mobile-bar .pane-title { font-size: 18px; font-weight: 600; color: var(--case-ink); }
+  .mobile-bar .pane-title { font-size: var(--text-lg); font-weight: 600; color: var(--case-ink); }
   .app > .sync-banner { grid-row: 2; grid-column: 1; }
   .app > .content { grid-row: 3; grid-column: 1; padding-inline: var(--safe-left) var(--safe-right); }
   .app > .today-tray { grid-row: 4; grid-column: 1; }
@@ -111,7 +111,7 @@
 .more-row .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .more-row .meta { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: var(--text-sm); }
 .more-row .meta.running { color: var(--accent-text); }
-.more-row .update-dot { flex: none; width: 18px; display: inline-flex; justify-content: center; }
+.more-row .update-dot { flex: none; width: 16px; display: inline-flex; justify-content: center; }
 .more-row .update-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .more-sync { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 8px 0; border-top: 1px solid var(--line); color: var(--ink-3); font-size: var(--text-sm); }
 .more-sync > svg { flex: none; }
@@ -126,7 +126,7 @@
 .more-tabs li > .more-row { flex: 1; min-width: 0; }
 .more-tabs li > .icon-btn { flex: none; }
 /* Under the Add widget row's icon. */
-.more-tabs .more-widgets .more-row { padding-left: 38px; }
+.more-tabs .more-widgets .more-row { padding-left: 36px; }
 
 .workspace.narrow .tiles { display: contents; }
 .workspace.narrow .panes > .leaf { position: relative; left: auto; top: auto; width: auto; height: auto; }
@@ -193,7 +193,7 @@
 .tray { position: absolute; right: 0; top: calc(100% + 6px); z-index: calc(var(--z-sticky) + 1); width: 360px; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; transform-origin: top right; animation: tray-in 150ms var(--ease-out); }
 @keyframes tray-in { from { opacity: 0; transform: scale(0.96); } }
 .widget-tile { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--ink-2); font-size: var(--text-2xs); cursor: grab; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out), border-color var(--t-state) var(--ease-out); min-width: 0; }
-.widget-tile svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.widget-tile svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
 .widget-tile .label { max-width: 100%; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
 @media (hover: hover) and (pointer: fine) { .widget-tile:hover { color: var(--ink); background: var(--state-hover); border-color: var(--line); } }
 .widget-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -334,7 +334,8 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .side-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .side.rail .side-panel { margin: 0 var(--gap) 0 var(--panel-gap); border: 1px solid transparent; border-radius: var(--panel-radius); background: var(--surface); overflow: clip; }
 .side-rail nav a, .side-rail nav button.nav { width: 44px; min-height: 44px; margin-inline: auto; border-radius: 50%; color: var(--case-ink-3); }
-.side-rail nav .glyph { color: inherit; }
+.side-rail nav .glyph { width: 20px; color: inherit; }
+.side-rail nav .glyph svg { width: 20px; height: 20px; }
 @media (hover: hover) and (pointer: fine) { .side-rail :is(nav a, nav button.nav):hover { background: var(--case-fill); color: var(--case-ink); } }
 .side-rail nav a[aria-current="page"] { background: var(--case-fill); color: var(--case-ink); }
 .side-rail nav a[aria-current="page"] .glyph { color: var(--case-ink); }

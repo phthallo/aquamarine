@@ -366,7 +366,7 @@ function MonthCalendar(props: WidgetProps) {
               Not for a layout picked by height, which this line changes. */}
           <Show when={layout().shape !== "strip" || month() !== today().slice(0, 7)}>
             <Button size="sm" variant="ghost" class="cal-today" onClick={() => setMonth(today().slice(0, 7))}>
-              <CalendarCheck size={14} aria-hidden="true" /><span>Today</span>
+              <CalendarCheck size={16} aria-hidden="true" /><span>Today</span>
             </Button>
           </Show>
         </Stepper>

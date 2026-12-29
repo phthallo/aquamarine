@@ -13,8 +13,8 @@
 .agent > summary { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 5px 0; cursor: pointer; }
 .agent-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent-name > span { display: block; }
-.agent-label { font-size: var(--text-base); font-weight: 500; line-height: 1.35; }
-.agent .hint { font-size: var(--text-sm); color: var(--ink-3); line-height: 1.25; }
+.agent-label { font-size: var(--text-base); font-weight: 500; }
+.agent .hint { font-size: var(--text-sm); color: var(--ink-3); }
 .agent[open] { padding-bottom: 12px; }
 .agent[open] > .row { padding-left: 16px; }
 .settings .add-row .add-row-details > .row:not(.add) { justify-content: space-between; gap: 16px; }
