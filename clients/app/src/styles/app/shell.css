@@ -188,7 +188,7 @@
 /* Tabs take their title's width and shrink only once the strip is full, down
    to a readable floor; past that the list scrolls. */
 .tab-list .tab-item { flex: 0 1 auto; min-width: 84px; }
-.tab-list .tab-item > .tab { flex: 1; justify-content: flex-start; }
+.tab-list .tab-item > .tab { flex: 0 1 auto; justify-content: flex-start; }
 /* The right padding is the close button's slot, kept empty while it is
    hidden so the label never moves. */
 .tab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 200px; height: 30px; box-sizing: border-box; padding: 0 28px 0 12px; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--ink-2); font-size: var(--text-sm); cursor: pointer; white-space: nowrap; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }

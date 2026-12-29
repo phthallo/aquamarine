@@ -123,7 +123,7 @@
 .focus-card .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 16px 20px 0; }
 .focus-card .title-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 20px 0; }
 .focus-card .title-row .check-btn { margin-top: 5px; }
-.focus-card h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-3xl); font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.focus-card h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-3xl); line-height: 1.2; overflow-wrap: anywhere; }
 .focus-card .meter { margin: 16px 20px 10px; }
 .focus-card .meter-fill { transition: transform 1s linear; }
 .focus-card .meta { display: flex; justify-content: space-between; gap: 12px; padding: 0 20px 14px; font-size: var(--text-base); color: var(--ink-3); font-variant-numeric: tabular-nums; }
@@ -152,8 +152,8 @@
 [data-motion="off"] .focus-card .meter-fill { transition: none; }
 
 /* Routine cards */
-.routine-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; border-radius: var(--radius); }
-@media (hover: hover) and (pointer: fine) { .routine-row:hover { background: var(--state-hover); } }
+.routine-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; }
+@media (hover: hover) and (pointer: fine) { .routine-row:hover { background-color: var(--state-hover); } }
 .routine-row .icon { font-size: var(--text-2xl); width: 28px; text-align: center; }
 .routine-row .body { flex: 1; min-width: 0; }
 .routine-row .name { font-size: var(--text-md); font-weight: 500; }
@@ -163,16 +163,13 @@
 .routines .routine-row.archived .name { color: var(--ink-3); }
 .routine-editor .row > .field:first-child { width: 70px; }
 .routine-editor .row > .field:last-child { flex: 1; }
-.routine-editor h2 { margin: 8px 0 0; font-size: var(--text-md); font-weight: 600; }
+.routine-editor h2 { margin: 8px 0 0; }
 .routine-editor .label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
 .routine-editor .steps { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .routine-editor .step { display: grid; grid-template-columns: 52px 1fr 76px auto auto auto auto; gap: 6px; align-items: center; width: 100%; }
 .routine-editor .step .check { white-space: nowrap; }
 
 .linked-chips .chip.project .dot { background: var(--c); }
-/* A one-line empty state inside a list is a tint where its rows would be,
-   with a row's inset and height and the group block's radius. */
-.lists-page .empty-line { min-height: 36px; padding: 8px 12px; line-height: 1.35; border-radius: var(--radius-lg); background: var(--surface); }
 .vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Lists in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): each task is its checkbox, title and day. Not in the
@@ -218,7 +215,7 @@
 /* With no tasks, Add task stands alone: lined up with the text and quiet. */
 .doc .linked-records > header > button:only-child { margin-left: -12px; color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { .doc .linked-records > header > button:only-child:hover { color: var(--ink); } }
-:is(.doc, .canvas-linked) .linked-records h2 { font-size: var(--text-sm); font-weight: 500; color: var(--ink-3); margin: 0; display: flex; gap: 6px; }
+:is(.doc, .canvas-linked) .linked-records h2 { display: flex; gap: 6px; }
 :is(.doc, .canvas-linked) .linked-records .linked-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 :is(.doc, .canvas-linked) .linked-records .linked-chips .chip { border: 0; font: inherit; font-size: var(--text-xs); cursor: pointer; }
 
@@ -585,10 +582,8 @@ button.sg-chip { cursor: pointer; }
    in notes.css, so the home page's note copies get it too. */
 .note-links { margin-top: 32px; container-type: inline-size; }
 .note-links > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.note-links h2 { margin: 0; font-size: var(--text-sm); font-weight: 500; color: var(--ink-3); }
 .note-links-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 28px; }
 @container (width < 600px) { .note-links-lists { grid-template-columns: 1fr; } }
-.note-links h3 { margin: 0 0 4px; font-size: var(--text-xs); font-weight: 400; color: var(--ink-3); }
 .note-links ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .note-links li { min-width: 0; }
 .note-links li > a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; overflow-wrap: anywhere; }
@@ -605,8 +600,12 @@ button.sg-chip { cursor: pointer; }
 [data-tile]:not([data-tile-wide]) .doc .page-outline { display: none; }
 .doc .empty-body { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: var(--ink-3); font-size: var(--text-md); cursor: text; }
 
-.page-row { display: flex; align-items: center; gap: 10px; padding: 8px; margin: 0 -8px; border-radius: var(--radius); text-decoration: none; color: var(--ink); }
-@media (hover: hover) and (pointer: fine) { .page-row:hover { background: var(--state-hover); } }
+/* The one list row. The hover fill reaches 8px past the column on each side;
+   the line between two rows stays within the column. */
+.page-row, .task, .view-list .vlist .vcard, .ext-rows > li > button:is([data-go], .ext-item) { box-sizing: border-box; min-height: max(var(--row-list, 44px), var(--row)); margin: 0 -8px; padding: 8px; border: 0; border-radius: 0; background: none; }
+@media (hover: hover) and (pointer: fine) { .page-row:hover, .task:hover, .view-list .vlist .vcard:hover, .ext-rows > li > button:is([data-go], .ext-item):hover { background-color: var(--state-hover); text-decoration: none; } }
+.page-row + .page-row, :where(.task, .task-snippet) + .task, [data-ref] ~ [data-ref] > .task, .routine-row + .routine-row, .question-row + .question-row, .uc-receipt-item + .uc-receipt-item > .page-row, .view-list .vlist .vcard + .vcard { background-image: linear-gradient(var(--line), var(--line)); background-position: 8px 0; background-size: calc(100% - 16px) 1px; background-repeat: no-repeat; }
+.page-row { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
 .page-row .icon { display: inline-flex; justify-content: center; flex: none; width: 22px; color: var(--ink-3); }
 .page-row .title { flex: 1; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-row .when { font-size: var(--text-xs); color: var(--ink-3); }
@@ -619,10 +618,8 @@ button.sg-chip { cursor: pointer; }
 .snippet > :is(.lead, .found) { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .snippet > .lead { flex: 0 1 auto; direction: rtl; }
 .snippet > .found { flex: none; max-width: calc(100% - 1.5em); }
-/* The snippet sits after its task row, so the row's divider moves under it. */
-.task:has(+ .task-snippet) { background-image: none; }
-.task-snippet { margin: -6px -8px 0; padding: 0 8px 6px 42px; background: linear-gradient(var(--line), var(--line)) no-repeat 8px 100% / calc(100% - 16px) 1px; font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-button.page-row { width: calc(100% + 16px); border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.task-snippet { margin: -6px -8px 0; padding: 0 8px 6px 42px; font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.page-row { width: calc(100% + 16px); font: inherit; text-align: left; cursor: pointer; }
 .page-row.archived .title { color: var(--ink-3); }
 .doc .toolbar .page-actions { display: inline-flex; gap: 2px; }
 .doc .toolbar .page-actions button { border: 0; background: none; padding: 4px 6px; font-size: var(--text-xs); color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; align-items: center; }

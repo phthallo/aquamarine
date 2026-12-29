@@ -36,7 +36,7 @@
 .ink-tools { position: sticky; top: 0; z-index: var(--z-raised); display: flex; justify-content: flex-end; gap: 2px; float: right; margin: 0 0 4px 8px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
 
 .ink-loose { clear: both; margin-top: var(--space); padding-top: 8px; border-top: 1px solid var(--line); }
-.ink-loose h3 { display: flex; align-items: baseline; gap: 6px; margin: 0 0 6px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.ink-loose h3 { display: flex; align-items: baseline; gap: 6px; margin: 0 0 6px; }
 .ink-loose-count { font-weight: 400; font-variant-numeric: tabular-nums; }
 .ink-loose ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .ink-loose li { display: flex; align-items: center; gap: 2px; padding: 2px 2px 2px 6px; border: 1px solid var(--line); border-radius: var(--radius); }

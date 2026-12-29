@@ -2,7 +2,7 @@
    it. Names and what they are show as text and turn into a field when
    pressed. */
 .tray-question.pp .pp-q { color: var(--ink-3); }
-.pp-title { margin: 4px 0 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink); }
+.pp-title { margin: 4px 0 0; }
 .pp-list, .pp-links { display: grid; margin: 0; padding: 0; list-style: none; }
 .pp-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; align-items: center; gap: 0 8px; min-height: 32px; }
 .pp-who { display: flex; align-items: baseline; gap: 6px; min-width: 0; }

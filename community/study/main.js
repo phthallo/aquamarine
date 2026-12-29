@@ -480,7 +480,7 @@ async function assessmentPage(course, a) {
     fact("Score", marked(d) ? html`${scoreText(d)} <span class="muted">${percent(fraction(d) * 100)}</span>` : "") +
     html`</dl>` +
     (d.notes ? html`<p class="ext-lede">${d.notes}</p>` : "") +
-    (live.length ? aquamarine.ui.section("Study sessions", html`<ul class="ext-rows ext-rows-no-dividers">${live.map((t) => html`<li><span class="ext-item-text"><span>${t.status === "done" ? html`<s>${t.title}</s>` : t.title}</span></span><span class="ext-aside">${t.scheduled_at ? aquamarine.ui.date(t.scheduled_at) : t.due_on ? html`by ${aquamarine.ui.date(t.due_on)}` : ""}</span></li>`)}</ul>`, { count: live.length }) : "");
+    (live.length ? aquamarine.ui.section("Study sessions", html`<ul class="ext-rows">${live.map((t) => html`<li><span class="ext-item-text"><span>${t.status === "done" ? html`<s>${t.title}</s>` : t.title}</span></span><span class="ext-aside">${t.scheduled_at ? aquamarine.ui.date(t.scheduled_at) : t.due_on ? html`by ${aquamarine.ui.date(t.due_on)}` : ""}</span></li>`)}</ul>`, { count: live.length }) : "");
 }
 
 function sessionsPage(course, a, today) {
@@ -643,6 +643,6 @@ aquamarine.widgets.register({
     const byId = new Map(courses.map((c) => [c.id, c]));
     const soon = assessments.filter((a) => open(a.data) && byId.has(a.data.course_id) && DAY.test(a.data.due || "") && a.data.due >= today).sort(byDue).slice(0, 5);
     if (!soon.length) return aquamarine.ui.empty("Nothing due");
-    return html`<ul class="ext-rows ext-rows-no-dividers">${soon.map((a) => html`<li><span class="ext-item-text"><strong>${a.data.title}</strong><span class="muted">${shortName(byId.get(a.data.course_id))}</span></span><span class="ext-aside">${aquamarine.ui.date(a.data.due, { relative: true })}</span></li>`)}</ul>`;
+    return html`<ul class="ext-rows">${soon.map((a) => html`<li><span class="ext-item-text"><strong>${a.data.title}</strong><span class="muted">${shortName(byId.get(a.data.course_id))}</span></span><span class="ext-aside">${aquamarine.ui.date(a.data.due, { relative: true })}</span></li>`)}</ul>`;
   }
 });

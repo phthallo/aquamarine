@@ -141,8 +141,7 @@
 .routine-widget .routine-foot .late { color: var(--warn); }
 .widget-body .prose { font-size: var(--text-sm); line-height: 1.5; }
 .widget-body .prose > :first-child { margin-top: 0; }
-/* No rules between rows in a widget: its rows are short and close. */
-.widget-body .task { padding: 4px 0; background-image: none; }
+.widget-body .task { margin: 0; padding: 4px 0; background-position: 0 0; background-size: 100% 1px; }
 .widget-body.tasks { padding: 0; }
 /* Note widget: smaller headings in a compact tile, lines no longer than a book's. */
 .widget-body .prose { max-width: 70ch; }
@@ -177,8 +176,9 @@
 @media (pointer: coarse) { .project-list .project-next button { min-height: 44px; } }
 /* Recent notes: as many rows as fit; two columns in a full tile. */
 .widget-body:not(.screen) a.recent { min-height: var(--row-widget); align-items: center; }
-[data-tile="full"] > .recent-list { column-count: 2; column-gap: 32px; max-width: 880px; }
-[data-tile="full"] > .recent-list a.recent { break-inside: avoid; }
+.widget-body a.recent ~ a.recent, .cal-agenda li + li { background: linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat; }
+[data-tile="full"] > .recent-list { display: grid; grid-template-columns: 1fr 1fr; align-content: start; column-gap: 32px; max-width: 880px; }
+[data-tile="full"] > .recent-list a.recent:nth-of-type(2) { background: none; }
 /* Table of contents: larger in a wider tile, a long one in columns in a full
    tile, and the section being read marked. */
 .widget-body .toc a { padding-left: 8px; padding-block: calc((var(--row-widget) - 20px) / 2); line-height: 20px; }

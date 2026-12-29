@@ -6,7 +6,7 @@
    Doubled to outrank the views' own row backgrounds (.view-list .vlist .vcard). */
 [data-select-list][data-select-list] [data-selected][data-selected] {
   position: relative;
-  background: var(--sel-row, var(--accent-soft));
+  background-color: var(--sel-row, var(--accent-soft));
   border-color: transparent;
   border-radius: var(--radius);
 }
@@ -56,6 +56,6 @@
 :root[data-phone="on"] .sel-bar { bottom: calc(var(--kb-inset) + 8px); }
 
 /* E-ink has no tints: an underline instead, and an ink dot in the tree. */
-:root[data-eink="on"] [data-select-list][data-select-list] [data-selected][data-selected] { background: none; text-decoration: underline 2px; text-underline-offset: 3px; }
+:root[data-eink="on"] [data-select-list][data-select-list] [data-selected][data-selected] { background-color: transparent; text-decoration: underline 2px; text-underline-offset: 3px; }
 :root[data-eink="on"] [data-select-list] .tree-row[data-selected]::after { width: 8px; height: 8px; top: calc(50% - 4px); background: var(--ink); }
 :root[data-eink="on"] .sel-bar { box-shadow: none; border: 2px solid var(--ink); }
