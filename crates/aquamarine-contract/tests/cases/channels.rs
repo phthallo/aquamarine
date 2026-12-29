@@ -22,6 +22,14 @@ pub const CASES: &[Case] = &[
     case("channels/a-lost-answer-comes-again", lost_answer),
     case("channels/a-member-is-heard-behind-agents", member_heard),
     case("channels/what-ends-a-wait-key", key_ends),
+    case(
+        "channels/an-undone-answer-reaches-no-agent",
+        undone_or_given,
+    ),
+    case("channels/two-answers-leave-one", one_answer),
+    case("channels/a-changed-task-is-seen-first", change_seen),
+    case("channels/a-question-holds-its-task", question_holds),
+    case("channels/only-a-member-answers", member_answers),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -744,4 +752,320 @@ fn key_ends(env: &Env) -> Outcome {
     )?;
     looked(env, &key)?.status(422)?;
     looked(env, &key)?.status(401)
+}
+
+/// Asks in the thread of `task`, or outside threads, and answers the question's id.
+fn ask(ws: &Workspace, token: &str, channel: &str, task: Option<&str>) -> Result<String, String> {
+    let mut args = json!({ "action": "ask", "channel": channel, "session": "a",
+        "question": "Which day?", "reason": "The bakery needs a date.",
+        "choices": ["Friday", "@Contract/b push it"], "suggested": "Friday" });
+    if let Some(task) = task {
+        args["task"] = json!(task);
+    }
+    let asked = tool(ws, token, "channel_ask", args)?;
+    let id = asked["question"].as_str();
+    Ok(id.ok_or("no question")?.to_string())
+}
+
+/// An answer by the member `token` belongs to, with a request id of its own.
+fn reply(
+    env: &Env,
+    ws: &Workspace,
+    token: &str,
+    question: &str,
+    body: Value,
+) -> Result<Resp, String> {
+    let mut sent = json!({ "request_id": Uuid::new_v4() });
+    for (name, value) in body.as_object().into_iter().flatten() {
+        sent[name] = value.clone();
+    }
+    let body = aquamarine_contract::Body::Json(&sent);
+    let path = format!("/channels/questions/{question}/answer");
+    env.call("POST", &path, Some(token), Some(&ws.account()), body)
+}
+
+fn undo(ws: &Workspace, question: &str) -> Result<Resp, String> {
+    ws.delete(&format!("/channels/questions/{question}/answer"))
+}
+
+/// With an Undo and a reader at the same moment, either the answer is gone and
+/// no agent has it, or an agent has it and it stays.
+fn undone_or_given(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let key = wait_key(&ws, &agent, "a")?;
+    let (token, account) = (ws.token.clone(), ws.account());
+    for round in 0..12 {
+        let question = ask(&ws, &agent, "general", None)?;
+        let answer = reply(
+            env,
+            &ws,
+            &ws.token,
+            &question,
+            json!({ "version": 1, "choice": 0 }),
+        )?;
+        answer.status(201)?;
+        let gate = std::sync::Barrier::new(2);
+        let (undone, had) = std::thread::scope(|scope| {
+            let undoing = scope.spawn(|| -> Result<bool, String> {
+                let env = Env::from_env()?.ok_or("no server")?;
+                let path = format!("/channels/questions/{question}/answer");
+                gate.wait();
+                let none = aquamarine_contract::Body::None;
+                let resp = env.call("DELETE", &path, Some(&token), Some(&account), none)?;
+                match resp.status(200) {
+                    Ok(()) => Ok(true),
+                    Err(_) => resp.status(409).map(|()| false),
+                }
+            });
+            gate.wait();
+            // By `aq wait`, by its session and by another one that reads the thread.
+            let had = match round % 3 {
+                0 => looked(env, &key).map(|resp| resp.body),
+                1 => {
+                    let args = json!({ "session": "a", "seconds": 1 });
+                    tool(&ws, &agent, "channel_wait", args)
+                }
+                _ => {
+                    let args = json!({ "channel": "general", "thread": question, "session": "b" });
+                    tool(&ws, &agent, "channel_read", args)
+                }
+            };
+            let undone = undoing.join().map_err(|_| "the undo panicked")??;
+            Ok::<_, String>((undone, had?))
+        })?;
+        let has = |answer: &Value| texts(answer).iter().any(|text| text == "Friday");
+        if undone == has(&had) {
+            return Err(format!(
+                "undone: {undone}, and an agent had {}",
+                excerpt(&had)
+            ));
+        }
+        let read = json!({ "channel": "general", "session": "a", "after": 0, "thread": question });
+        if undone == has(&tool(&ws, &agent, "channel_read", read)?) {
+            return Err(format!("undone: {undone}, and the thread says otherwise"));
+        }
+        if undone {
+            let args = json!({ "action": "withdraw", "id": question, "session": "a" });
+            tool(&ws, &agent, "channel_ask", args)?;
+        }
+        tool(
+            &ws,
+            &agent,
+            "channel_read",
+            json!({ "channel": "general", "session": "a" }),
+        )?;
+    }
+    Ok(())
+}
+
+fn one_answer(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let (_, lee, _, token) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let answers = || -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT count(*) FROM channel_messages WHERE account_id = $1 AND author_kind = 'member'",
+            )
+            .bind(ws.account_id),
+        )
+    };
+    let mut last = String::new();
+    for round in 0..5 {
+        let args = json!({ "action": "withdraw", "id": last, "session": "a" });
+        if round > 0 {
+            refused(&ws, &agent, "channel_ask", args, "answered already")?;
+        }
+        last = ask(&ws, &agent, "general", None)?;
+        let gate = std::sync::Barrier::new(2);
+        let (question, account) = (&last, ws.account());
+        let both: Vec<Result<bool, String>> = std::thread::scope(|scope| {
+            let both: Vec<_> = [&ws.token, &token]
+                .into_iter()
+                .map(|token| {
+                    let (gate, account) = (&gate, &account);
+                    scope.spawn(move || {
+                        let env = Env::from_env()?.ok_or("no server")?;
+                        let id = Uuid::new_v4();
+                        let body = json!({ "version": 1, "text": "Monday", "request_id": id });
+                        let body = aquamarine_contract::Body::Json(&body);
+                        let path = format!("/channels/questions/{question}/answer");
+                        gate.wait();
+                        let resp = env.call("POST", &path, Some(token), Some(account), body)?;
+                        match resp.status(201) {
+                            Ok(()) => Ok(true),
+                            Err(_) => resp.same("/code", json!("answered")).map(|()| false),
+                        }
+                    })
+                })
+                .collect();
+            both.into_iter()
+                .map(|b| b.join().unwrap_or_else(|_| Err("panicked".into())))
+                .collect()
+        });
+        let both = both.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let kept = answers()?;
+        if both.iter().filter(|won| **won).count() != 1 || kept != round + 1 {
+            return Err(format!("{both:?}, and {kept} answers after round {round}"));
+        }
+    }
+
+    // The same request again, before and after an Undo.
+    let question = ask(&ws, &agent, "general", None)?;
+    let sent = json!({ "version": 1, "text": "Monday", "request_id": "one" });
+    let first = reply(env, &ws, &ws.token, &question, sent.clone())?;
+    first.status(201)?;
+    let again = reply(env, &ws, &ws.token, &question, sent.clone())?;
+    again.status(200)?;
+    again.same("/answer/id", first.at("/answer/id").clone())?;
+    undo(&ws, &question)?.same("/state", json!("waiting"))?;
+    let late = reply(env, &ws, &ws.token, &question, sent)?;
+    late.status(409)?;
+    late.same("/code", json!("moved_on"))?;
+    match answers()? {
+        5 => Ok(()),
+        n => Err(format!("{n} answers were kept, not 5")),
+    }
+}
+
+fn change_seen(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let agent = ws.scoped(CHANGES)?;
+    let task = next_task(&ws, &garden, "Order bread")?;
+    let question = ask(&ws, &agent, &garden, Some(&task))?;
+    let change = |fields: Value| ws.made("PATCH", &format!("/tasks/{task}"), fields);
+    let send = |seen: &Value| {
+        let body = json!({ "version": 1, "choice": 0, "task_version": seen });
+        reply(env, &ws, &ws.token, &question, body)
+    };
+    // One that no answer depends on.
+    change(json!({ "priority": 2 }))?;
+    change(json!({ "notes": "For 40 people" }))?;
+    let first = send(&Value::Null)?;
+    first.status(409)?;
+    first.same("/code", json!("task_changed"))?;
+    first.same("/changes", json!([{ "field": "notes" }]))?;
+    // Changed once more since the member saw it.
+    change(json!({ "due_on": "2027-01-11" }))?;
+    let second = send(first.at("/task_version"))?;
+    second.status(409)?;
+    second.same("/changes/0/to", json!("2027-01-11"))?;
+    if stored(&ws)? != 1 {
+        return Err("an answer to a changed task was sent".into());
+    }
+    send(second.at("/task_version"))?.status(201)
+}
+
+/// Another agent can't take the task while its question waits, however long the
+/// agent is silent, and can once the question is over.
+fn question_holds(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let agent = ws.scoped(CHANGES)?;
+    let take = |session: &str, task: &str| {
+        let args = json!({ "action": "claim", "task": task, "session": session });
+        call(&ws, &agent, "tasks_claim", args)
+    };
+    // How long ago the agent reported, asked and had its answer.
+    let age = |question: &str, days: f64, answered: f64| -> Outcome {
+        let id = Uuid::parse_str(question).map_err(|e| e.to_string())?;
+        env.exec(
+            sqlx::query("UPDATE task_claims SET expires_at = now() AT TIME ZONE 'UTC' - interval '1 hour' WHERE account_id = $1 AND ended_at IS NULL")
+                .bind(ws.account_id),
+        )?;
+        env.exec(
+            sqlx::query(
+                "UPDATE channel_questions SET asked_at = now() AT TIME ZONE 'UTC' - $2 * interval '1 day', \
+                 answered_at = CASE WHEN answer_id IS NOT NULL THEN \
+                   now() AT TIME ZONE 'UTC' - $3 * interval '1 hour' END WHERE message_id = $1",
+            )
+            .bind(id)
+            .bind(days)
+            .bind(answered),
+        )?;
+        Ok(())
+    };
+    for end in ["withdrawn", "a week", "answered"] {
+        let task = next_task(&ws, &garden, &format!("Until {end}"))?;
+        answered(&take("a", &task)?)?;
+        let question = ask(&ws, &agent, &garden, Some(&task))?;
+        age(&question, 6.9, 0.0)?;
+        let held = take("b", &task)?;
+        held.same("/result/isError", json!(true))
+            .map_err(|e| format!("{end}: {e}"))?;
+        let claims = ws.get("/channels/claims")?;
+        let reported = claims.at("/0/reported_at").as_str().unwrap_or_default();
+        let now: String = env.scalar(sqlx::query_scalar(
+            "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS')",
+        ))?;
+        if reported.is_empty() || reported > now.as_str() {
+            return Err(format!(
+                "the agent reported at {reported:?}, and it is {now}"
+            ));
+        }
+        match end {
+            "withdrawn" => {
+                let args = json!({ "action": "withdraw", "id": question, "session": "a" });
+                tool(&ws, &agent, "channel_ask", args)?;
+            }
+            "a week" => age(&question, 7.1, 0.0)?,
+            _ => {
+                let body = json!({ "version": 1, "choice": 0 });
+                reply(env, &ws, &ws.token, &question, body)?.status(201)?;
+                age(&question, 1.0, 1.9)?;
+                take("b", &task)?.same("/result/isError", json!(true))?;
+                age(&question, 1.0, 2.1)?;
+            }
+        }
+        answered(&take("b", &task)?).map_err(|e| format!("{end}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// A token can't answer, another workspace can't see the question, and a picked
+/// choice, which the asking agent wrote, mentions nobody.
+fn member_answers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let hello = json!({ "channel": "general", "text": "Hello", "session": "b" });
+    tool(&ws, &agent, "channel_post", hello)?;
+    let question = ask(&ws, &agent, "general", None)?;
+    let body = || json!({ "version": 1, "choice": 1 });
+    reply(env, &ws, &agent, &question, body())?.status(403)?;
+    let (path, account) = ("/channels/questions", ws.account());
+    let none = || aquamarine_contract::Body::None;
+    env.call("GET", path, Some(&agent), Some(&account), none())?
+        .status(403)?;
+    let own = format!("{path}/{question}/answer");
+    env.call("DELETE", &own, Some(&agent), Some(&account), none())?
+        .status(403)?;
+    let other = env.workspace()?;
+    other.get(path)?.same("/questions", json!([]))?;
+    reply(env, &other, &other.token, &question, body())?.status(404)?;
+
+    // One who isn't the agent's member answers, but doesn't dismiss.
+    let (_, lee, _, token) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let dismiss = json!({ "version": 1, "dismiss": true });
+    reply(env, &ws, &token, &question, dismiss)?.status(403)?;
+    reply(env, &ws, &token, &question, body())?.status(201)?;
+    undo(&ws, &question)?.status(403)?;
+    let args = json!({ "session": "b", "seconds": 1 });
+    let heard = tool(&ws, &agent, "channel_wait", args)?;
+    if !texts(&heard).is_empty() {
+        return Err(format!("a choice named an agent: {}", excerpt(&heard)));
+    }
+    let args = json!({ "session": "a", "seconds": 1 });
+    let heard = tool(&ws, &agent, "channel_wait", args)?;
+    let answer = &heard["messages"][0];
+    if answer["picked"] != json!(true)
+        || answer["by_your_member"] != json!(false)
+        || answer["mentions"] != json!([])
+    {
+        return Err(format!("the agent heard {}", excerpt(&heard)));
+    }
+    Ok(())
 }
