@@ -1,0 +1,459 @@
+//! Channels and claims (`routes/channels.rs`): what other programs rely on, so
+//! that no message is shown to the wrong reader, lost or posted twice, and no
+//! task is taken by two agents.
+use aquamarine_contract::{Env, Outcome, Resp, Workspace, excerpt};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::agent_access::call;
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("channels/only-where-the-token-may", only_where_allowed),
+    case("channels/a-reader-misses-no-message", no_message_missed),
+    case("channels/a-request-sent-again", sent_again),
+    case("channels/a-wait-ends-with-a-mention", wait_for_mention),
+    case("channels/agents-alone-stop", agents_alone),
+    case("channels/claims-at-the-same-moment", claims_at_once),
+    case("channels/a-member-ends-a-claim", member_ends_claim),
+    case("channels/leaving-and-deleting", leaving),
+];
+
+const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
+
+/// What a tool answered, when it did not refuse.
+fn answered(resp: &Resp) -> Result<Value, String> {
+    if resp.at("/result/isError") != &json!(false) {
+        return Err(format!("refused: {}", excerpt(&resp.body)));
+    }
+    Ok(resp.at("/result/structuredContent").clone())
+}
+
+fn tool(ws: &Workspace, token: &str, name: &str, args: Value) -> Result<Value, String> {
+    answered(&call(ws, token, name, args)?).map_err(|e| format!("{name} {e}"))
+}
+
+fn refused(ws: &Workspace, token: &str, name: &str, args: Value, part: &str) -> Outcome {
+    let resp = call(ws, token, name, args)?;
+    let text = resp.at("/result/content/0/text").as_str();
+    if resp.at("/result/isError") == &json!(true) && text.is_some_and(|t| t.contains(part)) {
+        return Ok(());
+    }
+    Err(format!(
+        "{name}: expected {part:?}, got {}",
+        excerpt(&resp.body)
+    ))
+}
+
+/// A project whose channel is on.
+fn project(ws: &Workspace) -> Result<String, String> {
+    let id = ws.create("/projects", json!({ "name": "Garden" }))?;
+    ws.put(&format!("/channels/{id}"), json!({ "on": true }))?
+        .same("/on", json!(true))?;
+    Ok(id)
+}
+
+/// A task of `project` in Next.
+fn next_task(ws: &Workspace, project: &str, title: &str) -> Result<String, String> {
+    let task = json!({ "title": title, "project_id": project, "board_column": 1 });
+    ws.create("/tasks", task)
+}
+
+fn texts(answer: &Value) -> Vec<String> {
+    let messages = answer["messages"].as_array().into_iter().flatten();
+    messages
+        .filter_map(|m| m["text"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn stored(ws: &Workspace) -> Result<i64, String> {
+    ws.env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM channel_messages WHERE account_id = $1")
+            .bind(ws.account_id),
+    )
+}
+
+fn only_where_allowed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let said = json!({ "text": "The gate code is 4471" });
+    let path = format!("/channels/{garden}/messages");
+    ws.post(&path, said)?.status(201)?;
+    let say = |channel: &str| json!({ "channel": channel, "text": "Hello" });
+
+    // Another workspace's member, with every scope there.
+    let other = env.workspace()?;
+    let theirs = other.scoped(CHANGES)?;
+    for name in ["channel_read", "channel_post"] {
+        refused(&other, &theirs, name, say(&garden), "not found")?;
+    }
+    other.get(&path)?.status(404)?;
+    let task = next_task(&ws, &garden, "Weed")?;
+    let take = json!({ "action": "claim", "task": task });
+    refused(&other, &theirs, "tasks_claim", take, "not found")?;
+
+    // A token without the scopes, one that only reads and one that suggests.
+    let sent = |name: &str| json!({ "name": name, "arguments": say(&garden) });
+    let blind = ws.scoped(&["read:notes", "write:notes"])?;
+    let (reading, writing) = ("scope read:tasks required", "scope write:tasks required");
+    super::mcp::denied(&ws, &blind, "channel_read", reading)?;
+    super::mcp::denied(&ws, &blind, "channel_wait", reading)?;
+    super::mcp::denied(&ws, &blind, "channel_post", writing)?;
+    super::mcp::denied(&ws, &blind, "tasks_claim", writing)?;
+    let reads = ws.scoped(&["read:tasks"])?;
+    super::mcp::denied(&ws, &reads, "channel_post", writing)?;
+    let suggests = ws.scoped(&["read:tasks", "suggest:tasks"])?;
+    super::mcp::rpc(&ws, &suggests, "tools/call", sent("channel_post"))?
+        .same("/result/isError", json!(true))?;
+    // An outside token never writes as the member.
+    let agent = ws.scoped(CHANGES)?;
+    let account = ws.account();
+    let body = json!({ "text": "Approved" });
+    env.call(
+        "POST",
+        &path,
+        Some(&agent),
+        Some(&account),
+        aquamarine_contract::Body::Json(&body),
+    )?
+    .status(403)?;
+    let posted = tool(&ws, &agent, "channel_post", say(&garden))?;
+    if posted["author"]["kind"] != json!("agent") || posted["author"]["name"] != json!("Contract") {
+        return Err(format!("the author is {}", posted["author"]));
+    }
+
+    // Off, archived and end-to-end encrypted.
+    let shed = ws.create("/projects", json!({ "name": "Shed" }))?;
+    for name in ["channel_read", "channel_post"] {
+        refused(&ws, &agent, name, say(&shed), "is off")?;
+    }
+    ws.post(&format!("/projects/{garden}/archive"), json!({}))?
+        .ok()?;
+    refused(&ws, &agent, "channel_post", say(&garden), "read only")?;
+    let read = json!({ "channel": garden, "after": 0 });
+    if texts(&tool(&ws, &agent, "channel_read", read)?).len() != 2 {
+        return Err("an archived project's channel could not be read".into());
+    }
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_installs (account_id, extension_id, name, version, \
+             declaration, encrypted_collections, created_at, updated_at) \
+             VALUES ($1, 'aquamarine', 'Aquamarine', '1', '{}', '{\"pages\": 1}', now(), now())",
+        )
+        .bind(ws.account_id),
+    )?;
+    for name in ["channel_read", "channel_post"] {
+        refused(&ws, &agent, name, say("general"), "notes are encrypted")?;
+    }
+    ws.get("/channels")?.status(422)?;
+    match stored(&ws)? {
+        2 => Ok(()),
+        n => Err(format!("{n} messages were kept, not 2")),
+    }
+}
+
+/// While several post at once, a reader that keeps only its place gets every
+/// message once, in order.
+fn no_message_missed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let agent = ws.scoped(CHANGES)?;
+    let (base, account) = (ws.token.clone(), ws.account());
+    let read = json!({ "channel": garden, "session": "reader" });
+    tool(&ws, &agent, "channel_read", read.clone())?;
+    let mut seen: Vec<i64> = Vec::new();
+    let mut take = |answer: Value| {
+        let messages = answer["messages"].as_array().cloned().unwrap_or_default();
+        seen.extend(messages.iter().filter_map(|m| m["number"].as_i64()));
+    };
+    let path = format!("/channels/{garden}/messages");
+    const WRITERS: usize = 4;
+    const EACH: usize = 8;
+    std::thread::scope(|scope| {
+        let writers: Vec<_> = (0..WRITERS)
+            .map(|_| {
+                let (path, base, account) = (&path, &base, &account);
+                scope.spawn(move || -> Outcome {
+                    // `Env` is of one thread.
+                    let env = Env::from_env()?.ok_or("no server")?;
+                    for _ in 0..EACH {
+                        let body = json!({ "text": "x" });
+                        let body = aquamarine_contract::Body::Json(&body);
+                        env.call("POST", path, Some(base), Some(account), body)?
+                            .status(201)?;
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        while writers.iter().any(|w| !w.is_finished()) {
+            take(tool(&ws, &agent, "channel_read", read.clone())?);
+        }
+        for writer in writers {
+            writer.join().map_err(|_| "a writer panicked")??;
+        }
+        Ok::<(), String>(())
+    })?;
+    take(tool(&ws, &agent, "channel_read", read.clone())?);
+    let all: Vec<i64> = (1..=(WRITERS * EACH) as i64).collect();
+    if seen != all {
+        return Err(format!("the reader got {seen:?}"));
+    }
+    Ok(())
+}
+
+fn sent_again(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let say = |text: &str, session: &str| {
+        let args =
+            json!({ "channel": "general", "text": text, "request_id": "1", "session": session });
+        tool(&ws, &agent, "channel_post", args)
+    };
+    let first = say("Done", "a")?;
+    let again = say("Done, again", "a")?;
+    if again["id"] != first["id"] || again["text"] != json!("Done") {
+        return Err(format!("the second answer is {}", excerpt(&again)));
+    }
+    if say("Done", "b")?["id"] == first["id"] {
+        return Err("another session got the first one's message".into());
+    }
+    match stored(&ws)? {
+        2 => Ok(()),
+        n => Err(format!("{n} messages were kept, not 2")),
+    }
+}
+
+fn wait_for_mention(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let post = |text: &str| {
+        let args = json!({ "channel": "general", "text": text, "session": "blue" });
+        tool(&ws, &agent, "channel_post", args)
+    };
+    post("@Contract/blue I am here")?;
+    let wait = |seconds: i64| {
+        let args = json!({ "session": "blue", "seconds": seconds });
+        tool(&ws, &agent, "channel_wait", args)
+    };
+    // Neither its own mention of itself nor a message to nobody ends it.
+    ws.post("/channels/general/messages", json!({ "text": "Hello all" }))?
+        .status(201)?;
+    let quiet = wait(1)?;
+    if !texts(&quiet).is_empty() {
+        return Err(format!("a wait ended with {}", excerpt(&quiet)));
+    }
+    let (token, account) = (ws.token.clone(), ws.account());
+    let began = std::time::Instant::now();
+    let heard = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || -> Outcome {
+            let env = Env::from_env()?.ok_or("no server")?;
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let body = json!({ "text": "@contract/blue please look" });
+            let body = aquamarine_contract::Body::Json(&body);
+            let path = "/channels/general/messages";
+            env.call("POST", path, Some(&token), Some(&account), body)?
+                .status(201)
+        });
+        let heard = wait(25)?;
+        writer.join().map_err(|_| "the writer panicked")??;
+        Ok::<Value, String>(heard)
+    })?;
+    if texts(&heard) != ["@contract/blue please look"] || began.elapsed().as_secs() > 15 {
+        return Err(format!("the wait answered {}", excerpt(&heard)));
+    }
+    Ok(())
+}
+
+/// Two agents can't answer each other forever: after 20 messages a member has
+/// to write in the thread.
+fn agents_alone(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let path = "/channels/general/messages";
+    let first = ws.post(path, json!({ "text": "Talk" }))?;
+    first.status(201)?;
+    let thread = first.at("/id").clone();
+    let reply = |n: usize| json!({ "channel": "general", "text": "Yes", "thread": thread, "session": format!("{}", n % 2) });
+    for n in 0..20 {
+        tool(&ws, &agent, "channel_post", reply(n))?;
+    }
+    refused(
+        &ws,
+        &agent,
+        "channel_post",
+        reply(0),
+        "after a member writes",
+    )?;
+    ws.post(path, json!({ "text": "Go on", "thread": thread }))?
+        .status(201)?;
+    tool(&ws, &agent, "channel_post", reply(0))?;
+    Ok(())
+}
+
+fn claims_at_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let agent = ws.scoped(CHANGES)?;
+    for round in 0..5 {
+        let task = next_task(&ws, &garden, &format!("Bed {round}"))?;
+        let gate = std::sync::Barrier::new(4);
+        let answers: Vec<Result<bool, String>> = std::thread::scope(|scope| {
+            let claims: Vec<_> = (0..4)
+                .map(|n| {
+                    let (gate, task, agent) = (&gate, &task, &agent);
+                    let account = ws.account();
+                    scope.spawn(move || {
+                        let env = Env::from_env();
+                        gate.wait();
+                        let env = env?.ok_or("no server")?;
+                        let args =
+                            json!({ "action": "claim", "task": task, "session": format!("s{n}") });
+                        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                            "params": { "name": "tasks_claim", "arguments": args } });
+                        let resp =
+                            super::mcp::post(&env, Some(agent), Some(&account), &body.to_string())?;
+                        resp.status(200)?;
+                        let text = resp.at("/result/content/0/text").to_string();
+                        match resp.at("/result/isError") {
+                            Value::Bool(false) => Ok(true),
+                            _ if text.contains("has this task until") => Ok(false),
+                            _ => Err(text),
+                        }
+                    })
+                })
+                .collect();
+            claims
+                .into_iter()
+                .map(|c| c.join().unwrap_or_else(|_| Err("panicked".into())))
+                .collect()
+        });
+        let answers = answers.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let won = answers.iter().filter(|won| **won).count();
+        if won != 1 {
+            return Err(format!("{won} of 4 claims won in round {round}"));
+        }
+        ws.get(&format!("/tasks/{task}"))?
+            .same("/board_column", json!(2))?;
+    }
+    Ok(())
+}
+
+/// What a member does with a claimed task stands: the agent hears of it, and
+/// its finish changes nothing. A claim that ran out frees the task.
+fn member_ends_claim(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let agent = ws.scoped(CHANGES)?;
+    let claims = |session: &str, args: Value| {
+        let mut args = args;
+        args["session"] = json!(session);
+        call(&ws, &agent, "tasks_claim", args)
+    };
+    let take = |session: &str, task: &str| -> Result<Value, String> {
+        let answer = answered(&claims(
+            session,
+            json!({ "action": "claim", "task": task }),
+        )?)?;
+        Ok(answer["claim"].clone())
+    };
+    let shed = ws.create("/projects", json!({ "name": "Shed" }))?;
+    let (_, lee, _, _) = env.identity("lee", Some("Lee"))?;
+    let lee = lee.ok_or("no user")?;
+    env.member(ws.account_id, lee, 0)?;
+    for change in [
+        json!({ "board_column": 0 }),
+        json!({ "project_id": shed }),
+        json!({ "assignee_id": lee }),
+        json!({ "status": "wont_do" }),
+    ] {
+        let task = next_task(&ws, &garden, "Prune")?;
+        let claim = take("a", &task)?;
+        let after = ws.made("PATCH", &format!("/tasks/{task}"), change.clone())?;
+        let finish = json!({ "action": "finish", "claim": claim, "text": "Done" });
+        let resp = claims("a", finish)?;
+        resp.same("/result/isError", json!(true))
+            .map_err(|e| format!("after {change}: {e}"))?;
+        let now = ws.get(&format!("/tasks/{task}"))?;
+        for field in ["status", "board_column", "updated_at"] {
+            if now.body[field] != after[field] {
+                return Err(format!("after {change} the finish changed {field}"));
+            }
+        }
+        let heard = tool(
+            &ws,
+            &agent,
+            "channel_wait",
+            json!({ "session": "a", "seconds": 1 }),
+        )?;
+        if heard["your_tasks"][0]["ended"] != json!(true) {
+            return Err(format!(
+                "after {change} the agent heard {}",
+                excerpt(&heard)
+            ));
+        }
+    }
+    if stored(&ws)? != 0 {
+        return Err("a refused finish posted its text".into());
+    }
+    // Deleted while claimed.
+    let task = next_task(&ws, &garden, "Mow")?;
+    let claim = take("a", &task)?;
+    ws.delete(&format!("/tasks/{task}"))?.ok()?;
+    claims("a", json!({ "action": "finish", "claim": claim }))?
+        .same("/result/isError", json!(true))?;
+
+    // Another agent takes it over once the first is silent for two hours.
+    let task = next_task(&ws, &garden, "Water")?;
+    let first = take("a", &task)?;
+    env.exec(
+        sqlx::query("UPDATE task_claims SET expires_at = now() AT TIME ZONE 'UTC' WHERE id = $1")
+            .bind(Uuid::parse_str(first.as_str().unwrap_or_default()).map_err(|e| e.to_string())?),
+    )?;
+    let second = take("b", &task)?;
+    claims("a", json!({ "action": "finish", "claim": first }))?
+        .same("/result/isError", json!(true))?;
+    answered(&claims(
+        "b",
+        json!({ "action": "finish", "claim": second, "text": "Watered" }),
+    )?)?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/status", json!("done"))?;
+    Ok(())
+}
+
+/// The messages of a member who left stay with their name, their agents' tasks
+/// are free, the export has it all, and a deleted project takes its channel.
+fn leaving(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let (identity, lee, _, token) = env.identity("lee", Some("Lee"))?;
+    let membership = env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let agent = env.session(identity, Some(CHANGES), Some(ws.account_id))?;
+    let path = format!("/channels/{garden}/messages");
+    let body = json!({ "text": "Bye" });
+    let body = aquamarine_contract::Body::Json(&body);
+    env.call("POST", &path, Some(&token), Some(&ws.account()), body)?
+        .status(201)?;
+    let task = next_task(&ws, &garden, "Rake")?;
+    let take = json!({ "action": "claim", "task": task });
+    tool(&ws, &agent, "tasks_claim", take.clone())?;
+    let mine = ws.scoped(CHANGES)?;
+    refused(&ws, &mine, "tasks_claim", take.clone(), "has this task")?;
+    ws.delete(&format!("/settings/members/{membership}"))?
+        .ok()?;
+    tool(&ws, &mine, "tasks_claim", take)?;
+    let export = ws.get("/settings/export.json")?;
+    let message = export.at("/channels/0/messages/0");
+    if message["text"] != json!("Bye") || message["author"]["name"] != json!("Lee") {
+        return Err(format!(
+            "the export has {}",
+            excerpt(export.at("/channels"))
+        ));
+    }
+    ws.delete(&format!("/projects/{garden}"))?.ok()?;
+    match stored(&ws)? {
+        0 => Ok(()),
+        n => Err(format!("{n} messages outlived their channel")),
+    }
+}
