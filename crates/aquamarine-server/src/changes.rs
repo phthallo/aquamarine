@@ -37,6 +37,8 @@ pub struct Changes {
     /// The tags put on records that did not have them: record type, record
     /// and tag.
     added_tags: Vec<(&'static str, Uuid, Uuid)>,
+    /// Whether [`calls`] leaves these out.
+    uncounted: bool,
 }
 
 /// The session a request signed in with, as `changes.writer_id`,
@@ -187,7 +189,13 @@ impl Changes {
             run: None,
             moved: Vec::new(),
             added_tags: Vec::new(),
+            uncounted: false,
         }
+    }
+
+    /// Keeps these changes out of [`calls`].
+    pub fn uncounted(&mut self) {
+        self.uncounted = true;
     }
 
     pub fn made_by_run(&mut self, run: Option<Uuid>) {
@@ -419,7 +427,10 @@ impl Changes {
             .bind(writer.as_ref().map(|w| w.identity))
             .bind(writer.as_ref().and_then(|w| w.scopes.as_ref()))
             .bind((entry.action == "updated" && !entry.fields.is_empty()).then_some(&entry.fields))
-            .bind(call.filter(|_| !entry.unchanged).map(|c| c.id))
+            .bind(
+                call.filter(|_| !entry.unchanged && !self.uncounted)
+                    .map(|c| c.id),
+            )
             .bind(call.filter(|_| !entry.unchanged).map(|c| &c.client))
             .bind(tagged.then_some(&added_tags))
             .bind(self.run.filter(|_| tagged && agent))
