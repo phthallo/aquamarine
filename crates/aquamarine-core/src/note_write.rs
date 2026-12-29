@@ -9,6 +9,7 @@
 pub mod journal;
 #[cfg(any(feature = "agent", feature = "dates"))]
 pub mod log;
+pub mod passages;
 pub mod table;
 
 /// `body` with `text` after it, a blank line between them unless `text` is

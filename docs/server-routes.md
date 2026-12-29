@@ -37,6 +37,11 @@ set. Outside production the server falls back to fixed development keys.
 `AQUAMARINE_ENV` defaults to `development`. `AQUAMARINE_PUBLIC_IPV4` and
 `AQUAMARINE_PUBLIC_IPV6` are optional: the server's public addresses, shown
 as `A` and `AAAA` records for a custom domain without a subdomain.
+`AQUAMARINE_MEANING_WORKSPACES`, ids separated by commas, lists the workspaces
+whose notes are indexed for search by meaning by the service at
+`AQUAMARINE_MEANING_URL` (`src/meaning.rs`). Both are empty by default, and
+then nothing is indexed.
+
 Attachments go to an S3-compatible bucket when `AQUAMARINE_S3_BUCKET`,
 `AQUAMARINE_S3_ACCESS_KEY_ID` and `AQUAMARINE_S3_SECRET_ACCESS_KEY` are set
 (`AQUAMARINE_S3_ENDPOINT` for MinIO, `AQUAMARINE_S3_REGION` defaults to

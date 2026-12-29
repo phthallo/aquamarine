@@ -38,6 +38,7 @@ mod live;
 mod mail;
 mod marks;
 mod mcp;
+mod meaning;
 mod meetings;
 mod member_questions;
 mod memory;
@@ -147,6 +148,7 @@ pub fn all() -> Vec<Case> {
         journal::CASES,
         browser::CASES,
         keys::CASES,
+        meaning::CASES,
         live::CASES,
         sealed::CASES,
         runner::CASES,

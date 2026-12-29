@@ -36,7 +36,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::public_form::form;
-use crate::{ApiError, AppState, preferences, time};
+use crate::{ApiError, AppState, meaning, preferences, time};
 
 pub struct ExtensionEncryptionsController;
 
@@ -605,6 +605,10 @@ async fn update_once(
         &mut changes,
     )
     .await?;
+    // `rewrite_records` locked the pages, so no vector is saved after this.
+    let vectors = install.core()
+        && collection == PAGES.table
+        && meaning::forget_workspace(&mut tx, account).await?;
     if version == 1 || (install.core() && collection == PAGES.table) {
         ai::left_off::forget_account(&mut tx, account, &mut changes).await?;
     }
@@ -716,6 +720,9 @@ async fn update_once(
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
+    if vectors {
+        meaning::vacuum(&state.pool).await;
+    }
     Ok(Json(install.json(ctx.zone)))
 }
 

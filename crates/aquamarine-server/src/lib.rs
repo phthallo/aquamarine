@@ -36,6 +36,7 @@ mod key_ring;
 mod launch_signups;
 mod link_preview;
 mod mailer;
+pub mod meaning;
 pub mod migrate;
 mod outbound;
 mod params;
@@ -280,6 +281,7 @@ pub struct Config {
     pub pool_size: u32,
     pub at_rest: at_rest::Key,
     pub files: Arc<files::Files>,
+    pub meaning: meaning::Settings,
 }
 
 impl Config {
@@ -287,8 +289,9 @@ impl Config {
     /// `database_url`), `AQUAMARINE_BIND` (default 127.0.0.1:3000),
     /// `AQUAMARINE_DB_POOL` (default 5), the at-rest encryption keys
     /// (`at_rest::Key::from_env`), the attachment store
-    /// (`files::Files::from_env`) and `SECRET_KEY_BASE`, which production
-    /// must set.
+    /// (`files::Files::from_env`), the notes indexed for search by meaning
+    /// (`meaning::Settings::from_env`) and `SECRET_KEY_BASE`, which
+    /// production must set.
     pub fn from_env() -> Result<Self, String> {
         verifier::check_secret_key_base()?;
         let database_url = database_url(|name| std::env::var(name).ok())?;
@@ -308,6 +311,7 @@ impl Config {
             pool_size,
             at_rest: at_rest::Key::from_env()?,
             files: Arc::new(files::Files::from_env()?),
+            meaning: meaning::Settings::from_env()?,
         })
     }
 }
