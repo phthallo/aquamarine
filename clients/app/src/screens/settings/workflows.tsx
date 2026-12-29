@@ -1080,7 +1080,7 @@ export function Workflows(props: {
   const startedAt = (r: AiRun, w: Workflow) => {
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
-    return [text, by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && "tried again", usageText(r)]
+    return [text, by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && (r.went_on_from ? `went on from step ${r.went_on_from}` : "tried again"), usageText(r)]
       .filter((p): p is string => !!p).map(capital).join(". ");
   };
   // "1,240 tokens, about 0.02".

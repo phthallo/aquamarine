@@ -1263,6 +1263,9 @@ export interface AiRun {
   asks?: boolean;
   // The first failed run of the request that this one tries again.
   retry_of?: string | null;
+  // On both runs of a retry that went on after the steps the failed run had
+  // finished: the number of its first step.
+  went_on_from?: number | null;
   // A workflow run that ended at "What's new" because nothing was new.
   nothing_new?: boolean;
   // On a failed run: another try of the same request runs, ended well or made

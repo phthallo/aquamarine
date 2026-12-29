@@ -26,6 +26,9 @@ pub(crate) const WORKFLOWS_DUE: &str = "WorkflowsDueJob";
 /// Not from Rails: runs a workflow run that failed on a provider error that
 /// may pass, or because the server stopped, once more, 5 minutes later.
 pub(crate) const WORKFLOW_RETRY: &str = "WorkflowRetryJob";
+/// [`WORKFLOW_RETRY`] of a run with finished steps, which a server that can't
+/// go on after them would do again: it fails a kind it doesn't know.
+pub(crate) const WORKFLOW_GO_ON: &str = "WorkflowGoOnJob";
 /// Not from Rails: sends the task reminders whose time has come.
 pub(crate) const REMINDERS_DUE: &str = "RemindersDueJob";
 /// Not from Rails: sends one notification to one device.
@@ -109,7 +112,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         SESSION_CLEANUP => boxed(|| session_cleanup(pool)),
         CHECK_PUBLISHING_DOMAIN => boxed(|| routes::publishing_domains::perform_check(pool, args)),
         WORKFLOWS_DUE => boxed(|| routes::workflows::run_due(pool, args)),
-        WORKFLOW_RETRY => boxed(|| routes::workflows::retry(pool, args)),
+        WORKFLOW_RETRY | WORKFLOW_GO_ON => boxed(|| routes::workflows::retry(pool, args)),
         REMINDERS_DUE => boxed(|| crate::reminders::send_due(pool)),
         PUSH_NOTIFICATION => boxed(|| crate::push::deliver(pool, args)),
         FOCUS_EXTEND_DUE => boxed(|| routes::focus::extend_due(pool)),
