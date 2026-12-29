@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { ArrowDown, ArrowLeft, ChevronDown, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plug, Plus, PowerOff, Reply, X } from "lucide-solid";
 import { Button } from "~/ui/button";
@@ -12,7 +12,7 @@ import { COARSE, useMedia } from "~/ui/responsive";
 import { Tabs } from "~/ui/tabs";
 import { WhoPicture, WhoStack } from "~/ui/who";
 import { channelPanel } from "../channel_panel";
-import { channelsOf, GENERAL, MAX_CHARS, type Author, type Channel, type Channels, type Mentionable, type Message, type MessageTask, type Row, type Unsent, type Waiting } from "../channels";
+import { channelsOf, GENERAL, MAX_CHARS, type Author, type Channel, type Channels, type Mentionable, type Message, type MessageTask, type Question, type Row, type Unsent, type Waiting } from "../channels";
 import { claimOf, timeOf, watchClaims } from "../claims";
 import { followBottom } from "../follow_bottom";
 import { dayLabel } from "../format";
@@ -26,6 +26,7 @@ import type { Task } from "../types";
 import { COLUMNS } from "../views/task_views";
 import { dayOf } from "../zone";
 import { CaretMenu, stepIndex } from "./caret_menu";
+import { askWord, QuestionCard, standingFrom, WhereItStands } from "./channel_question";
 import { LoadState } from "./load_state";
 import type { Nav } from "./shell";
 import { moveWithUndo, TaskViews } from "./views";
@@ -242,6 +243,7 @@ function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Ch
   // A thread that starts at no message and has no task any more.
   const deleted = () => !task() && log.loaded[0]() && !log.more[0]() && !log.rows[0]().some((r) => r.id === props.id);
   createEffect(on(known, (now, before) => { if (before && !now) void log.catchUp(); }));
+  const coarse = useMedia(COARSE);
   let el!: HTMLElement;
   onMount(() => props.onOpen(el));
   return (
@@ -252,8 +254,9 @@ function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Ch
         <IconButton class="thread-close" label="Close thread" onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>
       </header>
       <Show when={task()}>{(task) => <TaskHead store={props.store} nav={props.nav} task={task()} known={known()} />}</Show>
+      <Show when={props.channel.on && log.standing[0]()}>{(standing) => <WhereItStands standing={standing()} from={standingFrom(standing(), store())} />}</Show>
       <Show when={props.channel.on} fallback={<p class="channel-line">{props.channel.read_only ? ARCHIVED : "This channel is off."}</p>}>
-        <Talk store={props.store} channels={props.channels} channel={props.channel.id} thread={props.id} />
+        <Talk store={props.store} channels={props.channels} channel={props.channel.id} thread={props.id} onAnswer={() => { if (!coarse()) el.querySelector("textarea")?.focus({ preventScroll: true }); }} />
         <Show when={!deleted()} fallback={<p class="channel-line">This task was deleted.</p>}>
           <Write store={props.store} channels={props.channels} channel={props.channel} thread={props.id} mention={props.mention} />
         </Show>
@@ -308,15 +311,21 @@ function TaskHead(props: { store: Store; nav: Nav; task: MessageTask; known: Tas
 }
 
 // The messages of a channel or a thread, the newest at the bottom.
-function Talk(props: { store: Store; channels: Channels; channel: string; thread: string | null; open?: string | undefined; onThread?: (id: string, reply?: boolean) => void; onTask?: ((m: Message) => void) | undefined; onConnect?: (() => void) | undefined }) {
+function Talk(props: { store: Store; channels: Channels; channel: string; thread: string | null; open?: string | undefined; onThread?: (id: string, reply?: boolean) => void; onTask?: ((m: Message) => void) | undefined; onConnect?: (() => void) | undefined; onAnswer?: () => void }) {
   const store = useStore(props.store);
   const log = props.channels.log(props.channel, props.thread);
-  const [rows] = log.rows;
+  const rows = createMemo(() => log.rows[0]().filter((row) => !props.channels.undone(row.message[0]())), [], { equals: (a, b) => a.length === b.length && a.every((row, i) => row === b[i]) });
   const [unsent] = props.channels.unsentIn(props.channel, props.thread);
   const [unseen, setUnseen] = createSignal(false);
   // The first message with a reply that the member hasn't seen, out of view.
   const [missed, setMissed] = createSignal<Waiting>();
   const [said, setSaid] = createSignal("");
+  // The thread's box answers the question.
+  const reply = (question: Question) => {
+    props.channels.replying[1](question);
+    if (props.onThread) props.onThread(question.thread ?? question.id, true);
+    else props.onAnswer?.();
+  };
   let list!: HTMLDivElement;
   const follow = followBottom(() => list);
   const dayOfRow = (row: Row) => dayOf(new Date(row.message[0]().at), store().timezone);
@@ -435,7 +444,7 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
             <For each={rows()}>{(row) => (
               <>
                 <Show when={days().get(row.id)}>{(day) => <p class="channel-day">{dayLabel(day(), dayOf(new Date(), store().timezone))}</p>}</Show>
-                <MessageView store={props.store} message={row.message[0]()} open={!!props.open && threadOf(row.message[0]()) === props.open} onThread={props.onThread} onTask={props.onTask} />
+                <MessageView store={props.store} channels={props.channels} onReply={reply} message={row.message[0]()} open={!!props.open && threadOf(row.message[0]()) === props.open} onThread={props.onThread} onTask={props.onTask} />
               </>
             )}</For>
           </Show>
@@ -450,11 +459,12 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
 const nameWithKind = (author: Author) => (author.kind === "agent" ? `${author.name}, agent` : author.name);
 const own = (store: Store, m: Message) => m.author.kind === "member" && m.author.user_id === store.me?.user.id;
 
-function MessageView(props: { store: Store; message: Message; open: boolean; onThread: ((id: string, reply?: boolean) => void) | undefined; onTask: ((m: Message) => void) | undefined }) {
+function MessageView(props: { store: Store; channels: Channels; onReply: (question: Question) => void; message: Message; open: boolean; onThread: ((id: string, reply?: boolean) => void) | undefined; onTask: ((m: Message) => void) | undefined }) {
   const store = useStore(props.store);
   const author = () => props.message.author;
   // Whom an agent works for, when that isn't the reader.
   const member = () => (author().member && author().user_id !== store().me?.user.id ? author().member : null);
+  const question = () => props.message.question && props.channels.question(props.message.id);
   const known = () => (props.message.task ? store().knownTask(props.message.task.id) : undefined);
   const column = () => {
     const task = known() ?? props.message.task;
@@ -467,11 +477,12 @@ function MessageView(props: { store: Store; message: Message; open: boolean; onT
         <header>
           <b>{author().name}<Show when={author().kind === "agent"}><span class="sr-only">, agent</span></Show></b>
           <Show when={member()}><span>for {member()}</span></Show>
+          <Show when={question()}>{(question) => <span>{askWord(question())}</span>}</Show>
           <time dateTime={props.message.at}>{store().clock(props.message.at)}</time>
           <Show when={props.onTask && !store().offline}>
             <span class="message-actions">
               <Show when={!props.message.replies}>
-                <IconButton size="sm" label={`Reply to ${author().name}`} title="Reply" onClick={() => props.onThread!(threadOf(props.message), true)}><Reply size={16} aria-hidden="true" /></IconButton>
+                <IconButton size="sm" label={question() ? "Open thread" : `Reply to ${author().name}`} title={question() ? "Open thread" : "Reply"} onClick={() => props.onThread!(threadOf(props.message), true)}><Reply size={16} aria-hidden="true" /></IconButton>
               </Show>
               <Show when={!props.message.task}>
                 <IconButton size="sm" label={`Make a task of the message by ${author().name}`} title="Make a task" onClick={() => props.onTask!(props.message)}><CircleCheck size={16} aria-hidden="true" /></IconButton>
@@ -479,7 +490,10 @@ function MessageView(props: { store: Store; message: Message; open: boolean; onT
             </span>
           </Show>
         </header>
-        <Text text={props.message.text} names={props.message.mentions} />
+        <Show when={question()} fallback={
+          // A choice is the asking agent's words, so it is only text.
+          <Show when={props.message.picked} fallback={<Text text={props.message.text} names={props.message.mentions} />}><p class="message-text prose">{props.message.text}</p></Show>
+        }>{(question) => <QuestionCard store={props.store} channels={props.channels} question={question()} inThread={!props.onThread} onReply={() => props.onReply(question())} />}</Show>
         <Show when={props.onThread && props.message.task}>{(task) => (
           <Chip size="md" class="message-task" onClick={() => props.onThread!(task().id)}>
             <CircleCheck size={16} aria-hidden="true" /><span class="name">{known()?.title ?? task().title ?? "Deleted task"}</span><Show when={column()}><span class="message-column">{column()}</span></Show>
@@ -580,19 +594,34 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
     e.preventDefault();
     e.stopImmediatePropagation();
   };
-  // Answers false for a text that is too long, which then stays in the box.
+  // The question that the box answers. Words typed for one that ended stay its
+  // answer, which the server refuses, and don't become an ordinary reply.
+  const answering = () => {
+    const id = props.channels.replying[0]()?.id;
+    const question = id ? props.channels.question(id) : undefined;
+    return question?.channel === props.channel.id && (question.thread ?? question.id) === props.thread ? question : undefined;
+  };
+  createEffect(() => {
+    const question = answering();
+    if (question && question.state !== "waiting" && !untrack(draft[0]).trim()) props.channels.replying[1](null);
+  });
+  // Answers false for a text that wasn't sent, which then stays in the box.
   const send = (text: string) => {
     text = text.trim();
     if ([...text].length > MAX_CHARS) return Promise.resolve(false);
+    const question = answering();
+    if (question) return props.channels.answer(question, { text });
     props.channels.post(props.channel.id, props.thread, text);
   };
-  const label = () => (props.thread ? "Reply" : "Message");
+  const label = () => (answering() ? "Answer" : props.thread ? "Reply" : "Message");
+  const stop = () => { props.channels.replying[1](null); input.focus(); };
   return (
     <Show when={!props.channel.read_only} fallback={<p class="channel-line">{ARCHIVED}</p>}>
       <fieldset class="channel-write" disabled={store().offline}>
-        <Composer placeholder={label()} label={props.thread ? "Reply" : `Message ${nameOf(store(), props.channel)}`} text={draft} onSend={send as (text: string) => Promise<boolean>} onChange={changed}
+        <Composer placeholder={label()} label={props.thread ? label() : `Message ${nameOf(store(), props.channel)}`} text={draft} onSend={send as (text: string) => Promise<boolean>} onChange={changed}
           ref={(el) => { input = el; el.addEventListener("keydown", keys); el.addEventListener("blur", () => setTyped(null)); }}
-          context={context(store().offline, count())} />
+          onEscape={answering() && stop}
+          context={context(store().offline, count()) ?? (answering() && <><p>{answering()?.text}</p><IconButton label="Stop answering" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>)} />
       </fieldset>
       <Show when={choices().length}>
         <Portal>

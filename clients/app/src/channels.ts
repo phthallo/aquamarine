@@ -23,10 +23,27 @@ export interface Author { kind: "member" | "agent"; name: string; user_id: strin
 export type MessageTask = { id: string; title: string | null } & Partial<Pick<Task, "status" | "board_column">>;
 // `thread`: its thread's first message, or a task. The last three are only in
 // the chat's form of a message.
+// `answers`: the question that it answers, `picked` with one of its choices.
 export interface Message {
   id: string; number: number; author: Author; text: string; thread: string | null; task_id: string | null; mentions: string[]; at: string;
+  question?: Question; answers?: string; picked?: boolean;
   replies?: number; last_reply_at?: string | null; task?: MessageTask | null;
 }
+// Where an agent's work stands, by what it said with a question.
+export interface Standing { text: string; done: string[]; left: string[] }
+export interface Answer { id: string; name: string; user_id: string | null; text: string; picked: boolean; dismissed: boolean; at: string }
+// What an agent asked. `suggested`: its place in `choices`. `version` changes with
+// each answer, undo and end. `undo`: this member can take the answer back.
+export interface Question {
+  id: string; channel: string; thread: string | null; agent: string; text: string; reason: string; choices: string[]; suggested: number | null;
+  standing: Standing | null; blocked: boolean; state: "waiting" | "answered" | "withdrawn" | "left" | "expired" | "deleted" | "archived" | "off"; version: number;
+  for_you: boolean; undo: boolean; answer: Answer | null;
+}
+export interface TaskChange { field: string; from?: unknown; to?: unknown }
+type Reply = { choice: number } | { text: string } | { dismiss: true };
+// An answer that wasn't sent, with why, or with what changed on the task since the
+// question was asked.
+export interface Refused { reply: Reply; why?: string; changes?: TaskChange[]; seen?: string }
 export interface Mentionable { name: string; user_id: string; member: string | null }
 export interface People { mention: Mentionable[]; recent: Author[] }
 // A message whose thread has replies that the member hasn't read, and the numbers
@@ -34,7 +51,7 @@ export interface People { mention: Mentionable[]; recent: Author[] }
 export interface Waiting { id: string; number: number; first: number; last: number }
 // `to`: the number up to which `threads` has all of them.
 interface Unread { threads: Waiting[]; to: number }
-interface Page { messages: Message[]; more: boolean; last: number; unread?: Unread; answered?: Pick<Message, "id" | "replies" | "last_reply_at" | "task">[]; task?: MessageTask | null }
+interface Page { messages: Message[]; more: boolean; last: number; unread?: Unread; answered?: Pick<Message, "id" | "replies" | "last_reply_at" | "task">[]; task?: MessageTask | null; standing?: Standing & { agent: string; at: string } | null }
 
 // One message on the screen, which keeps its place while its replies are counted.
 export interface Row { id: string; number: number; message: Signal<Message> }
@@ -51,6 +68,7 @@ export class Log {
   readonly error = createSignal<string | null>(null);
   // The task of its thread: undefined for no answer yet, null for none.
   readonly task = createSignal<MessageTask | null | undefined>();
+  readonly standing = createSignal<Page["standing"]>();
   // The number of the last message that it has heard of.
   readonly last = createSignal(0);
   readonly unread = createSignal<Unread>({ threads: [], to: 0 });
@@ -61,7 +79,7 @@ export class Log {
   shown = 0;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private store: Store, readonly channel: string, readonly thread: string | null) {}
+  constructor(private store: Store, readonly channel: string, readonly thread: string | null, private asked: (question: Question) => void) {}
 
   // One request at a time, so that no answer is older than the one before.
   private ask(run: (get: (query?: Record<string, string>) => Promise<Page>) => Promise<void>) {
@@ -89,6 +107,7 @@ export class Log {
         this.more[1](page.more);
         this.gap[1](false);
         this.task[1](page.task);
+        this.standing[1](page.standing);
         this.loaded[1](true);
         this.last[1](page.last);
         if (page.unread) this.unread[1](page.unread);
@@ -135,6 +154,7 @@ export class Log {
         batch(() => {
           this.put(page.messages);
           if (this.thread) this.task[1](page.task);
+          if (this.thread) this.standing[1](page.standing);
           for (const change of page.answered ?? []) {
             untrack(this.rows[0]).find((r) => r.id === change.id)?.message[1]((m) => ({ ...m, ...change }));
           }
@@ -148,6 +168,7 @@ export class Log {
   }
 
   put(messages: Message[]) {
+    for (const m of messages) if (m.question) this.asked(m.question);
     const had = untrack(this.rows[0]);
     const known = new Map(had.map((r) => [r.id, r]));
     const fresh = messages.filter((m) => {
@@ -174,6 +195,11 @@ export class Channels {
   private unsent = new Map<string, Signal<Unsent[]>>();
   // The number each channel was marked read to in this window.
   private marked = new Map<string, number>();
+  private questions = new Map<string, Signal<Question | undefined>>();
+  private refusals = new Map<string, Signal<Refused | null>>();
+  // The question that the box of its thread answers.
+  readonly replying = createSignal<Question | null>(null);
+  private questionsAt = "1970-01-01T00:00:00Z";
   private watchers = 0;
   private unwatch: (() => void) | undefined;
   private listing: Promise<void> | null = null;
@@ -221,7 +247,8 @@ export class Channels {
     await this.refresh();
     if (this.store.stale(this.generation)) return;
     const on = (key: string) => hear(key) && !untrack(this.list[0])?.some((c) => c.id === key && !c.on);
-    for (const log of this.logs.values()) if (log.shown && on(log.channel)) void log.catchUp();
+    const caught = [...this.logs.values()].filter((log) => log.shown && on(log.channel)).map((log) => log.catchUp());
+    if (this.questions.size) void Promise.all(caught).then(() => this.askQuestions());
     for (const key of this.people.keys()) if (on(key)) void this.askPeople(key);
   }
 
@@ -251,8 +278,94 @@ export class Channels {
   log(channel: string, thread: string | null) {
     const key = `${channel}/${thread ?? ""}`;
     let log = this.logs.get(key);
-    if (!log) this.logs.set(key, log = new Log(this.store, channel, thread));
+    if (!log) this.logs.set(key, log = new Log(this.store, channel, thread, (question) => this.hear(question)));
     return log;
+  }
+
+  private questionAt(id: string) {
+    let question = this.questions.get(id);
+    if (!question) this.questions.set(id, question = createSignal<Question>());
+    return question;
+  }
+
+  question(id: string) { return this.questionAt(id)[0](); }
+
+  // Whether the message is an answer that was undone.
+  undone(m: Message) {
+    const question = m.answers && this.question(m.answers);
+    return !!question && question.answer?.id !== m.id;
+  }
+
+  notSent(id: string) {
+    let refused = this.refusals.get(id);
+    if (!refused) this.refusals.set(id, refused = createSignal<Refused | null>(null));
+    return refused;
+  }
+
+  // The newest of what is known of a question. An answer that was undone is no
+  // reply any more, which the chat isn't told.
+  private hear(question: Question) {
+    const [now, set] = this.questionAt(question.id);
+    const was = untrack(now);
+    if (was && was.version > question.version) return;
+    batch(() => {
+      set(question);
+      if (was && question.version > was.version) this.notSent(question.id)[1](null);
+      if (!was?.answer || was.answer.id === question.answer?.id) return;
+      const thread = question.thread ?? question.id;
+      const row = untrack(this.log(question.channel, null).rows[0]).find((r) => { const m = untrack(r.message[0]); return (m.thread ?? m.id) === thread; });
+      row?.message[1]((m) => ({ ...m, ...(m.replies && { replies: m.replies - 1 }) }));
+    });
+  }
+
+  // What changed on the questions since they were last asked for.
+  private async askQuestions() {
+    const found = await this.store.api.get<{ at: string; questions: Question[] }>("/channels/questions", { since: this.questionsAt }).catch(() => null);
+    if (!found || this.store.stale(this.generation)) return;
+    this.questionsAt = found.at;
+    batch(() => { for (const question of found.questions) this.hear(question); });
+  }
+
+  // Answers whether the reply was sent. `seen` is the changed task that the
+  // member sends it for all the same.
+  async answer(question: Question, reply: Reply, seen?: string) {
+    const [, refuse] = this.notSent(question.id);
+    try {
+      this.hear(await this.store.api.post<Question>(`/channels/questions/${question.id}/answer`, { ...reply, version: question.version, request_id: crypto.randomUUID(), ...(seen && { task_version: seen }) }));
+      batch(() => {
+        refuse(null);
+        if (untrack(this.replying[0])?.id === question.id) this.replying[1](null);
+      });
+      void this.touched(question.channel);
+      return true;
+    } catch (e) {
+      if (this.store.stale(this.generation)) return false;
+      const { question: now, changes, task_version } = (e instanceof ApiError && e.data) || {};
+      batch(() => {
+        if (now) this.hear(now);
+        if (now && now.state !== "waiting" && untrack(this.replying[0])?.id === question.id) this.replying[1](null);
+        refuse(changes ? { reply, changes, seen: task_version } : { reply, why: errorText(e) });
+      });
+      return false;
+    }
+  }
+
+  // Typed words go back to the box they came from.
+  async undoAnswer(question: Question) {
+    const { answer } = question;
+    try {
+      const now = await this.store.api.delete<Question>(`/channels/questions/${question.id}/answer`);
+      batch(() => {
+        this.hear(now);
+        if (answer && !answer.picked && !answer.dismissed && now.state === "waiting") {
+          const [draft, write] = this.draft(question.channel, question.thread ?? question.id);
+          if (!untrack(draft).trim()) write(answer.text);
+          this.replying[1](now);
+        }
+      });
+    } finally {
+      void this.touched(question.channel);
+    }
   }
 
   peopleOf(channel: string) {
