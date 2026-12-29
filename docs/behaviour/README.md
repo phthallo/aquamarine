@@ -252,7 +252,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/notes-agents.md: the link gardener, contradiction check, distiller, template spotting, merge finder, and homes and tags, which run rule passes over notes with no model and propose links, line updates, gathered daily-note lines, templates, merges of notes, tasks and tags, and folders for notes with no home.
 - ai/drafts.md: notes the assistant makes on request, saved at once as drafts with "Keep" and "Discard".
 - ai/about.md: the `about` tool and `GET /about`: what is connected to one record, for the assistant, workflows, MCP clients and the app's lists.
-- ai/channels.md: a channel for each project and General, messages by members and agents, mentions, waiting, and agents claiming tasks. No screen yet.
+- ai/channels.md: a channel for each project and General, messages by members and agents, mentions, waiting, the Channels screen, and agents claiming tasks.
 - ai/context-now.md: the `context_now` tool (presence, the screen on show, Now and next, focus, what changed since the member was last around, the Needs-you count) and the "Share context" switch for MCP tokens.
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
 - ai/questions-about-you.md: the one question a day at most that the AI asks about the member, and where the answer is saved.
