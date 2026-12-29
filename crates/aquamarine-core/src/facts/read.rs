@@ -864,10 +864,11 @@ impl Rule {
             return None;
         }
         if self.read == Read::LeftWork {
-            let end = period.start.or(noted)?;
+            // "In October" is over on its last day, or when it was written.
+            let end = period.last.map(|last| last.min(said)).or(noted)?;
             period = Period {
-                start: None,
                 end: Some(end),
+                ..Period::default()
             };
         } else if period.start.is_none() {
             // "I live here until June" in a day's note holds from that day.

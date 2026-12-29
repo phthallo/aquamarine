@@ -38,6 +38,7 @@ pub const CASES: &[Case] = &[
     ),
     case("about/facts-about-a-member-are-only-theirs", own_facts),
     case("about/encryption-forgets-the-facts", encrypted_facts),
+    case("about/a-line-gone-elsewhere-is-no-fact", old_server),
 ];
 
 /// The extension as the app registers it, its `references` included.
@@ -1098,8 +1099,9 @@ fn facts(ws: &Workspace, token: &str, record: &str) -> Result<Vec<String>, Strin
 fn own_facts(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let (identity, tom, _, token) = env.identity("tom", Some("Tom"))?;
-    env.member(ws.account_id, tom.ok_or("no user")?, 0)?;
-    let sent = json!({ "title": "Home", "body": "I live in Oslo\n\nI work at Acm" });
+    let tom = tom.ok_or("no user")?;
+    env.member(ws.account_id, tom, 0)?;
+    let sent = json!({ "title": "Home", "body": "I work at Acm\n\nI live in Oslo" });
     let made = env.call(
         "POST",
         "/pages",
@@ -1110,7 +1112,7 @@ fn own_facts(env: &Env) -> Outcome {
     made.status(201)?;
     read_facts(env)?;
     let note = made.at("/id").as_str().unwrap_or_default().to_string();
-    let body = "I live in Oslo\n\nI work at Acme\n\nI cycle to work";
+    let body = "I work at Acme\n\nI live in Oslo\n\nI cycle to work";
     ws.patch(&format!("/pages/{note}"), json!({ "body": body }))?
         .ok()?;
     read_facts(env)?;
@@ -1123,6 +1125,46 @@ fn own_facts(env: &Env) -> Outcome {
         let got = facts(&ws, token, "me")?;
         if got != expected {
             return Err(format!("{who} got {got:?}, not {expected:?}"));
+        }
+    }
+    env.exec(
+        sqlx::query("DELETE FROM memberships WHERE account_id = $1 AND user_id = $2")
+            .bind(ws.account_id)
+            .bind(tom),
+    )?;
+    let body = "I work at Acme\n\nI live in Oslo, Norway\n\nI cycle to work";
+    ws.patch(&format!("/pages/{note}"), json!({ "body": body }))?
+        .ok()?;
+    read_facts(env)?;
+    let got = facts(&ws, &ws.token, "me")?;
+    if got != ["commutes_by|bike"] {
+        return Err(format!("Kim got {got:?} once Tom had left"));
+    }
+    Ok(())
+}
+
+/// A server without facts can save or encrypt a note while both run. What the
+/// note doesn't say any more is told to nobody, and is deleted.
+fn old_server(env: &Env) -> Outcome {
+    for change in ["body = ''", "body = '', ciphertext = 'x', key_version = 1"] {
+        let ws = env.workspace()?;
+        let note = note(&ws, "Home", "I live in Oslo")?;
+        read_facts(env)?;
+        if facts(&ws, &ws.token, "me")?.is_empty() {
+            return Err("the line gave no fact".into());
+        }
+        env.exec_script(&format!(
+            "UPDATE pages SET {change}, edited_at = edited_at + interval '1 second' \
+             WHERE id = '{note}'"
+        ))?;
+        let told = facts(&ws, &ws.token, "me")?;
+        read_facts(env)?;
+        let left: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM facts WHERE account_id = $1")
+                .bind(ws.account_id),
+        )?;
+        if !told.is_empty() || left > 0 {
+            return Err(format!("{change}: told {told:?}, and {left} are left"));
         }
     }
     Ok(())

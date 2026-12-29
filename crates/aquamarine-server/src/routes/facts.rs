@@ -54,6 +54,12 @@ struct Placed<'a> {
     paragraph: String,
 }
 
+impl Placed<'_> {
+    fn place(&self) -> i32 {
+        i32::try_from(self.line.at).unwrap_or(i32::MAX)
+    }
+}
+
 fn placed(body: &str) -> Vec<Placed<'_>> {
     let digest = |line: &memory::Line| {
         let mut digest = Sha256::new();
@@ -142,10 +148,7 @@ pub(crate) async fn page_saved(
         && !new.is_empty()
         && let Some(user) = changes.member(conn).await?
     {
-        let texts: HashSet<&str> = is.iter().map(|one| one.line.text).collect();
-        let gone = was.iter().filter(|one| !texts.contains(one.line.text));
-        let gone: Vec<&Placed> = gone.collect();
-        let new = without_edits_of_others(conn, changes, (page, user), &gone, new).await?;
+        let new = without_edits_of_others(conn, (page, user), (&was, &is), new).await?;
         // A line that can't state anything is read with that.
         let (paragraphs, may): (Vec<&str>, Vec<bool>) = new
             .iter()
@@ -175,47 +178,118 @@ pub(crate) async fn page_saved(
         .execute(&mut *conn)
         .await?;
     }
+    Ok(keep_places(conn, page, &is).await?)
+}
+
+/// Keeps the place of each line with a fact, as others came or went above it.
+async fn keep_places(
+    conn: &mut PgConnection,
+    page: Uuid,
+    lines: &[Placed<'_>],
+) -> Result<(), sqlx::Error> {
+    let stating: Vec<(String, i32)> =
+        sqlx::query_as("SELECT DISTINCT paragraph, place FROM facts WHERE page_id = $1")
+            .bind(page)
+            .fetch_all(&mut *conn)
+            .await?;
+    if stating.is_empty() {
+        return Ok(());
+    }
+    let places: HashMap<&str, i32> = lines
+        .iter()
+        .map(|one| (one.paragraph.as_str(), one.place()))
+        .collect();
+    for (paragraph, was) in stating {
+        let Some(place) = places.get(&*paragraph).filter(|place| **place != was) else {
+            continue;
+        };
+        sqlx::query("UPDATE facts SET place = $3 WHERE page_id = $1 AND paragraph = $2")
+            .bind(page)
+            .bind(paragraph)
+            .bind(place)
+            .execute(&mut *conn)
+            .await?;
+    }
     Ok(())
 }
 
-/// `new` less the lines that are an edit of one in `gone` that another member
-/// may have written: "I" is still that member in it.
+/// For each of `lines` that isn't in both texts, the lines around it that are.
+/// `other` has the texts of the other side, each as often as it is there.
+fn changed<'a, 'b>(
+    lines: &'b [Placed<'a>],
+    other: &[Placed<'a>],
+) -> Vec<(&'b Placed<'a>, [Option<&'a str>; 2])> {
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for one in other {
+        *left.entry(one.line.text).or_default() += 1;
+    }
+    let mut before = None;
+    let mut found: Vec<(&Placed, [Option<&str>; 2])> = Vec::new();
+    // Those of `found` that no line that stays came after yet.
+    let mut open = 0;
+    for one in lines {
+        match left.get_mut(one.line.text).filter(|left| **left > 0) {
+            Some(left) => {
+                *left -= 1;
+                before = Some(one.line.text);
+                for (_, around) in &mut found[open..] {
+                    around[1] = before;
+                }
+                open = found.len();
+            }
+            None => found.push((one, [before, None])),
+        }
+    }
+    found
+}
+
+/// `new` less the lines that may be an edit of one that someone else wrote:
+/// "I" is still them in it. That is every line in the place of one that
+/// `user` isn't known to have written, and one with most of its words
+/// elsewhere.
 async fn without_edits_of_others<'a>(
     conn: &mut PgConnection,
-    changes: &Changes,
     (page, user): (Uuid, Uuid),
-    gone: &[&Placed<'_>],
+    (was, is): (&[Placed<'_>], &[Placed<'_>]),
     mut new: Vec<&'a Placed<'a>>,
 ) -> Result<Vec<&'a Placed<'a>>, sqlx::Error> {
+    let gone = changed(was, is);
     if gone.is_empty() {
         return Ok(new);
     }
-    let paragraphs: Vec<&str> = gone.iter().map(|one| one.paragraph.as_str()).collect();
-    let theirs: HashSet<String> = sqlx::query_scalar(
-        "SELECT o FROM unnest($1::text[]) o \
-         WHERE (SELECT count(*) > 1 FROM memberships WHERE account_id = $2) \
-         AND NOT EXISTS (SELECT 1 FROM fact_lines \
-           WHERE page_id = $3 AND paragraph = o AND user_id = $4)",
+    let paragraphs: Vec<&str> = gone.iter().map(|(one, _)| one.paragraph.as_str()).collect();
+    let own: HashSet<String> = sqlx::query_scalar(
+        "SELECT paragraph FROM fact_lines \
+         WHERE page_id = $1 AND user_id = $2 AND paragraph = ANY($3)",
     )
-    .bind(&paragraphs)
-    .bind(changes.account())
     .bind(page)
     .bind(user)
+    .bind(&paragraphs)
     .fetch_all(conn)
     .await?
     .into_iter()
     .collect();
+    let theirs = gone.iter().filter(|(one, _)| !own.contains(&one.paragraph));
+    let theirs: Vec<_> = theirs.collect();
     if theirs.len() * new.len() > COMPARED {
         return Ok(Vec::new());
     }
     let words =
         |one: &Placed| -> HashSet<String> { memory::words(one.line.text).into_iter().collect() };
-    let theirs = gone.iter().filter(|one| theirs.contains(&one.paragraph));
-    let theirs: Vec<HashSet<String>> = theirs.map(|one| words(one)).collect();
+    let old: Vec<HashSet<String>> = theirs.iter().map(|(one, _)| words(one)).collect();
+    let instead: HashSet<usize> = changed(is, was)
+        .iter()
+        .filter(|(_, [above, below])| {
+            let mut around = theirs.iter().map(|(_, around)| around);
+            around.any(|around| around[0] == *above || around[1] == *below)
+        })
+        .map(|(one, _)| one.line.at)
+        .collect();
     new.retain(|one| {
         let new = words(one);
-        let near = |old: &HashSet<String>| new.intersection(old).count() * 2 > new.len();
-        !theirs.iter().any(near)
+        let near =
+            |old: &HashSet<String>| new.intersection(old).count() * 2 > new.len().min(old.len());
+        !instead.contains(&one.line.at) && !old.iter().any(near)
     });
     Ok(new)
 }
@@ -425,7 +499,59 @@ pub(crate) async fn read_due(pool: &PgPool) -> Result<(), Failure> {
             tracing::error!(%page, ?error, "the facts of a note could not be read");
         }
     }
+    let old: Vec<Uuid> = sqlx::query_scalar(&format!("SELECT id FROM pages WHERE {OLD}"))
+        .fetch_all(pool)
+        .await?;
+    for page in old {
+        if let Err(error) = renew(pool, page).await {
+            tracing::error!(%page, %error, "the old facts of a note could not be deleted");
+        }
+    }
     Ok(())
+}
+
+/// A note that a server without facts changed or encrypted since its lines were
+/// kept, as `index_pages_with_old_facts` has it.
+const OLD: &str = "(facts_edited_at <> edited_at \
+     OR facts_edited_at IS NOT NULL AND ciphertext IS NOT NULL)";
+
+/// Deletes the facts of such a note, and forgets the lines that are gone. The
+/// others are read again, as the title may be another one too.
+async fn renew(pool: &PgPool, page: Uuid) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let note: Option<(String, bool)> = sqlx::query_as(&format!(
+        "SELECT body, ciphertext IS NOT NULL FROM pages WHERE id = $1 AND {OLD} FOR UPDATE"
+    ))
+    .bind(page)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((body, encrypted)) = note else {
+        return Ok(());
+    };
+    if encrypted || marked_untrusted(&body) {
+        forget_page(&mut tx, page).await?;
+    } else {
+        let lines = placed(&body);
+        let paragraphs: Vec<&str> = lines.iter().map(|one| one.paragraph.as_str()).collect();
+        sqlx::query(
+            "WITH old AS (DELETE FROM facts WHERE page_id = $1), \
+               gone AS (DELETE FROM fact_lines WHERE page_id = $1 AND paragraph <> ALL($2)) \
+             UPDATE fact_lines SET rules_at = NULL, tries = 0, retry_at = NULL \
+             WHERE page_id = $1 AND paragraph = ANY($2)",
+        )
+        .bind(page)
+        .bind(&paragraphs)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE pages SET facts_edited_at = CASE WHEN ciphertext IS NULL THEN edited_at END \
+         WHERE id = $1",
+    )
+    .bind(page)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
 }
 
 #[derive(FromRow)]
@@ -475,8 +601,7 @@ async fn read_page(
            m.preferences AS member FROM fact_lines l \
          LEFT JOIN memberships m ON m.user_id = l.user_id AND m.account_id = $3 \
          LEFT JOIN accounts a ON a.id = m.account_id \
-         WHERE l.page_id = $1 AND l.paragraph = ANY($2) AND l.rules_at IS NULL \
-         ORDER BY l.written_at",
+         WHERE l.page_id = $1 AND l.paragraph = ANY($2) AND l.rules_at IS NULL",
     )
     .bind(page)
     .bind(paragraphs)
@@ -496,17 +621,21 @@ async fn read_page(
     } else {
         &named.people
     };
+    let mut written: HashMap<&str, &Written> = written
+        .iter()
+        .map(|one| (one.paragraph.as_str(), one))
+        .collect();
     let lines = placed(&body);
     let mut stated = Vec::new();
     if !is_memory && !marked_untrusted(&body) && !sensitive(&title) {
         let secret = secret_lines(&body);
         let reader = Reader::new(people, &named.projects, &named.merges);
         let day = is_day(&title).then(|| title.parse().ok()).flatten();
-        for one in &written {
-            let (Some(workspace), Some(member)) = (&one.workspace, &one.member) else {
+        for placed in &lines {
+            let Some(one) = written.remove(&*placed.paragraph) else {
                 continue;
             };
-            let Some(placed) = lines.iter().find(|p| p.paragraph == one.paragraph) else {
+            let (Some(workspace), Some(member)) = (&one.workspace, &one.member) else {
                 continue;
             };
             let line = &placed.line;
@@ -587,9 +716,9 @@ async fn save(
         };
         sqlx::query(&format!(
             "INSERT INTO facts (account_id, user_id, subject, relation, value, value_key, \
-               starts_on, ends_on, said_on, page_id, line_key, paragraph, quote, made_by, sure, \
+               starts_on, ends_on, said_on, page_id, line_key, paragraph, place, quote, made_by, sure, \
                is_change, created_at) \
-             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'rule', $14, $15, $16 \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'rule', $15, $16, $17 \
              WHERE (SELECT count(*) FROM facts WHERE page_id = $10) < {A_NOTE} \
              AND (SELECT count(*) FROM facts WHERE user_id = $2 AND account_id = $1) < {A_MEMBER}"
         ))
@@ -605,6 +734,7 @@ async fn save(
         .bind(page)
         .bind(line_key(page, one.line.line.text))
         .bind(&one.line.paragraph)
+        .bind(one.line.place())
         .bind(one.line.line.said.trim())
         .bind(one.fact.sure)
         .bind(one.fact.is_change)
@@ -714,6 +844,12 @@ async fn look_back_in(pool: &PgPool, page: Uuid, user: Uuid) -> Result<(), sqlx:
     .bind(user)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "UPDATE pages SET facts_edited_at = edited_at WHERE id = $1 AND facts_edited_at IS NULL",
+    )
+    .bind(page)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await
 }
 
@@ -745,8 +881,10 @@ pub(crate) async fn of(
         "SELECT f.relation, f.value, f.value_key, f.starts_on, f.ends_on, f.said_on, f.sure, \
            f.is_change, f.quote, f.page_id, p.title \
          FROM facts f JOIN pages p ON p.id = f.page_id \
+         JOIN fact_lines l ON l.page_id = f.page_id AND l.paragraph = f.paragraph \
          WHERE f.account_id = $1 AND f.subject = ANY($2) AND {READABLE} \
-         ORDER BY f.said_on, f.created_at, f.id"
+         AND p.facts_edited_at = p.edited_at \
+         ORDER BY f.said_on, l.written_at, f.place, f.created_at, f.id"
     ))
     .bind(account)
     .bind(subjects)
