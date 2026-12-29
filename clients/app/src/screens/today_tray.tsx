@@ -7,7 +7,7 @@ import { useStore } from "../solid";
 import { type CoveredBlock, CoveredLine } from "./covered_line";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiBlock, AiRun, Page, Task, Workflow } from "../types";
+import type { AiAction, AiBlock, AiRun, Page, Task, Workflow } from "../types";
 import { Superseded } from "../api";
 import { changeTaskNotes, isAnswered, UNREAD, waitsForServer, type CaptureMessage, type SentAddress } from "../capture";
 import type { Filed } from "../filing";
@@ -48,6 +48,8 @@ import { joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft"
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
 const Answer = lazy(() => import("./ai_bar").then((m) => ({ default: m.Answer })));
+// Imported with the first entry whose changes are all done.
+const EntryLine = lazy(() => import("./entry_line").then((m) => ({ default: m.EntryLine })));
 // Imported with the first record the box makes.
 const TrayLength = lazy(() => import("./tray_length"));
 const LandedLine = lazy(() => import("./landed").then((m) => ({ default: m.LandedLine })));
@@ -55,6 +57,9 @@ const LandedLine = lazy(() => import("./landed").then((m) => ({ default: m.Lande
 const WorkflowLine = lazy(() => import("./workflow_line"));
 // Imported with the first question the box asks.
 const AnswerCard = lazy(() => import("./ai_answer").then((m) => ({ default: m.AnswerCard })));
+
+// Whether the tray shows a block of an answer. The rest are for the app.
+export const shows = (b: AiBlock) => !/^(not_journal|filing|workflow|journal|covered)$/.test(b.type) && !(b.type === "text" && !b.text.trim());
 
 const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` as const;
 
@@ -159,28 +164,28 @@ export function DayTray(props: {
   const replyOf = (m: CaptureMessage | undefined) => {
     const run = m?.run;
     if (!run) return null;
-    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && b.type !== "workflow" && b.type !== "journal" && b.type !== "covered" && !(b.type === "text" && !b.text.trim());
-    const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
+    const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(shows) || run.actions.length > 0 || !!run.question;
     return shown ? run : null;
   };
   const reply = () => replyOf(last());
   // A question whose card shows beside the note is answered there.
   const leadOf = (run: AiRun): (() => void) | undefined => (run.question && holderOf(questionKey(run.id))?.rank === CARD ? () => { setCardToShow(laterKey.question(run.id)); } : undefined);
-  // `m`: the message that `run` answers.
-  const replyFor = (m: () => CaptureMessage, run: () => AiRun) => (
+  // `m`: the message that `run` answers. The entry's own line says which open
+  // tasks covered it.
+  const replyFor = (m: () => CaptureMessage, run: () => AiRun, skip = (b: AiBlock): boolean => b.type === "covered") => (
     <>
       <Show when={run().status === "running" && !m().error}><span aria-label="Working">…</span></Show>
       <Show when={run().status === "failed"}><span class="error">{run().error || (m().chip ? UNREAD : "The AI couldn't finish. Your words are in today's note.")}</span></Show>
       <Answer store={props.store} nav={props.nav} route={props.route || (() => "today")} run={run()} latest={!passed(m()) && run().status !== "running"}
-        send={(value) => void attempt(() => sendAnswer(props.store, run(), value))} other={() => replyInTray(props.store, run(), run().question!.text)} brief whole entry />
+        send={(value) => void attempt(() => sendAnswer(props.store, run(), value))} other={() => replyInTray(props.store, run(), run().question!.text)} brief whole skip={skip} />
     </>
   );
   // Each reply after an entry's first answer, and what the AI said to it.
-  const repliesFor = (replies: () => CaptureMessage[]) => (
+  const repliesFor = (replies: () => CaptureMessage[], skip?: (run: AiRun, b: AiBlock) => boolean) => (
     <Index each={replies()}>{(m) => (
       <>
         <Show when={m().text}>{(text) => <p class="tray-replied">{text()}</p>}</Show>
-        <Show when={m().run} fallback={<Show when={!m().error}><span aria-label="Working">…</span></Show>}>{(run) => replyFor(m, run)}</Show>
+        <Show when={m().run} fallback={<Show when={!m().error}><span aria-label="Working">…</span></Show>}>{(run) => replyFor(m, run, skip && ((b) => skip(run(), b)))}</Show>
         <Show when={m().error}>{(error) => <span class="error">{error()}</span>}</Show>
       </>
     )}</Index>
@@ -194,6 +199,15 @@ export function DayTray(props: {
     const now = store().ai.latest(a);
     return now.status === "proposed" && !now.auto_apply;
   });
+  // An entry's changes once every one is made, or was and is undone, and nothing
+  // of its conversation is still to come. They need no fold (entry_line.tsx).
+  const doneOf = (m: CaptureMessage): AiAction[] | null => {
+    const now = latestOf(m), { ai } = store();
+    if (!now?.run || now.run.status === "running" || now.run.status === "failed" || asks(now, now.run)) return null;
+    const runs = runsOf(m, m.run!), actions = runs.flatMap((r) => r.actions).map((a) => ai.latest(a));
+    const changes = actions.filter((a) => !isSentNotification(a));
+    return changes.some((a) => a.status === "applied" || a.status === "undone") && !changes.some((a) => a.status === "proposed" || a.status === "failed") && !runs.some((r) => ai.draftIds(r).length) ? actions : null;
+  };
   const [folded, setFolded] = createSignal(0);
   // The latest message of an entry's conversation that has a run.
   const latestOf = (m: CaptureMessage) => [m, ...repliesTo(m)].filter((o) => o.run).at(-1);
@@ -204,13 +218,21 @@ export function DayTray(props: {
   const isOpen = (m: CaptureMessage) => {
     const now = latestOf(m);
     if (now?.run && leadOf(now.run)) return false;
-    return (folded(), chat().folds.get(m.id)) ?? ((!!now?.run && waiting(now, now.run)) || repliesTo(m).some((o) => o === last()));
+    return (folded(), chat().folds.get(m.id)) ?? (!doneOf(m) && ((!!now?.run && waiting(now, now.run)) || repliesTo(m).some((o) => o === last())));
   };
   const setOpen = (m: CaptureMessage, open: boolean) => { props.store.captureChat.folds.set(m.id, open); setFolded((n) => n + 1); };
   // Loaded with the first folded reply, so one opened draws at once and can
   // be scrolled into view.
   const fold = (m: () => CaptureMessage, run: () => AiRun): Fold => (void Answer.preload(), {
     open: () => isOpen(m()),
+    done: createMemo(() => doneOf(m())),
+    runs: () => runsOf(m(), run()),
+    replied: () => repliesTo(m()).length > 0,
+    talk: (skip) => <>{replyFor(m, run, (b) => skip(run(), b))}{repliesFor(() => repliesTo(m()), skip)}</>,
+    reply: () => {
+      const to = answeredBy(m());
+      return to && to.run!.status !== "running" && !asks(to, to.run!) ? () => replyInTray(props.store, to.run!, to.run!.question?.text || m().text) : undefined;
+    },
     lead: () => { const now = latestOf(m())?.run; return now ? leadOf(now) : undefined; },
     toggle: () => setOpen(m(), !isOpen(m())),
     made: () => runsOf(m(), run()).flatMap((r) => r.actions).flatMap((a) => (a.tool === "tasks_create" ? props.store.serverId(store().ai.latest(a).result?.id ?? "") : [])),
@@ -224,10 +246,14 @@ export function DayTray(props: {
         const linked = waits.length > 0 && waits.every((a) => (holderOf(a.id)?.rank ?? PAST) < PAST);
         return { key: g.key, linked, list: now.filter((a) => a.status === "applied" && a.undoable) };
       }).filter((g) => g.list.length);
-      const each = isOpen(m()) && !groups.some((g) => g.linked);
-      return groups.length ? { each, run: async () => {
+      const n = groups.reduce((sum, g) => sum + g.list.length, 0), done = doneOf(m());
+      const each = isOpen(m()) && (done ? done.length > 1 && n === 1 : !groups.some((g) => g.linked));
+      return groups.length ? { each, n, run: async () => {
         const here = props.store.ai.fromHere();
-        const [failed] = (await Promise.all(groups.map((g) => props.store.ai.bulk(g.key, g.list, "undo")))).flat();
+        // The last run first, as it can use what an earlier one made.
+        const all = [];
+        for (const g of groups.reverse()) if (here()) all.push(...await props.store.ai.bulk(g.key, g.list, "undo"));
+        const [failed] = all;
         if (!failed) return;
         // A failure shows with Try again in the opened reply.
         if (here()) setOpen(m(), true);
@@ -726,15 +752,11 @@ export function DayTray(props: {
               const f = fold(() => had().message, () => had().run);
               return (
                 <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
-                  <Show when={f.open()}>
+                  <Show when={f.open() && !f.done()}>
                     <div class="tray-reply">
                       {replyFor(() => had().message, () => had().run)}
                       {repliesFor(() => repliesTo(had().message))}
-                      <Show when={answeredBy(had().message)}>{(m) => (
-                        <Show when={m().run!.status !== "running" && !asks(m(), m().run!)}>
-                          <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => replyInTray(props.store, m().run!, m().run!.question?.text || e().text || m().text)}>Reply</Button>
-                        </Show>
-                      )}</Show>
+                      <Show when={f.reply()}>{(reply) => <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => reply()()}>Reply</Button>}</Show>
                     </div>
                   </Show>
                 </Entry>
@@ -916,7 +938,7 @@ const coveredIn = (runs: AiRun[]) => {
 };
 
 // Whether an entry's reply shows under it, and what the entry's line says of it.
-interface Fold {
+export interface Fold {
   open: () => boolean;
   // To the card in Needs you that shows its question in its place.
   lead: () => (() => void) | undefined;
@@ -925,8 +947,14 @@ interface Fold {
   covered: () => CoveredBlock["tasks"];
   // The ids of the tasks its changes made.
   made: () => (string | undefined)[];
-  // `each`: the opened reply has an Undo at each change.
-  undo: () => { run: () => Promise<void>; each: boolean } | null;
+  // `each`: the opened reply has an Undo at each change. `n`: how many it takes back.
+  undo: () => { run: () => Promise<void>; each: boolean; n: number } | null;
+  // The entry's changes once all are done, for its line, and what is under it.
+  done: () => AiAction[] | null;
+  runs: () => AiRun[];
+  replied: () => boolean;
+  talk: (skip: (run: AiRun, block: AiBlock) => boolean) => JSX.Element;
+  reply: () => (() => void) | undefined;
 }
 
 // One journal entry, its words in full. One line says what became of it, opens
@@ -955,10 +983,11 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
     const parts = done().map((p) => p.undo), changes = props.fold?.undo();
     return changes && (parts.length || !changes.each) ? [...parts, changes.run] : parts;
   };
+  const takeBack = async () => { for (const back of undoes()) await attempt(back); };
   // The button goes with its line, so the focus goes to the box, except on
   // touch, where that opens the keyboard.
   const undo = async () => {
-    for (const back of undoes()) await attempt(back);
+    await takeBack();
     if (!undoes().length && !noHover()) props.focusBox();
   };
   const covered = () => { const run = m()?.run; return props.fold?.covered() ?? (run ? coveredIn([run]) : []); };
@@ -1000,17 +1029,21 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   const canBeTask = () => !!m()?.plain && !!parts().words && !m()!.chip && !m()!.tasks && !m()!.failed && (!m()!.links || (m()!.prompt !== "" && sealed.state === "ready" && !sealed()));
   const quiet = (label: string, run: () => unknown) => <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => void run()}>{label}</Button>;
   // `opens`: the button that opens the reply, which says it all, in place of plain words.
-  const line = (opens?: JSX.Element) => <>
+  const before = () => <>
     <Show when={made()}>
       <Show when={others().length === 1 && made() === 1} fallback={<span>{madeLabel()}</span>}>{quiet(madeLabel(), () => props.nav.task(others()[0].id))}</Show>
     </Show>
     <Show when={covered().length}><CoveredLine store={props.store} nav={props.nav} tasks={covered()} /></Show>
+  </>;
+  const line = (opens?: JSX.Element) => <>
+    {before()}
     <Show when={opens} fallback={<Show when={done().length}>
       <span class="tray-filed"><span class="tray-filed-where" title={says()}>{says()}</span>{back()}</span>
     </Show>}>{opens}{back()}</Show>
   </>;
+  const move = () => <Show when={m()?.filed}>{(f) => <Show when={f().guess && !f().task && !f().recipe}><MoveFiled store={props.store} nav={props.nav} id={m()!.id} filed={f()} /></Show>}</Show>;
   const back = () => <>
-    <Show when={m()?.filed}>{(f) => <Show when={f().guess && !f().task && !f().recipe}><MoveFiled store={props.store} nav={props.nav} id={m()!.id} filed={f()} /></Show>}</Show>
+    {move()}
     <Show when={undoes().length}>{quiet("Undo", undo)}</Show>
   </>;
   const files = () => <Show when={parts().files.length}><EntryFiles store={props.store} nav={props.nav} names={parts().files} /></Show>;
@@ -1054,7 +1087,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
       </span>
       <Show when={parts().words}>{files()}</Show>
       <Show when={m()?.workflow}>{(asked) => <Suspense><WorkflowLine store={props.store} nav={props.nav} id={m()!.id} asked={asked()} /></Suspense>}</Show>
-      <Show when={props.fold}>{(f) => (
+      <Show when={props.fold}>{(f) => <Show when={f().done()} fallback={
         <p class="tray-ai">{line(<>
           <button type="button" class="tray-ai-toggle" classList={{ error: !!f().summary().error }} aria-expanded={f().lead() ? undefined : f().open()} onClick={(e) => {
             const lead = f().lead();
@@ -1071,7 +1104,13 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
             <Show when={!f().lead()} fallback={<ArrowRight size={16} aria-hidden="true" />}><ChevronDown size={12} aria-hidden="true" /></Show>
           </button>
         </>)}</p>
-      )}</Show>
+      }>{(changes) => (
+        // Its own Suspense, or the screen and the box's focus go while the line's code loads.
+        <Suspense fallback={<p class="tray-ai">{says()}</p>}>
+          <EntryLine store={props.store} nav={props.nav} at={fmtTimeOfDay(props.anchor, store().timeFormat)} fold={f()} actions={changes()} said={props.text}
+            before={before()} also={done().map((p) => p.text)} move={move()} undo={undoes().length ? takeBack : undefined} focusBox={() => noHover() || props.focusBox()} />
+        </Suspense>
+      )}</Show>}</Show>
       {props.children}
     </div>
   );

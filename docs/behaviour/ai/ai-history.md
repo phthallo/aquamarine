@@ -38,11 +38,11 @@ Opening and leaving changes nothing.
 
 ### Becoming extended
 
-A message that an open task covered also shows "Already a task: <title>". "Show" fetches the conversation and expands it to its latest 30 runs, with the ones before them behind "70 earlier": prompts, answers and proposed actions with their states ("Waiting", "Done", "Dismissed", or "Kept" for an old instruction, "Failed", "Undone", "Replaced"), and for a failed run its [cause and "Details"](../workflows.md#why-a-run-failed). The button then reads "Hide". "Delete", in the "Conversation actions" menu, opens a confirmation, "Delete this conversation?", with the note "Changes you accepted stay."
+A message that an open task covered also shows "Already a task: <title>". "Show" fetches the conversation and expands it to its latest 30 runs, with the ones before them behind "70 earlier": prompts, answers and proposed actions with their states ("Waiting", "Dismissed", or "Kept" for an old instruction, "Failed", "Undone", "Replaced"; one that is done [says what it did](proposed-actions.md#finishing)), and for a failed run its [cause and "Details"](../workflows.md#why-a-run-failed). The button then reads "Hide". "Delete", in the "Conversation actions" menu, opens a confirmation, "Delete this conversation?", with the note "Changes you accepted stay."
 
 ### While extended
 
-The confirmation is a dialog with "Delete" and Cancel; Escape and clicking outside mean Cancel ([actions and input](../foundations/actions-and-input.md)). In an opened conversation, an applied change that can be undone has an "Undo" button. A press asks the server to undo it; the line then shows "Undone", and the app syncs so the changed records come back. A refused undo shows the server's message as an error note and the line stays "Done". A change from a remote server, or one whose record cannot be restored, has no "Undo".
+The confirmation is a dialog with "Delete" and Cancel; Escape and clicking outside mean Cancel ([actions and input](../foundations/actions-and-input.md)). In an opened conversation, an applied change that can be undone has an "Undo" button. A press asks the server to undo it; the line then shows "Undone", and the app syncs so the changed records come back. A refused undo shows the server's message as an error note and the line stays as it was. A change from a remote server, or one whose record cannot be restored, has no "Undo".
 
 ### Finishing
 

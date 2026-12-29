@@ -141,7 +141,7 @@ describe("AI", () => {
     expect(card.querySelector(".ai-item")).toBeNull();
     fireEvent.click([...document.querySelectorAll('.content [data-ai-action="x1"] button')].find((b) => b.textContent === "Change task")!);
     // The answer lists the change again a frame after the row stops showing it as waiting.
-    await vi.waitFor(() => expect(card.querySelector(".ai-item .state")?.textContent).toBe("Changed"));
+    await vi.waitFor(() => expect(card.querySelector(".ai-item .name")?.textContent).toMatch(/^Renamed Buy milk/));
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
 
     // Open in AI shows the whole conversation, whose chips switch parts of the screen's context off.

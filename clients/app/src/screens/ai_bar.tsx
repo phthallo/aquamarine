@@ -13,6 +13,7 @@ import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, noteTitle } from "../format";
 import { blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { changeText, doneWords } from "../done_words";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { createPlace, PAST, PlaceProvider, questionKey, TALK } from "../one_place";
 import { Leads, QuestionLead } from "../one_place_links";
@@ -98,6 +99,9 @@ export function useContextParts() {
 
 const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Dismissed", failed: "Failed", undone: "Undone", replaced: "Replaced", tried: "" };
 
+// The word beside a change's own words, none where those say that it is done.
+export const stateOf = (action: AiAction) => (action.status !== "applied" ? STATUS[action.status] : doneWords(action) ? "" : capitalized(pastOf(action)));
+
 // What became of a change in a past run. A write to an encrypted note that
 // a device applies without asking says which side of that it is on.
 function outcome(action: AiAction) {
@@ -107,6 +111,8 @@ function outcome(action: AiAction) {
   if (action.auto_apply && action.status === "proposed") return "Waiting for one of your devices";
   if (action.auto_apply && action.status === "applied") return "Added when you opened the app";
   if (action.status === "rejected" && oldInstruction(action)) return "Kept";
+  // Its words say so.
+  if (action.status === "applied" && doneWords(action)) return "";
   return STATUS[action.status];
 }
 
@@ -147,7 +153,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
             const action = () => session?.().ai.latest(given) ?? given;
             return (
               <li data-status={action().status}>
-                <span class="summary">{summaryText(action())}</span>
+                <span class="summary">{changeText(action())}</span>
                 <Show when={hasDetails(action(), props.store)}>
                   <details class="ai-args" open={action().remote && !action().reply && action().status === "proposed"}>
                     <summary>{argsHeading(action())}</summary>
@@ -157,7 +163,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
                 <Show when={action().error}><span class="hint">{action().error}</span></Show>
                 <Show when={!props.onUndo && props.store} fallback={
                   <>
-                    <span class="muted">{outcome(action()) || (action().status === "proposed" ? "Waiting" : "Dismissed")}</span>
+                    <span class="muted">{outcome(action()) || (action().status === "proposed" ? "Waiting" : action().status === "applied" ? "" : "Dismissed")}</span>
                     <Show when={props.onUndo && action().status === "applied" && action().undoable}>
                       <Button variant="ghost" size="sm" onClick={() => props.onUndo!(action())}>Undo</Button>
                     </Show>
@@ -248,18 +254,26 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
 // other arguments open beneath when asked for. Under a group head the name is
 // enough; alone, the row needs the verb too. `detail` tells apart rows with
 // the same name; `icons` fits the buttons into a narrow card;
-// `headSaysDone` leaves out "Added" when the group head already says it.
+// `headSaysDone` leaves out "Added" when the group head already says it. A
+// change whose words say that it is done (done_words.ts) has no state.
 function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving; detail?: string | undefined; icons?: boolean; headSaysDone?: boolean; tick?: JSX.Element | null }) {
   const store = useStore(props.store);
   const action = () => store().ai.latest(props.action);
   const [details, setDetails] = createSignal(false);
   const editable = () => action().tool === "tasks_create" && action().status === "proposed";
+  const done = () => (action().status === "applied" ? doneWords(action()) : null);
   const waitsToSend = () => action().remote && action().status === "proposed";
   // An editable task shows its time, else its due date, in its own field.
   const sets = () => changeDetail(store(), action(), editable() ? [action().arguments.scheduled_at ? "scheduled_at" : "due_on"] : []);
   // The line under a task's name already holds what its details would, but
   // for its notes.
   const folds = () => (isTask(action()) ? !!taskText(action()) : hasDetails(action(), props.store));
+  // The lines under a done change give its day and fields already.
+  const label = () => {
+    const words = done();
+    if (props.alone || (words && !sets().length)) return changeText(action());
+    return words ? `${words.lead} ${words.name}` : rowLabel(action());
+  };
   const show = () => {
     if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
@@ -269,7 +283,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
         <>
           {props.tick}
           <Show when={editable()} fallback={
-            <button type="button" class="name" title={summaryText(action())} onClick={show}>{props.alone ? summaryText(action()) : rowLabel(action())}</button>
+            <button type="button" class="name" title={changeText(action())} onClick={show}>{label()}</button>
           }>
             <TaskFields store={props.store} action={action()} saving={props.saving} />
           </Show>
@@ -280,7 +294,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
       }
       state={
         <>
-          <Show when={STATUS[action().status] && !(props.headSaysDone && action().status === "applied")}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
+          <Show when={stateOf(action()) && !(props.headSaysDone && action().status === "applied")}><span class="state">{stateOf(action())}</span></Show>
           <Show when={!waitsToSend() && folds()}>
             <button type="button" class="ai-more" aria-expanded={details() ? "true" : "false"} aria-label="Details" title={argsHeading(action())} onClick={() => setDetails(!details())}><ChevronRight size={12} class="chev" /></button>
           </Show>
@@ -491,9 +505,8 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // the person opened. `again` asks its question again after a sign-in; a
 // capture has none. `open`: the latest answer of a conversation with its write
 // box under it. A question that another place decides (one_place.ts) is one line
-// here. `entry`: under a journal entry, whose own line says which open tasks
-// covered it.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; open?: boolean; entry?: boolean }) {
+// here. `skip`: the blocks that what is above the answer says already.
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; open?: boolean; skip?: ((block: AiBlock) => boolean) | undefined }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
@@ -505,7 +518,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
     }
     // Proposed changes are not an answer to label as not from the notes.
     if (list.some((b) => b.type === "proposals")) list = list.filter((b) => b.type !== "sources" || b.notes.length || b.web);
-    return list.filter((b) => b.type !== "journal" && !(props.entry && b.type === "covered"));
+    return list.filter((b) => b.type !== "journal" && !props.skip?.(b));
   };
   const phone = useMedia(NARROW);
   const tight = () => props.latest && (!!props.narrow || phone()) && blocks().some((b) => b.type === "actions");

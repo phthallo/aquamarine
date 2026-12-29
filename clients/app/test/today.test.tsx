@@ -638,8 +638,9 @@ describe("today timeline", () => {
     await vi.waitFor(() => expect(row()).not.toBeNull());
     // The server saves a capture's tasks at once; this stand-in waits to be accepted.
     button(row()!, "Add task").click();
-    await vi.waitFor(() => expect([...row()!.querySelectorAll(".detail")].map((line) => line.textContent)).toEqual([`tomorrow ${store.clock("2026-11-04T09:30:00Z")}`, expect.stringMatching(/^Aquamarine releases, linked to /)]));
-    row()!.querySelector<HTMLButtonElement>(".name")!.click();
+    // Done, it is one line under the words, whose name opens the task.
+    await vi.waitFor(() => expect(screen.el.querySelector(".tray-did")?.textContent).toBe("Check prod deploy"));
+    screen.el.querySelector<HTMLButtonElement>(".tray-did")!.click();
     expect(nav.task).toHaveBeenCalledWith("t-x1");
     screen.dispose!();
     store.stop();
@@ -781,7 +782,7 @@ describe("today timeline", () => {
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("The server is busy"));
   });
 
-  it("folds a reply whose changes saved at once into one line that opens it and undoes them", async () => {
+  it("says in one line what the changes saved at once did, which opens a row for each and undoes them", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
     const server = fakeServer({ preferences: { timezone: "UTC" } });
@@ -811,34 +812,29 @@ describe("today timeline", () => {
 
     const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-ai-toggle")!;
     const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
-    await vi.waitFor(() => expect(fold()?.textContent).toBe(`Reply to ${time()}: Task added, interaction logged, linked to Noodle House`));
-    expect([screen.el.querySelector(".tray-said")!.textContent, fold().getAttribute("aria-expanded"), screen.el.querySelector(".tray-reply")]).toEqual([words, "false", null]);
+    const line = () => fold().parentElement!.textContent;
+    await vi.waitFor(() => expect(line()).toBe("2 changes, notification sent, linked to Noodle House"));
+    expect([screen.el.querySelector(".tray-said")!.textContent, fold().getAttribute("aria-expanded"), fold().getAttribute("aria-label")]).toEqual([words, "false", `2 changes, notification sent, entry at ${time()}`]);
     // One Undo, and nothing says it a second time.
     const undos = () => [...screen.el.querySelectorAll(".tray-entry button")].filter((b) => b.textContent!.startsWith("Undo")).length;
     expect([undos(), screen.el.querySelector(".tray-meta")!.textContent]).toEqual([1, ""]);
 
     fold().click();
     const reply = () => screen.el.querySelector(".tray-reply")!;
-    await vi.waitFor(() => expect(reply().querySelectorAll(".ai-item")).toHaveLength(3));
-    // Opened, the reply shows whole, and each change by what it is.
+    // The sentence says more than the changes, so it shows whole.
     expect(reply().querySelector(".ai-reply")!.textContent).toBe("Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack.");
     // The journal block's text shows neither here nor in the note.
     expect(reply().textContent).not.toContain("closes at nine");
     await store.flush();
     expect(server.state.pages.some((p: any) => p.body?.includes("closes at nine"))).toBe(false);
-    const rows = [...reply().querySelectorAll(".ai-item")].map((r) => [r.querySelector(".name")!.textContent, r.querySelector(".state")!.textContent]);
-    expect(rows[0]).toEqual(["Help Shurui pack", "Added"]);
-    expect(rows[1][0]).toMatch(/^Interaction on 18 Dec/);
-    expect(rows[1][1]).toBe("Logged");
-    // The notification is listed, and the set's title counts what the folded line counted.
-    expect(rows[2][1]).toBe("Sent");
-    expect(reply().querySelector(".uc-label")!.textContent).toBe("2 changes");
+    // An extension's change and the notification keep their own words and state.
+    expect([...screen.el.querySelectorAll(".tray-changes > li > span")].map((r) => r.textContent)).toEqual(["New task Help Shurui pack", expect.stringMatching(/^Log interaction “18 Dec.*” Logged$/), "Notify you: “Shurui moves in March” Sent"]);
 
     // Folded again, Undo takes back the task and the link without opening it.
     fold().click();
     button(screen.el, "Undo").click();
-    await vi.waitFor(() => expect(fold().textContent).toBe(`Reply to ${time()}: Interaction logged`));
-    expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), screen.el.querySelector(".tray-reply"), undos()]).toEqual([false, null, 0]);
+    await vi.waitFor(() => expect(line()).toBe("1 change, notification sent"));
+    expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), undos()]).toEqual([false, 0]);
     await store.flush();
     expect(screen.el.querySelector(".tray-said")!.textContent).toBe(words);
     expect(server.state.pages.some((p: any) => p.body?.includes("[["))).toBe(false);
