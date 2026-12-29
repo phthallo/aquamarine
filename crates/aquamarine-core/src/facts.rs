@@ -5,7 +5,7 @@ use serde_json::Value;
 mod period;
 mod read;
 
-pub use read::{Fact, Reader, Subject};
+pub use read::{Fact, Reader, Subject, words_of};
 
 pub const VALUE_CHARS: usize = 200;
 /// The most of a record's yearly and other dates that are facts.

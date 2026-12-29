@@ -14,6 +14,12 @@ const SYNCED: &[&str] = &["Task", "Project", "CalendarEvent"];
 /// `extension_id` and `collection`.
 pub const EXTENSION_RECORD: &str = "ExtensionRecord";
 
+/// Whether anything but a member in the app made the change `c`: a run, a
+/// service, an extension, another app or a token with scopes.
+pub(crate) const BY_OTHERS: &str = "(c.origin IS NOT NULL OR c.client IS NOT NULL \
+     OR c.run_id IS NOT NULL OR c.caller IS NOT NULL OR c.writer_scopes IS NOT NULL \
+     OR c.writer_identity_id IS NULL)";
+
 /// The changes one transaction makes, saved with it. Like Rails' commit
 /// callbacks, a record written more than once in the transaction gets one
 /// row: "created" if it was new, "deleted" if it went, else "updated".
@@ -249,6 +255,14 @@ impl Changes {
             origin: self.origin,
             client: self.client.clone(),
         }
+    }
+
+    /// Whether [`BY_OTHERS`] will be true of these changes.
+    pub(crate) fn by_others(&self) -> bool {
+        self.origin.is_some()
+            || self.client.is_some()
+            || current_made_for().is_some()
+            || current_writer().is_none_or(|w| w.scopes.is_some() || w.call.is_some())
     }
 
     pub(crate) fn account(&self) -> Uuid {

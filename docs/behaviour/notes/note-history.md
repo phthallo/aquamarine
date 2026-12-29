@@ -10,9 +10,9 @@ The user rewrites a paragraph in the morning and regrets it in the afternoon. Th
 
 ## When a version is kept
 
-- A save that changes a note's title or body keeps the text it replaces, unless the note already has a version from the last 10 minutes. A burst of saves while typing therefore keeps one version, the text from before the burst. Restoring a version always keeps the text it replaces.
+- A save that changes a note's title or body keeps the text it replaces, unless the note already has a version from the last 10 minutes. A burst of saves while typing therefore keeps one version, the text from before the burst. When a member saves after an AI run, an extension or another app wrote, or the other way round, the replaced text of a note that isn't encrypted is kept whatever the time. Restoring a version always keeps the text it replaces.
 - A blank note keeps no version, so a new note's first save keeps nothing.
-- Each note keeps its newest 50 unnamed versions; older ones are deleted as new ones are kept. Named versions don't count towards the 50.
+- Each note keeps its newest 50 unnamed versions; older ones are deleted as new ones are kept. Named versions don't count towards the 50, and neither do those kept within 10 minutes of the one before, of which the newest 50 stay too.
 - The time listed is when the note last held that text, on the workspace's clock.
 - Every way of saving counts: the editor, the workspace folder, the AI, the API and MCP.
 - Deleting a note for good deletes its versions, named ones too. Archiving keeps them.
