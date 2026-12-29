@@ -5542,7 +5542,14 @@ async fn handle(
                         && reply.is_some_and(|reply| reply.replaced == read_whole);
                     return Ok(result(
                         &call.id,
-                        saved_text(action, &summary, &row, draft, knows_whole),
+                        saved_text(
+                            action,
+                            &summary,
+                            &row,
+                            draft,
+                            knows_whole,
+                            mode(&run.context).capture,
+                        ),
                         false,
                     ));
                 }
@@ -7048,6 +7055,7 @@ fn saved_text(
     row: &actions::Action,
     draft: bool,
     knows_whole: bool,
+    capture: bool,
 ) -> String {
     let record = row
         .result
@@ -7064,8 +7072,14 @@ fn saved_text(
     } else {
         "with Undo"
     };
+    // Said here too, since models forget it from the system prompt.
+    let silent = if capture {
+        " When everything is saved, end without text unless they asked a question or a change needs explaining."
+    } else {
+        ""
+    };
     format!(
-        "Saved as change {action}: {summary}.{record}{version} It is done, and the user sees it {shown}. Don't make it again."
+        "Saved as change {action}: {summary}.{record}{version} It is done, and the user sees it {shown}. Don't make it again.{silent}"
     )
 }
 

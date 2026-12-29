@@ -916,14 +916,13 @@ async fn run_workspace(
     if let (Some(words), Some(Value::Object(fields))) = (source.as_deref(), undo.as_mut())
         && !meeting_notes::is_for(conn, writes.run).await?
     {
-        let page_id = args.get("page_id").map(params::to_s).unwrap_or_default();
         let title = args.get("title").map(params::to_s).unwrap_or_default();
         let task_id = field(&Value::Object(fields.clone()), "id");
         if let Some(line) = link_line(
             conn,
             ws.account_id,
             &mut writes.changes,
-            &page_id,
+            args,
             words,
             &task_id,
             &title,
@@ -946,7 +945,6 @@ async fn meeting_links(
     args: &Map<String, Value>,
     result: Option<&Value>,
 ) -> Result<Option<Value>, ApiError> {
-    let page_id = args.get("page_id").map(params::to_s).unwrap_or_default();
     let made = result
         .and_then(|r| r.get("created"))
         .and_then(Value::as_array)
@@ -960,7 +958,7 @@ async fn meeting_links(
             conn,
             account,
             &mut writes.changes,
-            &page_id,
+            args,
             &title,
             &id,
             &title,
@@ -1552,18 +1550,20 @@ pub(super) async fn depth_problem(
     Ok(tasks::depth_problem(conn, account, task, parent).await?)
 }
 
-/// Links the new task at `words` in the note `page_id` (see [`link_task`])
-/// and returns what its undo needs. Only a plaintext note holding the words
-/// once changes; the task is made either way.
+/// Links the new task at `words` in the note that `args` name (see
+/// [`link_task`]) and returns what its undo needs. Only a plaintext note
+/// holding the words once changes; the task is made either way. A journal
+/// entry gets no words that its writer didn't write, so no link goes after it.
 async fn link_line(
     conn: &mut PgConnection,
     account: Uuid,
     changes: &mut Changes,
-    page_id: &str,
+    args: &Map<String, Value>,
     words: &str,
     task_id: &str,
     title: &str,
 ) -> Result<Option<Value>, ApiError> {
+    let page_id = &args.get("page_id").map(params::to_s).unwrap_or_default();
     lock(conn, account, page_id).await?;
     let Some(body) = plain_body(conn, account, page_id).await? else {
         return Ok(None);
@@ -1575,6 +1575,9 @@ async fn link_line(
     let Some(linked) = link_task(&body, at..at + words.len(), title, &link) else {
         return Ok(None);
     };
+    if linked.words.is_empty() && args.get("source_anchor").is_some_and(params::present) {
+        return Ok(None);
+    }
     // A canvas is JSON, which some links would break.
     if canvas::problem(&body).is_none() && canvas::problem(&linked.body).is_some() {
         return Ok(None);
