@@ -998,7 +998,7 @@ pub fn words_of(line: &str) -> String {
 }
 
 /// What two values that say the same have in common.
-fn key_of(value: &str) -> String {
+pub fn key_of(value: &str) -> String {
     let low = value.to_lowercase();
     let words = low
         .split(|c: char| !c.is_alphanumeric())

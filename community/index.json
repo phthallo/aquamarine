@@ -22,9 +22,9 @@
     "name": "People",
     "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.22.2",
+    "version": "2.23.0",
     "url": "people/",
-    "sha256": "77539d7f5690d8738b2ec1fcf5b7f10c7f2dfbb8cd33299d8f25680639cf80fd"
+    "sha256": "02ea6e0e201e6451bcc35484b5d32494d7381006fc607fb3e6822af2fbfe1262"
   },
   {
     "id": "personal",
@@ -103,9 +103,9 @@
     "name": "Organisations and places",
     "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
     "author": "Aquamarine",
-    "version": "0.4.1",
+    "version": "0.5.0",
     "url": "entities/",
-    "sha256": "4e58b7313ab739372f550118d4664c77d8fe1bbca9942013e497c05a6295c66a"
+    "sha256": "f64fc27917ec7b26e91ee8c8f9db2fb6ba17227d3d2cd324f929ab11bc45388f"
   },
   {
     "id": "goals",

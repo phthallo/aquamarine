@@ -61,6 +61,8 @@ For an existing project there are also "Archive" and "Delete" buttons.
 - Opening the linked note from the dialog saves the project first, then opens the note ([references and mentions](../notes/references-and-mentions.md)).
 - The dialog does not follow changes made elsewhere.
 
+**From your notes.** Below the last field of a saved project is a fold with what notes say about it, such as who leads it and when it is due ([facts](../ai/facts.md#the-list)). It is closed at first, and isn't there when no note says anything.
+
 ### Finishing
 
 - **Save.** The tab appears or changes at once on this device and one write is queued. A new project is chosen in the row, so the views filter to it. When the server accepts it, nothing visible changes. A new project goes to the end of the order.

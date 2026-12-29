@@ -316,6 +316,9 @@ variant of the change feed is in unit 20.
 - [x] GET /api/v1/today
 - [x] GET /api/v1/search
 - [x] GET /api/v1/about (`about/*`; also the tool `about`)
+- [x] GET /api/v1/facts (`about/a-hidden-fact-stays-hidden`)
+- [x] PUT /api/v1/facts/answers/:key (`about/a-hidden-fact-stays-hidden`)
+- [x] DELETE /api/v1/facts/answers/:key (`about/a-hidden-fact-stays-hidden`)
 - [x] GET /api/v1/report
 - [x] GET /api/v1/reports/time (`reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`)
 - [x] POST /api/v1/captures
@@ -334,6 +337,14 @@ what the record's fields and the notes say about it, the latter only with
 `read:notes` and always as `unsure`. `ref=me` answers what the caller wrote about
 themselves, in a workspace that never had a second member. `linking=1`, which
 the app sends, answers only what links the record.
+
+`GET /facts?ref=` answers what the notes say about one record or `me`, as
+`facts` in `about` with a `key`, for the app's lists (`routes/facts.rs`). It
+leaves out what only repeats the record's own fields or "About me". A record
+that isn't there, or is encrypted, has none. `PUT /facts/answers/:key` with the
+same `ref` hides that fact there and in `about`, and `DELETE` shows it again.
+Both answer 204, also when there is nothing to do. Only the app's own session
+reaches these three.
 
 `POST /journal` adds one entry (`id`, `text`, `written_at`, all required) to
 the Journal section of the daily note, in order of time, or at the end of that

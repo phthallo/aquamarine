@@ -157,6 +157,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [people agents](behaviour/agents/people.md).
 - **Proof:** `cargo test -p aquamarine-core --lib people::`; `cargo test -p aquamarine-server --lib people_pages`; contract cases `people-pages/proposes-once`, `people-pages/sealed-skipped`, `people-pages/logged-once`, `people-pages/waits-once`, `people-pages/corrected-once`; `needs_you.test.tsx` "shows each talk People pages found as its own row…"
 
+### From your notes
+- **Reach:** a person's Overview tab and the page of an organisation or place, under "About"; a project's dialog (double-click its tab in Lists), under the fold; Settings, Behaviour, under "About me". A row's "⋯" has "Open note" and "Not right".
+- **Route:** `go ext/people/<id>`, `go tasks`, `go settings/behaviour`. `GET /api/v1/facts`, `PUT` and `DELETE /api/v1/facts/answers/{key}`.
+- **Behaviour:** [facts](behaviour/ai/facts.md#the-list).
+- **Proof:** contract case `about/a-hidden-fact-stays-hidden`.
+
 ### Activity
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip (with the Daily brief agent's line above the list, from `GET /api/v1/presence/away`), search, "Show more", Undo where it can work and a details sheet.
 - **Route:** `go activity`

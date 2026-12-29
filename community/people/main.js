@@ -551,6 +551,8 @@ function overviewTab(record, everyone, interactions) {
       section("About", (known.length ? facts(known) : "") + summary + (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "")) +
       section("People they know", rels ? `<ul class="ext-rows">${rels}</ul>` : "") +
       (empty ? `<p class="muted">No details yet</p>` : "") +
+      // What notes say about them. An older app has no place for it.
+      (aquamarine.ui.part ? aquamarine.ui.part("facts", record.id) : "") +
     `</aside></div>`;
 }
 
