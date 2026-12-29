@@ -8,13 +8,15 @@ or run to write this update.
 
 ## Done
 
-- Server: Rust, in five crates under `crates/`. `aquamarine-server` is an
+- Server: Rust, in six crates under `crates/`. `aquamarine-server` is an
   axum and sqlx server on Postgres. `aquamarine-core` holds shared logic
   such as the Markdown renderer and the date phrase parser.
   `aquamarine-wasm` builds core's date phrase parser and repeat rules as
   WebAssembly for the client. `aquamarine-runner` runs a member's device
   workflows on a machine they control. `aquamarine-contract` holds contract
-  cases that run against a live server. The API is JSON under `/api/v1`,
+  cases that run against a live server. `aquamarine-meaning` turns texts into
+  vectors for search by meaning in a container of its own, and nothing calls
+  it yet. The API is JSON under `/api/v1`,
   multi-tenant by workspace, with UUID keys and every record scoped to a
   workspace. The server also serves the web app, published pages, the
   sign-in pages and mail, the public homepage, `/download`, the docs under

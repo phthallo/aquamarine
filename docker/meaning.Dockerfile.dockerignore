@@ -1,0 +1,11 @@
+# Used by docker/meaning.Dockerfile instead of the root .dockerignore.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+!docker/meaning-model-licence.txt
+!ci-out/aquamarine-meaning
+
+**/target
+**/.claude
