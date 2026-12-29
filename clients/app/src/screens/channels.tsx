@@ -128,8 +128,21 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
   // that was opened in this tab.
   let opener: HTMLElement | null = null;
   let opened = false;
-  const openThread = (id: string) => {
-    if (id === thread()) return;
+  // Reply was pressed, so the thread's box gets the focus, but on touch that
+  // would bring up the keyboard.
+  let replying = false;
+  const coarse = useMedia(COARSE);
+  const focusThread = (el: HTMLElement) => {
+    el.focus({ preventScroll: true });
+    if (replying && !coarse()) el.querySelector("textarea")?.focus({ preventScroll: true });
+    replying = false;
+  };
+  const openThread = (id: string, reply = false) => {
+    replying = reply;
+    if (id === thread()) {
+      if (reply) focusThread(document.querySelector<HTMLElement>(".channel-thread")!);
+      return;
+    }
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (thread()) return props.replace(at({ thread: id }));
     opened = true;
@@ -213,13 +226,13 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
         </div>
       </section>
       <Show when={thread()} keyed>{(id) => (
-        <Thread store={props.store} nav={props.nav} channels={props.channels} channel={props.channel} id={id} mention={people()?.mention ?? []} onClose={closeThread} />
+        <Thread store={props.store} nav={props.nav} channels={props.channels} channel={props.channel} id={id} mention={people()?.mention ?? []} onOpen={focusThread} onClose={closeThread} />
       )}</Show>
     </div>
   );
 }
 
-function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Channel; id: string; mention: Mentionable[]; onClose: () => void }) {
+function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Channel; id: string; mention: Mentionable[]; onOpen: (el: HTMLElement) => void; onClose: () => void }) {
   const store = useStore(props.store);
   const log = props.channels.log(props.channel.id, props.id);
   const known = createMemo(() => store().knownTask(props.id));
@@ -228,7 +241,7 @@ function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Ch
   const deleted = () => !task() && log.loaded[0]() && !log.more[0]() && !log.rows[0]().some((r) => r.id === props.id);
   createEffect(on(known, (now, before) => { if (before && !now) void log.catchUp(); }));
   let el!: HTMLElement;
-  onMount(() => el.focus({ preventScroll: true }));
+  onMount(() => props.onOpen(el));
   return (
     <aside class="channel-thread" aria-labelledby="channel-thread" ref={el} tabIndex={-1}>
       <header>
@@ -293,7 +306,7 @@ function TaskHead(props: { store: Store; nav: Nav; task: MessageTask; known: Tas
 }
 
 // The messages of a channel or a thread, the newest at the bottom.
-function Talk(props: { store: Store; channels: Channels; channel: string; thread: string | null; open?: string | undefined; onThread?: (id: string) => void; onTask?: ((m: Message) => void) | undefined }) {
+function Talk(props: { store: Store; channels: Channels; channel: string; thread: string | null; open?: string | undefined; onThread?: (id: string, reply?: boolean) => void; onTask?: ((m: Message) => void) | undefined }) {
   const store = useStore(props.store);
   const log = props.channels.log(props.channel, props.thread);
   const [rows] = log.rows;
@@ -435,7 +448,7 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
 const nameWithKind = (author: Author) => (author.kind === "agent" ? `${author.name}, agent` : author.name);
 const own = (store: Store, m: Message) => m.author.kind === "member" && m.author.user_id === store.me?.user.id;
 
-function MessageView(props: { store: Store; message: Message; open: boolean; onThread: ((id: string) => void) | undefined; onTask: ((m: Message) => void) | undefined }) {
+function MessageView(props: { store: Store; message: Message; open: boolean; onThread: ((id: string, reply?: boolean) => void) | undefined; onTask: ((m: Message) => void) | undefined }) {
   const store = useStore(props.store);
   const author = () => props.message.author;
   // Whom an agent works for, when that isn't the reader.
@@ -456,7 +469,7 @@ function MessageView(props: { store: Store; message: Message; open: boolean; onT
           <Show when={props.onTask && !store().offline}>
             <span class="message-actions">
               <Show when={!props.message.replies}>
-                <IconButton size="sm" label={`Reply to ${author().name}`} title="Reply" onClick={() => props.onThread!(threadOf(props.message))}><Reply size={16} aria-hidden="true" /></IconButton>
+                <IconButton size="sm" label={`Reply to ${author().name}`} title="Reply" onClick={() => props.onThread!(threadOf(props.message), true)}><Reply size={16} aria-hidden="true" /></IconButton>
               </Show>
               <Show when={!props.message.task}>
                 <IconButton size="sm" label={`Make a task of the message by ${author().name}`} title="Make a task" onClick={() => props.onTask!(props.message)}><CircleCheck size={16} aria-hidden="true" /></IconButton>
