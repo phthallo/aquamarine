@@ -29,11 +29,12 @@ const NAME: &str = "Daily count for server stats";
 const DAY: f64 = 86_400.0;
 
 /// A database for one case and the servers it started on it.
-struct Site<'e> {
+pub(super) struct Site<'e> {
     main: &'e Env,
     database: String,
     dir: PathBuf,
-    operators: &'static str,
+    /// Read by each server that starts after a change.
+    pub(super) settings: Vec<(&'static str, String)>,
     servers: Vec<(Process, String)>,
 }
 
@@ -47,7 +48,7 @@ impl Drop for Site<'_> {
 }
 
 impl<'e> Site<'e> {
-    fn new(main: &'e Env, operators: &'static str) -> Result<Self, String> {
+    pub(super) fn new(main: &'e Env) -> Result<Self, String> {
         let database = format!("aquamarine_contract_{}", Uuid::new_v4().simple());
         main.exec(sqlx::query(&format!("CREATE DATABASE {database}")))?;
         let dir = std::env::temp_dir().join(&database);
@@ -56,7 +57,7 @@ impl<'e> Site<'e> {
             main,
             database,
             dir,
-            operators,
+            settings: Vec::new(),
             servers: Vec::new(),
         })
     }
@@ -80,7 +81,7 @@ impl<'e> Site<'e> {
             .env("AQUAMARINE_BIND", &bind)
             .env("AQUAMARINE_DB_POOL", "3")
             .env("AQUAMARINE_FILES_DIR", self.dir.join("files"))
-            .env("AQUAMARINE_OPERATOR_EMAILS", self.operators)
+            .envs(self.settings.iter().cloned())
             .env("DATABASE_URL", format!("{server}/{}", self.database))
             // Not secrets: the database lives as long as the case.
             .env("SECRET_KEY_BASE", "contract".repeat(8))
@@ -111,7 +112,7 @@ impl<'e> Site<'e> {
 
     /// Kills the servers and starts `count` at once. A server checks when it
     /// starts, so each has checked when this returns.
-    fn restart(&mut self, count: usize) -> Result<Env, String> {
+    pub(super) fn restart(&mut self, count: usize) -> Result<Env, String> {
         self.servers.clear();
         let _ = std::fs::write(self.dir.join("log"), "");
         for _ in 0..count {
@@ -200,7 +201,8 @@ fn job(ws: &Workspace, base: &Env, name: &str) -> Result<Value, String> {
 }
 
 fn told_once(main: &Env) -> Outcome {
-    let mut site = Site::new(main, OPERATOR)?;
+    let mut site = Site::new(main)?;
+    site.settings = vec![("AQUAMARINE_OPERATOR_EMAILS", OPERATOR.into())];
     let env = site.restart(1)?;
     count_checks(&env)?;
     let ws = operator(&env)?;
@@ -292,7 +294,8 @@ fn told_once(main: &Env) -> Outcome {
 }
 
 fn no_false_notice(main: &Env) -> Outcome {
-    let mut site = Site::new(main, OPERATOR)?;
+    let mut site = Site::new(main)?;
+    site.settings = vec![("AQUAMARINE_OPERATOR_EMAILS", OPERATOR.into())];
     let env = site.restart(1)?;
     count_checks(&env)?;
     operator(&env)?;
@@ -336,7 +339,8 @@ fn no_false_notice(main: &Env) -> Outcome {
 }
 
 fn failure_kinds(main: &Env) -> Outcome {
-    let mut site = Site::new(main, OPERATOR)?;
+    let mut site = Site::new(main)?;
+    site.settings = vec![("AQUAMARINE_OPERATOR_EMAILS", OPERATOR.into())];
     let env = site.restart(1)?;
     count_checks(&env)?;
     let ws = operator(&env)?;
