@@ -20,7 +20,6 @@ use uuid::Uuid;
 
 use super::ai::line_changes::{self, Note};
 use super::ai::member_questions::{NO_AGENTS_MEMORY, secret_lines, sensitive, sources_sql};
-use super::ai::note_conflicts::line_key;
 use super::extension_records::{self, Opened, Records};
 use super::extensions;
 use super::identity::{self, PROJECT_SHOWN};
@@ -310,7 +309,7 @@ pub(crate) async fn forget_page(conn: &mut PgConnection, page: Uuid) -> Result<(
 /// encrypted. Nobody's earlier notes are looked through later on.
 pub(crate) async fn forget(conn: &mut PgConnection, account: Uuid) -> Result<(), sqlx::Error> {
     for sql in [
-        "DELETE FROM facts WHERE account_id = $1 AND page_id IS NOT NULL",
+        "DELETE FROM facts WHERE account_id = $1",
         "DELETE FROM fact_lines WHERE page_id IN (SELECT id FROM pages WHERE account_id = $1)",
         "UPDATE memberships SET facts_looked_back_at = now() AT TIME ZONE 'UTC' \
          WHERE account_id = $1",
@@ -716,9 +715,9 @@ async fn save(
         };
         sqlx::query(&format!(
             "INSERT INTO facts (account_id, user_id, subject, relation, value, value_key, \
-               starts_on, ends_on, said_on, page_id, line_key, paragraph, place, quote, made_by, sure, \
+               starts_on, ends_on, said_on, page_id, paragraph, place, quote, sure, \
                is_change, is_guess, created_at) \
-             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'rule', $15, $16, $17, $18 \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17 \
              WHERE (SELECT count(*) FROM facts WHERE page_id = $10) < {A_NOTE} \
              AND (SELECT count(*) FROM facts WHERE user_id = $2 AND account_id = $1) < {A_MEMBER}"
         ))
@@ -732,7 +731,6 @@ async fn save(
         .bind(one.fact.ends_on)
         .bind(one.said_on)
         .bind(page)
-        .bind(line_key(page, one.line.line.text))
         .bind(&one.line.paragraph)
         .bind(one.line.place())
         .bind(one.line.line.said.trim())
