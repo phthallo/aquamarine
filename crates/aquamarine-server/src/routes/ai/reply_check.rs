@@ -2,7 +2,8 @@
 //! for a change that still waits, although each tool result tells it not to,
 //! and "only Priya" after it looked at money alone. Such a reply is sent back
 //! to the model once. A pattern can take a true sentence for a claim, so no
-//! sentence is ever cut out of a reply.
+//! sentence is ever cut out of a reply. A reply that only repeats what an
+//! entry's run saved is left out whole.
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -106,6 +107,28 @@ static OWED: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:owe[sd]?|owing|prom
 static ONLY: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\b(?:only|just|nobody|no one|no-one|none|nothing)\b"));
 
+/// An entry that asks for an answer, also when it is typed without a "?".
+static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+    let ways = [
+        r"\?",
+        r"\b(?:tell|show|help|give) me\b",
+        r"\bremind me (?:what|when|who|where|which|why|how)\b",
+        r"\b(?:what|when|who|where|which|why|how)(?:'s| (?:is|are|was|were|do|does|did|can|should|much|many|long|often))\b",
+        r"\b(?:can|could|will|would) you\b",
+        r"\b(?:do|did|have|am|should|can) i\b",
+        r"\bis there\b",
+    ];
+    regex(&ways.join("|"))
+});
+
+/// A reply with more to say than what was saved: a question, an amount of
+/// money, or a word that a reason, an exception or a guess is told with.
+static EXPLAINS: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"\?|\p{Sc}|n't\b|\b(?:no|not|never|nothing|none|cannot|unable|failed|skipped|left|only|already|still|except|without|instead|rather|but|though|although|however|because|since|so|assum(?:ed|ing)|guess(?:ed|ing)?|unsure|maybe|might|may be|unless|if)\b",
+    )
+});
+
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a valid pattern")
 }
@@ -117,6 +140,8 @@ pub(super) struct Did {
     waiting: Vec<Change>,
     /// The changes that the run saved.
     saved: Vec<Change>,
+    /// Whether another change failed, was undone or was turned down.
+    unsaved: bool,
     looked: Looked,
 }
 
@@ -196,10 +221,15 @@ impl Did {
             match status {
                 ActionStatus::Proposed => did.waiting.push(Change::new(tool, &summary)),
                 ActionStatus::Applied => did.saved.push(Change::new(tool, &summary)),
-                _ => {}
+                _ => did.unsaved = true,
             }
         }
         Ok(did)
+    }
+
+    /// Whether the run made changes and all of them are saved.
+    pub(super) fn all_saved(&self) -> bool {
+        !self.saved.is_empty() && self.waiting.is_empty() && !self.unsaved
     }
 
     /// Whether a reply to `asked` can turn out wrong, so that its text is
@@ -289,6 +319,16 @@ pub(super) fn only_done(reply: &str, did: &Did) -> bool {
     !did.waiting.is_empty()
         && reply.split_whitespace().count() <= SHORT
         && claims_waiting(reply, did)
+}
+
+/// Whether a reply to an entry only tells what was saved, which the app shows
+/// itself: every change is saved, the entry asked nothing, and the reply
+/// explains nothing. A blank `entry` is one whose words are not known here.
+pub(super) fn only_recaps(entry: &str, reply: &str, did: &Did) -> bool {
+    did.all_saved()
+        && !entry.trim().is_empty()
+        && !ASKS.is_match(&plain(entry))
+        && !EXPLAINS.is_match(&plain(reply))
 }
 
 fn plain(text: &str) -> String {
@@ -403,6 +443,7 @@ mod tests {
         Did {
             waiting: changes(waiting),
             saved: changes(saved),
+            unsaved: false,
             looked: Looked::default(),
         }
     }
@@ -516,6 +557,47 @@ mod tests {
             ("Six tasks and two events are ready.", false),
         ] {
             assert_eq!(wrong("plan it", reply, &did).is_some(), is_wrong, "{reply}");
+        }
+    }
+
+    /// The app shows what an entry saved, so a reply that tells it again is
+    /// left out, and an answer or an explanation never is.
+    #[test]
+    fn only_a_reply_that_tells_what_an_entry_saved_is_left_out() {
+        let saved = did(&[], &["tasks_create Order lights", "tasks_create Ask Ana"]);
+        let entry = "caught up with Theo, need to order lights and ask Ana by Friday";
+        for reply in [
+            "Two tasks are set for Friday 1 January, and the chat with Theo is logged.",
+            "Added both tasks for Friday 1 January.",
+        ] {
+            assert!(only_recaps(entry, reply, &saved), "{reply}");
+        }
+        for reply in [
+            "Ordering lights was already on your list, so I moved it to Friday.",
+            "I couldn’t find a Theo in your people.",
+            "I assumed Friday 1 January.",
+            "Logged $40 to Theo.",
+            "Which Ana did you mean?",
+        ] {
+            assert!(!only_recaps(entry, reply, &saved), "{reply}");
+        }
+        let answer = "You last saw Theo on 3 December.";
+        for asked in [
+            "met Theo. when did I last see him",
+            "met Theo, tell me the last time I saw him",
+            "met Theo. Last time?",
+            "",
+        ] {
+            assert!(!only_recaps(asked, answer, &saved), "{asked}");
+        }
+        let mut failed = did(&[], &["tasks_create Order lights"]);
+        failed.unsaved = true;
+        for did in [
+            did(&["tasks_create A"], &["tasks_create B"]),
+            failed,
+            Did::default(),
+        ] {
+            assert!(!only_recaps(entry, "Added both tasks.", &did));
         }
     }
 

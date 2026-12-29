@@ -1404,11 +1404,15 @@ async fn rounds(
             drop_thinking(transcript);
             definitions = offered;
         }
-        // Text that may be sent back is not shown while it arrives.
-        let live = !checked
-            || !Did::load(pool, run.id, looked)
-                .await?
-                .needs_check(&run.prompt);
+        // Text that may be sent back or left out is not shown while it arrives.
+        let live = unattended || {
+            let did = Did::load(pool, run.id, looked).await?;
+            if capture {
+                !did.all_saved()
+            } else {
+                !did.needs_check(&run.prompt)
+            }
+        };
         let partial = Partial {
             before: stored.as_deref(),
             live,
@@ -1435,7 +1439,13 @@ async fn rounds(
             } else {
                 (turn.text, Some(turn.message))
             };
-            if checked {
+            if capture && !turn.truncated {
+                let did = Did::load(pool, run.id, looked).await?;
+                if only_recaps(run, &reply, &did, calls.shown) {
+                    reply.clear();
+                    message = None;
+                }
+            } else if checked {
                 let did = Did::load(pool, run.id, looked).await?;
                 if reply_check::only_done(&reply, &did) {
                     reply.clear();
@@ -1568,6 +1578,13 @@ async fn hold_reply(pool: &PgPool, run: Uuid, reply: &str) -> Result<(), sqlx::E
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Whether a capture run's reply only tells what was saved. A message that the
+/// model kept out of the note asked for something.
+fn only_recaps(run: &Run, reply: &str, did: &Did, shown: &[Value]) -> bool {
+    !shown.iter().any(|b| b["type"] == json!(NOT_JOURNAL))
+        && reply_check::only_recaps(&run.prompt, reply, did)
 }
 
 /// The reply stored for a run whose model ended without text. A capture
@@ -2689,11 +2706,17 @@ pub(crate) async fn device_finish(
         let mut reply = reply.filter(|r| !params::blank(r));
         // The device's model can't be asked for another reply here.
         if run.workflow_id.is_none()
-            && !mode(&run.context).capture
             && let Some(sent) = reply
-            && reply_check::only_done(sent, &Did::load(pool, id, Looked::default()).await?)
         {
-            reply = None;
+            let did = Did::load(pool, id, Looked::default()).await?;
+            let drop = if mode(&run.context).capture {
+                only_recaps(&run, sent, &did, &shown)
+            } else {
+                reply_check::only_done(sent, &did)
+            };
+            if drop {
+                reply = None;
+            }
         }
         let reply = match reply {
             Some(reply) => reply.trim().chars().take(DEVICE_REPLY_CHARS).collect(),
