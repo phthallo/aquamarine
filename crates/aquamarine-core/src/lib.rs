@@ -9,6 +9,8 @@ pub mod csv;
 pub mod dates;
 mod error;
 pub mod estimate;
+#[cfg(feature = "dates")]
+pub mod facts;
 pub mod failure;
 #[cfg(feature = "dates")]
 pub mod ics;

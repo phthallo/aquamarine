@@ -44,6 +44,24 @@ Of each kind, what is coming up is first, nearest first. Then come open tasks wi
 
 A run that starts from one record is told that record's connections under `connections` in its context: titles only, 5 of each kind, with the count of the others. It starts from the open note, the only record selected, the task handed to it, or the only record whose change started it. If the connections can't be read within 2 seconds, the run starts without them.
 
+### Facts
+
+The answer of the tool and of `GET /about` also has `facts`: what is known about the record itself. The lists in the app and a run's first message don't have them. Each fact has a `relation`, a `value` of at most 200 characters, and its `source`. `from` is there when the date is known.
+
+```json
+{ "relation": "works_at", "value": "Harbour Books", "source": { "kind": "people/people", "id": "…", "title": "Lee Park" } }
+```
+
+They are read from the record's own fields:
+
+| Record | Fields |
+|---|---|
+| Person | Company, job, birthday, how close you are and since when, up to 10 other dates, life events |
+| Organisation or place | Category, address, what it is part of |
+| Project | Other names |
+
+At most 20 facts that hold now come first, and then the 10 newest life events, in order. Nothing is copied: a field that is changed answers with its new value, and the old value isn't kept. Contact details, debts and food are never facts.
+
 ## Modifiers
 
 | Variant | Effect |
@@ -53,6 +71,7 @@ A run that starts from one record is told that record's connections under `conne
 | Extension the caller turned off | Its records are left out, for that member only. |
 | Archived note, project or routine | Left out of the connections. |
 | End-to-end encrypted notes, events or collections | Left out, and their kinds are named in `encrypted`. The app adds those that this device can open. |
+| Record that a public form filled in, or that is end-to-end encrypted | It has no facts. |
 | A clip, or a record that a public form filled in | The row has `untrusted: true`, and the run counts as having read outside text. |
 | A task or an event whose text a connected service or a calendar feed wrote | The run counts as having read outside text, as with [any other read](proposed-actions.md). The row looks like any other. |
 
@@ -72,7 +91,8 @@ A run that starts from one record is told that record's connections under `conne
 - A task connected in two ways is one row, with both reasons in `how`: "is a subtask of it; is blocked by it".
 - The app's lists leave out a task's blockers, the tasks it blocks, its parent and its subtasks.
 - An extension record that has no page of its own, such as a gift, has `of`: the record it belongs to.
-- An answer too long for a model loses the last rows of its largest kinds, and `more` counts them.
+- An answer too long for a model loses its earlier facts first, then the last rows of its largest kinds, which `more` counts, and then the other facts.
+- What a place is part of is a fact only while that organisation can be read.
 
 ## Open questions and verification
 
