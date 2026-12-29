@@ -1,0 +1,179 @@
+//! Which of the facts about one subject hold today, by what their lines say.
+//! Lines that say the same are one fact.
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
+use chrono::NaiveDate;
+
+/// The relations of which only one value can hold at a time.
+const ONLY_ONE: [&str; 4] = ["lives_in", "birthday", "led_by", "due_on"];
+
+/// What one line says.
+pub struct Said<'a> {
+    pub relation: &'a str,
+    /// The same for values that say the same.
+    pub key: String,
+    pub starts_on: Option<NaiveDate>,
+    pub ends_on: Option<NaiveDate>,
+    pub said_on: NaiveDate,
+    /// `starts_on` is only the day of the note that has the line.
+    pub noted: bool,
+    pub sure: bool,
+    pub is_change: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum When {
+    Now,
+    Coming,
+    Before,
+}
+
+/// One fact, from all lines that say it.
+#[derive(Clone, Debug)]
+pub struct Held {
+    /// The newest of its lines, among those given.
+    pub at: usize,
+    pub when: When,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub sure: bool,
+}
+
+/// The facts that the lines of `said`, the oldest first, say about one subject:
+/// those that hold `today`, those to come and those that held before, each the
+/// newest first. A line without a date neither ends another fact nor is ended.
+pub fn held(said: &[Said], today: NaiveDate) -> Vec<Held> {
+    let mut relations: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (at, one) in said.iter().enumerate() {
+        relations.entry(one.relation).or_default().push(at);
+    }
+    let mut found = Vec::new();
+    for (relation, rows) in relations {
+        let (coming, rows): (Vec<usize>, Vec<usize>) = rows
+            .into_iter()
+            .partition(|at| said[*at].starts_on.is_some_and(|start| start > today));
+        found.extend(
+            by_value(said, coming)
+                .into_iter()
+                .map(|rows| one(said, &rows, When::Coming)),
+        );
+        if ONLY_ONE.contains(&relation) {
+            // What may be about someone else ends nothing that is sure.
+            let (sure, unsure): (Vec<usize>, Vec<usize>) =
+                rows.into_iter().partition(|at| said[*at].sure);
+            let sure = only_one(said, sure, today);
+            let mut other = only_one(said, unsure, today);
+            other.retain(|one| !sure.iter().any(|is| said[is.at].key == said[one.at].key));
+            found.extend(sure.into_iter().chain(other));
+            continue;
+        }
+        for rows in by_value(said, rows) {
+            let ended = ended(said, &rows, today);
+            // Someone who is back isn't told as having been away.
+            if ended.is_none() || relation != "away" {
+                let when = ended.map_or(When::Now, |_| When::Before);
+                let mut fact = one(said, &rows, when);
+                // One that is over and began again has no end by now.
+                fact.to = ended.or(fact.to.filter(|to| *to >= today));
+                found.push(fact);
+            }
+        }
+    }
+    found.sort_by_key(|fact| {
+        let one = &said[fact.at];
+        let last = match fact.when {
+            When::Before => fact.to.unwrap_or(one.said_on),
+            _ => one.said_on,
+        };
+        (fact.when, Reverse(last), Reverse(fact.at))
+    });
+    found
+}
+
+/// `rows` by the value they have, in the order they come in.
+fn by_value(said: &[Said], rows: Vec<usize>) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for at in rows {
+        let same = |other: &usize| {
+            let (a, b) = (&said[at], &said[*other]);
+            // Each time away is one of its own.
+            let period = |one: &Said| (one.relation == "away").then_some(one.ends_on);
+            a.key == b.key && period(a) == period(b)
+        };
+        match groups.iter_mut().find(|group| same(&group[0])) {
+            Some(group) => group.push(at),
+            None => groups.push(vec![at]),
+        }
+    }
+    groups
+}
+
+/// The day before today on which what `rows` say ended, unless one of them
+/// says it again later.
+fn ended(said: &[Said], rows: &[usize], today: NaiveDate) -> Option<NaiveDate> {
+    let end = rows.iter().filter_map(|at| said[*at].ends_on).max()?;
+    let again = |at: &usize| {
+        let one = &said[*at];
+        one.ends_on.is_none() && one.starts_on.unwrap_or(one.said_on) > end
+    };
+    (end < today && !rows.iter().any(again)).then_some(end)
+}
+
+fn one(said: &[Said], rows: &[usize], when: When) -> Held {
+    let of = || rows.iter().map(|at| &said[*at]);
+    let own = of().filter(|one| !one.noted);
+    Held {
+        at: rows[rows.len() - 1],
+        when,
+        from: own.filter_map(|one| one.starts_on).min(),
+        to: of().filter_map(|one| one.ends_on).max(),
+        sure: of().any(|one| one.sure),
+    }
+}
+
+/// The facts of a relation of which one holds at a time: of the values with a
+/// date, the last to start, until its own end.
+fn only_one(said: &[Said], rows: Vec<usize>, today: NaiveDate) -> Vec<Held> {
+    let (mut dated, undated): (Vec<usize>, Vec<usize>) = rows
+        .into_iter()
+        .partition(|at| said[*at].starts_on.is_some());
+    dated.sort_by_key(|at| (said[*at].starts_on, *at));
+    // The values in turn, each with the lines that say it.
+    let mut turns: Vec<Vec<usize>> = Vec::new();
+    for at in dated {
+        match turns.last_mut() {
+            Some(turn) if said[turn[0]].key == said[at].key => turn.push(at),
+            _ => turns.push(vec![at]),
+        }
+    }
+    let starts: Vec<Option<NaiveDate>> = turns.iter().map(|turn| said[turn[0]].starts_on).collect();
+    let mut found = Vec::new();
+    let mut groups = by_value(said, undated);
+    for (nth, mut turn) in turns.into_iter().enumerate() {
+        let next = starts.get(nth + 1).copied().flatten();
+        let end = ended(said, &turn, today);
+        if next.is_none() && end.is_none() {
+            let same = |group: &Vec<usize>| said[group[0]].key == said[turn[0]].key;
+            if let Some(same) = groups.iter().position(same) {
+                turn.extend(groups.remove(same));
+                turn.sort_unstable();
+            }
+            let mut fact = one(said, &turn, When::Now);
+            fact.to = fact.to.filter(|to| *to >= today);
+            found.push(fact);
+            continue;
+        }
+        turn.sort_unstable();
+        let mut fact = one(said, &turn, When::Before);
+        fact.to = fact.to.into_iter().chain(next).min();
+        found.push(fact);
+    }
+    for group in groups {
+        let end = ended(said, &group, today);
+        let mut fact = one(said, &group, end.map_or(When::Now, |_| When::Before));
+        fact.to = end.or(fact.to.filter(|to| *to >= today));
+        found.push(fact);
+    }
+    found
+}

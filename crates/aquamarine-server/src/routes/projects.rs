@@ -15,8 +15,8 @@ use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use super::client_ids;
 use super::identity::{self as merges, PROJECT, PROJECT_SHOWN};
+use super::{client_ids, facts};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
@@ -534,6 +534,7 @@ pub(crate) async fn delete(
         .bind(&group)
         .execute(&mut *conn)
         .await?;
+    facts::forget_projects(conn, changes.account(), &group).await?;
     for id in group {
         changes.deleted("Project", id);
     }

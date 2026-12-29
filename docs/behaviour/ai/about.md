@@ -52,7 +52,7 @@ The answer of the tool and of `GET /about` also has `facts`: what is known about
 { "relation": "works_at", "value": "Harbour Books", "source": { "kind": "people/people", "id": "…", "title": "Lee Park" } }
 ```
 
-They are read from the record's own fields:
+They come from lines that members wrote in their notes ([facts](facts.md)) and from the record's own fields:
 
 | Record | Fields |
 |---|---|
@@ -60,7 +60,7 @@ They are read from the record's own fields:
 | Organisation or place | Category, address, what it is part of |
 | Project | Other names |
 
-At most 20 facts that hold now come first, and then the 10 newest life events, in order. Nothing is copied: a field that is changed answers with its new value, and the old value isn't kept. Contact details, debts and food are never facts.
+At most 20 facts that hold now come first, those of the record before those of the notes. Then come at most 10 that held before and life events. With `me` as the record, the answer has what the caller wrote about themselves, and no connections. No field is copied: one that is changed answers with its new value, and the old value isn't kept. Contact details, debts and food are never facts.
 
 ## Modifiers
 
@@ -71,7 +71,7 @@ At most 20 facts that hold now come first, and then the 10 newest life events, i
 | Extension the caller turned off | Its records are left out, for that member only. |
 | Archived note, project or routine | Left out of the connections. |
 | End-to-end encrypted notes, events or collections | Left out, and their kinds are named in `encrypted`. The app adds those that this device can open. |
-| Record that a public form filled in, or that is end-to-end encrypted | It has no facts. |
+| Record that a public form filled in, or that is end-to-end encrypted | Its fields give no facts, and an encrypted one has none at all. |
 | A clip, or a record that a public form filled in | The row has `untrusted: true`, and the run counts as having read outside text. |
 | A task or an event whose text a connected service or a calendar feed wrote | The run counts as having read outside text, as with [any other read](proposed-actions.md). The row looks like any other. |
 
@@ -92,6 +92,7 @@ At most 20 facts that hold now come first, and then the 10 newest life events, i
 - The app's lists leave out a task's blockers, the tasks it blocks, its parent and its subtasks.
 - An extension record that has no page of its own, such as a gift, has `of`: the record it belongs to.
 - An answer too long for a model loses its earlier facts first, then the last rows of its largest kinds, which `more` counts, and then the other facts.
+- A record that is called "Me" is found by its id only.
 - What a place is part of is a fact only while that organisation can be read.
 
 ## Open questions and verification

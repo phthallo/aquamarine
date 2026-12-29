@@ -590,7 +590,7 @@ fn rules_below(text: &str) -> bool {
 
 /// The lines of `note` that can be changed one by one, in its order.
 pub fn lines(note: &str) -> Vec<Line<'_>> {
-    let placed = placed(note, |_, _| false).into_iter();
+    let placed = placed(note, |_, _| false, true).into_iter();
     let free = placed.filter_map(|(line, alone, ruled)| (alone && !ruled).then_some(line));
     free.collect()
 }
@@ -598,7 +598,7 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
 /// As [`lines`], with those that something around them makes a rule of.
 /// `ends`: whether a line of a paragraph ends what it says before the next.
 pub fn alone(text: &str, ends: impl Fn(&str, &str) -> bool) -> Vec<Line<'_>> {
-    let placed = placed(text, ends).into_iter();
+    let placed = placed(text, ends, false).into_iter();
     placed
         .filter_map(|(line, alone, _)| alone.then_some(line))
         .collect()
@@ -615,13 +615,19 @@ pub fn said(note: &str) -> Vec<Line<'_>> {
 /// The lines of `note` with text, quotes, tables and HTML too, but no heading
 /// or code.
 pub fn texts(note: &str) -> Vec<Line<'_>> {
-    let placed = placed(note, |_, _| false).into_iter();
+    let placed = placed(note, |_, _| false, false).into_iter();
     placed.map(|(line, ..)| line).collect()
 }
 
 /// Each line of `note` with text that is no heading or code, whether it stands
-/// by itself, and whether something around it makes a rule of it.
-fn placed(note: &str, ends: impl Fn(&str, &str) -> bool) -> Vec<(Line<'_>, bool, bool)> {
+/// by itself, and whether something around it makes a rule of it, which takes
+/// most of the time and is only looked for with `rules`.
+fn placed(
+    note: &str,
+    ends: impl Fn(&str, &str) -> bool,
+    rules: bool,
+) -> Vec<(Line<'_>, bool, bool)> {
+    let rules_below = |text: &str| rules && rules_below(text);
     let lines: Vec<&str> = note.lines().collect();
     let code = code_lines(&lines);
     let heads = headings(&lines);

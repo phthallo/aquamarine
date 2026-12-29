@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::settings::Delivery;
-use super::{Case, case, keys};
+use super::{Case, case, keys, run_job};
 
 pub const CASES: &[Case] = &[
     case("about/links-in-both-directions", both_directions),
@@ -36,6 +36,8 @@ pub const CASES: &[Case] = &[
         "about/encrypting-a-collection-while-a-run-goes-on",
         encrypted_meanwhile,
     ),
+    case("about/facts-about-a-member-are-only-theirs", own_facts),
+    case("about/encryption-forgets-the-facts", encrypted_facts),
 ];
 
 /// The extension as the app registers it, its `references` included.
@@ -1066,6 +1068,94 @@ fn encrypted_meanwhile(env: &Env) -> Outcome {
             }
             Ok(())
         })?;
+    }
+    Ok(())
+}
+
+/// Runs the job that reads new lines, as if they were left alone since.
+fn read_facts(env: &Env) -> Outcome {
+    env.exec(sqlx::query(
+        "UPDATE fact_lines SET written_at = written_at - interval '3 minutes' WHERE rules_at IS NULL",
+    ))?;
+    run_job(env, "FactsJob", json!({}))
+}
+
+/// `relation|value` of each fact of `record`, as `token` gets them.
+fn facts(ws: &Workspace, token: &str, record: &str) -> Result<Vec<String>, String> {
+    let answer = about(ws, token, record)?;
+    answer.ok()?;
+    let facts = answer.body["facts"].as_array().cloned().unwrap_or_default();
+    let text = |fact: &Value, key: &str| fact[key].as_str().unwrap_or_default().to_string();
+    let facts = facts
+        .iter()
+        .map(|fact| format!("{}|{}", text(fact, "relation"), text(fact, "value")));
+    Ok(facts.collect())
+}
+
+/// What someone wrote about themselves is given to them alone, to a token of
+/// theirs only with the scope for notes, and never as a line of whoever
+/// corrects it.
+fn own_facts(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (identity, tom, _, token) = env.identity("tom", Some("Tom"))?;
+    env.member(ws.account_id, tom.ok_or("no user")?, 0)?;
+    let sent = json!({ "title": "Home", "body": "I live in Oslo\n\nI work at Acm" });
+    let made = env.call(
+        "POST",
+        "/pages",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&sent),
+    )?;
+    made.status(201)?;
+    read_facts(env)?;
+    let note = made.at("/id").as_str().unwrap_or_default().to_string();
+    let body = "I live in Oslo\n\nI work at Acme\n\nI cycle to work";
+    ws.patch(&format!("/pages/{note}"), json!({ "body": body }))?
+        .ok()?;
+    read_facts(env)?;
+    let scoped = env.session(identity, Some(&["read:tasks"]), Some(ws.account_id))?;
+    for (who, token, expected) in [
+        ("Tom", &token, vec!["lives_in|Oslo"]),
+        ("Kim", &ws.token, vec!["commutes_by|bike"]),
+        ("a token without notes", &scoped, vec![]),
+    ] {
+        let got = facts(&ws, token, "me")?;
+        if got != expected {
+            return Err(format!("{who} got {got:?}, not {expected:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// Encrypting the notes, or the people, leaves no fact from or about them, and
+/// takes it from what runs were told.
+fn encrypted_facts(env: &Env) -> Outcome {
+    for (extension, collection) in [("aquamarine", "pages"), ("people", "people")] {
+        let ws = env.workspace()?;
+        install(&ws, "people")?;
+        person(&ws, "Lee Park")?;
+        // No link, so that only the fact leads to the note.
+        note(&ws, "Lunch", "Lee Park lives in Oslo")?;
+        read_facts(env)?;
+        with_model(&ws, in_turn(LOOKS_UP), |_| {
+            let run = ask(&ws, json!({}))?;
+            if !stored(env, &run)?.0.contains("lives in Oslo") {
+                return Err("the run wasn't told the fact".into());
+            }
+            keys::encrypt(env, &ws, extension, collection)?;
+            if stored(env, &run)?.0 != "[]" {
+                return Err(format!("{collection}: the run kept the fact"));
+            }
+            Ok(())
+        })?;
+        let left: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM facts WHERE account_id = $1")
+                .bind(ws.account_id),
+        )?;
+        if left > 0 {
+            return Err(format!("{collection}: {left} facts are left"));
+        }
     }
     Ok(())
 }

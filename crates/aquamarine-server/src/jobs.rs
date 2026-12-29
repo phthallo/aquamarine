@@ -68,6 +68,10 @@ pub(crate) const MEMORY_TIDY: &str = "MemoryTidyJob";
 pub(crate) const NOTE_CONFLICTS_DUE: &str = "NoteConflictsDueJob";
 /// Not from Rails: looks for lines that a newer note of one member contradicts.
 pub(crate) const NOTE_CONFLICTS: &str = "NoteConflictsJob";
+/// Not from Rails: reads what the members' new lines state.
+pub(crate) const FACTS: &str = "FactsJob";
+/// Not from Rails: finds the lines that members wrote before those were kept.
+pub(crate) const FACTS_LOOK_BACK: &str = "FactsLookBackJob";
 /// `deliver_later` of each mailer method.
 pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
@@ -126,6 +130,8 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         MEMORY_TIDY => boxed(|| ai::memory_tidy::tidy(pool, args)),
         NOTE_CONFLICTS_DUE => boxed(|| ai::note_conflicts::queue_due(pool)),
         NOTE_CONFLICTS => boxed(|| ai::note_conflicts::look(pool, args)),
+        FACTS => boxed(|| routes::facts::read_due(pool)),
+        FACTS_LOOK_BACK => boxed(|| routes::facts::look_back(pool)),
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             boxed(|| mailer::deliver(pool, kind, args))
         }

@@ -23,7 +23,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::ai::agent;
-use super::{client_ids, identity, sealed};
+use super::{client_ids, facts, identity, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::{Changes, Maker};
 use crate::key_ring::{KeySource, Keys};
@@ -515,6 +515,8 @@ struct Save {
     /// `keep_version=`: the replaced text becomes a version even when one
     /// was kept a moment ago.
     keep_version: bool,
+    /// A member typed what is new in it, as far as a request can tell.
+    typed: bool,
 }
 
 impl Save {
@@ -526,6 +528,7 @@ impl Save {
             unstorable: false,
             client_sealed: false,
             keep_version: false,
+            typed: false,
         }
     }
 
@@ -537,6 +540,7 @@ impl Save {
             unstorable: false,
             client_sealed: false,
             keep_version: false,
+            typed: false,
         }
     }
 
@@ -807,6 +811,20 @@ impl Save {
         };
         if links_changed {
             refresh_links(conn, account, &row, stamp).await?;
+        }
+        if sealed_field_changed && !sealing && page.kind == "page" {
+            let before = self.before.as_ref();
+            let was = before.map(|page| facts::Text {
+                title: &page.title,
+                body: &page.body,
+            });
+            let is = facts::Text {
+                title: &page.title,
+                body: &page.body,
+            };
+            // Text that was encrypted until now isn't new.
+            let typed = self.typed && !before.is_some_and(PageRow::sealed);
+            facts::page_saved(conn, changes, page.id, was, is, typed).await?;
         }
         let mut saved = reload(conn, row.id).await?;
         saved.open(keys);
@@ -1309,6 +1327,10 @@ pub(crate) fn once_more<T>(done: Result<T, ApiError>) -> Result<T, ApiError> {
     }
 }
 
+/// How the app ends the title of the note that keeps the other side of a
+/// conflict.
+const CONFLICT_COPY: &str = " (conflict copy)";
+
 async fn create_once(
     ctx: &PageCtx,
     state: &AppState,
@@ -1335,6 +1357,7 @@ async fn create_once(
         save.page.id = id;
     }
     save.assign_sealed(params)?;
+    save.typed = !save.page.title.ends_with(CONFLICT_COPY);
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;
@@ -1601,6 +1624,8 @@ async fn update_once(
         .get("keep_version")
         .and_then(params::boolean)
         .unwrap_or(false);
+    // The app sends it with an earlier text that is put back.
+    save.typed = !save.keep_version;
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;

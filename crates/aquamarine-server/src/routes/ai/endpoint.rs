@@ -1183,6 +1183,7 @@ async fn call(
             let _turn = about::turn().await;
             let mut conn = pool.acquire().await?;
             let reader = about::Reader {
+                user: caller.user.id,
                 preferences: &caller.account.preferences,
                 allows: &|scope| caller.allowed(scope),
             };
