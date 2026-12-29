@@ -367,46 +367,48 @@ fn sentence_rule(words: &[String]) -> Option<bool> {
     if words.iter().any(|word| is_safety(word)) {
         return Some(true);
     }
+    (0..words.len()).any(|n| orders(words, n)).then_some(false)
+}
+
+/// Whether word `n` of a sentence makes a rule of it. That goes by the word
+/// before it and the two after it.
+fn orders(words: &[String], n: usize) -> bool {
     let at = |n: usize| words.get(n).map_or("", String::as_str);
-    let told = |n: usize| {
-        let after = at(n + 1);
-        TELLS_BEFORE.contains(&n.checked_sub(1).map_or("", at))
+    let before = n.checked_sub(1).map_or("", at);
+    let after = at(n + 1);
+    let told = || {
+        TELLS_BEFORE.contains(&before)
             || TELLS_AFTER.contains(&after)
             || after.ends_with("ed") && !after.ends_with("eed")
     };
-    let states = |n: usize| {
-        let before = n.checked_sub(1).map_or("", at);
-        let after = at(n + 1);
-        // "do not", "must not" and the like as one word.
-        let not = after == "not";
-        let then = if not { at(n + 2) } else { after };
-        match at(n) {
-            word if NEVER.contains(&word) => !told(n) && before != "than",
-            word if word.starts_with('a')
-                && word != "aways"
-                && typo::distance(word, "always", 1) <= 1 =>
-            {
-                !told(n) && !NOT_QUITE.contains(&before)
-            }
-            word if DONT.contains(&word) => !NO_ORDER.contains(&after),
-            "do" if not => !NO_ORDER.contains(&then),
-            "should" if not => then != "have",
-            word if MUST_NOT.contains(&word) => after != "have",
-            word if MUST.contains(&word) => {
-                let guess = after == "be" && ["a", "an", "the"].contains(&at(n + 2));
-                before != "a" && after != "have" && !after.is_empty() && !guess
-            }
-            word if CANNOT.contains(&word) => CONSUMES.contains(&after) && at(n + 2) != "been",
-            "can" if not => CONSUMES.contains(&then),
-            "avoid" => before != "to" && !after.is_empty(),
-            "make" | "be" => after == "sure" && (n == 0 || before == "please"),
-            "no" if n == 0 => !after.is_empty() && !NO_NEWS.contains(&after),
-            "no" => before == "under" && after == "circumstances",
-            "only" | "not" if n == 0 => ORDERED.contains(&after),
-            _ => false,
+    // "do not", "must not" and the like as one word.
+    let not = after == "not";
+    let then = if not { at(n + 2) } else { after };
+    match at(n) {
+        word if NEVER.contains(&word) => !told() && before != "than",
+        word if word.starts_with('a')
+            && word != "aways"
+            && typo::distance(word, "always", 1) <= 1 =>
+        {
+            !told() && !NOT_QUITE.contains(&before)
         }
-    };
-    (0..words.len()).any(states).then_some(false)
+        word if DONT.contains(&word) => !NO_ORDER.contains(&after),
+        "do" if not => !NO_ORDER.contains(&then),
+        "should" if not => then != "have",
+        word if MUST_NOT.contains(&word) => after != "have",
+        word if MUST.contains(&word) => {
+            let guess = after == "be" && ["a", "an", "the"].contains(&at(n + 2));
+            before != "a" && after != "have" && !after.is_empty() && !guess
+        }
+        word if CANNOT.contains(&word) => CONSUMES.contains(&after) && at(n + 2) != "been",
+        "can" if not => CONSUMES.contains(&then),
+        "avoid" => before != "to" && !after.is_empty(),
+        "make" | "be" => after == "sure" && (n == 0 || before == "please"),
+        "no" if n == 0 => !after.is_empty() && !NO_NEWS.contains(&after),
+        "no" => before == "under" && after == "circumstances",
+        "only" | "not" if n == 0 => ORDERED.contains(&after),
+        _ => false,
+    }
 }
 
 /// Whether a rule of these `words` forbids something, or else asks for it.
@@ -417,6 +419,9 @@ pub fn forbids(words: &[String]) -> bool {
         .any(|word| lists.iter().any(|list| list.contains(&word.as_str())))
 }
 
+/// The first words of a heading that says so.
+const STARTS_RULES: [&str; 4] = ["always", "donts", "never", "rules"];
+
 /// Whether a heading says that all under it is rules, and then whether they
 /// are safety facts: "Allergies", "Rules", "Never do".
 fn heading_rules(title: &str) -> Option<bool> {
@@ -424,10 +429,9 @@ fn heading_rules(title: &str) -> Option<bool> {
     if words.iter().any(|word| is_safety(word)) {
         return Some(true);
     }
-    let starts = ["always", "donts", "never", "rules"];
     let last = words.last().is_some_and(|word| word == "rules");
     let first = words.first();
-    (last || first.is_some_and(|word| starts.contains(&word.as_str()))).then_some(false)
+    (last || first.is_some_and(|word| STARTS_RULES.contains(&word.as_str()))).then_some(false)
 }
 
 /// The rules that `text` states, each in its own words. One under a heading
@@ -561,9 +565,16 @@ impl Line<'_> {
     }
 }
 
-/// Whether `text`, above a line, can make a rule of it. One word is enough,
-/// as a heading or a lead is often too short to state a rule.
+/// Whether `text`, above a line, can make a rule of it.
 fn rules_below(text: &str) -> bool {
+    let mut above = Above::default();
+    above.add(text);
+    above.rules()
+}
+
+/// Whether one of `words` is enough to make a rule of what is below them, as a
+/// heading or a lead is often too short to state a rule.
+fn word_rules_below(words: &[String]) -> bool {
     const WORDS: &[&str] = &[
         "avoid",
         "boundaries",
@@ -579,18 +590,76 @@ fn rules_below(text: &str) -> bool {
         "rule",
         "rules",
     ];
-    let said = plain(&[text]);
-    words(&said)
-        .iter()
-        .flat_map(|word| word.split('-'))
-        .any(|word| WORDS.contains(&word))
-        || heading_rules(&said).is_some()
-        || states_rule(&said).is_some()
+    let mut parts = words.iter().flat_map(|word| word.split('-'));
+    parts.any(|word| WORDS.contains(&word)) || words.iter().any(|word| is_safety(word))
+}
+
+/// A text that grows line by line, and whether it can make a rule of what is
+/// below it. Each line is read once, however long the text gets.
+#[derive(Default)]
+struct Above {
+    /// All of the text, while it is only marks that start an item.
+    marks: String,
+    /// Whether a word came.
+    begun: bool,
+    /// Whether a word or a sentence that has ended makes a rule. More text
+    /// doesn't change that.
+    ruled: bool,
+    /// The words of the last sentence, if it goes on.
+    open: Vec<String>,
+    /// How many of them have the two words after them that [`orders`] looks
+    /// at, and whether one of those makes a rule of the sentence.
+    read: usize,
+    orders: bool,
+}
+
+impl Above {
+    /// Adds a line, after which the text is read as [`plain`] gives it.
+    fn add(&mut self, said: &str) {
+        if self.begun {
+            return self.say(said);
+        }
+        self.marks = format!("{} {said}", self.marks);
+        let text = plain(&[&self.marks]);
+        // The next line can still make a checkbox of this.
+        if !["", "[ ]", "[x]", "[X]"].contains(&text.as_str()) {
+            self.say(&text);
+        }
+    }
+
+    fn say(&mut self, text: &str) {
+        for sentence in sentences(text) {
+            let said = words(sentence);
+            if let (false, Some(first)) = (self.begun, said.first()) {
+                self.ruled |= STARTS_RULES.contains(&first.as_str());
+                self.begun = true;
+            }
+            self.ruled |= word_rules_below(&said);
+            self.open.extend(said);
+            if sentence.ends_with(['.', '!', '?', ';']) {
+                self.ruled |= !sentence.ends_with('?') && self.open_rules();
+                self.open.clear();
+                (self.read, self.orders) = (0, false);
+            }
+        }
+        while self.read + 2 < self.open.len() {
+            self.orders |= orders(&self.open, self.read);
+            self.read += 1;
+        }
+    }
+
+    fn open_rules(&self) -> bool {
+        self.orders || (self.read..self.open.len()).any(|n| orders(&self.open, n))
+    }
+
+    fn rules(&self) -> bool {
+        self.ruled || self.open_rules()
+    }
 }
 
 /// The lines of `note` that can be changed one by one, in its order.
 pub fn lines(note: &str) -> Vec<Line<'_>> {
-    let placed = placed(note, |_, _| false).into_iter();
+    let placed = placed(note, |_, _| false, true).into_iter();
     let free = placed.filter_map(|(line, alone, ruled)| (alone && !ruled).then_some(line));
     free.collect()
 }
@@ -598,7 +667,7 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
 /// As [`lines`], with those that something around them makes a rule of.
 /// `ends`: whether a line of a paragraph ends what it says before the next.
 pub fn alone(text: &str, ends: impl Fn(&str, &str) -> bool) -> Vec<Line<'_>> {
-    let placed = placed(text, ends).into_iter();
+    let placed = placed(text, ends, false).into_iter();
     placed
         .filter_map(|(line, alone, _)| alone.then_some(line))
         .collect()
@@ -615,13 +684,18 @@ pub fn said(note: &str) -> Vec<Line<'_>> {
 /// The lines of `note` with text, quotes, tables and HTML too, but no heading
 /// or code.
 pub fn texts(note: &str) -> Vec<Line<'_>> {
-    let placed = placed(note, |_, _| false).into_iter();
+    let placed = placed(note, |_, _| false, false).into_iter();
     placed.map(|(line, ..)| line).collect()
 }
 
 /// Each line of `note` with text that is no heading or code, whether it stands
-/// by itself, and whether something around it makes a rule of it.
-fn placed(note: &str, ends: impl Fn(&str, &str) -> bool) -> Vec<(Line<'_>, bool, bool)> {
+/// by itself, and whether something around it makes a rule of it. The last is
+/// looked for only with `rules`, as it takes the most time.
+fn placed(
+    note: &str,
+    ends: impl Fn(&str, &str) -> bool,
+    rules: bool,
+) -> Vec<(Line<'_>, bool, bool)> {
     let lines: Vec<&str> = note.lines().collect();
     let code = code_lines(&lines);
     let heads = headings(&lines);
@@ -629,7 +703,8 @@ fn placed(note: &str, ends: impl Fn(&str, &str) -> bool) -> Vec<(Line<'_>, bool,
     let from = note[..from].lines().count();
     let indent = |at: usize| lines[at].len() - lines[at].trim_start().len();
     let blank = |at: usize| lines[at].trim().is_empty();
-    let head = |at: usize| heads.iter().any(|(line, ..)| *line == at);
+    let heading = |at: usize| heads.binary_search_by_key(&at, |(line, ..)| *line).ok();
+    let head = |at: usize| heading(at).is_some();
     let plain_text =
         |at: usize| !code[at] && !blank(at) && !head(at) && marker(lines[at]).is_none();
     // Whether the text of line `at` goes on in the next one.
@@ -649,15 +724,15 @@ fn placed(note: &str, ends: impl Fn(&str, &str) -> bool) -> Vec<(Line<'_>, bool,
     let mut ended = None;
     // The paragraph or item before, and whether it or the text above the list
     // makes a rule of what follows. Blank lines don't end that.
-    let mut before = String::new();
+    let mut before = Above::default();
     let (mut after_rule, mut lead_rules) = (false, false);
     for at in from..lines.len() {
-        if let Some((_, level, title)) = heads.iter().find(|(line, ..)| *line == at) {
-            above.retain(|(other, _)| other < level);
-            above.push((*level, title));
+        if let Some((_, level, title)) = heading(at).map(|n| heads[n]) {
+            above.retain(|(other, _)| *other < level);
+            above.push((level, title));
             (lead, last, items, ended) = (None, None, Vec::new(), Some(at));
             (after_rule, lead_rules) = (false, false);
-            before.clear();
+            before = Above::default();
             continue;
         }
         let text = lines[at];
@@ -678,17 +753,20 @@ fn placed(note: &str, ends: impl Fn(&str, &str) -> bool) -> Vec<(Line<'_>, bool,
             (lead, ended) = (Some(text), Some(at));
         }
         last = Some(text);
-        let ruled = after_rule
-            || lead_rules
-            || above.iter().any(|(_, title)| rules_below(title))
-            || under.iter().any(|text| rules_below(text));
-        before = match at > from && goes_on(at - 1) || !item && indent(at) > 0 {
-            true => format!("{before} {said}"),
-            false => said.clone(),
-        };
-        after_rule = rules_below(&before);
-        if !item || said.ends_with(':') {
-            lead_rules = after_rule || (item || indent(at) > 0) && lead_rules;
+        let mut ruled = false;
+        if rules {
+            ruled = after_rule
+                || lead_rules
+                || above.iter().any(|(_, title)| rules_below(title))
+                || under.iter().any(|text| rules_below(text));
+            if !(at > from && goes_on(at - 1) || !item && indent(at) > 0) {
+                before = Above::default();
+            }
+            before.add(&said);
+            after_rule = before.rules();
+            if !item || said.ends_with(':') {
+                lead_rules = after_rule || (item || indent(at) > 0) && lead_rules;
+            }
         }
         let start = text.trim_start();
         let boxes = ["[ ]", "[x]", "[X]"];
