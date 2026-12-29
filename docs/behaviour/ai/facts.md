@@ -39,18 +39,23 @@ A line that the member pastes from elsewhere looks like one they wrote.
 | The member or a person | `lives_in`, `works_at`, `job`, `studies_at`, `goes_to` (a gym, club or library), `commutes_by`, `habit_on` (something on a weekday), `away`, `birthday` |
 | A project | `led_by`, `due_on`, `status` |
 
-A line gives nothing when there is any doubt: a question, "if", "would", "maybe", "used to", "not", a plan, a joke mark, words in quotes, what someone else said, two people in one line, a name that fits two people, or more words than the statement needs. The same goes for a line under a heading or a title such as "Ideas", "Interview" or "Lyrics". In notes of a meeting, or under a person's name, "I" isn't taken for the member. A place, an employer or a school needs a capital letter.
+A line gives nothing when there is any doubt: a question, "if", "would", "maybe", "used to", "not", a plan, a joke mark, words in quotes, what someone else said, two people in one line, a name that fits two people, more words than the statement needs, or another sentence in the line that isn't such a statement, as in "I moved to Leeds. Big mistake." The same goes for a line under a heading or a title such as "Ideas", "Goals", "Interview" or "Lyrics", or one with a date or a year, such as "March 2019". The title of a daily note is no such date. In notes of a meeting, or under a person's name, "I" isn't taken for the member. A place, an employer or a school needs a capital letter.
+
+A habit is one of a short list of everyday activities: sport, the gym, music, a language, a craft, volunteering, work, school and the like. Anything else on a weekday, such as an appointment, gives nothing.
 
 A project with a name of one word has to be linked or called a project, as "Dinner is done" can be about any dinner.
 
-**Unsure.** A fact found by a first name, a nickname or a name with a typing mistake has `unsure`. The assistant is told to ask, or to say that it isn't sure, and never to propose a change from it.
+**Unsure.** A fact found by a first name, a nickname or a name with a typing mistake has `unsure`. So has "moved to X" or "started at X", as X can be an app, a team or a shift. It is sure with a region after a comma ("moved to Hobart, Tasmania"), as "moved from Oslo to Hobart", or once another line of the same writer about the same person says "live in X" or "work at X". An unsure fact ends no other and marks none. The assistant is told to ask, or to say that it isn't sure, and never to propose a change from it.
 
 **Dates.** `said_on` is the day the line was written. `from` and `to` come only from words in the line, such as "since 2024", "on 3 March" or "until Monday", or from the day of a daily note for something that changed on it. A date that doesn't exist, or is more than 100 years away, is no date.
 
 **What holds now.**
 
-- A person lives in one place, has one birthday, and a project has one lead and one due date. Of those with a date, the one that began last holds, and the ones before it have `earlier`.
+- A person lives in one place, has one birthday, and a project has one lead, one due date and one status. Of those with a date, the one that began last holds, and the ones before it have `earlier`.
 - A fact without a date never ends another one and is never ended by one. "I live in Sydney" in one note and "I live in Hobart" in another are both given, the last one written first. The day an ordinary note was written ends nothing. A daily note's day does.
+- Something with an end ends nothing: "I'm living in Lisbon until 20 December" leaves the home as it is, during the stay and after it.
+- Of two lines that were saved together, the lower one is the newer.
+- A job that was left "in October" held until the last day of October, or until the day that was written.
 - Someone can have two jobs, so both stay.
 - A fact whose last day has passed has `earlier`. "Away until Monday" is gone on Tuesday. One that begins later has `coming`.
 - Several lines that say the same are one fact, with the newest line as its source.
@@ -79,7 +84,7 @@ There is nothing to undo. Changing or deleting the line, or the note, takes its 
 
 | Variant | Effect |
 |---|---|
-| Several members | Each member's own lines count. Facts about a person or project are for everyone who can read the notes. What a member wrote about themselves is only for them. When a member corrects a line that may be another's, the new line counts for neither. |
+| Several members | Each member's own lines count. Facts about a person or project are for everyone who can read the notes. What a member wrote about themselves is only for them. A line that takes the place of one that the member isn't known to have written, or has most of its words, counts for nobody. That holds with one member too, and after the other one has left. |
 | End-to-end encrypted notes | There are no facts. |
 | End-to-end encrypted people | There are no facts about people. |
 | No AI provider, or "Use AI" off | Facts are found as well, for MCP clients. |
@@ -133,10 +138,12 @@ There is nothing to undo. Changing or deleting the line, or the note, takes its 
 
 - At most 3 facts of a line, 20 of a note and 5,000 of a member are kept. Then nothing new is.
 - A line that moves under another heading keeps the day it was written. A line whose words change is new.
-- "I moved to" with the name of an app or a department is known by a short list only, so an unusual one can pass for a place.
+- "I moved from" one app or department "to" another is known by a short list only, so an unusual one can pass for a place.
+- A note or a member whose reading fails is tried again after 2 minutes, then after twice as long each time, up to a day and a half. The others don't wait for it.
+- After a server without facts saved a note, as in a roll-back, the note gives no facts until its lines were read again, a few minutes later.
 - After the member renames a person, a line with the old name still counts for them when it was read before.
 - Deleting a person or project deletes the facts about them.
 
 ## Open questions and verification
 
-- Contract cases: `about/facts-about-a-member-are-only-theirs` and `about/encryption-forgets-the-facts` in `crates/aquamarine-contract/tests/cases/about.rs`.
+- Contract cases: `about/facts-about-a-member-are-only-theirs`, `about/encryption-forgets-the-facts` and `about/a-line-gone-elsewhere-is-no-fact` in `crates/aquamarine-contract/tests/cases/about.rs`.

@@ -42,6 +42,9 @@ pub struct Fact {
     pub sure: bool,
     /// The line says that it became so.
     pub is_change: bool,
+    /// The value may be no place or employer at all: "I moved to Fastmail".
+    /// Another line can tell, one that says "live in" or "work at".
+    pub is_guess: bool,
 }
 
 /// What stands for a record in a line while it is read: its place in
@@ -100,7 +103,27 @@ const ELSEWHERE: &str = "lyrics lyric song songs playlist album book books readi
     characters persona personas script dialogue draft drafts sample samples template templates \
     transcript minutes interview interviews scenario scenarios idea ideas question questions \
     exercise exercises vocabulary grammar duolingo lesson homework recipe recipes ingredients \
-    roleplay game campaign d&d quotes headline headlines bio bios profile profiles";
+    roleplay game campaign d&d quotes headline headlines bio bios profile profiles goal goals \
+    resolution resolutions years bucket_list vision affirmation affirmations manifestation someday \
+    practice practise phrases translation translations flashcards examples research survey \
+    surveys respondent respondents participants testimonial testimonials answers screenplay scene \
+    monologue sketch cover_letter memories childhood timeline";
+/// A date, or a part of one, that says of when the lines below it are.
+static DATED: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?ix)\b(?:
+        (?:19|20)\d\d(?:s|-\d\d(?:-\d\d)?)?
+        | \d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})
+        | \d{1,2}/\d{1,2}
+        | (?:\d{1,2}(?:st|nd|rd|th)?\ (?:of\ )?)?
+          (?:january|february|march|april|may|june|july|august|september|october|november|december
+          |jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)
+          (?:\ \d{1,2}(?:st|nd|rd|th)?)?
+        | (?:mon|tues|wednes|thurs|fri|satur|sun)day
+        | yesterday
+        )\b",
+    )
+});
 /// Those of a talk with others, where "I" can be any of them.
 const TALK: &str = "meeting meetings call standup sync 1:1 1-1 121 chat conversation conversations \
     messages message email emails mail mails letter letters notes_from interviewing";
@@ -221,7 +244,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Read::Place,
         ),
         rule(
-            r"{S}moved from \p{Lu}[\p{L}'-]*(?: \p{Lu}[\p{L}'-]*)* to (?P<v>.+)",
+            r"{S}moved (?P<from>from) \p{Lu}[\p{L}'-]*(?: \p{Lu}[\p{L}'-]*)* to (?P<v>.+)",
             "lives_in",
             true,
             Read::Place,
@@ -233,7 +256,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Read::Work,
         ),
         rule(
-            "{S}(?:started|started work|started working|started a (?:new )?job|got a (?:new )?job) at (?P<v>.+)",
+            "{S}(?:started|started work|started working|(?P<job>started a (?:new )?job|got a (?:new )?job)) at (?P<v>.+)",
             "works_at",
             true,
             Read::Work,
@@ -305,7 +328,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         rule(
             &format!(
-                "{{S}}(?P<v>(?:(?:goe?s? to|does?|play|plays|have|has) [a-z]+(?: [a-z]+)?|{sport}s?) {days})"
+                "{{S}}(?P<v>(?:(?:goe?s? to|do|does|play|plays|have|has) \\p{{L}}+(?: \\p{{L}}+)?|{sport}s?) {days})"
             ),
             "habit_on",
             false,
@@ -467,7 +490,7 @@ impl<'a> Reader<'a> {
     pub fn may_state(line: &str) -> bool {
         static VERBS: LazyLock<Regex> = LazyLock::new(|| {
             regex(
-                r"\b(?:lives?|living|based|moved|relocated|works?|started|got|left|quit|study|studies|studying|gym|club|library|joined|commutes?|goe?s?|gets?|takes?|cycles?|bikes?|drives?|walks?|scooters?|does?|plays?|have|has|swims?|runs?|climbs?|rows?|dances?|teachs?|volunteers?|trains?|paints?|away|leave|holiday|vacation|office|overseas|birthday|born|leads?|leading|led|due|is)\b",
+                r"\b(?:lives?|living|based|moved|relocated|works?|started|got|left|quit|study|studies|studying|gym|club|library|joined|commutes?|goe?s?|gets?|takes?|cycles?|bikes?|drives?|walks?|scooters?|do|does|plays?|have|has|swims?|runs?|climbs?|rows?|dances?|teachs?|volunteers?|trains?|paints?|away|leave|holiday|vacation|office|overseas|birthday|born|leads?|leading|led|due|is)\b",
             )
         });
         line.chars().count() <= LINE_CHARS
@@ -502,14 +525,19 @@ impl<'a> Reader<'a> {
         let Some((text, mentions)) = self.named(text) else {
             return Vec::new();
         };
-        let Some(mine) = self.context(path, under) else {
+        let Some(mine) = self.context(path, under, day.is_some()) else {
             return Vec::new();
         };
         let said = day.filter(|day| *day <= said).unwrap_or(said);
         let day = day.filter(|day| *day == said);
         let mut found: Vec<Fact> = Vec::new();
         for text in sentences(&text) {
-            for fact in statement(&text, &mentions, said, day) {
+            let facts = statement(&text, &mentions, said, day);
+            // What isn't understood can take back the rest: "Big mistake."
+            if facts.is_empty() {
+                return Vec::new();
+            }
+            for fact in facts {
                 if (mine || fact.subject != Subject::Writer) && !found.contains(&fact) {
                     found.push(fact);
                 }
@@ -520,8 +548,9 @@ impl<'a> Reader<'a> {
     }
 
     /// Whether "I" is the writer in a line that stands there, or `None` where
-    /// no line states a fact.
-    fn context(&self, path: &[&str], under: &[&str]) -> Option<bool> {
+    /// no line states a fact. `daily`: the first of `path` is the day of a
+    /// daily note.
+    fn context(&self, path: &[&str], under: &[&str], daily: bool) -> Option<bool> {
         let mut mine = true;
         let place = |text: &str| {
             let text = without_links(text);
@@ -530,11 +559,20 @@ impl<'a> Reader<'a> {
             let mine = !has(TALK, &low, &words) && placed(&text, &self.names).is_empty();
             (!doubtful(&text) && !has(ELSEWHERE, &low, &words)).then_some(mine)
         };
-        for text in path {
+        for (at, text) in path.iter().enumerate() {
+            if DATED.is_match(text) && !(daily && at == 0) {
+                return None;
+            }
             mine &= place(text)?;
         }
         for (at, text) in under.iter().enumerate() {
             let end = text.trim_end();
+            // Text that is only a date, such as a bold one, is a heading too.
+            let titles =
+                end.ends_with(':') || !DATED.replace_all(end, "").contains(char::is_alphabetic);
+            if titles && DATED.is_match(end) {
+                return None;
+            }
             if end.ends_with(':') {
                 mine &= place(end)?;
                 // "Ana:" with what Ana says below it.
@@ -786,6 +824,8 @@ impl Rule {
         let name = |value: &str| value.strip_prefix("the ").unwrap_or(value).to_string();
         let mut sure = subject.is_none_or(|subject| subject.sure || group("project").is_some());
         let mut also = None;
+        // An app, a team or a shift can stand there as well.
+        let vouched = group("from").or(group("job")).is_some();
         let (value, mut period) = match self.read {
             Read::Place => {
                 let is = |value: &str| is_name(&name(value), true);
@@ -883,6 +923,11 @@ impl Rule {
             ends_on: period.end,
             sure,
             is_change: change,
+            is_guess: relation == self.relation
+                && self.change
+                && matches!(self.read, Read::Place | Read::Work)
+                && !vouched
+                && !value.contains(','),
         };
         Some(match also {
             Some(("", id)) => vec![fact(self.relation, &value, Some(id))],
@@ -924,15 +969,33 @@ fn way(text: &str) -> &str {
     }
 }
 
+/// The everyday activities that a habit can be about. Any other could be a
+/// treatment, a faith or something else that is nobody's business.
+const ACTIVITIES: &str = "gym yoga pilates sport sports training swimming running jogging climbing \
+    bouldering cycling rowing football soccer rugby cricket tennis squash badminton basketball \
+    netball volleyball hockey golf karate judo boxing fencing athletics gymnastics skating surfing \
+    hiking dance dancing ballet salsa music choir band orchestra guitar piano violin cello drums \
+    singing language english french spanish german italian portuguese dutch japanese chinese korean \
+    arabic craft crafts pottery ceramics knitting sewing painting drawing woodwork chess \
+    volunteering work school university uni office library";
+/// What can stand with one of them.
+const OF_ACTIVITY: &str = "to the class classes lesson lessons practice rehearsal club match";
+
 /// `text` as anyone's habit: "goes to yoga every Monday" is "go to yoga on
 /// Mondays".
 fn habit(text: &str) -> Option<String> {
     let (verb, rest) = text.split_once(' ').unwrap_or((text, ""));
-    let what = rest.split(' ').next().unwrap_or_default();
-    // "I have to go", "I do that", "I have a cold".
-    let other = ["to", "that", "this", "it", "so", "a", "an"].contains(&what);
-    if other && !verb.starts_with("go") {
-        return None;
+    let day = |word: &&str| !["on", "every"].contains(word) && !word.contains("day");
+    let what: Vec<&str> = rest.split(' ').take_while(day).collect();
+    if ["go", "goes", "do", "does", "play", "plays", "have", "has"].contains(&verb) {
+        let is = |list: &str, word: &str| {
+            let word = word.to_lowercase();
+            list.split_whitespace().any(|one| one == word)
+        };
+        let all = |word: &&str| is(ACTIVITIES, word) || is(OF_ACTIVITY, word);
+        if !what.iter().any(|word| is(ACTIVITIES, word)) || !what.iter().all(all) {
+            return None;
+        }
     }
     let verb = match verb {
         "goes" => "go",
