@@ -23,7 +23,6 @@
 .settings .row > .agent-level:not(.block) > .segment { flex: 1 1 auto; width: auto; }
 .agent-level > .icon-btn { flex: none; }
 @media (pointer: coarse) { .settings :is(.agent, .add-row-details) .segment button { min-height: 44px; } }
-.history-day { font-size: var(--text-xs); font-weight: 500; color: var(--ink-3); }
 /* Lines between two conversations of a day, with an open thread counting as part of its row. */
 .history-row { display: flex; align-items: center; gap: 8px; }
 :is(.history-row, .ai-history .ai-history-thread) + .history-row { border-top: 1px solid var(--line); }

@@ -11,10 +11,8 @@ const WORKFLOW = "daily";
 const NOTE_REF = /^aquamarine\/note-([\w-]+)$/;
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 
-// Aquamarine 0.1.2's kit styles only data-go rows and has no
-// ext-rows-no-dividers. Drop this once minAppVersion is past 0.1.2.
+// Aquamarine 0.1.2's kit styles only data-go rows. Drop this once minAppVersion is past 0.1.2.
 const OLD_APP_ROWS = `
-.ext-rows-no-dividers.personal-rows > li { border-bottom: 0; }
 .ext-rows > li > button.personal-row { flex: 1; min-width: 0; display: flex; min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ext-rows > li > button.personal-row:hover { background: var(--state-hover); } }`;
 
@@ -355,7 +353,7 @@ function indexPage(notes, old, status, unread, left, close) {
     always("Folder for new pages", "folder_settings")
   ]);
   const groups = sections.length
-    ? sections.map(([label, of]) => ui.section(label, html`<ul class="ext-rows ext-rows-no-dividers personal-rows">${of.map((n) => row(n, unread))}</ul>`, { count: of.length.toLocaleString() }))
+    ? sections.map(([label, of]) => ui.section(label, html`<ul class="ext-rows">${of.map((n) => row(n, unread))}</ul>`, { count: of.length.toLocaleString() }))
     : mine.length ? empty("Nothing matches", { label: "Clear", action: pageList.clearAction }) : empty("No notes tagged personal yet");
   // A search shows only what it found.
   const alone = searching && mine.length;
@@ -371,7 +369,7 @@ function relationshipsPage(relationships) {
     const summary = r.data.summary ? html`<p class="personal-para">${r.data.summary}</p>` : null;
     return html`<li class="personal-copy"><p class="personal-copy-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="muted">${r.data.kind}${since}</p>${summary}</li>`;
   });
-  const list = rows.length ? html`<ul class="ext-rows ext-rows-no-dividers personal-rows">${rows}</ul>` : empty("Nothing left to copy");
+  const list = rows.length ? html`<ul class="ext-rows">${rows}</ul>` : empty("Nothing left to copy");
   return html`${back()}<header><h1>Old relationships</h1></header>` +
     html`<div class="ext-reading"><p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}</div>`;
 }

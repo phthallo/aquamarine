@@ -188,7 +188,7 @@ async function goalPage(g) {
   const facts = (left, right) => html`<div class="goal-facts">${left}${right ? html`<span>${right}</span>` : ""}</div>`;
   const side = [
     mine.length || due ? html`<div class="goal-progress">${facts(mine.length ? html`<strong>${done} of ${mine.length} tasks</strong>` : "", due)}${mine.length ? html`<progress value="${done}" max="${mine.length}" aria-label="Tasks done"></progress>` : ""}</div>` : "",
-    g.data.hours && spent.length || spent.some(Boolean) ? html`<section class="goal-time">${facts(html`<h2>Time</h2>`, g.data.hours ? `${spentNow} of ${hours(g.data.hours * 60)} this week` : `${spentNow} this week`)}${ui.chart({ type: "bar", data: spent.map((value, i) => ({ label: shortDay(starts[i]), value })), format: hours })}</section>` : "",
+    g.data.hours && spent.length || spent.some(Boolean) ? html`<section class="goal-time">${facts(html`<h2 class="ext-subhead">Time</h2>`, g.data.hours ? `${spentNow} of ${hours(g.data.hours * 60)} this week` : `${spentNow} this week`)}${ui.chart({ type: "bar", data: spent.map((value, i) => ({ label: shortDay(starts[i]), value })), format: hours })}</section>` : "",
     keeper ? ui.part("goal-keeper", g.id) : "",
     g.data.why || where ? html`<div class="goal-why">${g.data.why ? html`<p>${g.data.why}</p>` : ""}${where}</div>` : ""
   ].filter(Boolean);
@@ -203,7 +203,7 @@ async function goalPage(g) {
       ...(status ? [] : [{ label: "Drop goal", action: "status", value: "dropped" }]),
       { label: "Delete goal", action: "delete", value: g.id, danger: true }
     ]
-  })}${keeper ? ui.part("goal-step", g.id) : ""}${open.length ? html`<section class="goal-tasks"><h2>Open tasks${open.length > OPEN_TASKS ? html` <span class="count">${open.length}</span>` : ""}</h2>${ui.part ? ui.part("tasks", open.slice(0, OPEN_TASKS).map((t) => t.id)) : html`<ul>${open.slice(0, OPEN_TASKS).map((t) => html`<li>${ui.recordLink(`aquamarine/task-${t.id}`)}</li>`)}</ul>`}</section>` : ""}${counted ? "" : html`<section class="section goal-tasks">${ui.empty("Link a project or a tag to count its tasks and time", { label: "Edit", go: `${g.id}/edit` })}</section>`}</div>${side.length ? html`<aside class="goal-side">${side}</aside>` : ""}</div>`;
+  })}${keeper ? ui.part("goal-step", g.id) : ""}${open.length ? html`<section class="goal-tasks"><h2 class="ext-subhead">Open tasks${open.length > OPEN_TASKS ? html` <span class="count">${open.length}</span>` : ""}</h2>${ui.part ? ui.part("tasks", open.slice(0, OPEN_TASKS).map((t) => t.id)) : html`<ul>${open.slice(0, OPEN_TASKS).map((t) => html`<li>${ui.recordLink(`aquamarine/task-${t.id}`)}</li>`)}</ul>`}</section>` : ""}${counted ? "" : html`<section class="section goal-tasks">${ui.empty("Link a project or a tag to count its tasks and time", { label: "Edit", go: `${g.id}/edit` })}</section>`}</div>${side.length ? html`<aside class="goal-side">${side}</aside>` : ""}</div>`;
 }
 
 function goalForm(g, path) {
@@ -407,14 +407,13 @@ async function timeWidget() {
 
 aquamarine.ui.style(`
 .goal-page { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 48px; }
-.goal-page h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.goal-facts > h2 { margin: 0; }
 .goal-page h1 { font-size: var(--text-page-title); line-height: 1.25; }
 .goal-main { min-width: 0; }
 .goal-main:only-child { grid-column: 1 / -1; }
 .goal-main > .ext-record-head { position: static; display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .goal-page .goal-main > .ext-back + .ext-record-head > .actions { position: static; flex: none; margin-inline-start: auto; }
 .goal-tasks { margin-top: 24px; }
-.goal-tasks > h2 { margin-bottom: 4px; }
 .goal-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; min-width: 0; padding-top: 34px; overflow-wrap: anywhere; }
 .goal-facts { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: var(--text-sm); color: var(--ink-2); }
 .goal-facts > strong { font-size: var(--text-base); font-weight: 600; color: var(--ink); }

@@ -121,7 +121,6 @@
 .more-sync.error { color: var(--danger); }
 .more-sync.offline { color: var(--warn); }
 .more-sync .spin { animation: spin 1s linear infinite; }
-.more-tabs h3 { margin: 0 0 4px; padding: 0 8px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
 .more-tabs ul { margin: 0; padding: 0; list-style: none; }
 .more-tabs li { display: flex; align-items: center; gap: 4px; }
 .more-tabs li > .more-row { flex: 1; min-width: 0; }
