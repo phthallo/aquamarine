@@ -384,7 +384,11 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         placed: rowsPlaced,
         decide: (ids, verb) => void decideRows(ids, verb),
-        part: (press) => void parts?.press(press),
+        part: (press, x, y) => {
+          const el = frame!.el;
+          const box = el.getBoundingClientRect();
+          void parts?.press(press, { x: box.left + x, y: box.top + y, back: () => el.focus({ preventScroll: true }) });
+        },
         ink: (m) => inkLink()?.message(m)
       });
     }

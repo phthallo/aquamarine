@@ -43,6 +43,7 @@ pub const CASES: &[Case] = &[
     ),
     case("about/encryption-forgets-the-facts", encrypted_facts),
     case("about/a-line-gone-elsewhere-is-no-fact", old_server),
+    case("about/a-hidden-fact-stays-hidden", hidden_fact),
 ];
 
 /// The extension as the app registers it, its `references` included.
@@ -1249,6 +1250,62 @@ fn old_server(env: &Env) -> Outcome {
         if !told.is_empty() || left > 0 {
             return Err(format!("{change}: told {told:?}, and {left} are left"));
         }
+    }
+    Ok(())
+}
+
+/// "Not right" holds for `about` after the note was edited and read again, until
+/// Undo. Whoever can't read the note gets the fact from neither, and only the app
+/// itself can answer.
+fn hidden_fact(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let lee = person(&ws, "Lee Park")?;
+    let page = note(&ws, "Lunch", "Lee Park lives in Oslo")?;
+    read_facts(env)?;
+    let list = format!("/facts?ref={lee}");
+    let scoped = ws.scoped(&["read:extensions", "read:tasks"])?;
+    if !facts(&ws, &scoped, &lee)?.is_empty() {
+        return Err("a token without notes got the fact".into());
+    }
+    let outside = env.workspace()?.get(&list)?;
+    outside.ok()?;
+    if outside.body["facts"] != json!([]) {
+        return Err(format!("another workspace got {}", outside.body));
+    }
+    let shown = ws.get(&list)?;
+    shown.ok()?;
+    let key = shown
+        .at("/facts/0/key")
+        .as_str()
+        .ok_or("no fact is listed")?
+        .to_string();
+    let answer = format!("/facts/answers/{key}");
+    let sent = json!({ "ref": lee });
+    env.call(
+        "PUT",
+        &answer,
+        Some(&scoped),
+        Some(&ws.account()),
+        Body::Json(&sent),
+    )?
+    .status(403)?;
+    for _ in 0..2 {
+        ws.put(&answer, sent.clone())?.status(204)?;
+    }
+    let body = "Lunch was good\n\nLee Park lives in Oslo since 2024";
+    ws.patch(&format!("/pages/{page}"), json!({ "body": body }))?
+        .ok()?;
+    note(&ws, "Again", "Lee Park lives in Oslo")?;
+    read_facts(env)?;
+    let told = facts(&ws, &ws.token, &lee)?;
+    if !told.is_empty() || ws.get(&list)?.body["facts"] != json!([]) {
+        return Err(format!("the hidden fact is back: {told:?}"));
+    }
+    ws.delete(&answer)?.status(204)?;
+    let told = facts(&ws, &ws.token, &lee)?;
+    if told != ["lives_in|Oslo", "lives_in|Oslo"] {
+        return Err(format!("after Undo: {told:?}"));
     }
     Ok(())
 }

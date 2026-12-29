@@ -1,6 +1,7 @@
 // The parts of an extension's page that the app draws and answers
-// (`ui.part`): open tasks with the app's tick, and on a goal the next step
-// the Goal keeper suggests and its switch. The app sends each part to the
+// (`ui.part`): open tasks with the app's tick, on a goal the next step the
+// Goal keeper suggests and its switch, and on the page of a person, an
+// organisation or a place the facts from notes. The app sends each part to the
 // frame as a tree of elements and hears back which button was pressed, so
 // the extension's code never sees a suggestion and can't press one.
 import type { Store } from "../store";
@@ -11,13 +12,16 @@ import { fmtDayLabel, fmtTime, localDay } from "../format";
 import { attempt, finishTask } from "../notify";
 import { isClosed } from "../task_status";
 import { dayOf } from "../zone";
+import { factList, type PressedAt } from "../facts_list";
 import { hostFor } from "./hosts";
 
 const SLUG = "goal-keeper";
 const GOALS = "goals";
+// The extensions whose pages have facts.
+const FACTS = ["people", "entities"];
 
-// `press`: the button's name, sent back when it is pressed.
-export interface Node { tag: string; cls?: string; text?: string; svg?: string; attrs?: Record<string, string>; press?: string; kids?: Node[] }
+// `press`: the button's name, sent back when it is pressed. `menu`: it opens one.
+export interface Node { menu?: boolean; tag: string; cls?: string; text?: string; svg?: string; attrs?: Record<string, string>; press?: string; kids?: Node[] }
 interface Spec { kind: string; value: unknown }
 
 const CHECK = `<svg class="lucide" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`;
@@ -52,6 +56,10 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
   let failed = false;
   let askedFor = "";
   let busy = false;
+  // The list of the record on the page, and that record's id.
+  let facts: ReturnType<typeof factList> | null = null;
+  let factsOf: string | null = null;
+  let wasOffline = store.offline;
   // A press in the page is being carried out: the frame is told once, so that
   // the keyboard goes where the press leaves it.
   let pressing = 0;
@@ -156,10 +164,12 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
     ])))];
   }
 
-  function draw() {
+  // `take`: the keyboard is in the app, and goes to the page.
+  function draw(take = false) {
     if (gone || pressing) return;
     const trees = specs.map((spec) => {
       if (spec?.kind === "tasks") return tasksPart(spec.value);
+      if (spec?.kind === "facts") return spec.value === factsOf ? facts!.tree() : null;
       if (!goal || spec?.value !== goal) return null;
       return spec.kind === "goal-step" ? stepPart() : spec.kind === "goal-keeper" ? keeperPart() : null;
     });
@@ -168,7 +178,7 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
     // After a press the frame waits for an answer, changed or not.
     if (message === sent && !focus.length) return;
     sent = message;
-    post({ t: "parts", path, trees, focus });
+    post({ t: "parts", path, trees, focus, take });
     focus = [];
   }
 
@@ -193,6 +203,8 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
       if (tasksSeen && now !== tasksSeen) redraw();
       tasksSeen = now;
     }
+    if (wasOffline && !store.offline) void facts?.read();
+    wasOffline = store.offline;
     // Asked again when a change for the goal was decided, here or on another
     // device, and when the connection is back.
     const key = [store.offline, store.ai.goalReads, ...[...store.ai.actions.values()].filter((a) => a.goal?.id === goal).map((a) => a.id + a.status)].join();
@@ -240,22 +252,31 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
       if (at !== path) said = null;
       // Only for Goals: another extension could hide a part and lay it over a
       // button of its own, so that a press there ticks a task.
-      specs = extensionId === GOALS ? partsOf(markup) : [];
+      specs = extensionId === GOALS || FACTS.includes(extensionId) ? partsOf(markup).map((s) => ((s?.kind === "facts") === (extensionId !== GOALS) ? s : null)) : [];
       path = at;
       const named = idOf(specs.find((s) => s?.kind.startsWith("goal-"))?.value);
       if (named !== goal) { goal = named; keeper = null; failed = false; askedFor = ""; }
+      const about = idOf(specs.find((s) => s?.kind === "facts")?.value);
+      if (about !== factsOf) {
+        facts?.end();
+        factsOf = about;
+        facts = about ? factList(store, `${extensionId}/${about}`, "h2", nav.go, (next) => { if (next) focus = next; draw(!!next); }) : null;
+      }
+      void facts?.read();
       sent = "";
       if (!specs.length) drawn(undefined);
       changed();
     },
     changed,
-    async press(name: string) {
+    async press(name: string, at?: PressedAt) {
+      if (name.startsWith("fact-menu:")) return void facts?.press(name, at && { ...at, back: () => { at.back(); focus = [name]; draw(true); } });
       const [verb, ...rest] = name.split(":");
       const id = rest.join(":");
       const generation = store.generation;
       pressing++;
       try {
-        if (verb === "go") nav.go(id);
+        if (verb.startsWith("fact-")) focus = facts?.press(name, at) ?? [];
+        else if (verb === "go") nav.go(id);
         else if (verb === "task") nav.task(id);
         else if (verb === "done") {
           const open = specs.flatMap((s) => (s?.kind === "tasks" ? openOf(s.value) : []));
@@ -274,6 +295,6 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
         if (!store.stale(generation)) draw();
       }
     },
-    end() { gone = true; }
+    end() { gone = true; facts?.end(); }
   };
 }

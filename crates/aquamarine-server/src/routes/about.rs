@@ -30,7 +30,7 @@ use super::calendar;
 use super::extension_encryptions::{REMOVED, UNTOLD, removed};
 use super::extension_records::{self, Opened, Records};
 use super::extensions::{self, Install};
-use super::facts as stated;
+use super::facts::{self as stated, Stated};
 use super::identity::{self, PROJECT_SHOWN};
 use super::pages::{canvas, like_escape};
 use super::tasks::Ws;
@@ -72,7 +72,7 @@ const EARLIER_FACTS: usize = 10;
 /// The most characters the tool answers, below where a model's copy is cut.
 const ANSWER_CHARS: usize = 19_000;
 /// The name by which someone asks for what is known about themselves.
-const ME: &str = "me";
+pub(crate) const ME: &str = "me";
 /// The extension id of the app's own records.
 const CORE: &str = "aquamarine";
 
@@ -528,10 +528,21 @@ struct Fact {
     earlier: bool,
 }
 
+impl From<Stated> for Fact {
+    fn from(
+        Stated {
+            mut json, earlier, ..
+        }: Stated,
+    ) -> Self {
+        let quote = json["quote"].as_str().unwrap_or_default();
+        json["quote"] = json!(LINK.replace_all(quote, "$1$2"));
+        Self { json, earlier }
+    }
+}
+
 /// Those that hold now and then the earlier ones, as many as an answer has.
-fn fitting(facts: Vec<Fact>) -> Vec<Fact> {
-    let (mut earlier, mut now): (Vec<Fact>, Vec<Fact>) =
-        facts.into_iter().partition(|fact| fact.earlier);
+fn fitting(facts: impl Iterator<Item = Fact>) -> Vec<Fact> {
+    let (mut earlier, mut now): (Vec<Fact>, Vec<Fact>) = facts.partition(|fact| fact.earlier);
     now.truncate(CURRENT_FACTS);
     earlier.truncate(EARLIER_FACTS);
     now.append(&mut earlier);
@@ -864,6 +875,51 @@ pub(crate) async fn at_start(
     };
     let found = lookup.connections(&key, subject, limits).await?;
     Ok((!found.groups.is_empty()).then(|| found.json()))
+}
+
+/// What the app's list of facts shows of a record.
+#[derive(Default)]
+pub(crate) struct Noted {
+    /// The references that stand for the record.
+    pub(crate) subjects: Vec<String>,
+    /// What its own fields say.
+    pub(crate) own: Vec<Own>,
+    pub(crate) stated: Vec<Stated>,
+    pub(crate) merges: Arc<Merges>,
+}
+
+/// What the notes say about `reference`, a record or `me`. Nothing for one that
+/// is encrypted, or that the reader can't see.
+pub(crate) async fn noted(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    reader: &Reader<'_>,
+    reference: &str,
+) -> Result<Noted, ApiError> {
+    let mut lookup = Lookup::new(conn, ws, reader).await?;
+    let (subjects, own) = if reference == ME {
+        (vec![stated::of_member(reader.user)], Vec::new())
+    } else {
+        let Some(key) = Key::parse(reference).map(|key| lookup.kept(key)) else {
+            return Ok(Noted::default());
+        };
+        let subject = lookup
+            .subject(&key)
+            .await?
+            .filter(|subject| !subject.sealed);
+        let Some(subject) = subject else {
+            return Ok(Noted::default());
+        };
+        let own = lookup.own(&key, &subject).await?;
+        (lookup.merges.links(&key.reference()), own)
+    };
+    let stated = lookup.stated(&subjects).await?;
+    Ok(Noted {
+        subjects,
+        own,
+        stated,
+        merges: lookup.merges,
+    })
 }
 
 async fn about(
@@ -1228,37 +1284,26 @@ impl<'a> Lookup<'a> {
                 how: Vec::new(),
                 passage: None,
             },
-            facts: fitting(self.stated(&subjects).await?),
+            facts: fitting(self.stated(&subjects).await?.into_iter().map(Fact::from)),
             groups: Vec::new(),
             encrypted: self.sealed.iter().map(|kind| kind.name().into()).collect(),
         })
     }
 
     /// What the notes say about the record that `subjects` stand for.
-    async fn stated(&mut self, subjects: &[String]) -> Result<Vec<Fact>, ApiError> {
+    async fn stated(&mut self, subjects: &[String]) -> Result<Vec<Stated>, ApiError> {
         if !self.reader.reads(Kind::Note) {
             return Ok(Vec::new());
         }
         let today = time::today(self.ws.zone);
         let account = self.ws.account_id;
         let found = stated::of(self.conn, account, subjects, &self.merges, today).await?;
-        let fact = |(mut json, earlier): (Value, bool)| {
-            let quote = json["quote"].as_str().unwrap_or_default();
-            json["quote"] = json!(LINK.replace_all(quote, "$1$2"));
-            Fact { json, earlier }
-        };
-        Ok(found.into_iter().map(fact).collect())
+        Ok(found)
     }
 
-    /// What the fields of `subject` and the notes say about it. `records` are
-    /// those it links, for their names.
-    async fn facts(
-        &mut self,
-        key: &Key,
-        subject: &Named,
-        records: &HashMap<String, HashMap<Uuid, Named>>,
-    ) -> Result<Vec<Fact>, ApiError> {
-        let own = match key {
+    /// What the fields of `subject` say about it.
+    async fn own(&mut self, key: &Key, subject: &Named) -> Result<Vec<Own>, ApiError> {
+        Ok(match key {
             Key::Core(Kind::Project, id) => {
                 let names: Vec<String> = sqlx::query_scalar(
                     "SELECT unnest(other_names) FROM projects WHERE account_id = $1 AND id = $2",
@@ -1293,7 +1338,18 @@ impl<'a> Lookup<'a> {
                     extension_records::scan(self.conn, &records, Some(&[*id]), None, read).await?;
                 own.into_iter().flatten().collect()
             }
-        };
+        })
+    }
+
+    /// What the fields of `subject` and the notes say about it. `records` are
+    /// those it links, for their names.
+    async fn facts(
+        &mut self,
+        key: &Key,
+        subject: &Named,
+        records: &HashMap<String, HashMap<Uuid, Named>>,
+    ) -> Result<Vec<Fact>, ApiError> {
+        let own = self.own(key, subject).await?;
         let source = json!({ "kind": subject.kind, "id": subject.id, "title": subject.title });
         let found = own.into_iter().filter_map(|mut own| {
             if own.relation == "part_of" {
@@ -1312,10 +1368,9 @@ impl<'a> Lookup<'a> {
                 earlier: own.event,
             })
         });
-        let mut found: Vec<Fact> = found.collect();
         let subjects = self.merges.links(&key.reference());
-        found.extend(self.stated(&subjects).await?);
-        Ok(fitting(found))
+        let stated = self.stated(&subjects).await?;
+        Ok(fitting(found.chain(stated.into_iter().map(Fact::from))))
     }
 
     /// The app's own records that link `key`, and those in `linked`, which it

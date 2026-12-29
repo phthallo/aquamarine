@@ -2,7 +2,7 @@
 
 ## Summary
 
-When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked. The rules can be wrong, so each of these facts is unsure, and none changes or hides another. The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. No screen shows them, and there is no setting. Nothing here changes a note, a record or a task.
+When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked. The rules can be wrong, so each of these facts is unsure, and none changes or hides another. The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. The app lists them as "From your notes", where the member can take out one that is wrong with "Not right". There is no setting. Nothing here changes a note, a record or a task.
 
 ## The simple case
 
@@ -13,6 +13,8 @@ On Sunday the member writes "Ana Ruiz works at Acme" in the note "Lunch". On Mon
 ```
 
 It answers that a note from 20 December, "Lunch", says that Ana works at Acme. For what the member wrote about themselves, the record is `me`.
+
+On Ana's page in People, "From your notes" has the row "Works at", "Acme", with the link "20 Dec, Lunch" under it.
 
 ## The interaction, event by event
 
@@ -62,18 +64,53 @@ A project with a name of one word has to be linked or called a project, as "Dinn
 
 **Lines that disagree.** All are given, the newest first. "I live in Sydney" in one note and "I moved to Hobart" in a later one are two facts, and neither ends the other. Lines that say the same with the same dates are one fact, with the newest line as its source. A fact whose own last day has passed has `earlier`: "Away until Monday" has it on Tuesday. One that begins later has `coming`.
 
+### The list
+
+"From your notes" is in four places:
+
+- on a person's page and on that of an organisation or place, as the last section of the side column, on a phone below "About". The rules find nothing about organisations and places yet, so theirs is never there;
+- in a project's dialog, under a fold, closed at first, below the last field;
+- in Settings, Behaviour, under "About me", with the facts about the member.
+
+A row has a label, the value, and a link with the day the line was written and the note's name: "20 Dec, Lunch with Leo". The link opens the note and scrolls to the line. The "⋯" button has "Open note", which does the same, and "Not right". In a project's dialog with changes, both ways to the note ask "Discard changes?" first.
+
+| Relation | Label | Once it ended |
+|---|---|---|
+| `lives_in` | Lives in | Lived in |
+| `works_at` | Works at | Worked at |
+| `job` | Works as | Worked as |
+| `studies_at` | Studies at | Studied at |
+| `goes_to` | Goes to | Went to |
+| `commutes_by` | Gets to work | Got to work |
+| `habit_on` | On Tuesdays, with its days | |
+| `away` | Away, with its dates | Was away |
+| `birthday` | Birthday | |
+| `led_by` | Led by | Was led by |
+| `due_on` | Due | Was due |
+| `status` | Status | |
+
+Facts that ended are under the fold "Earlier", closed at first. One that begins later says from when: "Acme, from 1 Feb". The first 8 rows show, and "Show more" adds 20 each time. Lines that say the same are one row, with the newest line.
+
+A fact that only repeats what is typed on the same page isn't listed: a person's company, job or birthday, or a line of "About me" that states the same. One that ended is.
+
+The page doesn't wait for the list. With no facts, or when the server can't be reached and the app has shown none of them since it was opened, there is no heading and no message.
+
+**Not right.** The row goes at once, and "Fact removed" has "Undo". The fact is hidden in the list and in `about`, for everyone in the workspace. It stays hidden after an edit, when another note says the same, and when the line gets a date. For merged records it is hidden for each of them, also after the merge is undone. The note isn't touched. The answer is deleted with the note that the row linked, and then another note that says the same shows again. When the server can't be reached, the row comes back with a message.
+
+Only the member in the app can answer, never a token, an extension, an MCP client or the assistant. Any member may answer about a person or project.
+
 ### Undoing
 
-There is nothing to undo. After an edit, a note gives no facts until it was read again, two minutes after the last edit. Deleting the note deletes its facts. Archiving it hides them at once, and they are deleted within a minute or so. Restoring it brings them back if it was edited in the last 90 days.
+"Undo" after "Not right" brings the fact back for everyone, also when the note was read again or a merge was made or undone meanwhile. After an edit, a note gives no facts until it was read again, two minutes after the last edit. Deleting the note deletes its facts. Archiving it hides them at once, and they are deleted within a minute or so. Restoring it brings them back if it was edited in the last 90 days.
 
 ## Modifiers
 
 | Variant | Effect |
 |---|---|
-| Several members | Facts about a person or project are for everyone who can read the notes. There are none about "I". |
+| Several members | Facts about a person or project are for everyone who can read the notes, and what one member takes out is out for all. There are none about "I". |
 | Only one member is left | There are still none about "I". |
-| End-to-end encrypted notes | There are no facts. |
-| End-to-end encrypted people | There are no facts about people. |
+| End-to-end encrypted notes | There are no facts, and no list. |
+| End-to-end encrypted people | There are no facts about people, and no list. |
 | No AI provider, or "Use AI" off | Facts are found as well, for MCP clients. |
 | Merged people or projects | Facts about each are facts about the one that was kept. Undo of the merge gives them back. |
 
@@ -81,8 +118,8 @@ There is nothing to undo. After an edit, a note gives no facts until it was read
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Cannot happen: there is nothing on a screen. | Same. |
-| Click outside | Cannot happen, for the same reason. | Same. |
+| Escape | No effect. | Closes the "⋯" menu, and its button has the focus again. |
+| Click outside | No effect. | Closes the menu. |
 | Navigate away | No effect. | Notes are read in the background. |
 | Switch workspace | No effect. | Same. |
 | Window hidden or closed | No effect. | Same. |
@@ -97,11 +134,11 @@ There is nothing to undo. After an edit, a note gives no facts until it was read
 
 **Permissions.** Facts from notes need `read:notes`, and the record they are about needs its own scope.
 
-**Encryption.** When notes become encrypted, the server deletes all facts, and runs that were told a fact lose it, as they do with [other records](about.md#interactions-with-other-systems). When it is turned off again, the notes are read as any others.
+**Encryption.** When notes become encrypted, the server deletes all facts and answers, and runs that were told a fact lose it, as they do with [other records](about.md#interactions-with-other-systems). When it is turned off again, the notes are read as any others.
 
-**Offline and sync.** The server does the reading.
+**Offline and sync.** The server does the reading. Offline, the app shows a list that it had since it was opened, and "Not right" doesn't work.
 
-**Other devices and members.** See Modifiers.
+**Other devices and members.** See Modifiers. A list that is open elsewhere changes when its page is next opened.
 
 **History and undo.** Not in note history or AI history, as no model is asked.
 
@@ -111,11 +148,11 @@ There is nothing to undo. After an edit, a note gives no facts until it was read
 
 **Workspace folder.** An edit there counts as the member's, whichever program made it.
 
-**Publishing.** Facts are never published.
+**Publishing.** Facts and answers are never published.
 
-**Extensions.** People come from the People extension. An extension's token with `read:notes` can ask `about`.
+**Extensions.** People come from the People extension. An extension's token with `read:notes` can ask `about`. The app draws the list in the pages of People and of Organisations and places, and their code never sees it.
 
-**AI and MCP.** Only `about` gives facts. Exports don't have them: the notes do.
+**AI and MCP.** Only `about` gives facts, without those that a member took out. Exports have neither facts nor answers: the notes have the lines.
 
 **Notifications and webhooks.** No interaction.
 
@@ -133,8 +170,11 @@ There is nothing to undo. After an edit, a note gives no facts until it was read
 - What something else wrote more than 90 days ago counts as the member's, as the log of changes doesn't go back further.
 - When a member and something else both wrote in a note before this version was installed, within 10 minutes of each other, the lines of that time give nothing.
 - Text about a person that the member pasted, or shared from another app to the capture box, counts as their line.
+- The link finds its line for 3 seconds after the note opened. In a very long note in the source editor, a line far down isn't found, and the note opens at the top.
+- A note without a name is "Untitled", and a day's note is "Daily note".
+- Two members who take out the same fact at once leave one answer. The "Undo" of either brings it back.
 - Saving a note never waits for the rules. They run without a lock on the note.
 
 ## Open questions and verification
 
-- Contract cases: `about/facts-about-a-member-are-only-theirs`, `about/a-runs-line-beside-a-captured-one`, `about/encryption-forgets-the-facts` and `about/a-line-gone-elsewhere-is-no-fact` in `crates/aquamarine-contract/tests/cases/about.rs`.
+- Contract cases: `about/facts-about-a-member-are-only-theirs`, `about/a-runs-line-beside-a-captured-one`, `about/encryption-forgets-the-facts`, `about/a-line-gone-elsewhere-is-no-fact` and `about/a-hidden-fact-stays-hidden` in `crates/aquamarine-contract/tests/cases/about.rs`.

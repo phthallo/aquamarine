@@ -15,6 +15,31 @@ var ROW_TOKENS = [
   "--input", "--line-strong", "--primary", "--radius", "--radius-key", "--radius-lg", "--radius-sm", "--state-hover", "--surface", "--t-state", "--text-base", "--text-md", "--text-sm"
 ];
 
+// The element of a node of app_parts.ts, also in the app itself. `pressed` gets
+// the name of a button and the button; `focused` that of the one with the focus.
+export function drawNode(doc, node, pressed, focused) {
+  var made = doc.createElement(node.tag);
+  if (node.cls) made.className = node.cls;
+  if (node.text != null) made.textContent = node.text;
+  for (var [name, value] of Object.entries(node.attrs || {})) made.setAttribute(name, value);
+  if (node.svg) made.innerHTML = node.svg;
+  if (node.press) {
+    made.type = "button";
+    made.dataset.part = node.press;
+    made.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (made.getAttribute("aria-disabled") === "true") return;
+      if (node.menu) { made.focus(); made.setAttribute("aria-expanded", "true"); }
+      pressed(node.press, made);
+    });
+    // A menu that closes gives its button the focus back.
+    made.addEventListener("focus", () => { if (node.menu) made.setAttribute("aria-expanded", "false"); focused?.(node.press); });
+    made.addEventListener("blur", () => focused?.(null));
+  }
+  for (var kid of node.kids || []) made.append(drawNode(doc, kid, pressed, focused));
+  return made;
+}
+
 // `own`: the frame has its own document (not a test's). `show` scrolls the
 // page to an element.
 export function suggestionRows(root, port, own, show) {
@@ -347,25 +372,12 @@ export function suggestionRows(root, port, own, show) {
   var partPress = null;
   var partHeld = null;
 
-  function build(node) {
-    var made = el(node.tag, node.cls, node.text);
-    for (var [name, value] of Object.entries(node.attrs || {})) made.setAttribute(name, value);
-    if (node.svg) made.innerHTML = node.svg;
-    if (node.press) {
-      made.type = "button";
-      made.dataset.part = node.press;
-      made.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (made.getAttribute("aria-disabled") === "true") return;
-        for (var other of partButtons()) other.setAttribute("aria-disabled", "true");
-        port.post({ t: "part", press: node.press });
-      });
-      made.addEventListener("focus", () => { partPress = node.press; });
-      made.addEventListener("blur", () => { partPress = null; });
-    }
-    for (var kid of node.kids || []) made.append(build(kid));
-    return made;
-  }
+  var build = (node) => drawNode(doc, node, (press, from) => {
+    // A menu opens in the app, which draws nothing here for it.
+    if (!from.hasAttribute("aria-haspopup")) for (var other of partButtons()) other.setAttribute("aria-disabled", "true");
+    var at = from.getBoundingClientRect();
+    port.post({ t: "part", press, x: at.right, y: at.bottom });
+  }, (press) => { partPress = press; });
   var partButtons = () => partHosts.flatMap((h) => [...h.host.shadowRoot.querySelectorAll("[data-part]")]);
 
   function drawParts(path, press) {
@@ -402,7 +414,7 @@ export function suggestionRows(root, port, own, show) {
     measure: report,
     message(m, path) {
       if (m.t === "suggested-rows") { last = m; draw(path, false); }
-      else if (m.t === "parts") { var press = partPress; parts = m; drawParts(path, press); }
+      else if (m.t === "parts") { var press = partPress ?? (m.take ? "" : null); parts = m; drawParts(path, press); }
       else if (m.t === "decided") {
         deciding = false;
         for (var b of decisions()) b.removeAttribute("aria-disabled");

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, lazy, Show, Suspense } from "solid-js";
 import { spread } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -118,12 +118,14 @@ const UNSCHEDULED = "unscheduled";
 // id once saved, or null.
 export function projectEditor(store: Store, id?: string): Promise<string | null> {
   return openDialog<string | null>((close) => {
-    const guard = unsavedGuard(() => close(null));
+    let left = false;
+    const guard = unsavedGuard(() => { left = true; close(null); });
+    const go = async (route: string) => { await guard.dismiss(); if (left) location.hash = `#/${route}`; };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
         <DialogContent class="project-editor" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
-            <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} />
+            <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} go={go} />
           </Show>
         </DialogContent>
       </Dialog>
@@ -131,10 +133,12 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
   });
 }
 
+const FactsPart = lazy(() => import("./facts_part"));
+
 const MAX_OTHER_NAMES = 20;
 const NAME_LENGTH = 80;
 
-function ProjectEditor(props: { store: Store; project?: Project | undefined; onClose: (saved: string | null) => void }) {
+function ProjectEditor(props: { store: Store; project?: Project | undefined; onClose: (saved: string | null) => void; go: (route: string) => void }) {
   const [name, setName] = createSignal(props.project?.name || "");
   const [color, setColor] = createSignal(props.project?.color || "blue");
   const [keyword, setKeyword] = createSignal(props.project?.keyword || "");
@@ -213,6 +217,7 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
         <Field id="project-page_id" label="Note">
           <PageLinkField store={props.store} id="project-page_id" value={pageId()} newTitle={name} onChange={setPageId} onOpen={openPage} />
         </Field>
+        <Show when={props.project}>{(p) => <Suspense><FactsPart store={props.store} of={`aquamarine/project-${p().id}`} fold go={props.go} /></Suspense>}</Show>
         <div class="form-actions">
           <Show when={props.project}>
             <Button type="button" variant="danger-quiet" onClick={remove}>Delete</Button>

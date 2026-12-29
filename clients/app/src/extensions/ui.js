@@ -369,7 +369,7 @@ export function suggestions(content, { collection, record, owner, kind, date, ti
 
 // A part of a page that the app draws and whose buttons only the app
 // answers, so the extension needs no scope to change what it shows.
-/** @param {"tasks" | "goal-step" | "goal-keeper"} kind @param {string | string[]} value */
+/** @param {"tasks" | "goal-step" | "goal-keeper" | "facts"} kind @param {string | string[]} value */
 export function part(kind, value) {
   return html`<div class="ext-part" data-app-part="${JSON.stringify({ kind, value })}"></div>`;
 }

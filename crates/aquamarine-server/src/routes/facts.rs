@@ -1,6 +1,7 @@
 //! Facts from the members' notes: the job that reads notes by rules
 //! (`aquamarine_core::facts`), and what `about` gives of a record. No model is
-//! asked, and none of these facts is sure.
+//! asked, and none of these facts is sure. `/facts` lists them in the app, and
+//! takes a member's answer that one isn't right.
 //!
 //! A note is read as a whole once it was left alone for a while, and what was
 //! kept of it is replaced. `pages.facts_edited_at` is the `edited_at` of the
@@ -12,16 +13,22 @@ use std::collections::HashSet;
 use std::collections::hash_map::{Entry, HashMap};
 use std::sync::Arc;
 
-use aquamarine_core::facts::{Fact, Reader, Subject, words_of};
+use aquamarine_core::facts::{Fact, Reader, Subject, key_of, words_of};
 use aquamarine_core::identity::Merges;
 use aquamarine_core::people::Person;
 use aquamarine_core::{identity as names, memory};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, put};
+use axum::{Json, Router};
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::about::{self, Noted};
 use super::ai::line_changes::{self, Note, Version};
 use super::ai::member_questions::{NO_AGENTS_MEMORY, OWN, secret_lines, sensitive};
 use super::ai::workspace::study_agents::near;
@@ -30,10 +37,13 @@ use super::extensions;
 use super::identity::{self, PROJECT_SHOWN};
 use super::pages::text::is_day;
 use super::pages::versions::WROTE;
+use super::tasks::Ws;
 use super::web_read::marked_untrusted;
-use crate::changes::BY_OTHERS;
+use crate::auth::{Controller, Ctx, Rule, hex};
+use crate::changes::{self, BY_OTHERS};
+use crate::params::Params;
 use crate::queue::Failure;
-use crate::{ApiError, encryption, preferences, time};
+use crate::{ApiError, AppState, encryption, preferences, time};
 
 /// Minutes that a note is left alone before it is read.
 const SETTLED_MINUTES: i64 = 2;
@@ -49,14 +59,194 @@ const A_NOTE: usize = 20;
 const AN_ANSWER: i64 = 200;
 
 const PEOPLE: &str = "people";
+/// The answer that a fact isn't right.
+const HIDDEN: &str = "hidden";
 
-/// Forgets what all notes of the workspace state, as they are end-to-end
-/// encrypted.
-pub(crate) async fn forget(conn: &mut PgConnection, account: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM facts WHERE account_id = $1")
+pub struct FactsController;
+
+/// Only the app itself ([`own`]). Others have `about`.
+impl Controller for FactsController {
+    const PATH: &'static str = "facts";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/facts", get(index))
+        .route("/facts/answers/{key}", put(hide).delete(show_again))
+}
+
+/// Refuses every session but the app's own, and a request that the app makes
+/// for an extension's code.
+fn own(ctx: &Ctx<FactsController>) -> Result<(), ApiError> {
+    if ctx.session.app() && changes::current_made_for().is_none() {
+        return Ok(());
+    }
+    Err(ApiError::forbidden(
+        "only the app itself can list or answer facts",
+    ))
+}
+
+async fn noted(
+    conn: &mut PgConnection,
+    ctx: &Ctx<FactsController>,
+    reference: &str,
+) -> Result<Noted, ApiError> {
+    let allows = |scope: &str| ctx.session.allows(scope);
+    let reader = about::Reader {
+        user: ctx.user.id,
+        preferences: &ctx.account.preferences,
+        allows: &allows,
+    };
+    about::noted(conn, &Ws::of(ctx), &reader, reference).await
+}
+
+/// `GET /facts?ref=`: what the notes say about a record or `me`, each fact once,
+/// without those that only repeat what is typed on the same page. A record that
+/// isn't there has none.
+async fn index(
+    ctx: Ctx<FactsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    own(&ctx)?;
+    let reference = params.text("ref");
+    let _turn = about::turn().await;
+    let mut conn = state.pool.acquire().await?;
+    let Noted { own, stated, .. } = noted(&mut conn, &ctx, &reference).await?;
+    let mut typed: Vec<(String, String)> = own
+        .iter()
+        .map(|own| (own.relation.to_string(), key_of(&own.value)))
+        .collect();
+    if reference == about::ME && !stated.is_empty() {
+        let text: Option<String> =
+            sqlx::query_scalar("SELECT ai_about_me FROM users WHERE id = $1")
+                .bind(ctx.user.id)
+                .fetch_one(&mut *conn)
+                .await?;
+        let text = text.unwrap_or_default();
+        let (lines, merges) = (memory::said(&text), Merges::default());
+        let reader = Reader::new(&[], &[], &merges);
+        let today = time::today(Ws::of(&ctx).zone);
+        let facts = (0..lines.len()).flat_map(|at| reader.read("", &lines, at, today, None));
+        typed.extend(facts.map(|fact| (fact.relation.to_string(), fact.key)));
+    }
+    let repeats = |fact: &Stated| {
+        !fact.earlier
+            && typed.iter().any(|(relation, value)| {
+                *relation == fact.relation
+                    && (*value == fact.value_key
+                        // The year of a birthday is typed and not said.
+                        || relation == "birthday" && value.ends_with(&fact.value_key))
+            })
+    };
+    let mut seen = HashSet::new();
+    let shown = stated
+        .into_iter()
+        .filter(|fact| !repeats(fact) && seen.insert((fact.key.clone(), fact.earlier)));
+    let facts: Vec<Value> = shown
+        .map(|mut fact| {
+            fact.json["key"] = json!(fact.key);
+            fact.json
+        })
+        .collect();
+    Ok(Json(json!({ "facts": facts })))
+}
+
+/// `PUT /facts/answers/:key` with `ref`, the record it was shown for: the fact
+/// isn't right. Every member may say so of a record they can change, and it is
+/// hidden for all. One that no note states any more needs no answer.
+async fn hide(
+    ctx: Ctx<FactsController>,
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    own(&ctx)?;
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    // Two answers wait for each other, and for a change to the encryption.
+    sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE")
         .bind(account)
-        .execute(conn)
+        .execute(&mut *tx)
         .await?;
+    let noted = noted(&mut tx, &ctx, &params.text("ref")).await?;
+    // Also of a note that was edited and not read again yet.
+    let rows: Vec<(String, String, String, Uuid)> = sqlx::query_as(
+        "SELECT f.subject, f.relation, f.value_key, f.page_id \
+         FROM facts f JOIN pages p ON p.id = f.page_id \
+         WHERE f.account_id = $1 AND f.subject = ANY($2) \
+         ORDER BY f.said_on DESC, p.edited_at DESC, f.place DESC, f.id",
+    )
+    .bind(account)
+    .bind(&noted.subjects)
+    .fetch_all(&mut *tx)
+    .await?;
+    let found = rows
+        .into_iter()
+        .find_map(|(subject, relation, value, page)| {
+            let keys = fact_keys(account, &noted.subjects, &relation, &value, &noted.merges);
+            let person = [&subject, &value]
+                .iter()
+                .any(|of| of.starts_with("people/"));
+            keys.contains(&key).then_some((keys, page, person))
+        });
+    if let Some((keys, page, person)) = found {
+        sqlx::query(
+            "INSERT INTO fact_answers (account_id, fact_key, answer, page_id, of_person, answered_at) \
+             SELECT $1, key, $3, p.id, $5, $6 \
+             FROM (SELECT id FROM pages WHERE id = $4 FOR KEY SHARE) p, unnest($2::text[]) key \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(account)
+        .bind(keys)
+        .bind(HIDDEN)
+        .bind(page)
+        .bind(person)
+        .bind(time::now())
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /facts/answers/:key`: Undo of [`hide`], whatever became of the note
+/// or of a merge since.
+async fn show_again(
+    ctx: Ctx<FactsController>,
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    own(&ctx)?;
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(ctx.account.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "DELETE FROM fact_answers a USING fact_answers one \
+         WHERE one.account_id = $1 AND one.fact_key = $2 AND a.account_id = $1 \
+         AND a.page_id = one.page_id AND a.answered_at = one.answered_at",
+    )
+    .bind(ctx.account.id)
+    .bind(key)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Forgets what all notes of the workspace state, with the answers, as they are
+/// end-to-end encrypted.
+pub(crate) async fn forget(conn: &mut PgConnection, account: Uuid) -> Result<(), sqlx::Error> {
+    for sql in [
+        "DELETE FROM facts WHERE account_id = $1",
+        "DELETE FROM fact_answers WHERE account_id = $1",
+    ] {
+        sqlx::query(sql).bind(account).execute(&mut *conn).await?;
+    }
     Ok(())
 }
 
@@ -71,13 +261,13 @@ pub(crate) async fn forget_collection(
     if (extension, collection) != (PEOPLE, PEOPLE) {
         return Ok(());
     }
-    sqlx::query(
+    for sql in [
         "DELETE FROM facts WHERE account_id = $1 \
          AND (subject LIKE 'people/%' OR value_key LIKE 'people/%')",
-    )
-    .bind(account)
-    .execute(conn)
-    .await?;
+        "DELETE FROM fact_answers WHERE account_id = $1 AND of_person",
+    ] {
+        sqlx::query(sql).bind(account).execute(&mut *conn).await?;
+    }
     Ok(())
 }
 
@@ -180,7 +370,8 @@ pub(crate) async fn read_due(pool: &PgPool) -> Result<(), Failure> {
 }
 
 /// Deletes the facts of notes that were archived, encrypted, or made a template
-/// or a draft since they were read. They are read again once they can be.
+/// or a draft since they were read. They are read again once they can be. The
+/// answers go only where the note was encrypted, by a server without them.
 async fn forget_unreadable(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
         "WITH gone AS ( \
@@ -188,7 +379,9 @@ async fn forget_unreadable(pool: &PgPool) -> Result<(), sqlx::Error> {
              WHERE facts_edited_at IS NOT NULL \
              AND (archived_at IS NOT NULL OR ciphertext IS NOT NULL OR template OR draft) \
              FOR UPDATE SKIP LOCKED) \
-           RETURNING id) \
+           RETURNING id, ciphertext), \
+         answers AS (DELETE FROM fact_answers a USING gone \
+           WHERE a.page_id = gone.id AND gone.ciphertext IS NOT NULL) \
          DELETE FROM facts USING gone WHERE page_id = gone.id",
     )
     .execute(pool)
@@ -253,7 +446,7 @@ struct Unread {
 }
 
 /// A fact and the line that states it.
-struct Stated {
+struct Line {
     subject: String,
     said_on: NaiveDate,
     place: usize,
@@ -433,7 +626,7 @@ fn nearly(one: &str, other: &str, names: &HashSet<String>) -> bool {
 
 impl Reading {
     /// What the lines of the note state.
-    fn stated(self) -> Vec<Stated> {
+    fn stated(self) -> Vec<Line> {
         let lines = memory::said(&self.note.body);
         let mut said: HashMap<String, NaiveDate> = HashMap::new();
         for (quote, on) in self.before {
@@ -483,7 +676,7 @@ impl Reading {
                     Subject::Record(reference) => Some(reference.clone()),
                     Subject::Writer => self.writer.clone(),
                 };
-                stated.extend(subject.map(|subject| Stated {
+                stated.extend(subject.map(|subject| Line {
                     subject,
                     said_on,
                     place: line.at,
@@ -506,7 +699,7 @@ async fn save(
     pool: &PgPool,
     (account, page): (Uuid, Uuid),
     edited_at: NaiveDateTime,
-    mut stated: Vec<Stated>,
+    mut stated: Vec<Line>,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     // Encrypting a collection and adding or removing a member lock this row
@@ -591,17 +784,52 @@ struct Row {
     title: String,
 }
 
+/// A fact from a note, for an answer.
+pub(crate) struct Stated {
+    /// [`fact_key`].
+    key: String,
+    relation: String,
+    value_key: String,
+    pub(crate) json: Value,
+    /// It held before.
+    pub(crate) earlier: bool,
+}
+
+/// What stands for a fact in `fact_answers`: whom it is about and what it says.
+/// Its dates aren't in it, so a line that gets one stays the same fact.
+fn fact_key(account: Uuid, subject: &str, relation: &str, value_key: &str) -> String {
+    let said = format!("{account}\n{subject}\n{relation}\n{value_key}");
+    hex(&Sha256::digest(said.as_bytes()))
+}
+
+/// The keys of a fact under each reference that stands for its subject, and
+/// for the record that its value names. The first is that of the kept ones.
+fn fact_keys(
+    account: Uuid,
+    subjects: &[String],
+    relation: &str,
+    value_key: &str,
+    merges: &Merges,
+) -> Vec<String> {
+    let values = merges.links(value_key);
+    let each = subjects.iter().flat_map(|subject| {
+        let key = |value: &String| fact_key(account, subject, relation, value);
+        values.iter().map(key)
+    });
+    each.collect()
+}
+
 /// What the notes say about `subjects`, the references that stand for one
-/// record, the newest line first: each fact as an answer has it, and whether it
-/// held before. Lines that disagree are all given. What a member wrote about
-/// themselves is given only in a workspace that never had a second member.
+/// record, the newest line first. Lines that disagree are all given, and what a
+/// member said isn't right is not. What a member wrote about themselves is given
+/// only in a workspace that never had a second member.
 pub(crate) async fn of(
     conn: &mut PgConnection,
     account: Uuid,
     subjects: &[String],
     merges: &Merges,
     today: NaiveDate,
-) -> Result<Vec<(Value, bool)>, sqlx::Error> {
+) -> Result<Vec<Stated>, sqlx::Error> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
         "SELECT f.relation, f.value, f.value_key, f.starts_on, f.ends_on, f.said_on, \
            f.quote, f.page_id, p.title \
@@ -614,14 +842,29 @@ pub(crate) async fn of(
     ))
     .bind(account)
     .bind(subjects)
+    .fetch_all(&mut *conn)
+    .await?;
+    let keys = |row: &Row| fact_keys(account, subjects, &row.relation, &row.value_key, merges);
+    let keys: Vec<Vec<String>> = rows.iter().map(keys).collect();
+    let hidden: Vec<String> = sqlx::query_scalar(
+        "SELECT fact_key FROM fact_answers \
+         WHERE account_id = $1 AND answer = $2 AND fact_key = ANY($3)",
+    )
+    .bind(account)
+    .bind(HIDDEN)
+    .bind(keys.concat())
     .fetch_all(conn)
     .await?;
+    let hidden: HashSet<String> = hidden.into_iter().collect();
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    for row in rows {
-        let key = merges.link(&row.value_key).into_owned();
+    for (row, keys) in rows.into_iter().zip(keys) {
+        if keys.iter().any(|key| hidden.contains(key)) {
+            continue;
+        }
+        let key = keys.into_iter().next().unwrap_or_default();
         // Of lines that say the same, the newest.
-        if !seen.insert((row.relation.clone(), key, row.starts_on, row.ends_on)) {
+        if !seen.insert((key.clone(), row.starts_on, row.ends_on)) {
             continue;
         }
         let mut json = json!({
@@ -644,7 +887,13 @@ pub(crate) async fn of(
                 json[key] = json!(true);
             }
         }
-        found.push((json, earlier));
+        found.push(Stated {
+            key,
+            relation: row.relation,
+            value_key: row.value_key,
+            json,
+            earlier,
+        });
     }
     Ok(found)
 }
