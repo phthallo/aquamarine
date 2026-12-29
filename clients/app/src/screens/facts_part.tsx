@@ -1,5 +1,5 @@
 // The list of facts from notes (facts_list.tsx) in the app's own screens.
-import { createEffect, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, on,onCleanup } from "solid-js";
 import { factList } from "../facts_list";
 import { drawNode } from "../extensions/frame_suggest.js";
 import type { Store } from "../store";
@@ -24,7 +24,7 @@ export default function FactsPart(props: { store: Store; of: string; fold?: bool
     const focus = list.press(name, { x: box.right, y: box.bottom, within: from.closest<HTMLElement>("[role=dialog]"), back: () => button(name)?.focus({ preventScroll: true }) });
     if (name.startsWith("fact-more")) draw(focus);
   }
-  createEffect(on(() => store().offline, (offline) => { if (!offline) void list.read(); draw(); }));
+  createEffect(on(createMemo(() => store().offline), (offline) => { if (!offline) void list.read(); draw(); }));
   onCleanup(list.end);
   return <div ref={root} />;
 }
