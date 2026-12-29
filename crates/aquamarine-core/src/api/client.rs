@@ -103,11 +103,23 @@ impl Api {
         path: &str,
         body: Option<&Value>,
     ) -> Result<(StatusCode, Value)> {
+        self.send_within(Duration::from_secs(120), method, path, body)
+            .await
+    }
+
+    /// [`Self::send`], given up after `limit`.
+    pub async fn send_within(
+        &self,
+        limit: Duration,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<(StatusCode, Value)> {
         let mut request = self
             .client
             .request(method, format!("{}{path}", self.base))
             .header("Accept", "application/json")
-            .timeout(Duration::from_secs(120));
+            .timeout(limit);
         if !self.token.is_empty() {
             request = request.bearer_auth(&self.token);
         }

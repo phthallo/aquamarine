@@ -9,6 +9,7 @@ use axum::Json;
 use axum::extract::State;
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
@@ -377,17 +378,71 @@ async fn say(
     }
 }
 
-/// What happened to the tasks of `who` since it was last told: a claim that
-/// ended, or fields that someone else changed. Each is told once, but a claim
-/// that ended after `again` is told in any case. A claim that someone is
-/// changing is left for the next look, because waiting for it here could make
-/// their change fail.
+/// What [`told`] notes about a claim, so that the agent hears it once.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Told {
+    Over { claim: Uuid, reason: Option<String> },
+    Changed { claim: Uuid, change: i64 },
+}
+
+/// What [`changed`] finds, which counts as told from now on.
 pub(crate) async fn news(
     conn: &mut PgConnection,
     account: Uuid,
     who: &Who,
     again: Option<NaiveDateTime>,
 ) -> Result<Vec<Value>, sqlx::Error> {
+    let (news, marks) = changed(conn, account, who, again).await?;
+    told(conn, &marks).await?;
+    Ok(news)
+}
+
+/// Notes that the agent knows `marks`. A claim that someone is changing is
+/// passed over, and told again.
+pub(super) async fn told(conn: &mut PgConnection, marks: &[Told]) -> Result<(), sqlx::Error> {
+    for mark in marks {
+        match mark {
+            // One that only ran out stays open, so that the task can be taken.
+            Told::Over { claim, reason } => {
+                sqlx::query(
+                    "UPDATE task_claims SET told = true, end_reason = COALESCE(end_reason, $2), \
+                     ended_at = CASE WHEN $2 = 'archived' THEN COALESCE(ended_at, $3) \
+                       ELSE ended_at END \
+                     WHERE id = (SELECT id FROM task_claims WHERE id = $1 FOR UPDATE SKIP LOCKED)",
+                )
+                .bind(claim)
+                .bind(reason)
+                .bind(time::now())
+                .execute(&mut *conn)
+                .await?;
+            }
+            Told::Changed { claim, change } => {
+                sqlx::query(
+                    "UPDATE task_claims SET seen_change = GREATEST(seen_change, $2) \
+                     WHERE id = (SELECT id FROM task_claims WHERE id = $1 FOR UPDATE SKIP LOCKED)",
+                )
+                .bind(claim)
+                .bind(change)
+                .execute(&mut *conn)
+                .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What happened to the tasks of `who` since it was last told: a claim that
+/// ended, or fields that someone else changed. Each is told once, but a claim
+/// that ended after `again` is told in any case. A claim that someone is
+/// changing is left for the next look, because waiting for it here could make
+/// their change fail.
+pub(super) async fn changed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    again: Option<NaiveDateTime>,
+) -> Result<(Vec<Value>, Vec<Told>), sqlx::Error> {
     let claims: Vec<Claim> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM task_claims WHERE account_id = $1 AND holder_id = $2 \
          AND client = $3 AND session = $4 \
@@ -401,23 +456,16 @@ pub(crate) async fn news(
     .bind(again)
     .fetch_all(&mut *conn)
     .await?;
-    let mut news = Vec::new();
+    let (mut news, mut marks) = (Vec::new(), Vec::new());
     for claim in claims {
         if let Some(why) = claim.over() {
-            // One that only ran out stays open, so that the task can be taken.
-            sqlx::query(
-                "UPDATE task_claims SET told = true, end_reason = $2, \
-                 ended_at = CASE WHEN $2 = 'archived' THEN COALESCE(ended_at, $3) ELSE ended_at END \
-                 WHERE id = $1",
-            )
-            .bind(claim.id)
-            .bind(&claim.end_reason)
-            .bind(time::now())
-            .execute(&mut *conn)
-            .await?;
             news.push(json!({
                 "claim": claim.id, "task_id": claim.task_id, "ended": true, "why": why,
             }));
+            marks.push(Told::Over {
+                claim: claim.id,
+                reason: claim.end_reason,
+            });
             continue;
         }
         let (last, fields): (Option<i64>, Option<Vec<String>>) = sqlx::query_as(
@@ -434,18 +482,17 @@ pub(crate) async fn news(
         .bind(who.user)
         .fetch_one(&mut *conn)
         .await?;
-        if let (Some(last), Some(fields)) = (last, fields) {
-            sqlx::query("UPDATE task_claims SET seen_change = $2 WHERE id = $1")
-                .bind(claim.id)
-                .bind(last)
-                .execute(&mut *conn)
-                .await?;
+        if let (Some(change), Some(fields)) = (last, fields) {
+            marks.push(Told::Changed {
+                claim: claim.id,
+                change,
+            });
             news.push(json!({
                 "claim": claim.id, "task_id": claim.task_id, "ended": false, "changed": fields,
             }));
         }
     }
-    Ok(news)
+    Ok((news, marks))
 }
 
 /// `GET /channels/claims`: the tasks that agents have, in every project, also
