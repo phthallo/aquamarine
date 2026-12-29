@@ -24,3 +24,13 @@ is never read anywhere else, and the only call to the model happens when
 someone submits a question on that page. What is sent with the question
 is chosen on the server, by the words, days and task states in it, not by the model. Nothing is
 cached, logged or sent in the background.
+
+## Search by meaning, for operators only
+
+An operator can list workspaces whose notes the server turns into vectors,
+for search by meaning (`crates/aquamarine-server/src/meaning.rs`). That uses a
+small model, but not a language model that writes text, no member's key and no
+AI provider: the model runs in a container of the operator's own, without
+access to the internet. It works in the background, after a note was saved, and
+saving never waits for it. It is off by default, and no search uses the vectors
+yet.

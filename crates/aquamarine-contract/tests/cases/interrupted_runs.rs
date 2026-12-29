@@ -29,14 +29,16 @@ const SERVER_ERROR: &str = "The run stopped because of a server error.";
 
 /// A model, and an MCP server, that answers what `answer` gives and leaves
 /// every other request without an answer until it is dropped.
-struct Holding {
-    port: u16,
+pub(super) struct Holding {
+    pub(super) port: u16,
     held: Arc<Mutex<Vec<(TcpStream, String)>>>,
     stop: Arc<AtomicBool>,
 }
 
 impl Holding {
-    fn new(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> Result<Self, String> {
+    pub(super) fn new(
+        answer: impl Fn(&str) -> Option<String> + Send + 'static,
+    ) -> Result<Self, String> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -62,7 +64,7 @@ impl Holding {
     }
 
     /// Waits until `count` requests that hold `text` are left unanswered.
-    fn holds(&self, text: &str, count: usize) -> Outcome {
+    pub(super) fn holds(&self, text: &str, count: usize) -> Outcome {
         wait_for(&format!("{count} requests with {text:?}"), || {
             let held = self.held.lock().unwrap();
             let found = held.iter().filter(|(_, body)| body.contains(text)).count();
@@ -71,7 +73,7 @@ impl Holding {
     }
 
     /// Answers the requests left unanswered that hold `text`.
-    fn release(&self, text: &str, json: &str) {
+    pub(super) fn release(&self, text: &str, json: &str) {
         let mut held = self.held.lock().unwrap();
         for (mut stream, _) in held.extract_if(.., |(_, body)| body.contains(text)) {
             respond(&mut stream, json);

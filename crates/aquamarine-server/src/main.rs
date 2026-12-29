@@ -2,7 +2,8 @@ use std::net::SocketAddr;
 use std::process::ExitCode;
 
 use aquamarine_server::{
-    Config, app, check, migrate, queue, sweep_files, warn_of_private_hosts, warn_of_push_settings,
+    Config, app, check, meaning, migrate, queue, sweep_files, warn_of_private_hosts,
+    warn_of_push_settings,
 };
 use sqlx::Executor;
 use sqlx::postgres::PgPoolOptions;
@@ -66,6 +67,7 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot listen on {}: {e}", config.bind))?;
     let worker = queue::start(pool.clone());
     sweep_files(pool.clone(), config.files.clone());
+    meaning::start(&pool, config.meaning).await?;
     tracing::info!(address = %config.bind, "listening");
     let served = axum::serve(
         listener,
