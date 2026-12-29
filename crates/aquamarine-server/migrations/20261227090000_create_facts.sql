@@ -40,9 +40,15 @@ CREATE TABLE fact_lines (
   written_at timestamp(6) without time zone NOT NULL,
   rules_at timestamp(6) without time zone,
   model_at timestamp(6) without time zone,
+  -- A line is put off, longer each time, before it is read.
+  tries smallint NOT NULL DEFAULT 0,
+  retry_at timestamp(6) without time zone,
   PRIMARY KEY (page_id, paragraph)
 );
 CREATE INDEX index_fact_lines_unread ON fact_lines (written_at) WHERE rules_at IS NULL;
 
 -- When the notes that a member wrote before were looked through, once.
-ALTER TABLE memberships ADD COLUMN facts_looked_back_at timestamp(6) without time zone;
+ALTER TABLE memberships
+  ADD COLUMN facts_looked_back_at timestamp(6) without time zone,
+  ADD COLUMN facts_look_back_tries smallint NOT NULL DEFAULT 0,
+  ADD COLUMN facts_look_back_retry_at timestamp(6) without time zone;

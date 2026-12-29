@@ -99,7 +99,7 @@ pub(crate) async fn page_saved(
         // The title says whether it is a day's note, and what its lines are.
         sqlx::query(
             "WITH gone AS (DELETE FROM facts WHERE page_id = $1) \
-             UPDATE fact_lines SET rules_at = NULL WHERE page_id = $1",
+             UPDATE fact_lines SET rules_at = NULL, tries = 0, retry_at = NULL WHERE page_id = $1",
         )
         .bind(page)
         .execute(&mut *conn)
@@ -363,42 +363,69 @@ async fn named(conn: &mut PgConnection, account: Uuid) -> Result<Named, ApiError
 const READABLE: &str = "p.kind = 'page' AND p.ciphertext IS NULL AND p.archived_at IS NULL \
      AND NOT p.template AND NOT p.draft";
 
-/// `FactsJob`, each minute: reads the lines that were left alone for a while,
-/// the newest first. Each note is a transaction of its own, so a job that stops
-/// half way leaves the rest for the next one.
-pub(crate) async fn read_due(pool: &PgPool) -> Result<(), Failure> {
-    let due: Vec<(Uuid, Uuid, Vec<String>)> = sqlx::query_as(&format!(
-        "SELECT account_id, page_id, array_agg(paragraph) FROM ( \
-           SELECT p.account_id, l.page_id, l.paragraph FROM fact_lines l \
-           JOIN pages p ON p.id = l.page_id \
-           WHERE l.rules_at IS NULL AND l.written_at <= $1 AND {READABLE} \
-           ORDER BY l.written_at DESC LIMIT {LINES}) due \
-         GROUP BY account_id, page_id ORDER BY account_id"
+/// When what was tried `tries` times is next due: in 2 minutes, then twice as
+/// long each time, up to a day and a half.
+fn retry_at(tries: &str) -> String {
+    format!("$1 + interval '1 minute' * power(2, least({tries} + 1, 11))")
+}
+
+/// Takes up to `most` lines that are due, the newest first, by note. Each is
+/// put off before it is read, so that whatever goes wrong with it, a panic or
+/// the job's time limit too, it can't be first again the next time.
+async fn take_due(
+    pool: &PgPool,
+    account: Option<Uuid>,
+    most: Option<i64>,
+) -> Result<Vec<(Uuid, Uuid, Vec<String>)>, sqlx::Error> {
+    let now = time::now();
+    // A save holds a note's lines in another order, so none is waited for.
+    sqlx::query_as(&format!(
+        "WITH due AS ( \
+           UPDATE fact_lines l SET tries = l.tries + 1, retry_at = {} \
+           FROM (SELECT p.account_id, l.page_id, l.paragraph FROM fact_lines l \
+             JOIN pages p ON p.id = l.page_id \
+             WHERE l.rules_at IS NULL AND l.written_at <= $2 \
+             AND (l.retry_at IS NULL OR l.retry_at <= $1) \
+             AND ($3::uuid IS NULL OR p.account_id = $3) AND {READABLE} \
+             ORDER BY l.written_at DESC LIMIT $4 FOR UPDATE OF l SKIP LOCKED) d \
+           WHERE l.page_id = d.page_id AND l.paragraph = d.paragraph \
+           RETURNING d.account_id, l.page_id, l.paragraph) \
+         SELECT account_id, page_id, array_agg(paragraph) FROM due \
+         GROUP BY account_id, page_id ORDER BY account_id",
+        retry_at("l.tries")
     ))
-    .bind(time::now() - TimeDelta::minutes(SETTLED_MINUTES))
+    .bind(now)
+    .bind(now - TimeDelta::minutes(SETTLED_MINUTES))
+    .bind(account)
+    .bind(most)
     .fetch_all(pool)
-    .await?;
-    let mut known: Option<(Uuid, Named)> = None;
-    let mut failed = None;
-    for (account, page, paragraphs) in due {
+    .await
+}
+
+/// `FactsJob`, each minute: reads the lines that were left alone for a while.
+/// Each note is a transaction of its own, so a job that stops half way leaves
+/// the rest for a later one.
+pub(crate) async fn read_due(pool: &PgPool) -> Result<(), Failure> {
+    let mut known: Option<(Uuid, Option<Named>)> = None;
+    for (account, page, paragraphs) in take_due(pool, None, Some(LINES)).await? {
         if known.as_ref().is_none_or(|(of, _)| *of != account) {
             let mut conn = pool.acquire().await?;
-            match named(&mut conn, account).await {
-                Ok(named) => known = Some((account, named)),
-                Err(error) => {
-                    tracing::error!(%account, ?error, "the names of a workspace could not be read");
-                    failed = Some(error);
-                    continue;
-                }
+            let found = named(&mut conn, account).await;
+            drop(conn);
+            if let Err(error) = &found {
+                tracing::error!(%account, ?error, "the names of a workspace could not be read");
+                take_due(pool, Some(account), None).await?;
             }
+            known = Some((account, found.ok()));
         }
-        let Some((_, named)) = &known else { continue };
+        let Some((_, Some(named))) = &known else {
+            continue;
+        };
         if let Err(error) = read_page(pool, (account, page), &paragraphs, named).await {
             tracing::error!(%page, ?error, "the facts of a note could not be read");
-            failed = Some(error);
         }
     }
-    failed.map_or(Ok(()), |error| Err(error.into()))
+    Ok(())
 }
 
 #[derive(FromRow)]
@@ -589,31 +616,49 @@ async fn save(
 }
 
 /// `FactsLookBackJob`: finds the lines that members wrote before their lines
-/// were kept, once for each member. A job that stops half way does the same
-/// notes again, and what it kept already stays as it is.
+/// were kept, once for each member. A member of whom a note fails is looked at
+/// again later: that does the same notes again, and what it kept already stays
+/// as it is.
 pub(crate) async fn look_back(pool: &PgPool) -> Result<(), Failure> {
-    let members: Vec<(Uuid, Uuid)> = sqlx::query_as(&format!(
-        "SELECT m.account_id, m.user_id FROM memberships m JOIN users u ON u.id = m.user_id \
-         WHERE m.facts_looked_back_at IS NULL AND NOT u.is_agent \
-         ORDER BY m.created_at, m.id LIMIT {MEMBERS}"
-    ))
-    .fetch_all(pool)
-    .await?;
-    for (account, user) in members {
-        look_back_for(pool, account, user).await?;
-        sqlx::query(
-            "UPDATE memberships SET facts_looked_back_at = $3 WHERE account_id = $1 AND user_id = $2",
-        )
-        .bind(account)
-        .bind(user)
+    for _ in 0..MEMBERS {
+        // Put off first, as in `take_due`.
+        let next: Option<(Uuid, Uuid)> = sqlx::query_as(&format!(
+            "UPDATE memberships SET facts_look_back_tries = facts_look_back_tries + 1, \
+               facts_look_back_retry_at = {} \
+             WHERE id = (SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id \
+               WHERE m.facts_looked_back_at IS NULL AND NOT u.is_agent \
+               AND (m.facts_look_back_retry_at IS NULL OR m.facts_look_back_retry_at <= $1) \
+               ORDER BY m.created_at, m.id LIMIT 1 FOR UPDATE OF m SKIP LOCKED) \
+             RETURNING account_id, user_id",
+            retry_at("facts_look_back_tries")
+        ))
         .bind(time::now())
-        .execute(pool)
+        .fetch_optional(pool)
         .await?;
+        let Some((account, user)) = next else { break };
+        match look_back_for(pool, account, user).await {
+            Ok(true) => {
+                sqlx::query(
+                    "UPDATE memberships SET facts_looked_back_at = $3 \
+                     WHERE account_id = $1 AND user_id = $2",
+                )
+                .bind(account)
+                .bind(user)
+                .bind(time::now())
+                .execute(pool)
+                .await?;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(%account, %user, %error, "a member's notes could not be looked through");
+            }
+        }
     }
     Ok(())
 }
 
-async fn look_back_for(pool: &PgPool, account: Uuid, user: Uuid) -> Result<(), Failure> {
+/// Whether all notes of the member could be looked through.
+async fn look_back_for(pool: &PgPool, account: Uuid, user: Uuid) -> Result<bool, sqlx::Error> {
     let now = time::now();
     let pages: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT x.id FROM pages x WHERE {} \
@@ -627,41 +672,49 @@ async fn look_back_for(pool: &PgPool, account: Uuid, user: Uuid) -> Result<(), F
     .bind(now - TimeDelta::days(BACK_DAYS))
     .fetch_all(pool)
     .await?;
+    let mut whole = true;
     for page in pages {
-        let mut tx = pool.begin().await?;
-        let note: Option<Note> = sqlx::query_as(
-            "SELECT id, body, edited_at FROM pages WHERE id = $1 AND ciphertext IS NULL FOR UPDATE",
-        )
-        .bind(page)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(note) = note.filter(|note| !marked_untrusted(&note.body)) else {
-            continue;
-        };
-        let since = line_changes::since(&mut tx, &note).await?;
-        let lines = placed(&note.body);
-        let stating = lines.iter().filter(|one| Reader::may_state(one.line.text));
-        let (paragraphs, written): (Vec<&str>, Vec<NaiveDateTime>) = stating
-            .map(|one| {
-                let at = since.get(one.line.text).copied();
-                (one.paragraph.as_str(), at.unwrap_or(note.edited_at))
-            })
-            .unzip();
-        sqlx::query(
-            "INSERT INTO fact_lines (page_id, paragraph, user_id, written_at) \
-             SELECT DISTINCT ON (paragraph) $1, paragraph, $4, written_at \
-             FROM unnest($2::text[], $3::timestamp[]) l (paragraph, written_at) \
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(page)
-        .bind(&paragraphs)
-        .bind(&written)
-        .bind(user)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
+        if let Err(error) = look_back_in(pool, page, user).await {
+            tracing::error!(%page, %error, "a note could not be looked through");
+            whole = false;
+        }
     }
-    Ok(())
+    Ok(whole)
+}
+
+async fn look_back_in(pool: &PgPool, page: Uuid, user: Uuid) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let note: Option<Note> = sqlx::query_as(
+        "SELECT id, body, edited_at FROM pages WHERE id = $1 AND ciphertext IS NULL FOR UPDATE",
+    )
+    .bind(page)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(note) = note.filter(|note| !marked_untrusted(&note.body)) else {
+        return Ok(());
+    };
+    let since = line_changes::since(&mut tx, &note).await?;
+    let lines = placed(&note.body);
+    let stating = lines.iter().filter(|one| Reader::may_state(one.line.text));
+    let (paragraphs, written): (Vec<&str>, Vec<NaiveDateTime>) = stating
+        .map(|one| {
+            let at = since.get(one.line.text).copied();
+            (one.paragraph.as_str(), at.unwrap_or(note.edited_at))
+        })
+        .unzip();
+    sqlx::query(
+        "INSERT INTO fact_lines (page_id, paragraph, user_id, written_at) \
+         SELECT DISTINCT ON (paragraph) $1, paragraph, $4, written_at \
+         FROM unnest($2::text[], $3::timestamp[]) l (paragraph, written_at) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(page)
+    .bind(&paragraphs)
+    .bind(&written)
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
 }
 
 #[derive(FromRow)]
