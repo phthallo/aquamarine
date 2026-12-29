@@ -80,9 +80,9 @@ export function ChannelList(props: { store: Store; route: string; page?: boolean
             let last: Channel;
             const channel = () => (last = listed().find((c) => c.id === id) ?? last);
             return (
-              <a href={`#/channels/${id}`} class="channel-row" aria-current={current() === id ? "page" : undefined} data-unread={channel().unread ? "" : undefined} data-off={channel().on ? undefined : ""}>
+              <a href={`#/channels/${id}`} class="tree-row channel-row" aria-current={current() === id ? "page" : undefined} data-unread={channel().unread ? "" : undefined} data-off={channel().on ? undefined : ""}>
                 <Hash size={16} aria-hidden="true" />
-                <span class="name">{nameOf(store(), channel())}</span>
+                <span class="title">{nameOf(store(), channel())}</span>
                 <Show when={channel().unread}><span class="presence-dot" aria-hidden="true" /><span class="sr-only">, unread</span></Show>
                 <Show when={!channel().on}><span class="sr-only">, off</span></Show>
               </a>
@@ -183,7 +183,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
           </Show>
           <div class="actions">
             <Show when={project()}>
-              <Button variant="ghost" class="channel-to" aria-label="Open in Lists" title="Open in Lists" onClick={() => props.nav.open("tasks/list", { filter: { project_id: props.id } })}><ListChecks aria-hidden="true" /><span>Open in Lists</span></Button>
+              <Button variant="outline" size="sm" class="channel-to" aria-label="Open in Lists" title="Open in Lists" onClick={() => props.nav.open("tasks/list", { filter: { project_id: props.id } })}><ListChecks aria-hidden="true" /><span>Open in Lists</span></Button>
             </Show>
             <Show when={people()}>{(p) => <WhoStack label="Used lately" max={PICTURES} people={p().recent.map((r) => ({ name: r.name, agent: r.kind === "agent" }))} />}</Show>
             <Show when={props.channel.on && !props.channel.read_only}>
@@ -195,7 +195,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
               </DropdownMenu>
             </Show>
             <Show when={board()}>
-              <Button class="channel-new" aria-label="New task" title="New task" onClick={() => boardNav.newTask({})}><Plus aria-hidden="true" /><span>New task</span></Button>
+              <Button size="sm" class="channel-new" aria-label="New task" title="New task" onClick={() => boardNav.newTask({})}><Plus aria-hidden="true" /><span>New task</span></Button>
             </Show>
           </div>
         </header>
