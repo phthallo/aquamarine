@@ -1,5 +1,5 @@
 import {
-  BookOpen, Box, CalendarDays, ChefHat, CreditCard, GraduationCap, Heart, Hourglass, Library, ListChecks, MapPin, Palette, Puzzle, Quote,
+  BookOpen, Box, CalendarDays, ChefHat, CreditCard, GraduationCap, Heart, Hourglass, Library, ListChecks, MapPin, MessageSquare, Palette, Puzzle, Quote,
   Star, Sun, Target, Users
 } from "lucide-solid";
 import type { Icon } from "./palette";
@@ -10,7 +10,8 @@ import type { NavItem } from "./sidebar";
 export const NAV: [string, string, Icon][] = [
   ["today", "Today", Sun],
   ["calendar", "Calendar", CalendarDays],
-  ["tasks", "Lists", ListChecks]
+  ["tasks", "Lists", ListChecks],
+  ["channels", "Channels", MessageSquare]
 ];
 
 // One link for every extension view that a collection's listing names.

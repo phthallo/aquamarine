@@ -2,12 +2,15 @@ import { createMemo, createSignal, createUniqueId, lazy, onCleanup, onMount, For
 import { Portal } from "solid-js/web";
 import { einkOn, onDisplayChange } from "../eink";
 import { Button } from "~/ui/button";
-import { mountScreen, useStore } from "../solid";
+import { mountScreen, useNow, useStore } from "../solid";
 import { searchKey } from "../keys";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
 import { attempt, finishTask, saveWithUndo } from "../notify";
+import { claimOf, silentSince, watchClaims } from "../claims";
+import { plainText } from "../markdown";
+import { WhoPicture } from "~/ui/who";
 import { openJournalEntry } from "../journal_link";
 import { pendingTask } from "../ai_session";
 import { PendingTaskRow, PendingTasks, pendingTasks, TaskChanges } from "./ai_inline";
@@ -21,7 +24,7 @@ import { BOX_VIEWS, VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskVi
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
-import { Archive, CalendarClock, ChevronDown, Download, FolderPlus, LayoutGrid, List, ListFilter, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
+import { Archive, CalendarClock, ChevronDown, Download, FolderPlus, LayoutGrid, List, ListFilter, MessageSquare, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
 import { DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
@@ -52,6 +55,10 @@ export interface TaskViewsOptions {
   // each change through `onSaved`; elsewhere the address holds it.
   saved?: string | undefined;
   onSaved?: (id: string | null) => void;
+  // The board in a project's channel: the project is the screen's own, not a
+  // filter to clear.
+  own?: boolean;
+  opened?: string | undefined;
   // Given by a pane whose settings menu opens the filters: the bar shows
   // while true, and the compact Filters toggle is left out.
   showFilter?: boolean;
@@ -64,6 +71,27 @@ export interface TaskViewsApi {
   show(route: string): boolean;
   // The search field, with the filter bar opened to show it.
   search(): HTMLInputElement | undefined;
+}
+
+// A move between columns completes or reopens the task as its column says,
+// and so does undoing it.
+export const moveWithUndo = (store: Store, task: Task, patch: Patch) =>
+  saveWithUndo(store, task, patch, (fields) => applyMove(store, store.tasks.get(store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`);
+
+// The agent that has a task, under what it last reported.
+function ClaimLine(props: { store: Store; task: Task }) {
+  const now = useNow();
+  return (
+    <Show when={claimOf(props.task.id)}>{(claim) => {
+      const said = () => silentSince(claim(), props.store, now()) ?? (claim().report ?? "").split("\n").filter((l) => !/^\s*(\||```)/.test(l)).map(plainText).filter(Boolean).join(" ");
+      return (
+        <div class="claim">
+          <Show when={said()}>{(text) => <p>{text()}</p>}</Show>
+          <span class="claim-agent"><WhoPicture name={claim().agent} agent size="sm" /><span>{claim().agent}</span></span>
+        </div>
+      );
+    }}</Show>
+  );
 }
 
 const SAVE_DELAY = 400;
@@ -139,10 +167,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     }
   }
 
-  // A drag between columns completes or reopens the task as its column says,
-  // and so does undoing it.
-  const move = (task: Task, patch: Patch) =>
-    saveWithUndo(props.store, task, patch, (fields) => applyMove(props.store, props.store.tasks.get(props.store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`);
+  const move = (task: Task, patch: Patch) => moveWithUndo(props.store, task, patch);
 
   // `tasks/view/<id>` is Lists with that saved view open.
   const [savedId, setSavedId] = createSignal<string | null>(props.saved ?? null);
@@ -208,6 +233,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     try { await run(); } finally { setPlanning(false); }
   }
   const selection = createListSelection();
+  watchClaims(props.store, store);
   // Snoozed tasks wake and the days of the filter move while it is open.
   const [now, setNow] = createSignal(Date.now());
   const ticker = setInterval(() => setNow(Date.now()), 60_000);
@@ -262,6 +288,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
             <OverflowMenu actions={[
               { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
               { label: "Replan", icon: RotateCcw, collapse: "full", ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) },
+              ...(filter().project_id && !savedId() && !store().pagesSealed && store().projects.has(String(filter().project_id)) ? [{ label: "Open channel", icon: MessageSquare, collapse: "never" as const, run: () => props.nav.go(`channels/${filter().project_id}`) }] : []),
               { label: "Routines", icon: Repeat, collapse: "full", run: () => props.nav.open("routines") },
               { label: "Saved views", icon: LayoutGrid, collapse: "full", run: () => props.nav.open("view") },
               ...(store().archivedProjects.length ? [{ label: "Archived projects", icon: Archive, collapse: "full" as const, run: () => archivedProjects(props.store) }] : []),
@@ -297,13 +324,13 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
       </Show>
       <Show when={!boxed()}><PendingTasks store={props.store} bulkKey="tasks" where={proposedHere} /></Show>
-      <Show when={filterActive(filter()) && tasks().length > 0 && drawn().length === 0}>
+      <Show when={!props.own && filterActive(filter()) && tasks().length > 0 && drawn().length === 0}>
         <NothingMatches words={filter().text} filters={filterActive({ ...filter(), text: "" })} onClear={!(showFilter() && filter().text.trim()) && (() => setFilter({ ...EMPTY_FILTER }))} />
       </Show>
       <Show when={owner() === "mine" && !filterActive(filter()) && tasks().length === 0 && allTasks().length > 0}>
         <EmptyState size="line" title="No tasks are yours or unassigned" action={<Button variant="link" size="sm" onClick={() => setOwner("everyone")}>Show everyone's</Button>} />
       </Show>
-      <Show when={allTasks().length > 0 || proposals().length > 0} fallback={
+      <Show when={props.own || allTasks().length > 0 || proposals().length > 0} fallback={
         <EmptyState title="No tasks yet" action={<Button size="sm" variant="outline" onClick={() => props.nav.newTask({})}>New task</Button>}>
           Tasks you add here, or write as <code>- [ ]</code> in a note, show up in this list.
         </EmptyState>
@@ -329,7 +356,9 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         onReorder={(_task, ids) => attempt(() => props.store.reorderTasks(ids))}
         onAdd={(patch) => props.nav.newTask(patch)}
         onNavigate={setAnchor}
-        cardExtra={(task) => <TaskChanges store={props.store} task={task} />}
+        cardExtra={(task) => <><Show when={shownView() === "kanban"}><ClaimLine store={props.store} task={task} /></Show><TaskChanges store={props.store} task={task} /></>}
+        agentOf={(task) => claimOf(task.id)?.agent}
+        opened={props.opened}
         cardNotice={(task) => <DraftNotice store={props.store} id={task.id} />}
         pageTitle={(id) => store().pages.get(id)?.title}
         onSource={(task) => openJournalEntry((route) => props.nav.go(route), task.page_id!, task.source_anchor)}

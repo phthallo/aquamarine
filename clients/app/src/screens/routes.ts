@@ -6,7 +6,7 @@ import * as today from "./today";
 
 export const ROUTE_NAMES: Record<string, string> = {
   today: "Today", tasks: "Lists", calendar: "Calendar", routines: "Routines", pages: "Notes", settings: "Settings",
-  collections: "Collections",
+  collections: "Collections", channels: "Channels",
   focus: "Focus", search: "Search", "server-stats": "Server stats", activity: "Activity", workflows: "Workflows and agents"
 };
 
@@ -39,7 +39,8 @@ const LOAD = {
   serverStats: () => import("./server_stats"),
   activity: () => import("./activity"),
   workflows: () => import("./workflows_screen"),
-  extensionView: () => import("../extensions/view")
+  extensionView: () => import("../extensions/view"),
+  channels: () => import("./channels")
 };
 
 // The module behind each top-level route, for preloading.
@@ -47,7 +48,7 @@ const ROUTE_MODULES: Record<string, keyof typeof LOAD> = {
   collections: "collections",
   today: "today", calendar: "calendar", pages: "pages", page: "pages", search: "search", tasks: "views", tag: "tag",
   routines: "routines", focus: "focus", settings: "settings", "server-stats": "serverStats", ext: "extensionView",
-  view: "savedView", activity: "activity", workflows: "workflows"
+  view: "savedView", activity: "activity", workflows: "workflows", channels: "channels"
 };
 
 export function preloadRoutes(paths: string[]) {
@@ -126,6 +127,7 @@ export function screenFor(store: Store, nav: Nav, path: string, main = false): S
   // `activity/<record type>/<id>` is one record's History.
   if (head === "activity") return lazyScreen(async () => (await LOAD.activity()).activityScreen(store, nav, path.split("/").slice(1)));
   if (head.split("?")[0] === "workflows") return lazyScreen(async () => (await LOAD.workflows()).workflowsScreen(store, nav, path.split("?")[1] ?? ""));
+  if (head === "channels") return lazyScreen(async () => (await LOAD.channels()).channelsScreen(store, nav, path));
   if (head === "server-stats") return lazyScreen(async () => (await LOAD.serverStats()).serverStatsScreen(store));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "pages" && id) return lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav, id));

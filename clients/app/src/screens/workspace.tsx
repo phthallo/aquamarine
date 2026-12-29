@@ -86,6 +86,7 @@ export function screenName(store: Store, given: Tab) {
   if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
   if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
   if (head === "project" && id) return store.projects.get(id)?.name || "Project";
+  if (head === "channels") return id === "general" ? "General" : id ? store.projects.get(id)?.name || ROUTE_NAMES.channels! : ROUTE_NAMES.channels!;
   if (head === "view") return id ? viewName(store, id) : "Saved views";
   if (head === "collections" && id) return collectionName(store, tab.route) ?? ROUTE_NAMES.collections!;
   if (head === "ext") {

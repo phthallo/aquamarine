@@ -81,9 +81,15 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
 
   const coreHint = (collection: CoreCollection) => collectionHint(keys(), props.copies, CORE, collection, "Not end-to-end encrypted");
 
+  // Turning it on for notes turns channels off and leaves what they hold.
+  const channelsStay = async () => {
+    const channels = await props.store.api.get<{ last_number: number }[]>("/channels").catch(() => []);
+    return channels.some((c) => c.last_number) ? " Messages in channels stay readable by the server." : "";
+  };
+
   async function encryptCore(collection: CoreCollection, name: string, body: string) {
     const ok = await confirm(`Encrypt ${name.toLowerCase()} end to end?`, {
-      body: `${collection === "pages" ? await keys().versionsMoved() : ""}${body} Every member's account key gets the key, and MCP clients and the AI assistant need a token that carries it. ${FALLBACK_NOTICE}`,
+      body: `${collection === "pages" ? await keys().versionsMoved() : ""}${body}${collection === "pages" ? await channelsStay() : ""} Every member's account key gets the key, and MCP clients and the AI assistant need a token that carries it. ${FALLBACK_NOTICE}`,
       action: "Encrypt"
     });
     if (!ok) return;

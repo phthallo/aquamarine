@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
-import { CalendarDays, Ellipsis, FileText, ListChecks, Plus, Sun } from "lucide-solid";
+import { CalendarDays, Ellipsis, FileText, ListChecks, MessageSquare, Plus, Sun } from "lucide-solid";
 import { IconButton } from "../ui/icon-button";
 import { tip } from "../ui/tip";
 import type { Icon } from "./palette";
@@ -9,6 +9,7 @@ import type { Icon } from "./palette";
 const LINKS: [string, string, Icon, string[]][] = [
   ["today", "Today", Sun, ["today"]],
   ["tasks", "Lists", ListChecks, ["tasks"]],
+  ["channels", "Channels", MessageSquare, ["channels"]],
   ["calendar", "Calendar", CalendarDays, ["calendar"]],
   ["pages", "Notes", FileText, ["pages", "page"]]
 ];
@@ -40,7 +41,7 @@ function keyboardUp(): Accessor<boolean> {
 }
 
 // The phone's main navigation along the bottom edge: links like the
-// sidebar's, with the capture button in the middle.
+// sidebar's, with the capture button among them.
 export function BottomNav(props: {
   route: string;
   trayOpen: boolean;
@@ -48,6 +49,8 @@ export function BottomNav(props: {
   // What waits in Needs you, in words (needsWords); "" for none. Today's
   // link shows a dot for it.
   needs?: string;
+  // The workspace can have no channels, as its notes are encrypted.
+  noChannels?: boolean;
 }) {
   const keyboard = keyboardUp();
   let capture!: HTMLButtonElement;
@@ -63,6 +66,7 @@ export function BottomNav(props: {
     queueMicrotask(() => { if (document.activeElement === document.body) capture.focus(); });
   });
   const head = () => props.route.split("/")[0];
+  const before = () => LINKS.slice(0, 3).filter(([route]) => route !== "channels" || !props.noChannels);
   const link = ([route, label, Glyph, current]: (typeof LINKS)[number]) => {
     const waiting = () => (route === "today" ? props.needs ?? "" : "");
     return (
@@ -73,9 +77,9 @@ export function BottomNav(props: {
   };
   return (
     <nav class="bottom-nav" aria-label="Main" data-bottom-chrome hidden={keyboard()} ref={(el) => onCleanup(trackHeight(el, "--bnav-h"))}>
-      <For each={LINKS.slice(0, 2)}>{link}</For>
+      <For each={before()}>{link}</For>
       <button type="button" class="capture" aria-label="Capture" aria-expanded={props.trayOpen ? "true" : head() === "today" ? undefined : "false"} ref={(el) => { capture = el; }} onClick={() => props.onCapture()}><span><Plus size={20} aria-hidden="true" /></span></button>
-      <For each={LINKS.slice(2)}>{link}</For>
+      <For each={LINKS.slice(3)}>{link}</For>
     </nav>
   );
 }

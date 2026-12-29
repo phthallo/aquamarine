@@ -24,6 +24,7 @@ export function followBottom(list: () => HTMLElement | undefined) {
       if (el) pinned = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR;
     },
     reveal,
+    atBottom: () => pinned,
     watch(el: HTMLElement) {
       const resized = new ResizeObserver(() => reveal());
       resized.observe(el);
