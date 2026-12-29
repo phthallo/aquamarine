@@ -3,7 +3,8 @@ name: Image
 # Builds the Rust server image (docker/server.Dockerfile) and pushes it to
 # ghcr.io, where Coolify pulls it. The production server never compiles.
 # The self-hosted runner's image (docker/runner.Dockerfile) is pushed beside
-# it as ghcr.io/phthallo/aquamarine-runner.
+# it as ghcr.io/phthallo/aquamarine-runner, and the service for search by
+# meaning (docker/meaning.Dockerfile) as ghcr.io/phthallo/aquamarine-meaning.
 on:
   push:
     # feat/rust-server until it merges: Coolify runs its sha tag from the cutover on.
@@ -198,6 +199,58 @@ jobs:
           # Other branches can't read a pull request's cache.
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=min,scope=runner' || '' }}
 
+  # The service for search by meaning (docker/meaning.Dockerfile). No job of
+  # the app's image or its deploy may need this one or the next: a failure
+  # here must not hold them up.
+  meaning-image:
+    name: Build and push the meaning image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/phthallo/aquamarine-meaning
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: image-meaning
+
+      - name: Build the service
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: |
+          cargo build --release --locked -p aquamarine-meaning
+          install -D target/release/aquamarine-meaning ci-out/aquamarine-meaning
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/meaning.Dockerfile
+          build-args: BIN_SOURCE=prebuilt
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha,scope=meaning
+          # Other branches can't read a pull request's cache.
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=min,scope=meaning' || '' }}
+
   image:
     name: Build and push the server image
     needs: [ web, server ]
@@ -368,3 +421,32 @@ jobs:
             sleep 5
           done
           echo "::error::production runs '${live:-nothing}' ten minutes after the deploy of $SHA started"; exit 1
+
+  # Moves the meaning image's `latest` once production runs this commit. When
+  # production already runs a newer one, that commit's own job moves it.
+  meaning-latest:
+    name: Tag the meaning image as latest
+    needs: [ meaning-image, deploy ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/phthallo/aquamarine-meaning
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the image
+        run: |
+          live=$(curl -fsS --retry 3 -m 10 https://is.underwhelm.ing/version | jq -r '.commit // empty')
+          if [ -n "$live" ] && [[ "$SHA" == "$live"* ]]; then
+            docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$SHA"
+          else
+            echo "::notice::production runs '${live:-nothing}', not $SHA; not moving latest"
+          fi
