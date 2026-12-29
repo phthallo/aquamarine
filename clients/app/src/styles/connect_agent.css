@@ -1,0 +1,7 @@
+/* "Connect an agent" (screens/connect_agent.tsx). */
+.connect-agent > * { min-width: 0; }
+.connect-agent :is(p, .field) { margin: 0; }
+.connect-agent .secret { display: flex; align-items: flex-start; gap: 8px; }
+.connect-agent .secret + p { margin-top: 8px; }
+.connect-agent .token { flex: 1; min-width: 0; white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .connect-agent .secret > button { min-width: 44px; min-height: 44px; } }
