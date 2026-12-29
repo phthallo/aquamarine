@@ -104,7 +104,7 @@ const SELECTED = [
   ":is(.segment, .ext-toggle) button[aria-pressed=\"true\"]", ".segment button[aria-checked=\"true\"]",
   ".choices label:has(input:checked)", ".checks.letters label:has(input:checked)", ".publish-pills button[aria-pressed=\"true\"]",
   ".steps .step.current", ".timeline .item.now", ".vfilter.active",
-  "[role=\"tab\"][aria-selected=\"true\"]:not(.tab, .wtab)", "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])",
+  "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])",
   ":is(.btn, .btn-quiet, .ui-key, .icon-btn)[aria-pressed=\"true\"]", "[data-variant=\"ghost\"][aria-pressed=\"true\"]"
 ].map((s) => `${E} ${s}`).join(",\n");
 // The row the keyboard or pointer is on. In .tz-list and the public pages'
@@ -188,10 +188,10 @@ ${E}[data-panels="flush"]:not([data-phone="on"]) .tiles { box-sizing: border-box
 ${E} :is(.head-field, .ai-pill-ask .composer-box) { background: var(--field-fill); }
 ${E} :is(.head-field:focus-within, .head-search:has(.head-results) .head-field, .head-search.phone .head-field, .ai-pill-ask .composer-box:focus-within) { background: var(--field-fill-on); }
 ${SELECTED} { background: none; box-shadow: inset 0 0 0 1.5px #000; color: #000; font-weight: 600; }
-/* A tab, a pane's pressed button and the sidebar's icons take a grey fill: a box there would sit
+/* A pane's pressed button and the sidebar's icons take a grey fill: a box there would sit
    against the pane's own outline. A pane with one widget has nothing to
    choose between, so its title is only bold. */
-${E} :is(.tab, .leaf.many .wtab)[aria-selected="true"], ${E} .leaf-head .icon-btn[aria-pressed="true"], ${E} .side-rail nav a[aria-current="page"] { background: #dddddd; box-shadow: none; color: #000; font-weight: 600; }
+${E} .leaf-head .icon-btn[aria-pressed="true"], ${E} .side-rail nav a[aria-current="page"] { background: #dddddd; box-shadow: none; color: #000; font-weight: 600; }
 ${E} .leaf:not(.many) .wtab { color: #000; font-weight: 600; }
 ${E} .side-rail nav :is(a, button.nav) { border-radius: var(--radius); }
 ${E} input[role="switch"] + * { background: #fff; border-color: #000; }

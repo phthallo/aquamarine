@@ -126,7 +126,7 @@ export function Tabs<T extends string>(props: {
         onAuxClick={(e) => { if (e.button === 1) props.onNewTab?.(own.id) }}>
         <Icon item={t()} size={16} />
         <Dot item={t()} />
-        <span class="tab-label">{t().label}</span>
+        <span data-bold={t().label}><span class="tab-label">{t().label}</span></span>
         <Marks item={t()} />
       </button>
     )

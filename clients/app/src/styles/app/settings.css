@@ -5,7 +5,7 @@
 .settings-tabs button { text-align: left; border: 0; background: none; padding: 5px 10px; border-radius: var(--radius); font-size: var(--text-base); color: var(--ink-2); cursor: pointer; }
 /* Hover only darkens the text, so it never reads as a second selected section. */
 @media (hover: hover) and (pointer: fine) { .settings-tabs button:hover { color: var(--ink); } }
-.settings-tabs button[aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); font-weight: 500; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.settings-tabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; text-decoration: underline 2px; text-underline-offset: 5px; }
 .settings-tab-group { display: flex; flex-direction: column; gap: 0; }
 .settings-tab-group + .settings-tab-group { margin-top: 10px; }
 .settings-tab-heading { padding: 4px 10px 2px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
@@ -127,7 +127,8 @@
 :is(.segment, .ext-toggle) { display: inline-flex; flex-wrap: wrap; gap: var(--segment-gap); padding: var(--segment-pad); }
 :is(.segment, .ext-toggle) button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; min-width: 32px; border: 1px solid transparent; border-radius: var(--radius); background: none; padding: var(--segment-item-pad); font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); cursor: pointer; white-space: nowrap; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { :is(.segment, .ext-toggle) button:not(:disabled, [aria-pressed="true"]):hover { background: var(--state-hover); color: var(--ink); } }
-:is(.segment, .ext-toggle) button[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+:is(.segment, .ext-toggle) button[aria-pressed="true"],
+:root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"][aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); font-weight: 500; box-shadow: inset 0 0 0 1px var(--line-strong); }
 :is(.segment, .ext-toggle) button:disabled { color: var(--ink-3); cursor: default; }
 
 /* Kit: ui/stepper.tsx and ui/progress.tsx. */

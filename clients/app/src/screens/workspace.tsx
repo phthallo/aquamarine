@@ -666,7 +666,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                 onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); closeTab(i()); } }}
                 {...draggable({ type: "tab", index: i() }, () => tabName(tab))}
               >
-                <span class="label">{(tick(), s(), tabName(tab))}</span>
+                <span class="label" data-bold={(tick(), s(), tabName(tab))}>{(tick(), s(), tabName(tab))}</span>
               </button>
               {/* A tablist holds only tabs: the pointer's close target is left
                   out of the tab order and the tree, and Delete on the tab closes it. */}
@@ -943,7 +943,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                     onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); remove(); } else widgetKeys(e, leaf, index()); }}
                     {...draggable(() => ({ type: "widget", leaf, index: index() }), () => widgetTitle(store, w))}
                   >
-                    <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
+                    <span class="title" data-bold={(tick(), s(), widgetTitle(store, w))}>{(tick(), s(), widgetTitle(store, w))}</span>
                   </button>
                   {/* With one widget the pane's own Close pane button closes it. */}
                   <Show when={widgets().length > 1}>
