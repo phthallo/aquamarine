@@ -2,7 +2,7 @@
 
 ## Summary
 
-When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked. The rules can be wrong, so each of these facts is unsure, and none changes or hides another. The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. The app lists them as "From your notes", where the member can take out one that is wrong with "Not right". There is no setting. Nothing here changes a note, a record or a task.
+When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked. The rules can be wrong, so each of these facts is unsure, and none changes or hides another. One that a newer line may have made untrue [has a mark](#possibly-out-of-date) for the assistant. The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. The app lists them as "From your notes", where the member can take out one that is wrong with "Not right". There is no setting. Nothing here changes a note, a record or a task.
 
 ## The simple case
 
@@ -63,6 +63,22 @@ A project with a name of one word has to be linked or called a project, as "Dinn
 **Dates.** `said_on` is the day the line was written, as far as the note's earlier versions tell, or else the day of the note's last edit. `from` and `to` come only from words in the line, such as "since 2024", "on 3 March" or "until Monday", or from the day of a daily note for something that changed on it. A date that doesn't exist, or is more than 100 years away, is no date.
 
 **Lines that disagree.** All are given, the newest first. "I live in Sydney" in one note and "I moved to Hobart" in a later one are two facts, and neither ends the other. Lines that say the same with the same dates are one fact, with the newest line as its source. A fact whose own last day has passed has `earlier`: "Away until Monday" has it on Tuesday. One that begins later has `coming`.
+
+### Possibly out of date
+
+A fact from an older line can stop being true when something else changes. `about` then gives it with [`maybe_outdated`](about.md#facts): since when, and because of what. It is worked out from the lines each time, with no model, and the app doesn't show it.
+
+| After a change of | These may be out of date |
+|---|---|
+| `lives_in` | `goes_to`, `commutes_by`, `habit_on`, `works_at`, `studies_at` |
+| `works_at` | `job`, `commutes_by`, `habit_on` |
+| `studies_at` | `commutes_by`, `habit_on` |
+
+- The two are about the same person. The newer line says that something happened ("moved to", "started at", "got a job at", "started studying at"), or gives another value than a line before it: "I live in Hobart" after "I live in Sydney". A first "I live in Hobart" marks nothing.
+- The change came after the last line that states the older fact, and after the day that fact began, if it has one. The change is on the day that its line gives, or else on the day the line was written. So a gym written down two days after the move has no mark.
+- When several lines give the new home, the first has the date. When there were several changes, the last counts.
+- A line with an end, such as "I live in Hobart until March" or "I left my job at Acme", marks nothing. A fact that ended has no mark.
+- The mark goes with the newer line.
 
 ### The list
 
