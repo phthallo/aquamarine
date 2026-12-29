@@ -23,6 +23,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-failed-after-acting", failed_after_acting),
     case("ai/workflows-retry-job-failed", retry_job_failed),
     case("ai/workflows-late-change", late_change),
+    case("ai/workflows-goes-on", goes_on),
 ];
 
 const SERVER_ERROR: &str = "The run stopped because of a server error.";
@@ -756,4 +757,66 @@ fn late_change(env: &Env) -> Outcome {
         ));
     }
     shows(&ws, &milk, &run, SERVER_ERROR, false)
+}
+
+/// A run whose server died in its last step goes on there in its retry: the
+/// steps before it are neither asked for nor saved again, and what they
+/// changed is the retry's.
+fn goes_on(env: &Env) -> Outcome {
+    let (first, back) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (asked, answers) = (first.clone(), back.clone());
+    let model = Holding::new(move |body| {
+        let first = body.contains("Sum up the news.");
+        asked.fetch_add(usize::from(first), Ordering::Relaxed);
+        (first || answers.load(Ordering::Relaxed)).then(|| DONE.into())
+    })?;
+    let ws = enabled(env)?;
+    provider(&ws, model.port)?;
+    let news = ws.create(
+        "/workflows",
+        json!({ "name": "News", "level": "auto", "steps": [
+            { "kind": "ai", "instructions": "Sum up the news." },
+            { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Buy milk" } },
+            { "kind": "ai", "instructions": "Close the day." },
+        ] }),
+    )?;
+    let _busy = Busy::new(env)?;
+
+    let server = another_server()?;
+    let failed = start(&ws, &news)?;
+    model.holds("Close the day.", 1)?;
+    drop(server);
+    age_beats(env, &[&failed])?;
+    let _server = another_server()?;
+    finished(&ws, &failed)?.same("/error", json!(SERVER_ERROR))?;
+    back.store(true, Ordering::Relaxed);
+    run_job(env, "WorkflowGoOnJob", json!({ "run_id": failed }))?;
+
+    let runs = ws.get(&format!("/workflows/{news}/runs"))?;
+    let retry = runs.at("/0/id").as_str().ok_or("no retry")?.to_string();
+    finished(&ws, &retry)?.same("/status", json!("done"))?;
+    let runs = ws.get(&format!("/workflows/{news}/runs"))?;
+    runs.same("/0/retry_of", json!(failed))?;
+    runs.same("/0/went_on_from", json!(3))?;
+    runs.same("/0/actions/0/status", json!("applied"))?;
+    runs.same("/0/actions/1", Value::Null)?;
+    runs.same("/1/went_on_from", json!(3))?;
+    runs.same("/1/actions", json!([]))?;
+    runs.same("/2", Value::Null)?;
+    let left: (i64, i64) = env.scalar(
+        sqlx::query_scalar(
+            "SELECT ((SELECT count(*) FROM tasks WHERE account_id = $1), \
+             (SELECT count(*) FROM ai_runs WHERE account_id = $1 AND steps_done IS NOT NULL))",
+        )
+        .bind(ws.account_id),
+    )?;
+    match (left, first.load(Ordering::Relaxed)) {
+        ((1, 0), 1) => Ok(()),
+        (left, asked) => Err(format!(
+            "[tasks, runs with stored steps] is {left:?}, and step 1 was asked {asked} times"
+        )),
+    }
 }

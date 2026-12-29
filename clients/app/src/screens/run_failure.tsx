@@ -62,6 +62,7 @@ export function RunFailure(props: { run: AiRun; store?: Store | undefined; retry
           <Show when={retry()}>{(again) => <>{(error() || fixOf(props.run)) && " "}<button type="button" class="link ai-link" onClick={() => again()()}>Try again</button></>}</Show>
         </p>
       </Show>
+      <Show when={!props.run.retry_of && props.run.went_on_from}>{(step) => <p class="hint">A later run went on from step {step()}.</p>}</Show>
       <details class="ai-args" open={failure()?.cause === "refused"} onToggle={(e) => setOpened(e.currentTarget.open)}>
         <summary>Details</summary>
         <dl>

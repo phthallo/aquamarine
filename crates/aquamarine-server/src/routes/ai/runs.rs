@@ -462,6 +462,13 @@ async fn of_rows(
         json["retry_of"] = run.context.get("retry_of").cloned().unwrap_or(Value::Null);
         json["nothing_new"] =
             json!(run.status == RunStatus::Done && whats_new::found_nothing(&run.context));
+        // On both runs of a retry that went on after the finished steps: the
+        // number of its first step.
+        json["went_on_from"] = run
+            .context
+            .get(agent::WENT_ON)
+            .cloned()
+            .unwrap_or(Value::Null);
         json["retrying"] = json!(run.context.get("retrying") == Some(&Value::Bool(true)));
     }
     Ok(out)

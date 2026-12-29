@@ -260,7 +260,8 @@ fn projects_listing(projects: &[(Uuid, String, Vec<String>)]) -> String {
 }
 
 /// The context key of a run that called a tool of another service at once
-/// that is not known to only read.
+/// that is not known to only read: the number of the last step that did, or
+/// true for a run that saves no `steps_done`.
 pub(crate) const CALLED_SERVICE: &str = "called_service";
 
 /// The context key of a run performed by a server that writes
@@ -268,6 +269,10 @@ pub(crate) const CALLED_SERVICE: &str = "called_service";
 /// an older server may have performed the run. A keyed run, which is never
 /// retried, gets none: it may hold only what `workflow_keys` lists.
 pub(crate) const MARKS_CALLS: &str = "marks_calls";
+
+/// The context key of a retry that goes on after the finished steps of the
+/// run that failed, and of that run: the number of the retry's first step.
+pub(crate) const WENT_ON: &str = "went_on_from";
 
 /// Whether a run answers from the notes first (G34): a question the app
 /// asked with `search_first`, not one a workflow, a key or a client limited
@@ -336,6 +341,14 @@ pub(crate) async fn forget_sealed_text(
     let Some(Value::Object(context)) = context else {
         return Ok(());
     };
+    // A failed run's go once it has no retry (`workflows::ended`).
+    sqlx::query(
+        "UPDATE ai_runs SET steps_done = NULL WHERE id = $1 AND steps_done IS NOT NULL \
+         AND status IN ('done', 'cancelled')",
+    )
+    .bind(run)
+    .execute(&mut *conn)
+    .await?;
     member_memory::forget(conn, run).await?;
     if [
         "memory",
@@ -712,6 +725,7 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value, why: GaveUp) {
         if stopped.rows_affected() > 0 {
             if why == GaveUp::ServerStopped {
                 workflows::retry_later(&mut tx, run).await?;
+                workflows::tell_no_retry(&mut tx, run).await?;
             }
             workflows::ended(&mut tx, run).await?;
         }
@@ -734,16 +748,23 @@ const NOBODY_HERE: &str = "Nobody is here to answer or see this. Decide for your
 /// because the run had read encrypted data.
 const HELD_AFTER_READ: &str = "\n\nWaits for you: this run read encrypted data.";
 
-/// `run!`.
+/// `run!`. Only a run whose finished steps may be stored starts with a list
+/// of them: without one, none is saved ([`save_steps`]).
 async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
     let row = sqlx::query(&format!(
         "UPDATE ai_runs SET context = CASE WHEN context ? 'keyed' THEN context \
-         ELSE context || '{{\"{MARKS_CALLS}\": true}}' END \
-         WHERE id = $1 AND status = 'running' AND transcript = '[]'::jsonb \
-         RETURNING {RUN_COLUMNS}"
+         ELSE context || '{{\"{MARKS_CALLS}\": true}}' END, \
+         steps_done = CASE WHEN context ? '{WENT_ON}' THEN steps_done \
+         WHEN context ? 'steps' AND NOT context -> 'steps' @> $2 \
+         AND NOT context ?| array['replay', 'device_read', 'device_loop', 'keyed'] \
+         THEN '{{\"outputs\": [], \"actions\": []}}'::jsonb END \
+         WHERE id = $1 AND status = 'running' \
+         AND (transcript = '[]'::jsonb OR context ? '{WENT_ON}') \
+         RETURNING {RUN_COLUMNS}, steps_done -> 'outputs' AS outputs"
     ))
     .bind(id)
+    .bind(json!([{ "tool": whats_new::TOOL }]))
     .fetch_optional(&mut *conn)
     .await?;
     let Some(row) = row else { return Ok(()) };
@@ -754,10 +775,17 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut shown = Vec::new();
     let mut at = RunFailure::default();
     let steps = steps_of(&run.context);
+    let outputs: Option<sqlx::types::Json<Vec<String>>> = row.try_get("outputs")?;
+    let outputs = outputs.map_or_else(Vec::new, |json| json.0);
     // A workflow's fixed step runs its one tool and reaches no model.
     let outcome = match step {
+        // Sealing a collection emptied them while the run waited for its job.
+        _ if outputs.is_empty() && run.context.contains_key(WENT_ON) => {
+            Err(Stop::Broken("the finished steps are gone"))
+        }
         None if let Some(steps) = steps => {
-            boxed(|| run_steps(pool, &run, &steps, &mut transcript, &mut shown, &mut at)).await
+            let (transcript, shown, at) = (&mut transcript, &mut shown, &mut at);
+            boxed(|| run_steps(pool, &run, &steps, outputs, transcript, shown, at)).await
         }
         Some(Err(message)) => Err(Stop::Provider(message.into())),
         Some(Ok(step)) => {
@@ -816,11 +844,13 @@ async fn blame_sign_in(pool: &PgPool, user: Uuid, tool: &str, error: &str, at: &
 /// its reply. The first step that fails stops the run, with the outputs
 /// before it in the error, and `at` says which step that is. What "Get what's
 /// new" read goes to every AI step after it, after the step's own words, and
-/// never into a tool's arguments: only its count does.
+/// never into a tool's arguments: only its count does. `outputs` are those of
+/// the steps that an earlier run finished, which this one goes on after.
 async fn run_steps(
     pool: &PgPool,
     run: &Run,
     steps: &[WorkflowStep],
+    mut outputs: Vec<String>,
     transcript: &mut Vec<Value>,
     shown: &mut Vec<Value>,
     at: &mut RunFailure,
@@ -842,12 +872,13 @@ async fn run_steps(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let by = (run.id, run.user_id, run.account_id);
-    let mut outputs: Vec<String> = Vec::new();
     let mut news: Option<whats_new::Given> = None;
     // The first step, from 1, whose output can hold what the run read outside.
-    let mut outside_since: Option<usize> = None;
+    // Which of the earlier run's steps read it is not known, so all count.
+    let mut outside_since: Option<usize> =
+        (!outputs.is_empty() && Outside::of_context(&run.context).any()).then_some(1);
     let failed = workflow_steps::stopped;
-    for step in steps {
+    for step in steps.iter().skip(outputs.len()) {
         still_running(pool, run.id).await?;
         *at = RunFailure {
             step: Some(outputs.len() + 1),
@@ -954,12 +985,36 @@ async fn run_steps(
             }
         };
         outputs.push(output);
+        // The run ends after its last step, with nothing left to go on to.
+        if outputs.len() < steps.len() {
+            save_steps(pool, run.id, &outputs).await?;
+        }
     }
     let mut reply = workflow_steps::reply(&outputs);
     if let Some(news) = &news {
         reply.push_str(&news.settled(pool, run.id).await?);
     }
     Ok((reply, None))
+}
+
+/// Saves the finished steps of the run `id` for its retry. Not after a gap,
+/// so that what was emptied or was too long stays out for good.
+async fn save_steps(pool: &PgPool, id: Uuid, outputs: &[String]) -> Result<(), sqlx::Error> {
+    let chars: usize = outputs.iter().map(|output| output.chars().count()).sum();
+    sqlx::query(
+        "UPDATE ai_runs r SET steps_done = CASE WHEN $4 THEN r.steps_done || '{\"full\": true}' \
+         ELSE jsonb_build_object('outputs', $2::jsonb, 'actions', (SELECT \
+         COALESCE(jsonb_agg(a.id), '[]') FROM ai_actions a WHERE a.ai_run_id = r.id)) END \
+         WHERE r.id = $1 AND r.status = 'running' \
+         AND jsonb_array_length(r.steps_done -> 'outputs') = $3 - 1",
+    )
+    .bind(id)
+    .bind(json!(outputs))
+    .bind(i32::try_from(outputs.len()).unwrap_or(i32::MAX))
+    .bind(chars > OUTPUTS_CHARS)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// The run's context as its row has it now, with what it has read.
@@ -1158,7 +1213,7 @@ async fn end(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, \
          blocks = $8, context = context - ARRAY['device_note_reads', 'device_off_hours'], \
-         read_service = $9 OR context ? 'whats_new', \
+         read_service = $9 OR context ?| array['whats_new', $11], \
          failure = $10 WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
@@ -1171,6 +1226,7 @@ async fn end(
     .bind(Value::Array(shown))
     .bind(read_service)
     .bind(failure)
+    .bind(WENT_ON)
     .execute(&mut *tx)
     .await?;
     forget_sealed_text(&mut tx, id).await?;
@@ -4590,7 +4646,8 @@ async fn handle(
         // retry, no longer calls it.
         if tool.kind() == Kind::Remote {
             let marked = sqlx::query(&format!(
-                "UPDATE ai_runs SET context = context || '{{\"{CALLED_SERVICE}\": true}}' \
+                "UPDATE ai_runs SET context = context || jsonb_build_object('{CALLED_SERVICE}', \
+                 COALESCE(to_jsonb(jsonb_array_length(steps_done -> 'outputs') + 1), 'true')) \
                  WHERE id = $1 AND status = 'running'"
             ))
             .bind(run.id)
@@ -6539,7 +6596,8 @@ fn each_string(value: &mut Value, line: bool, change: &mut impl FnMut(&mut Strin
 /// the note or record it was made from and when the device read it. The
 /// device sends milliseconds, so the record's own `updated_at` is kept when
 /// it is the same instant, as the comparisons of `actions` and
-/// `carry_siblings` need.
+/// `carry_siblings` need. A run that went on after another one's steps may have
+/// read the note since that one began.
 pub(super) async fn propose(
     conn: &mut PgConnection,
     by: (Uuid, Uuid, Uuid),
@@ -6562,7 +6620,9 @@ pub(super) async fn propose(
          CASE WHEN (SELECT r.context ? 'replay' FROM ai_runs r WHERE r.id = $1) \
           THEN 'tried' ELSE 'proposed' END, $8, $8, \
          CASE WHEN $11::timestamp IS NULL THEN \
-          (SELECT LEAST(p.updated_at, r.created_at) FROM pages p, ai_runs r \
+          (SELECT LEAST(p.updated_at, r.created_at, (SELECT f.created_at FROM ai_runs f \
+            WHERE r.context ? $12 AND f.id = (r.context ->> 'retry_of')::uuid)) \
+           FROM pages p, ai_runs r \
            WHERE p.account_id = $3 AND p.id = $9 AND r.id = $1) \
          ELSE COALESCE(( \
           SELECT x.updated_at FROM (SELECT updated_at FROM pages WHERE account_id = $3 AND id = $10 \
@@ -6585,6 +6645,7 @@ pub(super) async fn propose(
     .bind(page)
     .bind(device_read.map(|(record, _)| record))
     .bind(device_read.map(|(_, read_at)| read_at))
+    .bind(WENT_ON)
     .fetch_one(&mut *conn)
     .await
 }
