@@ -37,6 +37,7 @@ pub(super) use found::search;
 use versions::{Overwrite, VERSION, version_of};
 
 use super::browser::results;
+use super::endpoint::channel_tools;
 use super::history;
 use super::toolbox::RESULT_LIMIT;
 use crate::changes::Changes;
@@ -166,6 +167,10 @@ pub(super) const MCP_TOOLS: &[&str] = &[
     "ask_agent",
     "notifications_list",
     "notifications_read",
+    channel_tools::READ,
+    channel_tools::POST,
+    channel_tools::WAIT,
+    channel_tools::CLAIM,
 ];
 /// Tools only the app's own AI is given; MCP clients never see them.
 pub(super) const AI_TOOLS: &[&str] = &[
@@ -1002,6 +1007,9 @@ pub(super) fn tools() -> Vec<Tool> {
             &["title", "cards"],
         ),
     ]
+    .into_iter()
+    .chain(channel_tools::tools())
+    .collect()
 }
 
 /// Runs one tool. A refusal the API would answer with a 4xx status is the

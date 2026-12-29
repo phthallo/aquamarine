@@ -29,6 +29,7 @@ pub mod calendar_feeds;
 pub mod capture_token;
 pub mod captures;
 pub mod changelog;
+pub mod channels;
 pub(crate) mod client_ids;
 pub mod community;
 pub mod connections;

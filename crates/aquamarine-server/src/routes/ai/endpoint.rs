@@ -54,6 +54,8 @@ use crate::routes::{
 };
 use crate::{ApiError, AppState, params, preferences, time};
 
+pub(super) mod channel_tools;
+
 const URI_PREFIX: &str = "aquamarine://";
 /// `aquamarine://activity`: the newest page of Activity.
 const ACTIVITY: &str = "activity";
@@ -760,12 +762,19 @@ impl ServerHandler for Handler {
         let writer = caller.session.writer();
         let reply = changes::as_writer(writer, async {
             match tool {
+                Served::Core(tool) if channel_tools::has(tool.name) => {
+                    let gone = context.ct.cancelled();
+                    channel_tools::call(&caller, tool.name, &args, gone).await
+                }
                 Served::Core(tool) => call(&caller, &tool, args).await,
                 Served::Extension(declared) => call_extension(&caller, &declared, args).await,
             }
         })
         .await;
-        let (reply, also) = reply.map_err(internal)?;
+        let (reply, mut also) = reply.map_err(internal)?;
+        if !reply.error && !channel_tools::has(&name) {
+            also.extend(channel_tools::unread(&caller).await);
+        }
         tool_result(caller.readable_reply(reply), also)
     }
 

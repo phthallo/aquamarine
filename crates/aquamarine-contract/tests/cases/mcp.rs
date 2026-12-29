@@ -110,6 +110,10 @@ const ALL_TOOLS: &[&str] = &[
     "notifications_read",
     "notes_add_card",
     "notes_edit_canvas",
+    "channel_read",
+    "channel_post",
+    "channel_wait",
+    "tasks_claim",
 ];
 
 pub(super) fn post(
@@ -459,6 +463,8 @@ fn scopes(env: &Env) -> Outcome {
             json!("search"),
             json!("about"),
             json!("activity_list"),
+            json!("channel_read"),
+            json!("channel_wait"),
         ]
     {
         return Err(format!("a read:tasks token lists {listed:?}"));
