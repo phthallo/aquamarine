@@ -1103,7 +1103,27 @@ fn lost_task_edited_here(env: &Env) -> Outcome {
         });
     });
 
+    // The pull queues the push of the edits before it writes the task. With that
+    // push answered first, as in `lost_task_sent_during_a_sync`, the priority
+    // would only come with the next pull.
+    let held = super::trigger(
+        env,
+        ("contract_hold_push", "queue_jobs"),
+        "BEFORE INSERT",
+        &format!(
+            "IF NEW.args ->> 'record_id' = '{task}' THEN \
+             NEW.run_at = NEW.run_at + interval '1 hour'; END IF;"
+        ),
+    )?;
     pull(env, connection)?;
+    drop(held);
+    env.exec(
+        sqlx::query(
+            "UPDATE queue_jobs SET run_at = now() AT TIME ZONE 'UTC' \
+             WHERE args ->> 'record_id' = $1 AND failed_at IS NULL",
+        )
+        .bind(task.clone()),
+    )?;
     let here = |title: &str| -> Outcome {
         let has = fields(env, &task)?;
         let expected = (
