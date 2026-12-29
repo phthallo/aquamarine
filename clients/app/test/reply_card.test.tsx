@@ -95,7 +95,7 @@ describe("A reply in Needs you", () => {
   });
 
   it("goes on to the run's next card once it is sent, with the draft in full and no Tomorrow meanwhile", async () => {
-    const page = await open(() => page.sent(), false, [{ kind: "question", id: "r9", at: "2026-12-21T07:00:00Z", workflow_name: "Inbox", question: { text: "Which project?", options: ["Home"] }, conversation_id: "c9" }]);
+    const page = await open(() => page.sent(), false, [{ kind: "to_start", id: "e9", at: "2026-12-21T07:00:00Z", workflow_id: "w9", workflow_name: "Weekly review", page_id: null }]);
     await vi.waitFor(() => button(page.el, "10 minutes").click());
     await wait(600);
     expect(page.el.querySelector(".needs-bar p")!.textContent).toBe("1 of 2");
@@ -108,7 +108,7 @@ describe("A reply in Needs you", () => {
     expect(page.sends).toHaveLength(1);
     expect(page.el.querySelector(".needs-bar p")!.textContent).toBe("2 of 2");
     expect(page.el.querySelector(".needs-done")!.textContent).toBe("Sent to Priya in #studioEdit or delete in Slack");
-    expect(document.activeElement?.textContent).toBe("Which project?");
+    expect(document.activeElement?.textContent).toContain("Weekly review");
   });
 
   it("sends nothing after Undo, a closed page or a lost connection during the wait", async () => {
