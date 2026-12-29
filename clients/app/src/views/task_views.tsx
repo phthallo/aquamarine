@@ -60,6 +60,11 @@ export interface ViewOptions {
   cardExtra?: (task: Task) => JSX.Element;
   // Drawn under every card, compact ones too, such as "Not saved".
   cardNotice?: (task: Task) => JSX.Element;
+  // The agent that has the task, named with its details; the board says more
+  // of it in `cardExtra`.
+  agentOf?: (task: Task) => string | undefined;
+  // The task whose thread is open beside the view.
+  opened?: string | undefined;
   // A note's title, for the journal link on tasks made from a journal entry.
   pageTitle?: (id: string) => string | undefined;
   onSource?: (task: Task) => void;
@@ -93,6 +98,8 @@ interface Ctx {
   onNavigate?: ((day: string) => void) | undefined;
   cardExtra?: ((task: Task) => JSX.Element) | undefined;
   cardNotice?: ((task: Task) => JSX.Element) | undefined;
+  agentOf?: ((task: Task) => string | undefined) | undefined;
+  opened: string | undefined;
   pageTitle?: ((id: string) => string | undefined) | undefined;
   onSource?: ((task: Task) => void) | undefined;
   filtered: boolean;
@@ -136,7 +143,7 @@ const GROUP_CAP = 5;
 // Board columns scroll on their own, so they render less at a time.
 const COLUMN_PAGE = 50;
 
-const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
+export const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WORKLOAD: [string, number][] = [["XS", 15], ["S", 30], ["M", 60], ["L", 120], ["XL", Infinity]];
 
@@ -165,6 +172,8 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       onNavigate: props.onNavigate,
       cardExtra: props.cardExtra,
       cardNotice: props.cardNotice,
+      agentOf: props.agentOf,
+      opened: props.opened,
       pageTitle: props.pageTitle,
       onSource: props.onSource,
       proposed: new Set(proposed().map((t) => t.id)),
@@ -608,7 +617,7 @@ function card(task: Task, ctx: Ctx, options: CardOptions = {}): JSX.Element {
   const compact = options.compact ?? false;
   if (!cache) return drawCard(() => ({ task, ctx, options }), compact);
   const project = ctx.projects.find((p) => p.id === task.project_id);
-  const deps = [task, ctx.view, !!ctx.settling?.has(task.id), options.showDay ?? true, options.groupDay, ctx.today, ctx.tz, ctx.timeFormat, project, (task.tags ?? []).map((t) => ctx.tagColors[t] ?? "").join(" "), journalLabel(task, ctx), ctx.project, ctx.onOpen, ctx.onToggle, ctx.onMove, ctx.onReorder, ctx.onSource, ctx.cardExtra, ctx.cardNotice];
+  const deps = [task, ctx.view, !!ctx.settling?.has(task.id), options.showDay ?? true, options.groupDay, ctx.today, ctx.tz, ctx.timeFormat, project, (task.tags ?? []).map((t) => ctx.tagColors[t] ?? "").join(" "), journalLabel(task, ctx), ctx.project, ctx.opened === task.id, ctx.onOpen, ctx.onToggle, ctx.onMove, ctx.onReorder, ctx.onSource, ctx.cardExtra, ctx.cardNotice, ctx.agentOf];
   const key = `${task.id} ${compact}`;
   const kept = cache.rows.get(key);
   // A task shown twice in one view gets a second row of its own.
@@ -652,6 +661,7 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
       data-task-id={id}
       data-settling={settling() ? "" : undefined}
       data-ref={`task:${id}`}
+      data-opened={ctx().opened === id ? "" : undefined}
       onClick={() => ctx().onOpen?.(task())}
       {...(ctx().onMove || ctx().onReorder ? { "data-lift": "", ...draggable({ type: "task", task_id: id }, () => task().title) } : {})}
     >
@@ -686,7 +696,8 @@ interface MetaWhere { showDay: boolean; compact: boolean; groupDay: string | und
 // first tag and the journal entry it came from.
 function lineOf(task: Task, ctx: Ctx, where: MetaWhere): MetaItem[] {
   const source = ctx.onSource ? journalLabel(task, ctx) : null;
-  const parts: MetaItem[] = partsOf(task, ctx, where);
+  const agent = ctx.agentOf?.(task);
+  const parts: MetaItem[] = [...(agent ? [{ kind: "text" as const, text: agent }] : []), ...partsOf(task, ctx, where)];
   return source ? [...parts, { kind: "source", text: source, onOpen: () => ctx.onSource!(task) }] : parts;
 }
 
@@ -694,6 +705,8 @@ function metaOf(task: Task, ctx: Ctx, where: MetaWhere) {
   const { compact } = where;
   const parts = partsOf(task, ctx, where);
   const meta: JSX.Element[] = [];
+  const agent = ctx.view === "kanban" ? undefined : ctx.agentOf?.(task);
+  if (agent) meta.push(<span>{agent}</span>);
   for (const part of compact ? parts.filter((p) => p.kind !== "tag") : parts) {
     switch (part.kind) {
       case "planned": meta.push(<span class={part.late ? "vday late" : "vday"}>{part.text}</span>); break;

@@ -1,6 +1,6 @@
 // Markdown to safe HTML. Apart from markdown.ts so that DOMPurify loads only
 // with the screens that draw a note, not at startup.
-import { marked } from "marked";
+import { marked, Renderer } from "marked";
 import DOMPurify from "dompurify";
 import { placeLinks, settle, withoutFrontmatter, type AttachmentLookup } from "./markdown";
 import { proseDatesIn } from "./note_links";
@@ -24,16 +24,21 @@ function isRemote(src: string) {
 const FORBID_TAGS = ["style", "form", "video", "audio", "source", "picture", "track", "svg", "math", "button", "select", "textarea"];
 const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"];
 
+// HTML in the Markdown as the text it is, but for the marks that `settle` sets.
+const asText = new Renderer();
+asText.html = ({ text }) => (/^<\/?mark>$/.test(text) ? text : text.replace(/&/g, "&amp;").replace(/</g, "&lt;"));
+
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
 // `dates`: show bare ISO days in the text in the workspace's date format,
 // for prose the AI wrote. `breaks`: a single line break shows as one, as
 // Obsidian draws a canvas text card. `cited`: the sources that Ask's model names
 // as [Title]; those names show without the brackets.
-export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false, cited = [] }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean; cited?: { title: string | null }[] } = {}) {
+// `html`: false shows HTML in the text instead of reading it.
+export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false, cited = [], html = true }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean; cited?: { title: string | null }[]; html?: boolean } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
   const layout = markColumns(lines);
-  const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text, { breaks }) as string, links: s.links }; };
+  const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text, { breaks, ...(!html && { renderer: asText }) }) as string, links: s.links }; };
   let out = layout.marks ? parse(layout.lines) : null;
   const columns = out && columnsHtml(out.html, layout.marks);
   if (out && columns != null) out.html = columns;
