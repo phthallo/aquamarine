@@ -1,6 +1,7 @@
 //! Keeps `page_passages`, the vectors of notes and canvases for search by
-//! meaning, up to date in the workspaces that the operator lists. The service
-//! that makes them is crates/aquamarine-meaning. Nothing reads them yet.
+//! meaning, up to date in the workspaces that the operator lists, and compares
+//! questions with them ([`ask`], [`nearest`]). The service that makes vectors is
+//! crates/aquamarine-meaning.
 //!
 //! The indexer is one task in one server process: it works on a connection of
 //! its own, whose advisory lock keeps other processes out, and it ends and
@@ -10,10 +11,12 @@
 //! and, until their note is saved, in the indexer's memory, and no log line has
 //! text, titles or ids of notes.
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use aquamarine_core::note_write::passages::{MOST_PASSAGES, passages};
+use aquamarine_core::note_write::passages::{MOST_PASSAGES, Passage, passages};
 use chrono::{NaiveDateTime, TimeDelta};
+use futures_util::TryStreamExt;
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use serde_json::json;
@@ -35,6 +38,8 @@ const COMPARE: Duration = Duration::from_secs(60 * 60);
 const TAKE_OVER: Duration = Duration::from_secs(60);
 /// How long the service may take for one passage. It should take a second.
 const ANSWER: Duration = Duration::from_secs(30);
+/// How long a search waits for the vector of its question.
+const QUESTION: Duration = Duration::from_secs(1);
 const FIRST_WAIT: Duration = Duration::from_secs(5);
 const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
 /// The most vectors kept in memory of notes that aren't finished: 20 of the
@@ -121,11 +126,8 @@ pub fn start(pool: PgPool, settings: Settings) {
         .timeout(ANSWER)
         .build()
         .ok();
-    let service = Service {
-        client,
-        settings,
-        trouble: Trouble::default(),
-    };
+    let service = Arc::new(Service { client, settings });
+    let _ = SERVICE.set(service.clone());
     tokio::spawn(run(pool, service));
 }
 
@@ -190,8 +192,10 @@ struct Service {
     /// None when it can't be made, which must not stop the server.
     client: Option<reqwest::Client>,
     settings: Settings,
-    trouble: Trouble,
 }
+
+/// What [`ask`] uses, from [`start`] on.
+static SERVICE: OnceLock<Arc<Service>> = OnceLock::new();
 
 struct Failure {
     /// Never says what was sent or answered.
@@ -208,8 +212,8 @@ struct Answer {
 }
 
 impl Service {
-    /// The model's name and the vector of one passage.
-    async fn vector(&self, text: &str) -> Result<(String, Vec<u8>), Failure> {
+    /// The model's name and the vector of `text`, a "passage" or a "question".
+    async fn vector(&self, kind: &str, text: &str) -> Result<(String, Vec<u8>), Failure> {
         let away = |reason| Failure { reason, away: true };
         let wrong = |reason| Failure {
             reason,
@@ -227,7 +231,7 @@ impl Service {
             .ok_or(away("cannot make the client for AQUAMARINE_MEANING_URL"))?
             .post(&self.settings.url)
             .header("content-type", "application/json")
-            .body(json!({ "kind": "passage", "texts": [text] }).to_string())
+            .body(json!({ "kind": kind, "texts": [text] }).to_string())
             .send()
             .await
             .map_err(lost)?;
@@ -268,10 +272,10 @@ fn small(vector: &[f32]) -> Option<Vec<u8>> {
     Some(bytes.map(i8::cast_unsigned).collect())
 }
 
-async fn run(pool: PgPool, mut service: Service) {
-    let mut database = Trouble::default();
+async fn run(pool: PgPool, service: Arc<Service>) {
+    let (mut trouble, mut database) = (Trouble::default(), Trouble::default());
     loop {
-        let wait = match work(&pool, &mut service, &mut database).await {
+        let wait = match work(&pool, &service, &mut trouble, &mut database).await {
             Ok(true) => return,
             Ok(false) => TAKE_OVER,
             Err(error) => database.next(&error),
@@ -284,7 +288,8 @@ async fn run(pool: PgPool, mut service: Service) {
 /// as no workspace is listed; if not, another process is the indexer.
 async fn work(
     pool: &PgPool,
-    service: &mut Service,
+    service: &Service,
+    trouble: &mut Trouble,
     database: &mut Trouble,
 ) -> Result<bool, sqlx::Error> {
     // Not one of the pool's, which are few and serve the requests.
@@ -303,14 +308,14 @@ async fn work(
     if service.settings.workspaces.is_empty() {
         return conn.close().await.map(|()| true);
     }
-    let key = tokio::task::spawn_blocking(|| verifier::signing_key("page_passages"));
-    let Ok(key) = key.await else {
+    let Some(key) = key().await else {
         tracing::warn!("search by meaning: indexing stops, as its signing key can't be made");
         return Ok(true);
     };
     let mut indexer = Indexer {
         conn,
         service,
+        trouble,
         key,
         model: String::new(),
         changed: false,
@@ -329,7 +334,7 @@ struct Note {
     id: Uuid,
     edited_at: NaiveDateTime,
     account: Uuid,
-    passages: Vec<String>,
+    passages: Vec<Passage>,
 }
 
 enum End {
@@ -342,7 +347,8 @@ enum End {
 
 struct Indexer<'a> {
     conn: PgConnection,
-    service: &'a mut Service,
+    service: &'a Service,
+    trouble: &'a mut Trouble,
     key: [u8; 32],
     /// The service's present model.
     model: String,
@@ -366,13 +372,13 @@ impl Indexer<'_> {
             self.waiting.clear();
             self.looked = None;
             // A text of nobody's, to learn the model's name.
-            match self.service.vector("note").await {
+            match self.service.vector("passage", "note").await {
                 Ok((model, _)) => {
                     self.model = model;
-                    self.service.trouble.over();
+                    self.trouble.over();
                 }
                 Err(failure) => {
-                    let wait = self.service.trouble.next(&failure.reason);
+                    let wait = self.trouble.next(&failure.reason);
                     return self.rest(wait).await;
                 }
             }
@@ -393,7 +399,7 @@ impl Indexer<'_> {
                 if failure.away {
                     self.waiting.push_front(id);
                 }
-                let wait = self.service.trouble.next(&failure.reason);
+                let wait = self.trouble.next(&failure.reason);
                 self.rest(wait).await?;
             }
             End::Model(model) => {
@@ -403,7 +409,7 @@ impl Indexer<'_> {
                 self.looked = None;
                 if std::mem::replace(&mut self.changed, true) {
                     let reason = "the service's model changes before a note is done";
-                    let wait = self.service.trouble.next(&reason);
+                    let wait = self.trouble.next(&reason);
                     self.rest(wait).await?;
                 }
             }
@@ -485,12 +491,8 @@ impl Indexer<'_> {
         .fetch_optional(&mut self.conn)
         .await?;
         let Some(row) = row else { return Ok(None) };
-        let (title, body): (&str, &str) = (row.try_get("title")?, row.try_get("body")?);
-        let passages = if row.try_get::<&str, _>("kind")? == canvas::KIND {
-            passages(title, &canvas::search_text(body), false)
-        } else {
-            passages(title, body, true)
-        };
+        let is_canvas = row.try_get::<&str, _>("kind")? == canvas::KIND;
+        let passages = cut(row.try_get("title")?, row.try_get("body")?, is_canvas);
         Ok(Some(Note {
             id,
             edited_at: row.try_get("edited_at")?,
@@ -513,7 +515,7 @@ impl Indexer<'_> {
         vectors.extend(self.kept.get(&note.id).cloned().unwrap_or_default());
         let mut hashes = Vec::with_capacity(note.passages.len());
         for passage in &note.passages {
-            let hash = self.hash(note.id, passage);
+            let hash = hash(&self.key, note.id, &passage.text);
             if !vectors.contains_key(&hash) {
                 self.forget_kept().await?;
                 // No text of a note that was encrypted meanwhile is sent.
@@ -521,7 +523,7 @@ impl Indexer<'_> {
                     return Ok(End::Settled);
                 }
                 let from = Instant::now();
-                let (model, vector) = match self.service.vector(passage).await {
+                let (model, vector) = match self.service.vector("passage", &passage.text).await {
                     Ok(answer) => answer,
                     Err(failure) => return Ok(End::Failed(failure)),
                 };
@@ -530,7 +532,7 @@ impl Indexer<'_> {
                     return Ok(End::Model(model));
                 }
                 if !self.changed {
-                    self.service.trouble.over();
+                    self.trouble.over();
                 }
                 self.keep(note.id, hash.clone(), vector.clone());
                 vectors.insert(hash.clone(), vector);
@@ -573,16 +575,34 @@ impl Indexer<'_> {
         .await?;
         tx.commit().await?;
         self.kept.remove(&note.id);
-        self.changed = false;
-        self.service.trouble.over();
+        // Nothing was asked about a note without text.
+        if !vectors.is_empty() {
+            self.changed = false;
+            self.trouble.over();
+        }
         Ok(())
     }
+}
 
-    fn hash(&self, page: Uuid, passage: &str) -> Vec<u8> {
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.key).expect("any key length");
-        mac.update(page.as_bytes());
-        mac.update(passage.as_bytes());
-        mac.finalize().into_bytes().to_vec()
+/// The key of the hashes in `page_passages`, or None when it can't be made.
+async fn key() -> Option<[u8; 32]> {
+    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+    let make = || *KEY.get_or_init(|| verifier::signing_key("page_passages"));
+    tokio::task::spawn_blocking(make).await.ok()
+}
+
+fn hash(key: &[u8; 32], page: Uuid, passage: &str) -> Vec<u8> {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("any key length");
+    mac.update(page.as_bytes());
+    mac.update(passage.as_bytes());
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn cut(title: &str, body: &str, is_canvas: bool) -> Vec<Passage> {
+    if is_canvas {
+        passages(title, &canvas::search_text(body), false)
+    } else {
+        passages(title, body, true)
     }
 }
 
@@ -596,4 +616,154 @@ async fn present(conn: &mut PgConnection, note: &Note, lock: &str) -> Result<boo
     .fetch_optional(conn)
     .await?;
     Ok(found.is_some())
+}
+
+/// What search by meaning has to go on with for one question.
+pub(crate) enum Asked {
+    /// The workspace doesn't have it, or nothing was asked.
+    Off,
+    /// The service gave no vector in time.
+    Away,
+    Vector(Question),
+}
+
+pub(crate) struct Question {
+    model: String,
+    vector: Vec<u8>,
+    key: [u8; 32],
+}
+
+/// The vector of `text`, a question about the notes of `account`. The caller
+/// holds no connection, as the service can take [`QUESTION`].
+pub(crate) async fn ask(pool: &PgPool, account: Uuid, text: &str) -> Result<Asked, sqlx::Error> {
+    let Some(service) = SERVICE.get() else {
+        return Ok(Asked::Off);
+    };
+    if text.is_empty() || !service.settings.workspaces.contains(&account) {
+        return Ok(Asked::Off);
+    }
+    // Whether a plain note of the workspace would be indexed: it isn't encrypted.
+    let indexed: bool = sqlx::query_scalar(&format!(
+        "SELECT {INDEXED} FROM (SELECT $1::uuid AS account_id, 'page' AS kind, '' AS ciphertext) p"
+    ))
+    .bind(account)
+    .fetch_one(pool)
+    .await?;
+    if !indexed {
+        return Ok(Asked::Off);
+    }
+    let answer = tokio::time::timeout(QUESTION, service.vector("question", text));
+    let (Ok(Ok((model, vector))), Some(key)) = (answer.await, key().await) else {
+        return Ok(Asked::Away);
+    };
+    Ok(Asked::Vector(Question { model, vector, key }))
+}
+
+/// A passage in `page_passages`.
+#[derive(Clone)]
+pub(crate) struct Part {
+    pub(crate) near: f32,
+    place: usize,
+    hash: Vec<u8>,
+}
+
+/// The notes in `p` for which the SQL `readable` holds, each with its passages,
+/// both nearest first. Every vector is compared, so a note that is left out
+/// takes no place.
+pub(crate) async fn nearest(
+    conn: &mut PgConnection,
+    account: Uuid,
+    question: &Question,
+    readable: &str,
+) -> Result<Vec<(Uuid, Vec<Part>)>, sqlx::Error> {
+    let sql = format!(
+        "SELECT x.page_id, x.place, x.hash, x.vector FROM page_passages x \
+         JOIN pages p ON p.id = x.page_id \
+         WHERE x.account_id = $1 AND x.model = $2 AND {readable}"
+    );
+    let mut rows = sqlx::query(&sql)
+        .bind(account)
+        .bind(&question.model)
+        .fetch(conn);
+    let mut found: HashMap<Uuid, Vec<Part>> = HashMap::new();
+    while let Some(row) = rows.try_next().await? {
+        let part = Part {
+            near: closeness(&question.vector, row.try_get("vector")?),
+            place: usize::try_from(row.try_get::<i32, _>("place")?).unwrap_or_default(),
+            hash: row.try_get("hash")?,
+        };
+        found.entry(row.try_get("page_id")?).or_default().push(part);
+    }
+    let mut found: Vec<(Uuid, Vec<Part>)> = found.into_iter().collect();
+    for (_, parts) in &mut found {
+        parts.sort_by(|a, b| b.near.total_cmp(&a.near).then(a.place.cmp(&b.place)));
+    }
+    found.sort_by(|(a, of_a), (b, of_b)| of_b[0].near.total_cmp(&of_a[0].near).then(a.cmp(b)));
+    Ok(found)
+}
+
+/// The cosine of the angle between two vectors of signed bytes.
+fn closeness(a: &[u8], b: &[u8]) -> f32 {
+    let (mut both, mut of_a, mut of_b) = (0_i32, 0_i32, 0_i32);
+    for (a, b) in a.iter().zip(b) {
+        let (a, b) = (i32::from(a.cast_signed()), i32::from(b.cast_signed()));
+        both += a * b;
+        of_a += a * a;
+        of_b += b * b;
+    }
+    both as f32 / (of_a as f32 * of_b as f32).sqrt()
+}
+
+/// How many of the notes in `p` for which the SQL `readable` holds have
+/// vectors, and of how many. A blank note has none and isn't counted.
+pub(crate) async fn ready(
+    conn: &mut PgConnection,
+    account: Uuid,
+    question: &Question,
+    readable: &str,
+) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT count(x.page_id), count(*) FROM pages p LEFT JOIN page_passages x \
+         ON x.page_id = p.id AND x.place = 0 AND x.model = $2 \
+         WHERE {readable} AND {INDEXED} AND CASE WHEN x.page_id IS NULL \
+         THEN concat(p.title, {}) ~ '\\S' ELSE true END",
+        canvas::SEARCHED_BODY
+    ))
+    .bind(account)
+    .bind(&question.model)
+    .fetch_one(conn)
+    .await
+}
+
+impl Question {
+    /// The first of `parts` that the note still has, with its text. The others
+    /// are of an earlier text.
+    pub(crate) fn present<'p>(
+        &self,
+        page: Uuid,
+        parts: &'p [Part],
+        title: &str,
+        body: &str,
+        is_canvas: bool,
+    ) -> Option<(&'p Part, Passage)> {
+        let mut passages = cut(title, body, is_canvas);
+        let hash = |passage: &Passage| hash(&self.key, page, &passage.text);
+        let mut places: Option<HashMap<Vec<u8>, usize>> = None;
+        for part in parts {
+            let mut place = Some(part.place);
+            if passages
+                .get(part.place)
+                .is_none_or(|p| hash(p) != part.hash)
+            {
+                // Text above it may have come or gone.
+                let places =
+                    places.get_or_insert_with(|| passages.iter().map(hash).zip(0..).collect());
+                place = places.get(&part.hash).copied();
+            }
+            if let Some(place) = place {
+                return Some((part, passages.swap_remove(place)));
+            }
+        }
+        None
+    }
 }

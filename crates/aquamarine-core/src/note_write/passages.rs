@@ -16,11 +16,21 @@ const WIDE: char = '\u{2e80}';
 /// The most of the title, and of the heading, that a passage starts with.
 const HEADING_CHARS: usize = 200;
 
+/// A part of a note.
+pub struct Passage {
+    /// What is compared: the note's title, the heading and the part itself.
+    pub text: String,
+    /// Where the part itself starts in `text`.
+    pub start: usize,
+    /// The heading it is under, or empty.
+    pub heading: String,
+}
+
 /// The passages of `text` under `title`, in order: one for each section, or
 /// several for a long one. Frontmatter is left out. A text without sections,
 /// such as that of a canvas's cards, has `sections` false. A note with a title
 /// alone has one passage, the title, and a blank note has none.
-pub fn passages(title: &str, text: &str, sections: bool) -> Vec<String> {
+pub fn passages(title: &str, text: &str, sections: bool) -> Vec<Passage> {
     let title: String = title.trim().chars().take(HEADING_CHARS).collect();
     let title = title.trim_end();
     let parts = if sections {
@@ -38,15 +48,25 @@ pub fn passages(title: &str, text: &str, sections: bool) -> Vec<String> {
                 return found;
             }
             let (passage, after) = rest.split_at(cut(rest));
-            let mut lines = vec![title, above.trim(), passage.trim_end()];
+            let passage = passage.trim_end();
+            let mut lines = vec![title, above.trim(), passage];
             lines.retain(|line| !line.is_empty());
-            found.push(lines.join("\n"));
+            let text = lines.join("\n");
+            found.push(Passage {
+                start: text.len() - passage.len(),
+                text,
+                heading: heading.to_string(),
+            });
             above = heading.chars().take(HEADING_CHARS).collect();
             rest = after.trim_start();
         }
     }
     if found.is_empty() && !title.is_empty() {
-        found.push(title.to_string());
+        found.push(Passage {
+            text: title.to_string(),
+            start: 0,
+            heading: String::new(),
+        });
     }
     found
 }

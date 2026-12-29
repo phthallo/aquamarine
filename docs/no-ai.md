@@ -32,5 +32,6 @@ for search by meaning (`crates/aquamarine-server/src/meaning.rs`). That uses a
 small model, but not a language model that writes text, no member's key and no
 AI provider: the model runs in a container of the operator's own, without
 access to the internet. It works in the background, after a note was saved, and
-saving never waits for it. It is off by default, and no search uses the vectors
-yet.
+saving never waits for it. It also gets the query when the assistant or an MCP
+client searches notes in such a workspace; the Search screen never uses it. It is
+off by default.
