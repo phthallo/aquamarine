@@ -5,6 +5,8 @@
 //! counts as none, and the next claim replaces it.
 use std::fmt::Write as _;
 
+use axum::Json;
+use axum::extract::State;
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
@@ -13,11 +15,12 @@ use uuid::Uuid;
 
 use sqlx::Connection as _;
 
-use super::{Draft, Who, key, open, place, post, project_of, refused, used};
-use crate::ApiError;
+use super::{ChannelsCtx, Draft, Who, app_only, key, open, place, post, project_of, refused, tell};
+use super::{refuse_encrypted, shown, used};
 use crate::changes::Changes;
 use crate::routes::tasks::{self, Stored, Ws};
 use crate::time;
+use crate::{ApiError, AppState};
 
 const LASTS: TimeDelta = TimeDelta::hours(2);
 /// How long an ended claim is told again to an agent that lost an answer.
@@ -203,6 +206,8 @@ pub(crate) async fn claim(
     .fetch_one(&mut *conn)
     .await?;
     place(conn, &channel, who).await?;
+    // Open apps show who has the task.
+    tell(conn, account, channel.project).await?;
     Ok(made.json(ws.zone))
 }
 
@@ -307,7 +312,10 @@ pub(crate) async fn step(
     }
     project?;
     let mut answer = match ends {
-        None => extend(conn, id, ws.zone).await?,
+        None => {
+            tell(conn, account, claim.project_id).await?;
+            extend(conn, id, ws.zone).await?
+        }
         Some(reason) => {
             if step == Step::Finish {
                 refuse_blocked(conn, account, who, &before).await?;
@@ -438,4 +446,58 @@ pub(crate) async fn news(
         }
     }
     Ok(news)
+}
+
+/// `GET /channels/claims`: the tasks that agents have, in every project, also
+/// where the claim ran out and nobody took the task since. `reported_at` is
+/// when the claim was last made longer, and `report` the agent's last message
+/// in the task's thread, where the channel is on.
+pub(super) async fn index(
+    ctx: ChannelsCtx,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    app_only(&ctx)?;
+    let mut conn = state.pool.acquire().await?;
+    refuse_encrypted(&mut conn, ctx.account.id).await?;
+    let claims: Vec<Claim> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_claims WHERE account_id = $1 AND ended_at IS NULL \
+         ORDER BY created_at, id"
+    ))
+    .bind(ctx.account.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let reports: Vec<(Uuid, String)> = sqlx::query_as(&format!(
+        "SELECT t.id, m.body FROM task_claims t \
+         JOIN channels c ON c.account_id = t.account_id \
+           AND c.project_id IS NOT DISTINCT FROM t.project_id AND {} \
+         CROSS JOIN LATERAL (SELECT body FROM channel_messages m WHERE m.channel_id = c.id \
+           AND m.thread_id = t.task_id AND m.created_at >= t.created_at \
+           AND (m.author_id, m.client, m.session) = (t.holder_id, t.client, t.session) \
+           ORDER BY m.number DESC LIMIT 1) m \
+         WHERE t.account_id = $1 AND t.ended_at IS NULL",
+        shown()
+    ))
+    .bind(ctx.account.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let claims = claims
+        .iter()
+        // Those that no one could end yet are over all the same.
+        .filter(|claim| claim.end_reason.is_none())
+        .map(|claim| {
+            let app = !claim.client.is_empty();
+            let report = reports.iter().find(|(id, _)| *id == claim.id);
+            json!({
+                "task_id": claim.task_id,
+                "agent": if app { &claim.client } else { &claim.holder_name },
+                "member": app.then_some(&claim.holder_name),
+                "user_id": claim.holder_id,
+                "session": claim.session,
+                "report": report.map(|(_, text)| text),
+                "reported_at": time::json(claim.expires_at - LASTS, ctx.zone),
+                "until": time::json(claim.expires_at, ctx.zone),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(Json(json!(claims)))
 }

@@ -3044,14 +3044,15 @@ checks against `pages_index` instead.
 Cases: `channels/*`. Every route is for the app's own session; any token gets
 403 and has the MCP tools `channel_read`, `channel_post`, `channel_wait` and
 `tasks_claim`. `:id` is a project's id or `general`. All answer 422 with one
-sentence while notes are end-to-end encrypted, and all but the first two while
-the channel is off. While a channel is off or notes are encrypted, `tasks_claim`
-still does `report`, `finish` and `give_back` for a claim that is held, and
+sentence while notes are end-to-end encrypted, and those of one channel, but for
+PUT, while it is off. While a channel is off or notes are encrypted, `tasks_claim` still does `report`, `finish` and `give_back` for a claim that is held, and
 posts nothing.
 
 - [x] GET /api/v1/channels (General, then every project's: `id`, `project_id`, `name`, `on`, `read_only`, `turned_on_by`, `last_number`, `unread`, at most 100)
 - [x] PUT /api/v1/channels/:id (`on`; answers the channel)
-- [x] GET /api/v1/channels/:id/messages (`after` or `before` a number, else the newest; `thread`, `limit` up to 50; `{messages, more}`, oldest first)
+- [x] GET /api/v1/channels/:id/messages (`after` or `before` a number, else the newest; `thread`, `limit` up to 50; `{messages, more, last}`, oldest first, with `task` for a task's thread). `chat=true` leaves out threads but for the first message of each task's thread, gives each message `replies`, `last_reply_at` and `task`, and with `after` lists in `answered` the earlier ones with new replies. Its `unread` is `{threads: [{id, number, first, last}], to}`: the messages of the chat with replies by others that the member hasn't read, the numbers of the first and last such reply, and the number up to which none is missing, as at most 200 replies are looked through
+- [x] GET /api/v1/channels/:id/people (`mention`: whom a message can name; `recent`: who used the channel in the last 30 days, the last first)
+- [x] GET /api/v1/channels/claims (the tasks that agents have: `task_id`, `agent`, `member`, `user_id`, `session`, `report`, `reported_at`, `until`; also those that ran out and nobody took)
 - [x] POST /api/v1/channels/:id/messages (`text`, `thread`, `task`, `request_id`; 201, or 200 with the first message for a `request_id` sent again)
 - [x] POST /api/v1/channels/:id/read (`number`; 204)
 
