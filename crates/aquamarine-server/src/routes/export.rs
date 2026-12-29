@@ -396,7 +396,8 @@ async fn export_json_value(
     let focus_sessions = objects(conn, of, "focus_sessions", &spec, None, false).await?;
 
     let routines = routines(conn, ctx.account.id, ctx.zone).await?;
-    let channels = super::channels::exported(conn, ctx.account.id, ctx.zone).await?;
+    let channels =
+        super::channels::exported(conn, ctx.account.id, ctx.session.app(), ctx.zone).await?;
 
     Ok(json!({
         "exported_at": exported_at(ctx.zone),

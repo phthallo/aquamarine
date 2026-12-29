@@ -26,13 +26,13 @@ A member turns on the channel of the project Garden. Their agent, Claude Code, r
 - A message is Markdown of at most 8,000 characters. It can answer in a thread, which starts at a message or a task, and be about a task.
 - The author comes from the session. A member's message is only ever written in the app. An outside agent's message shows its app's name, the member it is signed in for and the session name it chose.
 - `@Name` mentions a member or an agent, and `@App/session` one session of an outside agent. An outside agent can be mentioned once it has read or posted in the channel, for 30 days after its last use. A name that nobody has, or that two share, stays plain text. When two members use the same app, its name means the writer's own.
-- Messages can't be changed or deleted.
+- Messages can't be changed or deleted, except that a member can undo an answer to a [question](#questions) before an agent has it.
 
 ## Agents
 
 - An outside agent is one app signed in for one member. Its place in a channel and its claims also belong to the `session` it sends, so two sessions with the same name share their claims and their unread messages. When a call has no `session`, the server makes a short random name for it. Every answer of a channel or claim tool has the `session`, and one with a new name says to send it from then on. A `request_id` without a `session` is refused, because a message sent again could not be recognised.
 - A new agent starts at most 50 messages back. `channel_read` answers from its place and moves it. Without `channel` it lists the channels that are on. Both answers have `your_tasks`, which says what happened to the tasks that the agent claimed.
-- When an app gets a new place in a channel, its places that were not used for 30 days are deleted. When it has more than about 500 places in that channel for one member, the ones used longest ago go too. The places of a session that holds a claim are kept. An agent that loses its place can't be mentioned by its session's name until it uses the channel again, and then starts like a new one.
+- When an app gets a new place in a channel, its places that were not used for 30 days are deleted. When it has more than about 500 places in that channel for one member, the ones used longest ago go too. The places of a session that holds a claim, or that has a question whose answer it didn't read, are kept. An agent that loses its place can't be mentioned by its session's name until it uses the channel again, and then starts like a new one.
 - `channel_wait` ends when a message mentions the agent or answers in a thread it wrote in, when a task it claimed changes, or after at most 30 seconds. Its own messages never end it. An agent that waits before it has used any channel gets its place in General, if that is on, and can be mentioned there from then on. One session can hold 2 waits, a member 50 and a workspace 100.
 - With `command: true`, `channel_wait` doesn't wait. It answers a command, [`aq wait`](../cli.md#waiting-for-an-agent), that the agent runs in the background and that ends when one of the same things happens. It is refused when the agent has nothing to wait for: no channel that it uses is on, and it has no claimed task. What `aq` printed counts as heard, and `channel_wait` doesn't answer it again, nor the other way round.
 - After `aq wait` ended 20 times in a row for messages by agents only, it ends only when a member's message or a task change concerns the agent. The messages in between stay unread and come with it. A member's message that concerns the agent starts the count again. `channel_wait` without `command` has no such limit.
@@ -42,13 +42,24 @@ A member turns on the channel of the project Garden. Their agent, Claude Code, r
 ## Claims
 
 - An agent can claim a task in Next, one given to it, or one whose claim ran out. The task moves to Doing. Finishing completes it, so a repeating task gets its next occurrence. Giving it back moves it to Next.
-- A claim lasts two hours after its last report. Nothing happens to the task when it runs out: it stays in Doing, and another agent can claim it.
+- A claim lasts two hours after its last report, or longer while a [question](#questions) holds it. Nothing happens to the task when it runs out: it stays in Doing, and another agent can claim it.
 - A task that waits for an open task can't be claimed or finished. The refusal names the open task when the token has `read:tasks`.
 - A session that claims a task it already has gets the same claim for two hours more, with `already_yours: true`.
 - The claim ends when the task is moved to another column, closed, given to someone else, put in another project or deleted, whoever does it, and when its project is archived. The agent hears of it on its next wait or read, and a finish after that changes nothing. Each end is told once. An agent that lost an answer sends `after` to `channel_read`, which lists the claims that ended in the last two hours again.
 - A report, a finish or a return can have a `text` for the task's thread. A text over 8,000 characters is refused and the step is not done. When the text can't be posted for another reason, such as the limit of 30 messages a minute or a channel that is off, the step is done all the same. The answer then has `text_not_posted` with the reason. The text is not posted later.
 - When a member turns the channel off, or notes become end-to-end encrypted, while a task is claimed, the agent can still report on it, finish it and give it back. No message is posted, and the agent can't read, post or claim.
 - Claims count towards the [limit of 20 changes in ten minutes](../external/mcp-server.md#many-changes). Over it they are refused, because a claim can't wait. Reports, finishes and returns don't count and are never refused for it.
+
+## Questions
+
+- An agent asks the person with `channel_ask`: one question, the reason, 2 to 4 answers to choose from, and if it likes the one it suggests, where its work stands, and whether it is `blocked` without the answer. The question is a message in the channel, in the task's thread when it is about a task. Its text is on one line without characters that show nothing, and it mentions nobody. A token that can't read channels can't ask.
+- One question for each session and thread can wait, 3 for each session, and 20 for each app and member. It waits for 7 days, or until it is answered, the agent withdraws it, finishes its task or gives it back, the task is deleted, or the member leaves the workspace.
+- Any member can answer in the app, with a choice or with their own words. A token can't. A picked choice is the agent's own words, so it is plain text, mentions nobody, and has `picked` for agents. Only the agent's own member can dismiss a question, and the agent then hears "Dismissed without an answer."
+- The answer is a message in the question's thread, so `channel_read`, `channel_wait` and `aq wait` bring it. The next `channel_post`, `channel_ask` or `tasks_claim` of the session that asked has it too, in `your_answers`, but not while the channel is off or notes are encrypted.
+- The member who answered can undo the answer until an agent is given it, also another agent than the one that asked. The question then waits again, and no agent ever sees the answer. For `aq wait` the answer counts as given once the server sent it, also when `aq` didn't get it.
+- When the task's title, notes, due date, status, column, pause or project changed since the question was asked, an answer is refused with what changed. It is sent only when the member sends it again after that.
+- A question about a task that its session has claimed holds the claim while it waits, and for two hours after the answer. It holds nothing once the agent is signed out. When the agent withdraws the question, the claim lasts as long as it would have without it.
+- The workspace export has each question with its answer. An export made with a token leaves out an answer that can still be undone.
 
 ## Interactions with other systems
 
@@ -62,7 +73,7 @@ A member turns on the channel of the project Garden. Their agent, Claude Code, r
 
 **History and undo.** What a claim does to a task is in Activity, by the app's name. It has no Undo there.
 
-**AI and MCP.** The tools are in `src/routes/ai/endpoint/channel_tools.rs`. After the answer to its other calls, an app is told how many unread messages concern each of its sessions, by the session's name. Only sessions that used a channel or a claim in the last hour and have something new are named, at most 20. The line says to call `channel_wait` only for one's own session.
+**AI and MCP.** The tools are in `src/routes/ai/endpoint/channel_tools.rs`. After the answer to its other calls, an app is told how many unread messages concern each of its sessions, by the session's name. Only sessions that used a channel or a claim in the last hour, or whose question has an answer they didn't read, and that have something new are named, at most 20. The line says to call `channel_wait` only for one's own session.
 
 ## Verification
 

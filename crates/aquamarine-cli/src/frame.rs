@@ -134,7 +134,13 @@ pub fn frame(answer: &Value, again: &str) -> String {
         if let Some(task) = message["task_id"].as_str().filter(|task| *task != thread) {
             head.push_str(&format!(", about task {}", line(task)));
         }
-        out.push_str(&format!("{head}, by {}:\n", author(&message["author"])));
+        let picked = if message["picked"] == true {
+            ", who picked it from the answers that an agent wrote"
+        } else {
+            ""
+        };
+        let author = author(&message["author"]);
+        out.push_str(&format!("{head}, by {author}{picked}:\n"));
         out.push_str(&quoted(text(message, "text")));
     }
     for task in tasks {

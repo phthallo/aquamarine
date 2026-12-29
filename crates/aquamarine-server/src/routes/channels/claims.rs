@@ -17,7 +17,7 @@ use uuid::Uuid;
 use sqlx::Connection as _;
 
 use super::{ChannelsCtx, Draft, Who, app_only, key, open, place, post, project_of, refused, tell};
-use super::{refuse_encrypted, shown, used};
+use super::{questions, refuse_encrypted, shown, used};
 use crate::changes::Changes;
 use crate::routes::tasks::{self, Stored, Ws};
 use crate::time;
@@ -43,21 +43,61 @@ struct Claim {
     holder_name: String,
     client: String,
     session: String,
+    /// Two hours after the last report.
+    reported_until: NaiveDateTime,
+    /// Later than that while a question holds it.
     expires_at: NaiveDateTime,
     ended_at: Option<NaiveDateTime>,
     end_reason: Option<String>,
     seen_change: i64,
 }
 
+/// When a claim runs out: two hours after its last report, or later while a
+/// question that its session asked about the task waits, for at most 7 days, and
+/// for two hours after the answer. Not once the token that asked is signed out.
+/// Worked out where it is read, so nothing has to end it.
+macro_rules! until {
+    () => {
+        "GREATEST(expires_at, (SELECT max(CASE WHEN q.answer_id IS NULL \
+           THEN q.asked_at + interval '7 days' ELSE q.answered_at + interval '2 hours' END) \
+         FROM channel_questions q WHERE q.claim_id = task_claims.id AND q.ended_at IS NULL \
+           AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id)))"
+    };
+}
+const UNTIL: &str = until!();
+
 /// `end_reason` also says why a claim counts as over that no one could end yet,
 /// because someone else had it locked (`end_project_claims`, `member_left`).
-const COLUMNS: &str = "id, task_id, project_id, holder_id, holder_name, client, session, \
-     expires_at, ended_at, seen_change, CASE WHEN ended_at IS NOT NULL THEN end_reason \
+const COLUMNS: &str = concat!(
+    "id, task_id, project_id, holder_id, holder_name, client, session, \
+     expires_at AS reported_until, ",
+    until!(),
+    " AS expires_at, ended_at, seen_change, CASE WHEN ended_at IS NOT NULL THEN end_reason \
        WHEN EXISTS (SELECT 1 FROM projects p WHERE p.id = task_claims.project_id \
          AND p.archived_at IS NOT NULL) THEN 'archived' \
        WHEN client <> '' AND NOT EXISTS (SELECT 1 FROM memberships m \
          WHERE m.account_id = task_claims.account_id AND m.user_id = task_claims.holder_id) \
-         THEN 'left' END AS end_reason";
+         THEN 'left' END AS end_reason"
+);
+
+/// The claim that `who` holds on `task`, whose lock the caller has.
+pub(super) async fn held(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    task: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let claim: Option<Claim> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_claims WHERE account_id = $1 AND task_id = $2 \
+         AND ended_at IS NULL"
+    ))
+    .bind(account)
+    .bind(task)
+    .fetch_optional(conn)
+    .await?;
+    let claim = claim.filter(|claim| claim.of(who) && claim.over().is_none());
+    Ok(claim.map(|claim| claim.id))
+}
 
 impl Claim {
     fn of(&self, who: &Who) -> bool {
@@ -349,6 +389,9 @@ pub(crate) async fn step(
             Err(error) => return Err(error),
         }
     }
+    if ends.is_some() {
+        questions::claim_ended(conn, account, who, id).await?;
+    }
     Ok(answer)
 }
 
@@ -446,7 +489,7 @@ pub(super) async fn changed(
     let claims: Vec<Claim> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM task_claims WHERE account_id = $1 AND holder_id = $2 \
          AND client = $3 AND session = $4 \
-         AND (NOT told OR COALESCE(ended_at, expires_at) > $5) \
+         AND (NOT told OR COALESCE(ended_at, {UNTIL}) > $5) \
          ORDER BY id FOR UPDATE SKIP LOCKED"
     ))
     .bind(account)
@@ -514,10 +557,12 @@ pub(super) async fn index(
     .fetch_all(&mut *conn)
     .await?;
     let reports: Vec<(Uuid, String)> = sqlx::query_as(&format!(
-        "SELECT t.id, m.body FROM task_claims t \
+        "SELECT t.id, m.report FROM task_claims t \
          JOIN channels c ON c.account_id = t.account_id \
            AND c.project_id IS NOT DISTINCT FROM t.project_id AND {} \
-         CROSS JOIN LATERAL (SELECT body FROM channel_messages m WHERE m.channel_id = c.id \
+         CROSS JOIN LATERAL (SELECT COALESCE(q.question, m.body) AS report \
+           FROM channel_messages m LEFT JOIN channel_questions q ON q.message_id = m.id \
+           WHERE m.channel_id = c.id \
            AND m.thread_id = t.task_id AND m.created_at >= t.created_at \
            AND (m.author_id, m.client, m.session) = (t.holder_id, t.client, t.session) \
            ORDER BY m.number DESC LIMIT 1) m \
@@ -541,7 +586,7 @@ pub(super) async fn index(
                 "user_id": claim.holder_id,
                 "session": claim.session,
                 "report": report.map(|(_, text)| text),
-                "reported_at": time::json(claim.expires_at - LASTS, ctx.zone),
+                "reported_at": time::json(claim.reported_until - LASTS, ctx.zone),
                 "until": time::json(claim.expires_at, ctx.zone),
             })
         })
