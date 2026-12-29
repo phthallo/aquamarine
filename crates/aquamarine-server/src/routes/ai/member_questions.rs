@@ -517,7 +517,7 @@ struct NoteRow {
 /// a run that read outside text changed it. The log forgets a change after 90
 /// days (`jobs::session_cleanup`), so only one that still has the row's
 /// creation can tell.
-const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
+pub(crate) const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
        WHERE c.account_id = $1 AND c.record_id = x.id AND c.action = 'created' AND c.origin IS NULL \
        AND c.writer_identity_id = me.identity_id) \
      AND NOT EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
@@ -528,7 +528,7 @@ const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
 
 /// Whether the page `x` is no agent's memory note. These are read once, not
 /// once a page.
-const NO_AGENTS_MEMORY: &str =
+pub(crate) const NO_AGENTS_MEMORY: &str =
     "x.id NOT IN (SELECT memory_page_id FROM users WHERE memory_page_id IS NOT NULL)";
 
 /// The notes `x` of member `$2` in workspace `$1` that were edited after `$3`:
@@ -900,7 +900,7 @@ const SENSITIVE_WORDS: &str = "sex gay queer hiv died dead death dying money ren
 const SENSITIVE_PARTS: &str = "病院 病気 癌 がん検診 乳がん 肺がん 胃がん 治療 手術 診断 うつ病 妊娠 \
     流産 葬式 葬儀 お通夜 死亡 死去 亡くな 自殺 離婚 借金 給料 年収 ローン 宗教 教会 選挙 政治 パスワード 暗証番号 内緒 秘密";
 
-pub(super) fn sensitive(text: &str) -> bool {
+pub(crate) fn sensitive(text: &str) -> bool {
     let text = text.to_lowercase();
     SENSITIVE_PARTS
         .split_whitespace()
@@ -968,7 +968,7 @@ fn parts_words(c: char) -> bool {
 
 /// Whether each line of `text` looks like a secret, has a word for one, or
 /// comes after such a word at the end of its line.
-pub(super) fn secret_lines(text: &str) -> Vec<bool> {
+pub(crate) fn secret_lines(text: &str) -> Vec<bool> {
     let mut follows = false;
     let found = text.lines().map(|line| {
         // A blank line or a fence can stand between the word and the secret.

@@ -803,10 +803,11 @@ fn clip_body(url: &str, day: chrono::NaiveDate, markdown: &str) -> String {
 /// Whether a note's frontmatter says `untrusted: true`, as a clip's does:
 /// its text came from outside the workspace.
 pub(crate) fn marked_untrusted(body: &str) -> bool {
-    let Some(rest) = body.strip_prefix("---\n") else {
+    let mut lines = body.lines();
+    if lines.next() != Some("---") {
         return false;
-    };
-    rest.lines()
+    }
+    lines
         .take_while(|line| line.trim_end() != "---")
         .filter_map(|line| line.split_once(':'))
         .any(|(key, value)| {

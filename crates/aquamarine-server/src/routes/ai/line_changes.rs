@@ -324,7 +324,7 @@ pub(super) async fn taken(
 
 /// An earlier text of a note.
 #[derive(FromRow)]
-pub(super) struct Version {
+pub(crate) struct Version {
     pub(super) body: String,
     pub(super) saved_at: NaiveDateTime,
     /// When it was replaced.
@@ -332,7 +332,7 @@ pub(super) struct Version {
 }
 
 /// Newest first.
-pub(super) async fn versions(
+pub(crate) async fn versions(
     conn: &mut PgConnection,
     page: Uuid,
 ) -> Result<Vec<Version>, sqlx::Error> {
@@ -346,20 +346,28 @@ pub(super) async fn versions(
 }
 
 /// A note, as a pass reads it.
-pub(super) struct Note {
-    pub(super) id: Uuid,
-    pub(super) body: String,
-    pub(super) edited_at: NaiveDateTime,
+pub(crate) struct Note {
+    pub(crate) id: Uuid,
+    pub(crate) body: String,
+    pub(crate) edited_at: NaiveDateTime,
 }
 
-/// The lines that were left as they are for a week, each with a time at which
-/// the note had it already. History keeps no line's own date, so a line that
-/// the kept versions don't show to be that old counts as new.
+/// The lines that were left as they are for a week, as [`since`] has them.
 pub(super) async fn settled(
     conn: &mut PgConnection,
     note: &Note,
     now: NaiveDateTime,
 ) -> Result<HashMap<String, NaiveDateTime>, sqlx::Error> {
+    let old = now - TimeDelta::days(SETTLED_DAYS);
+    let mut since = since(note, &versions(conn, note.id).await?);
+    since.retain(|_, at| *at <= old);
+    Ok(since)
+}
+
+/// The lines of `note`, each with a time at which it had the line already, by
+/// its [`versions`]. History keeps no line's own date, so a line that the kept
+/// versions don't show to be older counts as new.
+pub(crate) fn since(note: &Note, versions: &[Version]) -> HashMap<String, NaiveDateTime> {
     fn counts(body: &str) -> HashMap<&str, usize> {
         let mut counts = HashMap::new();
         for line in body.lines() {
@@ -371,8 +379,7 @@ pub(super) async fn settled(
     let mut since: HashMap<&str, NaiveDateTime> =
         has.keys().map(|line| (*line, note.edited_at)).collect();
     let mut there: HashSet<&str> = has.keys().copied().collect();
-    let versions = versions(conn, note.id).await?;
-    for version in &versions {
+    for version in versions {
         let had = counts(&version.body);
         there.retain(|line| had.get(line).is_some_and(|n| *n >= has[line]));
         for line in &there {
@@ -380,12 +387,10 @@ pub(super) async fn settled(
             *at = version.saved_at.min(*at);
         }
     }
-    let old = now - TimeDelta::days(SETTLED_DAYS);
-    since.retain(|_, at| *at <= old);
-    Ok(since
+    since
         .into_iter()
         .map(|(line, at)| (line.to_string(), at))
-        .collect())
+        .collect()
 }
 
 /// What a change keeps of its `line`, for [`fits`] to find it again.
