@@ -48,6 +48,8 @@ pub fn router() -> Router<AppState> {
         .route("/channels/{id}", put(switch))
         .route("/channels/{id}/messages", get(messages).post(write))
         .route("/channels/{id}/read", posted(mark_read))
+        .route("/channels/{id}/people", get(people))
+        .route("/channels/claims", get(claims::index))
 }
 
 /// What the workspace's own channel is called in place of a project's id.
@@ -755,6 +757,66 @@ enum Start {
     Before(i64),
 }
 
+/// How many messages the chat looks through before it asks for each thread's
+/// first one instead.
+const LOOKED_AT: i64 = 1_000;
+
+/// The numbers on one `side` of `number` that the chat shows: of messages
+/// outside threads, and of the first in each task's thread. Where threads are
+/// short they are among the next messages. Where they are long, few threads
+/// make up a channel, and one step in the index finds the first of each.
+async fn chat_numbers(
+    conn: &mut PgConnection,
+    channel: Uuid,
+    number: i64,
+    side: &str,
+    order: &str,
+    limit: i64,
+) -> Result<Vec<i64>, sqlx::Error> {
+    // A task's thread is one that no message has the id of.
+    const OF_TASK: &str = "NOT EXISTS (SELECT 1 FROM channel_messages r WHERE r.id = m.thread_id)";
+    let (looked, near): (i64, Vec<i64>) = sqlx::query_as(&format!(
+        "WITH m AS MATERIALIZED (SELECT number, thread_id FROM channel_messages \
+           WHERE channel_id = $1 AND number {side} $2 ORDER BY number {order} LIMIT {LOOKED_AT}) \
+         SELECT (SELECT count(*) FROM m), ARRAY(SELECT number FROM m WHERE thread_id IS NULL \
+           OR (NOT EXISTS (SELECT 1 FROM channel_messages f WHERE f.channel_id = $1 \
+             AND f.thread_id = m.thread_id AND f.number < m.number) AND {OF_TASK}) \
+           ORDER BY number {order} LIMIT $3)"
+    ))
+    .bind(channel)
+    .bind(number)
+    .bind(limit)
+    .fetch_one(&mut *conn)
+    .await?;
+    if looked < LOOKED_AT || near.len() >= usize::try_from(limit).unwrap_or(0) {
+        return Ok(near);
+    }
+    sqlx::query_scalar(&format!(
+        "WITH RECURSIVE m AS ((SELECT thread_id, number FROM channel_messages \
+             WHERE channel_id = $1 AND thread_id IS NOT NULL ORDER BY thread_id, number LIMIT 1) \
+           UNION ALL SELECT n.thread_id, n.number FROM m CROSS JOIN LATERAL \
+             (SELECT c.thread_id, c.number FROM channel_messages c WHERE c.channel_id = $1 \
+              AND c.thread_id > m.thread_id ORDER BY c.thread_id, c.number LIMIT 1) n) \
+         SELECT number FROM ((SELECT number FROM channel_messages WHERE channel_id = $1 \
+             AND thread_id IS NULL AND number {side} $2 ORDER BY number {order} LIMIT $3) \
+           UNION ALL (SELECT number FROM m WHERE number {side} $2 AND {OF_TASK} \
+             ORDER BY number {order} LIMIT $3)) shown ORDER BY number {order} LIMIT $3"
+    ))
+    .bind(channel)
+    .bind(number)
+    .bind(limit)
+    .fetch_all(conn)
+    .await
+}
+
+/// Which of a channel's messages a page has.
+#[derive(Clone, Copy)]
+enum Part {
+    All,
+    Thread(Uuid),
+    Chat,
+}
+
 /// At most `limit` messages of `channel`, oldest first, the last one's number
 /// and whether there are more in that direction.
 async fn page(
@@ -762,7 +824,7 @@ async fn page(
     channel: &Channel,
     who: &Who,
     from: Start,
-    thread: Option<Uuid>,
+    part: Part,
     limit: i64,
 ) -> Result<(Vec<Message>, bool), sqlx::Error> {
     let (number, side, order) = match from {
@@ -770,20 +832,38 @@ async fn page(
         Start::Before(number) => (number, "<", "DESC"),
     };
     let limit = limit.clamp(1, PAGE);
-    let mut found: Vec<Message> = sqlx::query_as(&select(&format!(
-        "WHERE m.channel_id = $4 AND m.number {side} $5 \
-         AND ($6::uuid IS NULL OR m.id = $6 OR m.thread_id = $6) \
-         ORDER BY m.number {order} LIMIT $7"
-    )))
-    .bind(who.user)
-    .bind(&who.client)
-    .bind(&who.session)
-    .bind(channel.id)
-    .bind(number)
-    .bind(thread)
-    .bind(limit + 1)
-    .fetch_all(conn)
-    .await?;
+    let mut found: Vec<Message> = if let Part::Chat = part {
+        let numbers = chat_numbers(conn, channel.id, number, side, order, limit + 1).await?;
+        sqlx::query_as(&select(&format!(
+            "WHERE m.channel_id = $4 AND m.number = ANY($5) ORDER BY m.number {order}"
+        )))
+        .bind(who.user)
+        .bind(&who.client)
+        .bind(&who.session)
+        .bind(channel.id)
+        .bind(numbers)
+        .fetch_all(conn)
+        .await?
+    } else {
+        let thread = match part {
+            Part::Thread(id) => Some(id),
+            _ => None,
+        };
+        sqlx::query_as(&select(&format!(
+            "WHERE m.channel_id = $4 AND m.number {side} $5 \
+             AND ($6::uuid IS NULL OR m.id = $6 OR m.thread_id = $6) \
+             ORDER BY m.number {order} LIMIT $7"
+        )))
+        .bind(who.user)
+        .bind(&who.client)
+        .bind(&who.session)
+        .bind(channel.id)
+        .bind(number)
+        .bind(thread)
+        .bind(limit + 1)
+        .fetch_all(conn)
+        .await?
+    };
     let mut chars = 0;
     let fits = found
         .iter()
@@ -828,7 +908,8 @@ pub(crate) async fn read(
         (None, None) => place,
     };
     let limit = limit_of(args.get("limit"));
-    let (found, more) = page(conn, channel, who, Start::After(after), thread, limit).await?;
+    let part = thread.map_or(Part::All, Part::Thread);
+    let (found, more) = page(conn, channel, who, Start::After(after), part, limit).await?;
     if thread.is_none() {
         // A message that came since `open` is in `found`, and a number past
         // the last message would skip those to come.
@@ -1202,9 +1283,79 @@ async fn switch(
     channel.map(Json).ok_or_else(ApiError::not_found)
 }
 
+/// What the chat shows under each of the messages `ids`: its replies, the time
+/// of the last one, and its task, whose title is null once it is deleted.
+async fn beneath(
+    conn: &mut PgConnection,
+    account: Uuid,
+    ids: &[Uuid],
+    zone: Tz,
+) -> Result<HashMap<Uuid, Value>, sqlx::Error> {
+    type Row = (
+        Uuid,
+        i64,
+        Option<NaiveDateTime>,
+        Option<Uuid>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+    );
+    let found: Vec<Row> = sqlx::query_as(
+        "SELECT m.id, t.replies, t.last_at, k.task, w.title, w.status, w.board_column::bigint \
+         FROM channel_messages m \
+         CROSS JOIN LATERAL (SELECT count(*) AS replies, max(a.created_at) AS last_at \
+           FROM channel_messages a WHERE a.channel_id = m.channel_id \
+           AND a.thread_id = COALESCE(m.thread_id, m.id) AND a.number > m.number) t \
+         CROSS JOIN LATERAL (SELECT COALESCE(m.thread_id, m.task_id) AS task) k \
+         LEFT JOIN tasks w ON w.id = k.task AND w.account_id = $1 \
+         WHERE m.account_id = $1 AND m.id = ANY($2)",
+    )
+    .bind(account)
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(found
+        .into_iter()
+        .map(|(id, replies, last, task, title, status, column)| {
+            let task = task.map(|task| {
+                json!({ "id": task, "title": title, "status": status, "board_column": column })
+            });
+            let last = last.map(|at| time::json(at, zone));
+            (
+                id,
+                json!({ "id": id, "replies": replies, "last_reply_at": last, "task": task }),
+            )
+        })
+        .collect())
+}
+
+/// The messages of the chat whose thread has a message after `number`.
+async fn answered_since(
+    conn: &mut PgConnection,
+    channel: Uuid,
+    number: i64,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE((SELECT r.id FROM channel_messages r WHERE r.id = n.thread_id), \
+           (SELECT f.id FROM channel_messages f WHERE f.channel_id = $1 \
+             AND f.thread_id = n.thread_id ORDER BY f.number LIMIT 1)) \
+         FROM (SELECT DISTINCT thread_id FROM (SELECT thread_id FROM channel_messages \
+           WHERE channel_id = $1 AND number > $2 ORDER BY number DESC LIMIT 1000) late \
+           WHERE thread_id IS NOT NULL) n",
+    )
+    .bind(channel)
+    .bind(number)
+    .fetch_all(conn)
+    .await
+}
+
 /// `GET /channels/:id/messages`: at most `limit` (50) messages, oldest first:
 /// those `after` a number, those just `before` one, or the newest. `more` says
-/// whether that side has others. With `thread`, only that thread's.
+/// whether that side has others, and `last` is the number of the channel's last
+/// message. With `thread`, only that thread's, and its `task` if it is one's.
+/// With `chat`, those outside threads and the first of each task's thread, each
+/// with what is [`beneath`] it; after a number, `answered` has the earlier ones
+/// with new replies.
 async fn messages(
     ctx: ChannelsCtx,
     State(state): State<AppState>,
@@ -1222,11 +1373,111 @@ async fn messages(
     let mut tx = state.pool.begin().await?;
     let channel = open(&mut tx, ctx.account.id, &id, false).await?;
     let who = Who::member(&ctx);
-    let (found, more) = page(&mut tx, &channel, &who, from, thread, limit).await?;
+    let chat = params.get("chat").and_then(params::boolean) == Some(true);
+    let since = match from {
+        Start::After(number) if chat => Some(number),
+        _ => None,
+    };
+    let part = if chat {
+        Part::Chat
+    } else {
+        thread.map_or(Part::All, Part::Thread)
+    };
+    let (found, more) = page(&mut tx, &channel, &who, from, part, limit).await?;
+    let mut answer = json!({
+        "messages": listed(&found, ctx.zone),
+        "more": more,
+        "last": channel.last_number,
+    });
+    if chat {
+        let mut ids: Vec<Uuid> = found.iter().map(|m| m.id).collect();
+        let shown = ids.len();
+        if let Some(number) = since {
+            let earlier = answered_since(&mut tx, channel.id, number).await?;
+            ids.extend(
+                earlier
+                    .into_iter()
+                    .filter(|id| !found.iter().any(|m| m.id == *id)),
+            );
+        }
+        let mut under = beneath(&mut tx, ctx.account.id, &ids, ctx.zone).await?;
+        let mut take =
+            |ids: &[Uuid]| -> Vec<Value> { ids.iter().filter_map(|id| under.remove(id)).collect() };
+        for (n, more) in take(&ids[..shown]).into_iter().enumerate() {
+            for field in ["replies", "last_reply_at", "task"] {
+                answer["messages"][n][field] = more[field].clone();
+            }
+        }
+        answer["answered"] = json!(take(&ids[shown..]));
+    } else if let Some(id) = thread {
+        let task: Option<(String, String, i64)> = sqlx::query_as(
+            "SELECT title, status, board_column::bigint FROM tasks WHERE account_id = $1 AND id = $2",
+        )
+        .bind(ctx.account.id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        answer["task"] = json!(task.map(|(title, status, column)| {
+            json!({ "id": id, "title": title, "status": status, "board_column": column })
+        }));
+    }
     tx.commit().await?;
-    Ok(Json(
-        json!({ "messages": listed(&found, ctx.zone), "more": more }),
-    ))
+    Ok(Json(answer))
+}
+
+/// `GET /channels/:id/people`: `mention`, whom a message of the member may
+/// name, and `recent`, the members and agents that used the channel in the last
+/// 30 days, the last one first.
+async fn people(
+    ctx: ChannelsCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    app_only(&ctx)?;
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let channel = open(&mut tx, account, &id, false).await?;
+    let who = Who::member(&ctx);
+    let members = tasks::members(&mut tx, account).await?;
+    let mut handles = handles(&mut tx, account, &channel, &who).await?;
+    // Not a member's first name beside the whole one.
+    handles.retain(|h| {
+        !h.client.is_empty()
+            || !members
+                .iter()
+                .any(|m| m.user_id == h.user && m.name.trim() != h.name)
+    });
+    handles.sort_by_cached_key(|h| (!h.client.is_empty(), folded(&h.name)));
+    let named = |user: Uuid| members.iter().find(|m| m.user_id == user);
+    let mention: Vec<Value> = handles
+        .iter()
+        .map(|h| {
+            let member = named(h.user).filter(|_| !h.client.is_empty());
+            json!({ "name": h.name, "user_id": h.user, "member": member.map(|m| &m.name) })
+        })
+        .collect();
+    let recent: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
+        "SELECT r.reader_id, r.client, u.name, u.is_agent FROM channel_places r \
+         JOIN users u ON u.id = r.reader_id WHERE r.channel_id = $1 AND r.used_at > $2 \
+         GROUP BY 1, 2, 3, 4 ORDER BY max(r.used_at) DESC, 1, 2 LIMIT 50",
+    )
+    .bind(channel.id)
+    .bind(time::now() - PLACE_LASTS)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let recent: Vec<Value> = recent
+        .into_iter()
+        .map(|(user, client, name, agent)| {
+            if client.is_empty() {
+                let kind = if agent { "agent" } else { "member" };
+                json!({ "kind": kind, "name": name, "user_id": user })
+            } else {
+                json!({ "kind": "agent", "name": client, "member": name, "user_id": user })
+            }
+        })
+        .collect();
+    Ok(Json(json!({ "mention": mention, "recent": recent })))
 }
 
 /// `POST /channels/:id/messages` with `text` and optionally `thread`, `task`
