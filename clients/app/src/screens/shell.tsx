@@ -59,6 +59,7 @@ import { taskSheet } from "./tasks";
 import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
 import { COLLECTIONS, NAV, viewIcon } from "./nav";
+import { setChannelPanel } from "../channel_panel";
 import { collectionPlace } from "../view_routes";
 import { todayDraft } from "../tray_draft";
 import { placesMoved } from "../one_place";
@@ -84,6 +85,7 @@ const AnchoredAi = lazy(() => import("./ai_anchored").then((m) => ({ default: m.
 const RecordMenu = lazy(() => import("./record_menu").then((m) => ({ default: m.RecordMenu })));
 const TagMenu = lazy(() => import("./tag_menu").then((m) => ({ default: m.TagMenu })));
 const Notifications = lazy(() => import("./notifications").then((m) => ({ default: m.Notifications })));
+const ChannelList = lazy(() => import("./channels").then((m) => ({ default: m.ChannelList })));
 const ShortcutList = lazy(() => import("./shortcut_list").then((m) => ({ default: m.ShortcutList })));
 const NewWorkspaceDialog = lazy(() => import("./gate").then((m) => ({ default: m.NewWorkspaceDialog })));
 const prefetchNotifications = () => void Notifications.preload();
@@ -1102,6 +1104,8 @@ export function Shell(props: { store: Store }) {
   onCleanup(onReveal(revealFolder));
   // Dragged narrow, the desktop sidebar is the rail alone; the drawer keeps everything.
   const panelClosed = () => (sidebar.collapsed() || notesScreenOnly()) && !narrow();
+  const inChannels = () => route().split("/")[0] === "channels";
+  createEffect(() => setChannelPanel(!narrow() && !panelClosed()));
   const openLink = (path: string) => {
     const merged = currentRoute(path);
     nav.openTab(merged.route, merged.filter && { filter: merged.filter });
@@ -1119,7 +1123,8 @@ export function Shell(props: { store: Store }) {
       ...(v.listing && { optional: true, under: COLLECTIONS.route })
     }));
     const reuse = views.map((v) => prev.find((p) => p.route === v.route && p.label === v.label && p.icon === v.icon && p.under === v.under) || v);
-    const next = [...builtinItems, ...(views.some((v) => v.under) ? [COLLECTIONS] : []), ...reuse];
+    const builtin = s.pagesSealed ? builtinItems.filter((item) => item.route !== "channels") : builtinItems;
+    const next = [...builtin, ...(views.some((v) => v.under) ? [COLLECTIONS] : []), ...reuse];
     return next.length === prev.length && next.every((item, i) => item === prev[i]) ? prev : next;
   }, []);
   // The phone's More sheet starts with the sidebar's Extensions section, then
@@ -1430,7 +1435,9 @@ export function Shell(props: { store: Store }) {
               <Show when={!toggleInStrip()}><div class="rail-end">{historyControls()}{sidebarToggle()}</div></Show>
             </div>
             <Show when={!panelClosed()}>
-              <div class="side-panel">{notesPanel()}</div>
+              <div class="side-panel">
+                <Show when={inChannels()} fallback={notesPanel()}><Suspense><ChannelList store={s} route={route()} /></Suspense></Show>
+              </div>
             </Show>
           </Show>
         </div>
@@ -1462,7 +1469,7 @@ export function Shell(props: { store: Store }) {
         </footer>
       </Show>
       <Show when={narrow()}>
-        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={() => { if (chatOpen()) setChatOpen(false); else openTray(); }} needs={(store(), needsWords(s))} />
+        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={() => { if (chatOpen()) setChatOpen(false); else openTray(); }} needs={(store(), needsWords(s))} noChannels={store().pagesSealed} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
         {/* A menu opened from the sheet opens once the sheet has given focus back. */}

@@ -8,6 +8,8 @@ import { RUN_AT, seedStudy, WORKFLOW_TOOLS } from "./study_seed";
 import { activityPage, itemOf, keepActions, keepReceipt, type KeptItem, type KeptReceipt } from "./receipts";
 import { FIXTURES, resolve, type Fixture } from "./fixtures";
 import { planTasks } from "./plan";
+import { answerChannels, seedChannels, type DemoChannel } from "./channels";
+import type { Claim } from "../claims";
 import type { RecordRequest } from "./extension_records";
 import type { StoredRecord } from "../collection_keys";
 import { CLIENT_VERSION } from "../diagnostics";
@@ -32,7 +34,7 @@ type Row = Task | Project | Page | CalendarEvent | FocusSession;
 interface Undo { type: Kind; id: string; before: Row | null; after: string }
 
 // A workspace kept by a page with another number starts over.
-const VERSION = 2;
+const VERSION = 3;
 
 interface DemoState {
   version: number;
@@ -48,6 +50,9 @@ interface DemoState {
   records?: StoredRecord[];
   workflows: Workflow[];
   runs: AiRun[];
+  // By the project's id, or "general", and the tasks that agents have.
+  channels: Record<string, DemoChannel>;
+  claims: Omit<Claim, "report">[];
   // What changed since the seeding, newest first, for Activity.
   receipts: KeptReceipt[];
   actions: AiAction[];
@@ -108,7 +113,7 @@ function taskRow(fields: Partial<Task> & { title: string }): Task {
 // A new workspace's records: both starter sets, dated from `today`.
 export function seededState(today: Date, zone: string): DemoState {
   const state: DemoState = {
-    version: VERSION, day: ymd(today), cursor: 1, changes: [], tasks: [], projects: [], pages: [], events: [], focus: [], workflows: [], runs: [], receipts: [], actions: [], undo: {},
+    version: VERSION, day: ymd(today), cursor: 1, changes: [], tasks: [], projects: [], pages: [], events: [], focus: [], workflows: [], runs: [], channels: {}, claims: [], receipts: [], actions: [], undo: {},
     // The host turns off an extension that has no approval here.
     preferences: { timezone: zone, time_format: "24h", theme: "system", start_page: "today", extensions: Object.fromEntries(DEMO_EXTENSIONS.map((name) => [name, { scopes: [], source: "official" }])) },
     writes: 0, epoch: id()
@@ -116,6 +121,7 @@ export function seededState(today: Date, zone: string): DemoState {
   state.pages.push(pageRow({ title: "Start here", icon: "🌊", body: "Pages hold notes. Link one with [[double brackets]], tag it by typing # before a word.\n\n- Tasks live in Lists until you plan them onto a day.\n- Press ? anywhere for the keyboard shortcuts.\n" }));
   for (const name of SET_NAMES) addSet(state, STARTER_SETS[name], today);
   seedStudy(state, today, { task: taskRow, page: pageRow });
+  seedChannels(state, taskRow);
   return state;
 }
 
@@ -466,6 +472,10 @@ export class DemoBackend extends EventTarget {
     const s = this.state;
     // The page's own build, so the app never asks to reload for a newer one.
     if (path.replace(/^\/demo/, "") === "/version") return json({ version: CLIENT_VERSION.version, commit: CLIENT_VERSION.commit, built_at: CLIENT_VERSION.builtAt, web_commit: CLIENT_VERSION.commit });
+    if (path === "/channels" || path.startsWith("/channels/")) {
+      const answer = answerChannels(s, method, path, q, body);
+      return json(answer.body, answer.status);
+    }
     if (method === "GET") {
       switch (path) {
         case "/server": return json({ name: "Aquamarine demo", sign_in: {}, sign_up: "closed" });

@@ -41,6 +41,7 @@ export abstract class StoreSync extends StoreSession {
       this.ai.heard();
       this.workWatch?.changed();
       this.tellRuns(null);
+      this.tellChannels(null);
     },
     down: () => {
       this.ai.heard();
@@ -48,6 +49,7 @@ export abstract class StoreSync extends StoreSession {
     },
     working: () => this.workWatch?.changed(),
     needs: () => this.needsChanged(),
+    channel: (id) => this.tellChannels(id),
     changes: (cursor) => {
       if (cursor > this.cursor) this.syncSoon();
     },
@@ -63,6 +65,7 @@ export abstract class StoreSync extends StoreSession {
       this.needsChanged();
       this.workWatch?.changed();
       this.tellRuns(null);
+      this.tellChannels(null);
     }
     // Reminders come over the stream, so the desktop app keeps it while its
     // window is hidden. The launcher window and a second running copy don't:
@@ -75,6 +78,11 @@ export abstract class StoreSync extends StoreSession {
   readonly runWatch = new Set<(id: string | null) => void>();
   private tellRuns(id: string | null) {
     for (const tell of [...this.runWatch]) tell(id);
+  }
+  // Told the id of a channel that has something new, or null when any of them may.
+  readonly channelWatch = new Set<(id: string | null) => void>();
+  private tellChannels(id: string | null) {
+    for (const tell of [...this.channelWatch]) tell(id);
   }
   // Told when a note was changed somewhere other than on this device.
   readonly noteWatch = new Set<() => void>();

@@ -35,6 +35,8 @@ export interface LiveHandlers {
   working(): void;
   // The member put a card of Needs you off, or took that back.
   needs(): void;
+  // Something new in the channel with this id.
+  channel(id: string): void;
   // The server may have dropped notices.
   missed(): void;
 }
@@ -185,6 +187,7 @@ export class Live {
     else if (event === "run" && typeof body.id === "string") this.handlers.run(body as RunPiece);
     else if (event === "working") this.handlers.working();
     else if (event === "needs") this.handlers.needs();
+    else if (event === "channel" && typeof body.id === "string") this.handlers.channel(body.id);
     else if (event === "missed") this.handlers.missed();
   }
 
