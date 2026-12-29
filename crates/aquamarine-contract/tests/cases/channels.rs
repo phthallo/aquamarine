@@ -10,6 +10,7 @@ use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("channels/only-where-the-token-may", only_where_allowed),
+    case("channels/what-the-screen-reads", screen_reads),
     case("channels/a-reader-misses-no-message", no_message_missed),
     case("channels/a-request-sent-again", sent_again),
     case("channels/a-wait-ends-with-a-mention", wait_for_mention),
@@ -150,6 +151,47 @@ fn only_where_allowed(env: &Env) -> Outcome {
         2 => Ok(()),
         n => Err(format!("{n} messages were kept, not 2")),
     }
+}
+
+/// What only the screen asks for: another workspace's member gets none of it
+/// and a token has no such route. The report of a channel that is off is left
+/// out, and its claim is not.
+fn screen_reads(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let agent = ws.scoped(CHANGES)?;
+    let task = next_task(&ws, &garden, "Weed")?;
+    let take = json!({ "action": "claim", "task": task, "session": "a" });
+    let claim = tool(&ws, &agent, "tasks_claim", take)?["claim"].clone();
+    let report = json!({ "action": "report", "claim": claim, "session": "a", "text": "Half done" });
+    tool(&ws, &agent, "tasks_claim", report)?;
+    let (chat, people) = (
+        format!("/channels/{garden}/messages?chat=true"),
+        format!("/channels/{garden}/people"),
+    );
+    let shown = ws.get(&chat)?;
+    shown.same("/messages/0/task/title", json!("Weed"))?;
+    ws.get("/channels/claims")?
+        .same("/0/report", json!("Half done"))?;
+    ws.get(&people)?.same("/recent/0/name", json!("Contract"))?;
+
+    let other = env.workspace()?;
+    other.get(&chat)?.status(404)?;
+    other.get(&people)?.status(404)?;
+    other.get("/channels/claims")?.same("", json!([]))?;
+    let account = ws.account();
+    for path in [chat.as_str(), &people, "/channels/claims"] {
+        let none = aquamarine_contract::Body::None;
+        env.call("GET", path, Some(&agent), Some(&account), none)?
+            .status(403)?;
+    }
+    ws.put(&format!("/channels/{garden}"), json!({ "on": false }))?
+        .ok()?;
+    ws.get(&chat)?.status(422)?;
+    ws.get(&people)?.status(422)?;
+    let off = ws.get("/channels/claims")?;
+    off.same("/0/task_id", json!(task))?;
+    off.same("/0/report", Value::Null)
 }
 
 /// While several post at once, a reader that keeps only its place gets every
