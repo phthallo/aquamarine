@@ -7430,6 +7430,13 @@ async fn start_due(
 /// that gave the run its final state. It runs in a savepoint and its own
 /// failure is only logged, so that the run's final state still commits.
 pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ai_runs SET steps_done = NULL WHERE id = $1 AND steps_done IS NOT NULL \
+         AND NOT context ? 'retrying'",
+    )
+    .bind(run)
+    .execute(&mut *conn)
+    .await?;
     sqlx::query("SAVEPOINT workflow_ended")
         .execute(&mut *conn)
         .await?;
@@ -7455,17 +7462,42 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
 /// because the server stopped, waits for its one retry.
 const RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
 
-/// SQL: whether the run `r` can have the retry of [`retry_later`]. $2 is
-/// [`agent::CALLED_SERVICE`] and $3 [`agent::MARKS_CALLS`].
-const MAY_RETRY: &str = "r.workflow_id IS NOT NULL \
+/// SQL: whether the run `r` is one that [`retry_later`] starts again, unless
+/// it has [`ACTED`]. $3 is [`agent::MARKS_CALLS`].
+const RETRIES: &str = "r.workflow_id IS NOT NULL \
      AND NOT r.context ?| array['replay', 'retry_of', 'device_read', 'device_loop', 'keyed', \
-     'session_next', $2] AND r.context ? $3 \
-     AND NOT EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id)";
+     'session_next'] AND r.context ? $3";
+
+/// SQL: how many steps of the run `r` its retry goes on after.
+const FINISHED: &str = "COALESCE(jsonb_array_length(r.steps_done -> 'outputs'), 0)";
+
+/// SQL: whether the run `r` made a change after its saved steps, or may have
+/// made one in another service. $2 is [`agent::CALLED_SERVICE`].
+const ACTED: &str = "(CASE WHEN jsonb_typeof(r.context -> $2) = 'number' \
+     THEN (r.context ->> $2)::int > COALESCE(jsonb_array_length(r.steps_done -> 'outputs'), 0) \
+     ELSE r.context ? $2 END \
+     OR EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id \
+     AND NOT COALESCE(r.steps_done -> 'actions' ? a.id::text, false)))";
+
+/// SQL: whether the run `r` of steps was given more than its workflow `w`
+/// allows now, a client with full access that started it has lost that, or its
+/// owner has left the workspace.
+const EXCEEDS: &str = "r.context ? 'steps' AND (\
+     (NOT r.context ?| array['limited_to', 'budget'] AND EXISTS (SELECT 1 FROM sessions s \
+     WHERE s.id::text = r.context #>> '{started_by_client,id}' AND s.scopes IS NOT NULL \
+     AND NOT EXISTS (SELECT 1 FROM workflow_clients c WHERE c.workflow_id = w.id \
+     AND c.session_id = s.id AND c.access = 'full'))) OR \
+     (r.context @> '{\"saves\": true}' AND NOT w.saves) \
+     OR (r.context @> '{\"fetches\": true}' AND NOT w.fetches) \
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(r.context -> 'remote_servers') s(id) \
+     WHERE s.id::uuid <> ALL (w.remote_server_ids)) \
+     OR NOT EXISTS (SELECT 1 FROM memberships m WHERE m.account_id = w.account_id \
+     AND m.user_id = w.user_id))";
 
 /// Whether [`retry_later`] would start the run `run` again if it failed now.
 pub(crate) async fn may_retry(conn: &mut PgConnection, run: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(&format!(
-        "SELECT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = $1 AND {MAY_RETRY})"
+        "SELECT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = $1 AND {RETRIES} AND NOT {ACTED})"
     ))
     .bind(run)
     .bind(agent::CALLED_SERVICE)
@@ -7477,23 +7509,29 @@ pub(crate) async fn may_retry(conn: &mut PgConnection, run: Uuid) -> Result<bool
 /// Marks a workflow run that just failed on a provider error that may pass,
 /// or because the server stopped, to run again once, `RETRY_AFTER` from now,
 /// and queues that retry. Not a try, a retry, a keyed run, a run a device
-/// read for or drove, nor one that made any change: a retry must not make a
-/// change twice. Nor one that may have changed something with no change to
-/// show for it: it called another service's tool, wrote its session's plan,
+/// read for or drove, nor one that made any change since its last finished
+/// step: a retry must not make a change twice. Nor one that may have changed
+/// something with no change to show for it: it called another service's tool in
+/// a step it did not finish, wrote its session's plan,
 /// or was performed by a server that does not mark such a call. A marked run
 /// is not counted as a failure ([`count_and_notify`]); its retry is.
 pub(crate) async fn retry_later(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
-    let marked: Option<Uuid> = sqlx::query_scalar(&format!(
+    let marked: Option<bool> = sqlx::query_scalar(&format!(
         "UPDATE ai_runs r SET context = r.context || '{{\"retrying\": true}}'::jsonb \
-         WHERE r.id = $1 AND r.status = 'failed' AND {MAY_RETRY} RETURNING r.id"
+         WHERE r.id = $1 AND r.status = 'failed' AND {RETRIES} AND NOT {ACTED} \
+         RETURNING {FINISHED} > 0"
     ))
     .bind(run)
     .bind(agent::CALLED_SERVICE)
     .bind(agent::MARKS_CALLS)
     .fetch_optional(&mut *conn)
     .await?;
-    if marked.is_some() {
-        let job = crate::queue::Job::new(crate::jobs::WORKFLOW_RETRY, json!({ "run_id": run }))
+    if let Some(goes_on) = marked {
+        let kind = match goes_on {
+            true => crate::jobs::WORKFLOW_GO_ON,
+            false => crate::jobs::WORKFLOW_RETRY,
+        };
+        let job = crate::queue::Job::new(kind, json!({ "run_id": run }))
             .at(time::now() + RETRY_AFTER)
             // Again after a database error or when its server dies: the mark
             // makes it start one run.
@@ -7503,8 +7541,27 @@ pub(crate) async fn retry_later(conn: &mut PgConnection, run: Uuid) -> Result<()
     Ok(())
 }
 
-/// The `WORKFLOW_RETRY` job: runs a failed workflow run again as a new run
-/// with its prompt and settings, marked `retry_of`. A workflow that was
+/// Adds to the error of a run that the server's stop cut off that only a
+/// change its last step may have made kept it from a retry. Not where a step
+/// was not saved: the changes can then be of a later one.
+pub(crate) async fn tell_no_retry(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE ai_runs r SET error = r.error || ' It wasn''t tried again, because step ' \
+         || {FINISHED} + 1 || ' may already have changed something.' \
+         WHERE r.id = $1 AND r.status = 'failed' AND NOT r.steps_done ? 'full' \
+         AND {RETRIES} AND {ACTED}"
+    ))
+    .bind(run)
+    .bind(agent::CALLED_SERVICE)
+    .bind(agent::MARKS_CALLS)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The `WORKFLOW_RETRY` and `WORKFLOW_GO_ON` jobs: runs a failed workflow run
+/// again as a new run with its prompt and settings, marked `retry_of`, which
+/// takes over its finished steps and their changes. A workflow that was
 /// paused, deleted or is running again since gives up the retry, as does
 /// "Pause all" for a run that the member did not start, and a change or a
 /// session's plan that an older server still saved for the failed run, which
@@ -7530,10 +7587,10 @@ async fn count_lost_retries(pool: &PgPool) -> Result<(), sqlx::Error> {
     let limit = 2 * crate::jobs::timeout(crate::jobs::WORKFLOW_RETRY);
     let lost: Vec<Uuid> = sqlx::query_scalar(
         "SELECT r.id FROM queue_jobs q JOIN ai_runs r ON r.id = (q.args ->> 'run_id')::uuid \
-         WHERE q.kind = $1 AND (q.failed_at IS NOT NULL OR q.claimed_at < $2) \
+         WHERE q.kind = ANY($1) AND (q.failed_at IS NOT NULL OR q.claimed_at < $2) \
          AND r.context ? 'retrying'",
     )
-    .bind(crate::jobs::WORKFLOW_RETRY)
+    .bind([crate::jobs::WORKFLOW_RETRY, crate::jobs::WORKFLOW_GO_ON].as_slice())
     .bind(time::now() - TimeDelta::from_std(limit).unwrap_or(TimeDelta::minutes(10)))
     .fetch_all(pool)
     .await?;
@@ -7550,18 +7607,30 @@ async fn count_lost_retries(pool: &PgPool) -> Result<(), sqlx::Error> {
 /// its lock, so that only one of them happens, once.
 async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
-    // The run first and then its workflow, in the order that a run's end and
-    // `runs::may_repeat` lock them.
-    let workflow: Option<Uuid> = sqlx::query_scalar(
-        "SELECT workflow_id FROM ai_runs WHERE id = $1 AND workflow_id IS NOT NULL \
-         AND context ? 'retrying' FOR UPDATE",
-    )
+    // The run's changes first, as `agent::hold_running` says. Then the run and
+    // its workflow, in the order that a run's end and `runs::may_repeat` lock
+    // them.
+    sqlx::query("SELECT 1 FROM ai_actions WHERE ai_run_id = $1 ORDER BY id FOR UPDATE")
+        .bind(failed)
+        .execute(&mut *tx)
+        .await?;
+    let row = sqlx::query(&format!(
+        "SELECT r.workflow_id, r.account_id, r.user_id, r.context, {FINISHED} AS finished, \
+         (SELECT a.preferences FROM accounts a WHERE a.id = r.account_id) AS preferences \
+         FROM ai_runs r WHERE r.id = $1 AND r.workflow_id IS NOT NULL \
+         AND r.context ? 'retrying' FOR UPDATE"
+    ))
     .bind(failed)
     .fetch_optional(&mut *tx)
     .await?;
+    let Some(row) = row else { return Ok(()) };
+    let workflow: Uuid = row.try_get("workflow_id")?;
+    let context: Value = row.try_get("context")?;
+    let finished: i32 = row.try_get("finished")?;
     let found: Option<(Uuid, bool)> = sqlx::query_as(&format!(
         "SELECT w.id, w.enabled AND NOT ({PAUSED_ALL} AND NOT EXISTS (SELECT 1 FROM ai_runs r \
          WHERE r.id = $2 AND r.context ?| array['asked', 'in_place'])) \
+         AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = $2 AND {EXCEEDS}) \
          FROM workflows w WHERE w.id = $1 FOR UPDATE"
     ))
     .bind(workflow)
@@ -7571,46 +7640,80 @@ async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), s
     let Some((workflow, may_start)) = found else {
         return Ok(());
     };
-    let (running, changed): (bool, bool) = sqlx::query_as(
+    let (running, changed): (bool, bool) = sqlx::query_as(&format!(
         "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE workflow_id = $1 AND status = 'running' \
-         AND NOT context ? 'replay'), \
-         EXISTS (SELECT 1 FROM ai_actions WHERE ai_run_id = $2) \
-         OR EXISTS (SELECT 1 FROM ai_runs WHERE id = $2 AND context ? 'session_next')",
-    )
+         AND NOT context ? 'replay'), {ACTED} OR r.context ? 'session_next' \
+         FROM ai_runs r WHERE r.id = $3"
+    ))
     .bind(workflow)
+    .bind(agent::CALLED_SERVICE)
     .bind(failed)
     .fetch_one(&mut *tx)
     .await?;
-    if lost || !may_start || running || changed {
-        sqlx::query("UPDATE ai_runs SET context = context - 'retrying' WHERE id = $1")
-            .bind(failed)
-            .execute(&mut *tx)
-            .await?;
+    let asks_model = context
+        .as_object()
+        .is_some_and(|context| context.contains_key("steps") && !agent::model_free(context));
+    let capped = asks_model && {
+        let (account, user) = (row.try_get("account_id")?, row.try_get("user_id")?);
+        let zone = time::zone_of(&row.try_get("preferences")?);
+        over_token_cap(&mut tx, account, user, time::now(), zone).await?
+    };
+    if lost || !may_start || running || changed || capped {
+        sqlx::query(
+            "UPDATE ai_runs SET context = context - 'retrying', steps_done = NULL WHERE id = $1",
+        )
+        .bind(failed)
+        .execute(&mut *tx)
+        .await?;
         count_and_notify(&mut tx, failed).await?;
         tx.commit().await?;
         return Ok(());
     }
     let run = Uuid::new_v4();
+    let went_on = match finished {
+        0 => json!({}),
+        _ => json!({ agent::WENT_ON: finished + 1 }),
+    };
+    // A server that can't go on after the finished steps starts no run whose
+    // transcript has a line.
+    let transcript = match finished {
+        0 => json!([]),
+        _ => json!([{ "role": "user", "content": "" }]),
+    };
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
          conversation_id, workflow_id, status, transcript, created_at, updated_at, started_by, \
-         started_soon, session_id) \
+         started_soon, session_id, steps_done) \
          SELECT $1, user_id, account_id, ai_provider_id, prompt, \
-         (context - 'retrying') || jsonb_build_object('retry_of', $2::text), $1, workflow_id, \
-         'running', '[]'::jsonb, $3, $3, started_by, started_soon, session_id \
+         (context - 'retrying') || jsonb_build_object('retry_of', $2::text) || $4, $1, \
+         workflow_id, 'running', $5, $3, $3, started_by, started_soon, session_id, steps_done \
          FROM ai_runs WHERE id = $2",
     )
     .bind(run)
     .bind(failed)
     .bind(time::now())
+    .bind(&went_on)
+    .bind(transcript)
     .execute(&mut *tx)
     .await?;
+    if finished > 0 {
+        for table in ["ai_actions", "ai_run_sources"] {
+            sqlx::query(&format!(
+                "UPDATE {table} SET ai_run_id = $1 WHERE ai_run_id = $2"
+            ))
+            .bind(run)
+            .bind(failed)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
     // Still never counted: its retry stands for it.
     sqlx::query(
         "UPDATE ai_runs SET context = (context - 'retrying') || '{\"retried\": true}'::jsonb \
-         WHERE id = $1",
+         || $2, steps_done = NULL WHERE id = $1",
     )
     .bind(failed)
+    .bind(&went_on)
     .execute(&mut *tx)
     .await?;
     agent::enqueue(&mut tx, run).await?;
