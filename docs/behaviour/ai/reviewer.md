@@ -12,7 +12,7 @@ The checks in the first pass use no AI and run with AI off. Only the overlap che
 
 Sorter proposes "Add task Call Maya". Its run ends, and Needs you shows one card, so the sidebar count is 1. Later Planner proposes "Add task call maya " in a run of its own. The Reviewer sees that every change in Planner's set already waits from Sorter and holds the set back. The count stays at 1 and no notification is sent for Planner's run.
 
-Beside Planner's name in Needs you the member sees "1 held back" and a "Show" link. Pressing "Show" opens the held set in Planner's group: its title, then "Held back: Already waiting from Sorter." with "Restore". The member leaves it alone. The Reviewer's hold shows in Activity as "Held back Planner's changes: Already waiting from Sorter." with Undo.
+At the end of the list in Needs you the member sees "Planner", "1 held back" and a "Show" link. Pressing "Show" lists the held set, and its row opens it: its title, then "Held back: Already waiting from Sorter." with "Restore". The member leaves it alone. The Reviewer's hold shows in Activity as "Held back Planner's changes: Already waiting from Sorter." with Undo.
 
 ## The interaction, event by event
 
@@ -99,7 +99,7 @@ The Reviewer never accepts or dismisses a change. A held set is decided by the m
 ## What Needs you shows
 
 - Agents' sets are grouped by agent. Each group has the agent's name under a violet dot. Sets of no agent come first, with no heading and no held line: the AI, MCP clients and workflows with no agent.
-- A group shows 3 sets, then "+N more". At the foot of the group, in the same row, a quiet line reads "Reviewer held back N" with a link button "Show" that turns into "Hide". It has no badge and no pill.
+- At the end of the list in Needs you, the agent's line reads "N held back" with a link button "Show" that turns into "Hide". It has no badge and no pill. "Show" lists the held sets, and each opens like a card.
 - A held card says why: "Already waiting from Sorter." with "Restore" beside it, then the usual card.
 - A merged set shows inside the older set's card, never in the held list.
 - The sets of a workflow on Suggest don't show as cards. They show only as [change marks](change-marks.md).
@@ -138,9 +138,9 @@ Standing agents start on Ask. The Reviewer starts on Auto, for these reasons:
 | Escape | Nothing to cancel. | Nothing to cancel. |
 | Click outside | No effect. | No effect. |
 | Navigate away | Nothing is decided. Whether "Show" stays open is not confirmed. | A "Restore" already sent completes. |
-| Switch workspace | The groups are those of the new workspace. | A "Restore" in flight completes on the server. |
+| Switch workspace | The lines are those of the new workspace. | A "Restore" in flight completes on the server. |
 | Window hidden or closed | Holds are stored on the server and stay. | A "Restore" already sent completes. |
-| Server unreachable | The groups stay as the device holds them. | "Restore" fails and shows its error. The set stays held. |
+| Server unreachable | The lines stay as the device holds them. | "Restore" fails and shows its error. The set stays held. |
 | Signed out | Needs you closes with the shell. | Same. |
 | Key unavailable | Reasons are plain text with no record title when notes are encrypted. | No interaction. |
 | Changed elsewhere | A hold or a restore made on another device shows after the next refresh. | "Restore" on a hold already undone elsewhere fails with the server's message. Not confirmed. |

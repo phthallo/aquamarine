@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from "vitest";
 import { render, cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { ApiError } from "../src/api";
@@ -94,6 +94,13 @@ async function openChat(store: Store) {
   render(() => <><NeedsYou store={store} nav={nav as unknown as Nav} /><DayTray store={store} nav={nav} date={store.today!.date} offset={0} docked onClose={() => {}} /></>);
 }
 
+// A pane with room for the list and the open card, as CSS decides.
+beforeEach(() => {
+  const css = document.head.appendChild(document.createElement("style"));
+  css.textContent = "[hidden] { display: none !important; } .needs:not([data-compact], [data-none]) { display: grid; }";
+  onTestFinished(() => css.remove());
+});
+
 describe("journal sweep in today's tray", () => {
   it("lists tasks the journal mentions until each is added or dismissed, then only later entries", async () => {
     const { server, asked, fetch } = sweepServer();
@@ -101,8 +108,7 @@ describe("journal sweep in today's tray", () => {
     const first = new Store(signedIn(), { fetch });
     await first.refresh();
     await openChat(first);
-    const found = () => document.querySelector<HTMLElement>(".needs-group[aria-label=\"Tasks from your journal\"]");
-    const chips = () => [...document.querySelectorAll<HTMLElement>(".needs-group .needs-text")];
+    const chips = () => [...document.querySelectorAll<HTMLElement>("[data-need] .needs-text")];
     const title = (chip: HTMLElement) => chip.firstChild!.textContent;
     // Words that only repeat the title are not shown again under it.
     await vi.waitFor(() => expect(chips().map((c) => [title(c), c.querySelector(".needs-detail")?.textContent])).toEqual([["Email the plumber", undefined]]));
@@ -129,11 +135,11 @@ describe("journal sweep in today's tray", () => {
     await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
     await store.flush();
     expect(server.state.tasks.filter((t: any) => t.title === "Email the plumber")).toMatchObject([{ page_id: "p1", source_anchor: "09:05" }]);
-    expect(found()!.querySelector(".needs-done span")!.textContent).toBe("Added “Email the plumber”");
-    fireEvent.click(within(found()!).getByRole("button", { name: "Undo" }));
+    expect(document.querySelector(".needs-done span")!.textContent).toBe("Added “Email the plumber”");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }), { detail: 1 });
     await vi.waitFor(() => expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Book the vet"]));
     await vi.waitFor(() => expect(server.state.decisions.map((d: any) => d.data?.key)).toContain("ai|task|email the plumber"));
-    expect(document.querySelector(".needs-group")).toBeNull();
+    expect(document.querySelector(".needs-row")).toBeNull();
 
     // Opening the tray again sends nothing until an entry is written later.
     cleanup();
@@ -191,7 +197,7 @@ describe("journal sweep in today's tray", () => {
       expect(f.dismissed()).toBe(0);
     });
 
-    it("brings the task and its line back when the server refuses an Undo made offline", async () => {
+    it("brings the task back when the server refuses an Undo made offline, and says why", async () => {
       const f = await added();
       const unreachable = vi.spyOn(f.store.api, "deleteTask").mockRejectedValue(new ApiError(0, "Offline"));
       f.undo();
@@ -203,7 +209,6 @@ describe("journal sweep in today's tray", () => {
       unreachable.mockRestore();
       await f.store.flush();
       expect(f.note()).toContain(EDITED);
-      expect(f.line()).toEqual(DONE);
       expect(f.store.tasks.has(f.id)).toBe(true);
       expect(f.left()).toEqual(["Email the plumber", "Mine"]);
       await vi.waitFor(() => expect(f.dismissed()).toBe(0));
@@ -219,7 +224,7 @@ describe("journal sweep in today's tray", () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(asked).toEqual([]);
     expect(server.me.account.preferences.journal_swept_on).toBe("");
-    expect(document.querySelector(".needs-group")).toBeNull();
+    expect(document.querySelector(".needs-row")).toBeNull();
     store.stop();
   });
 
@@ -231,7 +236,7 @@ describe("journal sweep in today's tray", () => {
     await openChat(store);
     await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
     expect(asked).toHaveLength(1);
-    expect(document.querySelector(".needs-group")).toBeNull();
+    expect(document.querySelector(".needs-row")).toBeNull();
     store.stop();
   });
 
@@ -246,7 +251,7 @@ describe("journal sweep in today's tray", () => {
     await store.refresh();
     await openChat(store);
     if (!listed.length) await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
-    await vi.waitFor(() => expect([...document.querySelectorAll(".needs-group .needs-text")].map((c) => c.firstChild!.textContent)).toEqual(listed));
+    await vi.waitFor(() => expect([...document.querySelectorAll(".needs-row-title")].map((c) => c.textContent)).toEqual(listed));
     store.stop();
   });
 
@@ -256,7 +261,7 @@ describe("journal sweep in today's tray", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     await openChat(store);
-    await vi.waitFor(() => expect([...document.querySelectorAll(".needs-group .needs-text")].map((c) => c.firstChild!.textContent)).toEqual(["Order the skylight"]));
+    await vi.waitFor(() => expect([...document.querySelectorAll(".needs-row-title")].map((c) => c.textContent)).toEqual(["Order the skylight"]));
     store.stop();
   });
 
@@ -283,7 +288,7 @@ describe("journal sweep in today's tray", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     await openChat(store);
-    await vi.waitFor(() => expect([...document.querySelectorAll(".needs-group .needs-text")].map((c) => c.firstChild!.textContent)).toEqual(["Email the plumber"]));
+    await vi.waitFor(() => expect([...document.querySelectorAll(".needs-row-title")].map((c) => c.textContent)).toEqual(["Email the plumber"]));
     expect(asked[0].candidates?.map((c) => c.id)).toEqual(["long", "near"]);
     store.stop();
   });
@@ -325,7 +330,7 @@ describe("entries held unfiled while filing is set to Suggest", () => {
     saveAutonomy(store, "file", "suggest");
     await store.captureChat.send("the dragon steals the crown");
     await openChat(store);
-    const section = await screen.findByRole("region", { name: "Entries to file" });
+    const section = await screen.findByRole("region", { name: "Dragon heist in Novel" });
     const made = () => server.state.pages.find((p: any) => p.title === "Dragon heist");
     return { store, server, section, made };
   }
@@ -336,12 +341,12 @@ describe("entries held unfiled while filing is set to Suggest", () => {
     // The entry shows under its chip, not only in a tooltip, so touch can read it.
     expect(within(section).getByText("the dragon steals the crown").className).toBe("needs-detail");
     fireEvent.click(within(section).getByRole("button", { name: "Add Dragon heist in Novel" }));
-    await within(section).findByText("Filed “Dragon heist” in Novel");
+    await screen.findByText("Filed “Dragon heist” in Novel");
     await store.flush();
     expect(made().parent_id).toBe("f1");
     expect(made().archived_at).toBeFalsy();
-    fireEvent.click(within(section).getByRole("button", { name: "Undo" }));
-    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Entries to file" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }), { detail: 1 });
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Dragon heist in Novel" })).toBeNull());
     await store.flush();
     expect(made().archived_at).toBeTruthy();
     store.stop();
@@ -351,7 +356,7 @@ describe("entries held unfiled while filing is set to Suggest", () => {
     const { store, server, section, made } = await held();
     fireEvent.click(within(section).getByRole("button", { name: "Dismiss Dragon heist in Novel" }));
     // The dismiss waits behind its Undo until the tab is left.
-    await within(section).findByText("Dismissed “Dragon heist in Novel”");
+    await screen.findByText("Dismissed “Dragon heist in Novel”");
     expect(server.state.decisions).toEqual([]);
     cleanup();
     await vi.waitFor(() => expect(server.state.decisions).toContainEqual(expect.objectContaining({ page_id: "p1", kind: "file", decision: "dismissed" })));

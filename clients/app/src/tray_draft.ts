@@ -2,6 +2,7 @@ import { createMemo, createSignal, untrack, type Accessor, type Signal } from "s
 import { addLine } from "./ai_drafts";
 import type { Piece } from "./capture_kinds";
 import type { ReadingId } from "./composer_readings";
+import type { TrayOffer } from "./extensions/host";
 import type { Landed } from "./screens/landed";
 import { useStore } from "./solid";
 import type { Store } from "./store";
@@ -20,8 +21,8 @@ export interface TrayDraft {
   // The reading and the task length the person picked for the words.
   picked: Signal<ReadingId | null>;
   length: Signal<number | null>;
-  // Words typed as the answer to an extension's question.
-  answer: Signal<string>;
+  // Words typed as answers to extensions' questions, by the question's key.
+  answers: Map<string, { offer: TrayOffer; words: Signal<string> }>;
   // The trays drawing this box, oldest first. `answerIn` and `landed` name the
   // one that shows the AI's answer or the record just made.
   trays: symbol[];
@@ -35,7 +36,7 @@ export const newTrayDraft = (): TrayDraft => ({
   links: createSignal<LinkPiece[]>([]),
   picked: createSignal<ReadingId | null>(null),
   length: createSignal<number | null>(null),
-  answer: createSignal(""),
+  answers: new Map(),
   trays: [],
   answerIn: createSignal<symbol | null>(null),
   landed: createSignal<{ tray: symbol; made: Landed } | null>(null)

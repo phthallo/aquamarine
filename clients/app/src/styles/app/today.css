@@ -75,11 +75,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .today-timeline:not([data-low], [data-needs]) > .tl-needs > .tl-needs-list { display: flex; flex-direction: column; overflow: hidden; }
   .page > .today-timeline[data-note]:not([data-low]) { grid-template-rows: minmax(0, 1fr) auto; }
   .today-timeline[data-note] > .today-tray > .tray-more, .today-timeline[data-note] .tray-log:not(:has(> .failed, > .waiting)), .today-timeline[data-note] .tray-log > .tray-entry:not(.failed, .waiting), .today-timeline[data-note="box"] > .today-tray > .tray-head { display: none; }
-  /* The full list takes the pane, or the timeline's place while the box
-     answers a question. */
-  .today-timeline[data-needs]:not([data-low]) > .tl-needs { grid-area: 1 / 1 / span 2 / span 2; padding: 0; border: 0; }
-  .today-timeline[data-needs]:not([data-low]):has(> .today-tray:not([hidden])) > .tl-needs { grid-column: 1; }
-  .today-timeline[data-needs]:not([data-low]) > .today-tray { grid-row: 1 / span 2; }
+  /* The page of Needs you takes the pane; the open card's column ends above
+     the box that answers its question. */
+  .page > .today-timeline[data-needs]:not([data-low]) { grid-template: minmax(0, 1fr) auto / var(--needs-list) minmax(0, 1fr); gap: 0; }
+  .today-timeline[data-needs]:not([data-low]) > .tl-needs { grid-area: 1 / 1 / auto / span 2; padding: 0; border: 0; }
+  .today-timeline[data-needs]:not([data-low]) > .tl-needs > .tl-needs-list { flex: 1; display: flex; overflow: hidden; }
+  .today-timeline[data-needs]:not([data-low]) > .today-tray { padding-top: 8px; }
   /* The inline padding keeps the rows' hover backgrounds and focus rings
      inside the scroll box. */
   .today-timeline:not([data-low]) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; margin-inline: -8px; padding-inline: 8px; }
@@ -172,7 +173,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 @media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
 @container pane (width < 341px) {
-  .today-timeline > .today-tray, .page > header.tl-head :is(.sub, .q-link) { display: none; }
+  .today-timeline:not([data-needs]) > .today-tray, .page > header.tl-head :is(.sub, .q-link) { display: none; }
   .page > .today-timeline > .tl-main > .tl > .tl-row.tl-tick, .tl-main > .tl-zoom { display: none; }
   .tl-main > .tl-progress { display: flex; order: 1; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
@@ -325,6 +326,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 @media (pointer: coarse) { @container (width < 560px) { .zone-notice :is(.zn-use, .zn-keep) { min-height: 44px; } .zone-notice .zn-keep { min-width: 44px; } } }
 .today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 calc(4px + var(--kb-inset)); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
+/* Under a card of Needs you: its box and nothing else of the note. */
+.today-timeline { --needs-list: clamp(248px, 30cqi, 320px); }
+.today-tray[data-bare] > :not(.composer) { display: none; }
 .tray-head { display: flex; align-items: center; justify-content: space-between; min-height: 20px; }
 /* Only the Now card uses the accent on Today. */
 .tray-head-actions > button { color: var(--ink-2); }

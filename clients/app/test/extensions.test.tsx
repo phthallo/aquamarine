@@ -1604,11 +1604,13 @@ describe("the aquamarine object", () => {
     const launch = async (store: Store) => { const h = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox }); await h.load(); return h; };
     const asked = (store: Store, host: ExtensionHost) => host.trayRows(store.today!.date).map((r) => r.text);
     const questions = (store: Store) => (store.me?.account.preferences?.extension_state as any)?.personal?.state?.questions;
-    // Today's Needs you tab, which lists the questions and the people to
-    // add, beside the tray whose box answers them.
+    // Needs you beside the timeline, with the questions and the people to
+    // add, and the tray whose box answers them.
     const Today = (props: { store: Store; nav: Pick<Nav, "go" | "task" | "page"> & Partial<Pick<Nav, "ai">> }) => (
-      <><NeedsYou store={props.store} nav={props.nav as Nav} /><TodayTray store={props.store} nav={props.nav} date={props.store.today!.date} /></>
+      <div class="today-timeline"><NeedsYou store={props.store} nav={props.nav as Nav} compact={2} /><TodayTray store={props.store} nav={props.nav} date={props.store.today!.date} /></div>
     );
+    // A press this soon after the cards changed does nothing, and the clock stands still.
+    const past = () => vi.setSystemTime(Date.now() + 1000);
     async function personal(options: Record<string, unknown> = {}, on = 3) {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(day(on));
@@ -1631,11 +1633,13 @@ describe("the aquamarine object", () => {
       try {
         const question = "Who are the people you see or talk to most?";
         await vi.waitFor(() => expect(offer()?.querySelector(".needs-text")?.textContent).toBe(`Personal asks ${question}`));
+        past();
         answer().click();
         await vi.waitFor(() => expect(document.activeElement).toBe(box));
         expect([box.placeholder, box.getAttribute("aria-label")]).toEqual(["Sam, my sister; Ana from work", "Answer: Who are the people you see or talk to most?"]);
         fireEvent.keyDown(box, { key: "Escape" });
         expect(box.getAttribute("aria-label")).toBe("Write to today's note");
+        past();
         answer().click();
         fireEvent.input(box, { target: { value: "Sam, my sister" } });
         fireEvent.keyDown(box, { key: "Enter" });
@@ -1655,21 +1659,24 @@ describe("the aquamarine object", () => {
       await vi.waitFor(() => expect(asked(store, tomorrow)).toEqual(["What city or town do you live in?"]));
     });
 
-    it("shows the note under the Needs you tab only while its box answers a question", async () => {
+    it("shows Today's box under a question's card only, turned to it, and keeps the words with it", async () => {
       const { store } = await personal();
       const el = document.body.appendChild(document.createElement("div"));
       setTodayTab("needs");
       const dispose = render(() => <TimelineScreen store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn() } as unknown as Nav} actions={() => []} />, el);
       onTestFinished(() => { dispose(); el.remove(); setTodayTab("timeline"); });
-      const answer = await vi.waitFor(() => el.querySelector<HTMLButtonElement>(".needs-card[data-extension=personal] button[data-key=a]") ?? Promise.reject(new Error("no question")));
+      const row = () => el.querySelector<HTMLElement>(".needs-row");
+      await vi.waitFor(() => expect(row()).not.toBeNull());
       const note = el.querySelector<HTMLElement>(".today-tray")!;
-      expect(note.hidden).toBe(true);
-      answer.click();
-      expect(note.hidden).toBe(false);
       const box = note.querySelector("textarea")!;
-      expect(document.activeElement).toBe(box);
-      fireEvent.keyDown(box, { key: "Escape" });
       expect(note.hidden).toBe(true);
+      row()!.click();
+      expect([note.hidden, box.placeholder, document.activeElement === box]).toEqual([false, "Reply to Personal", false]);
+      fireEvent.input(box, { target: { value: "Sam" } });
+      el.querySelector<HTMLElement>("[aria-label='Back to the list']")!.click();
+      expect([note.hidden, box.value]).toEqual([true, ""]);
+      row()!.click();
+      expect([note.hidden, box.value]).toEqual([false, "Sam"]);
     });
 
     it("after the first week asks one a week", async () => {
@@ -1824,8 +1831,9 @@ describe("the aquamarine object", () => {
         expect([...el.querySelectorAll(".pp-row")].map((r) => r.textContent)).toEqual(["Samsister"]);
         expect(el.querySelector(".pp-left")!.textContent).toBe("Not added: Ana (in People), Leeds");
 
+        past();
         button("Add").click();
-        await vi.waitFor(() => expect(el.querySelector(".pp-done")?.textContent).toBe("Added Sam to PeopleUndo"));
+        await vi.waitFor(() => expect(el.querySelector(".needs-done")?.textContent).toBe("Added 1 personUndo"));
         const sam = people().find(([, d]) => d.name === "Sam")![0];
         expect(people()).toContainEqual([sam, { name: "Sam", close: { kind: "sister" } }]);
         await vi.waitFor(() => expect(memory()).toBe(`## Where I live\n\nLeeds\n\n## People who matter\n\n[Sam](aquamarine:people/${sam}), my sister; [Ana](aquamarine:people/${ana}) from work; Leeds\n`));
@@ -1838,10 +1846,11 @@ describe("the aquamarine object", () => {
         await host.viewAction("personal", "personal", "answer_question", { answer_people: "Sam, my sister; Ana from work" }, "questions");
         expect(memory()).toContain(`## People who matter\n\n[Sam](aquamarine:people/${sam}), my sister; [Ana](aquamarine:people/${ana}) from work\n`);
 
+        past();
         button("Undo").click();
         await vi.waitFor(() => expect(memory()).toContain("## People who matter\n\nSam, my sister; Ana from work\n"));
         expect(people().map(([id]) => id)).toEqual([ana]);
-        expect(el.querySelector(".pp-done")).toBeNull();
+        expect(el.querySelector(".needs-done")).toBeNull();
       } finally {
         dispose();
         el.remove();
@@ -1871,6 +1880,7 @@ describe("the aquamarine object", () => {
         await host.answerTray("personal", "people", answer);
         await vi.waitFor(() => expect(rows()).toEqual(["Grandma Rosegrandmother", "Mikecoach"]));
         expect(sent).toEqual([["/ai/people", { text: answer, allow_sealed: false }]]);
+        past();
         button("Not now").click();
         await vi.waitFor(() => expect(el.querySelector(".pp")).toBeNull());
         expect(host.peopleProposals(store.today!.date)).toEqual([]);
@@ -1899,6 +1909,7 @@ describe("the aquamarine object", () => {
         await host.answerTray("personal", "people", "Grandma Rose, Coach Mike");
         await vi.waitFor(() => expect(el.querySelector(".pp-consent")?.textContent).toBe("Your notes are encrypted. To find the people in this answer, it is sent without encryption to Anthropic (api.anthropic.com)."));
         expect(sent).toEqual([]);
+        past();
         [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Without AI")!.click();
         await vi.waitFor(() => expect([...el.querySelectorAll(".pp-row")].map((r) => r.textContent)).toEqual(["Grandma Rosegrandmother", "Coach MikeWhat they are to you"]));
         expect(sent).toEqual([]);

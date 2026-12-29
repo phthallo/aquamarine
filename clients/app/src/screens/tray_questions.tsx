@@ -1,30 +1,26 @@
-import { createMemo, type JSX } from "solid-js";
+import { createMemo, createSignal, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionHost } from "../extensions/host";
 import { attempt } from "../notify";
-import { setTrayAnswering, trayAnswering } from "../needs";
-import { trayReplying } from "../unsent_replies";
+import { laterKey, listShown, offersOf, quoteTitle, setTrayAnswering, trayAnswering } from "../needs";
 import { todayDraft } from "../tray_draft";
 import { DayTray, type TrayAnswer } from "./today_tray";
 import type { Nav } from "./shell";
 
-// The question the box answers. One withdrawn or replaced meanwhile ends the
+// The extension's question the box answers. One replaced meanwhile ends the
 // answer, because this looks it up and does not trust the picked ids.
-export function questionAnswered(store: Store) {
+function questionAnswered(store: Store) {
   const p = trayAnswering();
-  return (p && hostFor(store)?.trayRows(store.today?.date ?? "").find((r) => r.extensionId === p.extensionId && r.id === p.id)) || null;
+  return (p && offersOf(store).find((r) => r.extensionId === p.extensionId && r.id === p.id)) || null;
 }
 
 const replied = (store: Store) => trayAnswering()?.answer?.(store);
 
-// Whether Today's box answers a question, which keeps it beside Needs you.
-export const boxAnswers = (store: Store) => !!replied(store) || !!questionAnswered(store) || !!trayReplying(store);
-
-// Today's tray. Needs you lists the questions that extensions and the AI ask;
-// Answer and Reply there turn this box to the question.
-export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; hidden?: boolean; children?: JSX.Element }) {
+// Today's tray. Needs you lists the questions that extensions and the AI ask,
+// and turns this box to them. `bare`: only the box, under its question's card.
+export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; hidden?: boolean; bare?: boolean; children?: JSX.Element }) {
   const store = useStore(props.store);
   const offer = createMemo(() => questionAnswered(store()));
   const draft = todayDraft(props.store);
@@ -32,16 +28,24 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
   const answer = createMemo((): TrayAnswer | null => {
     const o = offer();
     if (!o) return replied(store()) ?? null;
+    const key = laterKey.offer(o), { answers } = draft();
+    const typed = answers.get(key) ?? answers.set(key, { offer: o, words: createSignal("") }).get(key)!;
     return {
       question: o.text,
       label: `Answer: ${o.text}`,
-      placeholder: o.placeholder || "Answer",
+      placeholder: props.bare ? `Reply to ${o.extensionName}` : o.placeholder || "Answer",
+      text: typed.words,
+      error: () => o.gone,
       async send(text) {
-        if (sending) return false;
+        if (sending || o.gone) return false;
         sending = true;
+        const said = listShown()?.decided(key);
         try {
           const ok = await attempt(() => (hostFor(props.store) as ExtensionHost).answerTray(o.extensionId, o.id, text.trim()));
-          if (ok) setTrayAnswering(null);
+          if (ok) {
+            if (trayAnswering()?.id === o.id) setTrayAnswering(null);
+            said?.(`Answered ${quoteTitle(o.text)}`);
+          }
           return ok;
         } finally {
           sending = false;
@@ -51,7 +55,7 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
     };
   });
   return (
-    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} draft={draft()} answer={answer()} hidden={props.hidden}>
+    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} draft={draft()} answer={answer()} hidden={props.hidden} bare={props.bare}>
       {props.children}
     </DayTray>
   );

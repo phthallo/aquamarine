@@ -120,12 +120,12 @@ describe("what is typed in Today's box and not sent", () => {
     await vi.waitFor(() => expect(box.value).toBe("when is the venue open\nand the parking"));
   });
 
-  it.each(["opens on", "turns to"])("stays out of a box that %s a question, and an unsent answer joins it afterwards", (how) => {
+  it.each(["opens on", "turns to"])("stays out of a box that %s a question, which keeps its unsent answer to itself", (how) => {
     const store = new Store(memoryStorage({}), { fetch: fakeServer({}).fetch });
     const draft = newTrayDraft();
     draft.text[1]("ring the venue");
     draft.picked[1]("task");
-    const question: TrayAnswer = { question: "Where do you live?", label: "Answer", placeholder: "Answer", send: async () => true, cancel: () => setAnswer(null) };
+    const question: TrayAnswer = { question: "Where do you live?", label: "Answer", placeholder: "Answer", text: createSignal(""), send: async () => true, cancel: () => setAnswer(null) };
     const [answer, setAnswer] = createSignal(how === "opens on" ? question : null);
     dispose = render(() => <DayTray store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() }} date="2026-11-03" offset={0} draft={draft} answer={answer()} />, document.body);
     const box = () => document.querySelector("textarea")!;
@@ -133,7 +133,7 @@ describe("what is typed in Today's box and not sent", () => {
     expect(box().value).toBe("");
     type(box(), "Lisbon");
     setAnswer(null);
-    expect([box().value, draft.picked[0]()]).toEqual(["ring the venue\nLisbon", "task"]);
+    expect([box().value, draft.picked[0](), question.text[0]()]).toEqual(["ring the venue", "task", "Lisbon"]);
   });
 
   it("joins the kept text when it was typed before the person was known, and no other workspace gets it", () => createRoot((end) => {

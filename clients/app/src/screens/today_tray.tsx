@@ -40,7 +40,7 @@ import { screenContext } from "../screen_context";
 import { sealedNotes, TextSent } from "./text_sent";
 import { foundNotes } from "../found_notes";
 import { personKey } from "../suggest_setting";
-import { laterDismissed, laterKey, setQuestionToShow, trayAnswering } from "../needs";
+import { laterDismissed, laterKey, setCardToShow } from "../needs";
 import { CARD, holderOf, PAST, questionKey } from "../one_place";
 import { replyInTray, restoreReplies, sendAnswer, sendReply, stopReplying, trayReplying } from "../unsent_replies";
 import { joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
@@ -58,9 +58,9 @@ const AnswerCard = lazy(() => import("./ai_answer").then((m) => ({ default: m.An
 
 const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` as const;
 
-// `text`: the words typed so far, where the box's own signal doesn't hold
-// them. `error`: why they weren't sent.
-export interface TrayAnswer { question: JSX.Element; label: string; placeholder: string; text?: Signal<string>; error?: () => JSX.Element; send: (text: string) => Promise<boolean>; cancel: () => void }
+// `text`: the words typed so far, which stay with their question. `error`:
+// why they weren't sent.
+export interface TrayAnswer { question: JSX.Element; label: string; placeholder: string; text: Signal<string>; error?: () => JSX.Element; send: (text: string) => Promise<boolean>; cancel: () => void }
 
 // Whether today's tray is open as a phone's sheet. Another day's tray on the
 // page is hidden while it is, so only one write box shows.
@@ -76,6 +76,8 @@ export function DayTray(props: {
   // Docked as a phone's sheet, which system Back and "Open" close.
   sheet?: boolean;
   hidden?: boolean | undefined;
+  // Only the write box, under the card whose question it answers.
+  bare?: boolean | undefined;
   // After the box's words are handed to the note, with what settles once
   // they are written and any AI reply to them has ended (the launcher
   // closes then).
@@ -163,7 +165,7 @@ export function DayTray(props: {
   };
   const reply = () => replyOf(last());
   // A question whose card shows beside the note is answered there.
-  const leadOf = (run: AiRun): (() => void) | undefined => (run.question && holderOf(questionKey(run.id))?.rank === CARD ? () => { setQuestionToShow(run.id); } : undefined);
+  const leadOf = (run: AiRun): (() => void) | undefined => (run.question && holderOf(questionKey(run.id))?.rank === CARD ? () => { setCardToShow(laterKey.question(run.id)); } : undefined);
   // `m`: the message that `run` answers.
   const replyFor = (m: () => CaptureMessage, run: () => AiRun) => (
     <>
@@ -270,7 +272,7 @@ export function DayTray(props: {
   const replying = createMemo((): TrayAnswer | null => {
     const r = isToday() && trayReplying(store());
     return r ? {
-      question: r.to.text, label: `Reply: ${r.to.text}`, placeholder: "Reply", text: r.words, error: r.error[0],
+      question: r.to.text, label: `Reply: ${r.to.text}`, placeholder: "Reply to AI", text: r.words, error: r.error[0],
       send: async (text) => { await sendReply(props.store, r, text); return true; },
       cancel: () => stopReplying(props.store)
     } : null;
@@ -440,16 +442,8 @@ export function DayTray(props: {
     return true;
   };
   // Focus moves within the Answer press, or a phone keeps its keyboard closed.
-  createEffect(on(answering, (a) => { if (a) input?.focus(); }, { defer: true }));
-  // Words left when the question ends without them join the draft. A tray that
-  // gets no extension's question has an undefined `answer`.
-  createEffect(() => {
-    const [answer, setAnswer] = box().answer;
-    const left = answer();
-    if (answering() || (props.answer === undefined && trayAnswering()) || !isToday() || !left.trim()) return;
-    setAnswer("");
-    box().text[1]((text) => addLine(text, left));
-  });
+  // Under a card, the box turns by itself.
+  createEffect(on(answering, (a) => { if (a && !props.bare) input?.focus(); }, { defer: true }));
   const landed = () => { const l = box().landed[0](); return l?.tray === me ? l.made : null; };
   // Named, only that record's line closes: an undo can end after a newer one came.
   const closeLanded = (made = landed()) => box().landed[1]((l) => (l?.tray === me && l.made === made ? null : l));
@@ -705,7 +699,7 @@ export function DayTray(props: {
   });
 
   return (
-    <section class="today-tray" ref={(el) => { tray = el; watchHeight(el); }} classList={{ docked: props.docked }} hidden={props.hidden || (!props.docked && !isToday() && sheetOpen())} aria-label={heading()} data-bottom-chrome={props.docked ? undefined : ""} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined} data-open-layer={props.sheet ? "" : undefined}
+    <section class="today-tray" ref={(el) => { tray = el; watchHeight(el); }} classList={{ docked: props.docked }} hidden={props.hidden || (!props.docked && !isToday() && sheetOpen())} aria-label={heading()} data-bottom-chrome={props.docked ? undefined : ""} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined} data-bare={props.bare ? "" : undefined} data-open-layer={props.sheet ? "" : undefined}
       // A press that takes the focus from the box brings the bottom bar back
       // while the keyboard is up, and the button moves away before the click.
       onMouseDown={(e) => { if (phone() && (e.target as Element).closest("button, a")) e.preventDefault(); }}
@@ -766,7 +760,7 @@ export function DayTray(props: {
         <Suspense><Show when={landed()}>{(made) => <LandedLine store={props.store} nav={props.nav} landed={made()} onClose={closeLanded} focusBox={() => input.focus()} ref={watchHeight} />}</Show></Suspense>
         <Composer describedby={sentId} voice={personKey(store()) ?? ""} placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
           ref={(el) => { input = el; watchHeight(el); el.dataset.untyped = ""; el.addEventListener("input", () => { delete el.dataset.untyped; }); el.addEventListener("focus", () => setFocused(true)); el.addEventListener("blur", () => setFocused(false)); }}
-          onStart={() => { said = boxLine(); }} onSend={(text) => { input.dataset.untyped = ""; return answering()?.send(text) ?? run(text); }} text={answering() ? answering()!.text ?? box().answer : box().text} onChange={change} onTab={cycle}
+          onStart={() => { said = boxLine(); }} onSend={(text) => { input.dataset.untyped = ""; return answering()?.send(text) ?? run(text); }} text={answering() ? answering()!.text : box().text} onChange={change} onTab={cycle}
           reading={<Show when={read()}>{(r) => (
             <div class="tray-reading" ref={(el) => { keepHeight(el, picked); watchHeight(el); }}>
               <div class="composer-chips">
@@ -780,10 +774,10 @@ export function DayTray(props: {
               )}</Show>
             </div>
           )}</Show>}
-          onEscape={landed() ? () => closeLanded() : answering()?.cancel ?? (asking() || answerShown() ? leaveAsk : undefined)}
+          onEscape={props.bare ? () => tray.closest(".today-timeline")?.querySelector<HTMLElement>(".needs-open [data-need]")?.focus() : landed() ? () => closeLanded() : answering()?.cancel ?? (asking() || answerShown() ? leaveAsk : undefined)}
           pieces={pieces()} onAdd={answering() ? undefined : addPieces} onRemove={removePiece}
           links={links()} onLink={answering() ? undefined : addLink} savedOn={(url) => import("../saved").then((m) => m.savedBefore(props.store, url))}
-          context={answering() && (<>
+          context={props.bare ? answering()?.error?.() && <p class="tray-unsent" role="alert">{answering()?.error?.()}</p> : answering() && (<>
             <p>{answering()!.question}<Show when={answering()!.error?.()}>{(error) => <span class="tray-unsent" role="alert">{error()}</span>}</Show></p>
             <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
           </>)}

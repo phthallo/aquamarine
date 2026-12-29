@@ -16,9 +16,9 @@ export function stuckWhy(item: StuckTask, today: string): string {
   return `Overdue since ${due ?? "a while"}`;
 }
 
-// G22 in Needs you, in its agent's group: Split (it needs AI, and a
+// G22 in Needs you: Split (it needs AI, and a
 // subtask has none), Give to agent, Drop with Undo, and Keep. Split is filled
-// when the card is `primary`, the one Needs you gives its filled button.
+// when the card is `primary`.
 export function StuckCard(props: { store: Store; item: StuckTask; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void; done?: (text: string) => void }) {
   const store = useStore(props.store);
   const [busy, setBusy] = createSignal(false);
@@ -34,6 +34,7 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
   };
   return (
     <section class="needs-card stuck-card" data-need data-stuck={props.item.task_id} tabindex="-1" aria-label={props.item.title} ref={props.ref}>
+      <Show when={props.item.agent}>{(agent) => <p class="needs-from">{agent().name}</p>}</Show>
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
       <p class="needs-why">{stuckWhy(props.item, props.today)}</p>
       <div class="needs-actions">
@@ -57,7 +58,7 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
   );
 }
 
-// G24 in Needs you, in Waiting-on's group: the drafted follow-up, which is
+// G24 in Needs you: the drafted follow-up, which is
 // never sent from here. Copy (filled when `primary`), then Mark sent once
 // it went.
 export function FollowUpCard(props: { store: Store; item: FollowUp; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void; done?: (text: string) => void }) {
@@ -68,6 +69,7 @@ export function FollowUpCard(props: { store: Store; item: FollowUp; today: strin
   };
   return (
     <section class="needs-card stuck-card" data-need data-follow-up={props.item.id} tabindex="-1" aria-label={props.item.title} ref={props.ref}>
+      <Show when={props.item.agent}>{(agent) => <p class="needs-from">{agent().name}</p>}</Show>
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
       <p class="needs-why">{props.item.person ? `Waiting on ${props.item.person}` : "Waiting on a reply"}</p>
       <p class="follow-up-text">{props.item.text}</p>

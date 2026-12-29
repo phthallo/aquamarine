@@ -215,6 +215,7 @@ describe("a browser task elsewhere", () => {
     const card = [...el.querySelectorAll("[data-need]")].find((c) => c.textContent!.includes("Pay on"))!;
     expect([...card.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Open task"]);
     // The results a finished task proposes are read before they are added.
+    fireEvent.click([...el.querySelectorAll(".needs-row")].at(-1)!);
     await vi.waitFor(() => expect(el.querySelector(".browser-result-name")?.textContent).toBe("Laptop A"));
   });
 });
