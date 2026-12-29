@@ -87,7 +87,7 @@ function Pick(props: { label: string; words?: string | undefined; value: string;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as={Button} variant="ghost" size="sm" class="collections-pick" aria-pressed={props.words != null} aria-label={props.words != null && props.words !== props.label ? `${props.label}: ${props.words}` : undefined}>
-        <span>{props.words ?? props.label}</span><ChevronDown size={14} aria-hidden="true" />
+        <span>{props.words ?? props.label}</span><ChevronDown size={12} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent class="max-h-[50vh] overflow-y-auto" sheet={props.label}>
         <DropdownMenuRadioGroup value={props.value} onChange={props.onPick}>
@@ -267,16 +267,16 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
             // On a phone, as wide as the button that takes its place.
             <Show when={starting() && views().length}>
               <Show when={views().length > 1} fallback={<AdaptiveButton label="New" icon={Plus} variant="default" disabled />}>
-                <Button size="sm" disabled><Plus size={14} aria-hidden="true" />New</Button>
+                <Button size="sm" disabled><Plus size={16} aria-hidden="true" />New</Button>
               </Show>
             </Show>
           }>
             <DropdownMenu>
-              <DropdownMenuTrigger as={Button} size="sm"><Plus size={14} aria-hidden="true" />New</DropdownMenuTrigger>
+              <DropdownMenuTrigger as={Button} size="sm"><Plus size={16} aria-hidden="true" />New</DropdownMenuTrigger>
               <DropdownMenuContent sheet="New">
                 <For each={making()}>{(c) => {
                   const Icon = viewIcon(c.listing.icon);
-                  return <DropdownMenuItem onSelect={() => make(c)}><Icon size={14} aria-hidden="true" /><span class="collections-singular">{c.listing.singular}</span></DropdownMenuItem>;
+                  return <DropdownMenuItem onSelect={() => make(c)}><Icon size={16} aria-hidden="true" /><span class="collections-singular">{c.listing.singular}</span></DropdownMenuItem>;
                 }}</For>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -296,7 +296,7 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
             <input ref={(el) => { field = el; props.field(el); }} type="search" class="search-box" enterkeyhint="search" placeholder="Search collections" aria-label="Search collections" autocomplete="off" maxlength="200"
               value={asked().query} onInput={(e) => set({ query: e.currentTarget.value })} />
             <Show when={asked().query}>
-              <IconButton label="Clear search" size="sm" onClick={() => { set({ query: "" }); field.focus(); }}><X size={14} aria-hidden="true" /></IconButton>
+              <IconButton label="Clear search" size="sm" onClick={() => { set({ query: "" }); field.focus(); }}><X size={16} aria-hidden="true" /></IconButton>
             </Show>
           </div>
           <div ref={filters} class="collections-filters" role="group" aria-label="Filters">

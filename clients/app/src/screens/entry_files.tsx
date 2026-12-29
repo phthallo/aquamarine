@@ -35,7 +35,7 @@ export function EntryFiles(props: Props & { names: string[] }) {
         <div class="entry-photos">
           <For each={photos()}>{(name) => (
             <button type="button" class="entry-photo" aria-label={`Open ${name}`} title={name} onClick={() => open(props, name)}>
-              <Show when={store().attachments.lookup(name)?.url} fallback={<Image size={18} aria-hidden="true" />}>
+              <Show when={store().attachments.lookup(name)?.url} fallback={<Image size={16} aria-hidden="true" />}>
                 {(url) => <img src={url()} alt="" onError={() => setBroken((list) => [...list, name])} />}
               </Show>
             </button>

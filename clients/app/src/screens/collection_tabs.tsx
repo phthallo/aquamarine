@@ -92,15 +92,15 @@ export function CollectionHead(props: { store: Store; nav: Nav; current: string;
   const name = () => props.label ?? COLLECTIONS.label;
   const menu = (trigger: string) => (
     <DropdownMenu open={open()} onOpenChange={setOpen}>
-      <DropdownMenuTrigger class={trigger}><span>{name()}</span><ChevronDown size={18} aria-hidden="true" /></DropdownMenuTrigger>
+      <DropdownMenuTrigger class={trigger}><span>{name()}</span><ChevronDown size={16} aria-hidden="true" /></DropdownMenuTrigger>
       <DropdownMenuContent sheet={COLLECTIONS.label}>
         <For each={places().map((p) => p.route)}>{(route) => (
           <Show when={places().find((p) => p.route === route)}>{(p) => (
             <TabMenuItem row={() => head} close={() => setOpen(false)} current={route === props.current} menu={() => p().menu()}
               onPick={() => { if (route !== props.current) props.nav.go(route); }} onNewTab={() => props.nav.openTab(route)}>
-              <Dynamic component={p().icon} size={14} aria-hidden="true" />
+              <Dynamic component={p().icon} size={16} aria-hidden="true" />
               <span class="collection-name">{p().label}</span>
-              <Show when={route === props.current}><Check size={14} aria-hidden="true" /></Show>
+              <Show when={route === props.current}><Check size={12} aria-hidden="true" /></Show>
             </TabMenuItem>
           )}</Show>
         )}</For>

@@ -96,16 +96,22 @@
   --radius-module: 18px;
   --radius-xl: 22px;
   /* Type scale. src/ui uses the same names through Tailwind's text-* utilities. */
-  --text-2xs: 11px;
+  --text-2xs: 12px;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
-  --text-md: 15px;
+  --text-md: 14px;
   --text-lg: 16px;
-  --text-xl: 18px;
-  --text-2xl: 20px;
+  --text-xl: 16px;
+  --text-2xl: 22px;
   --text-3xl: 22px;
   --text-page-title: 22px;
+  /* One line of text from 12 to 14px. */
+  --text-line: 20px;
+  /* A member's own writing: plain text and a second-level heading in notes,
+     canvases and published notes. */
+  --note-text: 15px;
+  --note-h2: 18px;
   --text-display: 34px;
   --text-display-lg: 48px;
   /* Stacking. --z-raised orders siblings inside one component; the rest
@@ -395,20 +401,24 @@ body {
   background: var(--bg);
   color: var(--ink);
   font-family: var(--font);
-  font-size: var(--text-md);
-  line-height: 1.5;
+  font-size: var(--text-base);
+  line-height: var(--text-line);
   -webkit-font-smoothing: antialiased;
   font-feature-settings: "kern" 1, "liga" 1;
 }
 /* Figures line up only where they form columns. */
 :is(time, .count, .when, .num, td.num) { font-variant-numeric: tabular-nums; }
 h1, h2, h3, h4 { margin: 0; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
-h1 { font-size: var(--text-3xl); font-weight: 600; }
+h1 { font-size: var(--text-page-title); font-weight: 600; }
 /* The one section heading. Page titles and a note's headings set their own. */
-h2, h3 { font-size: var(--text-base); font-weight: 600; line-height: 20px; color: var(--ink); }
+h2, h3 { font-size: var(--text-base); font-weight: 600; line-height: var(--text-line); color: var(--ink); }
 :is(h2, h3) .count { font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); }
 p { margin: 0; text-wrap: pretty; }
 a { color: var(--link); text-decoration: none; }
+:is(.lucide, .widget-tile svg) { stroke-width: 1.5px; }
+:is(.lucide, .widget-tile svg) > * { vector-effect: non-scaling-stroke; }
+/* 24 is Lucide's size when none is given. */
+.lucide[width="24"] { width: 16px; height: 16px; }
 @media (hover: hover) and (pointer: fine) { a:hover { text-decoration: underline; } }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 img { max-width: 100%; }
@@ -570,7 +580,7 @@ details[open] > summary::before { content: "▾ "; }
 :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="date"], [type="time"], [type="datetime-local"]), textarea):focus-visible { outline: none; }
 /* An invalid field swaps its fills, so a component that uses them follows. */
 :is(input:user-invalid, [aria-invalid="true"], .ext-field.invalid) { --field-fill: var(--field-fill-bad); --field-fill-on: var(--field-fill-bad-on); }
-textarea { min-height: 96px; padding-block: 6px; resize: vertical; line-height: 1.5; }
+textarea { min-height: 96px; padding-block: 6px; resize: vertical; }
 /* One chevron for native selects, .tz-trigger and the extension toolkit's
    .ext-select-button. A native select keeps its keyboard and screen reader
    behaviour; only the browser's arrow is swapped. WebKitGTK draws
@@ -610,7 +620,7 @@ select:not([multiple], [size]), .tz-trigger, .ext-select-button {
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 /* Won't do: closed but not finished, so no fill. */
 .check-btn.skipped { border-color: var(--line-strong); color: var(--ink-3); }
-.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-sm); background: var(--key); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-sm); background: var(--key); color: var(--ink-2); white-space: nowrap; }
 /* A name too long for the chip ends in an ellipsis. */
 .chip > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
@@ -670,7 +680,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcard .vbody { min-width: 0; flex: 1; }
 /* anywhere, not break-word: it lets a title with no spaces shrink, so it wraps
    instead of running under the chips beside it. */
-.vcard .vtitle { font-size: var(--text-base); line-height: 1.35; display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; }
+.vcard .vtitle { font-size: var(--text-base); display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; }
 .vcard.done .vtitle { color: var(--ink-3); text-decoration: line-through; }
 .vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: var(--text-xs); color: var(--ink-2); margin-top: 3px; align-items: center; }
 .vcard .late, .vcol > h2 .late { color: var(--ink); font-weight: 600; }
@@ -692,7 +702,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .meta-line .meta-source { margin: 0; padding: 0 0 0 18px; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .meta-line .meta-source:hover { color: var(--ink); text-decoration: underline; } }
 .vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: var(--text-xs); }
-.vcard.compact .check-btn { width: 14px; height: 14px; font-size: calc(var(--text-2xs) - 2px); margin-top: 3px; }
+.vcard.compact .check-btn { width: 14px; height: 14px; margin-top: 3px; }
 .vcard.compact .vtitle { font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .vlist .vgroup { display: flex; flex-direction: column; gap: 4px; }
 /* The list reads as rows (the row rule in app/screens.css), the title with
@@ -703,7 +713,6 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .view-list .vlist .vcard { content-visibility: auto; contain-intrinsic-size: auto 56px; flex-wrap: wrap; align-content: center; }
 /* The dots between parts space them, so no flex gap is added. */
 .view-list .vlist .vcard .vmeta.meta-line { margin-top: 0; gap: 0; }
-.view-list .vlist .vcard :is(.vtitle, .vmeta) { line-height: 20px; }
 .view-list .vlist .vcard .check-btn { margin-top: 0; }
 .view-list .vlist .vmore { align-self: flex-start; margin: -16px 0 24px; }
 /* "Show N more" under a group's rows, in line with the titles. */
@@ -906,7 +915,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 @media (hover: hover) and (pointer: fine) { .week .allday .allday-more:hover { background: var(--state-hover); color: var(--ink); } }
 .allday-list { display: flex; flex-direction: column; gap: 2px; width: 16rem; padding: 8px; }
 .allday-list h3 { margin: 0 0 4px; }
-.allday-list .block { display: block; width: 100%; min-width: 0; padding: 2px 6px; border: 0; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--ink); font-size: var(--text-xs); line-height: 1.3; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.allday-list .block { display: block; width: 100%; min-width: 0; padding: 2px 6px; border: 0; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--ink); font-size: var(--text-xs); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .allday-list .block.event { background: var(--surface-2); color: var(--ink); }
 .allday-list .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); }
 .allday-list .block.proposed { display: flex; align-items: center; gap: 4px; }
@@ -933,7 +942,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .prose { max-width: 72ch; line-height: 1.65; }
 .prose h1 { font-size: var(--text-page-title); margin: 24px 0 8px; }
 .prose :is(h2, h3) { color: inherit; }
-.prose h2 { font-size: var(--text-xl); line-height: 1.3; margin: 20px 0 6px; padding-bottom: var(--heading-rule-gap); }
+.prose h2 { font-size: var(--note-h2); line-height: 1.3; margin: 20px 0 6px; padding-bottom: var(--heading-rule-gap); }
 .prose h3 { font-size: var(--text-lg); line-height: 1.2; margin: 16px 0 4px; }
 .prose p { margin: 0 0 12px; }
 .prose ul { list-style: disc; padding-left: 22px; margin: 0 0 12px; }
@@ -947,7 +956,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .prose pre { background: var(--surface); padding: 12px; border-radius: var(--radius); overflow-x: auto; margin: 0 0 12px; }
 .prose pre code { background: none; padding: 0; }
 .prose img { border-radius: var(--radius); }
-.prose h4, .prose h5, .prose h6 { font-size: var(--text-md); margin: 14px 0 4px; }
+.prose h4, .prose h5, .prose h6 { font-size: var(--note-text); margin: 14px 0 4px; }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .prose del { color: var(--ink-3); }
 .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
@@ -1182,7 +1191,7 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
 .presence-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dot, var(--accent)); box-shadow: 0 0 0 2px var(--dot-ring, var(--surface-2)); }
 :root[data-eink="on"] .presence-dot { --dot: var(--ink); }
 /* ui/tip.ts */
-.tip { position: fixed; z-index: var(--z-toast); max-width: 240px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius); background: var(--tip-bg); box-shadow: var(--shadow); color: var(--tip-ink); font-size: var(--text-xs); font-weight: 400; line-height: 1.4; }
+.tip { position: fixed; z-index: var(--z-toast); max-width: 240px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius); background: var(--tip-bg); box-shadow: var(--shadow); color: var(--tip-ink); font-size: var(--text-xs); font-weight: 400; }
 .tip kbd { background: transparent; border-color: currentColor; color: currentColor; }
 
 /* Forced colours drop fills and shadows, so keys, modules and floating

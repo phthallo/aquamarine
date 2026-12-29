@@ -254,14 +254,14 @@ export function SidebarNav(props: {
           <Show when={waiting()}><span class="presence-dot" aria-hidden="true" /></Show>
         </ContextMenuTrigger>
         <ContextMenuContent sheet={item.label}>
-          <ContextMenuItem onSelect={() => props.openTab(item.route)}><PanelTop size={14} />Open in new tab</ContextMenuItem>
+          <ContextMenuItem onSelect={() => props.openTab(item.route)}><PanelTop size={16} />Open in new tab</ContextMenuItem>
           <ContextMenuSeparator />
-          <ContextMenuItem disabled={section()[0] === item} onSelect={() => shift(item, -1)}><ArrowUp size={14} />Move up</ContextMenuItem>
-          <ContextMenuItem disabled={section()[section().length - 1] === item} onSelect={() => shift(item, 1)}><ArrowDown size={14} />Move down</ContextMenuItem>
-          <ContextMenuItem disabled={visible().length === 1} onSelect={() => setVisible(item, false)}><EyeOff size={14} />Hide</ContextMenuItem>
+          <ContextMenuItem disabled={section()[0] === item} onSelect={() => shift(item, -1)}><ArrowUp size={16} />Move up</ContextMenuItem>
+          <ContextMenuItem disabled={section()[section().length - 1] === item} onSelect={() => shift(item, 1)}><ArrowDown size={16} />Move down</ContextMenuItem>
+          <ContextMenuItem disabled={visible().length === 1} onSelect={() => setVisible(item, false)}><EyeOff size={16} />Hide</ContextMenuItem>
           <Show when={hiddenItems().length}>
             <ContextMenuSub overlap gutter={4}>
-              <ContextMenuSubTrigger><Eye size={14} />Show hidden</ContextMenuSubTrigger>
+              <ContextMenuSubTrigger><Eye size={16} />Show hidden</ContextMenuSubTrigger>
               <ContextMenuSubContent>
                 <For each={hiddenItems()}>{(h) => (
                   <ContextMenuItem onSelect={() => setVisible(h, true)}>{h.label}</ContextMenuItem>
@@ -329,10 +329,10 @@ export function SidebarNav(props: {
             <Show when={waiting().length}><span class="presence-dot" aria-hidden="true" /></Show>
           </DropdownMenuTrigger>
           <DropdownMenuContent sheet="More">
-            <For each={more()}>{(item) => link(item.route, <><Dynamic component={item.icon as Icon} size={14} aria-hidden="true" />{nameOf(item)}</>)}</For>
+            <For each={more()}>{(item) => link(item.route, <><Dynamic component={item.icon as Icon} size={16} aria-hidden="true" />{nameOf(item)}</>)}</For>
             <Show when={canAdd() && !kept().has(ADD)}>
               <Show when={more().length}><DropdownMenuSeparator /></Show>
-              {link("settings/extensions", <><Plus size={14} aria-hidden="true" />Add extensions</>)}
+              {link("settings/extensions", <><Plus size={16} aria-hidden="true" />Add extensions</>)}
             </Show>
           </DropdownMenuContent>
         </DropdownMenu>

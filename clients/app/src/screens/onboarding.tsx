@@ -706,7 +706,7 @@ export function Onboarding(props: { store: Store }) {
                   <For each={USES}>{(u) => (
                     <label>
                       <input type="checkbox" checked={uses().includes(u.id)} onChange={(e) => toggleUse(u.id, e.currentTarget.checked)} />
-                      <Show when={uses().includes(u.id)}><Check size={14} aria-hidden="true" /></Show>
+                      <Show when={uses().includes(u.id)}><Check size={12} aria-hidden="true" /></Show>
                       {u.label}
                     </label>
                   )}</For>
@@ -718,7 +718,7 @@ export function Onboarding(props: { store: Store }) {
                   <For each={HOURS}>{(h) => (
                     <label>
                       <input type="radio" name="onb-hours" checked={hours() === h.id} onChange={() => pickHours(h.id)} />
-                      <Show when={hours() === h.id}><Check size={14} aria-hidden="true" /></Show>
+                      <Show when={hours() === h.id}><Check size={12} aria-hidden="true" /></Show>
                       {h.label}
                       <span class="onb-time">{fmtTimeOfDay(h.work_start, timeFormat())}–{fmtTimeOfDay(h.work_end, timeFormat())}</span>
                     </label>

@@ -24,7 +24,7 @@ export const MemberPicker = (props: { id: string; label: string; none: string; m
     <DropdownMenu>
       <DropdownMenuTrigger as={Button} id={props.id} type="button" size="sm" variant="outline" class="member-picker" aria-label={`${props.label}: ${current()}`}>
         <span>{current()}</span>
-        <ChevronDown size={13} aria-hidden="true" class="chev" />
+        <ChevronDown size={12} aria-hidden="true" class="chev" />
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuRadioGroup value={props.value || NONE} onChange={(v: string) => props.onChange(v === NONE ? "" : v)}>

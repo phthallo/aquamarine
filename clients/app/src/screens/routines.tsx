@@ -398,7 +398,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
                 <div class="step-icon"><RoutineIcon icon={timing()!.current?.icon || r().icon} /></div>
                 <div class="step-name">{timing()!.current?.name || r().name}</div>
                 <Show when={stepPage(r(), timing()!.current)}>{(page) => (
-                  <Button variant="ghost" size="sm" onClick={() => props.nav.page(page().id)}><FileText size={14} />{noteTitle(page())}</Button>
+                  <Button variant="ghost" size="sm" onClick={() => props.nav.page(page().id)}><FileText size={16} />{noteTitle(page())}</Button>
                 )}</Show>
                 <div class={timing()!.over ? "clock over" : "clock"}>{timing()!.clockText}</div>
                 <div class="pace">{timing()!.paceText}</div>

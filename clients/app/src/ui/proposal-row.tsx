@@ -215,8 +215,8 @@ function DecideButtons(props: DecideProps & { ref: (el: HTMLElement) => void }) 
             <Button variant={passed() ? "outline" : "ghost"} size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>Dismiss</Button>
           </>
         }>
-          <IconButton class="accept" label={passed() ? `${acceptLabel(props.action)}. ${TIME_PASSED}` : acceptLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={14} /> : <Check size={14} />}</IconButton>
-          <IconButton label="Dismiss" disabled={busy()} onClick={(e) => run(e, "reject")}><X size={14} /></IconButton>
+          <IconButton class="accept" label={passed() ? `${acceptLabel(props.action)}. ${TIME_PASSED}` : acceptLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={12} /> : <Check size={12} />}</IconButton>
+          <IconButton label="Dismiss" disabled={busy()} onClick={(e) => run(e, "reject")}><X size={16} /></IconButton>
         </Show>
       </Show>
     </span>

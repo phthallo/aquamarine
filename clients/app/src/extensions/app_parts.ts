@@ -20,7 +20,7 @@ const GOALS = "goals";
 export interface Node { tag: string; cls?: string; text?: string; svg?: string; attrs?: Record<string, string>; press?: string; kids?: Node[] }
 interface Spec { kind: string; value: unknown }
 
-const CHECK = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`;
+const CHECK = `<svg class="lucide" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`;
 const OFFER = "Suggests next steps once a day, with your AI model";
 const OUTCOMES = { applied: "Added", rejected: "Dismissed", answered: "Your answer" };
 

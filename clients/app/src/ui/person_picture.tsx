@@ -78,7 +78,7 @@ export function PersonPicture(props: PersonPictureProps) {
   const removable = () => dated().some((p) => p.remove);
   const removeButton = (name: string, style?: JSX.CSSProperties) => (
     <Show when={byName().get(name)?.remove}>{(remove) => (
-      <IconButton size="sm" label={`Remove ${name}`} style={style} onClick={() => remove()()}><X size={14} aria-hidden="true" /></IconButton>
+      <IconButton size="sm" label={`Remove ${name}`} style={style} onClick={() => remove()()}><X size={16} aria-hidden="true" /></IconButton>
     )}</Show>
   );
 
@@ -179,7 +179,7 @@ export function PersonPicture(props: PersonPictureProps) {
               <b aria-hidden="true">{initial(name)}</b>
               <span>{name}<Show when={person()?.role}><small>{person()?.role}</small></Show></span>
               <Show when={person()?.remove}>{(remove) => (
-                <IconButton size="sm" label={`Remove ${name}`} onClick={() => remove()()}><X size={14} aria-hidden="true" /></IconButton>
+                <IconButton size="sm" label={`Remove ${name}`} onClick={() => remove()()}><X size={16} aria-hidden="true" /></IconButton>
               )}</Show>
             </div>
           );
@@ -194,7 +194,7 @@ export function PersonPicture(props: PersonPictureProps) {
               <div classList={{ "pp-fresh": landed(`line:${text}`) }}>
                 <span>{text}</span>
                 <Show when={line()?.remove}>
-                  <IconButton size="sm" label={`Remove ${text}`} onClick={() => line()?.remove?.()}><X size={14} aria-hidden="true" /></IconButton>
+                  <IconButton size="sm" label={`Remove ${text}`} onClick={() => line()?.remove?.()}><X size={16} aria-hidden="true" /></IconButton>
                 </Show>
               </div>
             );

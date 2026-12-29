@@ -93,16 +93,16 @@ describe("record menu items", () => {
 
   it("adds Ask AI about this under anything the AI can read, with AI on", async () => {
     const store = await storeWith(true);
-    expect(await openRecordMenu(store, { kind: "page", id: "n1", el: element({ ref: "page:n1" }) })).toContain("Ask AI about this · message-circle");
+    expect(await openRecordMenu(store, { kind: "page", id: "n1", el: element({ ref: "page:n1" }) })).toContain("Ask AI about this · message-square");
   });
 
   it("leaves Ask AI out with AI off, and on a link", async () => {
     const off = await storeWith(false);
-    expect(await openRecordMenu(off, { kind: "project", id: "p1", el: element({ ref: "project:p1" }) })).not.toContain("Ask AI about this · message-circle");
+    expect(await openRecordMenu(off, { kind: "project", id: "p1", el: element({ ref: "project:p1" }) })).not.toContain("Ask AI about this · message-square");
     dispose!();
     document.body.innerHTML = "";
     const on = await storeWith(true);
-    expect(await openRecordMenu(on, { kind: "link", extensionId: "books", recordId: "b1", el: element({ ref: "books/b1" }) })).not.toContain("Ask AI about this · message-circle");
+    expect(await openRecordMenu(on, { kind: "link", extensionId: "books", recordId: "b1", el: element({ ref: "books/b1" }) })).not.toContain("Ask AI about this · message-square");
   });
 
   it("lists an extension record's frame items, danger last, then Ask AI and Extension settings", async () => {
@@ -114,7 +114,7 @@ describe("record menu items", () => {
     });
     expect(await openRecordMenu(store, { kind: "record", extensionId: "books", ref: "books/b1", el })).toEqual([
       "Open · file-text", "Shelve", "---", "!Delete book · trash-2",
-      "---", "Ask AI about this · message-circle",
+      "---", "Ask AI about this · message-square",
       "---", "Extension settings · puzzle"
     ]);
   });

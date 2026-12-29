@@ -139,7 +139,7 @@ async function changeScopes(host: ExtensionHost, manifest: Manifest) {
 
 // Marks an extension that ships with Aquamarine, from the server's own index.
 function Verified() {
-  return <span class="verified" title="Official extension from Aquamarine"><BadgeCheck size={15} aria-hidden="true" /><span class="sr-only">Official</span></span>;
+  return <span class="verified" title="Official extension from Aquamarine"><BadgeCheck size={16} aria-hidden="true" /><span class="sr-only">Official</span></span>;
 }
 
 function indexHost(url: string) {

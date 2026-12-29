@@ -75,7 +75,7 @@ export function PointMenu(props: { at: { x: number; y: number }; label: string; 
 export function ZoomPill(props: { zoom: number; onStep: (factor: number) => void; onFit: () => void; onActual: () => void; onSelection?: (() => void) | undefined }) {
   return (
     <div class="canvas-pill canvas-zoom" data-canvas-chrome data-bottom-chrome role="toolbar" aria-label="Zoom" onPointerDown={keep}>
-      <IconButton size="sm" label="Zoom out" title={`Zoom out (${keyLabel("-")})`} onClick={() => props.onStep(1 / 1.25)}><Minus size={14} /></IconButton>
+      <IconButton size="sm" label="Zoom out" title={`Zoom out (${keyLabel("-")})`} onClick={() => props.onStep(1 / 1.25)}><Minus size={16} /></IconButton>
       <DropdownMenu placement="top-end">
         <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="canvas-zoom-level" aria-label={`Zoom ${Math.round(props.zoom * 100)}%, zoom options`}>{Math.round(props.zoom * 100)}%</DropdownMenuTrigger>
         <DropdownMenuContent data-canvas-chrome onPointerDown={keep}>
@@ -84,7 +84,7 @@ export function ZoomPill(props: { zoom: number; onStep: (factor: number) => void
           <Show when={props.onSelection}>{(go) => <DropdownMenuItem onSelect={go()}>Zoom to selection<DropdownMenuShortcut class="canvas-keys">{keyLabel("Shift+2")}</DropdownMenuShortcut></DropdownMenuItem>}</Show>
         </DropdownMenuContent>
       </DropdownMenu>
-      <IconButton size="sm" label="Zoom in" title={`Zoom in (${keyLabel("+")})`} onClick={() => props.onStep(1.25)}><Plus size={14} /></IconButton>
+      <IconButton size="sm" label="Zoom in" title={`Zoom in (${keyLabel("+")})`} onClick={() => props.onStep(1.25)}><Plus size={16} /></IconButton>
     </div>
   );
 }
@@ -112,7 +112,7 @@ export function SelectionBar(props: { x: number; y: number; below: boolean; colo
       <Show when={props.colour}>{(c) => (
         <Popover open={colours()} onOpenChange={setColours} placement="top">
           <PopoverTrigger as={IconButton} size="sm" label={`Colour: ${COLOURS.find(([v]) => v === c().value)?.[1] ?? "None"}`}>
-            <Circle size={14} fill={swatchFill(c().value)} stroke="var(--line-strong)" />
+            <Circle size={16} fill={swatchFill(c().value)} stroke="var(--line-strong)" />
           </PopoverTrigger>
           <PopoverContent class="w-auto p-2" data-canvas-chrome onPointerDown={keep}>
             <div onClick={() => setColours(false)}>
@@ -122,7 +122,7 @@ export function SelectionBar(props: { x: number; y: number; below: boolean; colo
         </Popover>
       )}</Show>
       <For each={props.actions}>{(a) => <IconButton size="sm" label={a.label} title={a.keys ? `${a.label} (${keyLabel(a.keys)})` : a.label} onClick={a.run}>{a.icon}</IconButton>}</For>
-      <IconButton size="sm" label="More" onClick={(e: MouseEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); props.onMore({ x: r.left, y: r.bottom }); }}><Ellipsis size={14} /></IconButton>
+      <IconButton size="sm" label="More" onClick={(e: MouseEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); props.onMore({ x: r.left, y: r.bottom }); }}><Ellipsis size={16} /></IconButton>
     </div>
   );
 }

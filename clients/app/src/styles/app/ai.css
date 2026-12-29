@@ -55,7 +55,7 @@
 .ai-convo .ai-queued { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; font-size: var(--text-sm); }
 .ai-convo .ai-queued .ai-prompt { order: 1; min-width: 0; margin: 2px 0; }
 .ai-convo .ai-queued .muted { color: var(--ink-3); font-size: var(--text-xs); }
-.ai-convo .ai-reply { margin: 2px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; color: var(--ink); }
+.ai-convo .ai-reply { margin: 2px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .ai-convo .ai-reply.prose { white-space: normal; }
 .ai-convo .ai-reply.prose > div > :first-child { margin-top: 0; }
 .ai-convo .ai-reply.prose > div > :last-child { margin-bottom: 0; }
@@ -280,7 +280,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 
 .ai-run + .ai-run { margin-top: 14px; }
 .ai-history-thread .ai-prompt { font-size: var(--text-base); }
-.ai-history-thread .ai-reply { font-size: var(--text-base); line-height: 1.5; margin: 8px 0; overflow-wrap: anywhere; }
+.ai-history-thread .ai-reply { font-size: var(--text-base); margin: 8px 0; overflow-wrap: anywhere; }
 .ai-history-thread .ai-reply > :first-child { margin-top: 0; }
 .ai-history-thread .ai-reply > :last-child { margin-bottom: 0; }
 .ai-history-thread .ai-reply :is(ul, ol) { padding-left: 20px; }

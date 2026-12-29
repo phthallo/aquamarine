@@ -12,7 +12,7 @@ export const FilterButton = (props: { count: number; expanded: boolean; label?: 
   <Button size="sm" variant="outline" class={props.count ? "filter-btn on" : "filter-btn"} aria-expanded={props.expanded ? "true" : "false"}
     aria-label={props.count ? `Filters, ${filtersOn(props.count)}` : "Filters"} title={props.count ? undefined : "Filters"}
     ref={(el: HTMLButtonElement) => tip(el, () => filtersOn(props.count))} onClick={() => props.onClick()}>
-    <ListFilter size={14} aria-hidden="true" />
+    <ListFilter size={16} aria-hidden="true" />
     <Show when={props.label ?? true}><span class="label">Filter</span></Show>
     <Show when={props.count}><span class="presence-dot" aria-hidden="true" /></Show>
   </Button>

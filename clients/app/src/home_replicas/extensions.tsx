@@ -40,9 +40,9 @@ function Recipe() {
         <span class="recipe-fact"><span class="muted">Prep</span> 10 min</span>
         <span class="recipe-fact"><span class="muted">Cook</span> 25 min</span>
         <span class="recipe-scaler" role="group" aria-label="Servings">
-          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="Fewer"><span class="ext-icon"><Minus size={14} aria-hidden="true" /></span></button>
+          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="Fewer"><span class="ext-icon"><Minus size={16} aria-hidden="true" /></span></button>
           <input type="number" value={six() ? 6 : 4} aria-label="Servings" size="3" readOnly />
-          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="More"><span class="ext-icon"><Plus size={14} aria-hidden="true" /></span></button>
+          <button type="button" class="btn-quiet small ext-icon-btn" aria-label="More"><span class="ext-icon"><Plus size={16} aria-hidden="true" /></span></button>
           <span>servings</span>
         </span>
         <div class="ext-toggle" role="group" aria-label="Layout"><button aria-pressed="true">Steps</button><button aria-pressed="false">Table</button></div>

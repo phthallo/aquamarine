@@ -18,7 +18,7 @@ export const EXTENSION_ICONS: Record<string, Component<LucideProps>> = {
 };
 
 // A named icon as a DOM element, or null for an unknown name.
-export function iconElement(name: string | null, size = 14): HTMLElement | null {
+export function iconElement(name: string | null, size = 16): HTMLElement | null {
   const Icon = name && Object.hasOwn(EXTENSION_ICONS, name) ? EXTENSION_ICONS[name] : undefined;
   if (!Icon) return null;
   const holder = document.createElement("span");
@@ -36,7 +36,7 @@ export function drawIcons(root: HTMLElement) {
     const Icon = Object.hasOwn(EXTENSION_ICONS, name) ? EXTENSION_ICONS[name] : undefined;
     if (!Icon || el.firstChild) return;
     const holder = document.createElement("span");
-    const dispose = render(() => <Icon size={14} aria-hidden="true" />, holder);
+    const dispose = render(() => <Icon size={16} aria-hidden="true" />, holder);
     el.append(...holder.childNodes);
     dispose();
   });

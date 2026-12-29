@@ -155,7 +155,7 @@ abstract class FramedImage implements NodeView {
         <Show when={align() != null}>
           <For each={ALIGN_BUTTONS}>{(b) => (
             <IconButton label={b.label} size="sm" pressed={align() === b.align} onClick={() => this.setAlign(b.align)}>
-              <b.icon size={15} />
+              <b.icon size={16} />
             </IconButton>
           )}</For>
           <span class="sep" />

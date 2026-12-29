@@ -172,7 +172,7 @@ export function LeftForLater(props: { unplaced: AutoplanUnplaced[]; said?: boole
     <Show when={n()}>
       <section class="left-for-later" aria-label="Left for later">
         <button type="button" class="lfl-toggle" aria-expanded={open()} aria-controls={list} onClick={() => setOpen(!open())}>
-          <ChevronRight size={14} aria-hidden="true" class="chev" />{n()} {n() === 1 ? "task" : "tasks"} left for later
+          <ChevronRight size={12} aria-hidden="true" class="chev" />{n()} {n() === 1 ? "task" : "tasks"} left for later
         </button>
         <Show when={!props.said && shared()}>{(why) => <p class="why">{why()}</p>}</Show>
         <Show when={open()}><UnplacedList id={list} unplaced={props.unplaced} shared={!!shared()} actions={props.actions} /></Show>

@@ -10,7 +10,7 @@
 .note-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow: hidden; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); text-decoration: none; }
 @media (hover: hover) and (pointer: fine) { :is(.note-card, .note-folder):hover { border-color: var(--ink-3); } }
 :is(.note-card, .note-folder):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.note-card-title { flex: none; font-size: var(--text-xl); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.note-card-title { flex: none; font-size: var(--note-h2); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .note-card-text { flex: 1; min-height: 0; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; font-size: var(--text-base); line-height: 1.45; mask-image: linear-gradient(to bottom, #000 calc(100% - 1.45em), transparent); }
 .note-card-empty, .note-card-locked { flex: 1; color: var(--ink-3); font-size: var(--text-base); }
 .note-card-locked { display: flex; align-items: center; gap: 8px; color: var(--ink); }

@@ -27,7 +27,6 @@
   padding: 6px var(--uc-work-inset);
   border-radius: var(--radius);
   font-size: var(--text-sm);
-  line-height: 1.35;
   color: var(--ink-2);
 }
 .uc-work-row > * { grid-column: 2 / -1; min-width: 0; }

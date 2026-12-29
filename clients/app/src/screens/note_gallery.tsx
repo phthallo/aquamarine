@@ -119,7 +119,7 @@ function NoteCard(props: { store: Store; id: string; group: string | null; tagge
     <a ref={el} class="note-card" href={`#/page/${props.id}`} data-id={props.id}>
       <span class="note-card-title">{noteTitle(p())}</span>
       <Switch>
-        <Match when={p()?.locked}><span class="note-card-locked"><Lock size={18} aria-hidden="true" />Encrypted</span></Match>
+        <Match when={p()?.locked}><span class="note-card-locked"><Lock size={16} aria-hidden="true" />Encrypted</span></Match>
         <Match when={p()?.body == null}><span class="note-card-text" /></Match>
         <Match when={p()?.kind === "canvas"}><CanvasThumb body={p()!.body!} /></Match>
         <Match when={!excerpt()}><span class="note-card-empty">Empty</span></Match>

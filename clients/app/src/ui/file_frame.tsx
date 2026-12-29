@@ -8,7 +8,7 @@ import "../styles/file_frame.css"
 
 const ICONS = { photo: Image, video: Film, sound: Music, file: FileText }
 
-export const KindIcon = (props: { kind: Kind }) => <Dynamic component={ICONS[props.kind]} size={18} aria-hidden="true" />
+export const KindIcon = (props: { kind: Kind }) => <Dynamic component={ICONS[props.kind]} size={16} aria-hidden="true" />
 
 // 72 seconds is "1:12"; an hour and five seconds is "1:00:05".
 export function mediaLength(seconds: number) {

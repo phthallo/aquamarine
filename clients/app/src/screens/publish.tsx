@@ -115,7 +115,7 @@ export function PublishButton(props: { store: Store; page: Page; register?: (ope
   return (
     <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
       <PopoverTrigger as={IconButton} size="sm" class="publish-trigger" label="Publish" title={live() ? STATE_LABELS[live()!] : "Publish"} pressed={!!live()}>
-        <Globe size={14} />
+        <Globe size={16} />
         <Show when={live() === "stale" || live() === "closed"}><span class="dot" aria-hidden="true" /></Show>
       </PopoverTrigger>
       <PopoverContent class="publish-pop" trapFocus>
@@ -261,8 +261,8 @@ function PublishPanel(props: { store: Store; page: Page }) {
         {(link) => (
           <div class="publish-url">
             <a href={link()} target="_blank" rel="noopener" title={link()}>{link().replace(/^https?:\/\//, "")}</a>
-            <IconButton size="sm" label="Copy link" onClick={() => copyPublicLink(props.store, props.page)}><Copy size={14} /></IconButton>
-            <a class="open" href={link()} target="_blank" rel="noopener" aria-label="Open page" title="Open page"><ExternalLink size={14} /></a>
+            <IconButton size="sm" label="Copy link" onClick={() => copyPublicLink(props.store, props.page)}><Copy size={16} /></IconButton>
+            <a class="open" href={link()} target="_blank" rel="noopener" aria-label="Open page" title="Open page"><ExternalLink size={16} /></a>
           </div>
         )}
       </Show>

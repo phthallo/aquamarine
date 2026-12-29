@@ -1,6 +1,6 @@
 /* A message to another person in Needs you (screens/reply_card.tsx). */
 .reply-card p { margin: 0; }
-.reply-title { font-size: var(--text-md); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.reply-title { font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
 .reply-by { font-size: var(--text-sm); color: var(--ink-3); }
 .reply-to { overflow-wrap: anywhere; }
 .reply-by b { font-weight: 600; color: var(--ink-2); }

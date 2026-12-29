@@ -791,7 +791,7 @@ export function DayTray(props: {
             <Show when={!answering()}><FileTools attach={(files) => { if (files.length) addPieces(files); input.focus(); }} /></Show>
             {/* The ask entry, in place of the round button that floated over the box. */}
             <Show when={aiOn() && !answering() && !hasPieces()}>
-              <IconButton label="Ask AI" title={withKeys("Ask AI", "ask")} class="composer-tool" pressed={asking()} onClick={() => { if (asking()) leaveAsk(); else setAskMode(true); input.focus(); }}><MessageSquare size={18} aria-hidden="true" /></IconButton>
+              <IconButton label="Ask AI" title={withKeys("Ask AI", "ask")} class="composer-tool" pressed={asking()} onClick={() => { if (asking()) leaveAsk(); else setAskMode(true); input.focus(); }}><MessageSquare size={16} aria-hidden="true" /></IconButton>
             </Show>
           </>} />
       </Show>
@@ -810,10 +810,10 @@ function FileTools(props: { attach: (files: File[]) => void }) {
   const pickers = new Map<string, HTMLInputElement>();
   return (<>
     <DropdownMenu onOpenChange={(open) => { if (open) loadPieces(); }}>
-      <DropdownMenuTrigger as={IconButton} label="Attach" class="composer-tool"><Plus size={18} aria-hidden="true" /></DropdownMenuTrigger>
+      <DropdownMenuTrigger as={IconButton} label="Attach" class="composer-tool"><Plus size={16} aria-hidden="true" /></DropdownMenuTrigger>
       <DropdownMenuContent>
         <For each={tools}>{(t) => (
-          <DropdownMenuItem onSelect={() => pickers.get(t.label)?.click()}><t.icon size={14} aria-hidden="true" />{t.label}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => pickers.get(t.label)?.click()}><t.icon size={16} aria-hidden="true" />{t.label}</DropdownMenuItem>
         )}</For>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -1074,7 +1074,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
             <Show when={f().summary().step} fallback={<span class="tray-ai-step" title={says()}>{says()}</span>}>{(step) => (
               <><span class="sr-only">{f().summary().text}</span><span class="tray-ai-step" aria-hidden="true" title={step()}>{step()}</span></>
             )}</Show>
-            <Show when={!f().lead()} fallback={<ArrowRight size={14} aria-hidden="true" />}><ChevronDown size={14} aria-hidden="true" /></Show>
+            <Show when={!f().lead()} fallback={<ArrowRight size={16} aria-hidden="true" />}><ChevronDown size={12} aria-hidden="true" /></Show>
           </button>
         </>)}</p>
       )}</Show>
