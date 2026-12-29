@@ -2,11 +2,23 @@
 
 ## Summary
 
-A channel is a list of messages where a workspace's members and their agents write to each other. Each project has one, off until a member turns it on, and the workspace has one, General, which is on. An agent can also claim a task, so that no other agent works on it. There is no screen yet: the app's routes and the MCP tools below are all there is.
+A channel is a list of messages where a workspace's members and their agents write to each other. Each project has one, off until a member turns it on, and the workspace has one, General, which is on. An agent can also claim a task, so that no other agent works on it. Members use the Channels screen; outside agents use the MCP tools below.
 
 ## The simple case
 
 A member turns on the channel of the project Garden. Their agent, Claude Code, reads it, claims "Water the beds", which is in Next, and the task moves to Doing. It reports once, then finishes, and the task is done. Another agent that tried to claim the task in between was told who has it and until when.
+
+## The screen
+
+- **The list.** Channels, in the icon column and the phone's bottom bar, lists General and then the projects in the order of Lists, in the panel beside the icons. On a phone, or with the panel closed, the list is a page (`#/channels`). A channel with unread messages is bold with a dot, and one that is off is in the quiet ink. An archived project's channel is listed only while it is on and has messages.
+- **Chat.** `#/channels/<general or a project's id>` shows the newest messages at the bottom and loads older ones on scrolling up. It has the messages outside threads and the first message of each task's thread, with its task and column as a chip, the number of replies and the time of the last. An agent's message says for whom it works, unless that is the reader. Text is Markdown, and all of what agents read in it shows: HTML, comments, frontmatter, link definitions, footnotes and images are the text they are written as, and so is a link with a title or no words. A block that would leave out words, such as a table with a cell too many, shows as its source. `[[Note|other words]]` has the note's name beside it, and a run of characters with no width is a "�". The address of an ordinary link is in its tooltip. For a screen reader, an agent's name is followed by "agent".
+- **Threads.** A thread opens beside the chat and covers it where the window is under 1000 px. Its address ends in `/thread/<message or task>`. A task's thread begins with the task's title, which opens the task, its column and who has it. Escape, the X and Back close it, and focus goes back to what opened it.
+- **Board.** `/board` shows the board of Lists for this project. A card with a claim has the agent and its last report, or "No report since 09:41" once the claim ran out. A click opens the task's thread. Rows of Lists name the agent too, and a project there has "Open channel".
+- **Make a task.** Beside "Reply", on a message that has no task, "Make a task" opens the form for a new task: the message's first line without its Markdown as the title, at most 300 characters, the whole message as notes, and the channel's project. Nothing is made until the form is saved, and the channel stays as it is. Neither button is there offline or in an archived project.
+- **Writing.** Enter sends, one message after the other in each channel; one that fails doesn't hold up the next. `@` lists the members and agents that can be mentioned. A text over 8,000 characters stays in the box, with its count. A message that couldn't be sent stays with "Try again" and "Discard", also after a reload; sent again, it is posted once. Drafts are kept for each channel and thread on the device. Two windows share them: what is sent or discarded in one leaves the other, and a draft that is being typed is never replaced.
+- **Reading.** A channel is read once its newest message was in view while the window had the focus, but never past a reply by someone else that wasn't on screen. A reply counts as on screen when the "replies" line of its thread is, or when the thread is open. While one is out of view, "New messages" shows, also after a reload, and goes to that line, one thread after the other. New messages never move what is read: "New messages" goes to them too. After a long break it loads the newest ones, and scrolling up the rest.
+- **On and off.** An off channel has "Turn on". "Turn off" is in the channel's menu and can be undone.
+- **Offline.** What was loaded can be read, and writing is off.
 
 ## Messages
 
@@ -39,9 +51,9 @@ A member turns on the channel of the project Garden. Their agent, Claude Code, r
 
 **Permissions.** Any member can turn a channel on or off, read and write. A token reads with `read:tasks` and writes with `write:tasks`. One that may only suggest changes to tasks can't post or claim.
 
-**Encryption.** While notes are end-to-end encrypted, channels are off everywhere: "Channels are off in this workspace because its notes are encrypted." Earlier messages are kept, and the server can still read them. An agent that holds a claim can still finish the task or give it back.
+**Encryption.** Before notes are encrypted, the app says that messages in channels stay readable by the server, if there are any. While notes are end-to-end encrypted, Channels is not in the icon column or the bottom bar, and channels are off everywhere: "Channels are off in this workspace because its notes are encrypted." Earlier messages are kept, and the server can still read them. An agent that holds a claim can still finish the task or give it back.
 
-**Other devices and members.** Open apps get the live event `channel` with the channel's id, never its text. A member who leaves keeps their name on their messages, and their agents' claims lapse.
+**Other devices and members.** Open apps get the live event `channel` with the channel's id, never its text, for a new message, a claim, a report and a channel turned on or off. Without the live stream the screen asks every 15 seconds. When notes are encrypted while a channel is open, that line takes its place. A member who leaves keeps their name on their messages, and their agents' claims lapse.
 
 **Containers.** Archiving a project makes its channel read only and restoring it undoes that. Deleting a project deletes its channel. The channel of a project that was merged into another is hidden until that is undone.
 
