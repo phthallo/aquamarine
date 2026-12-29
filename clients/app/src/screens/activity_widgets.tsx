@@ -2,7 +2,7 @@
 import { createResource, createSignal, For, Index, Show } from "solid-js";
 import { useStore } from "../solid";
 import { fetchActivity, type Receipt } from "../activity";
-import { countLabel, needsCount, setQuestionToShow, setTodayTab, waitingCards } from "../needs";
+import { countLabel, needsCount, setCardToShow, setTodayTab, waitingCards } from "../needs";
 import { needRows } from "../needs_rows";
 import { rowsThatFit, useBox } from "~/ui/responsive";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
@@ -57,7 +57,7 @@ export function NeedsWidget(props: WidgetProps) {
         <button type="button" class="needs-widget-count" onClick={open}>{countLabel(n())} need{n() === 1 ? "s" : ""} you</button>
         <ul class="needs-widget-list">
           <Index each={lines().slice(0, shown())}>{(line) => (
-            <li><button type="button" onClick={() => { setQuestionToShow(line().key.startsWith("question:") ? line().key.slice(9) : null); open(); }}><span>{line().title}</span><small>{line().why}</small></button></li>
+            <li><button type="button" onClick={() => { setCardToShow(line().key); open(); }}><span>{line().title}</span><small>{line().why}</small></button></li>
           )}</Index>
         </ul>
       </Show>

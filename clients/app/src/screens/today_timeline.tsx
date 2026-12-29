@@ -21,9 +21,9 @@ import { attempt, deleteNote, finishTask, type Step, undoable, undoNote, updateW
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
-import { boxAnswers, TodayTray } from "./tray_questions";
+import { TodayTray } from "./tray_questions";
 import { keptDraft } from "../tray_draft";
-import { countLabel, needsCount, questionToShow, refreshNeeds, setTodayTab, todayTab } from "../needs";
+import { countLabel, cardToShow, needsCount, refreshNeeds, setTodayTab, todayTab } from "../needs";
 import { needsWords } from "../needs_words";
 import { talkCards } from "../one_place";
 import { tip } from "../ui/tip";
@@ -207,7 +207,8 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   createEffect(on([loaded, full], load));
   window.addEventListener("online", load);
   onCleanup(() => window.removeEventListener("online", load));
-  const answering = createMemo(() => boxAnswers(store()));
+  // Today's box shows under the open card only where it answers its question.
+  const [asking, setAsking] = createSignal(false);
   const openList = () => { setTodayTab("needs"); setOffset(0); };
   let title1!: HTMLHeadingElement;
   let arrow: HTMLButtonElement | undefined;
@@ -216,8 +217,8 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
     setTodayTab("timeline");
     (arrow?.isConnected ? arrow : title1).focus();
   };
-  createEffect(() => { if (questionToShow()) setOffset(0); });
-  // The list has its own Escape once it has loaded (needs_you.tsx).
+  createEffect(() => { if (cardToShow()) setOffset(0); });
+  // The page has its own Escape once it has loaded (needs_you.tsx).
   createEffect(() => {
     if (!full() || !wide() || needsYou()) return;
     const onKey = (e: KeyboardEvent) => {
@@ -267,13 +268,13 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
             </Show>
             <Show when={loaded() && needsYou()}>{(NeedsYou) => (
               <div class="tl-needs-list" hidden={!full() && !(wide() && isToday())}>
-                <Suspense><Dynamic component={NeedsYou()} store={props.store} nav={props.nav} compact={beside() ? room() : undefined} hidden={!full() && !(wide() && isToday())} back={wide() ? back : undefined} undoing={setUndoing} /></Suspense>
+                <Suspense><Dynamic component={NeedsYou()} store={props.store} nav={props.nav} compact={beside() ? room() : undefined} hidden={!full() && !(wide() && isToday())} back={back} undoing={setUndoing} asking={setAsking} /></Suspense>
               </div>
             )}</Show>
           </section>
           <Show when={date()} keyed>{(d) => (
             <Show when={isToday()} fallback={<DayTray store={props.store} nav={props.nav} date={d} offset={offset()} draft={draft()} />}>
-              <TodayTray store={props.store} nav={props.nav} date={d} hidden={full() && !answering()}><LaterLine store={props.store} later={later} /></TodayTray>
+              <TodayTray store={props.store} nav={props.nav} date={d} hidden={full() && !asking()} bare={full()}><LaterLine store={props.store} later={later} /></TodayTray>
             </Show>
           )}</Show>
         </div>

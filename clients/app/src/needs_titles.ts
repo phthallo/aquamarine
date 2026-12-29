@@ -29,20 +29,6 @@ export function setTitle(store: Store, actions: AiAction[]): string {
   return `Add ${parts.length ? `${parts.join(", ")} and ` : ""}${last}`;
 }
 
-// "Claude wants to complete 26 more tasks", over the changes of a client that
-// is over its limit; of more than one kind, "… wants to make 5 more changes:
-// add 4 tasks and delete an event".
-export function burstTitle(actions: AiAction[]): string {
-  const n = actions.length;
-  const wants = `${actions[0].client} wants to`;
-  const kinds = kindsOf(actions);
-  const [kind] = kinds;
-  const known = kinds.every((k) => k.verb !== "Accept");
-  if (known && kind.n === n) return `${wants} ${kind.verb.toLowerCase()} ${n} more ${n === 1 ? kind.noun : kind.many}`;
-  const what = kindSummary(actions);
-  return `${wants} make ${n} more ${n === 1 ? "change" : "changes"}${known ? `: ${what.charAt(0).toLowerCase()}${what.slice(1)}` : ""}`;
-}
-
 // A talk a workflow found in a note, such as People pages' "Maya Chen ·
 // last talked about: budget, 18 Dec": one row each, not a change set. An
 // added one leaves; Activity keeps its Undo.

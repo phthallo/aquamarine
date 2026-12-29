@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, onTestFinished } from "vitest";
+import { describe, it, expect, vi, onTestFinished, beforeEach } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import NeedsYou from "../src/screens/needs_you";
 import { needsCount } from "../src/needs";
 import { clearNote } from "../src/notify";
+import { fireEvent } from "@solidjs/testing-library";
 import type { Nav } from "../src/screens/shell";
 
 const ENTRY = "0b6f3a52-7c1d-4e8a-9f20-5d3c8e1a7b64";
@@ -38,11 +39,18 @@ async function open(start: () => Response, page_id: string | null = null) {
   const show = () => render(() => <NeedsYou store={store} nav={{ go, task: vi.fn(), ai: vi.fn(), page } as unknown as Nav} />, el);
   let dispose = show();
   onTestFinished(() => { dispose(); el.remove(); store.stop(); });
-  const group = () => el.querySelector<HTMLElement>("section[aria-label='Workflows to run']");
-  const press = (name: string) => [...group()!.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent)!.startsWith(name))!.click();
-  await vi.waitFor(() => expect(group()?.querySelector("[data-need]")?.textContent).toContain("Weekly review"));
-  return { server, store, asked, group, press, page, go, leave: () => { dispose(); dispose = show(); } };
+  const group = () => el.querySelector<HTMLElement>("section[aria-label='Weekly review']");
+  const press = (name: string) => ([...el.querySelectorAll(".needs-open button, .needs-done button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent)!.startsWith(name))! as HTMLElement).click();
+  await vi.waitFor(() => expect(group()?.textContent).toContain("Weekly review"));
+  return { server, store, el, asked, group, press, page, go, leave: () => { dispose(); dispose = show(); } };
 }
+
+// A pane with room for the list and the open card, as CSS decides.
+beforeEach(() => {
+  const css = document.head.appendChild(document.createElement("style"));
+  css.textContent = "[hidden] { display: none !important; } .needs:not([data-compact], [data-none]) { display: grid; }";
+  onTestFinished(() => css.remove());
+});
 
 describe("A workflow that an entry asked for, in Needs you", () => {
   it("starts under the entry's id on Run, and says so where the focus was", async () => {
@@ -52,24 +60,24 @@ describe("A workflow that an entry asked for, in Needs you", () => {
     run.focus();
     run.click();
     await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Open workflow"));
-    expect(document.getElementById(document.activeElement!.getAttribute("aria-describedby")!)?.textContent).toBe("Started “Weekly review”");
-    expect(group()!.querySelector("[data-need]")).toBeNull();
+    expect(document.activeElement!.closest(".needs-done")?.textContent).toBe("Started “Weekly review” Open workflow");
+    expect(group()).toBeNull();
     expect(asked).toEqual([`run ${ENTRY}`]);
     expect(needsCount(store)).toBe(0);
-    (document.activeElement as HTMLElement).click();
+    fireEvent.click(document.activeElement!, { detail: 1 });
     expect(go).toHaveBeenCalledWith("workflows?workflow=w1");
   });
 
   it("says the day it was asked for, which opens the entry's note", async () => {
     const { group, press, page } = await open(() => Response.json({}), "p1");
-    await vi.waitFor(() => expect(group()!.querySelector("[aria-label='Asked Mon 2 Nov, open the note']")?.textContent).toBe("Asked Mon 2 Nov"));
+    await vi.waitFor(() => expect(group()!.querySelector("[aria-label='Asked yesterday, open the note']")?.textContent).toBe("Asked yesterday"));
     press("Asked");
     expect(page).toHaveBeenCalledWith("p1");
   });
 
   it("opens nothing when this device doesn't have the note", async () => {
     const { group } = await open(() => Response.json({}), "gone");
-    await vi.waitFor(() => expect(group()!.querySelector("span.needs-detail")?.textContent).toBe("Asked Mon 2 Nov"));
+    await vi.waitFor(() => expect(group()!.querySelector("span.needs-detail")?.textContent).toBe("Asked yesterday"));
     expect(group()!.querySelector("[aria-label$='open the note']")).toBeNull();
   });
 
@@ -79,7 +87,7 @@ describe("A workflow that an entry asked for, in Needs you", () => {
     press("Run");
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("This workflow is already running."));
     expect(asked).toHaveLength(1);
-    expect(group()!.querySelector("[data-need]")).toBeTruthy();
+    expect(group()).toBeTruthy();
   });
 
   it("is dismissed on the server only once the tab is left, so Undo brings it back", async () => {

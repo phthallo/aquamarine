@@ -123,7 +123,10 @@ function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: Peopl
     if (written.length) props.host.peopleEvent(p.extensionId, { id: p.id, added: written.map((w) => ({ text: w.row.typed, href: href(w.id) })) });
     setState({ at: "done", applied, error });
     const n = applied.created.length + applied.updated.length;
-    if (written.length || applied.entries.length) done?.(n ? `Added ${n} ${n === 1 ? "person" : "people"}` : "Saved how they are related", () => takeBack(applied));
+    const wrote = written.length || applied.entries.length;
+    const failed = error ? `Not everything was saved: ${error.message}` : "";
+    if (wrote) done?.([n ? `Added ${n} ${n === 1 ? "person" : "people"}` : "Saved how they are related", failed].filter(Boolean).join(". "), () => takeBack(applied));
+    else if (failed) done?.(failed);
   }
 
   async function takeBack(applied: Applied) {
