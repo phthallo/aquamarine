@@ -8,9 +8,27 @@ use chrono::NaiveDate;
 /// The relations of which only one value can hold at a time.
 const ONLY_ONE: [&str; 4] = ["lives_in", "birthday", "led_by", "due_on"];
 
+/// The relations that a newer fact can upset, such as the gym of someone who
+/// moved. What isn't in here is never marked.
+const RELATED: [(&str, &[&str]); 3] = [
+    (
+        "lives_in",
+        &[
+            "goes_to",
+            "commutes_by",
+            "habit_on",
+            "works_at",
+            "studies_at",
+        ],
+    ),
+    ("works_at", &["job", "commutes_by", "habit_on"]),
+    ("studies_at", &["commutes_by", "habit_on"]),
+];
+
 /// What one line says.
 pub struct Said<'a> {
     pub relation: &'a str,
+    pub value: &'a str,
     /// The same for values that say the same.
     pub key: String,
     pub starts_on: Option<NaiveDate>,
@@ -20,6 +38,19 @@ pub struct Said<'a> {
     pub noted: bool,
     pub sure: bool,
     pub is_change: bool,
+}
+
+impl Said<'_> {
+    /// The day from which it holds, as far as the line tells.
+    fn began(&self) -> NaiveDate {
+        self.starts_on.unwrap_or(self.said_on)
+    }
+
+    /// The last day on which it was so.
+    fn seen(&self) -> NaiveDate {
+        let noted = self.starts_on.filter(|_| self.noted);
+        noted.unwrap_or(self.said_on)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -38,6 +69,17 @@ pub struct Held {
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
     pub sure: bool,
+    /// It may no longer hold.
+    pub doubt: Option<Doubt>,
+    lines: Vec<usize>,
+}
+
+/// A newer fact that can have upset another one.
+#[derive(Clone, Debug)]
+pub struct Doubt {
+    pub since: NaiveDate,
+    /// As words: "lives in Hobart".
+    pub because: String,
 }
 
 /// The facts that the lines of `said`, the oldest first, say about one subject:
@@ -80,6 +122,7 @@ pub fn held(said: &[Said], today: NaiveDate) -> Vec<Held> {
             }
         }
     }
+    doubt(said, &mut found);
     found.sort_by_key(|fact| {
         let one = &said[fact.at];
         let last = match fact.when {
@@ -89,6 +132,60 @@ pub fn held(said: &[Said], today: NaiveDate) -> Vec<Held> {
         (fact.when, Reverse(last), Reverse(fact.at))
     });
     found
+}
+
+/// Marks what was last said before something it depends on changed.
+fn doubt(said: &[Said], facts: &mut [Held]) {
+    let changes: Vec<(&str, Doubt)> = facts
+        .iter()
+        .filter_map(|fact| Some((said[fact.at].relation, change(said, fact)?)))
+        .collect();
+    for fact in facts {
+        if fact.when != When::Now || !fact.sure {
+            continue;
+        }
+        let relation = said[fact.at].relation;
+        let seen = fact.lines.iter().map(|at| said[*at].seen()).max();
+        let upsets = |of: &str| {
+            let mut upset = RELATED.iter().filter(|(by, _)| *by == of);
+            upset.any(|(_, upset)| upset.contains(&relation))
+        };
+        let newer = changes
+            .iter()
+            .filter(|(of, change)| upsets(of) && seen.is_some_and(|seen| seen < change.since));
+        fact.doubt = newer
+            .max_by_key(|(_, change)| change.since)
+            .map(|(_, change)| change.clone());
+    }
+}
+
+/// When `fact` became so, if it is a change: its words say that, or an earlier
+/// line has another value. Something with an end, such as a trip, is none.
+fn change(said: &[Said], fact: &Held) -> Option<Doubt> {
+    if fact.when != When::Now || !fact.sure || fact.to.is_some() {
+        return None;
+    }
+    let one = &said[fact.at];
+    let own = || {
+        let own = fact.lines.iter().map(|at| &said[*at]);
+        own.filter(|own| own.sure)
+    };
+    let last = own().map(Said::began).max()?;
+    let others = said
+        .iter()
+        .filter(|other| other.relation == one.relation && other.key != one.key && other.sure);
+    let before = others.map(Said::began).filter(|began| *began < last).max();
+    let since = own()
+        .filter(|own| match before {
+            Some(before) => own.began() > before,
+            None => own.is_change,
+        })
+        .map(Said::began)
+        .min()?;
+    Some(Doubt {
+        since,
+        because: format!("{} {}", one.relation.replace('_', " "), one.value),
+    })
 }
 
 /// `rows` by the value they have, in the order they come in.
@@ -129,6 +226,8 @@ fn one(said: &[Said], rows: &[usize], when: When) -> Held {
         from: own.filter_map(|one| one.starts_on).min(),
         to: of().filter_map(|one| one.ends_on).max(),
         sure: of().any(|one| one.sure),
+        doubt: None,
+        lines: rows.to_vec(),
     }
 }
 

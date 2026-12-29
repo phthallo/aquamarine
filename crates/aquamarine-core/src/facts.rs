@@ -6,7 +6,7 @@ mod held;
 mod period;
 mod read;
 
-pub use held::{Held, Said, When, held};
+pub use held::{Doubt, Held, Said, When, held};
 pub use read::{Fact, LINE_CHARS, Reader, Subject};
 
 pub const VALUE_CHARS: usize = 200;
