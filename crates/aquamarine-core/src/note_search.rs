@@ -118,6 +118,10 @@ const REFERRING: &[&str] = &[
 const GREETING: &[&str] = &[
     "hello", "hey", "hi", "ok", "okay", "please", "thank", "thanks",
 ];
+/// Signs that change what a word or a number means: "C#", "50%", "R&D".
+const SIGNS: &[char] = &[
+    '#', '$', '%', '&', '+', '<', '=', '>', '@', '^', '|', '~', '£', '¥', '€', '°',
+];
 /// The least share of a part's words, by how rare they are, that a record
 /// must have to be found for it.
 const PART_SHARE: f64 = 1.0 / 3.0;
@@ -135,14 +139,16 @@ const REMEMBERED: usize = 50_000;
 const SAME_START: u8 = 1;
 const MISSPELT: u8 = 2;
 const OTHER_FORM: u8 = 3;
+/// The other form is the plural or the singular, so it is the same word.
+const PLURAL: u8 = 4;
 /// "2 25" for "225", which are as likely two numbers as one.
-const NUMBERS_JOINED: u8 = 4;
-const SAME: u8 = 5;
+const NUMBERS_JOINED: u8 = 5;
+const SAME: u8 = 6;
 
 fn worth(quality: u8) -> f64 {
     match quality {
         SAME | NUMBERS_JOINED => 1.0,
-        OTHER_FORM => 0.9,
+        PLURAL | OTHER_FORM => 0.9,
         MISSPELT => 0.6,
         SAME_START => 0.3,
         _ => 0.0,
@@ -471,14 +477,18 @@ fn quality(asked: &Word, seen: &str, seen_stem: &str) -> u8 {
     if asked.text == seen {
         return SAME;
     }
-    // "2.50" and "2.99" are both a form of "2", and not of each other.
-    if asked.stem == seen_stem && !(asked.text.contains('.') && seen.contains('.')) {
-        return OTHER_FORM;
-    }
-    // Not left to the stem, where "Harris" would be a form of "Harry" and
-    // "Venus" of "venue".
-    if asked.letters && (plural(&asked.text, seen) || plural(seen, &asked.text)) {
-        return OTHER_FORM;
+    // "2.50" and "2.99" are both a form of "2", and not of each other. "Harris"
+    // is not left to the stem, where it would be a form of "Harry", nor "Venus",
+    // of "venue".
+    if asked.stem == seen_stem && !(asked.text.contains('.') && seen.contains('.'))
+        || asked.letters && (plural(&asked.text, seen) || plural(seen, &asked.text))
+    {
+        let has = |many: &str, one: &str| forms_of(many).iter().any(|form| form == one);
+        return if has(&asked.text, seen) || has(seen, &asked.text) {
+            PLURAL
+        } else {
+            OTHER_FORM
+        };
     }
     let (long, other) = (asked.text.chars().count(), seen.chars().count());
     if !asked.letters
@@ -522,7 +532,8 @@ fn joining(whole: &str) -> u8 {
 pub struct Query {
     phrase: String,
     /// What an exact match has as it is written, but for the marks in it: the
-    /// phrases in quotes, and codes of several words, such as "INV-2041/B".
+    /// phrases in quotes, codes of several words, such as "INV-2041/B", a
+    /// one-letter word with the word next to it, and what has one of `SIGNS`.
     literal: Vec<String>,
     words: Vec<Word>,
     /// Two neighbouring words written as one, and the words they stand for.
@@ -757,6 +768,15 @@ impl Query {
             // Common words only, as in "to be or not to be".
             literal.push(unmarked(phrase));
         }
+        // `words` leaves out the "A" of "vitamin A" and the sign of "C#".
+        for (n, _) in all.iter().enumerate().filter(|(_, word)| word.len() == 1) {
+            if places[n].is_none() {
+                literal.push(all[n.saturating_sub(1)..all.len().min(n.max(1) + 1)].join(" "));
+            }
+        }
+        let signed = text.split_whitespace().filter(|part| part.contains(SIGNS));
+        let ends = |c: char| !c.is_alphanumeric() && !SIGNS.contains(&c);
+        literal.extend(signed.map(|part| part.trim_matches(ends).to_string()));
         let mut day_words = Vec::new();
         words(&day, |_, word| {
             day_words.extend(found.iter().position(|w| w.text == word));
@@ -847,9 +867,9 @@ impl Query {
     fn lacks(&self, texts: [&str; 2], best: &[u8]) -> Vec<usize> {
         let words = self.words.iter().zip(best).map(|(word, quality)| {
             let digit = word.text.contains(|c: char| c.is_ascii_digit());
-            *quality >= if digit { SAME } else { OTHER_FORM }
+            *quality >= if digit { SAME } else { PLURAL }
         });
-        let texts = texts.map(|text| {
+        let plain = texts.map(|text| {
             let may_have = |part: &String| part.split(' ').all(|word| text.contains(word));
             if self.literal.iter().any(may_have) {
                 unmarked(text)
@@ -858,7 +878,10 @@ impl Query {
             }
         });
         let literal = self.literal.iter();
-        let literal = literal.map(|part| texts.iter().any(|text| has_whole(text, part)));
+        let literal = literal.map(|part| {
+            let signed = part.contains(SIGNS);
+            (0..2).any(|n| has_whole(if signed { texts[n] } else { &plain[n] }, part))
+        });
         let places = words.chain(literal).enumerate();
         places.filter(|(_, has)| !has).map(|(n, _)| n).collect()
     }
@@ -961,20 +984,34 @@ fn holds(text: &str, phrase: &str) -> Option<bool> {
 }
 
 /// `text` with one space for whatever marks and spaces are between its words, so
-/// that "annual **budget**" has "annual budget".
+/// that "annual **budget**" has "annual budget". "5,000" and "2.50" stay whole.
 fn unmarked(text: &str) -> String {
-    let parts = text.split(|c: char| !c.is_alphanumeric() && !unspaced(c));
-    let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
-    parts.join(" ")
+    let mut out = String::with_capacity(text.len());
+    for (at, c) in text.char_indices() {
+        let within = |c: char| c.is_ascii_digit();
+        let number = matches!(c, '.' | ',') && text[..at].ends_with(within);
+        if c.is_alphanumeric() || unspaced(c) || number && text[at + 1..].starts_with(within) {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+    }
+    out.truncate(out.trim_end().len());
+    out
 }
 
-/// Whether `text` has `part` without cutting a word at either end.
+/// Whether `text` has `part` without cutting a word or a number at either end.
 fn has_whole(text: &str, part: &str) -> bool {
     let inside = |c: char| c.is_alphanumeric() && !unspaced(c);
+    let digit = |c: char| c.is_ascii_digit();
     text.match_indices(part).any(|(at, _)| {
         let (before, after) = (&text[..at], &text[at + part.len()..]);
+        let left = before.strip_suffix(['.', ',']);
+        let right = after.strip_prefix(['.', ',']);
         !(part.starts_with(inside) && before.ends_with(inside)
-            || part.ends_with(inside) && after.starts_with(inside))
+            || part.ends_with(inside) && after.starts_with(inside)
+            || part.starts_with(digit) && left.is_some_and(|text| text.ends_with(digit))
+            || part.ends_with(digit) && right.is_some_and(|text| text.starts_with(digit)))
     })
 }
 
@@ -1584,7 +1621,7 @@ mod tests {
     fn another_form_of_a_word_is_told_from_a_near_spelling() {
         let form = |asked: &str, written: &str| {
             let query = Query::new(asked, None);
-            quality(&query.words[0], written, &stem(written)) >= OTHER_FORM
+            quality(&query.words[0], written, &stem(written))
         };
         for (asked, written) in [
             ("stickers", "sticker"),
@@ -1608,8 +1645,9 @@ mod tests {
             ("lenses", "lens"),
             ("statuses", "status"),
         ] {
-            assert!(form(asked, written), "{asked}, {written}");
+            assert!(form(asked, written) >= PLURAL, "{asked}, {written}");
         }
+        assert_eq!(form("evening", "even"), OTHER_FORM);
         for (asked, written) in [
             ("news", "new"),
             ("mars", "mar"),
@@ -1621,8 +1659,8 @@ mod tests {
             ("harris", "harry"),
             ("venus", "venue"),
         ] {
-            assert!(!form(asked, written), "{asked}, {written}");
-            assert!(!form(written, asked), "{written}, {asked}");
+            assert!(form(asked, written) < OTHER_FORM, "{asked}, {written}");
+            assert!(form(written, asked) < OTHER_FORM, "{written}, {asked}");
         }
     }
 

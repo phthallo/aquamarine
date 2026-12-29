@@ -57,10 +57,46 @@ pub(super) fn size(record: &Value) -> usize {
     compact(record).chars().count() + 1
 }
 
-/// The text values of `record`, without its field names.
+/// The fields of a record, and of what is in it, that hold what someone wrote
+/// or chose.
+const WRITTEN: [&str; 13] = [
+    "title",
+    "name",
+    "other_names",
+    "aliases",
+    "keyword",
+    "tags",
+    "category",
+    "notes",
+    "description",
+    "location",
+    "meeting_url",
+    "recurrence",
+    "days",
+];
+/// Those that hold a day of its own, some with a time after it.
+const DAYS: [&str; 5] = ["date", "due_on", "scheduled_at", "starts_at", "ends_at"];
+
+/// What someone wrote or chose in `record`, and its days. Not its id, its kind
+/// or when it was made or changed, which say nothing about what it is about.
 pub(super) fn texts(record: &Value) -> String {
+    fn add(value: &Value, texts: &mut Vec<String>) {
+        for (name, value) in value.as_object().into_iter().flatten() {
+            if WRITTEN.contains(&name.as_str()) {
+                crate::routes::ai::written::strings(value, texts);
+            } else if DAYS.contains(&name.as_str()) {
+                texts.extend(value.as_str().and_then(|at| at.get(..10)).map(Into::into));
+            } else if let Value::Array(items) = value {
+                // The steps of a routine.
+                items.iter().for_each(|item| add(item, texts));
+            } else {
+                // The feed of an event.
+                add(value, texts);
+            }
+        }
+    }
     let mut texts = Vec::new();
-    crate::routes::ai::written::strings(record, &mut texts);
+    add(record, &mut texts);
     texts.join("\n")
 }
 
