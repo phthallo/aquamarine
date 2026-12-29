@@ -1,0 +1,1074 @@
+//! Questions that agents ask in a channel. A question is a message with a row
+//! beside it, and its answer a member's message, so a wait and a read bring it
+//! as they bring any other. Only a member in the app answers. The answer can be
+//! undone until an agent was given it: whoever gives an agent messages calls
+//! [`given`], and the row's lock decides which came first.
+//!
+//! A question that waits holds its session's claim on the task
+//! (`claims::until`). It stops waiting by itself, so no job ends it: [`state`].
+use std::collections::HashMap;
+
+use aquamarine_core::untrusted::invisible;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post as posted};
+use axum::{Json, Router};
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use super::{ChannelsCtx, Draft, Message, Who, app_only, claims, key, listed, lock, open, post};
+use super::{refuse_encrypted, refused, select, shown, tell};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, auth, time};
+
+const WAITS: TimeDelta = TimeDelta::days(7);
+const MAX_QUESTION: usize = 300;
+const MAX_REASON: usize = 500;
+const MAX_CHOICE: usize = 80;
+const MAX_STANDING: usize = 300;
+const MAX_STEP: usize = 120;
+const STEPS: usize = 10;
+/// The questions of one session, and of one app for one member, that can wait.
+const IN_SESSION: usize = 3;
+const IN_APP: usize = 20;
+/// The most that `GET /channels/questions` answers.
+const LISTED: i64 = 200;
+/// The most answers that a call by the agent that asked brings.
+const ANSWERS: i64 = 20;
+
+const DISMISSED: &str = "Dismissed without an answer.";
+/// Goes with a new question.
+const ASKED: &str = "The person sees this in the channel. Go on with work that doesn't depend on \
+     it. The answer comes with your next channel or claim call, or with channel_wait. No answer \
+     is not a yes.";
+const NOT_YOURS: &str = "Nothing was withdrawn. You have no waiting question with this id.";
+const UNREADABLE: &str = "Nothing was asked. You may not read channels, so the answer could not \
+     reach you. Ask the member to let you read tasks.";
+
+pub(super) fn router() -> Router<AppState> {
+    Router::new()
+        .route("/channels/questions", get(index))
+        .route(
+            "/channels/questions/{id}/answer",
+            posted(answer).delete(undo),
+        )
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+
+/// What became of question `q`, by the rows that [`FROM`] joins. Only one that
+/// is 'waiting' can be answered.
+fn state() -> String {
+    format!(
+        "CASE WHEN q.answer_id IS NOT NULL THEN 'answered' \
+         WHEN q.ended_at IS NOT NULL THEN q.end_reason \
+         WHEN q.asked_at <= now() AT TIME ZONE 'UTC' - interval '7 days' THEN 'expired' \
+         WHEN m.task_id IS NOT NULL AND t.id IS NULL THEN 'deleted' \
+         WHEN NOT EXISTS (SELECT 1 FROM memberships s WHERE s.account_id = q.account_id \
+           AND s.user_id = q.for_id) THEN 'left' \
+         WHEN NOT ({}) THEN 'off' \
+         WHEN EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id \
+           AND p.archived_at IS NOT NULL) THEN 'archived' \
+         ELSE 'waiting' END",
+        shown()
+    )
+}
+
+const FROM: &str = "channel_questions q JOIN channel_messages m ON m.id = q.message_id \
+     JOIN channels c ON c.id = m.channel_id \
+     LEFT JOIN tasks t ON t.id = m.task_id AND t.account_id = q.account_id \
+     LEFT JOIN channel_messages a ON a.id = q.answer_id";
+
+#[derive(FromRow)]
+pub(super) struct Question {
+    pub(super) id: Uuid,
+    channel_id: Uuid,
+    project_id: Option<Uuid>,
+    thread_id: Option<Uuid>,
+    task_id: Option<Uuid>,
+    title: Option<String>,
+    member: String,
+    client: String,
+    session: String,
+    for_id: Uuid,
+    claim_id: Option<Uuid>,
+    question: String,
+    reason: String,
+    choices: Vec<String>,
+    suggested: Option<i16>,
+    standing: Option<Value>,
+    task: Option<Value>,
+    blocked: bool,
+    version: i64,
+    state: String,
+    asked_at: NaiveDateTime,
+    answer_id: Option<Uuid>,
+    answer: Option<String>,
+    answer_number: Option<i64>,
+    answered_by: Option<Uuid>,
+    answered_name: Option<String>,
+    answered_at: Option<NaiveDateTime>,
+    picked: Option<bool>,
+    given: bool,
+}
+
+fn rows(rest: &str) -> String {
+    format!(
+        "SELECT m.id, m.channel_id, c.project_id, m.thread_id, m.task_id, t.title, \
+         m.author_name AS member, m.client, m.session, q.for_id, q.claim_id, q.question, \
+         q.reason, q.choices, q.suggested, q.standing, q.task, q.version, q.asked_at, \
+         q.blocked AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id) AS blocked, \
+         {} AS state, q.answer_id, a.body AS answer, a.number AS answer_number, \
+         a.author_id AS answered_by, a.author_name AS answered_name, q.answered_at, q.picked, \
+         q.given_at IS NOT NULL AS given FROM {FROM} {rest}",
+        state()
+    )
+}
+
+impl Question {
+    /// For the app of `viewer`, which has the card.
+    fn json(&self, viewer: Uuid, zone: Tz) -> Value {
+        let mut question = self.fields(zone);
+        question["for_you"] = json!(self.for_id == viewer);
+        question["undo"] =
+            json!(self.answer_id.is_some() && self.answered_by == Some(viewer) && !self.given);
+        question
+    }
+
+    fn fields(&self, zone: Tz) -> Value {
+        let task = self
+            .task_id
+            .map(|id| json!({ "id": id, "title": self.title }));
+        let answer = self.answer_id.map(|id| {
+            json!({
+                "id": id,
+                "name": self.answered_name,
+                "user_id": self.answered_by,
+                "text": self.answer,
+                "picked": self.picked == Some(true),
+                "dismissed": self.picked.is_none(),
+                "at": self.answered_at.map(|at| time::json(at, zone)),
+            })
+        });
+        json!({
+            "id": self.id,
+            "channel": key(self.project_id),
+            "thread": self.thread_id,
+            "task": task,
+            "agent": self.client,
+            "member": self.member,
+            "user_id": self.for_id,
+            "text": self.question,
+            "reason": self.reason,
+            "choices": self.choices,
+            "suggested": self.suggested,
+            "standing": self.standing,
+            "blocked": self.blocked,
+            "state": self.state,
+            "version": self.version,
+            "at": time::json(self.asked_at, zone),
+            "until": time::json(self.asked_at + WAITS, zone),
+            "answer": answer,
+        })
+    }
+}
+
+async fn one(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<Question>, sqlx::Error> {
+    sqlx::query_as(&rows("WHERE q.account_id = $1 AND q.message_id = $2"))
+        .bind(account)
+        .bind(id)
+        .fetch_optional(conn)
+        .await
+}
+
+/// The questions among the messages `ids`, for the app of `viewer`.
+pub(super) async fn among(
+    conn: &mut PgConnection,
+    account: Uuid,
+    viewer: Uuid,
+    ids: &[Uuid],
+    zone: Tz,
+) -> Result<HashMap<Uuid, Value>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let found: Vec<Question> =
+        sqlx::query_as(&rows("WHERE q.account_id = $1 AND q.message_id = ANY($2)"))
+            .bind(account)
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
+    Ok(found.iter().map(|q| (q.id, q.json(viewer, zone))).collect())
+}
+
+/// The questions in `channel` for the export. One whose answer no agent was
+/// given still waits there when `answers` is false.
+pub(super) async fn exported(
+    conn: &mut PgConnection,
+    channel: Uuid,
+    answers: bool,
+    zone: Tz,
+) -> Result<HashMap<Uuid, Value>, sqlx::Error> {
+    let found: Vec<Question> = sqlx::query_as(&rows("WHERE m.channel_id = $1"))
+        .bind(channel)
+        .fetch_all(conn)
+        .await?;
+    Ok(found
+        .iter()
+        .map(|q| {
+            let mut question = q.fields(zone);
+            if !answers && q.answer_id.is_some() && !q.given {
+                question["answer"] = Value::Null;
+                question["state"] = json!("waiting");
+            }
+            if let Some(fields) = question.as_object_mut() {
+                fields.remove("channel");
+            }
+            (q.id, question)
+        })
+        .collect())
+}
+
+/// Where the work of a thread stands, by the newest question in it that says so.
+pub(super) async fn standing(
+    conn: &mut PgConnection,
+    channel: Uuid,
+    thread: Uuid,
+    zone: Tz,
+) -> Result<Value, sqlx::Error> {
+    let found: Option<(Value, String, NaiveDateTime)> = sqlx::query_as(
+        "SELECT q.standing, m.client, q.asked_at FROM channel_questions q \
+         JOIN channel_messages m ON m.id = q.message_id WHERE m.channel_id = $1 \
+         AND (m.id = $2 OR m.thread_id = $2) AND q.standing IS NOT NULL \
+         ORDER BY m.number DESC LIMIT 1",
+    )
+    .bind(channel)
+    .bind(thread)
+    .fetch_optional(conn)
+    .await?;
+    Ok(found.map_or(Value::Null, |(mut standing, agent, at)| {
+        standing["agent"] = json!(agent);
+        standing["at"] = json!(time::json(at, zone));
+        standing
+    }))
+}
+
+/// Tells open apps and waiting agents of the channels that the questions `ids`
+/// are in.
+async fn tell_of(conn: &mut PgConnection, account: Uuid, ids: &[Uuid]) -> Result<(), sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let projects: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT DISTINCT c.project_id FROM channel_messages m JOIN channels c \
+         ON c.id = m.channel_id WHERE m.id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for project in projects {
+        tell(conn, account, project).await?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// What an agent is given
+
+/// `found`, which an agent is about to be given, without the answers that were
+/// undone since it was read. The others can't be undone from now on. Last in a
+/// transaction, as it locks questions.
+pub(super) async fn given(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    mut found: Vec<Message>,
+) -> Result<Vec<Message>, sqlx::Error> {
+    let fresh = |m: &Message| m.answers.is_some() && !m.settled;
+    let ids: Vec<Uuid> = found.iter().filter(|m| fresh(m)).map(|m| m.id).collect();
+    if ids.is_empty() {
+        return Ok(found);
+    }
+    // Waits for an Undo, whose question then has no such answer.
+    let still: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT answer_id FROM channel_questions WHERE answer_id = ANY($1) \
+         ORDER BY message_id FOR UPDATE",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let now = time::now();
+    let first: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "UPDATE channel_questions q SET given_at = COALESCE(q.given_at, $2), \
+         changed_at = CASE WHEN q.given_at IS NULL THEN $2 ELSE q.changed_at END, \
+         read_at = CASE WHEN (m.author_id, m.client, m.session) = ($3, $4, $5) \
+           THEN COALESCE(q.read_at, $2) ELSE q.read_at END \
+         FROM channel_messages m WHERE m.id = q.message_id AND q.answer_id = ANY($1) \
+         RETURNING CASE WHEN q.given_at = $2 THEN q.message_id END",
+    )
+    .bind(&still)
+    .bind(now)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .fetch_all(&mut *conn)
+    .await?;
+    let first: Vec<Uuid> = first.into_iter().flatten().collect();
+    // Undo goes from the screens.
+    tell_of(conn, account, &first).await?;
+    found.retain(|m| !fresh(m) || still.contains(&m.id));
+    Ok(found)
+}
+
+/// `$1` to `$4` are the workspace and the asker's user, app and session.
+const OWN: &str = "q.account_id = $1 AND m.id = q.message_id \
+     AND (m.author_id, m.client, m.session) = ($2, $3, $4)";
+
+/// Locks the session's questions that can still change, in one order, before a
+/// transaction changes some of them in more than one step.
+async fn lock_own(conn: &mut PgConnection, account: Uuid, who: &Who) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "SELECT 1 FROM channel_questions q JOIN channel_messages m ON {OWN} \
+         WHERE q.ended_at IS NULL AND q.read_at IS NULL ORDER BY q.message_id FOR UPDATE OF q"
+    ))
+    .bind(account)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// An agent posted, reported or claimed, so it isn't stopped by its questions,
+/// except by `but`, which it asked just now. Answers what it didn't read yet of
+/// their answers. After every message of the transaction.
+pub(crate) async fn went_on(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    but: Option<Uuid>,
+    zone: Tz,
+) -> Result<Vec<Value>, ApiError> {
+    lock_own(conn, account, who).await?;
+    let went: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "UPDATE channel_questions q SET blocked = false, changed_at = $5 FROM channel_messages m \
+         WHERE {OWN} AND q.blocked AND q.message_id IS DISTINCT FROM $6 \
+         AND q.answer_id IS NULL AND q.ended_at IS NULL RETURNING q.message_id"
+    ))
+    .bind(account)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(time::now())
+    .bind(but)
+    .fetch_all(&mut *conn)
+    .await?;
+    tell_of(conn, account, &went).await?;
+    if !who.reads_tasks {
+        return Ok(Vec::new());
+    }
+    let answers: Vec<Message> = sqlx::query_as(&select(&format!(
+        "JOIN channel_messages o ON o.id = answered.message_id \
+           AND (o.author_id, o.client, o.session) = ($1, $2, $3) \
+         WHERE answered.account_id = $4 AND answered.read_at IS NULL AND {} \
+         ORDER BY m.channel_id, m.number LIMIT {ANSWERS}",
+        shown()
+    )))
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    if answers.is_empty() {
+        return Ok(Vec::new());
+    }
+    match refuse_encrypted(conn, account).await {
+        Ok(()) => Ok(listed(
+            &given(conn, account, who, answers).await?,
+            who,
+            zone,
+        )),
+        Err(error) if error.status().is_client_error() => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Asking
+
+/// `text` on one line, without the characters that show nothing.
+fn line(text: &str) -> String {
+    let shown: String = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !invisible(*c))
+        .collect();
+    shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn nothing(why: &str) -> ApiError {
+    refused(format!("Nothing was asked. {why}"))
+}
+
+fn short(text: String, what: &str, most: usize) -> Result<String, ApiError> {
+    if text.chars().count() > most {
+        return Err(nothing(&format!(
+            "{what} can have at most {most} characters."
+        )));
+    }
+    Ok(text)
+}
+
+fn lines(sent: Option<&Value>) -> Vec<String> {
+    let all = sent.and_then(Value::as_array).into_iter().flatten();
+    all.map(|one| line(&params::to_s(one)))
+        .filter(|one| !one.is_empty())
+        .collect()
+}
+
+/// A question as an agent sent it.
+pub(crate) struct Ask {
+    draft: Draft,
+    question: String,
+    reason: String,
+    choices: Vec<String>,
+    suggested: Option<i16>,
+    standing: Option<Value>,
+    blocked: bool,
+}
+
+impl Ask {
+    pub(crate) fn new(args: &Map<String, Value>) -> Result<Self, ApiError> {
+        let text = |of: Option<&Value>| of.map(|v| line(&params::to_s(v))).unwrap_or_default();
+        let question = text(args.get("question"));
+        if question.is_empty() {
+            return Err(nothing(
+                "Send `question`: one question the person can answer.",
+            ));
+        }
+        let question = short(question, "`question`", MAX_QUESTION)?;
+        let reason = text(args.get("reason"));
+        if reason.is_empty() {
+            return Err(nothing(
+                "Send `reason`: why you need the person's answer, in one or two sentences.",
+            ));
+        }
+        let reason = short(reason, "`reason`", MAX_REASON)?;
+        let choices = lines(args.get("choices"));
+        let mut different: Vec<String> = choices.iter().map(|c| super::folded(c)).collect();
+        different.sort();
+        different.dedup();
+        if !(2..=4).contains(&choices.len()) || different.len() < choices.len() {
+            return Err(nothing(
+                "Send 2 to 4 different `choices`, each a full answer. The person can always type \
+                 another.",
+            ));
+        }
+        for choice in &choices {
+            short(choice.clone(), "Each of `choices`", MAX_CHOICE)?;
+        }
+        let suggested = match text(args.get("suggested")) {
+            none if none.is_empty() => None,
+            one => {
+                let place = choices.iter().position(|c| *c == one);
+                let place = place.and_then(|n| i16::try_from(n).ok());
+                Some(place.ok_or_else(|| {
+                    nothing("`suggested` must be one of your `choices`, word for word.")
+                })?)
+            }
+        };
+        let standing = match args.get("standing") {
+            Some(sent) => {
+                let said = short(text(sent.get("text")), "`standing.text`", MAX_STANDING)?;
+                let (done, left) = (lines(sent.get("done")), lines(sent.get("left")));
+                for (name, steps) in [("done", &done), ("left", &left)] {
+                    if steps.len() > STEPS {
+                        return Err(nothing(&format!(
+                            "`standing.{name}` can have at most {STEPS} lines."
+                        )));
+                    }
+                    for step in steps {
+                        let what = format!("Each line of `standing.{name}`");
+                        short(step.clone(), &what, MAX_STEP)?;
+                    }
+                }
+                let empty = said.is_empty() && done.is_empty() && left.is_empty();
+                (!empty).then(|| json!({ "text": said, "done": done, "left": left }))
+            }
+            None => None,
+        };
+        // What an app or an agent that knows no questions shows.
+        let mut body = format!("{question}\n\n{reason}\n");
+        for (n, choice) in choices.iter().enumerate() {
+            body.push_str(&format!("\n{}. {choice}", n + 1));
+        }
+        let mut draft = Draft::new(
+            &body,
+            args.get("thread"),
+            args.get("task"),
+            args.get("request_id"),
+        )?;
+        // It is for a person, and an "@App" in a choice must not wake that app.
+        draft.names_nobody = true;
+        Ok(Self {
+            draft,
+            question,
+            reason,
+            choices,
+            suggested,
+            standing,
+            blocked: args.get("blocked").and_then(params::boolean) == Some(true),
+        })
+    }
+}
+
+/// Of a task, what a change of asks the member to look again. Held until the
+/// transaction ends, so that a change is seen here or comes after it. The notes
+/// are a digest.
+async fn task_now(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<Value>, sqlx::Error> {
+    type Row = (
+        String,
+        String,
+        Option<NaiveDate>,
+        String,
+        i32,
+        bool,
+        Option<Uuid>,
+    );
+    let found: Option<Row> = sqlx::query_as(
+        "SELECT title, notes, due_on, status, board_column, paused_at IS NOT NULL, project_id \
+         FROM tasks WHERE account_id = $1 AND id = $2 FOR SHARE",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(
+        found.map(|(title, notes, due, status, column, paused, project)| {
+            json!({
+                "title": title,
+                "notes": auth::token_digest(&notes),
+                "due_on": due,
+                "status": status,
+                "board_column": column,
+                "paused": paused,
+                "project_id": project,
+            })
+        }),
+    )
+}
+
+/// The fields of a task that are not as they were, with their values but for
+/// the notes.
+fn changes(before: &Value, now: &Value) -> Vec<Value> {
+    [
+        "title",
+        "due_on",
+        "status",
+        "board_column",
+        "paused",
+        "project_id",
+        "notes",
+    ]
+    .into_iter()
+    .filter(|field| before[field] != now[field])
+    .map(|field| match field {
+        "notes" => json!({ "field": field }),
+        _ => json!({ "field": field, "from": before[field], "to": now[field] }),
+    })
+    .collect()
+}
+
+/// Asks `ask` in the channel that `channel` names, after [`lock`]. One sent
+/// again answers the first. `sign_in` is the token's session.
+pub(crate) async fn ask(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    sign_in: Uuid,
+    channel: &str,
+    ask: Ask,
+    zone: Tz,
+) -> Result<Value, ApiError> {
+    if !who.reads_tasks {
+        return Err(refused(UNREADABLE));
+    }
+    let mut draft = ask.draft;
+    // The task's own thread, also when a message in it is named.
+    if let Some(id) = draft.task.or(draft.thread) {
+        let root: Option<Uuid> = sqlx::query_scalar(
+            "SELECT COALESCE(thread_id, id) FROM channel_messages WHERE account_id = $1 AND id = $2",
+        )
+        .bind(account)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        draft.thread = Some(root.unwrap_or(id));
+    }
+    let task = match draft.thread {
+        Some(id) => task_now(conn, account, id).await?,
+        None => None,
+    };
+    draft.task = draft.thread.filter(|_| task.is_some()).or(draft.task);
+    let about = draft.task;
+    let channel = open(conn, account, channel, true).await?;
+    if draft.request_id.is_some() {
+        let first: Option<Uuid> = sqlx::query_scalar(&format!(
+            "SELECT q.message_id FROM channel_questions q JOIN channel_messages m ON {OWN} \
+             WHERE m.request_id = $5"
+        ))
+        .bind(account)
+        .bind(who.user)
+        .bind(&who.client)
+        .bind(&who.session)
+        .bind(&draft.request_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(id) = first {
+            let mut answer = asked(conn, account, id, zone).await?;
+            answer["already_asked"] = json!(true);
+            return Ok(answer);
+        }
+    }
+    let waiting: Vec<(String, Uuid, String)> = sqlx::query_as(&format!(
+        "SELECT q.question, COALESCE(m.thread_id, m.id), m.session FROM {FROM} \
+         WHERE q.account_id = $1 AND m.author_id = $2 AND m.client = $3 AND {} = 'waiting'",
+        state()
+    ))
+    .bind(account)
+    .bind(who.user)
+    .bind(&who.client)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mine = || waiting.iter().filter(|(.., name)| *name == who.session);
+    if let Some((question, ..)) = mine().find(|(_, thread, _)| Some(*thread) == draft.thread) {
+        return Err(nothing(&format!(
+            "Your question “{question}” still waits in this thread. Withdraw it, or wait for the \
+             answer."
+        )));
+    }
+    if mine().count() >= IN_SESSION {
+        return Err(nothing(&format!(
+            "{IN_SESSION} of your questions wait already. Withdraw one, or wait for an answer."
+        )));
+    }
+    if waiting.len() >= IN_APP {
+        return Err(nothing(&format!(
+            "{IN_APP} questions of your app wait already. Withdraw one, or wait for an answer."
+        )));
+    }
+    let claim = match about {
+        Some(task) => claims::held(conn, account, who, task).await?,
+        None => None,
+    };
+    let (message, new) = post(conn, account, &channel, who, draft, zone).await?;
+    if !new {
+        return Err(nothing("You used this request_id for another message."));
+    }
+    let id = message["id"].as_str().and_then(|id| id.parse().ok());
+    let id: Uuid = id.ok_or_else(ApiError::internal)?;
+    let now = time::now();
+    sqlx::query(
+        "INSERT INTO channel_questions (message_id, account_id, for_id, sign_in_id, claim_id, \
+         question, reason, choices, suggested, standing, task, blocked, asked_at, changed_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)",
+    )
+    .bind(id)
+    .bind(account)
+    .bind(who.user)
+    .bind(sign_in)
+    .bind(claim)
+    .bind(ask.question)
+    .bind(ask.reason)
+    .bind(ask.choices)
+    .bind(ask.suggested)
+    .bind(ask.standing)
+    .bind(task)
+    .bind(ask.blocked)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    asked(conn, account, id, zone).await
+}
+
+/// What an agent is told of its question `id`.
+async fn asked(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+    zone: Tz,
+) -> Result<Value, ApiError> {
+    let question = one(conn, account, id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(json!({
+        "question": id,
+        "thread": question.thread_id.unwrap_or(id),
+        "until": time::json(question.asked_at + WAITS, zone),
+        "note": ASKED,
+    }))
+}
+
+/// Withdraws question `id` of `who`, after [`lock`]. The inner error refuses
+/// because of an answer, which the agent then has: the transaction commits all
+/// the same.
+pub(crate) async fn withdraw(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    id: Uuid,
+    zone: Tz,
+) -> Result<Result<Value, ApiError>, ApiError> {
+    let own =
+        |q: &Question| q.for_id == who.user && q.client == who.client && q.session == who.session;
+    let found = one(conn, account, id).await?.filter(own);
+    let channel = found.ok_or_else(|| refused(NOT_YOURS))?.project_id;
+    open(conn, account, &key(channel), true).await?;
+    lock_own(conn, account, who).await?;
+    let found = one(conn, account, id).await?;
+    let question = found.ok_or_else(|| refused(NOT_YOURS))?;
+    match question.state.as_str() {
+        "withdrawn" => {}
+        "waiting" => {
+            end(conn, account, "q.message_id = $2", id, "withdrawn").await?;
+        }
+        "answered" => {
+            let mut why = json!({
+                "error": "Nothing was withdrawn. The question was answered already."
+            });
+            if who.reads_tasks {
+                let answer: Vec<Message> = sqlx::query_as(&select("WHERE m.id = $4"))
+                    .bind(who.user)
+                    .bind(&who.client)
+                    .bind(&who.session)
+                    .bind(question.answer_id)
+                    .fetch_all(&mut *conn)
+                    .await?;
+                let answer = given(conn, account, who, answer).await?;
+                why["answer"] = json!(answer.first().map(|m| m.for_agent(who, zone)));
+            }
+            return Ok(Err(ApiError::with(StatusCode::UNPROCESSABLE_ENTITY, why)));
+        }
+        _ => return Err(refused(NOT_YOURS)),
+    }
+    Ok(Ok(json!({ "question": id, "withdrawn": true })))
+}
+
+/// Ends the questions without an answer that `which` picks by `$2`.
+async fn end(
+    conn: &mut PgConnection,
+    account: Uuid,
+    which: &str,
+    by: Uuid,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    let open = "q.account_id = $1 AND q.answer_id IS NULL AND q.ended_at IS NULL";
+    let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT q.message_id FROM channel_questions q WHERE {open} AND {which} \
+         ORDER BY q.message_id FOR UPDATE"
+    ))
+    .bind(account)
+    .bind(by)
+    .fetch_all(&mut *conn)
+    .await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE channel_questions SET ended_at = $2, end_reason = $3, version = version + 1, \
+         changed_at = $2 WHERE message_id = ANY($1)",
+    )
+    .bind(&ids)
+    .bind(time::now())
+    .bind(reason)
+    .execute(&mut *conn)
+    .await?;
+    tell_of(conn, account, &ids).await
+}
+
+/// The agent finished or gave back the task of `claim`, so nothing waits for its
+/// questions. After the message of that step.
+pub(super) async fn claim_ended(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    claim: Uuid,
+) -> Result<(), sqlx::Error> {
+    lock_own(conn, account, who).await?;
+    end(conn, account, "q.claim_id = $2", claim, "withdrawn").await
+}
+
+/// Ends what the agents of a member who leaves asked.
+pub(super) async fn member_left(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(), sqlx::Error> {
+    end(conn, account, "q.for_id = $2", user, "left").await
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+
+/// `GET /channels/questions` with `since`, the `at` of an earlier answer: the
+/// questions that wait or whose answer the member can undo, and those that
+/// changed after `since`. A minute more is looked back, so that one saved
+/// slowly isn't missed.
+async fn index(
+    ctx: ChannelsCtx,
+    State(state_of): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    app_only(&ctx)?;
+    let since = params
+        .present("since")
+        .then(|| time::parse_time(&params.text("since"), ctx.zone))
+        .map(|at| at.ok_or_else(params::bad_request))
+        .transpose()?;
+    let at = time::now();
+    let mut conn = state_of.pool.acquire().await?;
+    refuse_encrypted(&mut conn, ctx.account.id).await?;
+    let waiting = format!("{} = 'waiting'", state());
+    let found: Vec<Question> = sqlx::query_as(&rows(&format!(
+        "WHERE q.account_id = $1 AND {} AND ({waiting} OR q.changed_at > $3 \
+           OR (a.author_id = $2 AND q.given_at IS NULL)) \
+         ORDER BY {waiting} DESC, q.changed_at DESC LIMIT {LISTED}",
+        shown()
+    )))
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .bind(since.map(|at| at - TimeDelta::minutes(1)))
+    .fetch_all(&mut *conn)
+    .await?;
+    let questions: Vec<Value> = found
+        .iter()
+        .map(|q| q.json(ctx.user.id, ctx.zone))
+        .collect();
+    Ok(Json(
+        json!({ "at": time::json(at, ctx.zone), "questions": questions }),
+    ))
+}
+
+/// Takes the locks that a change of question `id` by a member needs, in the
+/// order of `channels.rs`, and answers it with its task as it is now. `claims`
+/// says to take its claim's too.
+async fn locked(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    id: &str,
+    claims: bool,
+) -> Result<(Question, super::Channel, Option<Value>), ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    lock(conn, account, who).await?;
+    refuse_encrypted(conn, account).await?;
+    // What these name never changes.
+    let found = one(conn, account, id).await?;
+    let found = found.ok_or_else(ApiError::not_found)?;
+    let task = match found.task_id {
+        Some(task) => task_now(conn, account, task).await?,
+        None => None,
+    };
+    let channel = open(conn, account, &key(found.project_id), true).await?;
+    if channel.id != found.channel_id {
+        return Err(ApiError::not_found());
+    }
+    if let Some(claim) = found.claim_id.filter(|_| claims) {
+        sqlx::query("SELECT 1 FROM task_claims WHERE id = $1 FOR UPDATE")
+            .bind(claim)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("SELECT 1 FROM channels WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(channel.id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("SELECT 1 FROM channel_questions WHERE message_id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    let question = one(conn, account, id).await?;
+    Ok((question.ok_or_else(ApiError::not_found)?, channel, task))
+}
+
+/// `POST /channels/questions/:id/answer` with `choice` (its place), `text` or
+/// `dismiss`, the `version` that the member saw and a `request_id`: 201 with the
+/// question, or 200 for a request sent again. 409 with a `code` and the question
+/// as it is now when it was answered, ended or moved on, and when its task
+/// changed since it was asked, unless `task_version` is the task that the member
+/// saw after that.
+async fn answer(
+    ctx: ChannelsCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    app_only(&ctx)?;
+    let account = ctx.account.id;
+    let version = params.get("version").and_then(params::integer);
+    let version = version.ok_or_else(params::bad_request)?;
+    if !params.present("request_id") {
+        return Err(params::bad_request());
+    }
+    let who = Who::member(&ctx);
+    let mut tx = state.pool.begin().await?;
+    let (question, channel, task) = locked(&mut tx, account, &who, &id, false).await?;
+    let id = question.id;
+    let request = params.text("request_id");
+    let first: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM channel_messages WHERE account_id = $1 AND author_id = $2 \
+         AND client = '' AND session = '' AND request_id = $3",
+    )
+    .bind(account)
+    .bind(who.user)
+    .bind(&request)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if first.is_some() && first == question.answer_id {
+        return Ok((StatusCode::OK, Json(question.json(who.user, ctx.zone))));
+    }
+    let conflict = |code: &str, error: String| json!({ "error": error, "code": code, "question": question.json(who.user, ctx.zone) });
+    let refuse = |body: Value| Err(ApiError::with(StatusCode::CONFLICT, body));
+    if question.answer_id.is_some() {
+        let name = question.answered_name.as_deref().unwrap_or_default();
+        let error = format!("{name} answered this question already.");
+        return refuse(conflict("answered", error));
+    }
+    if question.state != "waiting" {
+        let error = "This question doesn't wait for an answer any more.";
+        return refuse(conflict("ended", error.into()));
+    }
+    if question.version != version {
+        let error = "This question changed since you saw it. Look at it again.";
+        return refuse(conflict("moved_on", error.into()));
+    }
+    let dismiss = params.get("dismiss").and_then(params::boolean) == Some(true);
+    let choice = params.get("choice").and_then(params::integer);
+    let (text, picked) = if dismiss {
+        if question.for_id != who.user {
+            return Err(ApiError::forbidden(
+                "Only the member whose agent asked can dismiss the question.",
+            ));
+        }
+        (DISMISSED.to_string(), None)
+    } else if let Some(choice) = choice {
+        let picked = usize::try_from(choice).ok();
+        let picked = picked.and_then(|n| question.choices.get(n));
+        let picked = picked.ok_or_else(|| refused("This question has no such choice."))?;
+        (picked.clone(), Some(true))
+    } else {
+        (params.text("text"), Some(false))
+    };
+    let mut draft = Draft::new(&text, None, None, params.get("request_id"))?;
+    draft.thread = Some(id);
+    draft.names_nobody = picked != Some(false);
+    if let (Some(before), Some(now)) = (&question.task, &task) {
+        let changes = changes(before, now);
+        let seen = auth::token_digest(&now.to_string());
+        if !changes.is_empty() && params.text("task_version") != seen {
+            let error = format!(
+                "Not sent. The task changed since {} asked.",
+                question.client
+            );
+            let mut body = conflict("task_changed", error);
+            body["changes"] = json!(changes);
+            body["task_version"] = json!(seen);
+            return refuse(body);
+        }
+    }
+    let (message, new) = post(&mut tx, account, &channel, &who, draft, ctx.zone).await?;
+    if !new {
+        return Err(refused("You used this request_id for another message."));
+    }
+    let message = message["id"].as_str().and_then(|id| id.parse().ok());
+    let message: Uuid = message.ok_or_else(ApiError::internal)?;
+    sqlx::query(
+        "UPDATE channel_questions SET answer_id = $2, picked = $3, answered_at = $4, \
+         changed_at = $4, version = version + 1 WHERE message_id = $1",
+    )
+    .bind(id)
+    .bind(message)
+    .bind(picked)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    let question = one(&mut tx, account, id).await?;
+    let question = question.ok_or_else(ApiError::not_found)?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(question.json(who.user, ctx.zone))))
+}
+
+/// `DELETE /channels/questions/:id/answer`: takes the member's answer back, so
+/// that the question waits again, unless an agent was given it. Sent again, it
+/// changes nothing.
+async fn undo(
+    ctx: ChannelsCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    app_only(&ctx)?;
+    let account = ctx.account.id;
+    let who = Who::member(&ctx);
+    let mut tx = state.pool.begin().await?;
+    let (question, channel, _) = locked(&mut tx, account, &who, &id, true).await?;
+    let id = question.id;
+    let Some(answer) = question.answer_id else {
+        return Ok(Json(question.json(who.user, ctx.zone)));
+    };
+    if question.answered_by != Some(who.user) {
+        return Err(ApiError::forbidden(
+            "Only the member who answered can undo the answer.",
+        ));
+    }
+    // A server from before questions notes nothing on them when it gives an
+    // agent an answer, but moves the agent's place.
+    let passed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channel_places WHERE channel_id = $1 AND reader_id = $2 \
+         AND client = $3 AND session = $4 AND GREATEST(read_to, heard_to) >= $5)",
+    )
+    .bind(channel.id)
+    .bind(question.for_id)
+    .bind(&question.client)
+    .bind(&question.session)
+    .bind(question.answer_number)
+    .fetch_one(&mut *tx)
+    .await?;
+    if question.given || passed {
+        let error = format!("{} has read this answer.", question.client);
+        return Err(ApiError::new(StatusCode::CONFLICT, error));
+    }
+    sqlx::query("DELETE FROM channel_messages WHERE id = $1")
+        .bind(answer)
+        .execute(&mut *tx)
+        .await?;
+    // A claim that ran out after the answer is held again, but not once its
+    // agent was told that it is over.
+    sqlx::query(
+        "UPDATE channel_questions SET answer_id = NULL, picked = NULL, answered_at = NULL, \
+         changed_at = $2, version = version + 1, claim_id = (SELECT id FROM task_claims \
+           WHERE id = claim_id AND NOT told) WHERE message_id = $1",
+    )
+    .bind(id)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    tell(&mut tx, account, channel.project).await?;
+    let question = one(&mut tx, account, id).await?;
+    let question = question.ok_or_else(ApiError::not_found)?;
+    tx.commit().await?;
+    Ok(Json(question.json(who.user, ctx.zone)))
+}

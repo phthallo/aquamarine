@@ -170,6 +170,7 @@ pub(super) const MCP_TOOLS: &[&str] = &[
     "notifications_read",
     channel_tools::READ,
     channel_tools::POST,
+    channel_tools::ASK,
     channel_tools::WAIT,
     channel_tools::CLAIM,
 ];

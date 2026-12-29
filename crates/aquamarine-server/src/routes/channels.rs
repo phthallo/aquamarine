@@ -9,9 +9,12 @@
 //!
 //! Locks are always taken in this order: the writer's own and the workspace's
 //! row ([`lock`]), a task, its project, a claim, the channel, a waiter, a place,
-//! and the change log's. A transaction that changes claims without their tasks' locks
-//! passes over those that are locked instead of waiting (`claims::news`,
-//! [`member_left`] and the trigger `end_project_claims`).
+//! a question, and the change log's. A transaction that changes claims without
+//! their tasks' locks passes over those that are locked instead of waiting
+//! (`claims::news`, [`member_left`] and the trigger `end_project_claims`). One that
+//! locks several questions takes them in the order of their messages. Only
+//! `claims::step` locks places before the channel: its own session's, which nobody
+//! else who holds the channel waits for.
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, State};
@@ -31,6 +34,7 @@ use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
 pub(crate) mod claims;
+pub(crate) mod questions;
 pub(crate) mod waiters;
 
 pub struct ChannelsController;
@@ -51,6 +55,7 @@ pub fn router() -> Router<AppState> {
         .route("/channels/{id}/read", posted(mark_read))
         .route("/channels/{id}/people", get(people))
         .route("/channels/claims", get(claims::index))
+        .merge(questions::router())
         .merge(waiters::router())
 }
 
@@ -265,17 +270,33 @@ struct Message {
     created_at: NaiveDateTime,
     mentions: Vec<String>,
     concerns: bool,
+    /// What it asks, when it is a question.
+    question: Option<Value>,
+    /// The question it answers, and whether the words are one of its choices.
+    answers: Option<Uuid>,
+    picked: bool,
+    /// Whether the session that asked has this answer.
+    settled: bool,
 }
 
-/// The messages that `rest` picks, which may bind from `$4` on.
+/// The messages that `rest` picks, which may bind from `$4` on. `answered` is
+/// the question that a message answers.
 fn select(rest: &str) -> String {
     format!(
         "SELECT m.id, m.channel_id, c.project_id, m.number, m.author_kind, m.author_id, \
          m.author_name, m.client, m.session, m.body, m.thread_id, m.task_id, m.created_at, \
          ARRAY(SELECT n.name FROM channel_mentions n WHERE n.message_id = m.id ORDER BY n.name) \
            AS mentions, \
-         NOT ({OWN}) AND {CONCERNS} AS concerns \
-         FROM channel_messages m JOIN channels c ON c.id = m.channel_id {rest}"
+         NOT ({OWN}) AND {CONCERNS} AS concerns, \
+         CASE WHEN asks.message_id IS NOT NULL THEN jsonb_build_object('text', asks.question, \
+           'reason', asks.reason, 'choices', asks.choices, \
+           'suggested', asks.choices[asks.suggested + 1], 'standing', asks.standing) END \
+           AS question, \
+         answered.message_id AS answers, COALESCE(answered.picked, false) AS picked, \
+         answered.given_at IS NOT NULL AND answered.read_at IS NOT NULL AS settled \
+         FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
+         LEFT JOIN channel_questions asks ON asks.message_id = m.id \
+         LEFT JOIN channel_questions answered ON answered.answer_id = m.id {rest}"
     )
 }
 
@@ -290,7 +311,7 @@ impl Message {
         if !self.session.is_empty() {
             author["session"] = json!(self.session);
         }
-        json!({
+        let mut message = json!({
             "id": self.id,
             "channel": key(self.project_id),
             "number": self.number,
@@ -301,7 +322,24 @@ impl Message {
             "mentions": self.mentions,
             "concerns_you": self.concerns,
             "at": time::json(self.created_at, zone),
-        })
+        });
+        if let Some(question) = &self.question {
+            message["question"] = question.clone();
+        }
+        if let Some(question) = self.answers {
+            message["answers"] = json!(question);
+            message["picked"] = json!(self.picked);
+        }
+        message
+    }
+
+    /// For the agent that `who` is.
+    fn for_agent(&self, who: &Who, zone: Tz) -> Value {
+        let mut message = self.json(zone);
+        if self.answers.is_some() {
+            message["by_your_member"] = json!(self.author_id == Some(who.user));
+        }
+        message
     }
 }
 
@@ -322,6 +360,8 @@ pub(crate) struct Draft {
     pub(crate) thread: Option<Uuid>,
     pub(crate) task: Option<Uuid>,
     pub(crate) request_id: Option<String>,
+    /// Its words aren't the writer's, so an "@Name" in them is only text.
+    names_nobody: bool,
 }
 
 impl Draft {
@@ -354,6 +394,7 @@ impl Draft {
             thread: id_in(thread, "thread")?,
             task: id_in(task, "task")?,
             request_id,
+            names_nobody: false,
         })
     }
 }
@@ -508,7 +549,12 @@ pub(crate) async fn post(
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
-    for named in mentioned(&draft.text, &handles(conn, account, channel, who).await?) {
+    let handles = if draft.names_nobody {
+        Vec::new()
+    } else {
+        handles(conn, account, channel, who).await?
+    };
+    for named in mentioned(&draft.text, &handles) {
         sqlx::query(
             "INSERT INTO channel_mentions (message_id, user_id, client, session, name) \
              VALUES ($1, $2, $3, $4, $5)",
@@ -694,6 +740,10 @@ async fn place(conn: &mut PgConnection, channel: &Channel, who: &Who) -> Result<
               AND NOT EXISTS (SELECT 1 FROM task_claims t WHERE t.account_id = c.account_id \
                 AND t.holder_id = $2 AND t.client = $3 AND t.session = r.session \
                 AND t.ended_at IS NULL AND t.expires_at > $5) \
+              AND NOT EXISTS (SELECT 1 FROM channel_questions q JOIN channel_messages m \
+                ON m.id = q.message_id WHERE q.account_id = c.account_id AND m.author_id = $2 \
+                AND m.client = $3 AND m.session = r.session AND q.read_at IS NULL \
+                AND q.ended_at IS NULL AND q.asked_at > $4) \
               FOR UPDATE OF r SKIP LOCKED)",
         )
         .bind(channel.id)
@@ -887,8 +937,8 @@ fn limit_of(sent: Option<&Value>) -> i64 {
     sent.and_then(params::integer).unwrap_or(PAGE)
 }
 
-fn listed(found: &[Message], zone: Tz) -> Vec<Value> {
-    found.iter().map(|m| m.json(zone)).collect()
+fn listed(found: &[Message], who: &Who, zone: Tz) -> Vec<Value> {
+    found.iter().map(|m| m.for_agent(who, zone)).collect()
 }
 
 /// An agent's read of `channel`: from its place, which moves past what the
@@ -896,6 +946,7 @@ fn listed(found: &[Message], zone: Tz) -> Vec<Value> {
 /// thread is read whole and moves nothing.
 pub(crate) async fn read(
     conn: &mut PgConnection,
+    account: Uuid,
     channel: &Channel,
     who: &Who,
     args: &Map<String, Value>,
@@ -927,12 +978,13 @@ pub(crate) async fn read(
         .bind(&who.client)
         .bind(&who.session)
         .bind(to)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
     }
+    let found = questions::given(conn, account, who, found).await?;
     Ok(json!({
         "channel": key(channel.project),
-        "messages": listed(&found, zone),
+        "messages": listed(&found, who, zone),
         "more": more,
     }))
 }
@@ -997,9 +1049,22 @@ pub(crate) async fn concerning(
     who: &Who,
     zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
+    // Two waits of one session at the same moment: the second looks after the first.
+    sqlx::query(
+        "SELECT 1 FROM channel_places r JOIN channels c ON c.id = r.channel_id \
+         WHERE c.account_id = $1 AND r.reader_id = $2 AND r.client = $3 AND r.session = $4 \
+         ORDER BY r.channel_id FOR UPDATE OF r",
+    )
+    .bind(account)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .execute(&mut *conn)
+    .await?;
     let found = unheard(conn, account, who, HEARD).await?;
     heard(conn, who, &last_of_each(&found)).await?;
-    Ok(listed(&found, zone))
+    let found = questions::given(conn, account, who, found).await?;
+    Ok(listed(&found, who, zone))
 }
 
 /// The most messages that a wait answers.
@@ -1062,7 +1127,8 @@ async fn heard(
 }
 
 /// How many new messages concern each session of `client` signed in for `user`
-/// that used a channel in the last hour, without those that have none. One query
+/// that used a channel in the last hour, or has an answer to a question that it
+/// didn't read, without those that have none. One query
 /// for all of them: it starts at the mentions of the app and at the threads that
 /// it wrote in, so it doesn't look at each message for each session. It picks
 /// what [`CONCERNS`] does.
@@ -1077,7 +1143,11 @@ pub(crate) async fn unread_of(
         "WITH places AS MATERIALIZED (SELECT r.channel_id, r.session, \
              GREATEST(r.read_to, r.heard_to) AS seen \
            FROM channel_places r JOIN channels c ON c.id = r.channel_id \
-           WHERE c.account_id = $1 AND r.reader_id = $2 AND r.client = $3 AND r.used_at > $4 \
+           WHERE c.account_id = $1 AND r.reader_id = $2 AND r.client = $3 \
+           AND (r.used_at > $4 OR EXISTS (SELECT 1 FROM channel_questions q \
+             JOIN channel_messages o ON o.id = q.message_id WHERE o.channel_id = r.channel_id \
+             AND q.account_id = $1 AND q.answer_id IS NOT NULL AND q.read_at IS NULL \
+             AND (o.author_id, o.client, o.session) = ($2, $3, r.session))) \
            AND c.last_number > GREATEST(r.read_to, r.heard_to) AND {}), \
          threads AS MATERIALIZED (SELECT w.channel_id, w.session, \
              COALESCE(w.thread_id, w.id) AS thread, min(w.number) AS since \
@@ -1138,15 +1208,18 @@ pub(crate) async fn member_left(
     )
     .bind(account)
     .bind(user)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    Ok(())
+    questions::member_left(conn, account, user).await
 }
 
-/// Every channel of the workspace with its messages, for the export.
+/// Every channel of the workspace with its messages, for the export. An export
+/// for an agent, whose token can ask for one, leaves out the answers that can
+/// still be undone.
 pub(crate) async fn exported(
     conn: &mut PgConnection,
     account: Uuid,
+    app: bool,
     zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
     let channels: Vec<(Uuid, Option<Uuid>, bool)> = sqlx::query_as(
@@ -1165,13 +1238,22 @@ pub(crate) async fn exported(
                 .bind(id)
                 .fetch_all(&mut *conn)
                 .await?;
+        let asked = questions::exported(conn, id, app, zone).await?;
         let messages: Vec<Value> = messages
             .iter()
-            .map(|m| {
+            .filter(|m| {
+                let question = m.answers.and_then(|id| asked.get(&id));
+                question.is_none_or(|q| !q["answer"].is_null())
+            })
+            .map(|m| (m, asked.get(&m.id).cloned()))
+            .map(|(m, question)| {
                 let mut message = m.json(zone);
                 if let Some(fields) = message.as_object_mut() {
                     fields.remove("channel");
                     fields.remove("concerns_you");
+                    if let Some(question) = question {
+                        fields.insert("question".into(), question);
+                    }
                 }
                 message
             })
@@ -1432,6 +1514,7 @@ async fn unread_threads(
 /// those `after` a number, those just `before` one, or the newest. `more` says
 /// whether that side has others, and `last` is the number of the channel's last
 /// message. With `thread`, only that thread's, and its `task` if it is one's.
+/// A question has its card, and `standing` is where a thread's work stands.
 /// With `chat`, those outside threads and the first of each task's thread, each
 /// with what is [`beneath`] it; after a number, `answered` has the earlier ones
 /// with new replies. `unread` has the [`unread_threads`].
@@ -1464,10 +1547,22 @@ async fn messages(
     };
     let (found, more) = page(&mut tx, &channel, &who, from, part, limit).await?;
     let mut answer = json!({
-        "messages": listed(&found, ctx.zone),
+        "messages": found.iter().map(|m| m.json(ctx.zone)).collect::<Vec<_>>(),
         "more": more,
         "last": channel.last_number,
     });
+    let asked: Vec<Uuid> = found
+        .iter()
+        .filter(|m| m.question.is_some())
+        .map(|m| m.id)
+        .collect();
+    let mut asked =
+        questions::among(&mut tx, ctx.account.id, ctx.user.id, &asked, ctx.zone).await?;
+    for (n, message) in found.iter().enumerate() {
+        if let Some(question) = asked.remove(&message.id) {
+            answer["messages"][n]["question"] = question;
+        }
+    }
     if chat {
         let mut ids: Vec<Uuid> = found.iter().map(|m| m.id).collect();
         let shown = ids.len();
@@ -1500,6 +1595,7 @@ async fn messages(
         answer["task"] = json!(task.map(|(title, status, column)| {
             json!({ "id": id, "title": title, "status": status, "board_column": column })
         }));
+        answer["standing"] = questions::standing(&mut tx, channel.id, id, ctx.zone).await?;
     }
     tx.commit().await?;
     Ok(Json(answer))

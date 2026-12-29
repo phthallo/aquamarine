@@ -112,6 +112,7 @@ const ALL_TOOLS: &[&str] = &[
     "notes_edit_canvas",
     "channel_read",
     "channel_post",
+    "channel_ask",
     "channel_wait",
     "tasks_claim",
 ];
