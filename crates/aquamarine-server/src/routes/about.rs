@@ -3,13 +3,15 @@
 //! connections in a run's first message.
 //!
 //! The answer is one step in both directions: what links the record, and
-//! what it links. A kind the reader has no scope for is never queried, so
-//! no name, id or count of it can show. What is out of scope, deleted or in
-//! another workspace gets the same answer: not found.
+//! what it links, with the facts in the record's own fields. A kind the
+//! reader has no scope for is never queried, so no name, id or count of it
+//! can show. What is out of scope, deleted or in another workspace gets the
+//! same answer: not found.
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
+use aquamarine_core::facts::{self, Own};
 use aquamarine_core::identity::Merges;
 use aquamarine_core::record_links::{self, Link};
 use axum::extract::State;
@@ -49,7 +51,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub(crate) const TOOL: &str = "about";
-pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, or a name. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included.";
+pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, or a name. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included. `facts` is what is known about the record itself, such as where a person works: `relation` and `value`, `from` when it is known since when, and `source`, the record that says so. A `life_event` happened on the day in `from`; the newest are given, in order.";
 
 pub(crate) fn properties() -> Value {
     json!({ "record": { "type": "string", "description": "A record's reference, or its name" } })
@@ -64,6 +66,8 @@ const EACH_AT_START: usize = 5;
 const CANDIDATES: usize = 10;
 const PASSAGE_CHARS: usize = 240;
 const TITLE_CHARS: usize = 120;
+const CURRENT_FACTS: usize = 20;
+const EARLIER_FACTS: usize = 10;
 /// The most characters the tool answers, below where a model's copy is cut.
 const ANSWER_CHARS: usize = 19_000;
 /// The extension id of the app's own records.
@@ -103,6 +107,7 @@ struct Limits {
     passages: bool,
     /// Only what links the record, not what it links.
     inward: bool,
+    facts: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -512,8 +517,17 @@ impl Group {
     }
 }
 
+/// What is known about the subject itself.
+struct Fact {
+    json: Value,
+    /// It held before, or happened on a day.
+    earlier: bool,
+}
+
 struct Connections {
     subject: Named,
+    /// Those that hold now first.
+    facts: Vec<Fact>,
     groups: Vec<Group>,
     /// The kinds the server holds only as ciphertext, which may link it.
     encrypted: Vec<String>,
@@ -535,6 +549,10 @@ impl Connections {
             .flat_map(|group| group.rows.iter().map(Named::json))
             .collect();
         let mut json = json!({ "record": self.subject.json(), "connections": rows });
+        if !self.facts.is_empty() {
+            let facts: Vec<&Value> = self.facts.iter().map(|fact| &fact.json).collect();
+            json["facts"] = json!(facts);
+        }
         let more = self.more();
         if !more.is_empty() {
             json["more"] = Value::Object(more);
@@ -545,8 +563,9 @@ impl Connections {
         json
     }
 
-    /// Takes the last rows off the largest kinds until the answer fits, so
-    /// that a cut in the middle can't drop a row's `untrusted`.
+    /// Takes rows off until the answer fits, so that a cut in the middle can't
+    /// drop a row's `untrusted`: first the earlier facts, then the last rows of
+    /// the largest kinds, then the other facts.
     fn fit(&mut self, chars: usize) {
         let size = |row: &Named| row.json().to_string().chars().count() + 1;
         let mut sizes: Vec<usize> = self
@@ -554,7 +573,15 @@ impl Connections {
             .iter()
             .map(|group| group.rows.iter().map(size).sum())
             .collect();
-        while sizes.iter().sum::<usize>() > chars {
+        let fact = |fact: &Fact| fact.json.to_string().chars().count() + 1;
+        let mut facts: usize = self.facts.iter().map(fact).sum();
+        while sizes.iter().sum::<usize>() + facts > chars {
+            let Some(last) = self.facts.pop_if(|fact| fact.earlier) else {
+                break;
+            };
+            facts -= fact(&last);
+        }
+        while sizes.iter().sum::<usize>() + facts > chars {
             let Some(largest) = (0..sizes.len()).max_by_key(|n| sizes[*n]) else {
                 break;
             };
@@ -562,6 +589,10 @@ impl Connections {
                 break;
             };
             sizes[largest] -= size(&row);
+        }
+        while facts > chars {
+            let Some(last) = self.facts.pop() else { break };
+            facts -= fact(&last);
         }
     }
 }
@@ -610,6 +641,7 @@ async fn show(
         each: EACH,
         passages: true,
         inward: false,
+        facts: true,
     };
     let found = about(&mut conn, &ws, &reader, &reference, limits).await?;
     Ok(Json(found.json()))
@@ -626,6 +658,7 @@ pub(crate) async fn linking(
         each: EACH_IN_APP,
         passages: false,
         inward: true,
+        facts: false,
     };
     Ok(about(conn, ws, reader, reference, limits).await?.json())
 }
@@ -780,6 +813,7 @@ pub(crate) async fn answer(
         each: EACH,
         passages: true,
         inward: false,
+        facts: true,
     };
     let mut found = about(conn, ws, reader, &subject, limits).await?;
     if let Found::One(connections) = &mut found {
@@ -803,6 +837,7 @@ pub(crate) async fn at_start(
         each: EACH_AT_START,
         passages: false,
         inward: false,
+        facts: false,
     };
     let mut lookup = Lookup::new(conn, ws, reader).await?;
     let key = lookup.kept(key);
@@ -1119,6 +1154,11 @@ impl<'a> Lookup<'a> {
             self.records_linked(&links.records, &mut records).await?;
         }
 
+        let facts = match limits.facts && !subject.sealed && !subject.untrusted {
+            true => self.facts(key, &subject, &records).await?,
+            false => Vec::new(),
+        };
+
         let mut groups = Vec::new();
         for kind in Kind::ALL {
             if !self.reader.reads(kind) {
@@ -1142,9 +1182,77 @@ impl<'a> Lookup<'a> {
         groups.retain(|group| group.whole > 0);
         Ok(Connections {
             subject,
+            facts,
             groups,
             encrypted,
         })
+    }
+
+    /// What the fields of `subject` say about it. `records` are those it links,
+    /// for their names.
+    async fn facts(
+        &mut self,
+        key: &Key,
+        subject: &Named,
+        records: &HashMap<String, HashMap<Uuid, Named>>,
+    ) -> Result<Vec<Fact>, ApiError> {
+        let own = match key {
+            Key::Core(Kind::Project, id) => {
+                let names: Vec<String> = sqlx::query_scalar(
+                    "SELECT unnest(other_names) FROM projects WHERE account_id = $1 AND id = $2",
+                )
+                .bind(self.ws.account_id)
+                .bind(id)
+                .fetch_all(&mut *self.conn)
+                .await?;
+                let own = |name: String| Own {
+                    relation: "other_name",
+                    value: facts::one_line(&name),
+                    from: None,
+                    event: false,
+                };
+                names.into_iter().map(own).collect()
+            }
+            Key::Core(..) => Vec::new(),
+            Key::Record(extension, id) => {
+                let of = |install: &&Install| &install.extension_id == extension;
+                let install = self.installs.iter().find(of).cloned();
+                let (Some(install), Some((_, collection))) =
+                    (install, subject.kind.split_once('/'))
+                else {
+                    return Ok(Vec::new());
+                };
+                let kind = subject.kind.clone();
+                let records = self.records(&install, collection);
+                let read = move |record: Opened| Some(facts::of_record(&kind, &record.data));
+                let own =
+                    extension_records::scan(self.conn, &records, Some(&[*id]), None, read).await?;
+                own.into_iter().flatten().collect()
+            }
+        };
+        let source = json!({ "kind": subject.kind, "id": subject.id, "title": subject.title });
+        let found = own.into_iter().filter_map(|mut own| {
+            if own.relation == "part_of" {
+                let (_, id) = own.value.split_once('/')?;
+                let id: Uuid = id.parse().ok()?;
+                let named = records.values().find_map(|rows| rows.get(&id))?;
+                own.value = named.title.clone();
+            }
+            let mut json = json!({ "relation": own.relation, "value": own.value });
+            if let Some(from) = own.from {
+                json["from"] = json!(from);
+            }
+            json["source"] = source.clone();
+            Some(Fact {
+                json,
+                earlier: own.event,
+            })
+        });
+        let (mut earlier, mut found): (Vec<Fact>, Vec<Fact>) = found.partition(|fact| fact.earlier);
+        found.truncate(CURRENT_FACTS);
+        earlier.truncate(EARLIER_FACTS);
+        found.append(&mut earlier);
+        Ok(found)
     }
 
     /// The app's own records that link `key`, and those in `linked`, which it
@@ -1911,6 +2019,7 @@ mod tests {
         };
         let mut found = Connections {
             subject: row("project", 99),
+            facts: Vec::new(),
             groups: vec![group("note", 30), group("task", 2)],
             encrypted: Vec::new(),
         };
