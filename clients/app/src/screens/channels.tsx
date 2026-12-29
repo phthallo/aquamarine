@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { ArrowDown, ArrowLeft, ChevronDown, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plus, PowerOff, Reply, X } from "lucide-solid";
+import { ArrowDown, ArrowLeft, ChevronDown, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plug, Plus, PowerOff, Reply, X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { Composer } from "~/ui/composer";
@@ -175,6 +175,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
     const patch = { title: [...title].slice(0, TITLE_CHARS).join("").trim(), notes: m.text, ...(props.channel.project_id && { project_id: props.channel.project_id }) };
     void import("./task_editor").then((form) => form.taskEditor(props.store, { patch, parseTitle: false }));
   };
+  const connect = () => void attempt(async () => { void (await import("./connect_agent")).connectAgent(props.store, props.id, name()); });
   const off = () => (
     <EmptyState size="line" title={props.channel.read_only ? ARCHIVED : "This channel is off"}
       action={!props.channel.read_only && <Button variant="outline" size="sm" disabled={store().offline} title={store().offline ? "Needs a connection" : undefined} onClick={() => attempt(() => turn(true))}>Turn on</Button>} />
@@ -203,6 +204,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
               <DropdownMenu>
                 <DropdownMenuTrigger as={IconButton} label="Channel options"><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
                 <DropdownMenuContent sheet={name()}>
+                  <DropdownMenuItem onSelect={connect}><Plug size={16} aria-hidden="true" />Connect an agent</DropdownMenuItem>
                   <DropdownMenuItem disabled={store().offline} onSelect={() => void turnOff()}><PowerOff size={16} aria-hidden="true" />Turn off</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -215,7 +217,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
         <div class="channel-panel" {...(project() && { role: "tabpanel", id: "channel-panel", "aria-labelledby": `channel-${board() ? "board" : "chat"}` })}>
           <Show when={board()} fallback={
             <Show when={props.channel.on} fallback={off()}>
-              <Talk store={props.store} channels={props.channels} channel={props.id} thread={null} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} />
+              <Talk store={props.store} channels={props.channels} channel={props.id} thread={null} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} onConnect={props.channel.read_only ? undefined : connect} />
               <Write store={props.store} channels={props.channels} channel={props.channel} thread={null} mention={people()?.mention ?? []} />
             </Show>
           }>
@@ -306,7 +308,7 @@ function TaskHead(props: { store: Store; nav: Nav; task: MessageTask; known: Tas
 }
 
 // The messages of a channel or a thread, the newest at the bottom.
-function Talk(props: { store: Store; channels: Channels; channel: string; thread: string | null; open?: string | undefined; onThread?: (id: string, reply?: boolean) => void; onTask?: ((m: Message) => void) | undefined }) {
+function Talk(props: { store: Store; channels: Channels; channel: string; thread: string | null; open?: string | undefined; onThread?: (id: string, reply?: boolean) => void; onTask?: ((m: Message) => void) | undefined; onConnect?: (() => void) | undefined }) {
   const store = useStore(props.store);
   const log = props.channels.log(props.channel, props.thread);
   const [rows] = log.rows;
@@ -429,7 +431,7 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
       <div class="sr-only" role="status">{said()}</div>
       <div class="channel-log" ref={(el) => { list = el; follow.watch(el); }} onScroll={scrolled} role="group" aria-label={props.thread ? "Thread" : "Messages"} tabIndex={0}>
         <Show when={log.loaded[0]()} fallback={<LoadState error={log.error[0]()} retry={() => void log.load()} />}>
-          <Show when={rows().length || unsent().length} fallback={<EmptyState size="line" title="No messages yet" />}>
+          <Show when={rows().length || unsent().length} fallback={<EmptyState size="line" title="No messages yet" action={props.onConnect && <Button variant="link" tone="quiet" size="sm" onClick={props.onConnect}>Connect an agent</Button>} />}>
             <For each={rows()}>{(row) => (
               <>
                 <Show when={days().get(row.id)}>{(day) => <p class="channel-day">{dayLabel(day(), dayOf(new Date(), store().timezone))}</p>}</Show>
