@@ -310,6 +310,7 @@ async fn work(
         service,
         key,
         model: String::new(),
+        changed: false,
         looked: None,
         compared: None,
         waiting: VecDeque::new(),
@@ -342,6 +343,9 @@ struct Indexer<'a> {
     key: [u8; 32],
     /// The service's present model.
     model: String,
+    /// Whether no note was saved since the model changed. Then another change is
+    /// a failure: two models that answer in turn would go on without an end.
+    changed: bool,
     /// Notes changed up to this time are in `waiting` or done.
     looked: Option<NaiveDateTime>,
     compared: Option<Instant>,
@@ -393,6 +397,11 @@ impl Indexer<'_> {
                 self.kept.clear();
                 self.waiting.clear();
                 self.looked = None;
+                if std::mem::replace(&mut self.changed, true) {
+                    let reason = "the service's model changes before a note is done";
+                    let wait = self.service.trouble.next(&reason);
+                    self.rest(wait).await?;
+                }
             }
         }
         Ok(())
@@ -512,10 +521,12 @@ impl Indexer<'_> {
                     Ok(answer) => answer,
                     Err(failure) => return Ok(End::Failed(failure)),
                 };
-                self.service.trouble.over();
                 tokio::time::sleep(from.elapsed()).await;
                 if model != self.model {
                     return Ok(End::Model(model));
+                }
+                if !self.changed {
+                    self.service.trouble.over();
                 }
                 self.keep(note.id, hash.clone(), vector.clone());
                 vectors.insert(hash.clone(), vector);
@@ -558,6 +569,8 @@ impl Indexer<'_> {
         .await?;
         tx.commit().await?;
         self.kept.remove(&note.id);
+        self.changed = false;
+        self.service.trouble.over();
         Ok(())
     }
 
