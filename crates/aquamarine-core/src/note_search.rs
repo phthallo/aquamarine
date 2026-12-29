@@ -118,6 +118,10 @@ const REFERRING: &[&str] = &[
 const GREETING: &[&str] = &[
     "hello", "hey", "hi", "ok", "okay", "please", "thank", "thanks",
 ];
+/// Signs that change what a word or a number means: "C#", "50%", "R&D".
+const SIGNS: &[char] = &[
+    '#', '$', '%', '&', '+', '<', '=', '>', '@', '^', '|', '~', '£', '¥', '€', '°',
+];
 /// The least share of a part's words, by how rare they are, that a record
 /// must have to be found for it.
 const PART_SHARE: f64 = 1.0 / 3.0;
@@ -135,12 +139,16 @@ const REMEMBERED: usize = 50_000;
 const SAME_START: u8 = 1;
 const MISSPELT: u8 = 2;
 const OTHER_FORM: u8 = 3;
-const SAME: u8 = 4;
+/// The other form is the plural or the singular, so it is the same word.
+const PLURAL: u8 = 4;
+/// "2 25" for "225", which are as likely two numbers as one.
+const NUMBERS_JOINED: u8 = 5;
+const SAME: u8 = 6;
 
 fn worth(quality: u8) -> f64 {
     match quality {
-        SAME => 1.0,
-        OTHER_FORM => 0.9,
+        SAME | NUMBERS_JOINED => 1.0,
+        PLURAL | OTHER_FORM => 0.9,
         MISSPELT => 0.6,
         SAME_START => 0.3,
         _ => 0.0,
@@ -469,14 +477,18 @@ fn quality(asked: &Word, seen: &str, seen_stem: &str) -> u8 {
     if asked.text == seen {
         return SAME;
     }
-    // "2.50" and "2.99" are both a form of "2", and not of each other.
-    if asked.stem == seen_stem && !(asked.text.contains('.') && seen.contains('.')) {
-        return OTHER_FORM;
-    }
-    // Not left to the stem, where "Harris" would be a form of "Harry" and
-    // "Venus" of "venue".
-    if asked.letters && (plural(&asked.text, seen) || plural(seen, &asked.text)) {
-        return OTHER_FORM;
+    // "2.50" and "2.99" are both a form of "2", and not of each other. "Harris"
+    // is not left to the stem, where it would be a form of "Harry", nor "Venus",
+    // of "venue".
+    if asked.stem == seen_stem && !(asked.text.contains('.') && seen.contains('.'))
+        || asked.letters && (plural(&asked.text, seen) || plural(seen, &asked.text))
+    {
+        let has = |many: &str, one: &str| forms_of(many).iter().any(|form| form == one);
+        return if has(&asked.text, seen) || has(seen, &asked.text) {
+            PLURAL
+        } else {
+            OTHER_FORM
+        };
     }
     let (long, other) = (asked.text.chars().count(), seen.chars().count());
     if !asked.letters
@@ -506,10 +518,23 @@ fn quality(asked: &Word, seen: &str, seen_stem: &str) -> u8 {
     if shared >= 5 { SAME_START } else { 0 }
 }
 
+/// How well two words written as one match `whole`, or it them.
+fn joining(whole: &str) -> u8 {
+    if whole.contains(char::is_alphabetic) {
+        SAME
+    } else {
+        NUMBERS_JOINED
+    }
+}
+
 /// What is searched for.
 #[derive(Debug)]
 pub struct Query {
     phrase: String,
+    /// What an exact match has as it is written, but for the marks in it: the
+    /// phrases in quotes, codes of several words, such as "INV-2041/B", a
+    /// one-letter word with the word next to it, and what has one of `SIGNS`.
+    literal: Vec<String>,
     words: Vec<Word>,
     /// Two neighbouring words written as one, and the words they stand for.
     joined: HashMap<String, Vec<usize>>,
@@ -518,6 +543,12 @@ pub struct Query {
     only_days: bool,
     /// The words that can name a day or a month, by place.
     day_words: Vec<usize>,
+    /// The part that names the day.
+    day: String,
+    /// The times of day in it and the month "May", which a record can have as
+    /// its start, and the words of these by place.
+    time: String,
+    time_words: Vec<usize>,
     /// The words of each part of a question, by place, when it has several.
     parts: Vec<Vec<usize>>,
     /// Whether text that holds the query without a word of it matches.
@@ -550,6 +581,33 @@ fn day_within(query: &str, order: Option<DateOrder>) -> (Vec<DayPattern>, String
         }
     }
     (Vec::new(), String::new())
+}
+
+/// The times of day in folded `text`: "9 30" and "9 am" of "9:30 or 9 am".
+fn times(text: &str) -> String {
+    let parts: Vec<&str> = text
+        .split_whitespace()
+        .map(|part| part.trim_matches(|c: char| !c.is_alphanumeric()))
+        .collect();
+    let mut times = String::new();
+    for (n, part) in parts.iter().enumerate() {
+        let half = |part: &str| matches!(part, "am" | "pm");
+        let after = parts.get(n + 1).filter(|next| half(next));
+        let number = part.trim_end_matches(char::is_alphabetic);
+        let own = &part[number.len()..];
+        let below = |digits: &str, end: u32| digits.parse::<u32>().is_ok_and(|n| n < end);
+        let time = match number.split_once([':', '.']) {
+            Some((hour, minute)) => {
+                let marked = number.contains(':') || half(own) || after.is_some();
+                marked && minute.len() == 2 && below(hour, 24) && below(minute, 60)
+            }
+            None => (half(own) || after.is_some()) && below(number, 13),
+        };
+        if time && (own.is_empty() || half(own)) {
+            times += &format!("{part} {} ", after.unwrap_or(&""));
+        }
+    }
+    times
 }
 
 /// The parts of a question, split only where both sides are clearly questions
@@ -706,7 +764,7 @@ impl Query {
         let written = written(asked, &starts);
         let mut found: Vec<Word> = Vec::new();
         let mut places: Vec<Option<usize>> = Vec::new();
-        for (word, written) in all.iter().zip(written) {
+        for (word, written) in all.iter().zip(&written) {
             let place = found.iter().position(|w| w.text == *word);
             places.push(place.or_else(|| {
                 if COMMON.contains(&word.as_str()) || found.len() == QUERY_WORDS {
@@ -728,19 +786,77 @@ impl Query {
             .map(|(pair, places)| (pair.concat(), places.iter().copied().flatten().collect()))
             .filter(|(_, stands): &(String, Vec<usize>)| !stands.is_empty())
             .collect();
+        let codes = text
+            .split(|c: char| c.is_whitespace() || unspaced(c))
+            .filter(|part| {
+                let mut count = 0;
+                words(part, |_, _| count += 1);
+                count > 1 && part.contains(|c: char| c.is_ascii_digit())
+            });
+        let quotes = quoted(&text).into_iter().map(|range| &text[range]);
+        let mut literal: Vec<String> = quotes.chain(codes).map(unmarked).collect();
+        if found.is_empty() {
+            // Common words only, as in "to be or not to be".
+            literal.push(unmarked(phrase));
+        }
+        // `words` leaves out the "A" of "vitamin A" and the sign of "C#". The "a"
+        // of "find a plumber" and the "I" of "what did I say" aren't needed.
+        let small = |n: usize| match written[n] {
+            "a" | "I" | "i" => n + 1 < all.len(),
+            "A" => n == 0,
+            _ => false,
+        };
+        for (n, _) in all.iter().enumerate().filter(|(_, word)| word.len() == 1) {
+            if places[n].is_none() && !small(n) {
+                literal.push(all[n.saturating_sub(1)..all.len().min(n.max(1) + 1)].join(" "));
+            }
+        }
+        // Nor has it a common word that is a name as written, or that changes
+        // what is asked, as in "US visa", "May invoice", "not paid" and "9 am".
+        let lower = asked.contains(char::is_lowercase);
+        let common = |n: usize| all.get(n).is_some_and(|w| COMMON.contains(&w.as_str()));
+        let needed = |n: usize| match written[n].split(['\'', '’']).next() {
+            Some("US" | "IT" | "ID") => lower,
+            Some("May" | "Will") => n > 0 || !common(1),
+            _ => matches!(all[n].as_str(), "not" | "no"),
+        };
+        let mut time = times(&text);
+        for (n, word) in all.iter().enumerate() {
+            if word == "am" && n > 0 && all[n - 1].bytes().all(|b| b.is_ascii_digit()) {
+                literal.push(format!("{} am", all[n - 1]));
+            } else if needed(n) {
+                literal.push(word.clone());
+                if word == "may" {
+                    time += "may ";
+                }
+            }
+        }
+        // "#garden" is the tag, which a record has without its sign.
+        let sign = |part: &&str| part.trim_start_matches('#').contains(SIGNS);
+        let signed = text.split_whitespace().filter(sign);
+        let ends = |c: char| !c.is_alphanumeric() && !SIGNS.contains(&c);
+        literal.extend(signed.map(|part| part.trim_matches(ends).to_string()));
         let mut day_words = Vec::new();
         words(&day, |_, word| {
             day_words.extend(found.iter().position(|w| w.text == word));
         });
         let alone = |place: &usize| may_name_a_day(&found[*place].text, order);
         day_words.extend((0..found.len()).filter(alone));
+        let mut time_words = Vec::new();
+        words(&time, |_, word| {
+            time_words.extend(found.iter().position(|w| w.text == word));
+        });
         Self {
             phrase: phrase.to_string(),
+            literal,
             words: found,
             joined,
             days,
             only_days,
             day_words,
+            day: unmarked(&day),
+            time: unmarked(&time),
+            time_words,
             parts: Vec::new(),
             loose: true,
         }
@@ -791,12 +907,66 @@ impl Query {
         scan.absent()
     }
 
+    /// Whether `text` has all that a record `lacks`, as [`Scan::lacks`] has it.
+    /// What names a day or a time counts as there, since a record can have it as
+    /// its date.
+    pub fn completes(&self, lacks: &[usize], text: &str) -> bool {
+        let mut scan = Scan::new(self);
+        scan.add((), "", text, false);
+        let dated = |place| self.names_day(place) || self.names_time(place);
+        let mut lacks = lacks.iter().filter(|place| !dated(**place));
+        match scan.seen.first() {
+            Some(seen) => lacks.all(|place| !seen.lacks.contains(place)),
+            None => lacks.next().is_none(),
+        }
+    }
+
+    /// Whether the word, or the literal after the words, at `place` is a day.
+    fn names_day(&self, place: usize) -> bool {
+        match place.checked_sub(self.words.len()) {
+            Some(literal) => has_whole(&self.day, &self.literal[literal]),
+            None => self.day_words.contains(&place),
+        }
+    }
+
+    /// Whether the word or the literal at `place` is a time of day, or "May".
+    fn names_time(&self, place: usize) -> bool {
+        match place.checked_sub(self.words.len()) {
+            Some(literal) => has_whole(&self.time, &self.literal[literal]),
+            None => self.time_words.contains(&place),
+        }
+    }
+
+    /// The places of the words, and after them of the literals, that a record
+    /// lacks. `best` is how well it matches each word.
+    fn lacks(&self, texts: [&str; 2], best: &[u8]) -> Vec<usize> {
+        let words = self.words.iter().zip(best).map(|(word, quality)| {
+            let digit = word.text.contains(|c: char| c.is_ascii_digit());
+            *quality >= if digit { SAME } else { PLURAL }
+        });
+        let plain = texts.map(|text| {
+            let may_have = |part: &String| part.split(' ').all(|word| text.contains(word));
+            if self.literal.iter().any(may_have) {
+                unmarked(text)
+            } else {
+                String::new()
+            }
+        });
+        let literal = self.literal.iter();
+        let literal = literal.map(|part| {
+            let signed = part.contains(SIGNS);
+            (0..2).any(|n| has_whole(if signed { texts[n] } else { &plain[n] }, part))
+        });
+        let places = words.chain(literal).enumerate();
+        places.filter(|(_, has)| !has).map(|(n, _)| n).collect()
+    }
+
     /// The query's words that `seen` matches, by place, and how well.
     fn matches(&self, seen: &str) -> Vec<(u8, u8)> {
         let seen_stem = stem(seen);
         let mut out: Vec<(u8, u8)> = Vec::new();
         if let Some(stands) = self.joined.get(seen) {
-            out.extend(stands.iter().map(|w| (*w as u8, SAME)));
+            out.extend(stands.iter().map(|w| (*w as u8, joining(seen))));
         }
         let spaced = |(_, word): &(usize, &Word)| !word.unspaced;
         for (n, word) in self.words.iter().enumerate().filter(spaced) {
@@ -841,7 +1011,7 @@ impl<'q> Matcher<'q> {
                         && asked.text.starts_with(&last.1)
                         && asked.text.ends_with(word)
                     {
-                        out.push((last.0 as u32, n as u8, SAME));
+                        out.push((last.0 as u32, n as u8, joining(&asked.text)));
                     }
                 }
             }
@@ -888,6 +1058,38 @@ fn holds(text: &str, phrase: &str) -> Option<bool> {
     inside
 }
 
+/// `text` with one space for whatever marks and spaces are between its words, so
+/// that "annual **budget**" has "annual budget". "5,000" and "2.50" stay whole.
+fn unmarked(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (at, c) in text.char_indices() {
+        let within = |c: char| c.is_ascii_digit();
+        let number = matches!(c, '.' | ',') && text[..at].ends_with(within);
+        if c.is_alphanumeric() || unspaced(c) || number && text[at + 1..].starts_with(within) {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+    }
+    out.truncate(out.trim_end().len());
+    out
+}
+
+/// Whether `text` has `part` without cutting a word or a number at either end.
+fn has_whole(text: &str, part: &str) -> bool {
+    let inside = |c: char| c.is_alphanumeric() && !unspaced(c);
+    let digit = |c: char| c.is_ascii_digit();
+    text.match_indices(part).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + part.len()..]);
+        let left = before.strip_suffix(['.', ',']);
+        let right = after.strip_prefix(['.', ',']);
+        !(part.starts_with(inside) && before.ends_with(inside)
+            || part.ends_with(inside) && after.starts_with(inside)
+            || part.starts_with(digit) && left.is_some_and(|text| text.ends_with(digit))
+            || part.ends_with(digit) && right.is_some_and(|text| text.starts_with(digit)))
+    })
+}
+
 /// Groups of matches, best first. Within one, the score orders them.
 const TITLE_IS: u8 = 0;
 const TITLE_STARTS: u8 = 1;
@@ -904,6 +1106,7 @@ struct Seen<T> {
     title: Vec<u8>,
     best: Vec<u8>,
     hits: Vec<Hit>,
+    lacks: Vec<usize>,
 }
 
 fn raise(best: &mut [u8], hits: &[Hit]) {
@@ -970,6 +1173,8 @@ impl<'q, T> Scan<'q, T> {
             return;
         }
         self.whole |= whole;
+        let mut lacks = query.lacks([&title, &text], &best);
+        lacks.retain(|place| !(named && query.names_day(*place)));
         hits.truncate(NOTE_HITS);
         hits.shrink_to_fit();
         self.seen.push(Seen {
@@ -978,14 +1183,15 @@ impl<'q, T> Scan<'q, T> {
             title: in_title,
             best,
             hits,
+            lacks,
         });
     }
 
     /// The query's words, as written there, that no record added so far has.
     /// Whatever finds a record counts: a near spelling, and part of a word when
-    /// that is the whole query. Left out are words that name a day, which a
-    /// record can have as its date, and those of a script without spaces, where
-    /// a whole clause is one word.
+    /// that is the whole query. Left out are words that name a day or a time,
+    /// which a record can have as its date, and those of a script without
+    /// spaces, where a whole clause is one word.
     pub fn absent(&self) -> Vec<String> {
         let query = self.matcher.query;
         if self.whole {
@@ -993,6 +1199,7 @@ impl<'q, T> Scan<'q, T> {
         }
         let absent = |place: &usize| {
             !query.day_words.contains(place)
+                && !query.time_words.contains(place)
                 && !query.words[*place].unspaced
                 && self.seen.iter().all(|note| note.best[*place] == 0)
         };
@@ -1024,6 +1231,13 @@ impl<'q, T> Scan<'q, T> {
         let most = self.seen.iter().map(had).fold(0.0, f64::max);
         let strong = self.seen.iter().filter(|note| had(note) * 2.0 >= most);
         strong.map(|note| &note.item).collect()
+    }
+
+    /// Each record found, with what it lacks of the query: nothing when it has
+    /// every word, and each code, number and quoted phrase as it is written. A
+    /// daily note has the day it is for.
+    pub fn lacks(&self) -> impl Iterator<Item = (&T, &[usize])> {
+        self.seen.iter().map(|note| (&note.item, &note.lacks[..]))
     }
 
     /// For each part of the query, the records that match it best, all of one
@@ -1483,7 +1697,7 @@ mod tests {
     fn another_form_of_a_word_is_told_from_a_near_spelling() {
         let form = |asked: &str, written: &str| {
             let query = Query::new(asked, None);
-            quality(&query.words[0], written, &stem(written)) >= OTHER_FORM
+            quality(&query.words[0], written, &stem(written))
         };
         for (asked, written) in [
             ("stickers", "sticker"),
@@ -1507,8 +1721,9 @@ mod tests {
             ("lenses", "lens"),
             ("statuses", "status"),
         ] {
-            assert!(form(asked, written), "{asked}, {written}");
+            assert!(form(asked, written) >= PLURAL, "{asked}, {written}");
         }
+        assert_eq!(form("evening", "even"), OTHER_FORM);
         for (asked, written) in [
             ("news", "new"),
             ("mars", "mar"),
@@ -1520,8 +1735,8 @@ mod tests {
             ("harris", "harry"),
             ("venus", "venue"),
         ] {
-            assert!(!form(asked, written), "{asked}, {written}");
-            assert!(!form(written, asked), "{written}, {asked}");
+            assert!(form(asked, written) < OTHER_FORM, "{asked}, {written}");
+            assert!(form(written, asked) < OTHER_FORM, "{written}, {asked}");
         }
     }
 

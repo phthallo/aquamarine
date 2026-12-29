@@ -312,7 +312,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_list",
             "read:notes",
-            "List active notes, newest first, without bodies. `query` searches titles and bodies like `search`, best match first, with each note's matching `passage` and `heading`; when a word matched nothing, the answer is `absent`, as in `search`, and the notes as `items`; `archived: true` lists archived notes instead; `starred: true` lists only starred notes (`favorite` on a note).",
+            "List active notes, newest first, without bodies. `query` searches titles and bodies like `search`, best match first, with each note's `match`, `passage` and `heading`; when there is `inexact`, `absent` or `cut` to say, as in `search`, the answer is that and the notes as `items`; `archived: true` lists archived notes instead; `starred: true` lists only starred notes (`favorite` on a note).",
             json!({
                 "query": text,
                 "archived": { "type": "boolean" },
@@ -581,7 +581,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "search",
             ANY_READ,
-            "Search notes, tasks, projects (by name and other names), routines, calendar events (by title and location) and extension records (by their title field and other names); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words; the last results may share only one. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`. `absent`, when there, names the words of the query that no record searched has: then no result matches all of it, so don't give a near match as the answer. When the person asked about one of these words, say that it was not found; leave out words you added yourself. `cut` says what a long answer left out.",
+            "Search notes, tasks, projects (by name and other names), routines, calendar events (by title and location) and extension records (by their title field and other names); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words; the last results may share only one. A note's `match` is `exact` when it has every word of the query but common ones such as `for`, or its plural, singular or possessive, and each code, number and quoted phrase as it is written. Otherwise it is `words`, and the note answers only if its passage does. `inexact`, when there, says that nothing searched is exact, and what was not searched. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`. `absent`, when there, names the words of the query that no record searched has: then don't give a near match as the answer. It never names a day or a time, so compare those with the dates in the results. When the person asked about one of these words, say that it was not found, unless a passage says the same in other words or shows the same number written another way. For a code or a quoted phrase, other words are not enough. Leave out words you added yourself. `cut` says what a long answer left out.",
             json!({ "query": text }),
             &["query"],
         ),
@@ -2325,20 +2325,35 @@ async fn result(
                 } else {
                     "archived notes"
                 };
-                let mut words = notes.absent.clone();
-                let longest =
-                    found::absent(conn, account, &words, &families, others, |_| true).await?;
-                let taken = longest.map_or(0, |text| text.chars().count());
-                let listed = notes.answered(conn, ws, keys, taken).await?;
+                let mut listed = listed(conn, ws, keys, &notes.ids).await?;
                 // A note can have a word in a field that the scan didn't read.
+                let mut words = notes.absent.clone();
                 for note in &listed {
                     let lacks = notes.absent_in(&found::texts(note));
                     words.retain(|word| lacks.contains(word));
                 }
-                match found::absent(conn, account, &words, &families, others, |_| true).await? {
+                let none = found::inexact(&notes.query, &notes.lacks, listed.iter());
+                let none = none.then_some("No note");
+                let mut answer =
+                    found::remarks(conn, account, &words, none, &families, others, |_| true)
+                        .await?;
+                let taken = answer.values().map(found::size).sum();
+                found::add_match(&mut listed, &notes.lacks);
+                notes
+                    .read_passages(conn, account, &mut listed, taken)
+                    .await?;
+                let mut fitted = [("notes", listed)];
+                let room = found::ANSWER_CHARS - taken;
+                if let Some(cut) = found::fit(&mut fitted, &notes.query, room) {
+                    answer.insert("cut".into(), json!(cut));
+                }
+                let [(_, listed)] = fitted;
+                if answer.is_empty() {
+                    Value::Array(listed)
+                } else {
                     // The name the list has in an MCP answer's `structuredContent`.
-                    Some(absent) => json!({ "absent": absent, "items": listed }),
-                    None => Value::Array(listed),
+                    answer.insert("items".into(), json!(listed));
+                    Value::Object(answer)
                 }
             } else {
                 let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
