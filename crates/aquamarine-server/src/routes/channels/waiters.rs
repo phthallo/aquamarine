@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use super::claims::{self, Told};
 use super::{CONCERNS, HEARD, PAGE_CHARS, Who, arrive, heard, last_of_each, live, refused, shown};
-use super::{refuse_encrypted, tell, unheard};
+use super::{questions, refuse_encrypted, tell, unheard};
 use crate::auth;
 use crate::{ApiError, AppState, params, time};
 
@@ -447,8 +447,14 @@ async fn look_once(pool: &PgPool, digest: &str) -> Result<(Value, bool), ApiErro
             wakes
         },
     };
+    // Here and not at `seen`, so that no Undo comes between them.
+    let found = questions::given(&mut tx, account, &who, found).await?;
     // The claims are free again first: who deletes the waiter may want them.
     tx.commit().await?;
+    if found.is_empty() && tasks.is_empty() {
+        let answer = json!({ "messages": [], "your_tasks": [], "more": false, "held": false });
+        return Ok((answer, false));
+    }
     let kept =
         sqlx::query("UPDATE channel_waiters SET shown = $3 WHERE id = $1 AND key_digest = $2")
             .bind(row.id)
@@ -462,7 +468,7 @@ async fn look_once(pool: &PgPool, digest: &str) -> Result<(Value, bool), ApiErro
     let messages: Vec<Value> = found
         .iter()
         .map(|m| {
-            let mut message = m.json(zone);
+            let mut message = m.for_agent(&who, zone);
             // Whether it is by the agent's own member, or by an agent of theirs.
             message["author"]["yours"] = json!(m.author_id == Some(who.user));
             message
