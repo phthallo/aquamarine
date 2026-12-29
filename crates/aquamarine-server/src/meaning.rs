@@ -358,7 +358,10 @@ struct Indexer<'a> {
 
 impl Indexer<'_> {
     async fn step(&mut self) -> Result<(), sqlx::Error> {
-        if self.waiting.is_empty() && self.compared.is_none_or(|at| at.elapsed() >= COMPARE) {
+        if self.compared.is_none_or(|at| at.elapsed() >= COMPARE) {
+            self.kept.clear();
+            self.waiting.clear();
+            self.looked = None;
             // A text of nobody's, to learn the model's name.
             match self.service.vector("note").await {
                 Ok((model, _)) => {
@@ -370,8 +373,6 @@ impl Indexer<'_> {
                     return self.rest(wait).await;
                 }
             }
-            self.kept.clear();
-            self.looked = None;
             self.compared = Some(Instant::now());
         }
         self.look().await?;
