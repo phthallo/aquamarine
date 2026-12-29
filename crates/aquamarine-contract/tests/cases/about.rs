@@ -80,7 +80,7 @@ fn event(ws: &Workspace, title: &str, refs: &[&str]) -> Result<String, String> {
     )
 }
 
-fn about(ws: &Workspace, token: &str, record: &str) -> Result<Resp, String> {
+pub(super) fn about(ws: &Workspace, token: &str, record: &str) -> Result<Resp, String> {
     let path = format!("/about?ref={}", record.replace(' ', "%20"));
     ws.env
         .call("GET", &path, Some(token), Some(&ws.account()), Body::None)
@@ -1079,7 +1079,7 @@ fn encrypted_meanwhile(env: &Env) -> Outcome {
 }
 
 /// Runs the job that reads edited notes, as if they were left alone since.
-fn read_facts(env: &Env) -> Outcome {
+pub(super) fn read_facts(env: &Env) -> Outcome {
     env.exec(sqlx::query(
         "UPDATE pages SET edited_at = edited_at - interval '3 minutes' \
          WHERE facts_edited_at IS DISTINCT FROM edited_at",

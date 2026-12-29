@@ -26,7 +26,7 @@ import { NARROW, useMedia } from "~/ui/responsive";
 import { todayOf } from "../needs";
 import { saysDay, type RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
-import { ActionArgs, hasDetails, isTask, oldInstruction, taskText } from "./ai_args";
+import { ActionArgs, askedLine, hasDetails, isTask, taskText } from "./ai_args";
 import { changeDetail } from "../change_detail";
 import { type CoveredBlock, CoveredLine } from "./covered_line";
 import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
@@ -110,7 +110,7 @@ function outcome(action: AiAction) {
   if (isDraftAction(action)) return action.status === "proposed" ? "Draft" : STATUS[action.status];
   if (action.auto_apply && action.status === "proposed") return "Waiting for one of your devices";
   if (action.auto_apply && action.status === "applied") return "Added when you opened the app";
-  if (action.status === "rejected" && oldInstruction(action)) return "Kept";
+  if (action.status === "rejected" && askedLine(action)) return "Kept";
   // Its words say so.
   if (action.status === "applied" && doneWords(action)) return "";
   return STATUS[action.status];

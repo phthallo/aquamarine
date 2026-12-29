@@ -197,6 +197,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     super::self_tuning::TOOL,
     super::auto_offer::TOOL,
     super::old_instructions::TOOL,
+    super::fact_doubts::TOOL,
     results::TOOL,
 ];
 /// Tells the member a run works for something, as a notification; it
@@ -999,6 +1000,13 @@ pub(super) fn tools() -> Vec<Tool> {
             super::old_instructions::DESCRIPTION,
             super::old_instructions::input_schema(),
             &["line"],
+        ),
+        tool(
+            super::fact_doubts::TOOL,
+            "write:settings",
+            super::fact_doubts::DESCRIPTION,
+            super::fact_doubts::input_schema(),
+            &["ref", "fact", "line"],
         ),
         tool(
             results::TOOL,
@@ -2607,6 +2615,11 @@ async fn result(
         }
         super::old_instructions::TOOL => {
             let (reply, undo) = super::old_instructions::apply(conn, writes.user, args).await?;
+            writes.undo = Some(undo);
+            reply
+        }
+        super::fact_doubts::TOOL => {
+            let (reply, undo) = super::fact_doubts::apply(conn, account, writes.user, args).await?;
             writes.undo = Some(undo);
             reply
         }
