@@ -33,7 +33,7 @@ pub(crate) const DESCRIPTION: &str = "Take the line `line` out of the member's i
 pub(super) const FOUND: &str = "“Contradicting notes” is on in Settings, so your old instructions \
     are checked against your newer notes.";
 pub(super) const STALE: &str = "Your instructions or the note changed since this was asked.";
-pub(super) const FULL: &str = "Another question about your instructions already waits.";
+pub(super) const FULL: &str = "Another question of this kind already waits.";
 
 /// Days since a line was written or kept before it may be asked about.
 pub(super) const OLD_DAYS: i64 = 90;
@@ -168,15 +168,36 @@ pub(super) async fn save(
     tx.commit().await
 }
 
-/// Whether a question about an instruction waits, in any workspace.
+/// Whether a question waits, about an instruction or a fact
+/// (`fact_doubts.rs`), in any workspace.
 pub(super) async fn waits(conn: &mut PgConnection, user: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM ai_actions WHERE user_id = $1 AND memory ? 'instruction' \
-         AND status = 'proposed')",
+        "SELECT EXISTS (SELECT 1 FROM ai_actions WHERE user_id = $1 \
+         AND memory ?| array['instruction', 'fact'] AND status = 'proposed')",
     )
     .bind(user)
     .fetch_one(conn)
     .await
+}
+
+/// The instructions that the member was asked about, also when the question was
+/// deleted since.
+pub(super) async fn asked(conn: &mut PgConnection, user: Uuid) -> Result<Vec<String>, ApiError> {
+    let mut lines: Vec<String> = sqlx::query_scalar(
+        "SELECT arguments ->> 'line' FROM ai_actions WHERE user_id = $1 \
+         AND memory ? 'instruction' AND arguments ? 'line' \
+         AND status IN ('proposed', 'rejected', 'undone', 'applied')",
+    )
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    let (text, dates) = load(conn, user).await?;
+    let kept = |line: &&str| {
+        let since = said(line).and_then(|said| dates.of(&key(&said)));
+        since.is_some_and(|since| !since.kept.is_empty())
+    };
+    lines.extend(text.lines().filter(kept).map(str::to_string));
+    Ok(lines)
 }
 
 /// An instruction that may be sent and asked about.
@@ -201,7 +222,7 @@ pub(super) async fn old(
     // this was switched off, would hold up the others for good.
     let elsewhere: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT account_id FROM ai_actions WHERE user_id = $1 \
-         AND memory ? 'instruction' AND status = 'proposed'",
+         AND memory ?| array['instruction', 'fact'] AND status = 'proposed'",
     )
     .bind(user)
     .fetch_all(&mut *conn)

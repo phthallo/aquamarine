@@ -2171,6 +2171,11 @@ async fn revert(
                 return Err(refused(tasks::EDITED_SINCE));
             }
         }
+        Some(super::fact_doubts::UNDO) => {
+            if !super::fact_doubts::revert(conn, account, undo).await? {
+                return Err(refused(tasks::EDITED_SINCE));
+            }
+        }
         // A merge's parts, last first.
         Some(merges::MANY) => {
             for step in undo["steps"].as_array().into_iter().flatten().rev() {

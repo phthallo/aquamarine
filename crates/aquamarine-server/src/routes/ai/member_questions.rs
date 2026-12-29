@@ -36,7 +36,7 @@ use crate::queue::{self, Failure, Job};
 use crate::routes::extension_records::{self, Records};
 use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::web_read::marked_untrusted;
-use crate::routes::{extensions, identity, live, needs, pages, projects, sealed, workflows};
+use crate::routes::{extensions, facts, identity, live, needs, pages, projects, sealed, workflows};
 use crate::{ApiError, AppState, jobs, preferences, time};
 
 /// The key in the context of a run that looked for a question.
@@ -594,6 +594,13 @@ async fn gather(
         return Ok(Vec::new());
     }
     let merges = identity::standing(conn, member.account).await?;
+    // The assistant is told these by `about`.
+    let (stated, _) = facts::all(conn, member.account).await?;
+    let stated: HashSet<String> = stated
+        .into_iter()
+        .filter(|line| !line.hidden)
+        .map(|line| line.subject)
+        .collect();
     let decided: Vec<&Asked> = asked
         .iter()
         .filter(|a| a.account_id == member.account)
@@ -615,6 +622,7 @@ async fn gather(
         if name.chars().count() < 2
             || item.name.chars().count() > NAME_CHARS
             || before.contains(&item.about)
+            || stated.contains(&item.about)
             || sensitive(&item.name)
             || secret(&item.name)
         {

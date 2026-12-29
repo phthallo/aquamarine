@@ -6,23 +6,25 @@ import { fmtDay, isoDate, noteTitle } from "../format";
 import { CORE } from "../ai_session";
 import { changeClock, labelOf, moment, taskDetail } from "../change_detail";
 import { changeTime } from "../event_times";
+import { openNoteLine } from "../journal_link";
 import { addedNow } from "../note_log";
 import { asText, SentArgs } from "./sent_args";
 
 // The text a note tool writes, under the argument that holds it.
 const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_upsert: "entries", notes_replace_section: "text" };
 
-// The instruction, in quotes, that a newer note may contradict
-// (routes/ai/old_instructions.rs). Its card asks whether it is still true.
-export const oldInstruction = (action: AiAction | undefined): string | undefined =>
-  action?.tool === "instructions_remove_line" ? action.summary.match(/“.*”(?= from your instructions)/s)?.[0] : undefined;
+// What a card asks about with "Still true?", in quotes: an instruction that a
+// newer note may contradict (routes/ai/old_instructions.rs), or a line that
+// states a fact which may have changed (routes/ai/fact_doubts.rs).
+export const askedLine = (action: AiAction | undefined): string | undefined =>
+  action && ["instructions_remove_line", "facts_end"].includes(action.tool) ? action.summary.match(/“.*”(?= (?:from your instructions|as no longer true)$)/s)?.[0] : undefined;
 
 // The note as it would read after the change, next to how it reads now.
 // Only a waiting change is compared with the note: once applied, the note
 // already holds it. A change sent to another server shows its arguments.
 function noteChange(action: AiAction, store: Store | undefined): { before: string; after: string } | null {
   // Its title has the line.
-  if (oldInstruction(action)) return null;
+  if (askedLine(action)) return null;
   if (action.memory) return { before: asText(action.arguments.line), after: action.arguments.remove ? "" : asText(action.arguments.text) };
   const key = NOTE_TEXT[action.tool];
   const args = action.arguments;
@@ -141,6 +143,8 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
     return c ? diffText(c.before, c.after) : [];
   });
   const rest = () => listed(props.action, !!change());
+  // The link itself goes to the note.
+  const findLine = (page: string) => { const { quote } = props.action.arguments; if (typeof quote === "string") openNoteLine(() => {}, page, quote); };
   // `tasks` of a meeting's note, each as the change that would make it.
   const taskRow = (args: Record<string, unknown>) => [args.title, ...taskDetail(props.store, { ...props.action, tool: "tasks_create", arguments: args })].join(", ");
   const shown = (key: string, value: unknown) => {
@@ -168,7 +172,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
       <Show when={props.action.arguments.reason ? props.action.memory : null}>{(memory) => (
         <p class={props.class}>
           {asText(props.action.arguments.reason)}
-          <Show when={memory().note}>{(note) => <>{" "}<a class="link" href={`#/page/${note().id}`}>{noteTitle(note())}</a></>}</Show>
+          <Show when={memory().note}>{(note) => <>{" "}<a class="link" href={`#/page/${note().id}`} onClick={() => findLine(note().id)}>{noteTitle(note())}</a></>}</Show>
         </p>
       )}</Show>
       <Show when={rest().length}>
