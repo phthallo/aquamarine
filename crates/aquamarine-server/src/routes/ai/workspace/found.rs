@@ -1,9 +1,11 @@
 //! The word search that the assistant's and MCP's `search` and `notes_list`,
 //! search-first answers and Ask share. Records are ranked by
-//! `aquamarine_core::note_search`, which reads each one's text once.
+//! `aquamarine_core::note_search`, which reads each one's text once, and
+//! ordered by `aquamarine_core::found_order`.
 use std::collections::{HashMap, HashSet};
 use std::pin::pin;
 
+use aquamarine_core::found_order;
 use aquamarine_core::note_search::{self, Query, Scan, Weights};
 use futures_util::{Stream, TryStreamExt};
 use serde_json::{Map, Value, json};
@@ -50,6 +52,9 @@ const FAMILIES: [(&str, &str, &str); 5] = [
     ("routines", "read:routines", ""),
     ("events", "read:calendar", "calendar_events"),
 ];
+/// Said when no record found is an exact match.
+pub(super) const INEXACT: &str =
+    "No record has every word, or every code and number, of the query.";
 /// Kept on a cut clip, so its text still counts as outside text.
 pub(in crate::routes::ai) const UNTRUSTED: &str = "---\nuntrusted: true\n---\n";
 
@@ -230,6 +235,8 @@ pub(in crate::routes::ai) struct Notes {
     pub(in crate::routes::ai) parts: Vec<Vec<Uuid>>,
     /// Those that match nearly as much of the query as any does.
     pub(in crate::routes::ai) strong: HashSet<Uuid>,
+    /// Those that match exactly, as [`Scan::exact`] says.
+    pub(super) exact: HashSet<Uuid>,
     /// The words of the query that matched none.
     pub(in crate::routes::ai) absent: Vec<String>,
     query: Query,
@@ -275,13 +282,16 @@ async fn scan(
         let parts = parts.map(|best| best.into_iter().copied().collect());
         let parts = parts.collect();
         let strong = scan.strong().into_iter().copied().collect();
+        let exact: HashSet<Uuid> = scan.exact().copied().collect();
         let absent = scan.absent();
-        let (mut ids, weights) = scan.ranked();
+        let (ids, weights) = scan.ranked();
+        let mut ids = found_order::exact_first(ids, |id| exact.contains(id));
         ids.truncate(limit);
         Ok(Notes {
             ids,
             parts,
             strong,
+            exact,
             absent,
             query,
             weights,
@@ -401,9 +411,9 @@ impl Notes {
         words.join(" ")
     }
 
-    /// The found notes without their bodies, each with the `passage` that
-    /// matched and the `heading` it is under. The rest of the answer has
-    /// `taken` characters.
+    /// The found notes without their bodies, each with its `match`, the
+    /// `passage` that matched and the `heading` it is under. The rest of the
+    /// answer has `taken` characters.
     pub(super) async fn answered(
         &self,
         conn: &mut PgConnection,
@@ -444,10 +454,12 @@ impl Notes {
     ) {
         for note in found.iter_mut() {
             let id = note.get("id").and_then(Value::as_str).unwrap_or_default();
-            if texts
+            let exact = id.parse().is_ok_and(|id| self.exact.contains(&id));
+            let untrusted = texts
                 .get(id)
-                .is_some_and(|(_, text)| marked_untrusted(text))
-            {
+                .is_some_and(|(_, text)| marked_untrusted(text));
+            note["match"] = json!(if exact { "exact" } else { "words" });
+            if untrusted {
                 note["untrusted"] = json!(true);
             }
         }
@@ -493,9 +505,11 @@ pub(in crate::routes::ai) async fn search(
     let text = searched(text);
     let query = || Query::new(&text, ws.date_order);
     let mut words = query().absent_in("");
+    let mut exact = false;
     let pages = if reads("read:notes") {
         let notes = notes(conn, account, query(), "archived_at IS NULL", 20).await?;
         words.retain(|word| notes.absent.contains(word));
+        exact |= !notes.exact.is_empty();
         notes.answered(conn, ws, None, 0).await?
     } else {
         Vec::new()
@@ -534,6 +548,7 @@ pub(in crate::routes::ai) async fn search(
         let matches = if reads(scope) {
             let matched = ranked(conn, account, query(), sql, FAMILY_LIMIT).await?;
             words.retain(|word| matched.absent.contains(word));
+            exact |= !matched.exact.is_empty();
             serialized(conn, ws, record_type, &matched.ids).await?
         } else {
             Vec::new()
@@ -555,7 +570,10 @@ pub(in crate::routes::ai) async fn search(
         }
         let absent = scan.absent();
         words.retain(|word| absent.contains(word));
-        let mut records = scan.ranked().0;
+        let whole: Vec<Value> = scan.exact().cloned().collect();
+        exact |= !whole.is_empty();
+        let records = scan.ranked().0;
+        let mut records = found_order::exact_first(records, |record| whole.contains(record));
         records.truncate(FAMILY_LIMIT);
         records
     };
@@ -573,7 +591,9 @@ pub(in crate::routes::ai) async fn search(
     }
     let absent = absent(conn, account, &words, &families, "archived notes", reads).await?;
     let absent = absent.map(Value::String);
-    let taken = absent.as_ref().map_or(0, size);
+    let any = !text.is_empty() && found.iter().any(|(_, records)| !records.is_empty());
+    let inexact = (any && !exact).then(|| json!(INEXACT));
+    let taken = absent.iter().chain(&inexact).map(size).sum::<usize>();
     let cut = fit(&mut found, &query(), ANSWER_CHARS - taken);
     let mut answer: Map<String, Value> = found
         .into_iter()
@@ -581,6 +601,9 @@ pub(in crate::routes::ai) async fn search(
         .collect();
     if let Some(cut) = cut {
         answer.insert("cut".into(), json!(cut));
+    }
+    if let Some(inexact) = inexact {
+        answer.insert("inexact".into(), inexact);
     }
     if let Some(absent) = absent {
         answer.insert("absent".into(), absent);
@@ -657,6 +680,7 @@ mod tests {
             ids,
             parts: Vec::new(),
             strong: HashSet::new(),
+            exact: HashSet::new(),
             absent: Vec::new(),
             query,
             weights,

@@ -1087,7 +1087,7 @@ fn prompt(question: &str, picked: &Picked, absent: Option<&str>, today: NaiveDat
     };
     let absent = absent.map_or_else(String::new, |absent| {
         format!(
-            "\n{absent} Pass over those that only phrase the question. If the question is about one of the others, say that nothing searched covers that part, unless a source says it in other words. Don't give a near match as the answer."
+            "\n{absent} Pass over those that only phrase the question. If the question is about one of the others, say that nothing searched covers that part, unless it is no code, number or quoted word and a source says the same in other words. Don't give a near match as the answer."
         )
     });
     let sent = format!(

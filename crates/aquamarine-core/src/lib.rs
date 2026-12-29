@@ -11,6 +11,8 @@ mod error;
 pub mod estimate;
 pub mod failure;
 #[cfg(feature = "dates")]
+pub mod found_order;
+#[cfg(feature = "dates")]
 pub mod ics;
 pub mod identity;
 pub mod ink;

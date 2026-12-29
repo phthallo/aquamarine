@@ -8,6 +8,7 @@ use std::ops::Range;
 use crate::dates::{
     DateOrder, DayPattern, daily_title_matches, day_patterns, may_name_a_day, quoted,
 };
+use crate::found_order::Codes;
 use crate::note_write::{headings, section};
 use crate::typo;
 
@@ -203,7 +204,7 @@ pub fn unspaced(c: char) -> bool {
 /// The words of folded `text`, each with where it starts. "$1,975" is
 /// "1975", "489.50" stays whole, "Maya's" is "maya", and "COMP2511の" is
 /// "comp2511" and "の".
-fn words(text: &str, mut each: impl FnMut(usize, &str)) {
+pub(crate) fn words(text: &str, mut each: impl FnMut(usize, &str)) {
     let mut word = String::new();
     let mut start = 0;
     let mut chars = text.char_indices().peekable();
@@ -518,6 +519,9 @@ pub struct Query {
     only_days: bool,
     /// The words that can name a day or a month, by place.
     day_words: Vec<usize>,
+    /// The words of the day that the query names.
+    day: Vec<String>,
+    codes: Codes,
     /// The words of each part of a question, by place, when it has several.
     parts: Vec<Vec<usize>>,
     /// Whether text that holds the query without a word of it matches.
@@ -728,8 +732,15 @@ impl Query {
             .map(|(pair, places)| (pair.concat(), places.iter().copied().flatten().collect()))
             .filter(|(_, stands): &(String, Vec<usize>)| !stands.is_empty())
             .collect();
+        let mut codes = Codes::of(&text, &day, order);
+        if found.is_empty() {
+            // Common words only, as in "to be or not to be".
+            codes.add(phrase, true);
+        }
         let mut day_words = Vec::new();
+        let mut in_day = Vec::new();
         words(&day, |_, word| {
+            in_day.push(word.to_string());
             day_words.extend(found.iter().position(|w| w.text == word));
         });
         let alone = |place: &usize| may_name_a_day(&found[*place].text, order);
@@ -738,9 +749,11 @@ impl Query {
             phrase: phrase.to_string(),
             words: found,
             joined,
-            days,
             only_days,
             day_words,
+            day: if days.is_empty() { Vec::new() } else { in_day },
+            days,
+            codes,
             parts: Vec::new(),
             loose: true,
         }
@@ -789,6 +802,40 @@ impl Query {
         let mut scan = Scan::new(self);
         scan.add((), "", text, false);
         scan.absent()
+    }
+
+    /// Whether a record with folded `title` and `text` has every code, number
+    /// and quoted word, or every word when it has none that is telling. `best`
+    /// is how well each word matches; `named` says that it is the daily note of
+    /// the day in the query, which then doesn't need the day's words.
+    fn exact(&self, title: &str, text: &str, best: &[u8], named: bool) -> bool {
+        let has = |(place, word): (usize, &Word)| {
+            let least = if word.text.contains(|c: char| c.is_ascii_digit()) {
+                SAME
+            } else {
+                OTHER_FORM
+            };
+            best[place] >= least || named && self.day_words.contains(&place)
+        };
+        let every = !self.words.is_empty() && self.words.iter().enumerate().all(has);
+        if !every && !self.codes.telling() {
+            return false;
+        }
+        let dated = every && !named && !self.day.is_empty();
+        if self.codes.is_empty() && !dated {
+            return true;
+        }
+        let texts = [title, text].map(|text| {
+            let mut all = Vec::new();
+            words(text, |_, word| all.push(word.to_string()));
+            all
+        });
+        // The 5 and the November of "5 November" can be from different days.
+        let day = || {
+            let mut near = texts.iter().flat_map(|all| all.windows(self.day.len()));
+            near.any(|near| self.day.iter().all(|word| near.contains(word)))
+        };
+        self.codes.all_in(&texts) && (self.codes.telling() || !dated || day())
     }
 
     /// The query's words that `seen` matches, by place, and how well.
@@ -904,6 +951,7 @@ struct Seen<T> {
     title: Vec<u8>,
     best: Vec<u8>,
     hits: Vec<Hit>,
+    exact: bool,
 }
 
 fn raise(best: &mut [u8], hits: &[Hit]) {
@@ -970,6 +1018,7 @@ impl<'q, T> Scan<'q, T> {
             return;
         }
         self.whole |= whole;
+        let exact = query.exact(&title, &text, &best, named);
         hits.truncate(NOTE_HITS);
         hits.shrink_to_fit();
         self.seen.push(Seen {
@@ -978,6 +1027,7 @@ impl<'q, T> Scan<'q, T> {
             title: in_title,
             best,
             hits,
+            exact,
         });
     }
 
@@ -1024,6 +1074,13 @@ impl<'q, T> Scan<'q, T> {
         let most = self.seen.iter().map(had).fold(0.0, f64::max);
         let strong = self.seen.iter().filter(|note| had(note) * 2.0 >= most);
         strong.map(|note| &note.item).collect()
+    }
+
+    /// The records that have every code, number and quoted word of the query,
+    /// or all its words.
+    pub fn exact(&self) -> impl Iterator<Item = &T> {
+        let exact = self.seen.iter().filter(|note| note.exact);
+        exact.map(|note| &note.item)
     }
 
     /// For each part of the query, the records that match it best, all of one
