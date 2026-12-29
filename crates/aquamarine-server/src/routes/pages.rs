@@ -37,7 +37,7 @@ pub(crate) mod canvas;
 pub(crate) mod publications;
 pub(crate) mod text;
 pub mod vault;
-mod versions;
+pub(crate) mod versions;
 mod yaml;
 
 pub(crate) use versions::NAME_MAX_CIPHERTEXT_BYTES;
@@ -781,7 +781,8 @@ impl Save {
                         row.edited_at = stamp;
                         mark_editor(conn, account, row.id).await?;
                     }
-                    versions::keep(conn, account, before, &row, stamp, self.keep_version).await?;
+                    let keep = self.keep_version;
+                    versions::keep(conn, changes, before, &row, stamp, keep).await?;
                     update_row(conn, &row).await?;
                     changes.updated("Page", row.id);
                 }

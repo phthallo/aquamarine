@@ -76,6 +76,12 @@ static LEAD: LazyLock<Regex> = LazyLock::new(|| {
     // A list mark, and the time that a line of a day's note can start with.
     regex(r"^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(?:\d{1,2}[:.]\d\d(?:\s*[ap]m)?\s*(?:[-–—:]\s+)?)?")
 });
+/// What an entry of a Journal section starts with (`note_write::journal`): its
+/// time, and its writer's name where there are several. One written on another
+/// day has that date there, and is not matched.
+static STAMP: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"^\*\*(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?: · [^*\d][^*]*)?\*\*\s+")
+});
 static TAGS: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:\s+#[\w/-]+)+\s*$"));
 
 /// Words that make a line, or what it stands under, something other than a
@@ -481,15 +487,21 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Whether `line` has the words of a statement at all, which costs less
-    /// than to read it and needs no names.
-    fn may_state(line: &str) -> bool {
+    /// Whether `line` has the words of a statement at all, and no mark that
+    /// makes it something else, which costs less than to read it and needs no
+    /// names.
+    pub fn may_state(line: &str) -> bool {
         static VERBS: LazyLock<Regex> = LazyLock::new(|| {
             regex(
                 r"\b(?:lives?|living|based|moved|relocated|works?|started|got|left|quit|study|studies|studying|gym|club|library|joined|commutes?|goe?s?|gets?|takes?|cycles?|bikes?|drives?|walks?|scooters?|do|does|plays?|have|has|swims?|runs?|climbs?|rows?|dances?|teachs?|volunteers?|trains?|paints?|away|leave|holiday|vacation|office|overseas|birthday|born|leads?|leading|led|due|is)\b",
             )
         });
-        line.chars().count() <= LINE_CHARS
+        let text = without_lead(line).trim();
+        // A checkbox, a quote, a heading or a picture, and not a link.
+        let marked = text.starts_with(['[', '>', '#', '!'])
+            && LINK.find(text).is_none_or(|link| link.start() != 0);
+        !marked
+            && line.chars().count() <= LINE_CHARS
             && VERBS.is_match(line)
             && !doubtful(&without_links(line))
     }
@@ -506,13 +518,16 @@ impl<'a> Reader<'a> {
         day: Option<NaiveDate>,
     ) -> Vec<Fact> {
         let line = lines[at].text;
-        let lead = LEAD.find(line).map_or(0, |lead| lead.end());
+        let journal = |title: &&str| title.trim().eq_ignore_ascii_case("journal");
+        let entry = match lines[at].path.last().is_some_and(journal) {
+            true => STAMP.find(line),
+            false => None,
+        };
+        let lead = entry
+            .or_else(|| LEAD.find(line))
+            .map_or(0, |lead| lead.end());
         let text = line[lead..].trim();
-        // A checkbox, a quote, a heading or a picture, and not a link.
-        let marked = text.starts_with(['[', '>', '#', '!'])
-            && LINK.find(text).is_none_or(|link| link.start() != 0);
-        if marked
-            || !Self::may_state(line)
+        if !Self::may_state(line)
             || text.contains([OPEN, CLOSE])
             || text.chars().any(untrusted::invisible)
             || taken_back(lines, at)
@@ -523,9 +538,17 @@ impl<'a> Reader<'a> {
             return Vec::new();
         };
         let path: Vec<&str> = [title].into_iter().chain(lines[at].path.clone()).collect();
-        let Some(mine) = self.context(&path, &lines[at].under, said, day.is_some()) else {
+        // Above an entry is another entry, which says nothing about this one.
+        let under: &[&str] = if entry.is_some() {
+            &[]
+        } else {
+            &lines[at].under
+        };
+        let Some(mine) = self.context(&path, under, said, day.is_some()) else {
             return Vec::new();
         };
+        // An entry can be text that was shared from another app.
+        let mine = mine && entry.is_none();
         let said = day.filter(|day| *day <= said).unwrap_or(said);
         let day = day.filter(|day| *day == said);
         let mut found: Vec<Fact> = Vec::new();
@@ -622,6 +645,9 @@ impl<'a> Reader<'a> {
                 let kept = self.merges.link(record);
                 let one = known.iter().find(|one| one.id == kept)?;
                 out.push_str(&place(&mut mentions, one, record, project, true));
+            } else if all.len() == text.len() {
+                // The words are the title of a page, such as one that was saved.
+                return None;
             } else {
                 out.push_str(label.trim_start_matches(['@', '&']));
             }
@@ -958,6 +984,17 @@ impl Rule {
             Read::Place | Read::Work | Read::LeftWork | Read::School | Read::Job
         )
     }
+}
+
+/// `line` without its list mark and time.
+fn without_lead(line: &str) -> &str {
+    let lead = STAMP.find(line).or_else(|| LEAD.find(line));
+    &line[lead.map_or(0, |lead| lead.end())..]
+}
+
+/// The words of a line, the same whatever links, marks or time it has.
+pub fn words_of(line: &str) -> String {
+    key_of(&without_links(without_lead(line)))
 }
 
 /// What two values that say the same have in common.

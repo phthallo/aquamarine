@@ -616,7 +616,7 @@
           "scope": [
             "read:notes"
           ],
-          "description": "Earlier versions of a page, newest first, as `id`, `saved_at` (when the page last held that text) and, for a version that has one, `name`. A sealed name comes as `ciphertext` and `key_version`, unless the request's keys open it. A save that changes the title or body keeps the text it replaces, at most once per 10 minutes, or always when it is sent with `keep_version` true. A page keeps its newest 50 versions without a name, and up to 20 named ones."
+          "description": "Earlier versions of a page, newest first, as `id`, `saved_at` (when the page last held that text) and, for a version that has one, `name`. A sealed name comes as `ciphertext` and `key_version`, unless the request's keys open it. A save that changes the title or body keeps the text it replaces, at most once per 10 minutes, or always when it is sent with `keep_version` true, or when a member writes after a run or another app did, or the reverse. A page keeps its newest 50 versions without a name, 50 more that came within 10 minutes of the one before, and up to 20 named ones."
         },
         {
           "verbs": [
