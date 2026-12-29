@@ -18,6 +18,8 @@ CREATE TABLE facts (
   run_id uuid REFERENCES ai_runs (id) ON DELETE CASCADE,
   line_key text NOT NULL,
   paragraph text NOT NULL,
+  -- The line's place in the note, from 0.
+  place integer NOT NULL,
   quote text NOT NULL,
   made_by text NOT NULL CHECK (made_by IN ('rule', 'model')),
   sure boolean NOT NULL,
@@ -46,6 +48,12 @@ CREATE TABLE fact_lines (
   PRIMARY KEY (page_id, paragraph)
 );
 CREATE INDEX index_fact_lines_unread ON fact_lines (written_at) WHERE rules_at IS NULL;
+
+-- `edited_at` of the text that the facts and lines of a note are about. A server
+-- without facts changes a note and not this.
+ALTER TABLE pages ADD COLUMN facts_edited_at timestamp(6) without time zone;
+CREATE INDEX index_pages_with_old_facts ON pages (id)
+  WHERE facts_edited_at <> edited_at OR facts_edited_at IS NOT NULL AND ciphertext IS NOT NULL;
 
 -- When the notes that a member wrote before were looked through, once.
 ALTER TABLE memberships

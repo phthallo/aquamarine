@@ -814,7 +814,7 @@ async fn rewrite_records(
             Some(core) if core.table == "pages" => (
                 // A daily note's plain date would give its title away.
                 "UPDATE pages SET title = '', body = '', record_refs = '{}', \
-                 note_date = NULLIF(note_date, title), ciphertext = $2, \
+                 note_date = NULLIF(note_date, title), facts_edited_at = NULL, ciphertext = $2, \
                  key_version = $3, updated_at = $4 WHERE id = $1",
                 core.record_type,
             ),

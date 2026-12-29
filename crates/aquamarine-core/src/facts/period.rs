@@ -13,6 +13,8 @@ const YEARS: i32 = 100;
 pub(super) struct Period {
     pub(super) start: Option<NaiveDate>,
     pub(super) end: Option<NaiveDate>,
+    /// The last day of the month or year that `start` is the first day of.
+    pub(super) last: Option<NaiveDate>,
 }
 
 /// Which day one without a year is.
@@ -154,6 +156,7 @@ fn range(from: &str, to: &str, said: NaiveDate) -> Option<Period> {
         true => Period {
             start: Some(start),
             end: Some(end),
+            last: None,
         },
         false => Period::default(),
     })
@@ -166,6 +169,7 @@ pub(super) fn period(text: &str, said: NaiveDate, change: bool) -> Option<Period
     let start = |span: Option<Span>| Period {
         start: span.map(|(first, _)| first),
         end: None,
+        last: span.map(|(_, last)| last),
     };
     if text.is_empty() || text.eq_ignore_ascii_case("now") {
         return Some(Period::default());
@@ -189,7 +193,10 @@ pub(super) fn period(text: &str, said: NaiveDate, change: bool) -> Option<Period
     {
         // The day someone is back can be the first of a month.
         let end = date(to, said, Way::After)?.map(|(first, _)| first);
-        return Some(Period { start: None, end });
+        return Some(Period {
+            end,
+            ..Period::default()
+        });
     }
     let caps = RANGE.captures(text)?;
     range(&caps[1], &caps[2], said)

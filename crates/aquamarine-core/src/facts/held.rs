@@ -171,9 +171,12 @@ fn change(said: &[Said], fact: &Held) -> Option<Doubt> {
         own.filter(|own| own.sure)
     };
     let last = own().map(Said::began).max()?;
+    // A stay with an end was no home that they moved from.
+    let lasted = |other: &&Said| other.ends_on.is_none() || other.is_change;
     let others = said
         .iter()
-        .filter(|other| other.relation == one.relation && other.key != one.key && other.sure);
+        .filter(|other| other.relation == one.relation && other.key != one.key && other.sure)
+        .filter(lasted);
     let before = others.map(Said::began).filter(|began| *began < last).max();
     let since = own()
         .filter(|own| match before {
@@ -232,7 +235,8 @@ fn one(said: &[Said], rows: &[usize], when: When) -> Held {
 }
 
 /// The facts of a relation of which one holds at a time: of the values with a
-/// date, the last to start, until its own end.
+/// date, the last to start, until its own end. A stay with an end, such as
+/// "until Friday", is beside them and ends none.
 fn only_one(said: &[Said], rows: Vec<usize>, today: NaiveDate) -> Vec<Held> {
     let (mut dated, undated): (Vec<usize>, Vec<usize>) = rows
         .into_iter()
@@ -240,9 +244,11 @@ fn only_one(said: &[Said], rows: Vec<usize>, today: NaiveDate) -> Vec<Held> {
     dated.sort_by_key(|at| (said[*at].starts_on, *at));
     // The values in turn, each with the lines that say it.
     let mut turns: Vec<Vec<usize>> = Vec::new();
+    let mut stays: Vec<usize> = Vec::new();
     for at in dated {
         match turns.last_mut() {
             Some(turn) if said[turn[0]].key == said[at].key => turn.push(at),
+            _ if said[at].ends_on.is_some() => stays.push(at),
             _ => turns.push(vec![at]),
         }
     }
@@ -268,6 +274,7 @@ fn only_one(said: &[Said], rows: Vec<usize>, today: NaiveDate) -> Vec<Held> {
         fact.to = fact.to.into_iter().chain(next).min();
         found.push(fact);
     }
+    groups.extend(by_value(said, stays));
     for group in groups {
         let end = ended(said, &group, today);
         let mut fact = one(said, &group, end.map_or(When::Now, |_| When::Before));

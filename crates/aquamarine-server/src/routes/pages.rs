@@ -941,9 +941,9 @@ async fn insert(
     sqlx::query(
         "INSERT INTO pages (id, account_id, parent_id, title, body, icon, template, favorite, \
          position, archived_at, aliases, kind, link_titles, category, note_date, record_refs, \
-         ciphertext, key_version, created_at, updated_at, edited_at, draft) \
+         ciphertext, key_version, created_at, updated_at, edited_at, draft, facts_edited_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $18, \
-         $19, $17, $17, $17, $20)",
+         $19, $17, $17, $17, $20, CASE WHEN $18::text IS NULL THEN $17 END)",
     )
     .bind(page.id)
     .bind(account)
@@ -971,11 +971,15 @@ async fn insert(
 }
 
 async fn update_row(conn: &mut PgConnection, page: &PageRow) -> Result<(), ApiError> {
+    // Facts of a text that this server didn't save stay old until they are
+    // read again (`facts::renew`).
     sqlx::query(
         "UPDATE pages SET parent_id = $2, title = $3, body = $4, icon = $5, template = $6, \
          favorite = $7, position = $8, archived_at = $9, aliases = $10, link_titles = $11, \
          category = $12, note_date = $13, record_refs = $14, updated_at = $15, ciphertext = $16, \
-         key_version = $17, edited_at = $18, draft = $19 WHERE id = $1",
+         key_version = $17, edited_at = $18, draft = $19, \
+         facts_edited_at = CASE WHEN $16::text IS NOT NULL OR facts_edited_at <> edited_at \
+           THEN facts_edited_at ELSE $18 END WHERE id = $1",
     )
     .bind(page.id)
     .bind(page.parent_id)
