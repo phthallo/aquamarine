@@ -12,7 +12,7 @@ Run Aquamarine on your own server with Docker Compose: the server image and a Po
 
 - Linux on a 64-bit Intel or AMD processor, because the image is built for `linux/amd64` only. Check: `uname -m` prints `x86_64`.
 - Docker Engine 24 or later with the Compose v2 plugin. Check: `docker version --format '{{.Server.Version}}'` prints 24 or later, and `docker compose version` prints `v2` or later. Install it from https://docs.docker.com/engine/install/ if it's missing. If your user isn't in the `docker` group, put `sudo` before each `docker` command below.
-- 1 GB of RAM for the server and the database. Check: `free -m` shows a total of 900 or more.
+- 1 GB of RAM for the server and the database, or 2 GB with the optional [search by meaning](#search-by-meaning). Check: `free -m` shows a total of 900 or more, or 1800 or more.
 - A domain whose DNS `A` or `AAAA` record points at this server. Check: `getent hosts notes.example.com` prints the server's public address.
 - A reverse proxy on the same machine that serves the domain over HTTPS, such as Caddy 2.6 or later, with ports 80 and 443 open. Passkeys and GitHub sign-in need HTTPS.
 - A way to sign in: a GitHub OAuth app, a Google OAuth client, or an SMTP server for emailed codes. See [Sign-in](#sign-in).
@@ -58,7 +58,7 @@ Run every step in one new, empty directory, such as `~/aquamarine`. Replace `not
 curl -fsSLO https://raw.githubusercontent.com/phthallo/aquamarine/main/docker/compose.yml
 ```
 
-Check: `grep -c image: compose.yml` prints `2`.
+Check: `grep -c image: compose.yml` prints `3`. The third image is for the optional [search by meaning](#search-by-meaning) and isn't downloaded unless you turn that on.
 
 ### 2. Write the settings file
 
@@ -193,6 +193,43 @@ Keep the same key. With a new one, devices get no notifications until they subsc
 
 Check: `docker compose logs aquamarine | grep "push notifications are off"` prints nothing. If it prints a line, the line says which value is wrong.
 
+## Search by meaning
+
+This is being built, and search doesn't use it yet. Turning it on only prepares notes for it: a small model in a container of its own turns the notes and canvases of the workspaces you list into vectors, lists of numbers that are close together when texts mean something similar. It's off by default.
+
+It needs 2 GB of RAM in all. The container can't reach the internet, and the server sends it notes over a network that only the two share. The first run over many notes takes hours and uses up to one processor.
+
+Vectors are stored in the database. They have no text, but someone who has them can guess what a note is about. A workspace with end-to-end encrypted notes is left out, and turning on encryption deletes its vectors.
+
+Find the ids of the workspaces:
+
+```sh
+docker compose exec db psql -U aquamarine -d aquamarine_production -c 'SELECT id, name FROM accounts'
+```
+
+Add these lines to `aquamarine.env`, with the ids separated by commas:
+
+```sh
+AQUAMARINE_MEANING_URL=http://meaning
+AQUAMARINE_MEANING_WORKSPACES=<id>,<id>
+```
+
+Then add the line `COMPOSE_PROFILES=meaning` to a file named `.env` beside `compose.yml`, and start the container:
+
+```sh
+docker compose up -d
+```
+
+Check: `docker compose ps` shows `meaning` as `healthy` within two minutes. A few minutes later, `docker compose logs aquamarine | grep "search by meaning"` prints nothing, or its last line says that indexing goes on.
+
+To turn it off, remove the ids from `aquamarine.env` and the line from `.env`, then run:
+
+```sh
+docker compose rm -sf meaning && docker compose up -d
+```
+
+When the server starts, it deletes the vectors of workspaces that aren't listed.
+
 ## Server stats
 
 To see sign-ups, active people and crash reports for the server, add the person's sign-in email to `aquamarine.env`, comma-separated for more than one, then run `docker compose up -d`:
@@ -226,10 +263,12 @@ Check: `curl -fsS https://notes.example.com/version` prints the new version, and
 A backup has three parts: the database, the attachments and `aquamarine.env`. Keep it somewhere other than this server. The database and attachments are useless without the keys in `aquamarine.env`.
 
 ```sh
-docker compose exec -T db pg_dump -U aquamarine -Fc aquamarine_production >aquamarine-db.dump
+docker compose exec -T db pg_dump -U aquamarine -Fc --no-unlogged-table-data aquamarine_production >aquamarine-db.dump
 docker compose exec -T aquamarine tar -czf - -C /app/storage . >aquamarine-files.tar.gz
 cp aquamarine.env aquamarine.env.backup
 ```
+
+`--no-unlogged-table-data` leaves out the vectors for [search by meaning](#search-by-meaning), which the server makes again from the notes.
 
 Check: `ls -l aquamarine-db.dump aquamarine-files.tar.gz` shows two files larger than zero bytes.
 
