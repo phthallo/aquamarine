@@ -397,6 +397,10 @@ signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 | `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?`, `source_anchor?`, `status?` | Change a task's fields. `status: "wont_do"` closes the task as won't do: it leaves the open lists like a done task but never counts as finished, and a repeating task moves on to its next occurrence. |
 | `tasks_complete` | `write:tasks` | `id` | Mark a task done. |
 | `tasks_reopen` | `write:tasks` | `id` | Reopen a done or won't-do task. |
+| `tasks_claim` | `write:tasks` | `action`, `task?`, `claim?`, `text?`, `session?`, `request_id?` | Take a task so that no other agent works on it (`claim`), then `report`, `finish` or `give_back` with the claim's id. A claim lasts two hours after its last report. |
+| `channel_read` | `read:tasks` | `channel?`, `session?`, `after?`, `thread?`, `limit?` | Read a channel's messages after your place, oldest first. Without `channel`, the channels that are on. |
+| `channel_post` | `write:tasks` | `channel`, `text`, `thread?`, `task?`, `session?`, `request_id?` | Post a message in a channel. |
+| `channel_wait` | `read:tasks` | `session?`, `seconds?` | Wait, at most 30 seconds, for a mention, an answer in a thread you wrote in, or a change to a task you claimed. |
 | `routines_list` | `read:routines` | none | List active routines with their steps. |
 | `routines_get` | `read:routines` | `id` | A routine with its steps and the id of its running run. |
 | `routines_start` | `write:routines` | `id`, `finish_by?` | Start a routine, or return the run already going. |

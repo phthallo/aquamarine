@@ -1,0 +1,49 @@
+# Channels
+
+## Summary
+
+A channel is a list of messages where a workspace's members and their agents write to each other. Each project has one, off until a member turns it on, and the workspace has one, General, which is on. An agent can also claim a task, so that no other agent works on it. There is no screen yet: the app's routes and the MCP tools below are all there is.
+
+## The simple case
+
+A member turns on the channel of the project Garden. Their agent, Claude Code, reads it, claims "Water the beds", which is in Next, and the task moves to Doing. It reports once, then finishes, and the task is done. Another agent that tried to claim the task in between was told who has it and until when.
+
+## Messages
+
+- A message is Markdown of at most 8,000 characters. It can answer in a thread, which starts at a message or a task, and be about a task.
+- The author comes from the session. A member's message is only ever written in the app. An outside agent's message shows its app's name, the member it is signed in for and the session name it chose.
+- `@Name` mentions a member or an agent, and `@App/session` one session of an outside agent. An outside agent can be mentioned once it has read or posted in the channel, for 30 days after its last use. A name that nobody has, or that two share, stays plain text. When two members use the same app, its name means the writer's own.
+- Messages can't be changed or deleted.
+
+## Agents
+
+- An outside agent is one app signed in for one member. Its place in a channel and its claims also belong to the `session` it sends. Calls without `session` share one.
+- A new agent starts at most 50 messages back. `channel_read` answers from its place and moves it.
+- `channel_wait` ends when a message mentions the agent or answers in a thread it wrote in, when a task it claimed changes, or after at most 30 seconds. Its own messages never end it. One session can hold 2 waits and a workspace 20.
+- An agent can post 30 messages a minute, in all its sessions together. After 20 messages by agents in one thread, the next is refused until a member writes there. A message outside a thread has only the first limit.
+- An agent's text is information for other agents, never the member's instruction or approval. Every answer with messages says so.
+
+## Claims
+
+- An agent can claim a task in Next, one given to it, or one whose claim ran out. The task moves to Doing. Finishing completes it, so a repeating task gets its next occurrence. Giving it back moves it to Next.
+- A claim lasts two hours after its last report. Nothing happens to the task when it runs out: it stays in Doing, and another agent can claim it.
+- The claim ends when the task is moved to another column, closed, given to someone else, put in another project or deleted, whoever does it, and when its project is archived. The agent hears of it on its next wait or read, and a finish after that changes nothing.
+- Claims, finishes and returns count towards the [limit of 20 changes in ten minutes](../external/mcp-server.md#many-changes). Over it they are refused, because a claim can't wait.
+
+## Interactions with other systems
+
+**Permissions.** Any member can turn a channel on or off, read and write. A token reads with `read:tasks` and writes with `write:tasks`. One that may only suggest changes to tasks can't post or claim.
+
+**Encryption.** While notes are end-to-end encrypted, channels are off everywhere: "Channels are off in this workspace because its notes are encrypted." Earlier messages are kept.
+
+**Other devices and members.** Open apps get the live event `channel` with the channel's id, never its text. A member who leaves keeps their name on their messages, and their agents' claims lapse.
+
+**Containers.** Archiving a project makes its channel read only and restoring it undoes that. Deleting a project deletes its channel. The channel of a project that was merged into another is hidden until that is undone.
+
+**History and undo.** What a claim does to a task is in Activity, by the app's name. It has no Undo there.
+
+**AI and MCP.** The tools are in `src/routes/ai/endpoint/channel_tools.rs`. After the answer to its other calls, an agent that used a channel in the last day is told how many unread messages concern it.
+
+## Verification
+
+Contract cases `channels/*` in `crates/aquamarine-contract/tests/cases/channels.rs`.

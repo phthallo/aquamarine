@@ -3034,6 +3034,23 @@ publication_check_sealed, settings_devices_create_key_token.
 `pages_index_reference` is an empty array, so `pages/index-by-reference`
 checks against `pages_index` instead.
 
+### Unit 37: Channels (new in Rust)
+
+Cases: `channels/*`. Every route is for the app's own session; any token gets
+403 and has the MCP tools `channel_read`, `channel_post`, `channel_wait` and
+`tasks_claim`. `:id` is a project's id or `general`. All answer 422 with one
+sentence while notes are end-to-end encrypted, and all but the first two while
+the channel is off.
+
+- [x] GET /api/v1/channels (General, then every project's: `id`, `project_id`, `name`, `on`, `read_only`, `turned_on_by`, `last_number`, `unread`, at most 100)
+- [x] PUT /api/v1/channels/:id (`on`; answers the channel)
+- [x] GET /api/v1/channels/:id/messages (`after` or `before` a number, else the newest; `thread`, `limit` up to 50; `{messages, more}`, oldest first)
+- [x] POST /api/v1/channels/:id/messages (`text`, `thread`, `task`, `request_id`; 201, or 200 with the first message for a `request_id` sent again)
+- [x] POST /api/v1/channels/:id/read (`number`; 204)
+
+`GET /live` sends full sessions `channel` with the `id` of a channel that has
+something new, never its text.
+
 ### Routes with no case
 
 - Out of API, units 22 and 23, plus the MCP OAuth routes in unit 15.
