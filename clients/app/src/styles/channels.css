@@ -31,7 +31,7 @@
 .channel-log { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 16px 12px; overflow: hidden auto; overflow-anchor: none; overscroll-behavior: contain; }
 .channel-log:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .channel-body .channel-log > :first-child { margin-top: auto; }
-.channel-log > .empty-line { padding: 8px 12px; }
+.channel-log > .empty-line { flex-direction: column; align-items: flex-start; padding: 8px 12px; }
 .channel-day { flex: none; margin: 0; padding: 8px 12px; text-align: center; font-size: var(--text-sm); line-height: var(--text-line); color: var(--ink-3); }
 .channel-newer { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); box-shadow: var(--shadow); }
 

@@ -69,8 +69,9 @@ export function FormActions(props: { submit: string; unsaved?: boolean | undefin
   );
 }
 
-// A token or secret that is shown once, with a button that copies it.
-export function Secret(props: { value: string }) {
+// A token, secret or command with a button that copies it. `copy` names the
+// button where there are more than one.
+export function Secret(props: { value: string; copy?: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(props.value);
@@ -82,7 +83,7 @@ export function Secret(props: { value: string }) {
   return (
     <div class="secret">
       <div class="token">{props.value}</div>
-      <Button size="sm" variant="outline" onClick={copy}>Copy</Button>
+      <Button size="sm" variant="outline" aria-label={props.copy} onClick={copy}>Copy</Button>
     </div>
   );
 }
