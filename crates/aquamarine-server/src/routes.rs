@@ -40,6 +40,7 @@ pub mod extension_encryptions;
 pub mod extension_files;
 pub mod extension_records;
 pub mod extensions;
+pub mod facts;
 pub mod focus;
 pub mod goal_keeper;
 pub mod home;

@@ -655,6 +655,12 @@ pub(crate) fn recurring(environment: &str) -> Vec<Recurring> {
             jobs::NOTE_CONFLICTS_DUE,
             Every::HourAt(50),
         ),
+        (
+            "facts",
+            "Reading of facts in edited notes",
+            jobs::FACTS,
+            Every::Minutes(1),
+        ),
     ];
     let count = match environment {
         "production" => all.len(),
