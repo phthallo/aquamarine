@@ -1,7 +1,7 @@
 {
   "id": "people",
   "name": "People",
-  "version": "2.22.1",
+  "version": "2.22.2",
   "minAppVersion": "0.1.0",
   "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
   "capture": "Entries about someone in the user's life: log a hangout or talk with people_log_interaction, correct a logged one with people_update_interaction, a gift idea with people_add_gift, money lent or owed with people_add_debt, and a new fact about them, such as a birthday or a new job, with people_update.",
@@ -34,8 +34,8 @@
               "summary": { "type": "string", "maxLength": 20000, "description": "Markdown" }
             }
           },
-          "company": { "type": "string", "maxLength": 120 },
-          "job": { "type": "string", "maxLength": 120 },
+          "company": { "type": "string", "maxLength": 120, "description": "Where they work, only its name: Acme for \"works at Acme\"" },
+          "job": { "type": "string", "maxLength": 120, "description": "Their role, such as Baker. Never where they work, which goes in `company`: leave this alone when only that is said" },
           "photo": { "type": "string", "maxLength": 200, "description": "Handle of the portrait from files.put" },
           "contacts": {
             "type": "array",
