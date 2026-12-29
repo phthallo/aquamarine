@@ -701,6 +701,7 @@ pub(crate) async fn of(
     .await?;
     let said = rows.iter().map(|row| facts::Said {
         relation: &row.relation,
+        value: &row.value,
         key: merges.link(&row.value_key).into_owned(),
         starts_on: row.starts_on,
         ends_on: row.ends_on,
@@ -736,6 +737,9 @@ pub(crate) async fn of(
                 if is {
                     json[key] = json!(true);
                 }
+            }
+            if let Some(doubt) = fact.doubt {
+                json["maybe_outdated"] = json!({ "since": doubt.since, "because": doubt.because });
             }
             (json, fact.when == facts::When::Before)
         })
