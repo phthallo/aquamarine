@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::collections::hash_map::{Entry, HashMap};
 use std::sync::Arc;
 
-use aquamarine_core::facts::{Fact, Reader, Subject, key_of, words_of};
+use aquamarine_core::facts::{Dated, Fact, Reader, Subject, key_of, outdated_by, words_of};
 use aquamarine_core::identity::Merges;
 use aquamarine_core::people::Person;
 use aquamarine_core::{identity as names, memory};
@@ -784,6 +784,20 @@ struct Row {
     title: String,
 }
 
+impl Row {
+    fn dated(&self) -> Dated<'_> {
+        Dated {
+            relation: &self.relation,
+            key: &self.value_key,
+            value: &self.value,
+            starts_on: self.starts_on,
+            said_on: self.said_on,
+            ends: self.ends_on.is_some(),
+            quote: &self.quote,
+        }
+    }
+}
+
 /// A fact from a note, for an answer.
 pub(crate) struct Stated {
     /// [`fact_key`].
@@ -856,13 +870,15 @@ pub(crate) async fn of(
     .fetch_all(conn)
     .await?;
     let hidden: HashSet<String> = hidden.into_iter().collect();
+    let shown = rows.into_iter().zip(keys);
+    let shown: Vec<(Row, Vec<String>)> = shown
+        .filter(|(_, keys)| !keys.iter().any(|key| hidden.contains(key)))
+        .collect();
+    let dated: Vec<Dated> = shown.iter().map(|(row, _)| row.dated()).collect();
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    for (row, keys) in rows.into_iter().zip(keys) {
-        if keys.iter().any(|key| hidden.contains(key)) {
-            continue;
-        }
-        let key = keys.into_iter().next().unwrap_or_default();
+    for (at, (row, keys)) in shown.iter().enumerate() {
+        let key = keys.first().cloned().unwrap_or_default();
         // Of lines that say the same, the newest.
         if !seen.insert((key.clone(), row.starts_on, row.ends_on)) {
             continue;
@@ -887,10 +903,15 @@ pub(crate) async fn of(
                 json[key] = json!(true);
             }
         }
+        // For the assistant: the app doesn't show it.
+        if !earlier && let Some(by) = outdated_by(&dated, at, |_| false) {
+            json["maybe_outdated"] =
+                json!({ "since": dated[by].since(), "because": dated[by].words() });
+        }
         found.push(Stated {
             key,
-            relation: row.relation,
-            value_key: row.value_key,
+            relation: row.relation.clone(),
+            value_key: row.value_key.clone(),
             json,
             earlier,
         });
