@@ -81,7 +81,7 @@
 .needs-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 :is(.needs-group-head, .needs-agent-head):not(:last-child) { margin-bottom: -4px; }
 .needs-group-head { display: flex; align-items: center; gap: 4px; }
-.needs-group-head h2 { flex: 1; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink); }
+.needs-group-head h2 { flex: 1; }
 /* An agent's heading: a button that folds its group to this one line,
    which then says what waits first and how many. Its status sits beside
    it, wrapping under it when narrow. */

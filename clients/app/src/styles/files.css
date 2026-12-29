@@ -149,7 +149,6 @@
 .file-history-panes { display: grid; grid-template-columns: minmax(130px, 180px) minmax(0, 1fr); gap: 12px; min-height: 0; }
 .file-history-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; max-height: 62vh; overflow: auto; }
 .file-history-side { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.file-history-side h3 { margin: 0; font-size: var(--text-xs); font-weight: 600; color: var(--ink-2); }
 .file-history-side img,
 .file-history-side canvas { width: 100%; height: auto; background: var(--bg); border: 1px solid var(--line); }
 .file-history-meta { margin: 0; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }

@@ -115,7 +115,7 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
         <For each={paging.shown()}>{(c, i) => (
           <>
             <Show when={i() === 0 || day(paging.shown()[i() - 1].created_at) !== day(c.created_at)}>
-              <h3 class="history-day">{day(c.created_at)}</h3>
+              <h3>{day(c.created_at)}</h3>
             </Show>
             <div class="history-row">
               <button type="button" class="history-open" aria-expanded={open() === c.id} onClick={() => toggle(c)}>

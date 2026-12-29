@@ -287,4 +287,3 @@
 .canvas-list-item.group { padding: 12px 0 0; border: 0; background: none; }
 /* The page editor's own height (.doc .rich-host) would fill the screen. */
 .canvas-list-item .card-editor .rich-host { min-height: 0; }
-.canvas-list-group { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }

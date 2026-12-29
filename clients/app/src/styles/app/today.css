@@ -47,11 +47,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* The heading and the arrow of Needs you, as the note's. */
 .tl-needs { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .tl-needs-head { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 20px; color: var(--ink-3); }
-.tl-needs-head > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; }
-.tl-needs-head .count { margin-left: 4px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.tl-needs-head .count { margin-left: 4px; }
 .tl-needs-head > .icon-btn { margin: -4px -6px -4px 0; }
 .today-timeline[data-needs] .tl-needs-head { justify-content: flex-start; gap: 6px; color: var(--ink); }
-.today-timeline[data-needs] .tl-needs-head > h2 { font-size: var(--text-lg); }
 .today-timeline[data-needs] .tl-needs-head > .icon-btn { margin: 0 0 0 -6px; }
 /* Its rows keep their height on touch; the arrow's 44px runs past them. */
 @media (pointer: coarse) { .tl-needs-head > .icon-btn { margin: -12px -14px -12px 0; } }
@@ -328,7 +326,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 @media (pointer: coarse) { @container (width < 560px) { .zone-notice :is(.zn-use, .zn-keep) { min-height: 44px; } .zone-notice .zn-keep { min-width: 44px; } } }
 .today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 calc(4px + var(--kb-inset)); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
-.tray-head { display: flex; align-items: center; justify-content: space-between; min-height: 20px; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
+.tray-head { display: flex; align-items: center; justify-content: space-between; min-height: 20px; }
 /* Only the Now card uses the accent on Today. */
 .tray-head-actions > button { color: var(--ink-2); }
 .tray-head-actions > .icon-btn { margin-block: -4px; }

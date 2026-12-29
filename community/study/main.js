@@ -480,7 +480,7 @@ async function assessmentPage(course, a) {
     fact("Score", marked(d) ? html`${scoreText(d)} <span class="muted">${percent(fraction(d) * 100)}</span>` : "") +
     html`</dl>` +
     (d.notes ? html`<p class="ext-lede">${d.notes}</p>` : "") +
-    (live.length ? aquamarine.ui.section("Study sessions", html`<ul class="ext-rows ext-rows-no-dividers">${live.map((t) => html`<li><span class="ext-item-text"><span>${t.status === "done" ? html`<s>${t.title}</s>` : t.title}</span></span><span class="ext-aside">${t.scheduled_at ? aquamarine.ui.date(t.scheduled_at) : t.due_on ? html`by ${aquamarine.ui.date(t.due_on)}` : ""}</span></li>`)}</ul>`, { count: live.length }) : "");
+    (live.length ? aquamarine.ui.section("Study sessions", html`<ul class="ext-rows">${live.map((t) => html`<li><span class="ext-item-text"><span>${t.status === "done" ? html`<s>${t.title}</s>` : t.title}</span></span><span class="ext-aside">${t.scheduled_at ? aquamarine.ui.date(t.scheduled_at) : t.due_on ? html`by ${aquamarine.ui.date(t.due_on)}` : ""}</span></li>`)}</ul>`, { count: live.length }) : "");
 }
 
 function sessionsPage(course, a, today) {
