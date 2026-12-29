@@ -61,6 +61,29 @@
 .message-replies:hover > b { text-decoration: underline; }
 .message.unsent .message-text { color: var(--ink-2); }
 
+/* An agent's question (screens/channel_question.tsx). */
+.ask { display: flex; flex-direction: column; gap: 8px; max-width: 76ch; border-radius: var(--radius); overflow-wrap: anywhere; }
+.ask:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ask p { margin: 0; }
+.ask-question { font-weight: 600; }
+.ask:not([data-state="waiting"]) { gap: 0; }
+.ask:not([data-state="waiting"]) > .ask-question { font-weight: 400; color: var(--ink-2); }
+.ask-reason, .ask-standing { color: var(--ink-2); }
+.ask-done { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: var(--text-sm); color: var(--ink-3); }
+.ask-done > .ask-refused { flex-basis: 100%; }
+.ask-done > p:not(.ask-refused) { max-width: calc(100% - 52px); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.ask-done > .link { flex: none; }
+.ask-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask-actions > button { max-width: 100%; height: auto; min-height: var(--btn-h-sm); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.ask-actions > [data-variant="ghost"] { padding-inline: 8px; }
+.ask-standing { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.ask-standing p { margin: 0; }
+.ask-standing > p:first-child, .ask-standing > div > p { font-size: var(--text-sm); color: var(--ink-3); }
+.ask-standing > p:first-child > span { margin-inline-start: 8px; }
+.ask-standing ul { margin: 0; padding-inline-start: 20px; list-style: disc; }
+.channel-thread > .ask-standing { flex: 0 1 auto; min-height: 64px; max-height: 30%; overflow-y: auto; padding: 0 20px 8px; line-height: var(--text-line); }
+.channel-thread > .ask-standing:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
 .channel-write { flex: none; min-width: 0; margin: 0; padding: 0 16px 16px; border: 0; }
 .channel-write:disabled .composer-box { cursor: default; }
 .channel-offline { display: flex; align-items: center; gap: 8px; }
@@ -116,6 +139,6 @@
 :root[data-phone="on"] .channels-page > .channel-list { padding: 8px 16px; }
 @media (pointer: coarse) {
   .message-main > header > .message-actions { margin-block: -12px; }
-  .chip.message-task, .message-replies, .channel-to, .thread-fields > .member-picker { min-height: 44px; }
-  .channel-to { min-width: 44px; }
+  .chip.message-task, .message-replies, .channel-to, .thread-fields > .member-picker, .ask-actions > button, .ask-done > .link { min-height: 44px; }
+  .channel-to, .ask-done > .link { min-width: 44px; }
 }
