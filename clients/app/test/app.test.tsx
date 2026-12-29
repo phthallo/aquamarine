@@ -1198,7 +1198,7 @@ describe("app", () => {
     const second = render(() => <App store={again} />);
     await again.refresh();
     await wait();
-    expect(links(second.container)).toEqual(["calendar", "today"]);
+    expect(links(second.container)).toEqual(["calendar", "today", "channels"]);
     again.stop();
   });
 
