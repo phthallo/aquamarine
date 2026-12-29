@@ -12,7 +12,8 @@
 //! `create_live_notify_working_triggers` say that what `GET /working`
 //! answers a member may have changed, to their full sessions with AI on or
 //! off: a workflow that asks no model runs with AI off too. So does `needs`,
-//! that the member put a card of Needs you off, or took that back.
+//! that the member put a card of Needs you off, or took that back. `channel`
+//! names a channel that has something new, without its text.
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -50,7 +51,8 @@ pub fn router() -> Router<AppState> {
 }
 
 /// The `pg_notify` channel the triggers write to, `dismiss_question`
-/// (routes/ai/runs.rs) and Tomorrow in Needs you (routes/needs.rs).
+/// (routes/ai/runs.rs), Tomorrow in Needs you (routes/needs.rs) and channels
+/// (routes/channels.rs).
 pub(super) const CHANNEL: &str = "aquamarine_live";
 /// Open streams per server process. A tab holds one.
 const MAX_STREAMS: usize = 200;
@@ -82,6 +84,11 @@ enum Notice {
     Needs {
         account: Uuid,
         user: Uuid,
+    },
+    /// Something in a project's channel or, with no project, in General.
+    Channel {
+        account: Uuid,
+        project: Option<Uuid>,
     },
     /// The listener lost its connection, so notices may have been missed.
     Missed,
@@ -120,6 +127,10 @@ enum Raw {
     Needs {
         account: Uuid,
         user: Uuid,
+    },
+    Channel {
+        account: Uuid,
+        project: Option<Uuid>,
     },
 }
 
@@ -226,6 +237,34 @@ pub(crate) fn closing(pool: &PgPool) -> watch::Receiver<bool> {
     HUB.closing.subscribe()
 }
 
+/// The notices an agent's wait looks at (`routes/channels.rs`).
+pub(crate) struct News(broadcast::Receiver<Notice>);
+
+impl News {
+    pub(crate) fn listen(pool: &PgPool) -> Self {
+        HUB.start(pool);
+        Self(HUB.sender.subscribe())
+    }
+
+    /// Ends when a channel or a task of `account` may have changed.
+    pub(crate) async fn of(&mut self, account: Uuid) {
+        loop {
+            let about = match self.0.recv().await {
+                Ok(Notice::Channel { account, .. }) => account,
+                Ok(Notice::Changes { account, types, .. }) if types.iter().any(|t| t == "Task") => {
+                    account
+                }
+                Ok(Notice::Missed) | Err(broadcast::error::RecvError::Lagged(_)) => return,
+                Ok(_) => continue,
+                Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+            };
+            if about == account {
+                return;
+            }
+        }
+    }
+}
+
 /// Open streams would hold the graceful shutdown until they end, so they
 /// end on the same signals.
 async fn watch_shutdown() {
@@ -298,6 +337,7 @@ async fn pass_on(pool: &PgPool, payloads: &[String]) {
     let mut runs: Vec<Uuid> = Vec::new();
     let mut working: HashSet<(Uuid, Uuid)> = HashSet::new();
     let mut needs: HashSet<(Uuid, Uuid)> = HashSet::new();
+    let mut channels: HashSet<(Uuid, Option<Uuid>)> = HashSet::new();
     for payload in payloads {
         match serde_json::from_str::<Raw>(payload) {
             Ok(Raw::Changes {
@@ -320,6 +360,9 @@ async fn pass_on(pool: &PgPool, payloads: &[String]) {
             Ok(Raw::Needs { account, user }) => {
                 needs.insert((account, user));
             }
+            Ok(Raw::Channel { account, project }) => {
+                channels.insert((account, project));
+            }
             Err(error) => tracing::warn!(%error, "live: unreadable notice"),
         }
     }
@@ -328,6 +371,9 @@ async fn pass_on(pool: &PgPool, payloads: &[String]) {
     }
     for (account, user) in needs {
         let _ = HUB.sender.send(Notice::Needs { account, user });
+    }
+    for (account, project) in channels {
+        let _ = HUB.sender.send(Notice::Channel { account, project });
     }
     for (account, (cursor, types)) in changes {
         let _ = HUB.sender.send(Notice::Changes {
@@ -397,8 +443,8 @@ struct Live {
     _slot: Slot,
 }
 
-/// `GET /live`: `ready` first, then `changes`, `run`, `working` and
-/// `missed` events.
+/// `GET /live`: `ready` first, then `changes`, `run`, `working`, `needs`,
+/// `channel` and `missed` events.
 async fn live(
     ctx: Ctx<LiveController>,
     State(state): State<AppState>,
@@ -490,6 +536,14 @@ impl Live {
             Notice::Needs { account, user } => (*account == self.reader.account
                 && self.reader.member == Some(*user))
             .then(|| Event::default().event("needs").data("{}")),
+            Notice::Channel { account, project } => {
+                if *account != self.reader.account {
+                    return None;
+                }
+                self.reader.member?;
+                let data = json!({ "id": super::channels::key(*project) });
+                Some(Event::default().event("channel").data(data.to_string()))
+            }
             Notice::Changes {
                 account,
                 cursor,

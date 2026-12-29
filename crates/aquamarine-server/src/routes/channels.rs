@@ -1,0 +1,1187 @@
+//! `/channels`: a channel of messages for each project and one, General, for
+//! the workspace, where members and their agents write to each other. These
+//! routes are for the app's own session; an outside agent has the MCP tools of
+//! `ai/endpoint/channel_tools.rs`, which use the same functions.
+//!
+//! A project's channel is off until a member turns it on, and is read only
+//! while the project is archived. Where notes are end-to-end encrypted every
+//! channel is off, because the server can read the messages.
+//!
+//! Locks are always taken in this order: the agent's own ([`lock`]), a task, its
+//! project, a claim, the channel, a place, and the change log's.
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post as posted, put};
+use axum::{Json, Router};
+use chrono::{NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::{FromRow, PgConnection, PgPool};
+use uuid::Uuid;
+
+use super::identity::{self, PROJECT_SHOWN};
+use super::{client_ids, live, sealed, tasks};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, time};
+
+pub(crate) mod claims;
+
+pub struct ChannelsController;
+
+impl Controller for ChannelsController {
+    const PATH: &'static str = "channels";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+type ChannelsCtx = Ctx<ChannelsController>;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/channels", get(index))
+        .route("/channels/{id}", put(switch))
+        .route("/channels/{id}/messages", get(messages).post(write))
+        .route("/channels/{id}/read", posted(mark_read))
+}
+
+/// What the workspace's own channel is called in place of a project's id.
+const GENERAL: &str = "general";
+const MAX_CHARS: usize = 8_000;
+const MAX_REQUEST_ID: usize = 100;
+/// The messages one agent may post in a minute, in all its sessions.
+const PER_MINUTE: i64 = 30;
+/// The messages that agents may post in a thread with no member between them.
+const AGENTS_ALONE: i64 = 20;
+const PAGE: i64 = 50;
+/// The characters after which a page ends, so that a full one stays readable.
+const PAGE_CHARS: usize = 60_000;
+/// The most unread messages that are counted.
+const MAX_UNREAD: i64 = 100;
+const MAX_MENTIONS: usize = 20;
+
+const ENCRYPTED: &str = "Channels are off in this workspace because its notes are encrypted.";
+const OFF: &str = "This project's channel is off. A member can turn it on in Aquamarine.";
+const GENERAL_OFF: &str = "The General channel is off. A member can turn it on in Aquamarine.";
+const READ_ONLY: &str = "This project is archived, so its channel is read only.";
+const TOO_FAST: &str = "You posted 30 messages in the last minute. Wait a minute, then try again.";
+const ALONE: &str = "Agents have posted 20 messages in this thread with no member between them. \
+     You can post here again after a member writes.";
+
+pub(crate) fn refused(message: impl Into<String>) -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+}
+
+/// How a channel is named to clients: its project's id, or [`GENERAL`].
+pub(crate) fn key(project: Option<Uuid>) -> String {
+    project.map_or_else(|| GENERAL.to_string(), |id| id.to_string())
+}
+
+/// Who writes or reads, always taken from the session.
+pub(crate) struct Who {
+    /// `channel_messages.author_kind`.
+    pub(crate) kind: &'static str,
+    /// The member, the agent Aquamarine runs, or the member that an outside
+    /// agent is signed in for.
+    pub(crate) user: Uuid,
+    pub(crate) name: String,
+    /// An outside agent's app; empty for the others.
+    pub(crate) client: String,
+    pub(crate) session: String,
+}
+
+impl Who {
+    fn member(ctx: &ChannelsCtx) -> Self {
+        Self {
+            kind: "member",
+            user: ctx.user.id,
+            name: ctx.user.name.clone(),
+            client: String::new(),
+            session: String::new(),
+        }
+    }
+}
+
+/// Has an agent's writes follow each other, so that two at the same moment
+/// count one another and a repeat finds the first.
+pub(crate) async fn lock(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+) -> Result<(), sqlx::Error> {
+    let key = format!("channels:{account}:{}:{}", who.user, who.client);
+    client_ids::xact_lock(conn, &key).await
+}
+
+pub(crate) async fn refuse_encrypted(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<(), ApiError> {
+    match sealed::current_version(conn, account, "pages").await? {
+        Some(_) => Err(refused(ENCRYPTED)),
+        None => Ok(()),
+    }
+}
+
+/// A channel that is on.
+pub(crate) struct Channel {
+    pub(crate) id: Uuid,
+    pub(crate) project: Option<Uuid>,
+    last_number: i64,
+}
+
+/// The project that `key` names, `None` for General, and whether it is
+/// archived. Held until the transaction ends, so that archiving it waits.
+async fn project_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    key: &str,
+) -> Result<Option<(Uuid, bool)>, ApiError> {
+    if key == GENERAL {
+        return Ok(None);
+    }
+    let id = Uuid::parse_str(key).map_err(|_| ApiError::not_found())?;
+    let id = identity::project_for_task(conn, account, id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let archived: Option<bool> = sqlx::query_scalar(
+        "SELECT archived_at IS NOT NULL FROM projects WHERE account_id = $1 AND id = $2 FOR SHARE",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(Some((id, archived.ok_or_else(ApiError::not_found)?)))
+}
+
+/// The channel `key` of `account`, when it is on and, for a write, not read
+/// only.
+pub(crate) async fn open(
+    conn: &mut PgConnection,
+    account: Uuid,
+    key: &str,
+    writes: bool,
+) -> Result<Channel, ApiError> {
+    refuse_encrypted(conn, account).await?;
+    let project = project_of(conn, account, key).await?;
+    if project.is_none() {
+        sqlx::query(
+            "INSERT INTO channels (account_id, enabled, created_at) \
+             SELECT $1, true, $2 WHERE NOT EXISTS \
+             (SELECT 1 FROM channels WHERE account_id = $1 AND project_id IS NULL) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(account)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+    }
+    let found: Option<(Uuid, i64)> = sqlx::query_as(
+        "SELECT id, last_number FROM channels WHERE account_id = $1 \
+         AND project_id IS NOT DISTINCT FROM $2 AND enabled",
+    )
+    .bind(account)
+    .bind(project.map(|(id, _)| id))
+    .fetch_optional(conn)
+    .await?;
+    let Some((id, last_number)) = found else {
+        return Err(refused(if project.is_some() { OFF } else { GENERAL_OFF }));
+    };
+    if writes && project.is_some_and(|(_, archived)| archived) {
+        return Err(refused(READ_ONLY));
+    }
+    Ok(Channel {
+        id,
+        project: project.map(|(id, _)| id),
+        last_number,
+    })
+}
+
+/// Tells open apps and waiting agents, once the transaction commits.
+async fn tell(
+    conn: &mut PgConnection,
+    account: Uuid,
+    project: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_notify($1, $2)")
+        .bind(live::CHANNEL)
+        .bind(json!({ "kind": "channel", "account": account, "project": project }).to_string())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Messages
+
+/// `$1`, `$2` and `$3` are the reader's user, app and session.
+const OWN: &str = "(m.author_id, m.client, m.session) IS NOT DISTINCT FROM ($1, $2, $3)";
+/// Whether a message concerns the reader: it names them, or it is in a thread
+/// that they wrote in before.
+const CONCERNS: &str = "(EXISTS (SELECT 1 FROM channel_mentions x WHERE x.message_id = m.id \
+       AND x.user_id = $1 AND x.client = $2 AND (x.session IS NULL OR x.session = $3)) \
+     OR (m.thread_id IS NOT NULL AND EXISTS (SELECT 1 FROM channel_messages w \
+       WHERE w.channel_id = m.channel_id AND (w.id = m.thread_id OR w.thread_id = m.thread_id) \
+       AND w.number < m.number AND w.author_id = $1 AND w.client = $2 AND w.session = $3)))";
+
+#[derive(FromRow)]
+struct Message {
+    id: Uuid,
+    channel_id: Uuid,
+    project_id: Option<Uuid>,
+    number: i64,
+    author_kind: String,
+    author_id: Option<Uuid>,
+    author_name: String,
+    client: String,
+    session: String,
+    body: String,
+    thread_id: Option<Uuid>,
+    task_id: Option<Uuid>,
+    created_at: NaiveDateTime,
+    mentions: Vec<String>,
+    concerns: bool,
+}
+
+/// The messages that `rest` picks, which may bind from `$4` on.
+fn select(rest: &str) -> String {
+    format!(
+        "SELECT m.id, m.channel_id, c.project_id, m.number, m.author_kind, m.author_id, \
+         m.author_name, m.client, m.session, m.body, m.thread_id, m.task_id, m.created_at, \
+         ARRAY(SELECT n.name FROM channel_mentions n WHERE n.message_id = m.id ORDER BY n.name) \
+           AS mentions, \
+         NOT ({OWN}) AND {CONCERNS} AS concerns \
+         FROM channel_messages m JOIN channels c ON c.id = m.channel_id {rest}"
+    )
+}
+
+impl Message {
+    fn json(&self, zone: Tz) -> Value {
+        let mut author = if self.author_kind == "client" {
+            json!({ "kind": "agent", "name": self.client, "member": self.author_name })
+        } else {
+            json!({ "kind": self.author_kind, "name": self.author_name })
+        };
+        author["user_id"] = json!(self.author_id);
+        if !self.session.is_empty() {
+            author["session"] = json!(self.session);
+        }
+        json!({
+            "id": self.id,
+            "channel": key(self.project_id),
+            "number": self.number,
+            "author": author,
+            "text": self.body,
+            "thread": self.thread_id,
+            "task_id": self.task_id,
+            "mentions": self.mentions,
+            "concerns_you": self.concerns,
+            "at": time::json(self.created_at, zone),
+        })
+    }
+}
+
+async fn message(conn: &mut PgConnection, who: &Who, id: Uuid) -> Result<Message, sqlx::Error> {
+    sqlx::query_as(&select("WHERE m.id = $4"))
+        .bind(who.user)
+        .bind(&who.client)
+        .bind(&who.session)
+        .bind(id)
+        .fetch_one(conn)
+        .await
+}
+
+#[derive(Default)]
+pub(crate) struct Draft {
+    pub(crate) text: String,
+    /// A message of the thread, or a task.
+    pub(crate) thread: Option<Uuid>,
+    pub(crate) task: Option<Uuid>,
+    pub(crate) request_id: Option<String>,
+}
+
+impl Draft {
+    pub(crate) fn new(
+        text: &str,
+        thread: Option<&Value>,
+        task: Option<&Value>,
+        request_id: Option<&Value>,
+    ) -> Result<Self, ApiError> {
+        // Postgres keeps no NUL in text.
+        let text = text.replace('\0', "").trim().to_string();
+        if text.is_empty() {
+            return Err(refused("Write a message."));
+        }
+        if text.chars().count() > MAX_CHARS {
+            return Err(refused("A message can have at most 8,000 characters."));
+        }
+        let request_id = request_id
+            .map(params::to_s)
+            .map(|id| id.replace('\0', ""))
+            .filter(|id| !id.trim().is_empty());
+        if request_id
+            .as_ref()
+            .is_some_and(|id| id.chars().count() > MAX_REQUEST_ID)
+        {
+            return Err(refused("request_id can have at most 100 characters."));
+        }
+        Ok(Self {
+            text,
+            thread: id_in(thread, "thread")?,
+            task: id_in(task, "task")?,
+            request_id,
+        })
+    }
+}
+
+/// The id in an argument that may be left out.
+pub(crate) fn id_in(sent: Option<&Value>, name: &str) -> Result<Option<Uuid>, ApiError> {
+    let text = sent.map(params::to_s).unwrap_or_default();
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    Uuid::parse_str(text)
+        .map(Some)
+        .map_err(|_| refused(format!("{name} is not an id.")))
+}
+
+/// Whether a message in `channel` may be about `task`: any of the workspace's
+/// in General, else one of the project's.
+async fn has_task(
+    conn: &mut PgConnection,
+    account: Uuid,
+    channel: &Channel,
+    task: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE account_id = $1 AND id = $2 \
+         AND ($3::uuid IS NULL OR project_id = $3))",
+    )
+    .bind(account)
+    .bind(task)
+    .bind(channel.project)
+    .fetch_one(conn)
+    .await
+}
+
+/// Adds a message to `channel`, which [`open`] answered for a write, after
+/// [`lock`]. The answer says whether it is new: a `request_id` sent again
+/// answers the message it made first.
+pub(crate) async fn post(
+    conn: &mut PgConnection,
+    account: Uuid,
+    channel: &Channel,
+    who: &Who,
+    draft: Draft,
+    zone: Tz,
+) -> Result<(Value, bool), ApiError> {
+    if draft.request_id.is_some() {
+        let first: Option<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT id, channel_id FROM channel_messages WHERE account_id = $1 AND author_id = $2 \
+             AND client = $3 AND session = $4 AND request_id = $5",
+        )
+        .bind(account)
+        .bind(who.user)
+        .bind(&who.client)
+        .bind(&who.session)
+        .bind(&draft.request_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        match first {
+            Some((id, at)) if at == channel.id => {
+                return Ok((message(conn, who, id).await?.json(zone), false));
+            }
+            Some(_) => {
+                return Err(refused("You used this request_id in another channel."));
+            }
+            None => {}
+        }
+    }
+    let now = time::now();
+    let agent = who.kind != "member";
+    if agent {
+        let posted: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM channel_messages WHERE author_id = $1 AND client = $2 \
+             AND created_at > $3 AND account_id = $4",
+        )
+        .bind(who.user)
+        .bind(&who.client)
+        .bind(now - TimeDelta::minutes(1))
+        .bind(account)
+        .fetch_one(&mut *conn)
+        .await?;
+        if posted >= PER_MINUTE {
+            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, TOO_FAST));
+        }
+    }
+    let mut task = draft.task;
+    let thread = match draft.thread {
+        None => None,
+        Some(id) => {
+            let root: Option<Uuid> = sqlx::query_scalar(
+                "SELECT COALESCE(thread_id, id) FROM channel_messages \
+                 WHERE channel_id = $1 AND id = $2",
+            )
+            .bind(channel.id)
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?;
+            if root.is_none() {
+                if !has_task(conn, account, channel, id).await? {
+                    return Err(refused("This channel has no such thread."));
+                }
+                task = task.or(Some(id));
+            }
+            Some(root.unwrap_or(id))
+        }
+    };
+    if let Some(id) = task
+        && !has_task(conn, account, channel, id).await?
+    {
+        return Err(refused("This channel's project has no such task."));
+    }
+    // Held until the message commits: a reader who sees a number has seen
+    // every lower one.
+    let number: i64 = sqlx::query_scalar(
+        "UPDATE channels SET last_number = last_number + 1 WHERE id = $1 RETURNING last_number",
+    )
+    .bind(channel.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if agent && let Some(thread) = thread {
+        let alone: i64 = sqlx::query_scalar(
+            "WITH thread AS (SELECT number, author_kind FROM channel_messages \
+               WHERE channel_id = $1 AND (id = $2 OR thread_id = $2)) \
+             SELECT count(*) FROM thread WHERE number > \
+               COALESCE((SELECT max(number) FROM thread WHERE author_kind = 'member'), 0)",
+        )
+        .bind(channel.id)
+        .bind(thread)
+        .fetch_one(&mut *conn)
+        .await?;
+        if alone >= AGENTS_ALONE {
+            return Err(refused(ALONE));
+        }
+    }
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO channel_messages (account_id, channel_id, number, author_kind, author_id, \
+         author_name, client, session, body, thread_id, task_id, request_id, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
+    )
+    .bind(account)
+    .bind(channel.id)
+    .bind(number)
+    .bind(who.kind)
+    .bind(who.user)
+    .bind(&who.name)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(&draft.text)
+    .bind(thread)
+    .bind(task)
+    .bind(&draft.request_id)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    for named in mentioned(&draft.text, &handles(conn, account, channel, who).await?) {
+        sqlx::query(
+            "INSERT INTO channel_mentions (message_id, user_id, client, session, name) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(id)
+        .bind(named.user)
+        .bind(&named.client)
+        .bind(&named.session)
+        .bind(&named.name)
+        .execute(&mut *conn)
+        .await?;
+    }
+    if agent {
+        place(conn, channel, who).await?;
+    }
+    tell(conn, account, channel.project).await?;
+    Ok((message(conn, who, id).await?.json(zone), true))
+}
+
+// ---------------------------------------------------------------------------
+// Mentions
+
+/// Someone whom `@name` names.
+struct Handle {
+    name: String,
+    user: Uuid,
+    client: String,
+    session: Option<String>,
+}
+
+/// The names that a message in `channel` may mention: the workspace's members
+/// and agents, then the outside agents that used the channel in the last 30
+/// days, as `@App` or `@App/session`. A name that two share names nobody,
+/// except that an app signed in for several members is the writer's own.
+async fn handles(
+    conn: &mut PgConnection,
+    account: Uuid,
+    channel: &Channel,
+    who: &Who,
+) -> Result<Vec<Handle>, sqlx::Error> {
+    let members = tasks::members(conn, account).await?;
+    let mut handles: Vec<Handle> = Vec::new();
+    for member in &members {
+        let first = member.name.split_whitespace().next().unwrap_or_default();
+        for name in [member.name.trim(), first] {
+            let names = tasks::member_named(&members, name);
+            if names.is_some_and(|named| named.user_id == member.user_id)
+                && !handles.iter().any(|h| same(&h.name, name))
+            {
+                handles.push(Handle {
+                    name: name.to_string(),
+                    user: member.user_id,
+                    client: String::new(),
+                    session: None,
+                });
+            }
+        }
+    }
+    let apps: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT reader_id, client, session FROM channel_places \
+         WHERE channel_id = $1 AND client <> '' AND used_at > $2 \
+         ORDER BY reader_id <> $3, reader_id, client, session",
+    )
+    .bind(channel.id)
+    .bind(time::now() - TimeDelta::days(30))
+    .bind(who.user)
+    .fetch_all(conn)
+    .await?;
+    let taken = handles.len();
+    for (user, client, session) in &apps {
+        // The writer's own come first.
+        let shared = *user != who.user && {
+            let mut same_app = apps.iter().filter(|(_, other, _)| same(other, client));
+            same_app.any(|(other, ..)| other != user)
+        };
+        // An app can't take a member's or an agent's name.
+        if shared || handles[..taken].iter().any(|h| same(&h.name, client)) {
+            continue;
+        }
+        let whole = (client.clone(), None);
+        let one = (format!("{client}/{session}"), Some(session.clone()));
+        for (name, session) in [whole, one] {
+            let empty = session.as_deref() == Some("");
+            if !empty && !handles.iter().any(|h| same(&h.name, &name)) {
+                handles.push(Handle {
+                    name,
+                    user: *user,
+                    client: client.clone(),
+                    session,
+                });
+            }
+        }
+    }
+    // The longest first, so that "@Ana Lima" is not "@Ana".
+    handles.sort_by_key(|h| std::cmp::Reverse(h.name.chars().count()));
+    Ok(handles)
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.chars().flat_map(char::to_lowercase))
+}
+
+/// What follows `name` in `text` when `text` starts with it, in any case.
+fn after<'t>(text: &'t str, name: &str) -> Option<&'t str> {
+    let mut rest = text.chars();
+    for wanted in name.chars() {
+        if !rest.next()?.to_lowercase().eq(wanted.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(rest.as_str())
+}
+
+fn mentioned<'h>(text: &str, handles: &'h [Handle]) -> Vec<&'h Handle> {
+    let mut found: Vec<&Handle> = Vec::new();
+    let mut before = ' ';
+    for (at, c) in text.char_indices() {
+        let starts = c == '@' && !before.is_alphanumeric();
+        before = c;
+        if !starts {
+            continue;
+        }
+        let named = handles.iter().find(|h| {
+            after(&text[at + 1..], &h.name).is_some_and(|rest| {
+                let mut rest = rest.chars();
+                match rest.next() {
+                    // "@App/other" names a session that isn't here.
+                    Some('/') => !rest.next().is_some_and(char::is_alphanumeric),
+                    Some(next) => !next.is_alphanumeric(),
+                    None => true,
+                }
+            })
+        });
+        if let Some(named) = named
+            && !found.iter().any(|h| std::ptr::eq(*h, named))
+            && found.len() < MAX_MENTIONS
+        {
+            found.push(named);
+        }
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+
+/// The reader's place in `channel`, held until the transaction ends. A new
+/// one starts [`PAGE`] messages back, and is told of none of them.
+async fn place(conn: &mut PgConnection, channel: &Channel, who: &Who) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO channel_places (channel_id, reader_id, client, session, read_to, heard_to, \
+         used_at) VALUES ($1, $2, $3, $4, GREATEST($5 - $6, 0), $5, $7) \
+         ON CONFLICT (channel_id, reader_id, client, session) DO UPDATE SET used_at = $7 \
+         RETURNING read_to",
+    )
+    .bind(channel.id)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(channel.last_number)
+    .bind(PAGE)
+    .bind(time::now())
+    .fetch_one(conn)
+    .await
+}
+
+/// Where a page starts: after a message's number, or before one.
+enum Start {
+    After(i64),
+    Before(i64),
+}
+
+/// At most `limit` messages of `channel`, oldest first, the last one's number
+/// and whether there are more in that direction.
+async fn page(
+    conn: &mut PgConnection,
+    channel: &Channel,
+    who: &Who,
+    from: Start,
+    thread: Option<Uuid>,
+    limit: i64,
+) -> Result<(Vec<Message>, bool), sqlx::Error> {
+    let (number, side, order) = match from {
+        Start::After(number) => (number, ">", "ASC"),
+        Start::Before(number) => (number, "<", "DESC"),
+    };
+    let limit = limit.clamp(1, PAGE);
+    let mut found: Vec<Message> = sqlx::query_as(&select(&format!(
+        "WHERE m.channel_id = $4 AND m.number {side} $5 \
+         AND ($6::uuid IS NULL OR m.id = $6 OR m.thread_id = $6) \
+         ORDER BY m.number {order} LIMIT $7"
+    )))
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(channel.id)
+    .bind(number)
+    .bind(thread)
+    .bind(limit + 1)
+    .fetch_all(conn)
+    .await?;
+    let mut chars = 0;
+    let fits = found
+        .iter()
+        .take(usize::try_from(limit).unwrap_or(1))
+        .take_while(|m| {
+            chars += m.body.chars().count();
+            chars <= PAGE_CHARS
+        })
+        .count();
+    let more = found.len() > fits;
+    found.truncate(fits);
+    if side == "<" {
+        found.reverse();
+    }
+    Ok((found, more))
+}
+
+fn limit_of(sent: Option<&Value>) -> i64 {
+    sent.and_then(params::integer).unwrap_or(PAGE)
+}
+
+fn listed(found: &[Message], zone: Tz) -> Vec<Value> {
+    found.iter().map(|m| m.json(zone)).collect()
+}
+
+/// An agent's read of `channel`: from its place, which moves past what the
+/// answer holds, or after the number it sends, which also moves it there. A
+/// thread is read whole and moves nothing.
+pub(crate) async fn read(
+    conn: &mut PgConnection,
+    channel: &Channel,
+    who: &Who,
+    args: &Map<String, Value>,
+    zone: Tz,
+) -> Result<Value, ApiError> {
+    let place = place(conn, channel, who).await?;
+    let thread = id_in(args.get("thread"), "thread")?;
+    let sent = args.get("after").and_then(params::integer);
+    let after = match (sent, thread) {
+        (Some(after), _) => after.max(0),
+        (None, Some(_)) => 0,
+        (None, None) => place,
+    };
+    let limit = limit_of(args.get("limit"));
+    let (found, more) = page(conn, channel, who, Start::After(after), thread, limit).await?;
+    if thread.is_none() {
+        // A message that came since `open` is in `found`, and a number past
+        // the last message would skip those to come.
+        let to = found
+            .last()
+            .map_or(after.min(channel.last_number), |m| m.number);
+        sqlx::query(
+            "UPDATE channel_places SET read_to = GREATEST(read_to, $5) WHERE channel_id = $1 \
+             AND reader_id = $2 AND client = $3 AND session = $4",
+        )
+        .bind(channel.id)
+        .bind(who.user)
+        .bind(&who.client)
+        .bind(&who.session)
+        .bind(to)
+        .execute(conn)
+        .await?;
+    }
+    Ok(json!({
+        "channel": key(channel.project),
+        "messages": listed(&found, zone),
+        "more": more,
+    }))
+}
+
+/// The channels that are on, of projects that are not merged into others.
+fn shown() -> String {
+    format!(
+        "c.enabled AND (c.project_id IS NULL OR EXISTS (SELECT 1 FROM projects \
+         WHERE projects.id = c.project_id AND {PROJECT_SHOWN}))"
+    )
+}
+
+/// The channels that are on, for an agent: each one's unread count, and its
+/// project's name for one that may read projects.
+pub(crate) async fn on(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    names: bool,
+) -> Result<Value, ApiError> {
+    // Makes the row of General.
+    match open(conn, account, GENERAL, false).await {
+        Err(error) if error.body()["error"] != json!(GENERAL_OFF) => return Err(error),
+        _ => {}
+    }
+    let found: Vec<(Option<Uuid>, Option<String>, bool, i64)> = sqlx::query_as(&format!(
+        "SELECT c.project_id, p.name, p.archived_at IS NOT NULL, \
+         (SELECT count(*) FROM (SELECT 1 FROM channel_messages m WHERE m.channel_id = c.id \
+           AND m.number > COALESCE(r.read_to, c.last_number - {PAGE}) AND NOT ({OWN}) \
+           LIMIT {MAX_UNREAD}) unread) \
+         FROM channels c LEFT JOIN projects p ON p.id = c.project_id \
+         LEFT JOIN channel_places r ON r.channel_id = c.id AND r.reader_id = $1 \
+           AND r.client = $2 AND r.session = $3 \
+         WHERE c.account_id = $4 AND {} ORDER BY c.project_id IS NOT NULL, p.position, p.id",
+        shown()
+    ))
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(account)
+    .fetch_all(conn)
+    .await?;
+    let channels: Vec<Value> = found
+        .into_iter()
+        .map(|(project, name, read_only, unread)| {
+            let mut channel =
+                json!({ "channel": key(project), "read_only": read_only, "unread": unread });
+            if names {
+                channel["name"] = json!(name.unwrap_or_else(|| "General".into()));
+            }
+            channel
+        })
+        .collect();
+    Ok(json!({ "channels": channels }))
+}
+
+/// The new messages that concern an agent, at most 20, in every channel it
+/// has a place in. A wait answers each once; a read still has them.
+pub(crate) async fn concerning(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    zone: Tz,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let found: Vec<Message> = sqlx::query_as(&select(&format!(
+        "JOIN channel_places r ON r.channel_id = m.channel_id AND r.reader_id = $1 \
+           AND r.client = $2 AND r.session = $3 \
+         WHERE c.account_id = $4 AND {} AND m.number > GREATEST(r.read_to, r.heard_to) \
+         AND NOT ({OWN}) AND {CONCERNS} ORDER BY m.channel_id, m.number LIMIT 20",
+        shown()
+    )))
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    for channel in found.chunk_by(|a, b| a.channel_id == b.channel_id) {
+        let last = &channel[channel.len() - 1];
+        sqlx::query(
+            "UPDATE channel_places SET heard_to = GREATEST(heard_to, $5), used_at = $6 \
+             WHERE channel_id = $1 AND reader_id = $2 AND client = $3 AND session = $4",
+        )
+        .bind(last.channel_id)
+        .bind(who.user)
+        .bind(&who.client)
+        .bind(&who.session)
+        .bind(last.number)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(listed(&found, zone))
+}
+
+/// How many new messages concern `client` signed in for `user`, in the
+/// sessions of it that used a channel in the last day.
+pub(crate) async fn unread_of(
+    pool: &PgPool,
+    account: Uuid,
+    user: Uuid,
+    client: &str,
+) -> Result<i64, ApiError> {
+    let mut conn = pool.acquire().await?;
+    let sessions: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT r.session FROM channel_places r JOIN channels c ON c.id = r.channel_id \
+         WHERE c.account_id = $1 AND r.reader_id = $2 AND r.client = $3 AND r.used_at > $4 \
+         ORDER BY r.session LIMIT 20",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(client)
+    .bind(time::now() - TimeDelta::days(1))
+    .fetch_all(&mut *conn)
+    .await?;
+    if sessions.is_empty() || refuse_encrypted(&mut conn, account).await.is_err() {
+        return Ok(0);
+    }
+    let mut unread: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+    for session in sessions {
+        let found: Vec<Uuid> = sqlx::query_scalar(&format!(
+            "SELECT m.id FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
+             JOIN channel_places r ON r.channel_id = m.channel_id AND r.reader_id = $1 \
+               AND r.client = $2 AND r.session = $3 \
+             WHERE c.account_id = $4 AND {} AND m.number > GREATEST(r.read_to, r.heard_to) \
+             AND NOT ({OWN}) AND {CONCERNS} LIMIT {MAX_UNREAD}",
+            shown()
+        ))
+        .bind(user)
+        .bind(client)
+        .bind(&session)
+        .bind(account)
+        .fetch_all(&mut *conn)
+        .await?;
+        unread.extend(found);
+    }
+    Ok(i64::try_from(unread.len()).unwrap_or(i64::MAX))
+}
+
+/// Takes a member who leaves out of the channels. Their messages stay; their
+/// agents' claims lapse now, so another agent can take the tasks.
+pub(crate) async fn member_left(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE task_claims SET expires_at = LEAST(expires_at, $3), told = true \
+         WHERE account_id = $1 AND holder_id = $2 AND ended_at IS NULL",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "DELETE FROM channel_places WHERE reader_id = $2 \
+         AND channel_id IN (SELECT id FROM channels WHERE account_id = $1)",
+    )
+    .bind(account)
+    .bind(user)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Every channel of the workspace with its messages, for the export.
+pub(crate) async fn exported(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let channels: Vec<(Uuid, Option<Uuid>, bool)> = sqlx::query_as(
+        "SELECT id, project_id, enabled FROM channels WHERE account_id = $1 ORDER BY created_at, id",
+    )
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = Vec::with_capacity(channels.len());
+    for (id, project, enabled) in channels {
+        let messages: Vec<Message> =
+            sqlx::query_as(&select("WHERE m.channel_id = $4 ORDER BY m.number"))
+                .bind(None::<Uuid>)
+                .bind("")
+                .bind("")
+                .bind(id)
+                .fetch_all(&mut *conn)
+                .await?;
+        let messages: Vec<Value> = messages
+            .iter()
+            .map(|m| {
+                let mut message = m.json(zone);
+                if let Some(fields) = message.as_object_mut() {
+                    fields.remove("channel");
+                    fields.remove("concerns_you");
+                }
+                message
+            })
+            .collect();
+        out.push(json!({ "project_id": project, "on": enabled, "messages": messages }));
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+
+/// A token, an extension or a run has the MCP tools, where it writes as
+/// itself and not as the member.
+fn app_only(ctx: &ChannelsCtx) -> Result<(), ApiError> {
+    if ctx.session.app() {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(
+            "only the app's own session uses these routes; an agent has the MCP tools",
+        ))
+    }
+}
+
+/// `GET /channels`: General, then each project's channel, also those that are
+/// off, with how many messages the member has not read, at most 100.
+async fn index(ctx: ChannelsCtx, State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    app_only(&ctx)?;
+    let mut conn = state.pool.acquire().await?;
+    refuse_encrypted(&mut conn, ctx.account.id).await?;
+    Ok(Json(json!(list(&mut conn, &ctx, None).await?)))
+}
+
+/// The channels of `GET /channels`, or only the one `key` names.
+async fn list(
+    conn: &mut PgConnection,
+    ctx: &ChannelsCtx,
+    key_of: Option<&str>,
+) -> Result<Vec<Value>, ApiError> {
+    type Row = (
+        Option<Uuid>,
+        Option<String>,
+        bool,
+        bool,
+        Option<Uuid>,
+        i64,
+        i64,
+    );
+    let found: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT p.id, p.name, p.archived_at IS NOT NULL, COALESCE(c.enabled, p.id IS NULL), \
+         c.turned_on_by, COALESCE(c.last_number, 0), \
+         (SELECT count(*) FROM (SELECT 1 FROM channel_messages m WHERE m.channel_id = c.id \
+           AND c.enabled AND m.number > COALESCE(r.read_to, 0) \
+           AND NOT ({OWN}) LIMIT {MAX_UNREAD}) unread) \
+         FROM (SELECT NULL::uuid AS id, NULL::text AS name, NULL::timestamp AS archived_at, \
+             0 AS position \
+           UNION ALL SELECT id, name, archived_at, position FROM projects \
+             WHERE account_id = $4 AND {PROJECT_SHOWN}) p \
+         LEFT JOIN channels c ON c.account_id = $4 AND c.project_id IS NOT DISTINCT FROM p.id \
+         LEFT JOIN channel_places r ON r.channel_id = c.id AND r.reader_id = $1 \
+           AND r.client = $2 AND r.session = $3 \
+         ORDER BY p.id IS NOT NULL, p.position, p.id"
+    ))
+    .bind(ctx.user.id)
+    .bind("")
+    .bind("")
+    .bind(ctx.account.id)
+    .fetch_all(conn)
+    .await?;
+    Ok(found
+        .into_iter()
+        .filter(|row| key_of.is_none_or(|wanted| key(row.0) == wanted))
+        .map(|(project, name, archived, on, by, last, unread)| {
+            json!({
+                "id": key(project),
+                "project_id": project,
+                "name": name.unwrap_or_else(|| "General".into()),
+                "on": on,
+                "read_only": archived,
+                "turned_on_by": by,
+                "last_number": last,
+                "unread": unread,
+            })
+        })
+        .collect())
+}
+
+/// `PUT /channels/:id` with `on`: turns the channel on or off, and keeps who
+/// turned it on. Its messages stay while it is off.
+async fn switch(
+    ctx: ChannelsCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    app_only(&ctx)?;
+    let account = ctx.account.id;
+    let on = params
+        .get("on")
+        .and_then(params::boolean)
+        .ok_or_else(params::bad_request)?;
+    let mut tx = state.pool.begin().await?;
+    refuse_encrypted(&mut tx, account).await?;
+    let project = project_of(&mut tx, account, &id).await?;
+    if project.is_some_and(|(_, archived)| archived) {
+        return Err(refused(READ_ONLY));
+    }
+    let project = project.map(|(id, _)| id);
+    // One at a time, so that the first of two members who turn it on is kept.
+    client_ids::xact_lock(&mut tx, &format!("channel:{account}:{}", key(project))).await?;
+    let changed = sqlx::query(
+        "UPDATE channels SET enabled = $3, turned_on_by = CASE WHEN $3 THEN $4 END, \
+         turned_on_at = CASE WHEN $3 THEN $5::timestamp END \
+         WHERE account_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND enabled <> $3",
+    )
+    .bind(account)
+    .bind(project)
+    .bind(on)
+    .bind(ctx.user.id)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    // General is on without a row, and a project's channel is off without one.
+    if changed == 0 && on == project.is_some() {
+        sqlx::query(
+            "INSERT INTO channels (account_id, project_id, enabled, turned_on_by, turned_on_at, \
+             created_at) SELECT $1, $2, $3, CASE WHEN $3 THEN $4::uuid END, \
+             CASE WHEN $3 THEN $5::timestamp END, $5 WHERE NOT EXISTS (SELECT 1 FROM channels \
+             WHERE account_id = $1 AND project_id IS NOT DISTINCT FROM $2) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(account)
+        .bind(project)
+        .bind(on)
+        .bind(ctx.user.id)
+        .bind(time::now())
+        .execute(&mut *tx)
+        .await?;
+    }
+    tell(&mut tx, account, project).await?;
+    let channel = list(&mut tx, &ctx, Some(&key(project))).await?.pop();
+    tx.commit().await?;
+    channel.map(Json).ok_or_else(ApiError::not_found)
+}
+
+/// `GET /channels/:id/messages`: at most `limit` (50) messages, oldest first:
+/// those `after` a number, those just `before` one, or the newest. `more` says
+/// whether that side has others. With `thread`, only that thread's.
+async fn messages(
+    ctx: ChannelsCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    app_only(&ctx)?;
+    let number = |name: &str| params.get(name).and_then(params::integer);
+    let from = match (number("after"), number("before")) {
+        (Some(after), _) => Start::After(after),
+        (None, before) => Start::Before(before.unwrap_or(i64::MAX)),
+    };
+    let thread = id_in(params.get("thread"), "thread")?;
+    let limit = limit_of(params.get("limit"));
+    let mut tx = state.pool.begin().await?;
+    let channel = open(&mut tx, ctx.account.id, &id, false).await?;
+    let who = Who::member(&ctx);
+    let (found, more) = page(&mut tx, &channel, &who, from, thread, limit).await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({ "messages": listed(&found, ctx.zone), "more": more }),
+    ))
+}
+
+/// `POST /channels/:id/messages` with `text` and optionally `thread`, `task`
+/// and `request_id`: 201 with the message, or 200 with the one that the same
+/// `request_id` made before.
+async fn write(
+    ctx: ChannelsCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    app_only(&ctx)?;
+    let account = ctx.account.id;
+    let draft = Draft::new(
+        &params.text("text"),
+        params.get("thread"),
+        params.get("task"),
+        params.get("request_id"),
+    )?;
+    let who = Who::member(&ctx);
+    let mut tx = state.pool.begin().await?;
+    lock(&mut tx, account, &who).await?;
+    let channel = open(&mut tx, account, &id, true).await?;
+    let (message, new) = post(&mut tx, account, &channel, &who, draft, ctx.zone).await?;
+    tx.commit().await?;
+    let status = if new {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(message)))
+}
+
+/// `POST /channels/:id/read` with `number`: the member has read up to that
+/// message. A lower number than before changes nothing.
+async fn mark_read(
+    ctx: ChannelsCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    app_only(&ctx)?;
+    let number = params
+        .get("number")
+        .and_then(params::integer)
+        .ok_or_else(params::bad_request)?;
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    let channel = open(&mut tx, account, &id, false).await?;
+    sqlx::query(
+        "INSERT INTO channel_places AS r (channel_id, reader_id, read_to, used_at) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (channel_id, reader_id, client, session) \
+         DO UPDATE SET read_to = GREATEST(r.read_to, $3), used_at = $4",
+    )
+    .bind(channel.id)
+    .bind(ctx.user.id)
+    .bind(number.clamp(0, channel.last_number))
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    // The member's other devices show the new count.
+    tell(&mut tx, account, channel.project).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}

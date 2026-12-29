@@ -353,6 +353,8 @@ pub(crate) async fn remove(
         .await?;
     let mut changes = Changes::new(account);
     unassign(&mut *tx, account, user, &mut changes).await?;
+    // Before the change log's lock, which an agent's finish takes last.
+    super::channels::member_left(&mut *tx, account, user).await?;
     // Their agents here go with them.
     let agents: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM users WHERE account_id = $1 AND is_agent AND owner_id = $2",
