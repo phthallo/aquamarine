@@ -13,6 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use aquamarine_core::memory;
 use aquamarine_core::note_search::unspaced;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -944,7 +945,8 @@ const SECRET_DIGITS: usize = 12;
 /// Whether `line` looks like it holds a secret, which no provider is sent.
 fn secret(line: &str) -> bool {
     let mut digits = 0;
-    let number = line.chars().any(|c| {
+    // The id in a link to a record can have as many digits.
+    let number = memory::without_links(line).chars().any(|c| {
         if c.is_numeric() {
             digits += 1;
         } else if !c.is_whitespace() && c != '-' {
