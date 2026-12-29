@@ -5,6 +5,7 @@ import { createSignal, untrack } from "solid-js";
 import { ApiError, Superseded } from "./api";
 import type { Store } from "./store";
 import type { TrayAnswer } from "./screens/today_tray";
+import type { TrayOffer } from "./extensions/host";
 import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
 import { followUps, refreshAgentCards, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
@@ -59,50 +60,12 @@ export function heldSets(store: Store): AiAction[][] {
   return [...sets.values()];
 }
 
-// Sets grouped by the agent that proposed them, or for a workflow of no
-// agent by the workflow, in the order each first shows; the rest (the AI,
-// MCP clients, booking requests) come first, under no heading, so nothing
-// time-sensitive folds away. Each group carries the sets the Reviewer
-// held back from it, and its workflows paused or stopped at the AI limit.
-// The Stuck detector's tasks and Waiting-on's follow-ups (`task_agents.ts`)
-// join their agent's group. `kept`: groups that stay though they have
-// nothing left, such as one showing a Dismissed line with Undo.
-// `workflow`: the group is a plain workflow's, keyed by its name.
+// The agent whose run made a change, or for a workflow of no agent the
+// workflow, keyed by its name.
 export type AgentRef = { id: string; name: string; workflow?: boolean };
-const workflowRef = (name: string): AgentRef => ({ id: `workflow:${name}`, name, workflow: true });
+export const workflowRef = (name: string): AgentRef => ({ id: `workflow:${name}`, name, workflow: true });
 export const ownerOf = (action: AiAction | undefined): AgentRef | null =>
   action?.agent ?? (action?.workflow_name && !action.booking ? workflowRef(action.workflow_name) : null);
-export interface AgentGroup { agent: AgentRef | null; sets: AiAction[][]; held: AiAction[][]; stuck: StuckTask[]; followUps: FollowUp[]; paused: PausedWorkflow[]; capped: PausedWorkflow[] }
-export interface GroupSources { sets: AiAction[][]; held?: AiAction[][]; stuck?: StuckTask[]; followUps?: FollowUp[]; paused?: PausedWorkflow[]; capped?: PausedWorkflow[]; kept?: (AgentRef | null)[] }
-export function agentGroups(from: GroupSources): AgentGroup[] {
-  const groups = new Map<string, AgentGroup>();
-  const empty = (agent: AgentGroup["agent"]): AgentGroup => ({ agent, sets: [], held: [], stuck: [], followUps: [], paused: [], capped: [] });
-  const none = empty(null);
-  const of = (agent: AgentRef | null | undefined) => {
-    if (!agent) return none;
-    let group = groups.get(agent.id);
-    if (!group) groups.set(agent.id, (group = empty({ id: agent.id, name: agent.name, ...(agent.workflow && { workflow: true }) })));
-    return group;
-  };
-  for (const item of from.stuck ?? []) of(item.agent).stuck.push(item);
-  for (const item of from.followUps ?? []) of(item.agent).followUps.push(item);
-  for (const set of from.sets) of(ownerOf(set[0])).sets.push(set);
-  for (const set of from.held ?? []) of(ownerOf(set[0])).held.push(set);
-  for (const w of from.paused ?? []) of(w.agent ?? workflowRef(w.workflow_name)).paused.push(w);
-  for (const w of from.capped ?? []) of(w.agent ?? workflowRef(w.workflow_name)).capped.push(w);
-  for (const agent of from.kept ?? []) of(agent);
-  return [...(decides(none) || from.kept?.includes(null) ? [none] : []), ...groups.values()];
-}
-
-// `order`: ids of groups already on the page, which keep their places; the
-// others follow, and the group under no heading stays first.
-export function inOrder(groups: AgentGroup[], order: string[]): AgentGroup[] {
-  const at = (g: AgentGroup) => (!g.agent ? -1 : order.includes(g.agent.id) ? order.indexOf(g.agent.id) : order.length);
-  return [...groups].sort((a, b) => at(a) - at(b));
-}
-
-// A group with something to decide; one without has only status.
-export const decides = (g: AgentGroup) => g.sets.length + g.stuck.length + g.followUps.length > 0;
 
 export { hideUntilSent, laterDismissed };
 // The keys of this device's own suggestions in `laterDismissed`, which wait
@@ -116,8 +79,8 @@ export const laterKey = {
   start: (w: { id: string }) => `start:${w.id}`
 };
 
-// One key for each card, which the run (screens/needs_run.tsx) and Tomorrow go
-// by. Those that the server knows are a kind and an id.
+// One key for each card, which its row and Tomorrow go by. Those that the
+// server knows are a kind and an id.
 export const cardKey = {
   ...laterKey,
   changes: ([first]: AiAction[]) => `changes:${first.reply ? first.id : setKey(first)}`,
@@ -307,6 +270,21 @@ export function remoteQuestions(store: Store): RemoteQuestion[] {
   return [...listed, ...kept].filter((q) => awake(store, laterKey.question(q.id)));
 }
 
+// The questions extensions ask, and those that went while the box answers them
+// or has words for them, with the reason in `gone`.
+export function offersOf(store: Store): (TrayOffer & { gone?: string })[] {
+  const host = hostFor(store);
+  if (!host) return [];
+  const listed = host.trayRows(todayOf(store));
+  const typed = [...store.trayDrafts.get(store.keptKey("draft") ?? "")?.answers.values() ?? []];
+  const left = ({ offer, words }: (typeof typed)[number]) => {
+    if (listed.some((o) => laterKey.offer(o) === laterKey.offer(offer))) return false;
+    const at = trayAnswering();
+    return !!words[0]().trim() || (at?.extensionId === offer.extensionId && at.id === offer.id);
+  };
+  return [...listed, ...typed.filter(left).map((t) => ({ ...t.offer, gone: GONE }))];
+}
+
 // Browser tasks that wait for the member's approval or answer.
 export function browserNeeds(store: Store): BrowserNeed[] {
   const { generation, browser } = remote();
@@ -401,7 +379,7 @@ export const PEOPLE = "people";
 // Where a card stands in the one order that every place shows. `late`: the
 // change sets of one agent or workflow after its first three, which let
 // everybody else's cards go first.
-export const RANK = { booking: 0, run: 1, reply: 2, message: 3, stuck: 4, rest: 5, late: 6 } as const;
+const RANK = { booking: 0, run: 1, reply: 2, message: 3, stuck: 4, rest: 5, late: 6 } as const;
 export interface RankedCard { key: string; rank: number }
 const EACH = 3;
 
@@ -443,7 +421,7 @@ export function rankedCards(store: Store): RankedCard[] {
     [RANK.rest, [
       ...[...owners].flatMap(([owner, keys]) => (owner ? keys.slice(0, EACH) : keys)),
       ...workflowsToStart(store).sort((a, b) => b.at.localeCompare(a.at)).map(laterKey.start),
-      ...(host?.trayRows(today).map(laterKey.offer) ?? []),
+      ...offersOf(store).map(laterKey.offer),
       ...(host?.peopleProposals(today).length ? [PEOPLE] : []),
       ...chat.found.filter((f) => !f.added).map(laterKey.found),
       ...chat.toFile.filter((f) => !f.filed).map(laterKey.file),
@@ -466,13 +444,27 @@ export function openNeeds() {
   location.hash = "#/today";
 }
 
-// The run whose question Needs you scrolls to and focuses, once, when its
-// card shows. Set before going to Today.
-export const [questionToShow, setQuestionToShow] = createSignal<string | null>(null);
+// The card, by its key, that Needs you opens once it has it. Set before going
+// to Today.
+export const [cardToShow, setCardToShow] = createSignal<string | null>(null);
+export function showCard(key: string) {
+  setCardToShow(key);
+  openNeeds();
+}
 
-// The question Today's box is answering, picked in Needs you: an extension's,
-// or with `answer` one the AI asked (question_reply.tsx).
+// The question Today's box is answering: an extension's, or with `answer` one
+// the AI asked (question_reply.tsx).
 export const [trayAnswering, setTrayAnswering] = createSignal<{ extensionId: string; id: string; answer?: (store: Store) => TrayAnswer | null } | null>(null);
+
+// A Needs you on screen. `decided` is asked for as the card is pressed or its
+// answer sent, and called once that is done, when another card may show.
+export type Decided = (text: string, undo?: () => Promise<unknown>) => void;
+interface List { shown: () => boolean; decided: (key: string) => Decided }
+export const lists = new Set<List>();
+export const listShown = () => [...lists].find((l) => l.shown());
+
+// A title can hold a record's name in quotes.
+export const quoteTitle = (title: string) => `“${title.replaceAll("“", "‘").replaceAll("”", "’")}”`;
 
 // "99+" past 99; empty at 0, which shows nothing.
 export function countLabel(n: number) {

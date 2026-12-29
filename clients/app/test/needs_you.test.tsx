@@ -11,7 +11,7 @@ import { undoReceipt } from "../src/screens/receipts";
 import { RunsTab } from "../src/screens/workflows/runs_tab";
 import { bulkWithUndo, decideWithUndo } from "../src/ui/proposal-row";
 import { watchFocus } from "../src/focus_return";
-import { dismissQuestion, needsCount, putOff, refreshNeeds, setQuestionToShow, takeBack, waitingCards } from "../src/needs";
+import { dismissQuestion, needsCount, putOff, refreshNeeds, setCardToShow, takeBack, waitingCards } from "../src/needs";
 import { setTitle } from "../src/needs_titles";
 import * as needs from "../src/needs";
 import { needsWords } from "../src/needs_words";
@@ -34,6 +34,13 @@ const task = (id: string, title: string, run_id?: string) => ({ id, run_id, tool
 const question = { kind: "question", id: "r9", at: "2026-11-03T07:00:00Z", workflow_name: "Inbox", question: { text: "Which project?", options: ["Home", "Work"] }, conversation_id: "c9" };
 
 type Fetch = typeof fetch;
+
+// A pane with room for the list and the open card, as CSS decides.
+beforeEach(() => {
+  const css = document.head.appendChild(document.createElement("style"));
+  css.textContent = "[hidden] { display: none !important; } .needs:not([data-compact], [data-none]) { display: grid; }";
+  onTestFinished(() => css.remove());
+});
 
 // The store and Today import these modules late, and would get second copies once a test
 // has reset the modules.
@@ -67,9 +74,19 @@ async function open(more: object[] = [], { fail, changes = [task("a1", "Call the
   };
   onTestFinished(() => { dispose(); el.remove(); store.stop(); });
   const cards = () => [...el.querySelectorAll<HTMLElement>("[data-need]")];
-  return { server, ai, store, storage, el, tab, cards, nav, remount, leave: () => dispose() };
+  const rows = () => [...el.querySelectorAll<HTMLElement>(".needs-row")];
+  // Opens the card whose row has `title`, past the moment in which a press is
+  // taken for one on the card before.
+  const show = async (title: string) => {
+    const row = await vi.waitFor(() => rows().find((r) => r.textContent!.includes(title)) ?? Promise.reject(new Error(`no row ${title}`)));
+    row.click();
+    await settle();
+    return cards()[0];
+  };
+  return { server, ai, store, storage, el, tab, cards, rows, show, nav, remount, leave: () => dispose() };
 }
 
+const settle = () => new Promise((r) => setTimeout(r, 520));
 // The words a node shows, a space between each element's.
 const text = (node: Element | null | undefined) => {
   if (!node) return undefined;
@@ -98,19 +115,22 @@ describe("Needs you", () => {
 
   it("dismisses a question with Undo, and tells the server as the tab is left", async () => {
     const sent: string[] = [];
-    const { el, store, cards, remount } = await open([], undefined, (fetch) => async (url, init) => {
+    const { el, store, cards, rows, remount } = await open([], undefined, (fetch) => async (url, init) => {
       const path = new URL(String(url)).pathname;
       if (!path.endsWith("/dismiss_question")) return fetch(url, init);
       sent.push(`${init?.method} ${path.replace("/api/v1", "")}`);
       return new Response(null, { status: 204 });
     });
     const asked = () => cards().find((c) => c.textContent!.includes("Which project?"));
-    await vi.waitFor(() => expect(cards()).toHaveLength(3));
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    await vi.waitFor(() => expect(asked()).toBeTruthy());
     buttonIn(asked()!, "Dismiss").click();
     await vi.waitFor(() => expect(text(el.querySelector(".needs-done"))).toBe("Dismissed “Which project?” Undo"));
     expect(needsCount(store)).toBe(2);
+    await settle();
     buttonIn(el.querySelector(".needs-done")!, "Undo").click();
     await vi.waitFor(() => expect(asked()).toBeTruthy());
+    await settle();
     expect(needsCount(store)).toBe(3);
     expect(sent).toEqual([]);
     asked()!.focus();
@@ -127,7 +147,7 @@ describe("Needs you", () => {
     ["drops a question whose chat was deleted", 404, 2]
   ])("%s", async (_, status, count) => {
     let sent = 0;
-    const { server, store, cards, remount } = await open([], undefined, (fetch) => async (url, init) => {
+    const { server, store, cards, rows, remount } = await open([], undefined, (fetch) => async (url, init) => {
       if (!String(url).endsWith("/dismiss_question")) return fetch(url, init);
       sent++;
       if (status === 404) server.state.needs = [];
@@ -142,47 +162,40 @@ describe("Needs you", () => {
     await vi.waitFor(() => expect(sent).toBe(1));
     await vi.waitFor(() => expect(needsCount(store)).toBe(count));
     const failed = status !== 404;
-    await vi.waitFor(() => expect(!!asked()).toBe(failed));
+    await vi.waitFor(() => expect(rows().some((r) => r.textContent!.includes("Which project?"))).toBe(failed));
     expect(document.getElementById("note")?.hidden === false).toBe(failed);
   });
 
   it("opens at the question that was clicked, also one that this device has yet to load", async () => {
-    const { server, cards, remount } = await open([], { needs: [{ ...question, id: "r8", question: { text: "Which room?", options: ["Main hall"] } }, question] });
-    await vi.waitFor(() => expect(cards()).toHaveLength(4));
-    setQuestionToShow("r9");
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("Which project?"));
-    (document.activeElement as HTMLElement).blur();
+    const { server, rows, el, remount } = await open([], { needs: [{ ...question, id: "r8", question: { text: "Which room?", options: ["Main hall"] } }, question] });
+    await vi.waitFor(() => expect(rows()).toHaveLength(4));
+    setCardToShow("question:r9");
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Which project?"));
     server.state.needs.push({ ...question, id: "r7", question: { text: "Which day?", options: ["Friday"] } });
-    setQuestionToShow("r7");
+    setCardToShow("question:r7");
     remount();
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("Which day?"));
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Which day?"));
     // Once only: the next visit starts at the top.
     (document.activeElement as HTMLElement).blur();
     remount();
-    await vi.waitFor(() => expect(cards()).toHaveLength(5));
-    expect(document.activeElement).toBe(document.body);
-    // Dismissed a moment ago, its line's Undo stands in for the card.
-    buttonIn(cards().find((c) => c.textContent!.includes("Which day?"))!, "Dismiss").click();
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Undo"));
-    (document.activeElement as HTMLElement).blur();
-    setQuestionToShow("r7");
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Undo"));
+    await vi.waitFor(() => expect(rows()).toHaveLength(5));
+    expect([document.activeElement, el.querySelector(".needs-question")!.textContent]).toEqual([document.body, "Which room?"]);
   });
 
   // As lazyScreen does, which mounts a screen before it is in the page.
   it("opens at a question it holds when mounted outside the page, without waiting for the server", async () => {
     let offline = false;
     const { store, cards, leave } = await open([], undefined, (fetch) => (url, init) => (offline ? new Promise<Response>(() => {}) : fetch(url, init)));
-    await vi.waitFor(() => expect(cards()).toHaveLength(3));
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
     leave();
     offline = true;
     const page = document.createElement("div");
-    setQuestionToShow("r9");
+    setCardToShow("question:r9");
     const dispose = render(() => <NeedsYou store={store} nav={{ go: vi.fn() } as unknown as Nav} />, page);
     onTestFinished(() => { dispose(); page.remove(); });
     await Promise.resolve();
     document.body.append(page);
-    await vi.waitFor(() => expect(document.activeElement).toBe(page.querySelector("[data-question=r9]")));
+    await vi.waitFor(() => expect(document.activeElement?.closest("[data-question]")).toBe(page.querySelector("[data-question=r9]")));
   });
 
   it("sends an answer to the capture box's question as that box, in the question's conversation", async () => {
@@ -193,6 +206,7 @@ describe("Needs you", () => {
     });
     const asked = () => cards().find((c) => c.textContent!.includes("Which review?"));
     await vi.waitFor(() => expect(asked()).toBeTruthy());
+    await settle();
     buttonIn(asked()!, "Home").click();
     await vi.waitFor(() => expect(asked()).toBeUndefined());
     expect(run).toMatchObject({ prompt: "Home", conversation_id: "c9", context: { capture: true } });
@@ -201,19 +215,14 @@ describe("Needs you", () => {
   it("keeps a typed reply to a goal's question with the goal, and starts no run", async () => {
     const posts: [string, unknown][] = [];
     const goal = { ...question, id: "r11", workflow_name: "Goal keeper", question: { text: "What comes next?", options: ["Book a lesson"], goal_id: "g1" } };
-    const { server, cards } = await open([], { needs: [goal] }, (fetch) => async (url, init) => {
+    const { server, store, cards } = await open([], { needs: [goal] }, (fetch) => async (url, init) => {
       if (init?.method === "POST") posts.push([new URL(String(url)).pathname.replace("/api/v1", ""), JSON.parse(String(init.body || "null"))]);
       return fetch(url, init);
     });
     const asked = () => cards().find((c) => c.textContent!.includes("What comes next?"));
     await vi.waitFor(() => expect(text(asked()?.querySelector(".needs-from"))).toBe("Goal keeper asks"));
-    buttonIn(asked()!, "Reply").click();
-    const field = asked()!.querySelector<HTMLInputElement>("input")!;
-    fireEvent.keyDown(field, { key: "Escape" });
-    expect(document.activeElement).toBe(buttonIn(asked()!, "Reply"));
-    buttonIn(asked()!, "Reply").click();
-    fireEvent.input(asked()!.querySelector("input")!, { target: { value: " Scales first " } });
-    fireEvent.submit(asked()!.querySelector("form")!);
+    await vi.waitFor(() => expect(needs.trayAnswering()?.id).toBe("r11"));
+    await needs.trayAnswering()!.answer!(store)!.send(" Scales first ");
     await vi.waitFor(() => expect(asked()).toBeUndefined());
     expect(posts).toEqual([["/goals/g1/keeper/answers", { run_id: "r11", text: "Scales first" }]]);
     expect(server.state.keepers.g1.earlier[0].text).toBe("Scales first");
@@ -225,47 +234,51 @@ describe("Needs you", () => {
     question: { text, options, goal_id: null, about: { ref: "aquamarine/project-p1", title: "Kitchen redo", shared: false, ...about }, unsaved }
   });
 
-  it("keeps an answer there was no room for in the card", async () => {
-    const { server, cards } = await open([], { needs: [aboutMe("q3", "What do you like about it?", [], { ref: "aquamarine/task-t1", title: "Evening run" })], memoryFull: true });
+  it("keeps an answer there was no room for", async () => {
+    const { server, store, cards } = await open([], { needs: [aboutMe("q3", "What do you like about it?", [], { ref: "aquamarine/task-t1", title: "Evening run" })], memoryFull: true });
     const asked = () => cards().find((c) => c.dataset.question === "q3");
     await vi.waitFor(() => expect(asked()).toBeTruthy());
-    buttonIn(asked()!, "Reply").click();
-    fireEvent.input(asked()!.querySelector("input")!, { target: { value: "The quiet" } });
-    fireEvent.submit(asked()!.querySelector("form")!);
-    await vi.waitFor(() => expect(asked()!.querySelector("[role='alert']")).toBeTruthy());
-    expect(asked()!.querySelector("input")!.value).toBe("The quiet");
+    const box = () => needs.trayAnswering()!.answer!(store)!;
+    await vi.waitFor(() => expect(needs.trayAnswering()?.id).toBe("q3"));
+    // The box gets its words back from a send that answers no.
+    expect(await box().send("The quiet")).toBe(false);
+    expect(box().error!()).toBeTruthy();
     server.state.memoryFull = false;
-    fireEvent.submit(asked()!.querySelector("form")!);
+    expect(await box().send("The quiet")).toBe(true);
     await vi.waitFor(() => expect(asked()).toBeUndefined());
     expect(server.state.memberAnswers).toEqual({ q3: "The quiet" });
   });
 
   it("shows an answer that another visit could not save", async () => {
     const kept = { text: "The quiet", why: "“About me” is full.", page: null };
-    const { cards } = await open([], { needs: [aboutMe("q4", "What do you like about it?", ["The quiet"], { ref: "aquamarine/task-t1", title: "Evening run" }, kept)] });
-    const asked = () => cards().find((c) => c.dataset.question === "q4");
-    await vi.waitFor(() => expect(asked()?.querySelector("input")?.value).toBe("The quiet"));
+    const { store } = await open([], { needs: [aboutMe("q4", "What do you like about it?", ["The quiet"], { ref: "aquamarine/task-t1", title: "Evening run" }, kept)] });
+    await vi.waitFor(() => expect(needs.trayAnswering()?.answer?.(store)?.text[0]()).toBe("The quiet"));
   });
 
-  it("moves between cards with J and K from the tab just clicked, and accepts the card in focus with A", async () => {
-    const { server, store, tab, cards } = await open();
-    await vi.waitFor(() => expect(cards()).toHaveLength(3));
+  it("moves between cards with J and K from the tab just clicked, and accepts the open one with A", async () => {
+    const { server, store, tab, rows, el } = await open();
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
     tab.focus();
     for (const key of ["j", "j", "j", "k"]) fireEvent.keyDown(document.activeElement!, { key });
-    expect(document.activeElement).toBe(cards()[1]);
-    fireEvent.keyDown(cards()[1], { key: "a" });
+    expect(document.activeElement?.textContent).toBe("Add 2 tasks");
+    fireEvent.keyDown(document.activeElement!, { key: "j" });
+    await settle();
+    fireEvent.keyDown(document.activeElement!, { key: "a" });
     await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("Water the plants"));
     await vi.waitFor(() => expect(needsCount(store)).toBe(2));
-    expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Call the bank");
+    await settle();
+    // On another card's row a key doesn't decide the open one.
+    rows().find((r) => !r.hasAttribute("aria-current"))!.focus();
+    fireEvent.keyDown(document.activeElement!, { key: "d" });
     // Keys typed in a field are the field's, and keys from outside Today's page are not these.
-    const field = document.createElement("input");
-    cards()[0].append(field);
+    const field = el.appendChild(document.createElement("input"));
     fireEvent.keyDown(field, { key: "a" });
     const elsewhere = document.body.appendChild(document.createElement("button"));
     fireEvent.keyDown(elsewhere, { key: "a" });
     elsewhere.remove();
     await new Promise((r) => setTimeout(r, 20));
     expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Call the bank");
+    expect(needsCount(store)).toBe(2);
   });
 
   // Two merged changes to one task read "…: due on" twice, with no values.
@@ -273,10 +286,9 @@ describe("Needs you", () => {
     const due = (id: string, day: string, more: object = {}) => ({ id, run_id: "rv", workflow_name: "Contradiction check", tool: "tasks_update", summary: `Change task “Venue walkthrough”: ${["due on", ...Object.keys(more).map((k) => k.replace(/_/g, " "))].sort().join(", ")}`, arguments: { id: "t1", due_on: day, ...more } });
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 20) });
     onTestFinished(() => { vi.useRealTimers(); });
-    const { cards } = await open([due("v1", "2026-12-21"), due("v2", "2026-12-23", { priority: "high" })], { needs: [], preferences: { date_format: "month_day" } });
-    const set = () => cards().find((c) => c.textContent!.includes("Venue walkthrough"));
-    await vi.waitFor(() => expect(set()).toBeDefined());
-    expect([...set()!.querySelectorAll(".needs-change-text")].map(text)).toEqual([
+    const { show } = await open([due("v1", "2026-12-21"), due("v2", "2026-12-23", { priority: "high" })], { needs: [], preferences: { date_format: "month_day" } });
+    const set = await show("Contradiction check");
+    expect([...set.querySelectorAll(".needs-change-text")].map(text)).toEqual([
       "Move “Venue walkthrough” to Mon Dec 21",
       "Change task “Venue walkthrough”: due Wed Dec 23, priority"
     ]);
@@ -321,30 +333,27 @@ describe("Needs you", () => {
       // r2's message was cleared.
       return Response.json({ ...(await (await fetch(input, init)).json()), prompt: id === "r1" ? "sort out the bank and rent" : "" });
     };
-    const { store, cards } = await open([task("a4", "Book the hall", "r2")], { needs: [] }, wrote);
-    await vi.waitFor(() => expect(cards()).toHaveLength(3));
-    store.changed();
-    const card = (title: string) => cards().find((c) => c.textContent!.includes(title))!;
-    const says = (title: string) => card(title).querySelector(".needs-why")?.textContent;
+    const { store, cards, show } = await open([task("a4", "Book the hall", "r2")], { needs: [] }, wrote);
+    const says = () => cards()[0].querySelector(".needs-why")?.textContent;
     // The change without a run came from an MCP client.
-    expect(buttonIn(card("Water the plants"), "Why?")).toBeUndefined();
-    await new Promise((r) => setTimeout(r, 50));
+    expect(buttonIn(await show("Water the plants"), "Why?")).toBeUndefined();
+    store.changed();
     expect(loads).toEqual([]);
-    buttonIn(card("Pay rent"), "Why?").click();
-    await vi.waitFor(() => expect(says("Pay rent")).toBe("Couldn't load this. Try again."));
-    buttonIn(card("Pay rent"), "Why?").click();
-    await vi.waitFor(() => expect(says("Pay rent")).toBe("You wrote: “sort out the bank and rent”"));
-    buttonIn(card("Book the hall"), "Why?").click();
-    await vi.waitFor(() => expect(says("Book the hall")).toBe("The message for this change isn't kept."));
+    const both = await show("Add 2 tasks");
+    buttonIn(both, "Why?").click();
+    await vi.waitFor(() => expect(says()).toBe("Couldn't load this. Try again."));
+    buttonIn(both, "Why?").click();
+    await vi.waitFor(() => expect(says()).toBe("You wrote: “sort out the bank and rent”"));
+    buttonIn(await show("Book the hall"), "Why?").click();
+    await vi.waitFor(() => expect(says()).toBe("The message for this change isn't kept."));
     expect(loads).toEqual(["r1", "r1", "r2"]);
   });
 
   it("names a booking page's request by who sent it, with the visitor's message as outside text, no Why? and no conversation to open", async () => {
     const description = "Requested on [https://s/p/intro](https://s/p/intro) by Sam Lee (sam@example.com).\n\n> About the venue\n> [click](https://x) **now**\n";
     const booking = { id: "b1", run_id: "rb", booking: "Booking request from Sam Lee", tool: "events_create", summary: "Create event “Intro call with Sam Lee” at Mon 21 Dec 11:00", arguments: { title: "Intro call with Sam Lee", description } };
-    const { cards, nav } = await open([booking]);
-    await vi.waitFor(() => expect(cards()).toHaveLength(4));
-    const card = cards().find((c) => c.textContent!.includes("Intro call"))!;
+    const { show, nav } = await open([booking]);
+    const card = await show("Intro call");
     expect(card.querySelector(".needs-from")!.textContent).toBe("Booking request from Sam Lee");
     const message = card.querySelector<HTMLElement>("[data-untrusted] .needs-message-text")!;
     expect(message.textContent).toBe("About the venue\n[click](https://x) **now**");
@@ -361,17 +370,16 @@ describe("Needs you", () => {
       id, run_id: `run-${id}`, created_at: at(-3), booking: `Booking request from ${name}`, tool: "events_create", summary: `Create event “Call with ${name}”`,
       arguments: { title: `Call with ${name}`, starts_at: at(starts), ends_at: at(starts + 0.02) }
     });
-    const { cards, el, store } = await open([booking("b1", "Sam Lee", -1), booking("b2", "Ana Ruiz", 1)]);
-    await vi.waitFor(() => expect(cards()).toHaveLength(5));
-    const card = (name: string) => cards().find((c) => c.textContent!.includes(name))!;
-    const buttons = (name: string) => [...card(name).querySelectorAll(".uc-decide button")].map((b) => b.textContent);
-    expect(buttons("Sam Lee")).toEqual(["Add", "Dismiss"]);
-    expect(text(card("Sam Lee"))).toContain("This time has passed.");
-    expect(buttons("Ana Ruiz")).toEqual(["Add", "Dismiss"]);
-    expect(card("Ana Ruiz").textContent).not.toContain("This time has passed.");
-    card("Sam Lee").focus();
-    await vi.waitFor(() => expect(filled(el)).toEqual([buttonIn(card("Sam Lee"), "Dismiss")]));
-    fireEvent.keyDown(card("Sam Lee"), { key: "d" });
+    const { show, el, store } = await open([booking("b1", "Sam Lee", -1), booking("b2", "Ana Ruiz", 1)]);
+    const buttons = (card: Element) => [...card.querySelectorAll(".uc-decide button")].map((b) => b.textContent);
+    const ana = await show("Ana Ruiz");
+    expect(buttons(ana)).toEqual(["Add", "Dismiss"]);
+    expect(ana.textContent).not.toContain("This time has passed.");
+    const sam = await show("Sam Lee");
+    expect(buttons(sam)).toEqual(["Add", "Dismiss"]);
+    expect(text(sam)).toContain("This time has passed.");
+    expect(filled(el)).toEqual([buttonIn(sam, "Dismiss")]);
+    fireEvent.keyDown(document.activeElement!, { key: "d" });
     await vi.waitFor(() => expect(store.ai.proposals.some((a) => a.id === "b1")).toBe(false));
     expect(text(el)).toContain("Dismissed “Create event ‘Call with Sam Lee’”");
   });
@@ -447,9 +455,9 @@ describe("Needs you with agents and the Reviewer", () => {
     { ...agentTask("g1", "Link Budget", "g", { id: "ag2", name: "Link gardener" }), suggest_only: true }
   ];
 
-  it("groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest workflow's out", async () => {
+  it("puts an agent's fourth set last, opens what the Reviewer held as a card, and leaves a Suggest workflow's out", async () => {
     const undone: string[] = [];
-    const { el, store } = await open(night, { needs: [question] }, (fetch) => async (url, init) => {
+    const { el, store, rows, show, cards } = await open(night, { needs: [question] }, (fetch) => async (url, init) => {
       const put = /\/ai\/actions\/([^/]+)\/undo$/.exec(String(url));
       if (put && init?.method === "POST") {
         undone.push(put[1]);
@@ -457,218 +465,81 @@ describe("Needs you with agents and the Reviewer", () => {
       }
       return fetch(url, init);
     });
-    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']")!;
-    const button = (label: string) => buttonIn(group(), label);
-    await vi.waitFor(() => expect(group()).not.toBeNull());
-    // The run's set, the MCP change, the question and Stuck detector's 4 sets.
+    await vi.waitFor(() => expect(rows()).toHaveLength(7));
     expect(needsCount(store)).toBe(7);
+    const why = rows().map((r) => r.querySelector(".needs-row-why")!.textContent);
+    expect([why[0], ...why.slice(3)]).toEqual(["Inbox is waiting", ...Array(4).fill("From Stuck detector")]);
     expect(el.textContent).not.toContain("Link Budget");
-    expect(group().querySelectorAll("[data-need]")).toHaveLength(3);
-    expect(button("Show 1 more").dataset.tone).toBe("quiet");
-    expect(text(group().querySelector(".needs-agent-status"))).toBe("1 held back Show");
-    // The merged set shows inside the older one, which names whose it was;
-    // in a group the card has no source line, as the heading names the agent.
-    const first = group().querySelector("[data-need]")!;
-    expect(first.textContent).toContain("Book the caterer");
-    expect(first.querySelector(".needs-from")).toBeNull();
-    expect(text(first.querySelector(".needs-review"))).toBe("Includes Inbox sorter's change. Restore");
-
-    button("Show").click();
-    await vi.waitFor(() => expect(group().querySelector(".needs-held")).not.toBeNull());
-    const held = group().querySelector<HTMLElement>(".needs-held")!;
-    expect(held.querySelector(".needs-held-title")!.textContent).toBe("Add task “Walk the venue”");
-    expect(held.querySelector(".needs-review")!.textContent).toBe("Held back: Already waiting from Merge finder. Restore");
-    buttonIn(held, "Restore").click();
+    // The merged set shows inside the older one, which names whose it was.
+    const both = rows().find((r) => r.textContent!.startsWith("Add 2 tasksFrom Stuck"))!;
+    both.click();
+    await settle();
+    expect(text(cards()[0].querySelector(".needs-from"))).toBe("Stuck detector");
+    expect(cards()[0].textContent).toContain("Book the caterer");
+    expect(text(cards()[0].querySelector(".needs-review"))).toBe("Includes Inbox sorter's change. Restore");
+    buttonIn(cards()[0], "Restore").click();
     await vi.waitFor(() => expect(needsCount(store)).toBe(8));
-    expect(undone).toEqual(["rc1"]);
-    expect(group().querySelector(".needs-agent-status")!.textContent).toBe("");
-    expect(button("Show 2 more")).toBeDefined();
 
-    // Restore on the merged card shows the merged set on its own again.
-    buttonIn(group().querySelector("[data-need]")!, "Restore").click();
+    expect(text(el.querySelector(".needs-agent-status"))).toBe("1 held back Show");
+    buttonIn(el, "Show").click();
+    const held = await show("Walk the venue");
+    expect(text(held)).toBe("Stuck detector Add task “Walk the venue” Held back : Already waiting from Merge finder. Restore");
+    buttonIn(held, "Restore").click();
     await vi.waitFor(() => expect(needsCount(store)).toBe(9));
-    expect(undone).toEqual(["rc1", "rc2"]);
-  });
-
-  describe("keeps the groups as they first showed while the tab is open", () => {
-    const from = (id: string, title: string, workflow_name: string, more: object = {}) => ({ ...task(id, title, `run-${id}`), workflow_name, ...more });
-    // Weekly review's older card came first, its newer one after Follow up's.
-    const two = [from("w1", "Plan next week", "Weekly review"), from("f1", "Call Maya", "Follow up"), from("w2", "Clear the inbox", "Weekly review")];
-    async function begin(changes: object[] = two) {
-      // What the server holds later, newest first.
-      let later: object[] = [];
-      const at = await open([], { needs: [], changes }, (fetch) => async (url, init) => {
-        const { pathname, searchParams } = new URL(String(url));
-        const asked = pathname.endsWith("/ai/actions") && searchParams.get("status") === "proposed";
-        if (asked && later.length) return Response.json(later.map((a) => ({ ...a, status: "proposed" })));
-        return fetch(url, init);
-      });
-      onTestFinished(watchFocus());
-      const { el, store } = at;
-      const group = (name: string) => el.querySelector<HTMLElement>(`section.needs-group[aria-label='${name}']`)!;
-      // Each group's name, with "open" when it is.
-      const groups = () => [...el.querySelectorAll<HTMLElement>("section.needs-group")].map((g) => g.getAttribute("aria-label") + (g.hasAttribute("data-open") ? " open" : ""));
-      const press = (name: string, label: string) => {
-        const button = buttonIn(group(name), label);
-        button.focus();
-        button.click();
-      };
-      const arrive = async (...actions: object[]) => {
-        later = actions;
-        await store.ai.loadProposals(true);
-      };
-      const line = (name: string) => text(group(name)?.querySelector(".needs-done"));
-      const saved = () => localStorage.getItem("aquamarine.needs-open");
-      await vi.waitFor(() => expect(groups().length).toBeGreaterThan(0));
-      return { ...at, group, groups, press, arrive, line, saved };
-    }
-
-    it("when the older card of the first one is dismissed, with its Undo in place, and puts one that arrives last", async () => {
-      const { group, groups, press, arrive, line, saved } = await begin();
-      expect(groups()).toEqual(["Weekly review open", "Follow up"]);
-      const first = group("Weekly review");
-      press("Weekly review", "Dismiss");
-      await vi.waitFor(() => expect(line("Weekly review")).toBe("Dismissed “Add task ‘Plan next week’” Undo"));
-      expect(groups()).toEqual(["Weekly review open", "Follow up"]);
-      expect(group("Weekly review")).toBe(first);
-      await vi.waitFor(() => expect(document.activeElement).toBe(buttonIn(first, "Undo")));
-
-      await arrive(from("s1", "Agenda for Monday", "Stand-up"));
-      await vi.waitFor(() => expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]));
-      expect(document.activeElement).toBe(buttonIn(first, "Undo"));
-
-      press("Weekly review", "Undo");
-      await vi.waitFor(() => expect(first.querySelectorAll("[data-need]")).toHaveLength(2));
-      expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
-      expect(saved()).toBeNull();
-    });
-
-    // The first group's one card is decided, and two folded groups are left.
-    async function finished() {
-      const rest = [from("f1", "Call Maya", "Follow up"), from("f2", "Book the caterer", "Follow up"), from("s1", "Agenda for Monday", "Stand-up")];
-      const at = await begin([two[0], ...rest]);
-      at.press("Weekly review", "Dismiss");
-      await vi.waitFor(() => expect(at.line("Weekly review")).toContain("Undo"));
-      expect(at.groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
-      await vi.waitFor(() => expect(document.activeElement).toBe(buttonIn(at.group("Weekly review"), "Undo")));
-      const key = (name: string, more: object = {}) => fireEvent.keyDown(document.activeElement!, { key: name, ...more });
-      const settled = () => new Promise((done) => setTimeout(done, 550));
-      const focused = () => document.activeElement?.closest("[data-need]")?.querySelector(".uc-label")?.textContent;
-      return { ...at, rest, key, settled, focused };
-    }
-
-    it.each(["a", "d"])("until %s opens the next folded one, which decides nothing until it is pressed again", async (name) => {
-      const { store, el, groups, arrive, line, saved, rest, key, settled, focused } = await finished();
-      key(name);
-      expect(groups()).toEqual(["Weekly review open", "Follow up open", "Stand-up"]);
-      expect(focused()).toBe("Add task “Call Maya”");
-      expect(JSON.parse(saved()!)).toEqual({ "workflow:Follow up": true });
-      // One that comes first on the page takes neither the focus nor the press.
-      await arrive(task("n1", "Order paper"), ...rest);
-      await vi.waitFor(() => expect(el.textContent).toContain("Order paper"));
-      key(name);
-      await settled();
-      key(name, { repeat: true });
-      await new Promise((done) => setTimeout(done, 50));
-      expect([needsCount(store), focused()]).toEqual([4, "Add task “Call Maya”"]);
-
-      key(name);
-      await vi.waitFor(() => expect(needsCount(store)).toBe(3));
-      expect(line("Follow up")).toBe(name === "a" ? "Added task “Call Maya” Undo" : "Dismissed “Add task ‘Call Maya’” Undo");
-      expect(groups()).toEqual(["Weekly review open", "Follow up open", "Stand-up"]);
-    });
-
-    it("until A opens one whose first card is a message, which gets the focus once it has loaded", async () => {
-      const message = from("m1", "", "Follow up", { tool: "u1__slack_send_message", summary: "Send a message in Slack", server: "Slack", remote: true, arguments: { message: "Friday works." }, reply: { service: "Slack", draft: false, field: "message", limit: 5000, direct: false, text: "Friday works.", state: "waiting", started_at: null } });
-      const { store, group, groups, arrive, rest, key, settled } = await finished();
-      await arrive(...rest, message);
-      await vi.waitFor(() => expect(needsCount(store)).toBe(4));
-      key("a");
-      expect(groups()).toEqual(["Weekly review open", "Follow up open", "Stand-up"]);
-      key("a");
-      await vi.waitFor(() => expect(document.activeElement).toBe(group("Follow up").querySelector("[data-reply]")));
-      key("a");
-      await settled();
-      expect([needsCount(store), group("Follow up").textContent!.includes("Sending…")]).toEqual([4, false]);
-    });
-
-    it("also on A and D while typing, in a dialog, in another pane and in the ten-minute run, and on E", async () => {
-      const { el, store, groups, key, settled } = await finished();
-      const outside = document.body.appendChild(document.createElement("div"));
-      onTestFinished(() => outside.remove());
-      const field = el.appendChild(document.createElement("input"));
-      const dialog = outside.appendChild(document.createElement("div"));
-      dialog.setAttribute("role", "dialog");
-      const pane = outside.appendChild(document.createElement("div"));
-      pane.className = "page";
-      for (const at of [field, dialog, pane]) for (const name of ["a", "d"]) fireEvent.keyDown(at, { key: name });
-      key("e");
-      expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
-      outside.remove();
-
-      buttonIn(el, "10 minutes").click();
-      key("a");
-      key("d");
-      await settled();
-      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-      // Too soon after the run to be meant for the list.
-      key("a");
-      expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
-      expect(needsCount(store)).toBe(3);
-      await settled();
-      key("a");
-      expect(groups()).toEqual(["Weekly review open", "Follow up open", "Stand-up"]);
-    });
+    expect(undone).toEqual(["rc2", "rc1"]);
+    // The card it now is stays open.
+    expect(text(cards()[0])).toContain("Add task “Walk the venue” Add Dismiss");
+    expect(el.querySelector(".needs-status")).toBeNull();
   });
 
   it("leaves a Dismissed line with Undo for a dismissed set, which puts its changes back", async () => {
     const decided: string[] = [];
-    const { el, store } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [] }, (fetch) => async (url, init) => {
+    const { el, store, show, cards } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [] }, (fetch) => async (url, init) => {
       if (String(url).includes("/ai/actions/batch")) {
         const body = JSON.parse(String(init!.body));
         decided.push(`${body.decision} ${body.ids}`);
       }
       return fetch(url, init);
     });
-    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']")!;
-    await vi.waitFor(() => expect(group()?.querySelector("[data-need]")).toBeTruthy());
+    await show("Follow up");
     const count = needsCount(store);
-    group().querySelector<HTMLElement>("[data-need]")!.focus();
     fireEvent.keyDown(document.activeElement!, { key: "d" });
-    await vi.waitFor(() => expect(text(group().querySelector(".needs-done"))).toBe("Dismissed “Add task ‘Follow up’” Undo"));
-    expect(group().querySelector("[data-need]")).toBeNull();
+    await vi.waitFor(() => expect(text(el.querySelector(".needs-done"))).toBe("Dismissed “Add task ‘Follow up’” Undo"));
+    expect(cards()[0].textContent).not.toContain("Follow up");
     expect(needsCount(store)).toBe(count - 1);
-    // Focus left with the card, so Undo has it.
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Undo"));
-    (document.activeElement as HTMLButtonElement).click();
-    await vi.waitFor(() => expect(group().querySelector("[data-need]")).not.toBeNull());
-    expect(group().querySelector(".needs-done")).toBeNull();
+    await settle();
+    buttonIn(el, "Undo").click();
+    await vi.waitFor(() => expect(cards()[0].textContent).toContain("Follow up"));
+    expect(el.querySelector(".needs-done")).toBeNull();
     expect(needsCount(store)).toBe(count);
     expect(decided).toEqual(["skip x1", "reopen x1"]);
   });
 
-  it("shows the offer of Auto in its agent's group with Turn on Auto, and a dismissed one points to its workflow", async () => {
+  it("shows the offer of Auto with Turn on Auto, and a dismissed one points to its workflow", async () => {
     const decided: string[] = [];
     const closer = { id: "ag5", name: "Close-out" };
     const offer = { id: "o1", run_id: "t1", tool: "workflows_set_level", agent: closer, arguments: { workflow: "w5", level: "auto", before: "ask" },
       summary: "You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking?" };
-    const { el, nav } = await open([offer], { needs: [] }, (fetch) => async (url, init) => {
+    const { el, nav, show, cards } = await open([offer], { needs: [] }, (fetch) => async (url, init) => {
       if (String(url).includes("/ai/actions/batch")) {
         const body = JSON.parse(String(init!.body));
         decided.push(`${body.decision} ${body.ids}`);
       }
       return fetch(url, init);
     });
-    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Close-out']")!;
-    const card = () => group().querySelector<HTMLElement>("[data-need]");
-    await vi.waitFor(() => expect(card()).toBeTruthy());
-    expect(text(card())).toBe("You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking? Turn on Auto Dismiss");
+    const line = () => el.querySelector(".needs-done");
+    const card = () => cards().find((c) => c.textContent!.includes("Let it save"));
+    await show("Let it save");
+    expect(text(card())).toBe("Close-out You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking? Turn on Auto Dismiss");
     buttonIn(card()!, "Dismiss").click();
-    await vi.waitFor(() => expect(text(group().querySelector(".needs-done"))).toBe("You can turn on Auto in Workflows Undo"));
-    buttonIn(group().querySelector(".needs-done")!, "Workflows").click();
+    await vi.waitFor(() => expect(text(line())).toBe("You can turn on Auto in Workflows Undo"));
+    await settle();
+    buttonIn(line()!, "Workflows").click();
     expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w5");
-    buttonIn(group().querySelector(".needs-done")!, "Undo").click();
+    await settle();
+    buttonIn(line()!, "Undo").click();
     await vi.waitFor(() => expect(card()).toBeTruthy());
+    await settle();
     buttonIn(card()!, "Turn on Auto").click();
     await vi.waitFor(() => expect(decided).toEqual(["skip o1", "reopen o1", "accept o1"]));
   });
@@ -677,65 +548,64 @@ describe("Needs you with agents and the Reviewer", () => {
   it("holds the dismiss of a device run's change until its line goes, so Undo needs no server", async () => {
     const decided: string[] = [];
     const read = { ...agentTask("x1", "Follow up", "s1", stuck), read_updated_at: "2026-12-19T06:00:00Z" };
-    const { el, store, remount } = await open([read], { needs: [] }, (fetch) => async (url, init) => {
+    const { el, store, show, remount } = await open([read], { needs: [] }, (fetch) => async (url, init) => {
       if (String(url).includes("/ai/actions/batch")) decided.push(JSON.parse(String(init!.body)).decision);
       return fetch(url, init);
     });
-    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']");
-    await vi.waitFor(() => expect(group()?.querySelector("[data-need]")).toBeTruthy());
-    const count = needsCount(store);
-    buttonIn(group()!, "Dismiss").click();
-    await vi.waitFor(() => expect(group()?.querySelector(".needs-done")).toBeTruthy());
-    expect(needsCount(store)).toBe(count - 1);
-    buttonIn(group()!.querySelector(".needs-done")!, "Undo").click();
-    await vi.waitFor(() => expect(group()?.querySelector("[data-need]")).toBeTruthy());
-    expect(needsCount(store)).toBe(count);
+    buttonIn(await show("Follow up"), "Dismiss").click();
+    const count = 3;
+    await vi.waitFor(() => expect(needsCount(store)).toBe(count - 1));
+    await settle();
+    buttonIn(el.querySelector(".needs-done")!, "Undo").click();
+    await vi.waitFor(() => expect(needsCount(store)).toBe(count));
 
-    buttonIn(group()!, "Dismiss").click();
-    await vi.waitFor(() => expect(group()?.querySelector(".needs-done")).toBeTruthy());
+    buttonIn(await show("Follow up"), "Dismiss").click();
+    await vi.waitFor(() => expect(needsCount(store)).toBe(count - 1));
     expect(decided).toEqual([]);
     // Leaving the tab sends it.
     remount();
     await vi.waitFor(() => expect(decided).toEqual(["skip"]));
   });
 
-  it("puts the tasks Stuck detector flagged first in its group, where Split asks the model, Keep clears one, and Split goes with AI off", async () => {
+  it("shows each task Stuck detector flagged, where Split asks the model, Keep clears one, and Split goes with AI off", async () => {
     const flagged = (task_id: string, title: string) => ({ task_id, title, parent_id: null, reason: "moved", moves: 4, due_on: "2026-12-12", flagged_at: "2026-12-19T06:00:00Z", agent: { id: stuck.id, name: stuck.name } });
-    const { el, store, server } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [], stuck: [flagged("t1", "Venue walkthrough"), flagged("t2", "Renew passport"), flagged("t3", "Plan offsite"), { ...flagged("s1", "Book the bus"), parent_id: "t3" }] });
-    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']")!;
-    const card = (id: string) => group().querySelector<HTMLElement>(`[data-stuck='${id}']`);
+    const { el, store, server, show, rows } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [], stuck: [flagged("t1", "Venue walkthrough"), flagged("t2", "Renew passport"), flagged("t3", "Plan offsite"), { ...flagged("s1", "Book the bus"), parent_id: "t3" }] });
+    const card = (id: string) => el.querySelector<HTMLElement>(`[data-stuck='${id}']`);
     const buttons = (id: string) => [...card(id)!.querySelectorAll("button")].map((b) => b.textContent);
-    await vi.waitFor(() => expect(card("t1")).not.toBeNull());
-    expect(group().querySelector("[data-need]")).toBe(card("t1"));
+    const row = (title: string) => rows().find((r) => r.textContent!.startsWith(title));
+    await show("Venue walkthrough");
     expect(card("t1")!.querySelector(".needs-why")!.textContent).toMatch(/^Moved 4 times · due /);
     expect(buttons("t1")).toEqual(["Venue walkthrough", "Split", "Give to agent", "Drop", "Keep"]);
     // Two runs' sets, the MCP change, and the four stuck tasks.
     expect(needsCount(store)).toBe(7);
 
     [...card("t1")!.querySelectorAll("button")].find((b) => b.textContent === "Keep")!.click();
-    await vi.waitFor(() => expect(card("t1")).toBeNull());
+    await vi.waitFor(() => expect(row("Venue walkthrough")).toBeUndefined());
+    await show("Renew passport");
     expect(server.state.stuckKept).toEqual(["t1"]);
 
     [...card("t2")!.querySelectorAll("button")].find((b) => b.textContent === "Split")!.click();
-    await vi.waitFor(() => expect(card("t2")).toBeNull());
+    await vi.waitFor(() => expect(row("Renew passport")).toBeUndefined());
     expect(server.state.stuckSplit).toEqual(["t2"]);
 
     // A subtask can't have subtasks.
+    await show("Book the bus");
     expect(buttons("s1")).toEqual(["Book the bus", "Give to agent", "Drop", "Keep"]);
 
+    await show("Plan offsite");
     server.me.user.ai_enabled = false;
     await store.refresh();
     await vi.waitFor(() => expect(buttons("t3")).toEqual(["Plan offsite", "Give to agent", "Drop", "Keep"]));
   });
 
-  it("shows Waiting-on's drafted follow-up in its group, where Copy copies the words and Mark sent clears it", async () => {
+  it("shows Waiting-on's drafted follow-up, where Copy copies the words and Mark sent clears it", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const waiting = { id: "ag4", name: "Waiting-on" };
     const draft = { id: "f1", task_id: "t9", title: "Contract back from Maya", person_ref: "people/p1", person: "Maya Okafor", text: "Hi Maya, checking in on the contract. Any news?", created_at: "2026-12-19T09:00:00Z", agent: waiting };
-    const { el, store, server } = await open([], { needs: [], followUps: [draft] });
-    const card = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Waiting-on'] [data-follow-up='f1']");
-    await vi.waitFor(() => expect(card()).not.toBeNull());
+    const { el, store, server, show } = await open([], { needs: [], followUps: [draft] });
+    const card = () => el.querySelector<HTMLElement>("[data-follow-up='f1']");
+    expect(text((await show("Contract back")).querySelector(".needs-from"))).toBe("Waiting-on");
     expect(card()!.querySelector(".needs-why")!.textContent).toBe("Waiting on Maya Okafor");
     expect(card()!.querySelector(".follow-up-text")!.textContent).toBe(draft.text);
     expect(needsCount(store)).toBe(3);
@@ -748,9 +618,9 @@ describe("Needs you with agents and the Reviewer", () => {
     expect(server.state.followUpsSent).toEqual(["f1"]);
   });
 
-  it("shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it with its own Undo", async () => {
+  it("shows each talk People pages found as its own row of one card, where Add logs it and ✕ dismisses it with Undo", async () => {
     const decided: string[] = [];
-    const { el } = await open([talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue"), talk("p3", "Jo Park", "catering")], { needs: [] }, (fetch) => async (url, init) => {
+    const { el, show } = await open([talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue"), talk("p3", "Jo Park", "catering")], { needs: [] }, (fetch) => async (url, init) => {
       const path = new URL(String(url)).pathname;
       if (path.includes("/ai/actions/") && init?.method === "POST") {
         const body = init.body ? JSON.parse(String(init.body)) : {};
@@ -758,23 +628,22 @@ describe("Needs you with agents and the Reviewer", () => {
       }
       return fetch(url, init);
     });
-    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='People pages']")!;
-    const row = (name: string) => [...group().querySelectorAll<HTMLElement>(".needs-small")].find((r) => r.textContent!.startsWith(name));
-    await vi.waitFor(() => expect(row("Maya Chen")).toBeDefined());
-    expect(group().querySelector(".uc-set")).toBeNull();
+    const row = (name: string) => [...el.querySelectorAll<HTMLElement>(".needs-small")].find((r) => r.textContent!.startsWith(name));
+    await show("Add 3 talks");
+    expect(el.querySelector(".uc-set")).toBeNull();
     expect(row("Maya Chen")!.querySelector(".needs-text")!.textContent).toBe("Maya Chen · last talked about: budget, 18 Dec");
     [...row("Maya Chen")!.querySelectorAll("button")].find((b) => b.textContent === "Add")!.click();
     await vi.waitFor(() => expect(row("Maya Chen")).toBeUndefined());
-    // Two rows of one run, dismissed one after the other, keep a line each.
+    const line = () => text(el.querySelector(".needs-done"));
+    await vi.waitFor(() => expect(line()).toBe("Accepted “Maya Chen · last talked about: budget, 18 Dec” Undo"));
+    await settle();
     row("Sam Ito")!.querySelector<HTMLButtonElement>("button[aria-label^='Dismiss']")!.click();
     await vi.waitFor(() => expect(row("Sam Ito")).toBeUndefined());
-    row("Jo Park")!.querySelector<HTMLButtonElement>("button[aria-label^='Dismiss']")!.click();
-    const lines = () => [...group().querySelectorAll(".needs-done")].map(text);
-    await vi.waitFor(() => expect(lines()).toEqual(["Accepted “Maya Chen · last talked about: budget, 18 Dec” Undo", "Dismissed “Sam Ito · last talked about: venue, 18 Dec” Undo", "Dismissed “Jo Park · last talked about: catering, 18 Dec” Undo"]));
-    buttonIn(group().querySelectorAll(".needs-done")[1]!, "Undo").click();
+    expect(line()).toBe("Dismissed “Sam Ito · last talked about: venue, 18 Dec” Undo");
+    await settle();
+    buttonIn(el, "Undo").click();
     await vi.waitFor(() => expect(row("Sam Ito")).toBeDefined());
-    expect(lines()).toEqual(["Accepted “Maya Chen · last talked about: budget, 18 Dec” Undo", "Dismissed “Jo Park · last talked about: catering, 18 Dec” Undo"]);
-    expect(decided).toEqual(["accept p1", "skip p2", "skip p3", "reopen p2"]);
+    expect(decided).toEqual(["accept p1", "skip p2", "reopen p2"]);
   });
 });
 
@@ -826,7 +695,7 @@ describe("Suggestions to answer", () => {
     const copies = items.map((i) => ({ ...i, pageId: "n1", ...(item.kind === "person" ? { rules: PERSON_RULES } : {}), ...(i.about!.record ? { about: { ...i.about, names: ["Renamed"] } } : {}) }));
     localStorage.setItem("aquamarine.ask-later.a1", JSON.stringify([...copies, ...copies]));
     store.changed();
-    const rows = () => el.querySelectorAll("[aria-label='Suggestions to answer'] .needs-small");
+    const rows = () => el.querySelectorAll(".needs-row");
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
     expect(needsCount(store)).toBe(2);
     const [first, second] = waitingCards(store);
@@ -834,9 +703,11 @@ describe("Suggestions to answer", () => {
     expect(waitingCards(store)).toEqual([second]);
     await takeBack(store, first);
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
-    const dismiss = () => rows()[0].querySelector<HTMLButtonElement>("[aria-label^='Dismiss']")!.click();
-    dismiss();
+    el.querySelector<HTMLButtonElement>(".needs-row")!.click();
+    await settle();
+    el.querySelector<HTMLButtonElement>(".needs-open [aria-label^='Dismiss']")!.click();
     await vi.waitFor(() => expect(waitingCards(store)).toEqual([second]));
+    await settle();
     buttonIn(el.querySelector(".needs-done")!, "Undo").click();
     await vi.waitFor(() => expect(waitingCards(store)).toEqual([first, second]));
     dismissAskLater(store, askLater(store)[0]);
@@ -862,7 +733,7 @@ describe("Suggestions to answer", () => {
   });
 
   it("dismisses one of two tasks on the same day, and keeps the other after a restart", async () => {
-    const { store, el } = await open([], { needs: [], pages: [{ id: "n1", title: "Week", body: "" }] });
+    const { store, rows, show } = await open([], { needs: [], pages: [{ id: "n1", title: "Week", body: "" }] });
     await vi.waitFor(() => expect(keysFor(store).loaded).toBe(true));
     onTestFinished(() => localStorage.clear());
     const long = LONG.slice(0, 85);
@@ -870,11 +741,9 @@ describe("Suggestions to answer", () => {
     const left = () => askLater(store).map((a) => a.about!.title);
     expect(left()).toHaveLength(4);
     const count = needsCount(store);
-    const group = () => el.querySelector("[aria-label='Suggestions to answer']")!;
-    await vi.waitFor(() => expect(group()).not.toBeNull());
-    group().querySelector<HTMLButtonElement>("[aria-label='Dismiss Add task “Call the landlord” from Week']")!.click();
+    (await show("Call the landlord")).querySelector<HTMLButtonElement>("[aria-label='Dismiss Add task “Call the landlord” from Week']")!.click();
     await vi.waitFor(() => expect(needsCount(store)).toBe(count - 1));
-    expect(group().textContent).toContain("Add task “Email Dana” from Week");
+    expect(rows().map((r) => r.textContent)).toContain("Add task “Email Dana”From Week");
     dismissAskLater(store, askLater(store)[0]);
     expect(left()).toEqual(["Email Dana", `${long} hall`, `${long} park`]);
   });
@@ -891,16 +760,12 @@ describe("Suggestions to answer", () => {
     expect(askLater(store).map((a) => a.label)).toEqual(["Link “Trip”"]);
     localStorage.setItem(KEY, JSON.stringify([rent, { ...rent, text: "On Friday" }, { ...rent, about: { title: "Email Dana" } }]));
     store.changed();
-    const group = () => el.querySelector("[aria-label='Suggestions to answer']");
-    const rows = () => [...group()?.querySelectorAll(".needs-text") ?? []].map(text);
-    await vi.waitFor(() => expect(rows()).toEqual(["Add task “Pay rent” from Week on friday", "Add task “Email Dana” from Week on friday"]));
+    const rows = () => [...el.querySelectorAll(".needs-row")].map(text).slice(1);
+    await vi.waitFor(() => expect(rows()).toEqual(["Add task “Pay rent” From Week", "Add task “Email Dana” From Week"]));
     expect(needsCount(store)).toBe(3);
-    buttonIn(el, "10 minutes").click();
-    expect(text(el.querySelector(".needs-bar"))).toBe("1 of 3 10 min left");
-    fireEvent.keyDown(document.body, { key: "Escape" });
     dismissAskLater(store, askLater(store)[0]);
     expect(JSON.parse(localStorage.getItem(KEY)!).map((a: AskItem) => a.about!.title)).toEqual(["Email Dana"]);
-    await vi.waitFor(() => expect(rows()).toEqual(["Add task “Email Dana” from Week on friday"]));
+    await vi.waitFor(() => expect(rows()).toEqual(["Add task “Email Dana” From Week"]));
   });
 
   describe("once notes are encrypted", () => {
@@ -1124,16 +989,13 @@ describe("Suggestions to answer", () => {
       old("n1", "task", "Task “on friday”", "on friday")
     ]));
     keepAskLater(store, "n3", [ai("link", "Trip", { names: ["Trip"] })], false);
-    const group = () => el.querySelector("[aria-label='Suggestions to answer']")!;
-    await vi.waitFor(() => expect(group()).not.toBeNull());
-    buttonIn(group(), "Show 2 more").click();
-    expect([...group().querySelectorAll(".needs-text")].map(text)).toEqual([
-      "Add event “dentist” from Week Tue",
-      "Add event “dentist” from Week Fri",
-      "Add task “Call Sam about the lease” from Untitled",
-      "Add task “Water the plants” from Untitled",
-      "Link “Trip” in a note"
-    ]);
+    await vi.waitFor(() => expect([...el.querySelectorAll(".needs-row")].map(text).slice(2)).toEqual([
+      "Add event “dentist” From Week",
+      "Add event “dentist” From Week",
+      "Add task “Call Sam about the lease” From Untitled",
+      "Add task “Water the plants” From Untitled",
+      "Link “Trip” From a note"
+    ]));
     // With the two sets that `open` proposes.
     await vi.waitFor(() => expect(needsCount(store)).toBe(7));
   });
@@ -1145,7 +1007,7 @@ const talk = (id: string, name: string, topic: string) => ({
   arguments: { person_ids: [id], date: "2026-12-18", kind: "talked", summary: topic, refs: ["aquamarine/note-n1"] }
 });
 
-describe("The ten-minute run", () => {
+describe("The open card", () => {
   beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -1153,19 +1015,19 @@ describe("The ten-minute run", () => {
   const agent = { id: "ag1", name: "Stuck detector" };
   const other = { id: "ag2", name: "Linker" };
   const by = (from: object, id: string, title: string) => ({ ...task(id, title, `run-${id}`), agent: from });
-  // Two of the assistant's own, four of one agent's, and a folded agent's.
+  // Two of the assistant's own, three of one agent's, and another's.
   const six = { needs: [], changes: [
     task("a1", "Call the bank", "r1"), task("a2", "Pay rent"),
     by(agent, "s1", "One"), by(agent, "s2", "Two"), by(agent, "s3", "Three"), by(other, "l1", "Four")
   ] };
+  const openRow = async (el: Element, title: string) => vi.waitFor(() => [...el.querySelectorAll<HTMLElement>(".needs-row")].find((r) => r.textContent!.includes(title))!.click());
   async function begin(options: Record<string, unknown> & { changes?: object[] } = six, wrap?: (fetch: Fetch) => Fetch) {
     const at = await open([], options, wrap);
     // The app's own watcher moves the focus of a card that goes.
     onTestFinished(watchFocus());
     const { el } = at;
-    const bar = () => text(el.querySelector(".needs-bar"));
-    const place = () => el.querySelector("[role='status']")?.textContent;
-    const title = () => el.querySelector(".needs-run-card :is(.uc-label, .needs-question, .stuck-title, .needs-text)")?.textContent;
+    const place = () => el.querySelector(".needs-head [role='status']")?.textContent;
+    const title = () => el.querySelector(".needs-box :is(.uc-label, .needs-question, .stuck-title, .needs-text)")?.textContent;
     const line = () => text(el.querySelector(".needs-done"));
     // Past the moment in which a press is taken for one on the last card.
     const settle = () => vi.advanceTimersByTimeAsync(600);
@@ -1181,59 +1043,33 @@ describe("The ten-minute run", () => {
       fireEvent.keyDown(document.activeElement!, { key: name, ...more });
       await vi.advanceTimersByTimeAsync(20);
     };
-    const start = () => press("10 minutes");
-    await vi.waitFor(() => expect(buttonIn(el, "10 minutes")).toBeTruthy());
-    return { ...at, bar, place, title, line, settle, press, key, start };
+    await vi.waitFor(() => expect(place()).toBeTruthy());
+    return { ...at, place, title, line, settle, press, key };
   }
 
-  it("goes on to the next card's title after a decision, whose Undo works in the run and in the list after it", async () => {
-    const { el, store, server, line, place, title, start, press, key } = await begin();
-    await start();
-    expect(document.activeElement?.textContent).toBe("Add task “Call the bank”");
+  it("goes on to the next card's title after a decision, and to the card that Undo brings back", async () => {
+    const { server, line, place, title, press, key } = await begin();
+    expect([place(), title()]).toEqual(["1 of 6", "Add task “Call the bank”"]);
     await key("a");
     await vi.waitFor(() => expect(line()).toBe("Added task “Call the bank” Undo"));
-    expect(place()).toBe("2 of 6");
+    expect(place()).toBe("1 of 5");
     expect(document.activeElement?.textContent).toBe("Add task “Pay rent”");
     await press("Undo");
     await vi.waitFor(() => expect(server.state.tasks.some((t: { title: string }) => t.title === "Call the bank")).toBe(false));
     expect(line()).toBeUndefined();
-    expect(document.activeElement?.textContent).toBe("Add task “Pay rent”");
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Add task “Pay rent”"));
 
     await press("Dismiss");
     await vi.waitFor(() => expect(line()).toBe("Dismissed “Add task ‘Pay rent’” Undo"));
     expect(title()).toBe("Add task “One”");
     await press("Undo");
     await vi.waitFor(() => expect(title()).toBe("Add task “Pay rent”"));
-    expect(place()).toBe("2 of 6");
+    expect(place()).toBe("1 of 5");
     expect(document.activeElement?.textContent).toBe("Add task “Pay rent”");
-
-    await press("Dismiss");
-    await vi.waitFor(() => expect(title()).toBe("Add task “One”"));
-    await key("Escape");
-    expect(el.querySelector(".needs-run")).toBeNull();
-    expect(document.activeElement?.textContent).toBe("10 minutes");
-    expect(el.querySelectorAll(".needs-done")).toHaveLength(1);
-    await press("Undo");
-    await vi.waitFor(() => expect(store.ai.proposals.map((a) => a.id)).toContain("a2"));
-    expect(text(el)).toContain("Add task “Pay rent”");
-  });
-
-  it("skips a card and comes back to it with Undo", async () => {
-    const { store, line, title, place, start, press } = await begin();
-    await start();
-    await press("Skip");
-    expect(line()).toBe("Skipped “Add task ‘Call the bank’” Undo");
-    expect(title()).toBe("Add task “Pay rent”");
-    await press("Undo");
-    expect(title()).toBe("Add task “Call the bank”");
-    expect(place()).toBe("1 of 6");
-    expect(document.activeElement?.textContent).toBe("Add task “Call the bank”");
-    expect(needsCount(store)).toBe(6);
   });
 
   it("puts a card off until the next day on every device, out of every count, and Undo takes it back", async () => {
-    const { server, store, storage, line, title, start, press, key, remount, bar } = await begin();
-    await start();
+    const { server, store, storage, line, title, press, key, remount, place } = await begin();
     await press("Tomorrow");
     expect(line()).toBe("Back tomorrow: “Add task ‘Call the bank’” Undo");
     expect(title()).toBe("Add task “Pay rent”");
@@ -1259,16 +1095,15 @@ describe("The ten-minute run", () => {
 
     // An open tab, once the day starts.
     remount();
-    expect(bar()).toBe("5 waiting 10 minutes");
+    expect(place()).toBe("1 of 5");
     server.state.today = "2026-11-04";
     await store.refresh();
-    await vi.waitFor(() => expect(bar()).toBe("6 waiting 10 minutes"));
+    await vi.waitFor(() => expect(place()).toBe("1 of 6"));
   });
 
   it("asks what waits again as the member's day starts in an open tab, on the day the clocks change too", async () => {
     vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
-    const { server, store, start, press } = await begin({ today: "2026-11-01", preferences: { timezone: "America/New_York" }, changes: [task("a1", "Call the bank"), task("a2", "Pay rent")], needs: [question] });
-    await start();
+    const { server, store, press } = await begin({ today: "2026-11-01", preferences: { timezone: "America/New_York" }, changes: [task("a1", "Call the bank"), task("a2", "Pay rent")], needs: [question] });
     await press("Tomorrow");
     await vi.waitFor(() => expect(server.state.snoozed).toEqual({ "question:r9": "2026-11-02" }));
     await refreshNeeds(store);
@@ -1285,12 +1120,11 @@ describe("The ten-minute run", () => {
 
   it("sends Tomorrow later when the server can't be reached, and brings back a card whose Tomorrow is refused", async () => {
     let answer: number | null = null;
-    const { server, store, title, start, press, line } = await begin(six, (fetch) => async (url, init) => {
+    const { server, store, title, press } = await begin(six, (fetch) => async (url, init) => {
       if (!String(url).includes("/needs/snoozes/") || answer === 200) return fetch(url, init);
       if (answer === null) throw new TypeError("Failed to fetch");
       return new Response(JSON.stringify({ error: "No card here" }), { status: answer, headers: { "Content-Type": "application/json" } });
     });
-    await start();
     await press("Tomorrow");
     expect(title()).toBe("Add task “Pay rent”");
     expect(store.pending).toBe(1);
@@ -1307,58 +1141,50 @@ describe("The ten-minute run", () => {
     store.addEventListener("refused", (e) => refused((e as CustomEvent).detail));
     await press("Tomorrow");
     await vi.waitFor(() => expect(refused).toHaveBeenCalledWith("No card here"));
-    await vi.waitFor(() => expect(title()).toBe("Add task “Pay rent”"));
-    expect(line()).toBeUndefined();
+    // It is back in its place, and the open card stays.
+    await vi.waitFor(() => expect(needsCount(store)).toBe(5));
+    expect(title()).toBe("Add task “One”");
   });
 
-  it("leaves out a card another device decides, and keeps one that arrives for the list", async () => {
-    const { server, store, el, place, title, bar, start, press, key } = await begin({ changes: [task("a1", "Call the bank"), task("a2", "Pay rent")], needs: [question, { ...question, id: "r8", question: { text: "Which room?", options: [] } }] });
-    await start();
-    server.state.needs = [question, { ...question, id: "r7", question: { text: "Which day?", options: [] } }];
+  it("goes on when another device decides the open card, and keeps it open when others come", async () => {
+    const { server, store, el, place, title, rows } = await begin({ changes: [task("a1", "Call the bank"), task("a2", "Pay rent")], needs: [question, { ...question, id: "r8", question: { text: "Which room?", options: [] } }] });
+    server.state.needs = [question, { ...question, id: "r7", at: "2026-11-01T07:00:00Z", question: { text: "Which day?", options: [] } }];
     await refreshNeeds(store);
-    expect(place()).toBe("1 of 3");
-    expect(title()).toBe("Which project?");
-    // The one on show, too.
+    expect([place(), title()]).toEqual(["1 of 4", "Which project?"]);
+    // The longest waiting, but it came last.
+    expect(rows().map((r) => r.querySelector(".needs-row-title")!.textContent).slice(0, 2)).toEqual(["Which project?", "Which day?"]);
     server.state.needs = server.state.needs.slice(1);
     await refreshNeeds(store);
-    await key("Escape");
-    expect(bar()).toBe("3 waiting 10 minutes");
-    expect(text(el)).toContain("Which day?");
+    expect([place(), title()]).toEqual(["1 of 3", "Which day?"]);
+    expect(el.querySelector(".needs-done")).toBeNull();
   });
 
-  it("keeps the card when the ten minutes end, and offers ten more once it is decided", async () => {
-    const { el, bar, title, start, press } = await begin();
-    await start();
-    await press("Skip");
+  it("shows the minutes left, and only says when they are over", async () => {
+    const { el, title, press } = await begin();
+    const bar = () => text(el.querySelector(".needs-bar"));
+    await press("10 minutes");
+    expect(bar()).toBe("6 waiting 10 min left");
     await vi.advanceTimersByTimeAsync(11 * MINUTE);
-    expect(bar()).toBe("2 of 6 0 min left");
-    expect(title()).toBe("Add task “Pay rent”");
-    await press("Add");
-    await vi.waitFor(() => expect(bar()).toBe("5 waiting Keep going"));
-    expect(document.activeElement?.textContent).toBe("Keep going");
-    expect(text(el.querySelector(".needs-done"))).toBe("Added task “Pay rent” Undo");
-    await press("Keep going");
-    expect(bar()).toBe("1 of 5 10 min left");
+    expect(bar()).toBe("10 minutes are over 10 minutes");
     expect(title()).toBe("Add task “Call the bank”");
   });
 
   it("decides one card however often it is pressed, also when the answer comes after the next card shows", async () => {
     const sent: string[] = [];
     let release = () => {};
-    const { el, place, title, line, start, settle } = await begin(six, (fetch) => async (url, init) => {
+    const { el, place, title, line, settle } = await begin(six, (fetch) => async (url, init) => {
       if (String(url).endsWith("/ai/actions/batch")) {
         sent.push(JSON.parse(String(init!.body)).ids.join());
         await new Promise<void>((resolve) => { release = resolve; });
       }
       return fetch(url, init);
     });
-    await start();
     await settle();
     const add = buttonIn(el, "Add");
     add.click();
     add.click();
-    buttonIn(el, "Skip").click();
-    buttonIn(el, "Skip").click();
+    fireEvent.keyDown(document.activeElement!, { key: "s" });
+    fireEvent.keyDown(document.activeElement!, { key: "s" });
     expect(place()).toBe("2 of 6");
     fireEvent.keyDown(document.activeElement!, { key: "a" });
     fireEvent.keyDown(document.activeElement!, { key: "t" });
@@ -1366,68 +1192,25 @@ describe("The ten-minute run", () => {
     release();
     await vi.waitFor(() => expect(line()).toBe("Added task “Call the bank” Undo"));
     expect(sent).toEqual(["a1"]);
-    expect(place()).toBe("2 of 6");
+    expect(place()).toBe("1 of 5");
     expect(title()).toBe("Add task “Pay rent”");
+    // Letters typed on, as after an answer was sent, each restart the wait.
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(300);
+      fireEvent.keyDown(document.activeElement!, { key: "d" });
+    }
+    expect(sent).toEqual(["a1"]);
     await settle();
     fireEvent.keyDown(document.activeElement!, { key: "s", repeat: true });
-    expect(place()).toBe("2 of 6");
-  });
-
-  it("presses no button that took the focus while Enter was held down, and does once it is pressed again", async () => {
-    const { el, bar, line, start, press, settle } = await begin({ needs: [], changes: [task("a1", "Call the bank"), task("a2", "Pay rent")] });
-    // As a browser does: each repeat of Enter clicks the button in focus.
-    const enter = async (repeat: boolean) => {
-      await settle();
-      const at = document.activeElement as HTMLElement;
-      if (fireEvent.keyDown(at, { key: "Enter", repeat })) fireEvent.click(at, { detail: 0 });
-      await vi.advanceTimersByTimeAsync(20);
-    };
-    await start();
-    await press("Skip");
-    buttonIn(el, "Skip").focus();
-    await enter(false);
-    expect(document.activeElement?.textContent).toBe("10 minutes");
-    await enter(true);
-    expect(bar()).toBe("2 waiting 10 minutes");
-    await enter(false);
-    expect(bar()).toBe("1 of 2 10 min left");
-    // In the list, Undo takes the focus.
-    await press("Skip");
-    await press("Skip");
-    buttonIn(el, "Dismiss").focus();
-    await enter(false);
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Undo"));
-    await enter(true);
-    expect(line()).toBe("Dismissed “Add task ‘Call the bank’” Undo");
-    await enter(false);
-    await vi.waitFor(() => expect(bar()).toBe("2 waiting 10 minutes"));
-  });
-
-  it("decides nothing in the list with a press meant for the run's last card", async () => {
-    const { el, bar, line, start, press, key, settle } = await begin({ needs: [], changes: [task("a1", "Call the bank"), task("a2", "Pay rent")] });
-    await start();
-    await press("Skip");
-    await key("a");
-    await vi.waitFor(() => expect(bar()).toBe("1 waiting"));
-    fireEvent.keyDown(document.activeElement!, { key: "a" });
-    fireEvent.keyDown(document.activeElement!, { key: "d" });
-    buttonIn(el, "Add").click();
-    await settle();
-    fireEvent.keyDown(document.activeElement!, { key: "d", repeat: true });
-    await vi.advanceTimersByTimeAsync(100);
-    expect(bar()).toBe("1 waiting");
-    expect(line()).toBe("Added task “Pay rent” Undo");
-    await key("d");
-    await vi.waitFor(() => expect(line()).toBe("Dismissed “Add task ‘Call the bank’” Undo"));
+    expect(place()).toBe("1 of 5");
   });
 
   it("takes a press each for the talks of one card, and names them together", async () => {
-    const { el, store, line, place, start, key, press } = await begin({ needs: [], changes: [
+    const { el, store, line, place, key } = await begin({ needs: [], changes: [
       task("a1", "Call the bank"), talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue"), talk("p3", "Jo Park", "catering")
     ] });
     const waiting = () => store.ai.proposals.map((a) => a.id);
-    await start();
-    await press("Skip");
+    await key("s");
     expect(place()).toBe("2 of 2");
     await key("a");
     fireEvent.keyDown(document.activeElement!, { key: "a" });
@@ -1447,31 +1230,29 @@ describe("The ten-minute run", () => {
 
   it("says that a talk pressed twice was accepted only once it was", async () => {
     let fail = () => {};
-    const { el, store, line, start, press, settle } = await begin({ needs: [question], changes: [talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue")] }, (fetch) => async (url, init) => {
+    const { el, store, line, key, settle } = await begin({ needs: [question], changes: [talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue")] }, (fetch) => async (url, init) => {
       if (!String(url).endsWith("/ai/actions/batch")) return fetch(url, init);
       await new Promise<void>((resolve) => { fail = resolve; });
       return Response.json({ error: "The People pages are locked" }, { status: 422 });
     });
-    await start();
-    await press("Skip");
+    await key("s");
     await settle();
     const add = buttonIn(el, "Add");
     add.click();
     add.click();
     await vi.advanceTimersByTimeAsync(50);
-    expect(line()).toContain("Skipped");
+    expect(line()).toBeUndefined();
     fail();
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("The People pages are locked"));
-    expect(line()).toContain("Skipped");
+    expect(line()).toBeUndefined();
     expect(store.ai.proposals.map((a) => a.id)).toEqual(["p1", "p2"]);
     clearNote();
   });
 
   it("keeps a card whose decision fails, and says why", async () => {
-    const { place, title, line, start, press } = await begin(six, (fetch) => async (url, init) => (
+    const { place, title, line, press } = await begin(six, (fetch) => async (url, init) => (
       String(url).endsWith("/ai/actions/batch") ? Response.json({ error: "The task list is locked" }, { status: 422 }) : fetch(url, init)
     ));
-    await start();
     await press("Add");
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("The task list is locked"));
     expect(place()).toBe("1 of 6");
@@ -1480,24 +1261,18 @@ describe("The ten-minute run", () => {
     clearNote();
   });
 
-  it("takes S, T and Escape in a run only, and none while typing or with a modifier", async () => {
-    const { el, place, start, key } = await begin();
-    await key("s");
-    await key("t");
-    expect(place()).toBe("6 waiting");
-    await start();
+  it("takes S and T, and none while typing or with a modifier", async () => {
+    const { el, place, key } = await begin();
     const field = el.appendChild(document.createElement("input"));
     field.focus();
-    for (const name of ["s", "t", "Escape"]) await key(name);
+    for (const name of ["s", "t"]) await key(name);
     field.blur();
-    for (const name of ["s", "t", "Escape"]) for (const held of ["ctrlKey", "metaKey", "altKey", "shiftKey"]) await key(name, { [held]: true });
+    for (const name of ["s", "t"]) for (const held of ["ctrlKey", "metaKey", "altKey", "shiftKey"]) await key(name, { [held]: true });
     expect(place()).toBe("1 of 6");
     await key("s");
     expect(place()).toBe("2 of 6");
     await key("t");
-    expect(place()).toBe("3 of 6");
-    await key("Escape");
-    expect(place()).toBe("5 waiting");
+    expect(place()).toBe("2 of 5");
   });
 
   it("has no Tomorrow on a card that can't wait that long", async () => {
@@ -1505,36 +1280,34 @@ describe("The ten-minute run", () => {
       id, run_id: `run-${id}`, created_at: "2026-11-02T00:00:00Z", booking: "Booking request from Sam Lee", tool: "events_create", summary: `Create event “Call on ${day}”`,
       arguments: { title: `Call on ${day}`, starts_at: `2026-11-${day}T10:00:00Z`, ends_at: `2026-11-${day}T10:30:00Z` }
     });
-    const { el, title, start, press } = await begin({ changes: [booking("b1", "03"), booking("b2", "04")], needs: [{ ...question, at: "2026-10-27T09:00:00Z" }, { ...question, id: "r8", question: { text: "Which room?", options: [] } }] });
+    const { el, title, key } = await begin({ changes: [booking("b1", "03"), booking("b2", "04")], needs: [{ ...question, at: "2026-10-27T09:00:00Z" }, { ...question, id: "r8", question: { text: "Which room?", options: [] } }] });
     const offered: Record<string, boolean> = {};
-    await start();
+    await openRow(el, "Call on 03");
     for (let i = 0; i < 4; i++) {
       offered[title()!] = !!buttonIn(el, "Tomorrow");
-      await press("Skip");
+      await key("s");
     }
     expect(offered).toEqual({ "Create event “Call on 03”": false, "Create event “Call on 04”": true, "Which project?": false, "Which room?": true });
   });
 
   it("has no Tomorrow on this device's own question once its 7 days are nearly over", async () => {
-    const { store, el, title, start, press } = await begin();
+    const { store, el, title, key } = await begin();
     const run = (id: string, day: string) => ({ id, status: "done", created_at: `${day}T09:00:00Z`, question: { text: `Which ${id}?`, options: [] } });
     for (const [id, day] of [["project", "2026-10-27"], ["room", "2026-11-02"]]) store.ai.threads.push({ id: `t-${id}`, busy: false, runs: [run(id, day)] } as never);
     store.changed();
-    await start();
+    await openRow(el, "Which project?");
     expect(title()).toBe("Which project?");
     expect(buttonIn(el, "Tomorrow")).toBeUndefined();
-    await press("Skip");
+    await key("s");
     expect(title()).toBe("Which room?");
     expect(buttonIn(el, "Tomorrow")).toBeTruthy();
   });
 
   it("stores a suggestion's Tomorrow without its words, and none where notes are encrypted", async () => {
-    const { server, store, el, title, start, press } = await begin({ changes: [], needs: [question, { ...question, id: "r8" }] });
+    const { server, store, el, title, press } = await begin({ changes: [], needs: [question, { ...question, id: "r8" }] });
     const ask = (name: string): AskItem => ({ key: `local|date|${name}`, kind: "task", text: "on friday", about: { title: name, day: "2027-01-15" } });
     keepAskLater(store, "n1", [ask("Call the landlord")], false);
-    await start();
-    await press("Skip");
-    await press("Skip");
+    await openRow(el, "Call the landlord");
     expect(title()).toContain("Call the landlord");
     await press("Tomorrow");
     await vi.waitFor(() => expect(Object.keys(server.state.snoozed)).toEqual([expect.stringMatching(/^ask:[0-9a-f]{8}$/)]));
@@ -1542,9 +1315,7 @@ describe("The ten-minute run", () => {
 
     keepAskLater(store, "n1", [ask("Email Dana")], true);
     onTestFinished(() => keepAskLater(store, "n1", [], false));
-    await start();
-    await press("Skip");
-    await press("Skip");
+    await openRow(el, "Email Dana");
     expect(title()).toContain("Email Dana");
     expect(buttonIn(el, "Tomorrow")).toBeUndefined();
   });
@@ -1772,7 +1543,7 @@ describe("What AI runs left off", () => {
   it("drops a GET /needs answer older than the one shown, and uses the only one when a newer request fails", async () => {
     const { wrap, ask } = slowNeeds();
     const at = await start([left("Call the venue")], { needs: [question] }, wrap);
-    const asks = () => at.cards().filter((c) => c.dataset.question).length;
+    const asks = () => at.rows().filter((r) => r.dataset.needRow!.startsWith("question:")).length;
     await vi.waitFor(() => expect(asks()).toBe(1));
     const older = await ask(at);
     at.server.state.needs = [];
@@ -2013,14 +1784,10 @@ describe("Needs you after a switch of workspace", () => {
     onTestFinished(clearNote);
     return { ...at, sent, bar, switched, answered, shown };
   }
-  const OWN = "2 waiting 10 minutes AI Add task “Book a room” Add Dismiss AI Add task “Order paper” Add Dismiss";
+  const OWN = "2 waiting 10 minutes Add task “Book a room” From AI Add task “Order paper” From AI 1 of 2 AI Add task “Book a room” Add Dismiss Tomorrow";
 
-  it.each(["run", "list"])("shows nothing of a card whose dismiss was still on its way, in the %s", async (where) => {
+  it("shows nothing of a card whose dismiss was still on its way", async () => {
     const { el, sent, shown, switched, answered } = await begin();
-    if (where === "run") {
-      buttonIn(el, "10 minutes").click();
-      await new Promise((done) => setTimeout(done, 550));
-    }
     buttonIn(el, "Dismiss").click();
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     await switched();
@@ -2262,12 +2029,12 @@ describe("Needs you after a switch of workspace", () => {
     expect(shown()).toBe(OWN);
   });
 
-  it("shows no line of what was decided there, nor its run", async () => {
-    const { el, bar, shown, switched } = await begin({ changes: ["Call the bank", "Pay rent", "Water the plants"].map((title, i) => task(`a${i}`, title)) }, false);
+  it("shows no line of what was decided there, nor its clock", async () => {
+    const { el, bar, shown, switched } = await begin({}, false);
     buttonIn(el, "Dismiss").click();
     await vi.waitFor(() => expect(shown()).toContain("Dismissed “"));
     buttonIn(el, "10 minutes").click();
-    expect(bar()).toBe("1 of 2 10 min left");
+    expect(bar()).toBe("1 waiting 10 min left");
     await switched();
     expect(shown()).toBe(OWN);
   });
@@ -2275,9 +2042,13 @@ describe("Needs you after a switch of workspace", () => {
   it("sends a dismiss that waited behind its Undo to the workspace it was made in", async () => {
     const { el, sent, shown, switched } = await begin({ needs: [question], changes: [{ ...task("x1", "Follow up"), read_updated_at: "2026-11-02T06:00:00Z" }] }, false);
     await vi.waitFor(() => expect(shown()).toContain("Which project?"));
-    for (const _ of [1, 2]) [...el.querySelectorAll("button")].filter((b) => b.textContent === "Dismiss").at(-1)!.click();
-    await vi.waitFor(() => expect(el.querySelectorAll(".needs-done")).toHaveLength(2));
+    buttonIn(el, "Dismiss").click();
+    await vi.waitFor(() => expect(shown()).toContain("Dismissed “Which project?”"));
+    await settle();
     expect(sent).toEqual([]);
+    // The next decision's line takes its place, which sends it.
+    buttonIn(el, "Dismiss").click();
+    await vi.waitFor(() => expect(sent).toEqual(["a1 r9"]));
     await switched();
     expect(sent.sort()).toEqual(["a1 r9", "a1 x1"]);
     expect(shown()).toBe(OWN);
@@ -2321,7 +2092,7 @@ describe("Needs you beside the timeline", () => {
   let css: HTMLStyleElement;
   // CSS decides on the two columns, from the pane's size.
   const columns = (on: boolean) => {
-    css.textContent = `[hidden] { display: none !important; } ${on ? ".today-timeline { display: grid; }" : ""}`;
+    css.textContent = `[hidden] { display: none !important; } ${on ? ".today-timeline { display: grid; }" : ".needs.needs { display: block; }"}`;
     document.dispatchEvent(new Event("tilechange"));
   };
   beforeEach(() => { css = document.head.appendChild(document.createElement("style")); columns(true); });
@@ -2352,14 +2123,12 @@ describe("Needs you beside the timeline", () => {
     const note = () => el.querySelector<HTMLElement>(".today-tray")!;
     return { server, store, ai, el, nav, cards, titles, button, lines, section, note };
   }
-  // A press this soon after the cards changed does nothing.
-  const settle = () => new Promise((r) => setTimeout(r, 520));
-
   it("opens the full list from the arrow, and Back and Escape return the focus to it, but not from a field or an open menu", async () => {
     const { el, cards, button, note } = await today();
     await vi.waitFor(() => expect(cards()).toHaveLength(2));
     button("Open Needs you")!.click();
     expect(document.activeElement).toBe(button("Back to the timeline"));
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
     expect([el.querySelector<HTMLElement>(".tl-main")!.hidden, note().hidden]).toEqual([true, true]);
     expect(el.querySelector(".needs-bar")!.textContent).toContain("3 waiting");
     const field = el.appendChild(document.createElement("textarea"));
@@ -2379,7 +2148,7 @@ describe("Needs you beside the timeline", () => {
     expect(document.activeElement).toBe(button("Open Needs you"));
   });
 
-  it("keeps the Undo line and the cards as they are through the arrow and a pane made narrow and wide again", async () => {
+  it("keeps the Undo line and the ticks through the arrow and back", async () => {
     const { el, cards, titles, lines, button } = await today();
     await vi.waitFor(() => expect(cards()).toHaveLength(2));
     await settle();
@@ -2392,14 +2161,9 @@ describe("Needs you beside the timeline", () => {
     const same = () => [tick().checked, lines()];
     const kept = [false, ["Dismissed “Add task ‘Renew the card’” Undo"]];
     button("Open Needs you")!.click();
-    expect(same()).toEqual(kept);
-    columns(false);
-    expect(same()).toEqual(kept);
-    expect(el.querySelector("[role=tabpanel]:not([hidden])")!.getAttribute("aria-labelledby")).toBe("today-tab-needs");
-    needs.setTodayTab("timeline");
-    expect(cards()).toEqual([]);
-    columns(true);
-    expect(same()).toEqual(kept);
+    await vi.waitFor(() => expect(same()).toEqual(kept));
+    button("Back to the timeline")!.click();
+    await vi.waitFor(() => expect(same()).toEqual(kept));
     await settle();
     buttonIn(el.querySelector(".needs-done")!, "Undo").click();
     await vi.waitFor(() => expect(titles()).toEqual(["Add task “Renew the card”", "Add 2 tasks"]));
@@ -2440,27 +2204,78 @@ describe("Needs you beside the timeline", () => {
     await vi.waitFor(() => expect(cards()).toHaveLength(2));
     button("Previous day")!.click();
     needs.setTodayTab("needs");
-    setQuestionToShow("r9");
-    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.question).toBe("r9"));
+    setCardToShow("question:r9");
+    await vi.waitFor(() => expect(document.activeElement?.closest<HTMLElement>("[data-question]")?.dataset.question).toBe("r9"));
   });
 
-  it("goes on with the ten-minute run in a narrow pane, and ends it on the way back to the timeline", async () => {
-    const { el, cards, button } = await today();
-    await vi.waitFor(() => expect(cards()).toHaveLength(2));
-    button("Open Needs you")!.click();
-    await settle();
-    el.querySelector<HTMLElement>("[data-start-run]")!.click();
-    const bar = () => el.querySelector(".needs-bar p")!.textContent;
-    expect(bar()).toBe("1 of 3");
+  // Words must never reach another question, the note or nobody.
+  it("keeps what is typed with its question, through other cards, a narrow pane, an arrival, Undo and an answer from another device", async () => {
+    // Ids of their own, as replies are kept by them for the app's life.
+    const first = { ...question, id: "k9" };
+    const other = { ...question, id: "k8", at: "2026-11-03T08:00:00Z", question: { text: "Which room?", options: [] } };
+    const { server, store, el, note } = await today([waiting[0]], { needs: [first, other] });
+    const answers: string[] = [];
+    vi.spyOn(store.api, "aiRun").mockImplementation(async (text: string, _: unknown, conversation?: string) => {
+      answers.push(`${conversation} ${text}`);
+      return { id: "new", conversation_id: conversation, status: "done", prompt: text, actions: [], question: null, reply: "" } as unknown as AiRun;
+    });
+    needs.setTodayTab("needs");
+    const box = () => note().querySelector("textarea")!;
+    const opened = () => el.querySelector<HTMLElement>(".needs-open [data-need]")?.dataset.card;
+    const open = async (title: string) => {
+      const row = await vi.waitFor(() => [...el.querySelectorAll<HTMLElement>(".needs-row")].find((r) => r.textContent!.includes(title)) ?? Promise.reject(new Error(`no row ${title}`)));
+      row.click();
+      await settle();
+    };
+    const type = (words: string) => { box().focus(); fireEvent.input(box(), { target: { value: words } }); };
+    await open("Which project?");
+    expect([note().hidden, box().placeholder]).toEqual([false, "Reply to Inbox"]);
+    type("The kitchen");
+
+    await open("Which room?");
+    expect(box().value).toBe("");
+    type("The small one");
+    await open("Renew the card");
+    expect(note().hidden).toBe(true);
+    await open("Which project?");
+    expect(box().value).toBe("The kitchen");
+
+    // One that arrives, and a pane that gets narrow, leave the card and its words.
+    server.state.needs.push({ ...question, id: "k7", at: "2026-11-01T07:00:00Z", question: { text: "Which day?", options: [] } });
+    box().focus();
+    await refreshNeeds(store);
     columns(false);
-    expect([bar(), cards().length]).toEqual(["1 of 3", 1]);
+    expect([opened(), box().value, note().hidden]).toEqual(["question:k9", "The kitchen", false]);
     columns(true);
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect([bar(), needs.todayTab()]).toEqual(["3 waiting", "needs"]);
-    el.querySelector<HTMLElement>("[data-start-run]")!.click();
-    button("Back to the timeline")!.click();
-    expect(cards()).toHaveLength(2);
-    expect(document.activeElement).toBe(button("Open Needs you"));
+
+    // Dismissed and taken back.
+    buttonIn(el.querySelector(".needs-open")!, "Dismiss").click();
+    await vi.waitFor(() => expect(opened()).not.toBe("question:k9"));
+    await settle();
+    buttonIn(el.querySelector(".needs-done")!, "Undo").click();
+    await vi.waitFor(() => expect([opened(), box().value]).toEqual(["question:k9", "The kitchen"]));
+
+    // Another device answers it while it is typed on.
+    type("The kitchen, or");
+    server.state.needs = server.state.needs.filter((n: { id: string }) => n.id !== "k9");
+    await refreshNeeds(store);
+    expect([opened(), box().value]).toEqual(["question:k9", "The kitchen, or"]);
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await settle();
+    expect(answers).toEqual([]);
+    expect([opened(), box().value]).toEqual(["question:k9", "The kitchen, or"]);
+
+    // The other question still has its own words, and they go to it alone.
+    await open("Which room?");
+    expect(box().value).toBe("The small one");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await settle(); 
+    await vi.waitFor(() => expect(answers).toEqual(["c9 The small one"]));
+    await vi.waitFor(() => expect(opened()).not.toBe("question:k8"));
+    needs.setTodayTab("timeline");
+    expect([box().placeholder, box().value]).toEqual(["Add to today's note", ""]);
+    // Discarded, so that no later test has them.
+    needs.typedReplies.clear();
   });
 
   it("keeps a reply being edited, and the focus in it, in its place as new cards come before it", async () => {
@@ -2508,12 +2323,16 @@ describe("Needs you beside the timeline", () => {
     await vi.waitFor(() => expect(cards()).toHaveLength(2));
     const tick = () => el.querySelector<HTMLInputElement>(".uc-tick");
     expect(tick()).toBeNull();
-    button("Open Needs you")!.click();
-    await settle();
+    const toSet = async () => {
+      button("Open Needs you")!.click();
+      [...el.querySelectorAll<HTMLElement>(".needs-row")].find((r) => r.textContent!.startsWith("Add 2 tasks"))!.click();
+      await settle();
+    };
+    await toSet();
     tick()!.click();
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(tick()).toBeNull();
-    button("Open Needs you")!.click();
+    await toSet();
     expect(tick()!.checked).toBe(false);
     expect(el.querySelector(".needs-set:has(.uc-tick) .accept")!.textContent).toBe("Add 1");
   });
@@ -2648,8 +2467,10 @@ describe("the changes of a client over its limit", () => {
     buttonIn(card(), "Dismiss").click();
     await vi.waitFor(() => expect(text(el.querySelector(".needs-done"))).toBe("Dismissed “Complete 130 tasks” Undo"));
     expect(cards()).toHaveLength(0);
+    await settle();
     buttonIn(el.querySelector(".needs-done")!, "Undo").click();
     await vi.waitFor(() => expect(cards()).toHaveLength(1));
+    await settle();
     accept().click();
     await vi.waitFor(() => expect(cards()).toHaveLength(0));
     expect(sent()).toEqual([["skip", 100], ["skip", 30], ["reopen", 100], ["reopen", 30], ["accept", 100], ["accept", 30]]);

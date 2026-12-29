@@ -82,7 +82,7 @@ A workflow that the member has on Ask, and whose changes the member keeps accept
 
 A model step (instructions) is not judged by the tools the model is handed, because the model is given every one of the workspace's own tools. Even on Auto, a run's deletes, publishing and changes to another service still wait in Needs you, so Auto doesn't let the workflow do them without asking.
 
-**The offer.** One change in Needs you, in the group of the agent or the workflow: "You accepted all of Tidy the day's changes 6 times in 2 weeks. Let it save without asking?", naming the workflow, with "Turn on Auto" (the card's accept) and "Dismiss". It has no "Why?" link: the title says why. It always waits for the member, and a workflow has one offer at a time.
+**The offer.** One change in Needs you, under the name of the agent or the workflow: "You accepted all of Tidy the day's changes 6 times in 2 weeks. Let it save without asking?", naming the workflow, with "Turn on Auto" (the card's accept) and "Dismiss". It has no "Why?" link: the title says why. It always waits for the member, and a workflow has one offer at a time.
 
 - **Turn on Auto** sets the workflow's level, as "Changes" does. It is refused, with "Tidy the day's level was changed since.", when the workflow is no longer on Ask. Only the member's own signed-in app may accept it. Undo puts the level back.
 - **Dismiss** leaves the line "You can turn on Auto in Workflows" with a link that opens the workflow, and "Undo". A dismissed offer, or an accepted one that was undone, isn't made again for 60 days. Sets before the last offer never count again.
@@ -103,5 +103,5 @@ A model step (instructions) is not judged by the tools the model is handed, beca
 - `crates/aquamarine-contract/tests/cases/presence.rs`: `presence/away-lists-held-notifications` (the brief line with AI on and off).
 - `clients/app/test/workflows_and_agents.test.tsx`: "adds a ready-made workflow with its agent, at Ask, and marks it added".
 - `crates/aquamarine-contract/tests/cases/agents.rs`: `agents/auto-offer` (the trigger, the 24 hours of Undo, the 60 quiet days, Undo of the offer, the one notice of the first run on Auto, and workflows that publish, fetch or send out). `ai/workflows-run-now` keeps a saving run's `events_delete` waiting.
-- `clients/app/test/needs_you.test.tsx`: "shows the offer of Auto in its agent's group with Turn on Auto, and a dismissed one points to its workflow".
+- `clients/app/test/needs_you.test.tsx`: "shows the offer of Auto with Turn on Auto, and a dismissed one points to its workflow".
 - `clients/app/test/notifications.test.tsx`: "carries Back to Ask, which sets that workflow to Ask, and Undo puts Auto back".

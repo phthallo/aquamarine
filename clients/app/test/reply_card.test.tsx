@@ -63,6 +63,8 @@ async function open(answer: (n: number) => Response | Promise<Response>, mail = 
   const leave = () => { dispose(); dispose = () => {}; };
   show();
   onTestFinished(() => { leave(); window.dispatchEvent(new Event("pagehide")); el.remove(); store.stop(); });
+  // Another card can have come first.
+  await vi.waitFor(() => [...el.querySelectorAll<HTMLElement>(".needs-row")].find((r) => r.dataset.needRow!.startsWith("changes:"))!.click());
   await vi.waitFor(() => expect(button(el, mail ? "Save draft" : "Send").disabled).toBe(false));
   return { store, el, sends, edits, service, show, leave, json, update, unconfirm, sent: () => json(update({ status: "applied", result: { link: service.thread.link } })) };
 }
@@ -71,6 +73,13 @@ const button = (node: Element, label: string) => [...node.querySelectorAll<HTMLB
 const labels = (node: Element) => [...node.querySelectorAll("button, a")].map((b) => b.textContent);
 const note = () => document.querySelector<HTMLElement>("#note:not([hidden])");
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+// A pane with room for the list and the open card, as CSS decides.
+beforeEach(() => {
+  const css = document.head.appendChild(document.createElement("style"));
+  css.textContent = "[hidden] { display: none !important; } .needs:not([data-compact], [data-none]) { display: grid; }";
+  onTestFinished(() => css.remove());
+});
 
 describe("A reply in Needs you", () => {
   beforeEach(() => {
@@ -94,11 +103,11 @@ describe("A reply in Needs you", () => {
     expect(page.el.querySelector(".reply-card")).toBeNull();
   });
 
-  it("goes on to the run's next card once it is sent, with the draft in full and no Tomorrow meanwhile", async () => {
+  it("goes on to the next card once it is sent, with the draft in full and no Tomorrow meanwhile", async () => {
     const page = await open(() => page.sent(), false, [{ kind: "to_start", id: "e9", at: "2026-12-21T07:00:00Z", workflow_id: "w9", workflow_name: "Weekly review", page_id: null }]);
-    await vi.waitFor(() => button(page.el, "10 minutes").click());
     await wait(600);
-    expect(page.el.querySelector(".needs-bar p")!.textContent).toBe("1 of 2");
+    const place = () => page.el.querySelector(".needs-head [role=status]")!.textContent;
+    expect(place()).toBe("1 of 2");
     expect(page.el.querySelector(".reply-draft")!.textContent).toBe(DRAFT);
     expect(button(page.el, "Tomorrow")).toBeTruthy();
     await vi.waitFor(() => expect(button(page.el, "Send").disabled).toBe(false));
@@ -106,7 +115,7 @@ describe("A reply in Needs you", () => {
     expect(button(page.el, "Tomorrow")).toBeUndefined();
     await wait(5100);
     expect(page.sends).toHaveLength(1);
-    expect(page.el.querySelector(".needs-bar p")!.textContent).toBe("2 of 2");
+    expect(place()).toBe("1 of 1");
     expect(page.el.querySelector(".needs-done")!.textContent).toBe("Sent to Priya in #studioEdit or delete in Slack");
     expect(document.activeElement?.textContent).toContain("Weekly review");
   });

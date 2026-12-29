@@ -36,7 +36,7 @@ With none, no model is asked. Otherwise the member's model is asked once: it cho
 
 ### The card
 
-It is the card of a question that a workflow asked. "Reply" turns Today's write box to the question ([Needs you](../today/needs-you.md#reply)). The name of what it is about is a link in the question, or on a line "About <name>" when the question doesn't name it. In a workspace with more members, a question whose answer goes on a record has the line "Everyone here can read your answer.", on the card and over the box.
+It is the card of a question that a workflow asked. A typed answer goes in Today's write box ([Needs you](../today/needs-you.md#reply)). The name of what it is about is a link in the question, or on a line "About <name>" when the question doesn't name it. In a workspace with more members, a question whose answer goes on a record has the line "Everyone here can read your answer.", on the card and over the box.
 
 ### Finishing
 

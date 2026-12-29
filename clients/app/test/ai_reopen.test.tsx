@@ -419,7 +419,7 @@ describe("Today's write box", () => {
     // Nothing else shows the question, so the entry has its answers.
     await vi.waitFor(() => expect(labelled("Sencha", entry())).toBeDefined());
     fireEvent.click(labelled("Other", entry())!);
-    await vi.waitFor(() => expect(box().placeholder).toBe("Reply"));
+    await vi.waitFor(() => expect(box().placeholder).toBe("Reply to AI"));
     expect(document.activeElement).toBe(box());
     expect(w.asked).toHaveLength(1);
     type(box(), "Oolong, I think");
@@ -966,13 +966,13 @@ describe("Today's write box", () => {
     expect(document.activeElement).toBe(box());
 
     await press("Close", () => answer()!);
-    await vi.waitFor(() => expect(held()).toEqual(["r1", "q1"]));
+    await vi.waitFor(() => expect(held()).toEqual(["q1", "r1"]));
     expect(count()).toBe("2");
 
     // Its Reply turns the box to it, and the answer goes to its conversation.
     vi.setSystemTime(Date.now() + 2000);
     fireEvent.click(labelled("Reply", document.querySelector<HTMLElement>("[data-question=r1]")!)!);
-    expect([document.activeElement, box().placeholder]).toEqual([box(), "Reply"]);
+    expect([document.activeElement, box().placeholder]).toEqual([box(), "Reply to AI"]);
     type(box(), "Neither");
     await vi.waitFor(() => expect(said(w)[1]).toEqual(["Neither", "r1"]));
     await vi.waitFor(() => expect(held()).toEqual(["q1"]));
@@ -997,10 +997,10 @@ describe("Today's write box", () => {
     expect(card("bed1")).toBeNull();
     type(box(), "the one by the shed");
     await wait();
-    expect([box().placeholder, box().value]).toEqual(["Reply", "the one by the shed"]);
+    expect([box().placeholder, box().value]).toEqual(["Reply to Garden", "the one by the shed"]);
     vi.setSystemTime(Date.now() + 2000);
     fireEvent.click(await vi.waitFor(() => labelled("Discard", card("bed1")) ?? Promise.reject(new Error("no Discard"))));
-    await vi.waitFor(() => expect(box().placeholder).not.toBe("Reply"));
+    await vi.waitFor(() => expect(box().placeholder).not.toBe("Reply to Garden"));
     expect(box().value).toBe("");
 
     vi.setSystemTime(Date.now() + 2000);
@@ -1009,7 +1009,7 @@ describe("Today's write box", () => {
     fireEvent.click(labelled("Front", card("bed2"))!);
     await vi.waitFor(() => expect(said(w)).toEqual([["Front", "bed2"]]));
     await wait();
-    expect([box().placeholder, box().value]).toEqual(["Reply", "not the front"]);
+    expect([box().placeholder, box().value]).toEqual(["Reply to Garden", "not the front"]);
     await press("Stop answering");
     expect(w.server.state.pages.map((p: { body: string }) => p.body).join()).not.toMatch(/shed|front/);
   });

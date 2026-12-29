@@ -2,7 +2,7 @@ import { createSignal, untrack, type Signal } from "solid-js";
 import { ApiError, Superseded } from "./api";
 import { underLock, UNREAD } from "./capture";
 import { CORE, keysFor } from "./collection_keys";
-import { dropRemoteQuestion, refreshNeeds, setTrayAnswering } from "./needs";
+import { dropRemoteQuestion, laterKey, listShown, quoteTitle, refreshNeeds, setTrayAnswering, showCard, todayTab, waitingCards } from "./needs";
 import { errorText, notice } from "./notify";
 import type { Store } from "./store";
 import { notesSealed } from "./suggest_setting";
@@ -112,6 +112,7 @@ export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
   const [words] = draft.words;
   const key = store.keptKey(REPLIES);
   const same = draft.back.find((b) => b.text.trim() === text.trim());
+  const said = listShown()?.decided(laterKey.question(draft.to.id));
   const sent: Sent = { id: same?.id ?? crypto.randomUUID(), text };
   let out!: () => void;
   const going = new Promise<void>((resolve) => { out = resolve; });
@@ -136,6 +137,7 @@ export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
     if (text.trim()) {
       const run = await sendAnswer(store, draft.to, text, ({ id }) => {
         sent.run = id;
+        said?.(`Answered ${quoteTitle(draft.to.text)}`);
         keep(store);
         store.changed();
         void chat.keeping.then(out);
@@ -153,7 +155,12 @@ export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
     const why = `Not sent: ${errorText(e)}`;
     // With one along, these words never went out.
     giveBack(draft, sent, why, draft.back.length ? undefined : {});
-    if (chat.replyOpen !== draft.to.id) notice({ kind: "failed", text: why, action: { label: "Open reply", run: () => { if (!store.stale(generation)) replyInTray(store, draft.to, draft.to.text); } } });
+    if (chat.replyOpen !== draft.to.id) notice({ kind: "failed", text: why, action: { label: "Open reply", run: () => {
+      if (store.stale(generation)) return;
+      const key = laterKey.question(draft.to.id);
+      if (todayTab() === "needs" && waitingCards(store).includes(key)) showCard(key);
+      else replyInTray(store, draft.to, draft.to.text);
+    } } });
   } finally {
     void chat.keeping.then(out);
   }
