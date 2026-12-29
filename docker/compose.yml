@@ -13,6 +13,9 @@ services:
       - "127.0.0.1:8080:80"
     volumes:
       - files:/app/storage
+    networks:
+      - default
+      - meaning
     depends_on:
       db:
         condition: service_healthy
@@ -28,6 +31,27 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # Optional: turns notes into vectors for search by meaning. It starts only
+  # with COMPOSE_PROFILES=meaning; see /docs/self-hosting.
+  meaning:
+    image: ghcr.io/phthallo/aquamarine-meaning:latest
+    profiles: [meaning]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 900m
+    cpus: 1
+    cpu_shares: 256
+    networks:
+      - meaning
+
+networks:
+  default:
+  # No way out to the internet.
+  meaning:
+    internal: true
 
 volumes:
   db:
