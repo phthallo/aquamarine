@@ -60,7 +60,7 @@ They come from the record's own fields, and from lines in notes ([facts](facts.m
 | Organisation or place | Category, address, what it is part of |
 | Project | Other names |
 
-At most 20 facts come first, those of the record before those of the notes. Lines that disagree are all given, the newest first. Then come at most 10 that have ended and life events. With `me` as the record, the answer has what the caller wrote about themselves, and no connections. It has no facts in a workspace that has or had a second member. No field is copied: one that is changed answers with its new value, and the old value isn't kept. Contact details, debts and food are never facts.
+At most 20 facts come first, those of the record before those of the notes. Lines that disagree are all given, the newest first. A fact that a member marked ["Not right"](facts.md#the-list) is left out. Then come at most 10 that have ended and life events. With `me` as the record, the answer has what the caller wrote about themselves, and no connections. It has no facts in a workspace that has or had a second member. No field is copied: one that is changed answers with its new value, and the old value isn't kept. Contact details, debts and food are never facts.
 
 ## Modifiers
 

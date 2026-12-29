@@ -1157,8 +1157,8 @@ aquamarine.ui.part("tasks", tasks.map((t) => t.id))
 
 A part of a page that the app draws in place, in its own style, and whose
 buttons only the app answers. The extension never sees what the part holds or
-which button was pressed. Only the Goals extension gets parts. In any other
-nothing shows, because an extension could hide a part and lay it over a button
+which button was pressed. Only the Goals, People, and Organisations and
+places extensions get parts. In any other nothing shows, because an extension could hide a part and lay it over a button
 of its own. `ui.part` is missing in older versions of the app, so check for it
 before you call it.
 
@@ -1169,7 +1169,10 @@ before you call it.
   drawn again when a task changes.
 - `"goal-step"` and `"goal-keeper"`, with a goal's id: what the
   [Goal keeper](../behaviour/agents/standing.md#goal-keeper) suggests next, and
-  its switch.
+  its switch. Only in Goals.
+- `"facts"`, with the id of one of the extension's own records: what
+  [notes say](../behaviour/ai/facts.md#the-list) about it. Only in People, and
+  Organisations and places.
 
 ## ui.history
 

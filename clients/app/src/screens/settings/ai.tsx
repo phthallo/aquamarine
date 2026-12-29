@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, lazy, on as whenChanged, Show, type JSX } from "solid-js";
+import { createEffect, createResource, createSignal, For, lazy, Suspense, on as whenChanged, Show, type JSX } from "solid-js";
 import type { Store } from "../../store";
 import { useStore } from "../../solid";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
@@ -23,6 +23,8 @@ import { handwritingOn, saveHandwriting } from "../../ink/setting";
 import { aboutCost, NOT_ALL_REPORTED } from "../../agents";
 import { fitText } from "~/lib/fit_text";
 import { checkFields } from "~/ui/check_fields";
+
+const FactsPart = lazy(() => import("../facts_part"));
 
 // The server refuses a longer About me.
 const ABOUT_ME_LIMIT = 2000;
@@ -100,6 +102,7 @@ export function AiSettingsPanel(props: { store: Store }) {
             <textarea class="instructions" rows={4} maxLength={ABOUT_ME_LIMIT} aria-label="About me" value={s().ai_about_me ?? ""} ref={(el) => queueMicrotask(() => fitText(el))}
               onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
             <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("Memory") ? "Open the Memory note" : "Make the Memory note"}</Button>
+            <Suspense><FactsPart store={props.store} of="me" /></Suspense>
           </Row>
           <QuestionsAboutYou store={props.store} enabled={s().ai_enabled} />
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="memory_tidy"

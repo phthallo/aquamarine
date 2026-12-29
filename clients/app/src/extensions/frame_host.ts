@@ -13,6 +13,7 @@ import tabRowSource from "../ui/tab_row.js?raw";
 import repeatRowsSource from "../ui/repeat_rows.js?raw";
 import suggestSource from "./frame_suggest.js?raw";
 import suggestCss from "./frame_suggest.css?raw";
+import factsCss from "../styles/facts.css?raw";
 import { runFrame } from "./frame.js";
 import { RELAY, type Port } from "./sandbox";
 import { themeLook } from "../theme";
@@ -48,7 +49,8 @@ const WRAP: Record<FrameKind, string> = { view: "ext-view-body", widget: "widget
 // can hang below the body, so only html keeps base.css's clip !important.
 const GROWS = "html, body { height: auto; min-height: 0; margin: 0; background: transparent; } body { display: flow-root; overflow: visible !important; }";
 const FRAME_CSS: Record<FrameKind, string> = {
-  view: `${GROWS} button[data-action][aria-disabled="true"] { cursor: default; opacity: 0.6; }`,
+  // A side column with only a part that shows nothing takes no room.
+  view: `${GROWS} button[data-action][aria-disabled="true"] { cursor: default; opacity: 0.6; } .ext-side:has(> .ext-part:only-child:is(:empty, [hidden])) { display: none; }`,
   widget: "html, body { height: 100%; overflow: hidden; margin: 0; background: transparent; } body > .widget-body { height: 100%; box-sizing: border-box; overflow: auto; }",
   card: `${GROWS} body > .widget-body { padding: 0; overflow: visible; }`
 };
@@ -105,7 +107,7 @@ function appStylesheet() {
 function styleMessage(kind: FrameKind, ownCss: string) {
   if (!look) return null;
   const plain = typeof globalThis.CSS?.supports === "function" && !CSS.supports(COLOR_MIX) ? withoutColorMix : (css: string) => css;
-  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...(ownCss ? [plain(ownCss)] : []), ...look.sheets.map(plain), FRAME_CSS[kind]], own: !!ownCss, rows: plain(suggestCss) };
+  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...(ownCss ? [plain(ownCss)] : []), ...look.sheets.map(plain), FRAME_CSS[kind]], own: !!ownCss, rows: plain(suggestCss + factsCss) };
 }
 
 // After an extension's `ui.style` sheet changes.
@@ -284,8 +286,9 @@ export interface FrameHandlers {
   placed?(n: number, rows: string[], tabs: string[]): void;
   // A press on the buttons of one suggestion, or of all of them.
   decide?(ids: string[], verb: "apply" | "reject" | "undo"): void;
-  // A button in a part that the app drew (app_parts.ts), by its name there.
-  part?(press: string): void;
+  // A button in a part that the app drew (app_parts.ts), by its name there,
+  // with its right and lower edge in the frame.
+  part?(press: string, x: number, y: number): void;
 }
 
 export interface FrameInkBox { key: string; x: number; y: number; w: number; h: number; em: number; text: string }
@@ -520,7 +523,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       }
       case "part": {
         const press = str(m.press, 100);
-        if (press && activated()) handlers.part?.(press);
+        if (press && activated()) handlers.part?.(press, finite(m.x) ? m.x : 0, finite(m.y) ? m.y : 0);
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;

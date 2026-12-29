@@ -96,7 +96,7 @@ function detailPage(r) {
     html`<div class="ext-split ext-split-facts-first"><div class="ext-main">` +
     (d.notes ? aquamarine.ui.section("Notes", html`<p class="ext-lede">${d.notes}</p>`) : "") +
     aquamarine.ui.section("Linked from", aquamarine.ui.mentions(r.id, { empty: `Nothing links ${d.name} yet` })) +
-    html`</div>${facts && html`<aside class="ext-side" aria-label="Details"><dl class="ext-facts-list ext-facts-aligned">${aquamarine.ui.raw(facts)}</dl></aside>`}</div>`;
+    html`</div><aside class="ext-side" aria-label="Details">${facts && html`<dl class="ext-facts-list ext-facts-aligned">${aquamarine.ui.raw(facts)}</dl>`}${aquamarine.ui.part?.("facts", r.id)}</aside></div>`;
 }
 
 function form(r, path) {
