@@ -22,6 +22,7 @@ use crate::changes::Changes;
 use crate::key_ring;
 use crate::queue::{self, Job};
 use crate::routes::connections::credentials;
+use crate::routes::facts;
 use crate::routes::identity::{self, PROJECT};
 use crate::routes::tasks::{self, Stored, Ws};
 use crate::{auth, jobs, params, time};
@@ -950,6 +951,7 @@ async fn apply_project(
                     .bind(&group)
                     .execute(&mut *tx)
                     .await?;
+                facts::forget_projects(&mut tx, ws.account_id, &group).await?;
                 for id in group {
                     changes.deleted("Project", id);
                 }

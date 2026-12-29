@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::settings::Delivery;
-use super::{Case, case, keys};
+use super::{Case, case, keys, run_job};
 
 pub const CASES: &[Case] = &[
     case("about/links-in-both-directions", both_directions),
@@ -36,6 +36,9 @@ pub const CASES: &[Case] = &[
         "about/encrypting-a-collection-while-a-run-goes-on",
         encrypted_meanwhile,
     ),
+    case("about/facts-about-a-member-are-only-theirs", own_facts),
+    case("about/encryption-forgets-the-facts", encrypted_facts),
+    case("about/a-line-gone-elsewhere-is-no-fact", old_server),
 ];
 
 /// The extension as the app registers it, its `references` included.
@@ -1066,6 +1069,137 @@ fn encrypted_meanwhile(env: &Env) -> Outcome {
             }
             Ok(())
         })?;
+    }
+    Ok(())
+}
+
+/// Runs the job that reads edited notes, as if they were left alone since.
+fn read_facts(env: &Env) -> Outcome {
+    env.exec(sqlx::query(
+        "UPDATE pages SET edited_at = edited_at - interval '3 minutes' \
+         WHERE facts_edited_at IS DISTINCT FROM edited_at",
+    ))?;
+    run_job(env, "FactsJob", json!({}))
+}
+
+/// `relation|value` of each fact of `record`, as `token` gets them.
+fn facts(ws: &Workspace, token: &str, record: &str) -> Result<Vec<String>, String> {
+    let answer = about(ws, token, record)?;
+    answer.ok()?;
+    let facts = answer.body["facts"].as_array().cloned().unwrap_or_default();
+    let text = |fact: &Value, key: &str| fact[key].as_str().unwrap_or_default().to_string();
+    let facts = facts
+        .iter()
+        .map(|fact| format!("{}|{}", text(fact, "relation"), text(fact, "value")));
+    Ok(facts.collect())
+}
+
+/// What someone wrote about themselves is given to them alone, to a token of
+/// theirs only with the scope for notes, and to nobody once there is a second
+/// member. What that one wrote is never the first one's, also after they left.
+fn own_facts(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    note(&ws, "Home", "I live in Oslo")?;
+    read_facts(env)?;
+    let scoped = env.session(ws.identity_id, Some(&["read:tasks"]), Some(ws.account_id))?;
+    let got = facts(&ws, &ws.token, "me")?;
+    let without = facts(&ws, &scoped, "me")?;
+    if got != ["lives_in|Oslo"] || !without.is_empty() {
+        return Err(format!(
+            "Kim got {got:?}, a token without notes {without:?}"
+        ));
+    }
+    let (_, tom, _, token) = env.identity("tom", Some("Tom"))?;
+    let tom = tom.ok_or("no user")?;
+    env.member(ws.account_id, tom, 0)?;
+    let sent = json!({ "title": "Job", "body": "I work at Acme" });
+    let made = env.call(
+        "POST",
+        "/pages",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&sent),
+    )?;
+    made.status(201)?;
+    read_facts(env)?;
+    for (who, token) in [("Kim", &ws.token), ("Tom", &token)] {
+        let got = facts(&ws, token, "me")?;
+        if !got.is_empty() {
+            return Err(format!("{who} got {got:?} with two members"));
+        }
+    }
+    env.exec(
+        sqlx::query("DELETE FROM memberships WHERE account_id = $1 AND user_id = $2")
+            .bind(ws.account_id)
+            .bind(tom),
+    )?;
+    let note = made.at("/id").as_str().unwrap_or_default().to_string();
+    let body = "I work at Acme\n\nI cycle to work";
+    ws.patch(&format!("/pages/{note}"), json!({ "body": body }))?
+        .ok()?;
+    read_facts(env)?;
+    let got = facts(&ws, &ws.token, "me")?;
+    if got != ["lives_in|Oslo"] {
+        return Err(format!("Kim got {got:?} once Tom had left"));
+    }
+    Ok(())
+}
+
+/// A server without facts can save or encrypt a note while both run. What the
+/// note doesn't say any more is told to nobody, and is deleted.
+fn old_server(env: &Env) -> Outcome {
+    for change in ["body = ''", "body = '', ciphertext = 'x', key_version = 1"] {
+        let ws = env.workspace()?;
+        let note = note(&ws, "Home", "I live in Oslo")?;
+        read_facts(env)?;
+        if facts(&ws, &ws.token, "me")?.is_empty() {
+            return Err("the line gave no fact".into());
+        }
+        env.exec_script(&format!(
+            "UPDATE pages SET {change}, edited_at = edited_at + interval '1 second' \
+             WHERE id = '{note}'"
+        ))?;
+        let told = facts(&ws, &ws.token, "me")?;
+        read_facts(env)?;
+        let left: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM facts WHERE account_id = $1")
+                .bind(ws.account_id),
+        )?;
+        if !told.is_empty() || left > 0 {
+            return Err(format!("{change}: told {told:?}, and {left} are left"));
+        }
+    }
+    Ok(())
+}
+
+/// Encrypting the notes, or the people, leaves no fact from or about them, and
+/// takes it from what runs were told.
+fn encrypted_facts(env: &Env) -> Outcome {
+    for (extension, collection) in [("aquamarine", "pages"), ("people", "people")] {
+        let ws = env.workspace()?;
+        install(&ws, "people")?;
+        person(&ws, "Lee Park")?;
+        // No link, so that only the fact leads to the note.
+        note(&ws, "Lunch", "Lee Park lives in Oslo")?;
+        read_facts(env)?;
+        with_model(&ws, in_turn(LOOKS_UP), |_| {
+            let run = ask(&ws, json!({}))?;
+            if !stored(env, &run)?.0.contains("lives in Oslo") {
+                return Err("the run wasn't told the fact".into());
+            }
+            keys::encrypt(env, &ws, extension, collection)?;
+            if stored(env, &run)?.0 != "[]" {
+                return Err(format!("{collection}: the run kept the fact"));
+            }
+            Ok(())
+        })?;
+        let left: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM facts WHERE account_id = $1")
+                .bind(ws.account_id),
+        )?;
+        if left > 0 {
+            return Err(format!("{collection}: {left} facts are left"));
+        }
     }
     Ok(())
 }

@@ -30,6 +30,7 @@ use super::calendar;
 use super::extension_encryptions::{REMOVED, UNTOLD, removed};
 use super::extension_records::{self, Opened, Records};
 use super::extensions::{self, Install};
+use super::facts as stated;
 use super::identity::{self, PROJECT_SHOWN};
 use super::pages::{canvas, like_escape};
 use super::tasks::Ws;
@@ -51,7 +52,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub(crate) const TOOL: &str = "about";
-pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, or a name. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included. `facts` is what is known about the record itself, such as where a person works: `relation` and `value`, `from` when it is known since when, and `source`, the record that says so. A `life_event` happened on the day in `from`; the newest are given, in order.";
+pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, a name, or `me` for the person you work for, of whom something is known only where they are the workspace's one member. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included. `facts` is what is known about the record itself, such as where a person works: `relation` and `value`, `from` and `to` when a date is known, and `source`, the record or note that says so. One from a note always has `unsure`, with the line as `quote` and the day it was written as `said_on`. It is only what that line says: give it as \"a note from <said_on> says\", never as something you know, and never propose a change from it. The note may mean someone else of that name, or not mean it at all. What the record's own fields or the memory note say counts above it. Lines that disagree are all given, the newest first. One with `earlier` ended before today, and one with `coming` holds from its date. A `life_event` happened on the day in `from`; the newest are given, in order.";
 
 pub(crate) fn properties() -> Value {
     json!({ "record": { "type": "string", "description": "A record's reference, or its name" } })
@@ -70,6 +71,8 @@ const CURRENT_FACTS: usize = 20;
 const EARLIER_FACTS: usize = 10;
 /// The most characters the tool answers, below where a model's copy is cut.
 const ANSWER_CHARS: usize = 19_000;
+/// The name by which someone asks for what is known about themselves.
+const ME: &str = "me";
 /// The extension id of the app's own records.
 const CORE: &str = "aquamarine";
 
@@ -84,6 +87,7 @@ pub(crate) async fn turn() -> Option<SemaphorePermit<'static>> {
 /// Who asks: the asker's own preferences, for the extensions they turned
 /// on, and which scopes they hold.
 pub(crate) struct Reader<'a> {
+    pub(crate) user: Uuid,
     pub(crate) preferences: &'a Value,
     pub(crate) allows: &'a (dyn Fn(&str) -> bool + Send + Sync),
 }
@@ -520,8 +524,18 @@ impl Group {
 /// What is known about the subject itself.
 struct Fact {
     json: Value,
-    /// It held before, or happened on a day.
+    /// It ended, or happened on a day.
     earlier: bool,
+}
+
+/// Those that hold now and then the earlier ones, as many as an answer has.
+fn fitting(facts: Vec<Fact>) -> Vec<Fact> {
+    let (mut earlier, mut now): (Vec<Fact>, Vec<Fact>) =
+        facts.into_iter().partition(|fact| fact.earlier);
+    now.truncate(CURRENT_FACTS);
+    earlier.truncate(EARLIER_FACTS);
+    now.append(&mut earlier);
+    now
 }
 
 struct Connections {
@@ -628,6 +642,7 @@ async fn show(
     let ws = Ws::of(&ctx);
     let allows = |scope: &str| ctx.session.allows(scope);
     let reader = Reader {
+        user: ctx.user.id,
         preferences: &ctx.account.preferences,
         allows: &allows,
     };
@@ -727,8 +742,11 @@ fn told(stored: &Value, found: &mut Vec<Told>) {
             .into_iter()
             .filter_map(|list| answer[list].as_array())
             .flatten();
+        let sources = answer["facts"].as_array().into_iter().flatten();
+        let sources = sources.map(|fact| &fact["source"]);
         found.extend(
             rows.chain([&answer["record"]])
+                .chain(sources)
                 .filter_map(|row| Told::of(row, asked)),
         );
     };
@@ -857,6 +875,9 @@ async fn about(
 ) -> Result<Found, ApiError> {
     let subject = params::strip(subject);
     let mut lookup = Lookup::new(conn, ws, reader).await?;
+    if limits.facts && subject.eq_ignore_ascii_case(ME) {
+        return Ok(Found::One(Box::new(lookup.me().await?)));
+    }
     let key = match Key::parse(subject) {
         Some(key) => lookup.kept(key),
         None => {
@@ -1154,7 +1175,7 @@ impl<'a> Lookup<'a> {
             self.records_linked(&links.records, &mut records).await?;
         }
 
-        let facts = match limits.facts && !subject.sealed && !subject.untrusted {
+        let facts = match limits.facts && !subject.sealed {
             true => self.facts(key, &subject, &records).await?,
             false => Vec::new(),
         };
@@ -1188,8 +1209,49 @@ impl<'a> Lookup<'a> {
         })
     }
 
-    /// What the fields of `subject` say about it. `records` are those it links,
-    /// for their names.
+    /// What the notes say about the reader.
+    async fn me(&mut self) -> Result<Connections, ApiError> {
+        let subjects = [stated::of_member(self.reader.user)];
+        Ok(Connections {
+            subject: Named {
+                kind: "member".into(),
+                id: self.reader.user,
+                title: "You".into(),
+                at: NaiveDateTime::default(),
+                date: time::today(self.ws.zone),
+                place: Place::Past,
+                status: None,
+                repeats: None,
+                sealed: false,
+                untrusted: false,
+                of: None,
+                how: Vec::new(),
+                passage: None,
+            },
+            facts: fitting(self.stated(&subjects).await?),
+            groups: Vec::new(),
+            encrypted: self.sealed.iter().map(|kind| kind.name().into()).collect(),
+        })
+    }
+
+    /// What the notes say about the record that `subjects` stand for.
+    async fn stated(&mut self, subjects: &[String]) -> Result<Vec<Fact>, ApiError> {
+        if !self.reader.reads(Kind::Note) {
+            return Ok(Vec::new());
+        }
+        let today = time::today(self.ws.zone);
+        let account = self.ws.account_id;
+        let found = stated::of(self.conn, account, subjects, &self.merges, today).await?;
+        let fact = |(mut json, earlier): (Value, bool)| {
+            let quote = json["quote"].as_str().unwrap_or_default();
+            json["quote"] = json!(LINK.replace_all(quote, "$1$2"));
+            Fact { json, earlier }
+        };
+        Ok(found.into_iter().map(fact).collect())
+    }
+
+    /// What the fields of `subject` and the notes say about it. `records` are
+    /// those it links, for their names.
     async fn facts(
         &mut self,
         key: &Key,
@@ -1213,7 +1275,9 @@ impl<'a> Lookup<'a> {
                 };
                 names.into_iter().map(own).collect()
             }
-            Key::Core(..) => Vec::new(),
+            Key::Core(..) => return Ok(Vec::new()),
+            // Whoever filled in the form wrote its fields.
+            Key::Record(..) if subject.untrusted => Vec::new(),
             Key::Record(extension, id) => {
                 let of = |install: &&Install| &install.extension_id == extension;
                 let install = self.installs.iter().find(of).cloned();
@@ -1248,11 +1312,10 @@ impl<'a> Lookup<'a> {
                 earlier: own.event,
             })
         });
-        let (mut earlier, mut found): (Vec<Fact>, Vec<Fact>) = found.partition(|fact| fact.earlier);
-        found.truncate(CURRENT_FACTS);
-        earlier.truncate(EARLIER_FACTS);
-        found.append(&mut earlier);
-        Ok(found)
+        let mut found: Vec<Fact> = found.collect();
+        let subjects = self.merges.links(&key.reference());
+        found.extend(self.stated(&subjects).await?);
+        Ok(fitting(found))
     }
 
     /// The app's own records that link `key`, and those in `linked`, which it

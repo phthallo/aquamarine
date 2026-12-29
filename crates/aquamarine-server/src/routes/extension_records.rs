@@ -29,8 +29,8 @@ use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
 use super::extensions::{self, Install};
-use super::goal_keeper;
 use super::identity::{self as merges, RECORD_SHOWN};
+use super::{facts, goal_keeper};
 use crate::auth::{Controller, Ctx, Rule, Storage, read_verb, reads_decrypted_notes};
 use crate::changes::Changes;
 use crate::json_schema::{self, ruby_eq, ruby_to_s};
@@ -1164,6 +1164,7 @@ pub(crate) async fn destroy(
 ) -> Result<(), ApiError> {
     let group = merges::group(conn, changes.account(), RECORD, id).await?;
     merges::forget(conn, changes.account(), RECORD, id, &group).await?;
+    let mut references = Vec::new();
     for id in group {
         tags::remove_all(conn, RECORD, id).await?;
         let gone: Option<(String, String)> = sqlx::query_as(
@@ -1175,11 +1176,13 @@ pub(crate) async fn destroy(
         match gone {
             Some((extension_id, collection)) => {
                 changes.deleted_extension_record(id, &extension_id, &collection);
+                references.push(format!("{extension_id}/{id}"));
                 goal_keeper::saved(conn, (&extension_id, &collection), id, None).await?;
             }
             None => changes.deleted(RECORD, id),
         }
     }
+    facts::forget_records(conn, changes.account(), &references).await?;
     Ok(())
 }
 

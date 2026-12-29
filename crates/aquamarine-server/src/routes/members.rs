@@ -366,6 +366,7 @@ pub(crate) async fn remove(
     }
     let events = changes.save(&mut *tx).await?;
     super::workflows::delete_of_member(&mut *tx, account, user).await?;
+    super::facts::forget_records(&mut *tx, account, &[super::facts::of_member(user)]).await?;
     sqlx::query("DELETE FROM left_off_items WHERE account_id = $1 AND user_id = $2")
         .bind(account)
         .bind(user)
