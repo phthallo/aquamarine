@@ -3,9 +3,12 @@
 mod args;
 mod commands;
 mod compose;
+mod frame;
 mod login;
 mod output;
 mod store;
+mod wait;
+mod waits;
 
 use std::process::ExitCode;
 
@@ -29,6 +32,8 @@ async fn run(command: &Command) -> Result<Done, String> {
         }
         Command::Search(query) => commands::search(&Session::open().await?, query).await,
         Command::Undo => commands::undo(&mut Session::open().await?).await,
+        // `main` runs it, as it prints on its own and has its own exit codes.
+        Command::Wait(_) => Err("wait did not run".into()),
     }
 }
 
@@ -51,6 +56,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Command::Wait(options) = &parsed.command {
+        return runtime.block_on(wait::run(options, parsed.json));
+    }
     match runtime.block_on(run(&parsed.command)) {
         Ok(done) if parsed.json => {
             println!("{}", done.json);

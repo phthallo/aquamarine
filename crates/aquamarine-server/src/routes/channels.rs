@@ -8,8 +8,8 @@
 //! channel is off, because the server can read the messages.
 //!
 //! Locks are always taken in this order: the writer's own and the workspace's
-//! row ([`lock`]), a task, its project, a claim, the channel, a place, and the
-//! change log's. A transaction that changes claims without their tasks' locks
+//! row ([`lock`]), a task, its project, a claim, the channel, a waiter, a place,
+//! and the change log's. A transaction that changes claims without their tasks' locks
 //! passes over those that are locked instead of waiting (`claims::news`,
 //! [`member_left`] and the trigger `end_project_claims`).
 use std::collections::{HashMap, HashSet};
@@ -31,6 +31,7 @@ use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
 pub(crate) mod claims;
+pub(crate) mod waiters;
 
 pub struct ChannelsController;
 
@@ -50,6 +51,7 @@ pub fn router() -> Router<AppState> {
         .route("/channels/{id}/read", posted(mark_read))
         .route("/channels/{id}/people", get(people))
         .route("/channels/claims", get(claims::index))
+        .merge(waiters::router())
 }
 
 /// What the workspace's own channel is called in place of a project's id.
@@ -995,35 +997,68 @@ pub(crate) async fn concerning(
     who: &Who,
     zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
-    let found: Vec<Message> = sqlx::query_as(&select(&format!(
+    let found = unheard(conn, account, who, HEARD).await?;
+    heard(conn, who, &last_of_each(&found)).await?;
+    Ok(listed(&found, zone))
+}
+
+/// The most messages that a wait answers.
+const HEARD: i64 = 20;
+
+/// The first `limit` messages that concern an agent and that it neither read
+/// nor heard.
+async fn unheard(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    limit: i64,
+) -> Result<Vec<Message>, sqlx::Error> {
+    sqlx::query_as(&select(&format!(
         "JOIN channel_places r ON r.channel_id = m.channel_id AND r.reader_id = $1 \
            AND r.client = $2 AND r.session = $3 \
          WHERE c.account_id = $4 AND {} AND m.number > GREATEST(r.read_to, r.heard_to) \
-         AND NOT ({OWN}) AND {CONCERNS} ORDER BY m.channel_id, m.number LIMIT 20",
+         AND NOT ({OWN}) AND {CONCERNS} ORDER BY m.channel_id, m.number LIMIT $5",
         shown()
     )))
     .bind(who.user)
     .bind(&who.client)
     .bind(&who.session)
     .bind(account)
-    .fetch_all(&mut *conn)
-    .await?;
-    for channel in found.chunk_by(|a, b| a.channel_id == b.channel_id) {
-        let last = &channel[channel.len() - 1];
+    .bind(limit)
+    .fetch_all(conn)
+    .await
+}
+
+/// The number of the last of `found` in each of their channels.
+fn last_of_each(found: &[Message]) -> Vec<(Uuid, i64)> {
+    found
+        .chunk_by(|a, b| a.channel_id == b.channel_id)
+        .filter_map(|channel| channel.last())
+        .map(|last| (last.channel_id, last.number))
+        .collect()
+}
+
+/// Notes that an agent heard the messages of each channel up to a number.
+async fn heard(
+    conn: &mut PgConnection,
+    who: &Who,
+    marks: &[(Uuid, i64)],
+) -> Result<(), sqlx::Error> {
+    for (channel, number) in marks {
         sqlx::query(
             "UPDATE channel_places SET heard_to = GREATEST(heard_to, $5), used_at = $6 \
              WHERE channel_id = $1 AND reader_id = $2 AND client = $3 AND session = $4",
         )
-        .bind(last.channel_id)
+        .bind(channel)
         .bind(who.user)
         .bind(&who.client)
         .bind(&who.session)
-        .bind(last.number)
+        .bind(number)
         .bind(time::now())
         .execute(&mut *conn)
         .await?;
     }
-    Ok(listed(&found, zone))
+    Ok(())
 }
 
 /// How many new messages concern each session of `client` signed in for `user`

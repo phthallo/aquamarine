@@ -3061,6 +3061,12 @@ posts nothing.
 - [x] POST /api/v1/channels/:id/messages (`text`, `thread`, `task`, `request_id`; 201, or 200 with the first message for a `request_id` sent again)
 - [x] POST /api/v1/channels/:id/read (`number`; 204)
 
+`aq wait` uses three more. The first needs no sign-in and allows 30 tries a minute for each address. The others take only the key it answers, as a bearer token, and 401 says that the key is over.
+
+- [x] POST /api/v1/channel_waits (`code` from `channel_wait` with `command: true`; answers `id` and `key` once, then 401)
+- [x] POST /api/v1/channel_waits/look (`seconds`, at most 30; `messages`, `your_tasks`, `more`, `held`, and with news `agent`, `session` and `seen`. Marks nothing as heard. 403 when the token may not read tasks any more, 422 when notes are encrypted, 429 over the limits of waits)
+- [x] POST /api/v1/channel_waits/seen (`seen` of the last look, whose messages and task changes then count as heard; another one changes nothing; 204)
+
 `GET /live` sends full sessions `channel` with the `id` of a channel that has
 something new, never its text.
 

@@ -14,6 +14,10 @@ aq: your Aquamarine workspace from a terminal
   aq note append <note> <text>   add text to the end of a note (title or id)
   aq search <query>
   aq undo                        undo the last change aq made
+  aq wait <server> <code>        wait until something concerns an agent, with
+                                 the code that channel_wait gave it
+  aq wait [<id>]                 wait again
+     --for <minutes>             480 by default, at most 1440
 
 Add --json to any command for output a script can read.";
 
@@ -34,7 +38,27 @@ pub enum Command {
     NoteAppend { note: String, text: String },
     Search(String),
     Undo,
+    Wait(Wait),
     Help,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Wait {
+    pub on: On,
+    /// `None` when not given.
+    pub minutes: Option<u64>,
+}
+
+/// What `aq wait` waits with.
+#[derive(Debug, PartialEq, Eq)]
+pub enum On {
+    /// The wait of this agent session.
+    Session,
+    Id(String),
+    Code {
+        server: String,
+        code: String,
+    },
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -87,6 +111,37 @@ fn login(words: &[&str]) -> Result<Login, String> {
     Ok(login)
 }
 
+fn wait(words: &[&str]) -> Result<Wait, String> {
+    let mut minutes = None;
+    let mut named = Vec::new();
+    let mut rest = words.iter();
+    while let Some(&word) = rest.next() {
+        if word == "--for" {
+            let given = rest.next().and_then(|v| v.parse().ok());
+            minutes = Some(
+                given
+                    .filter(|m| (1..=1440).contains(m))
+                    .ok_or("--for needs a number of minutes from 1 to 1440")?,
+            );
+        } else if word.starts_with('-') {
+            return Err(format!("wait does not take {word}"));
+        } else {
+            named.push(word.to_string());
+        }
+    }
+    let on = match named.as_slice() {
+        [] => On::Session,
+        [server] if server.contains("://") => return Err("give the code after the server".into()),
+        [id] => On::Id(id.clone()),
+        [server, code] => On::Code {
+            server: server.clone(),
+            code: code.clone(),
+        },
+        _ => return Err("wait takes a server and a code, or an id".into()),
+    };
+    Ok(Wait { on, minutes })
+}
+
 pub fn parse(argv: &[String]) -> Result<Args, String> {
     let json = argv.iter().any(|a| a == "--json");
     let words: Vec<&str> = argv
@@ -111,6 +166,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         ["note", "append"] => return Err("give the note and the text to add".into()),
         ["search", rest @ ..] => Command::Search(text(rest, "query")?),
         ["undo"] => Command::Undo,
+        ["wait", rest @ ..] => Command::Wait(wait(rest)?),
         [command, ..] => return Err(format!("{command} is not a command; see aq help")),
     };
     Ok(Args { json, command })
