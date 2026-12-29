@@ -100,6 +100,8 @@ struct Caller {
     user: User,
     account: Account,
     zone: Tz,
+    /// The server's address as the client reached it.
+    origin: String,
 }
 
 impl Caller {
@@ -377,6 +379,7 @@ async fn sign_in(parts: &Parts, state: AppState) -> Result<Caller, ApiError> {
         user,
         account,
         zone,
+        origin: crate::site::request_origin(&parts.headers),
     })
 }
 

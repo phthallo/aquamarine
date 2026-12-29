@@ -1166,20 +1166,27 @@ async fn resume_key_token(
     Ok(Some(session))
 }
 
-/// [`Session::writer`] of the session `id`; `None` once it is signed out.
-pub(crate) async fn writer_of(
+/// The session `id`; `None` once it is signed out. Doesn't count as its use.
+pub(crate) async fn session_of(
     conn: &mut PgConnection,
     id: Uuid,
-) -> Result<Option<crate::changes::Writer>, sqlx::Error> {
+) -> Result<Option<Session>, sqlx::Error> {
     let row = sqlx::query(&session_query("s.id = $1"))
         .bind(id)
         .fetch_optional(conn)
         .await?;
     let session = row.as_ref().map(session_from).transpose()?;
     let now = Utc::now().naive_utc();
-    Ok(session
-        .filter(|session| !session.expired(now))
-        .map(|session| session.writer()))
+    Ok(session.filter(|session| !session.expired(now)))
+}
+
+/// [`Session::writer`] of the session `id`; `None` once it is signed out.
+pub(crate) async fn writer_of(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<crate::changes::Writer>, sqlx::Error> {
+    let session = session_of(conn, id).await?;
+    Ok(session.map(|session| session.writer()))
 }
 
 /// Writes at most every ten minutes per address, without touching

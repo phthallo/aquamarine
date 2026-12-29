@@ -18,6 +18,10 @@ pub const CASES: &[Case] = &[
     case("channels/claims-at-the-same-moment", claims_at_once),
     case("channels/a-member-ends-a-claim", member_ends_claim),
     case("channels/leaving-and-deleting", leaving),
+    case("channels/a-wait-key-only-waits", key_only_waits),
+    case("channels/a-lost-answer-comes-again", lost_answer),
+    case("channels/a-member-is-heard-behind-agents", member_heard),
+    case("channels/what-ends-a-wait-key", key_ends),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -526,4 +530,218 @@ fn leaving(env: &Env) -> Outcome {
         0 => Ok(()),
         n => Err(format!("{n} messages outlived their channel")),
     }
+}
+
+/// The code of an `aq wait` for `session` of the agent with `token`.
+fn code(ws: &Workspace, token: &str, session: &str) -> Result<String, String> {
+    let args = json!({ "session": session, "command": true });
+    let answer = tool(ws, token, "channel_wait", args)?;
+    let command = answer["command"].as_str().unwrap_or_default();
+    match command.split(' ').collect::<Vec<_>>()[..] {
+        ["aq", "wait", _, code] => Ok(code.to_string()),
+        _ => Err(format!("the command is {command:?}")),
+    }
+}
+
+fn traded(env: &Env, code: &str) -> Result<Resp, String> {
+    let body = json!({ "code": code });
+    let body = aquamarine_contract::Body::Json(&body);
+    env.call("POST", "/channel_waits", None, None, body)
+}
+
+fn wait_key(ws: &Workspace, token: &str, session: &str) -> Result<String, String> {
+    let resp = traded(ws.env, &code(ws, token, session)?)?;
+    resp.status(200)?;
+    Ok(resp.at("/key").as_str().unwrap_or_default().to_string())
+}
+
+fn looked(env: &Env, key: &str) -> Result<Resp, String> {
+    let body = json!({ "seconds": 1 });
+    let body = aquamarine_contract::Body::Json(&body);
+    env.call("POST", "/channel_waits/look", Some(key), None, body)
+}
+
+fn mark_seen(env: &Env, key: &str, seen: &Value) -> Outcome {
+    let body = json!({ "seen": seen });
+    let body = aquamarine_contract::Body::Json(&body);
+    env.call("POST", "/channel_waits/seen", Some(key), None, body)?
+        .status(204)
+}
+
+fn say(ws: &Workspace, text: &str) -> Outcome {
+    ws.post("/channels/general/messages", json!({ "text": text }))?
+        .status(201)
+}
+
+/// The key of one session hears that session and nothing else, no other route
+/// takes it, and its code works once.
+fn key_only_waits(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let other = code(&ws, &agent, "other")?;
+    let mine = code(&ws, &agent, "mine")?;
+    let gate = std::sync::Barrier::new(2);
+    let trades: Vec<Result<Resp, String>> = std::thread::scope(|scope| {
+        let trades: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    let env = Env::from_env()?.ok_or("no server")?;
+                    gate.wait();
+                    traded(&env, &mine)
+                })
+            })
+            .collect();
+        trades
+            .into_iter()
+            .map(|t| t.join().unwrap_or_else(|_| Err("panicked".into())))
+            .collect()
+    });
+    let trades = trades.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let won: Vec<&Resp> = trades.iter().filter(|t| t.status(200).is_ok()).collect();
+    let [won] = won[..] else {
+        return Err(format!("{} of 2 trades won", won.len()));
+    };
+    traded(env, &mine)?.status(401)?;
+    env.exec(
+        sqlx::query("UPDATE channel_waiters SET code_until = now() AT TIME ZONE 'UTC' WHERE account_id = $1 AND session = 'other'")
+            .bind(ws.account_id),
+    )?;
+    traded(env, &other)?.status(401)?;
+    let key = won.at("/key").as_str().unwrap_or_default();
+
+    say(&ws, "@Contract/other this is not for mine")?;
+    looked(env, key)?.same("/messages", json!([]))?;
+    say(&ws, "@Contract/mine this is")?;
+    let heard = looked(env, key)?;
+    if texts(&heard.body) != ["@Contract/mine this is"] {
+        return Err(format!("the key heard {}", excerpt(&heard.body)));
+    }
+
+    let account = ws.account();
+    let text = json!({ "text": "Hello" });
+    for (method, path) in [
+        ("GET", "/channels"),
+        ("GET", "/channels/general/messages"),
+        ("POST", "/channels/general/messages"),
+        ("GET", "/tasks"),
+        ("GET", "/pages"),
+        ("GET", "/me"),
+        ("GET", "/live"),
+    ] {
+        let body = match method {
+            "GET" => aquamarine_contract::Body::None,
+            _ => aquamarine_contract::Body::Json(&text),
+        };
+        env.call(method, path, Some(key), Some(&account), body)?
+            .status(401)
+            .map_err(|e| format!("{method} {path}: {e}"))?;
+    }
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    super::mcp::post(env, Some(key), Some(&account), &list.to_string())?.status(401)?;
+    looked(env, &agent)?.status(401)
+}
+
+/// A message counts as heard only once the client says it has what this key
+/// was shown last, and not again what the agent heard over MCP.
+fn lost_answer(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let key = wait_key(&ws, &agent, "a")?;
+    say(&ws, "@Contract/a one")?;
+    let first = looked(env, &key)?;
+    say(&ws, "@Contract/a two")?;
+    mark_seen(env, &key, &json!(Uuid::new_v4()))?;
+    let second = looked(env, &key)?;
+    if texts(&second.body) != ["@Contract/a one", "@Contract/a two"] {
+        return Err(format!("the second look has {}", excerpt(&second.body)));
+    }
+    mark_seen(env, &key, first.at("/seen"))?;
+    if texts(&looked(env, &key)?.body).len() != 2 {
+        return Err("an earlier answer marked a later one".into());
+    }
+    let last = looked(env, &key)?;
+    mark_seen(env, &key, last.at("/seen"))?;
+    looked(env, &key)?.same("/messages", json!([]))?;
+    say(&ws, "@Contract/a three")?;
+    let args = json!({ "session": "a", "seconds": 1 });
+    if texts(&tool(&ws, &agent, "channel_wait", args)?) != ["@Contract/a three"] {
+        return Err("channel_wait did not hear what the key had not".into());
+    }
+    looked(env, &key)?.same("/messages", json!([]))
+}
+
+/// Agents alone stop waking an agent, but a member's message does, also one
+/// that is older than the last wake and behind more messages than one look has.
+fn member_heard(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let key = wait_key(&ws, &agent, "a")?;
+    for n in 0..21 {
+        let text = format!("@Contract/a {n}");
+        let args = json!({ "channel": "general", "text": text, "session": "b" });
+        tool(&ws, &agent, "channel_post", args)?;
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE channel_waiters SET agent_wakes = 20, \
+             woken_at = now() AT TIME ZONE 'UTC' + interval '1 minute' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    looked(env, &key)?.same("/held", json!(true))?;
+    say(&ws, "@Contract/a stop")?;
+    let heard = looked(env, &key)?;
+    if texts(&heard.body).len() != 20 {
+        return Err(format!("the key heard {}", excerpt(&heard.body)));
+    }
+    Ok(())
+}
+
+/// A newer code, signing out, leaving and encryption each end the key.
+fn key_ends(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let old = wait_key(&ws, &agent, "a")?;
+    let key = wait_key(&ws, &agent, "a")?;
+    looked(env, &old)?.status(401)?;
+    looked(env, &key)?.status(200)?;
+    let session: Uuid = env.scalar(
+        sqlx::query_scalar("SELECT session_id FROM channel_waiters WHERE account_id = $1")
+            .bind(ws.account_id),
+    )?;
+    ws.delete(&format!("/settings/devices/{session}"))?.ok()?;
+    looked(env, &key)?.status(401)?;
+
+    // A token bound to no workspace stays when its member leaves.
+    let (_, lee, _, token) = env.identity("lee", Some("Lee"))?;
+    let lee = lee.ok_or("no user")?;
+    let membership = env.member(ws.account_id, lee, 0)?;
+    let args = json!({ "session": "a", "command": true });
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "channel_wait", "arguments": args } });
+    let resp = super::mcp::post(env, Some(&token), Some(&ws.account()), &body.to_string())?;
+    let command = resp.at("/result/structuredContent/command").as_str();
+    let code = command
+        .and_then(|c| c.rsplit(' ').next())
+        .ok_or("no code")?;
+    let resp = traded(env, code)?;
+    let theirs = resp.at("/key").as_str().unwrap_or_default();
+    looked(env, theirs)?.status(200)?;
+    ws.delete(&format!("/settings/members/{membership}"))?
+        .ok()?;
+    env.member(ws.account_id, lee, 0)?;
+    looked(env, theirs)?.status(401)?;
+
+    let agent = ws.scoped(CHANGES)?;
+    let key = wait_key(&ws, &agent, "b")?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_installs (account_id, extension_id, name, version, \
+             declaration, encrypted_collections, created_at, updated_at) \
+             VALUES ($1, 'aquamarine', 'Aquamarine', '1', '{}', '{\"pages\": 1}', now(), now())",
+        )
+        .bind(ws.account_id),
+    )?;
+    looked(env, &key)?.status(422)?;
+    looked(env, &key)?.status(401)
 }

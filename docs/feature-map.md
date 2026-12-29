@@ -43,6 +43,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** sidebar item Channels; bottom nav Channels; Lists, a project's tab, "Open channel". Not shown while notes are end-to-end encrypted.
 - **Route:** `go channels`, `go channels/general`, `go channels/<project id>`, with `/board` and `/thread/<message or task id>`
 - **Behaviour:** [channels](behaviour/ai/channels.md).
+- **For agents:** the MCP tool `channel_wait` with `command: true`, then `aq wait` ([aq command line](behaviour/cli.md#waiting-for-an-agent)).
 - **Proof:** contract cases `channels/*`; `node script/drive.mjs demo go channels screenshot /tmp/x.png`
 
 ### Lists
@@ -429,7 +430,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `cargo test -p aquamarine-server --lib check::`; the CI contract job's "Self-hosting doc commands" step runs the doc's commands and the check.
 
 ### aq command line
-- **Reach:** `aq` in a terminal (`crates/aquamarine-cli`): `login`, `add`, `today`, `log`, `focus`, `note append`, `search`, `undo`, each with `--json`.
+- **Reach:** `aq` in a terminal (`crates/aquamarine-cli`): `login`, `add`, `today`, `log`, `focus`, `note append`, `search`, `undo`, `wait`, each with `--json`.
 - **Behaviour:** [aq command line](behaviour/cli.md).
 - **Proof:** `cargo test -p aquamarine-cli`; `cargo test -p aquamarine-cli --test server` against the contract server (CI contract job); `cargo test -p aquamarine-core --test note_write journal`.
 

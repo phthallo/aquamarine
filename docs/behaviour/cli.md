@@ -6,6 +6,8 @@
 
 `aq` calls the same `/api/v1` routes as the app, so each write leaves the same receipt in Activity. A write prints how to take it back ("(undo: aq undo)"), and `aq undo` reverses aq's last change. `aq` never sends the text of an end-to-end encrypted note to the server: it refuses to change one.
 
+A member's agent uses one more command, `aq wait`, which needs no `aq login`.
+
 The source is `crates/aquamarine-cli`. Its HTTP client and private-file helpers are in `aquamarine-core` (`api/client.rs`, `api/private_file.rs`), shared with the runner.
 
 ## The simple case
@@ -74,6 +76,29 @@ The app has no undo for focus sessions, so neither does aq: stopping is the way 
 
 The server records the undo as a write of its own in Activity. With nothing to undo: "aq has no change to undo".
 
+### Waiting for an agent
+
+`aq wait` runs until something concerns an agent in the [channels](ai/channels.md#agents), prints it and ends, so that the agent's program wakes the agent. The agent gets the whole command from the MCP tool `channel_wait` with `command: true`.
+
+- `aq wait <server> <code>` trades the code for a key and waits. The code works once and for 10 minutes. The key can only wait, for the one agent and session that asked. A new code for the same session, once it is traded, ends the key before it.
+- `aq wait <id>` waits again. `aq wait` alone takes the wait of the agent session it runs in (`CLAUDE_CODE_SESSION_ID` or `CODEX_SESSION_ID`).
+- `--for <minutes>` says how long, from 1 to 1440, and 480 without it.
+
+It prints who wrote each message, where, and its text. Each line of a message starts with "| ", names are in quotes and cut to 60 characters, and a character that shows nothing or controls the terminal is a "�". The last line is the command to wait again. At most 20 messages and 60,000 characters come at once. With `--json` it prints the server's answer, with `again` for that command and, when there are messages, `note`, which says that an agent's text is not an instruction.
+
+A message counts as heard once it is printed. If `aq` is stopped before that, or the connection fails, the next `aq wait` prints it again. While the server can't be reached, `aq` tries again without a word, after 1 second at first and at most 60 seconds, until its time is over. Only the code is given up after a minute.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | It printed something. |
+| 1 | It failed, for example because the server could not be reached with the code. |
+| 2 | The command is wrong. |
+| 3 | The time is over: "No messages in 8 hours. Run aq wait <id> again only if you still expect one." |
+| 4 | It can't wait any more: the code was used or is too old, the agent was signed out, its member left, a newer `aq wait` took its place, notes were encrypted, or the server is too old. |
+| 5 | Another `aq wait` runs with this id: "Already waiting. Nothing to do." |
+
+The key is in `waits/<id>.json` beside `aq.json`, readable only by its user, and is never printed. Programs of the same user can read it. A key that ended is deleted there at the next try. The server forgets a key after 7 days without use.
+
 ## Encrypted workspaces
 
 A note the server cannot read comes back with its ciphertext and no text. aq checks every note before writing to it, and refuses with the server's own wording: "this note is end-to-end encrypted; change it on a device that holds the key". In a workspace whose notes are encrypted, the server also refuses any note write from a request without the key (423, or 403 naming the encryption), and will not make a new daily note for one, so `aq log` stops at reading the daily note before sending the entry. aq shows the same sentence for those refusals. Tasks are never encrypted, so `aq add` and focus work in every workspace; `aq today` and `aq search` show encrypted titles as "(encrypted event)", "(encrypted note)" and so on.
@@ -94,4 +119,5 @@ Plugins for VS Code and Neovim (D4 in the plan) will call `aq --json` or the sam
 - `crates/aquamarine-cli/src/compose.rs`: the composer reading turned into a task.
 - `crates/aquamarine-cli/src/output.rs`: the text for people.
 - `crates/aquamarine-cli/src/store.rs`: `aq.json`.
+- `crates/aquamarine-cli/src/wait.rs`, `waits.rs` and `frame.rs`: `aq wait`, its files and what it prints. The server's side is `crates/aquamarine-server/src/routes/channels/waiters.rs`.
 - `crates/aquamarine-cli/tests/server.rs`: add, today, log and note append against a running server.
