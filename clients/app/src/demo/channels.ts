@@ -1,13 +1,16 @@
 // The demo's channels: General and one for each project, with what a member and
 // three agents would have written and the tasks the agents have. Answers as
 // routes/channels.rs does.
-import type { Author, Message } from "../channels";
+import type { Answer, Author, Message, Question, TaskChange } from "../channels";
 import type { Claim } from "../claims";
 import { isClosed } from "../task_status";
 import type { Project, Task } from "../types";
 
-type Kept = Omit<Message, "replies" | "last_reply_at" | "task"> & { request_id?: string };
-export interface DemoChannel { on: boolean; read_to: number; messages: Kept[] }
+type Kept = Omit<Message, "replies" | "last_reply_at" | "task" | "question"> & { request_id?: string; asked?: Asked };
+// What the server keeps of a question. `due`: the task's when it was asked.
+type Asked = Pick<Question, "text" | "reason" | "choices" | "suggested" | "standing" | "blocked" | "state" | "version"> & { due?: string | null; answer?: Answer | null; given?: boolean };
+// `last`: the last number given, also to an answer that was undone.
+export interface DemoChannel { on: boolean; read_to: number; messages: Kept[]; last: number }
 type Taken = Omit<Claim, "report">;
 interface State { tasks: Task[]; projects: Project[]; channels: Record<string, DemoChannel>; claims: Taken[] }
 
@@ -38,7 +41,9 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
   const before = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const said = (minutes: number, author: Author, text: string, thread: string | null = null, mentions: string[] = []) =>
     ({ id: id(), number: 0, author, text, thread, task_id: thread, mentions, at: before(minutes) });
-  const channel = (on: boolean, messages: Kept[], read_to = messages.length): DemoChannel => ({ on, read_to, messages: messages.map((m, n) => ({ ...m, number: n + 1 })) });
+  const asked = (minutes: number, author: Author, thread: string | null, asks: Pick<Asked, "text" | "reason" | "choices"> & Partial<Asked>): Kept =>
+    ({ ...said(minutes, author, `${asks.text}\n\n${asks.reason}\n\n${asks.choices.map((c, n) => `${n + 1}. ${c}`).join("\n")}`, thread), asked: { suggested: 0, standing: null, blocked: false, state: "waiting", version: 1, due: null, ...asks } });
+  const channel = (on: boolean, messages: Kept[], read_to = messages.length): DemoChannel => ({ on, read_to, last: messages.length, messages: messages.map((m, n) => ({ ...m, number: n + 1 })) });
   state.channels = {
     general: channel(true, [said(130, AQUAMARINE, "Try the form with a screen reader is in Next and has no due date.")], 0),
     [project]: channel(true, [
@@ -46,7 +51,10 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
       said(56, CLAUDE, "The form works on a phone and on a laptop. Dietary needs is a text box right now. Should it be a list, so the bakery gets exact counts?", form),
       said(54, CODEX, "The email prints whatever the form saves, so either works for me.", form),
       said(53, MARA, "A list, please. @Claude Code, the options are in the bakery’s offer.", form, ["Claude Code"]),
-      said(38, GEMINI, "The sponsor page has the logos we have so far. One is still missing.", sponsors),
+      asked(38, GEMINI, sponsors, {
+        text: "What should the sponsor page show while the bakery’s logo is missing?", reason: "Their designer sends it on Friday, and the page has to be live by Thursday.",
+        choices: ["The bakery’s name as text", "Nothing until the logo is here"], blocked: true, standing: { text: "The page is ready but for one logo.", done: ["Layout", "Four logos"], left: ["The bakery’s logo"] }
+      }),
       said(25, CODEX, "I sent test emails to three mail apps. Outlook shows the date on two lines, and I’m fixing that next.\n\n| Mail app | Result |\n|---|---|\n| Gmail | Fine |\n| Apple Mail | Fine |\n| Outlook | Date wraps |", mail)
     ])
   };
@@ -59,11 +67,11 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
 export function answerChannels(s: State, method: string, path: string, q: URLSearchParams, body: any): { status: number; body: unknown } {
   const ok = (answer: unknown, status = 200) => ({ status, body: answer });
   const refuse = (status: number, error: string) => ({ status, body: { error } });
-  const held = (key: string) => s.channels[key] ?? { on: key === "general", read_to: 0, messages: [] };
+  const held = (key: string) => s.channels[key] ?? { on: key === "general", read_to: 0, last: 0, messages: [] };
   const listed = (key: string, project?: Project) => {
-    const { on, messages, read_to } = held(key);
+    const { on, messages, read_to, last } = held(key);
     return {
-      id: key, project_id: project?.id ?? null, name: project?.name ?? "General", on, read_only: !!project?.archived_at, last_number: messages.length,
+      id: key, project_id: project?.id ?? null, name: project?.name ?? "General", on, read_only: !!project?.archived_at, last_number: last,
       unread: on ? messages.filter((m) => m.number > read_to && byOther(m)).length : 0
     };
   };
@@ -73,7 +81,36 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
     // As the server's triggers do, a task that left Doing ends its claim.
     s.claims = s.claims.filter((c) => s.tasks.some((t) => t.id === c.task_id && !isClosed(t) && t.board_column === 2 && !t.assignee_id));
     const all = Object.values(s.channels).flatMap((c) => c.messages);
-    return ok(s.claims.map((c): Claim => ({ ...c, report: all.filter((m) => m.thread === c.task_id && m.author.name === c.agent).at(-1)?.text ?? null })));
+    return ok(s.claims.map((c): Claim => ({ ...c, report: all.filter((m) => m.thread === c.task_id && m.author.name === c.agent).map((m) => m.asked?.text ?? m.text).at(-1) ?? null })));
+  }
+  const question = (key: string, m: Kept): Question => {
+    const { due: _, given, answer = null, ...asks } = m.asked!;
+    return { ...asks, id: m.id, channel: key, thread: m.thread, agent: m.author.name, for_you: true, answer, undo: !!answer && !given };
+  };
+  if (key === "questions") {
+    const all = Object.entries(s.channels).flatMap(([key, c]) => c.messages.filter((m) => m.asked).map((m) => ({ key, m })));
+    if (!part) return ok({ at: new Date().toISOString(), questions: all.map(({ key, m }) => question(key, m)) });
+    const found = all.find(({ m }) => m.id === part);
+    if (!found) return refuse(404, "not found");
+    const { key: at, m } = found;
+    const now = m.asked!;
+    const channel = s.channels[at]!;
+    const set = (change: Partial<Asked>, messages: Kept[]) => {
+      const next = { ...m, asked: { ...now, ...change, version: now.version + 1 } };
+      s.channels[at] = { ...channel, last: Math.max(channel.last, messages.at(-1)!.number), messages: messages.map((o) => (o.id === m.id ? next : o)) };
+      return question(at, next);
+    };
+    if (method === "DELETE") return ok(now.answer ? set({ state: "waiting", answer: null }, channel.messages.filter((o) => o.id !== now.answer!.id)) : question(at, m));
+    const task = s.tasks.find((t) => t.id === m.task_id);
+    const conflict = (error: string, code: string, more: { changes?: TaskChange[]; task_version?: string } = {}) => ({ status: 409, body: { error, code, question: question(at, m), ...more } });
+    if (now.state !== "waiting") return conflict("This question doesn't wait for an answer any more.", "ended");
+    const seen = String(task?.due_on ?? null);
+    if (task && seen !== String(now.due) && body.task_version !== seen) return conflict(`Not sent. The task changed since ${m.author.name} asked.`, "task_changed", { changes: [{ field: "due_on", from: now.due, to: task.due_on ?? null }], task_version: seen });
+    const said: Kept = {
+      id: id(), number: channel.last + 1, author: { kind: "member", name: "You", user_id: YOU }, text: body.dismiss ? "Dismissed without an answer." : body.text ?? now.choices[body.choice],
+      thread: m.thread ?? m.id, task_id: m.task_id, mentions: [], at: new Date().toISOString(), answers: m.id, picked: body.choice != null
+    };
+    return ok(set({ state: "answered", answer: { id: said.id, name: "You", user_id: YOU, text: said.text, picked: !!said.picked, dismissed: !!body.dismiss, at: said.at } }, [...channel.messages, said]), 201);
   }
   const project = s.projects.find((p) => p.id === key);
   if (key !== "general" && !project) return refuse(404, "Not found");
@@ -98,10 +135,10 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
     if (known) return ok(known);
     const text = String(body.text ?? "");
     const said: Kept = {
-      id: id(), number: messages.length + 1, author: { kind: "member", name: "You", user_id: YOU }, text, thread: body.thread ?? null, task_id: s.tasks.some((t) => t.id === body.thread) ? body.thread : null,
+      id: id(), number: channel.last + 1, author: { kind: "member", name: "You", user_id: YOU }, text, thread: body.thread ?? null, task_id: s.tasks.some((t) => t.id === body.thread) ? body.thread : null,
       mentions: [MARA, CLAUDE, CODEX, GEMINI].map((a) => a.name).filter((n) => text.includes(`@${n}`)), at: new Date().toISOString(), request_id: body.request_id
     };
-    s.channels[key] = { ...channel, messages: [...messages, said] };
+    s.channels[key] = { ...channel, last: said.number, messages: [...messages, said] };
     return ok(said, 201);
   }
   const task = (of: string | null) => {
@@ -122,8 +159,10 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
     const late = messages.filter((r) => r.thread === (m.thread ?? m.id) && r.number > Math.max(m.number, channel.read_to) && byOther(r));
     return late.length ? [{ id: m.id, number: m.number, first: late[0]!.number, last: late.at(-1)!.number }] : [];
   };
+  const standing = shown.filter((m) => m.asked?.standing).at(-1);
+  const message = ({ asked, request_id: _, ...m }: Kept) => ({ ...m, ...(asked && { question: question(key, { ...m, asked }) }) });
   return ok({
-    messages: thread ? page : page.map((m) => ({ ...m, ...beneath(m) })), more: side.length > page.length, last: messages.length,
-    ...(thread ? { task: s.tasks.some((t) => t.id === thread) ? task(thread) : null } : { answered: after ? shown.filter((m) => !page.includes(m)).map(beneath) : [], unread: { threads: shown.flatMap(waiting), to: messages.length } })
+    messages: page.map((m) => ({ ...message(m), ...(!thread && beneath(m)) })), more: side.length > page.length, last: channel.last,
+    ...(thread ? { task: s.tasks.some((t) => t.id === thread) ? task(thread) : null, standing: standing ? { ...standing.asked!.standing, agent: standing.author.name, at: standing.at } : null } : { answered: after ? shown.filter((m) => !page.includes(m)).map(beneath) : [], unread: { threads: shown.flatMap(waiting), to: channel.last } })
   });
 }
