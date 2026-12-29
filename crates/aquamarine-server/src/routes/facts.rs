@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::collections::hash_map::{Entry, HashMap};
 use std::sync::Arc;
 
-use aquamarine_core::facts::{Fact, Reader, Subject};
+use aquamarine_core::facts::{Fact, Reader, Subject, words_of};
 use aquamarine_core::identity::Merges;
 use aquamarine_core::people::Person;
 use aquamarine_core::{identity as names, memory};
@@ -24,11 +24,14 @@ use uuid::Uuid;
 
 use super::ai::line_changes::{self, Note, Version};
 use super::ai::member_questions::{NO_AGENTS_MEMORY, OWN, secret_lines, sensitive};
+use super::ai::workspace::study_agents::near;
 use super::extension_records::{self, Opened, Records};
 use super::extensions;
 use super::identity::{self, PROJECT_SHOWN};
 use super::pages::text::is_day;
+use super::pages::versions::WROTE;
 use super::web_read::marked_untrusted;
+use crate::changes::BY_OTHERS;
 use crate::queue::Failure;
 use crate::{ApiError, encryption, preferences, time};
 
@@ -149,14 +152,6 @@ async fn named(conn: &mut PgConnection, account: Uuid) -> Result<Named, ApiError
 const READABLE: &str = "p.kind = 'page' AND p.ciphertext IS NULL AND p.archived_at IS NULL \
      AND NOT p.template AND NOT p.draft";
 
-/// Whether anything but a member in the app wrote in the note `x`: a run, a
-/// service, an extension, another app or a token with scopes. The log forgets
-/// a change after 90 days.
-const TOUCHED: &str = "EXISTS (SELECT 1 FROM changes c \
-     WHERE c.account_id = x.account_id AND c.record_id = x.id \
-     AND (c.origin IS NOT NULL OR c.client IS NOT NULL OR c.run_id IS NOT NULL \
-       OR c.caller IS NOT NULL OR c.writer_scopes IS NOT NULL OR c.writer_identity_id IS NULL))";
-
 /// `FactsJob`, each minute.
 pub(crate) async fn read_due(pool: &PgPool) -> Result<(), Failure> {
     forget_unreadable(pool).await?;
@@ -261,10 +256,9 @@ async fn read_page(
     let note: Option<Unread> = sqlx::query_as(&format!(
         "SELECT p.title, p.body, p.edited_at, a.preferences, \
            octet_length(p.body) > {NOTE_BYTES} OR lower(btrim(p.title)) = 'memory' \
-             OR NOT {} OR {} AS skipped \
+             OR NOT {} AS skipped \
          FROM pages p JOIN accounts a ON a.id = p.account_id WHERE p.id = $1 AND {READABLE}",
-        NO_AGENTS_MEMORY.replace("x.", "p."),
-        TOUCHED.replace("x.", "p.")
+        NO_AGENTS_MEMORY.replace("x.", "p.")
     ))
     .bind(page)
     .fetch_optional(&mut *conn)
@@ -290,6 +284,8 @@ struct Reading {
     title: String,
     note: Note,
     versions: Vec<Version>,
+    /// When anything but a member in the app wrote in it.
+    others: Vec<NaiveDateTime>,
     /// The lines that stated something when the note was last read, with their
     /// days.
     before: Vec<(String, NaiveDate)>,
@@ -312,6 +308,15 @@ async fn reading(
     .bind(account)
     .fetch_all(&mut *conn)
     .await?;
+    // The log forgets a change after 90 days.
+    let others: Vec<(NaiveDateTime, bool)> = sqlx::query_as(&format!(
+        "SELECT c.created_at, {WROTE} FROM changes c \
+         WHERE c.account_id = $1 AND c.record_id = $2 AND {BY_OTHERS}"
+    ))
+    .bind(account)
+    .bind(page)
+    .fetch_all(&mut *conn)
+    .await?;
     let (mut writer, mut preferences) = (None, note.preferences);
     if let [(user, member, shared)] = &members[..] {
         preferences = preferences::merge(&preferences, member);
@@ -321,7 +326,7 @@ async fn reading(
             .bind(page)
             .fetch_one(&mut *conn)
             .await?;
-        writer = (own && !shared).then(|| of_member(*user));
+        writer = (own && !shared && others.is_empty()).then(|| of_member(*user));
     }
     let before = sqlx::query_as("SELECT quote, said_on FROM facts WHERE page_id = $1")
         .bind(page)
@@ -335,11 +340,64 @@ async fn reading(
             edited_at: note.edited_at,
         },
         versions: line_changes::versions(conn, page).await?,
+        others: others
+            .into_iter()
+            .filter_map(|(at, wrote)| wrote.then_some(at))
+            .collect(),
         before,
         writer,
         zone: time::zone_of(&preferences),
         named,
     })
+}
+
+/// The words of the lines that a member can't be shown to have written. A line
+/// that is new in a text is theirs if only members wrote since the text before
+/// it.
+fn others_words(note: &Note, versions: &[Version], others: &[NaiveDateTime]) -> Vec<String> {
+    let mut found = HashSet::new();
+    let (mut had, mut from) = (HashMap::new(), None);
+    let kept = versions.iter().rev();
+    let texts = kept.map(|version| (version.body.as_str(), Some(version.created_at)));
+    for (body, to) in texts.chain([(note.body.as_str(), None)]) {
+        let has = line_changes::counts(body);
+        let within = |at: &NaiveDateTime| {
+            from.is_none_or(|from| *at >= from) && to.is_none_or(|to| *at < to)
+        };
+        if others.iter().any(within) {
+            let new = has
+                .iter()
+                .filter(|(line, n)| had.get(*line).is_none_or(|had| had < *n));
+            found.extend(new.map(|(line, _)| words_of(line)));
+        }
+        (had, from) = (has, to);
+    }
+    // No statement has fewer words, and a name alone is in many lines.
+    found.retain(|words| words.split(' ').count() > 2);
+    found.into_iter().collect()
+}
+
+/// Whether a line with the words `one` can be the line with the words `other`
+/// after a member corrected, cut or added to it: one has the other in it, or
+/// they share more than two thirds of their words, up to a slip in each.
+fn nearly(one: &str, other: &str) -> bool {
+    let has = |one: &str, other: &str| format!(" {one} ").contains(&format!(" {other} "));
+    if has(one, other) || has(other, one) {
+        return true;
+    }
+    let (one, mut other): (Vec<_>, Vec<_>) = (one.split(' ').collect(), other.split(' ').collect());
+    let (short, long) = (one.len().min(other.len()), one.len().max(other.len()));
+    if 3 * short <= 2 * long {
+        return false;
+    }
+    let mut shared = 0;
+    for word in one {
+        if let Some(at) = other.iter().position(|other| near(word, other)) {
+            other.swap_remove(at);
+            shared += 1;
+        }
+    }
+    3 * shared > 2 * long
 }
 
 impl Reading {
@@ -352,6 +410,7 @@ impl Reading {
             *said = on.min(*said);
         }
         let since = line_changes::since(&self.note, &self.versions);
+        let others = others_words(&self.note, &self.versions, &self.others);
         let secret = secret_lines(&self.note.body);
         let reader = Reader::new(&self.named.people, &self.named.projects, &self.named.merges);
         let day = is_day(&self.title)
@@ -368,7 +427,12 @@ impl Reading {
             let written = since.get(line.text).copied().unwrap_or(self.note.edited_at);
             let written = time::date_in(written, self.zone);
             let said_on = said.get(quote).map_or(written, |on| written.min(*on));
-            for fact in reader.read(&self.title, &lines, at, said_on, day) {
+            let facts = reader.read(&self.title, &lines, at, said_on, day);
+            let words = words_of(line.text);
+            if !facts.is_empty() && others.iter().any(|other| nearly(&words, other)) {
+                continue;
+            }
+            for fact in facts {
                 let subject = match &fact.subject {
                     Subject::Record(reference) => Some(reference.clone()),
                     Subject::Writer => self.writer.clone(),

@@ -325,10 +325,10 @@ pub(super) async fn taken(
 /// An earlier text of a note.
 #[derive(FromRow)]
 pub(crate) struct Version {
-    pub(super) body: String,
+    pub(crate) body: String,
     pub(super) saved_at: NaiveDateTime,
     /// When it was replaced.
-    pub(super) created_at: NaiveDateTime,
+    pub(crate) created_at: NaiveDateTime,
 }
 
 /// Newest first.
@@ -364,17 +364,19 @@ pub(super) async fn settled(
     Ok(since)
 }
 
+/// The lines of `body` and how often it has each.
+pub(crate) fn counts(body: &str) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for line in body.lines() {
+        *counts.entry(line).or_default() += 1;
+    }
+    counts
+}
+
 /// The lines of `note`, each with a time at which it had the line already, by
 /// its [`versions`]. History keeps no line's own date, so a line that the kept
 /// versions don't show to be older counts as new.
 pub(crate) fn since(note: &Note, versions: &[Version]) -> HashMap<String, NaiveDateTime> {
-    fn counts(body: &str) -> HashMap<&str, usize> {
-        let mut counts = HashMap::new();
-        for line in body.lines() {
-            *counts.entry(line).or_default() += 1;
-        }
-        counts
-    }
     let has = counts(&note.body);
     let mut since: HashMap<&str, NaiveDateTime> =
         has.keys().map(|line| (*line, note.edited_at)).collect();
