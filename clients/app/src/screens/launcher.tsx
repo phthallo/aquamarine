@@ -271,7 +271,7 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
                     onMade={(made) => done(made.kind === "task" && made.ids.length === 1 ? { task: made.ids[0] } : made.kind === "event" ? { go: "calendar" } : { go: "today" })}>
                     <Show when={clip()}>{(url) => (
                       <button type="button" class="launcher-clip" onClick={() => void attempt(() => saveLink(url()))}>
-                        <Link size={14} aria-hidden="true" />Save link from clipboard<span class="muted">{url()}</span>
+                        <Link size={16} aria-hidden="true" />Save link from clipboard<span class="muted">{url()}</span>
                       </button>
                     )}</Show>
                   </DayTray>

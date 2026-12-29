@@ -147,7 +147,7 @@
 /* Note widget: smaller headings in a compact tile, lines no longer than a book's. */
 .widget-body .prose { max-width: 70ch; }
 [data-tile="compact"] > .widget-body .prose h1 { font-size: var(--text-lg); }
-[data-tile="compact"] > .widget-body .prose h2 { font-size: var(--text-md); }
+[data-tile="compact"] > .widget-body .prose h2 { font-size: var(--note-text); }
 [data-tile="compact"] > .widget-body .prose h3 { font-size: var(--text-sm); }
 /* Task list: under a heading per day in a full tile; the detailed list's groups as columns. */
 .simple-tasks.grouped { max-width: 720px; }
@@ -159,7 +159,7 @@
 .task-widget { display: flex; flex-direction: column; gap: 8px; }
 .task-widget .task-head { display: flex; gap: 10px; align-items: flex-start; }
 .task-widget .task-head .check-btn { margin-top: 1px; }
-.task-widget .task-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: 500; line-height: 1.35; color: var(--ink); text-align: left; overflow-wrap: break-word; cursor: pointer; }
+.task-widget .task-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: 500; color: var(--ink); text-align: left; overflow-wrap: break-word; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .task-widget .task-title:hover { text-decoration: underline; } }
 [data-tile="full"] > .task-widget .task-title { font-size: var(--text-lg); }
 .task-widget :is(.task-meta, .task-notes, .task-subtasks) { margin: 0 0 0 30px; }

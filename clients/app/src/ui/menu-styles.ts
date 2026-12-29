@@ -45,5 +45,5 @@ export function useSubPlacement() {
 // The submenu trigger's chevron points where the submenu opens.
 export function useSubChevron() {
   const narrow = useMedia(NARROW)
-  return () => cn("ml-auto size-4", narrow() && "rotate-90")
+  return () => cn("ml-auto", narrow() && "rotate-90")
 }

@@ -103,9 +103,7 @@
 /* A checkbox, switch or number field stays on its label's line, however long the hint. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell, > .pref-switch, > .unit) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
-[data-tile="medium"] .page > header h1 { font-size: var(--text-3xl); }
 [data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
-[data-tile="compact"] .page > header h1 { font-size: var(--text-2xl); }
 /* A compact pane keeps the title and its actions on one row: the actions
    fold into an overflow menu (src/ui/overflow-menu.tsx) rather than wrap. */
 [data-tile="compact"] .page > header:has(.overflow-menu) { flex-wrap: nowrap; align-items: center; gap: 8px; }

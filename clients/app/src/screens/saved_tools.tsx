@@ -58,10 +58,10 @@ export default function SavedTools(props: { store: Store; nav: Pick<Nav, "go">; 
   return (
     <Show when={last()?.saved}>{(saved) => (<>
       <IconButton size="sm" label={saved().data.status === "read" ? "Mark as unread" : "Mark as read"} onClick={() => attempt(() => markRead(props.store, saved().id, saved().data.status !== "read"))}>
-        <Show when={saved().data.status === "read"} fallback={<CircleCheck size={14} />}><CircleDashed size={14} /></Show>
+        <Show when={saved().data.status === "read"} fallback={<CircleCheck size={16} />}><CircleDashed size={16} /></Show>
       </IconButton>
       <Show when={last()?.cites}>
-        <IconButton size="sm" label="Cite" onClick={() => attempt(() => cite(props.store, props.nav, saved().data))}><Quote size={14} /></IconButton>
+        <IconButton size="sm" label="Cite" onClick={() => attempt(() => cite(props.store, props.nav, saved().data))}><Quote size={16} /></IconButton>
       </Show>
     </>)}</Show>
   );

@@ -735,7 +735,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
           end={<>
             <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
             <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
-              onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}><Crosshair size={14} /></button>
+              onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}><Crosshair size={16} /></button>
           </>} />
       </div>
     </>
@@ -806,14 +806,14 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
           const name = () => (route().startsWith("page/") ? "Open note" : `Open ${screenName(store(), { route: route() })}`);
           return <Button variant="link" tone="quiet" class="away" title={name()} onClick={() => props.nav.go(route())}><span>{name()}</span></Button>;
         }}</Show>
-        <Show when={folded()} fallback={<Show when={props.away()}><IconButton class="x" label="Fold" onClick={props.fold}><ChevronDown size={14} /></IconButton></Show>}>
-          <IconButton class="x ai-unfold" label="Show the conversation" onClick={props.unfold}><ChevronUp size={14} /></IconButton>
+        <Show when={folded()} fallback={<Show when={props.away()}><IconButton class="x" label="Fold" onClick={props.fold}><ChevronDown size={12} /></IconButton></Show>}>
+          <IconButton class="x ai-unfold" label="Show the conversation" onClick={props.unfold}><ChevronUp size={12} /></IconButton>
         </Show>
         <Show when={(store(), t.runs.length)}>
-          <IconButton class="x ai-expand" label="Open in AI" onClick={props.expand}><Maximize2 size={14} /></IconButton>
-          <Show when={!folded()}><IconButton class="x" label="New conversation" disabled={(store(), t.busy || t.queued.length > 0)} onClick={props.restart}><Plus size={14} /></IconButton></Show>
+          <IconButton class="x ai-expand" label="Open in AI" onClick={props.expand}><Maximize2 size={16} /></IconButton>
+          <Show when={!folded()}><IconButton class="x" label="New conversation" disabled={(store(), t.busy || t.queued.length > 0)} onClick={props.restart}><Plus size={16} /></IconButton></Show>
         </Show>
-        <IconButton class="x" label="Close" title="Close (Esc)" onClick={props.close}><X size={14} /></IconButton>
+        <IconButton class="x" label="Close" title="Close (Esc)" onClick={props.close}><X size={16} /></IconButton>
       </header>
       <Sealed store={props.store} thread={t} />
       <div class="ai-card-body">
@@ -822,7 +822,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       <TextSent id={sentId} shown={!!sealed()} />
       <AskField placeholder={(store(), t.runs.length) ? "Reply" : t.label ? "Ask about this" : "Ask, or describe a change"} text={text} describedby={sentId} line={!!sealed()} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />
       <button type="button" class="ai-knob" title="Drag onto anything to ask about it in a new thread" aria-label="New thread about something on the screen"
-        onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}><Crosshair size={14} /></button>
+        onPointerDown={props.branch} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.branchHere(); } }}><Crosshair size={16} /></button>
     </section>
   );
 }

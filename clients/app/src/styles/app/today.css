@@ -202,7 +202,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-progress .meter { flex: 0 0 120px; }
 /* Today's count is in the Earlier line; compact tiles hide that line and show the bar. */
 .tl-progress-today { display: none; }
-@container not (min-width: 760px) { .tl-head h1 { font-size: var(--text-2xl); } }
 .tl { --tl-time: 44px; list-style: none; margin: 0; padding: 0; position: relative; }
 .tl[data-clock="12h"] { --tl-time: 64px; }
 /* The track: a 2px fill centred on the dot column, never a border. */

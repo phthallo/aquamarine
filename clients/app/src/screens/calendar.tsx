@@ -194,7 +194,7 @@ export function CalendarSettingsItems(props: {
           <DropdownMenuCheckboxItem checked={props.rolling} onChange={props.onRolling}>Week starts on the day shown</DropdownMenuCheckboxItem>
         </Show>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={props.onZone}><Globe size={14} aria-hidden="true" />Timezone: {props.zone}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={props.onZone}><Globe size={16} aria-hidden="true" />Timezone: {props.zone}</DropdownMenuItem>
       </Show>
     </>
   );
@@ -996,7 +996,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             <DropdownMenu>
               {/* Compact, the button gives its room to the dates; the grid shows the view. */}
               <DropdownMenuTrigger as={Button} size="sm" variant="outline" class="view-picker" title="View options" aria-label={compact() ? `View: ${MODE_LABEL[mode()]}` : undefined}>
-                <SlidersHorizontal size={14} aria-hidden="true" />
+                <SlidersHorizontal size={16} aria-hidden="true" />
                 <Show when={!compact()}><span>View</span></Show>
               </DropdownMenuTrigger>
               <DropdownMenuContent>
@@ -1010,7 +1010,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             </DropdownMenu>
           </Show>
           <Show when={inkOn()}>
-            <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={14} /></IconButton>
+            <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={16} /></IconButton>
           </Show>
           <Show when={stepsFirst()}>{steps()}</Show>
           <OverflowMenu actions={[
@@ -1074,7 +1074,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 {fmtWeekday(localDay(date))}<small>{Number(date.slice(8))}</small>
                 <Show when={notes().get(date)}>{(p) => (
                   <button type="button" class="day-note" aria-label={`Daily note for ${fmtFullDate(localDay(date))}`} title="Open the daily note" onClick={() => props.nav.page(p().id)}>
-                    <NotebookPen size={11} aria-hidden="true" />
+                    <NotebookPen size={12} aria-hidden="true" />
                   </button>
                 )}</Show>
               </div>
@@ -1095,7 +1095,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
                 <For each={list.events}>{(event) => (
                   <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-ink-key={inkOn() ? eventInkKey(event, store().timezone) : undefined} data-starts={event.starts_at} title={event.title + feedTitle(event) + (notSent(event) ? `, not saved yet: ${notSent(event)}` : "")} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
-                    <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>{event.title}
+                    <Show when={event.feed}><Link2 class="feed-mark" size={12} aria-hidden="true" /></Show>{event.title}
                   </button>
                 )}</For>
                 <For each={list.proposals}>{(p) => (
@@ -1213,7 +1213,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                       {...(movable(event) ? eventDrag(event) : {})}
                     >
                       <span class="n">
-                        <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>
+                        <Show when={event.feed}><Link2 class="feed-mark" size={12} aria-hidden="true" /></Show>
                         {event.title}
                       </span>
                       <span class="t">{notSent(event) ? `${timeOf(block.start)} · Not saved yet` : timeOf(block.start)}</span>
@@ -1238,8 +1238,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           <Show when={inkOn() && inkTool()}>
             <div class="calendar-ink-corner">
               <div class="ink-tools" role="toolbar" aria-label="Handwriting">
-                <IconButton size="sm" label="Eraser" pressed={inkTool() === "eraser"} onClick={() => setInkTool(inkTool() === "eraser" ? "pen" : "eraser")}><Eraser size={14} /></IconButton>
-                <IconButton size="sm" label="Undo" disabled={!inkControls()?.canUndo()} onClick={() => inkControls()?.undo()}><Undo2 size={14} /></IconButton>
+                <IconButton size="sm" label="Eraser" pressed={inkTool() === "eraser"} onClick={() => setInkTool(inkTool() === "eraser" ? "pen" : "eraser")}><Eraser size={16} /></IconButton>
+                <IconButton size="sm" label="Undo" disabled={!inkControls()?.canUndo()} onClick={() => inkControls()?.undo()}><Undo2 size={16} /></IconButton>
               </div>
             </div>
           </Show>
@@ -1779,7 +1779,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
             <DropdownMenuTrigger as={Button} size="icon" variant="ghost" aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
             <DropdownMenuContent>
               <Show when={props.store.aiEnabled}>
-                <DropdownMenuItem onSelect={() => { props.onClose(false); nextTask(() => props.store.ai.askAbout(`event:${existing!.id}`, existing!.title)); }}><MessageSquare size={14} /> Ask about this</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { props.onClose(false); nextTask(() => props.store.ai.askAbout(`event:${existing!.id}`, existing!.title)); }}><MessageSquare size={16} /> Ask about this</DropdownMenuItem>
               </Show>
               <ConvertItems from="event" convert={convertible(props.store, existing!)} onPick={convertTo} />
             </DropdownMenuContent>

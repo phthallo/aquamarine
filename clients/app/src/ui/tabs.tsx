@@ -136,7 +136,7 @@ export function Tabs<T extends string>(props: {
     <TabMenuItem row={() => row} close={() => setMoreOpen(false)} onPick={() => choose(own.id)}
       onNewTab={props.onNewTab && (() => props.onNewTab!(own.id))} menu={props.menu && (() => props.menu!(own.id))} drop={props.drop?.(own.id)}
       label={nameOf(own.tab)} disabled={own.tab.disabled}>
-      <Icon item={own.tab} size={14} />
+      <Icon item={own.tab} size={16} />
       <Dot item={own.tab} />
       {own.tab.label}
       <Marks item={own.tab} />

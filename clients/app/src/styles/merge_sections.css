@@ -9,7 +9,8 @@
 .merge-actions { display: flex; flex: none; gap: 8px; }
 .merge-bar.bottom .merge-actions { flex: 1 1 100%; }
 .merge-bar.bottom .merge-actions > * { flex: 1; min-height: 44px; }
-.merge-note { display: flex; gap: 8px; align-items: baseline; margin: 2px 0 6px; color: var(--ink-2); font-family: var(--font); font-size: var(--text-xs); line-height: 1.4; white-space: normal; }
+.merge-note { display: flex; gap: 8px; align-items: baseline; margin: 2px 0 6px; color: var(--ink-2); font-family: var(--font); font-size: var(--text-xs); white-space: normal; }
+.merge-diff { font-size: var(--note-text); }
 .merge-diff .merge-note { margin: 2px 0 8px; }
 .merge-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); translate: 0 -1px; }
 .merge-diff :is(del, ins).merge-block { display: block; color: inherit; text-decoration: none; background: none; }

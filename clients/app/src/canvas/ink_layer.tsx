@@ -54,11 +54,11 @@ const swatchOf = (color: string | undefined) => SWATCHES.find((k) => SWATCH[k] =
 const SIZE_NAMES = ["Thin", "Medium", "Thick"];
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 const SHAPE_TOOLS: [NewKind, () => JSX.Element][] = [
-  ["rectangle", () => <Square size={14} />],
-  ["ellipse", () => <Circle size={14} />],
-  ["diamond", () => <Diamond size={14} />],
-  ["sticky", () => <StickyNote size={14} />],
-  ["frame", () => <Frame size={14} />]
+  ["rectangle", () => <Square size={16} />],
+  ["ellipse", () => <Circle size={16} />],
+  ["diamond", () => <Diamond size={16} />],
+  ["sticky", () => <StickyNote size={16} />],
+  ["frame", () => <Frame size={16} />]
 ];
 
 export const inkFill = (color: string | undefined) => {
@@ -427,16 +427,16 @@ export function InkLayer(props: { slot: InkSlot }) {
               value={tool()}
               onChange={setTool}
               options={[
-                ["select", <MousePointer2 size={14} />, "Select"],
+                ["select", <MousePointer2 size={16} />, "Select"],
                 // A phone's finger pans already, and its bar has no room.
-                ...(narrow() ? [] : [["hand", <Hand size={14} />, "Hand", "Hand (H)"] as const]),
-                ["pen", <PenLine size={14} />, "Pen", "Pen (P)"],
-                ["eraser", <Eraser size={14} />, "Eraser", "Eraser (E)"]
+                ...(narrow() ? [] : [["hand", <Hand size={16} />, "Hand", "Hand (H)"] as const]),
+                ["pen", <PenLine size={16} />, "Pen", "Pen (P)"],
+                ["eraser", <Eraser size={16} />, "Eraser", "Eraser (E)"]
               ]}
             />
-            <IconButton size="sm" label="Add text card" title="Add text card (double-click)" onClick={() => slot.addText()}><Type size={14} /></IconButton>
+            <IconButton size="sm" label="Add text card" title="Add text card (double-click)" onClick={() => slot.addText()}><Type size={16} /></IconButton>
             <Popover open={shapesOpen()} onOpenChange={setShapesOpen} placement="top">
-              <PopoverTrigger as={IconButton} size="sm" label="Add shape"><Shapes size={14} /></PopoverTrigger>
+              <PopoverTrigger as={IconButton} size="sm" label="Add shape"><Shapes size={16} /></PopoverTrigger>
               {/* A picked shape is being edited, so focus stays with it, not the trigger. */}
               <PopoverContent class="canvas-shape-picker flex w-auto gap-1 p-1" arrowKeys data-canvas-chrome onPointerDown={(e: PointerEvent) => e.stopPropagation()}
                 onCloseAutoFocus={(e: Event) => { if (picked) { picked = null; e.preventDefault(); } }}>
@@ -445,13 +445,13 @@ export function InkLayer(props: { slot: InkSlot }) {
                 )}</For>
               </PopoverContent>
             </Popover>
-            <Show when={slot.openAdd}>{(go) => <IconButton size="sm" label="Add note or record" title="Add note or record ([[)" onClick={() => go()()}><Plus size={14} /></IconButton>}</Show>
+            <Show when={slot.openAdd}>{(go) => <IconButton size="sm" label="Add note or record" title="Add note or record ([[)" onClick={() => go()()}><Plus size={16} /></IconButton>}</Show>
             {/* The chosen tool's, so holding Ctrl does not shift the toolbar. */}
             <Show when={chosenTool() === "pen"}>
               <Show when={!narrow()}>{sizes()}</Show>
               <Popover open={colorsOpen()} onOpenChange={setColorsOpen} placement="top">
                 <PopoverTrigger as={IconButton} size="sm" label={narrow() ? "Size and colour" : `Colour: ${capital(swatchOf(color()))}`}>
-                  <Circle size={14} fill={inkFill(color())} stroke="none" />
+                  <Circle size={16} fill={inkFill(color())} stroke="none" />
                 </PopoverTrigger>
                 {/* Solid hands a portal's events on to the surface, which would take the press. */}
                 <PopoverContent class="flex w-auto flex-col items-start gap-2 p-2" data-canvas-chrome onPointerDown={(e: PointerEvent) => e.stopPropagation()}>

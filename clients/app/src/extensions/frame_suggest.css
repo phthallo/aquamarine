@@ -1,6 +1,6 @@
 /* The AI's suggested changes in an extension's view (frame_suggest.js),
    after the app's own sheet in each row's shadow root. */
-.suggested, .suggested-bar { font-family: var(--font); font-size: var(--text-base); line-height: 1.5; color: var(--ink); }
+.suggested, .suggested-bar { font-family: var(--font); font-size: var(--text-base); line-height: 20px; color: var(--ink); }
 .suggested p { margin: 0; }
 .suggested { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 10px 12px; margin: 4px 0; border-radius: 10px; background: color-mix(in srgb, var(--accent) 13%, transparent); overflow-wrap: anywhere; }
 .suggested > * { grid-column: 1; }
@@ -33,12 +33,12 @@
 [data-eink="on"].suggested-dot { background: var(--ink); }
 
 /* The parts that the app draws whole (app_parts.ts). */
-.app-part { font-family: var(--font); font-size: var(--text-base); line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+.app-part { font-family: var(--font); font-size: var(--text-base); line-height: 20px; color: var(--ink); overflow-wrap: anywhere; }
 .app-part :is(h2, p, ul) { margin: 0; padding: 0; }
 .app-part p, .app-part details { font-size: var(--text-sm); color: var(--ink-2); }
 .app-part li { list-style: none; }
 .part-step { padding: 20px 24px; border-radius: var(--radius-lg); background: var(--surface); }
-.app-part .part-step > h2 { font-size: 20px; line-height: 1.3; color: var(--ink); }
+.app-part .part-step > h2 { font-size: var(--text-xl); }
 .app-part .part-step > p { margin-top: 4px; font-size: var(--text-md); }
 .part-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 16px; }
 .part-more { flex: none; font-size: var(--text-sm); color: var(--ink-2); }

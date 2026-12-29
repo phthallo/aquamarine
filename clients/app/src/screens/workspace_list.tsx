@@ -87,7 +87,7 @@ export function WorkspaceList(props: { store: Store; current: string | null; foc
         <Show when={a.onboarded === false}><span class="hint">Not set up</span></Show>
         <Show when={props.store.vault?.available && !props.store.vault.pathFor(a.id)}><span class="hint">No folder yet</span></Show>
       </span>
-      <Show when={a.id === props.current}><Check size={14} aria-label="Current workspace" /></Show>
+      <Show when={a.id === props.current}><Check size={12} aria-label="Current workspace" /></Show>
     </>
   );
 

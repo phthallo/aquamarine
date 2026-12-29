@@ -665,14 +665,14 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
                     />
                     <Show when={store().draftError(s.id)}>{(reason) => <span class="draft-error" title={reason()}>Not saved</span>}</Show>
-                    <IconButton size="sm" label={`Remove ${s.title}`} onClick={() => removeSubtask(s)}><X size={14} /></IconButton>
+                    <IconButton size="sm" label={`Remove ${s.title}`} onClick={() => removeSubtask(s)}><X size={16} /></IconButton>
                   </li>
                 )}</For>
                 <For each={pending()}>{(line, i) => (
                   <li>
                     <input type="checkbox" disabled aria-label={line} />
                     <span>{line}</span>
-                    <IconButton size="sm" label={`Remove ${line}`} onClick={() => setPending((list) => list.filter((_, n) => n !== i()))}><X size={14} /></IconButton>
+                    <IconButton size="sm" label={`Remove ${line}`} onClick={() => setPending((list) => list.filter((_, n) => n !== i()))}><X size={16} /></IconButton>
                   </li>
                 )}</For>
               </ul>

@@ -110,7 +110,7 @@ export function Voice(props: Box & { ref: (speech: Speech) => void }) {
   const icon = () => {
     const state = speech.state()
     if (state === "refused" || state === "no-service") return <MicOff size={16} aria-hidden="true" />
-    if (state === "paused" || state === "stopping") return <Pause size={14} fill="currentColor" aria-hidden="true" />
+    if (state === "paused" || state === "stopping") return <Pause size={16} fill="currentColor" aria-hidden="true" />
     return <Mic size={16} aria-hidden="true" />
   }
   return (
@@ -118,7 +118,7 @@ export function Voice(props: Box & { ref: (speech: Speech) => void }) {
       <Show when={speech.available()}>
         <button ref={button} type="button" class="composer-send voice-speak" data-on={listening() ? "" : undefined}
           aria-label={listening() ? "Pause" : "Speak"} title={listening() ? "Pause" : "Speak"} onClick={() => press(speech.toggle)}>
-          <Show when={listening()} fallback={<Mic size={18} aria-hidden="true" />}><Pause size={16} fill="currentColor" aria-hidden="true" /></Show>
+          <Show when={listening()} fallback={<Mic size={16} aria-hidden="true" />}><Pause size={16} fill="currentColor" aria-hidden="true" /></Show>
         </button>
       </Show>
       {/* Always present, because a screen reader reads only changes to an element it knows. */}

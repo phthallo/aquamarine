@@ -8,7 +8,6 @@
 .widget-body.ext-frame-host .ext-frame { flex: 1; height: 100%; }
 .ext-error { margin-bottom: 16px; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--danger-bg); color: var(--danger); font-size: var(--text-base); }
 .ext-html > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.ext-html > header h1 { margin: 0; font-size: var(--text-page-title); font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
 .ext-html > header .actions { display: flex; gap: 6px; align-items: center; }
 .ext-notice { margin: 0 0 16px; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--ok-bg); color: var(--ok); font-size: var(--text-base); }
 .ext-notice-quiet { background: var(--surface-2); color: var(--ink-2); }
@@ -33,7 +32,7 @@
 .ext-summary > :is(.ext-toggle, .actions) { margin-left: auto; }
 .ext-figures > p { margin: 0; font-variant-numeric: tabular-nums; }
 .ext-figures > p + p { margin-top: 2px; font-size: var(--text-sm); }
-.ext-figure { font-size: var(--text-2xl); font-weight: 600; color: var(--ink); }
+.ext-figure { font-size: var(--text-2xl); line-height: 1.25; font-weight: 600; color: var(--ink); }
 /* The tabs over a ui.crud list, with its "Show as" choice at the row's end. */
 .ext-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .ext-tabs > .tab-row { flex: 1 1 0; min-width: min(100%, 320px); margin: 0; }
@@ -44,7 +43,6 @@
 .ext-search input { flex: 1; }
 /* The same field as in Collections' All tab. */
 .ext-search > .ext-icon { position: absolute; left: 10px; top: 50%; translate: 0 -50%; color: var(--ink-3); pointer-events: none; }
-.ext-search > .ext-icon svg { width: 16px; height: 16px; }
 .ext-search > .ext-icon + input { padding-left: 34px; }
 /* The browser draws this cross in its own blue. */
 .ext-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; flex: none; width: 24px; height: 24px; margin: -4px -4px -4px 4px; background: var(--ink-2); --cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E"); -webkit-mask: var(--cross) center / 14px no-repeat; mask: var(--cross) center / 14px no-repeat; cursor: pointer; }
@@ -178,13 +176,12 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-aside > strong + span { display: block; text-align: right; }
 /* An icon at a row's start, the size of an avatar. */
 .ext-lead { flex: none; display: grid; place-items: center; width: 32px; height: 32px; color: var(--ink-3); }
-.ext-lead svg { width: 18px; height: 18px; }
 .ext-tags { display: flex; gap: 4px; flex: none; margin-left: auto; }
 .ext-tags + .ext-aside { margin-left: 8px; }
 [data-tile="compact"] .ext-tags > :nth-child(n + 2) { display: none; }
 .ext-tag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .ext-tag-chips > .chip { border: 0; font: inherit; font-size: var(--text-sm); }
-.ext-item-text { display: flex; flex-direction: column; min-width: 0; line-height: 20px; }
+.ext-item-text { display: flex; flex-direction: column; min-width: 0; }
 .ext-item-text > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-item-text > strong.ext-wrap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
 .ext-clamp { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
@@ -201,7 +198,6 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-date .muted { font-size: var(--text-sm); }
 
 .ext-form > header { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 12px 0; background: var(--pane-bg, var(--bg)); }
-.ext-form > header h1 { margin: 0; font-size: var(--text-3xl); font-weight: 600; letter-spacing: -0.01em; }
 .ext-form > header .actions { display: flex; gap: 6px; }
 .ext-form textarea { min-height: 0; }
 .ext-form input, .ext-form select, .ext-form textarea { font-size: var(--text-base); color: var(--ink); }
@@ -250,10 +246,10 @@ details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0;
 /* The frame is as tall as its content and never scrolls, so frame.js sets how
    much of it is scrolled out of sight. */
 .ext-form > header.ext-form-head { top: var(--scrolled, 0px); align-items: center; flex-wrap: nowrap; padding: 0; margin-bottom: 4px; border: 0; }
-.ext-form > header.ext-form-head h1 { flex: 1; min-width: 0; font-size: var(--text-page-title); overflow-wrap: anywhere; }
+.ext-form > header.ext-form-head h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ext-form-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
 .ext-form-group > legend { padding: 0; margin-bottom: 4px; }
-.ext-subhead, .ext-form-group > legend { font-size: var(--text-base); font-weight: 600; line-height: 20px; color: var(--ink); }
+.ext-subhead, .ext-form-group > legend { font-size: var(--text-base); font-weight: 600; color: var(--ink); }
 .ext-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 /* ui.mentions with an empty `empty` takes its heading away with it. */
 .section:has(> .ext-mentions > .ext-empty:empty) { display: none; }

@@ -59,7 +59,7 @@ export function RecordCard(props: { store: Store; nav: Pick<Nav, "go">; record: 
         openRecord(props.store, props.nav, extensionId, recordId, props.label);
         props.onOpen?.();
       }}>
-      <Show when={named(pill()?.icon)}>{(icon) => <span class="ref-icon"><Dynamic component={icon()} size={14} aria-hidden="true" /></span>}</Show>
+      <Show when={named(pill()?.icon)}>{(icon) => <span class="ref-icon"><Dynamic component={icon()} size={16} aria-hidden="true" /></span>}</Show>
       {pill()?.text ?? props.label}
     </a>
   );

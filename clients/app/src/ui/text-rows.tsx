@@ -65,7 +65,7 @@ const TextRows = (props: TextRowsProps) => {
               focusAddedRow([...list.querySelectorAll<HTMLElement>(".ext-repeat")].at(-1)!)
             }}
           >
-            <Plus size={14} />{props.addLabel}
+            <Plus size={16} />{props.addLabel}
           </Button>
         </div>
       </Show>

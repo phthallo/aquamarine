@@ -122,7 +122,7 @@ export async function openPasteOffers(text: string, host: PasteHost, suggest: Su
           if (pointer) { pointer = false; run(id); }
         }}
         onRun={() => run(value())} />
-      <IconButton label="Dismiss" size="sm" onClick={dismiss}><X size={14} aria-hidden="true" /></IconButton>
+      <IconButton label="Dismiss" size="sm" onClick={dismiss}><X size={16} aria-hidden="true" /></IconButton>
     </div>
   ), el);
   const stopAnchor = anchor(rectAnchor(() => editor.caret(), context), el, "bottom-start");

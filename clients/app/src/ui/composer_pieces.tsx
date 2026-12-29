@@ -116,7 +116,7 @@ function LinkItem(props: { link: LinkPiece; savedOn: ((url: string) => Promise<s
   const under = () => saved() || pathOf(url)
   return (
     <li class="composer-piece" data-piece={id} title={url}>
-      <span class="piece-icon"><Link2 size={18} aria-hidden="true" /></span>
+      <span class="piece-icon"><Link2 size={16} aria-hidden="true" /></span>
       <span class="piece-text">
         <span class="piece-name">{siteOf(url)}</span>
         <Show when={under()}><span class="piece-size">{under()}</span></Show>

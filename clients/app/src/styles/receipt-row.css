@@ -11,7 +11,7 @@
 .uc-receipt .icon { padding-top: 6px; }
 .uc-dot { display: block; width: var(--uc-dot, 8px); height: var(--uc-dot, 8px); border-radius: 50%; }
 .uc-receipt .title { white-space: normal; }
-.uc-receipt .title .name { white-space: normal; overflow-wrap: anywhere; font-size: var(--text-base); line-height: 1.4; }
+.uc-receipt .title .name { white-space: normal; overflow-wrap: anywhere; font-size: var(--text-base); }
 .uc-receipt .title .snippet { white-space: nowrap; }
 .uc-writer { font-weight: 600; }
 .uc-open { border: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }

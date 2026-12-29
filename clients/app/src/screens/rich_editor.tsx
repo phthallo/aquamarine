@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, For, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Bold, ChevronDown, Code, Ellipsis, Heading1, Heading2, Heading3, Info, Italic, Keyboard, Link, List, ListIndentDecrease, ListIndentIncrease, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Redo2, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart, Undo2 } from "lucide-solid";
+import { Bold, ChevronDown, Code, Ellipsis, Heading1, Heading2, Heading3, Info, Italic, Keyboard, Link, List, ListIndentDecrease, ListIndentIncrease, ListOrdered, ListTodo, MessageSquare, Plus, Quote, Redo2, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart, Undo2 } from "lucide-solid";
 import type { EditorState } from "prosemirror-state";
 import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
@@ -789,7 +789,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         aria-pressed={(tick(), view ? active(view.state, b.format) : false)}
         onClick={() => { if (!view) return; if (b.format === "link") openLink(view); else runFormat(view, b.format); }}
       >
-        <b.icon size={15} />
+        <b.icon size={16} />
         <Show when={shortcut()}>{(label) => <kbd aria-hidden="true">{label().replace(/^(Ctrl\+|⌘)/, "")}</kbd>}</Show>
       </button>
     );
@@ -814,7 +814,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     format("bold"), format("italic"), format("strike"), format("h2", "Heading"), format("link"), format("bullet"),
     { label: "Insert", icon: Plus, run: (_, button) => insertFromToolbar(button) },
     format("left"), format("center"), format("right"),
-    ...(props.suggest?.ask ? [{ label: "Ask about this", icon: MessageCircle, enabled: (s: EditorState) => !s.selection.empty, run: openAsk }] : [])
+    ...(props.suggest?.ask ? [{ label: "Ask about this", icon: MessageSquare, enabled: (s: EditorState) => !s.selection.empty, run: openAsk }] : [])
   ];
   // A tablet has the room for everything in one row.
   const barTools = (): Tool[] => phone() ? [undoTool, ...firstTools] : [undoTool, ...moreTools().slice(0, 1), ...firstTools, ...moreTools().slice(1)];
@@ -831,7 +831,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         t.run(view, e.currentTarget);
       }}
     >
-      {t.icon ? <t.icon size={18} aria-hidden="true" /> : t.glyph}
+      {t.icon ? <t.icon size={16} aria-hidden="true" /> : t.glyph}
       <Show when={named}><span>{t.label}</span></Show>
     </button>
   );
@@ -849,12 +849,12 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         <For each={barTools()}>{(t) => toolButton(t, false)}</For>
         <Show when={phone()}>
           <button type="button" aria-label="More formatting" title="More formatting" aria-expanded={more()} aria-controls={moreId} onClick={() => setMore((m) => !m)}>
-            <Ellipsis size={18} aria-hidden="true" />
+            <Ellipsis size={16} aria-hidden="true" />
           </button>
         </Show>
       </div>
       <button type="button" class="hide-keys" aria-label="Hide keyboard" title="Hide keyboard" onClick={hideKeyboard}>
-        <Keyboard size={18} aria-hidden="true" /><ChevronDown size={12} aria-hidden="true" />
+        <Keyboard size={16} aria-hidden="true" /><ChevronDown size={12} aria-hidden="true" />
       </button>
       <Show when={more()}>
         <div class="format-more" id={moreId} role="group" aria-label="More formatting">
@@ -923,12 +923,12 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                     </span>
                   )}</For>
                   <span class="format-group">
-                    <button type="button" class="insert" aria-label="Insert" title="Insert (type / then Tab)" onClick={(e) => insertFromToolbar(e.currentTarget)}><Plus size={15} /> Insert</button>
+                    <button type="button" class="insert" aria-label="Insert" title="Insert (type / then Tab)" onClick={(e) => insertFromToolbar(e.currentTarget)}><Plus size={16} /> Insert</button>
                   </span>
                   <Show when={props.suggest?.ask}>
                     <span class="format-group">
                       <IconButton label="Ask about this" aria-disabled={(tick(), !view || view.state.selection.empty)} onClick={() => { if (view) openAsk(view); }}>
-                        <MessageCircle size={15} />
+                        <MessageSquare size={16} />
                       </IconButton>
                     </span>
                   </Show>

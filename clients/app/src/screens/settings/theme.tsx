@@ -226,7 +226,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
                   onChange={(e) => setToken(t.key, e.currentTarget.value)}
                 />
                 <Show when={tokens()[t.key]} fallback={<span class="clear" />}>
-                  <IconButton size="sm" class="clear" label={`Reset ${t.label}`} title="Reset" onClick={() => setToken(t.key, "")}><X size={14} /></IconButton>
+                  <IconButton size="sm" class="clear" label={`Reset ${t.label}`} title="Reset" onClick={() => setToken(t.key, "")}><X size={16} /></IconButton>
                 </Show>
               </div>
             )}</For>

@@ -93,7 +93,7 @@ export function AgentInstructions(props: { store: Store }) {
               <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
                 <PopoverTrigger as={Button} size="sm" variant="outline" aria-label={`${NAME}: ${chosen()}`}>
                   <span class="name">{chosen()}</span>
-                  <ChevronDown size={13} aria-hidden="true" />
+                  <ChevronDown size={12} aria-hidden="true" />
                 </PopoverTrigger>
                 <PopoverContent class="tz-picker" trapFocus>
                   <SearchList open={open()} label="Notes" placeholder="Search notes" empty="No matching notes" options={notes()} value={p().note ?? ""} limit={100} onChoose={choose} />

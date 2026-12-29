@@ -53,7 +53,7 @@ export function NextEvent(props: { store: Store; nav: Pick<Nav, "go" | "open">; 
   return (
     <Show when={next()}>
       <button type="button" class="head-item head-event" ref={(el) => tip(el, full)} onClick={open}>
-        <CalendarDays size={15} aria-hidden="true" />
+        <CalendarDays size={16} aria-hidden="true" />
         <span class="name">{name()}</span> <span class="when">{when()}</span>
       </button>
     </Show>
@@ -138,7 +138,7 @@ export function RunningFocus(props: { store: Store; current: boolean; minutesOnl
             </IconButton>
           </ContextMenuTrigger>
           <ContextMenuContent sheet={title() || "Focus"} onCloseAutoFocus={() => from?.focus()}>
-            <ContextMenuItem onSelect={() => remove(session())}><X size={14} />Remove from header</ContextMenuItem>
+            <ContextMenuItem onSelect={() => remove(session())}><X size={16} />Remove from header</ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
       );

@@ -31,7 +31,6 @@
   border-radius: var(--radius);
   color: var(--ink-2);
   font-size: var(--text-sm);
-  line-height: 1.4;
 }
 .uc-notice > * { grid-column: 2 / -1; min-width: 0; }
 .uc-notice-icon { grid-area: 1 / 1; align-self: start; display: flex; align-items: center; justify-content: center; height: calc(1.4 * var(--text-base)); color: var(--ink-3); }

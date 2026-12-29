@@ -256,7 +256,7 @@ function sides(data) {
 }
 
 aquamarine.ui.style(`
-.flashcard-face { padding: 24px 16px; text-align: center; margin: 12px 0; font-size: var(--text-md); }
+.flashcard-face { padding: 24px 16px; text-align: center; margin: 12px 0; font-size: var(--note-text, var(--text-md)); }
 .flashcard-face > p { margin: 0; }
 .flashcard-answer { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 16px; }
 .flashcard-grades { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }

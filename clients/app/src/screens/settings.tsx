@@ -408,7 +408,7 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
               <li>
                 <a class="settings-list-row" href={`#/settings/${settingsTabSlug(name)}`} ref={(el) => rows.set(name, el)} onClick={(e) => props.pick(e, name)}>
                   <span class="label">{name}</span>
-                  <ChevronRight size={18} aria-hidden="true" />
+                  <ChevronRight size={16} aria-hidden="true" />
                 </a>
               </li>
             )}</For>
@@ -506,7 +506,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
       <header ref={head} classList={{ "settings-section-head": listed() && open(), "repeats-bar": !(listed() && open()) }}>
         <Show when={listed() && open()} fallback={<h1>Settings</h1>}>
           <a class="settings-back" href={sub() ? `#/settings/${settingsTabSlug(tab())}` : "#/settings"} ref={backRef} onClick={back}>
-            <ChevronLeft size={18} aria-hidden="true" />{sub() ? tab() : "Settings"}
+            <ChevronLeft size={16} aria-hidden="true" />{sub() ? tab() : "Settings"}
           </a>
           {titleRow(() => <h1>{subLabel() ?? tab()}</h1>)}
         </Show>
@@ -532,7 +532,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
               <Show when={subLabel()} fallback={tab()}>{(label) => (
                 <>
                   <button type="button" class="settings-crumb" onClick={(e) => closeSub(e.currentTarget)}>{tab()}</button>
-                  <ChevronRight size={18} aria-hidden="true" class="settings-crumb-sep" />
+                  <ChevronRight size={16} aria-hidden="true" class="settings-crumb-sep" />
                   <span>{label()}</span>
                 </>
               )}</Show>

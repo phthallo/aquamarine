@@ -1,6 +1,6 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Suspense, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
+import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, SquarePen, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, viewIdsOf, whenHost } from "../extensions/hosts";
 import { extensionViewsFrom, parseExtRoute, sameExtView } from "../ext_routes";
 import { needsWords } from "../needs_words";
@@ -1138,8 +1138,8 @@ export function Shell(props: { store: Store }) {
   // Both bells: the glyph's own dot says something is new; the number is in
   // the tooltip, the name and the panel. The tooltip stands in for the title.
   const bellTitle = () => (store().attentionCount ? "" : undefined);
-  const bellGlyph = (size: number) => (
-    <Show when={store().attentionCount} fallback={<Bell size={size} aria-hidden="true" />}><BellDot size={size} class="bell-dot" aria-hidden="true" /></Show>
+  const bellGlyph = () => (
+    <Show when={store().attentionCount} fallback={<Bell size={16} aria-hidden="true" />}><BellDot size={16} class="bell-dot" aria-hidden="true" /></Show>
   );
   // Following a notification closes the popup it came from.
   const popNav: Nav = {
@@ -1197,7 +1197,7 @@ export function Shell(props: { store: Store }) {
       ...(st.operator ? [{ ...go("Server stats", ChartColumn, "server-stats"), aliases: ["admin", "analytics", "crash reports"] }] : []),
       { label: "Unscheduled", kind: "Go", glyph: Inbox, aliases: ["inbox"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
-      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: keysOf("capture"), aliases: ["journal", "log my day", "quick add"], run: openTray },
+      { label: "Capture", kind: "Do", glyph: SquarePen, keys: keysOf("capture"), aliases: ["journal", "log my day", "quick add"], run: openTray },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], suggested: 2, run: () => nav.newTask() },
       ...contextTaskCommands(),
       { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], suggested: 1, run: newNoteHere },
@@ -1293,7 +1293,7 @@ export function Shell(props: { store: Store }) {
   const sideNav = () => <SidebarNav store={s} items={navItems()} route={place()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} alsoShown={eink() && !narrow() ? ["pages"] : undefined} />;
   const moreRow = (item: NavItem) => (
     <a class="more-row" href={`#/${item.route}`} aria-current={sideLinks.isCurrent(item, route()) ? "page" : undefined}>
-      <Dynamic component={item.icon as Icon} size={18} aria-hidden="true" /><span class="label">{item.label}</span>
+      <Dynamic component={item.icon as Icon} size={16} aria-hidden="true" /><span class="label">{item.label}</span>
     </a>
   );
   // The desktop panel labels New note; the drawer's Notes heading keeps icons.
@@ -1303,8 +1303,8 @@ export function Shell(props: { store: Store }) {
       { label: "Daily note", icon: CalendarDays, run: () => nav.daily() },
       { label: "Canvas", icon: LayoutDashboard, run: () => { const parent = currentFolder(); if (parent) tree?.expand(parent); nav.page(s.createPage("Canvas", "", parent, "canvas").id); } },
       { label: "Section", icon: Rows3, run: () => tree?.create("section") },
-    ]}><Plus size={o.labelled || narrow() ? 14 : 16} aria-hidden="true" /></SplitIconButton>
-    <IconButton label="New folder" onClick={newFolderHere}><FolderPlus size={narrow() ? 14 : 16} /></IconButton>
+    ]}><Plus size={16} aria-hidden="true" /></SplitIconButton>
+    <IconButton label="New folder" onClick={newFolderHere}><FolderPlus size={16} /></IconButton>
   </>;
   const notesTree = (o: { labelled?: boolean } = {}) => <div class="tree"><PageTree store={s} nav={nav} active={activePage()} favorites pointAtNewNote={!!o.labelled} register={registerTree} /></div>;
   // The phone's drawer, under the screens' labelled links.
@@ -1332,14 +1332,14 @@ export function Shell(props: { store: Store }) {
         </div>
       )}</For>
       <div class="workspace-actions">
-        <button type="button" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}><Plus size={14} aria-hidden="true" />New workspace…</button>
-        <button type="button" onClick={() => { setMenuOpen(false); nav.go(`settings/${settingsTabSlug("Workspace")}`); }}><Settings size={14} aria-hidden="true" />Workspace settings</button>
+        <button type="button" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}><Plus size={16} aria-hidden="true" />New workspace…</button>
+        <button type="button" onClick={() => { setMenuOpen(false); nav.go(`settings/${settingsTabSlug("Workspace")}`); }}><Settings size={16} aria-hidden="true" />Workspace settings</button>
         <Show when={store().manager && !store().offline}>
-          <button type="button" onClick={() => { setMenuOpen(false); void renameWorkspace(); }}><Pencil size={14} aria-hidden="true" />Rename workspace…</button>
+          <button type="button" onClick={() => { setMenuOpen(false); void renameWorkspace(); }}><Pencil size={16} aria-hidden="true" />Rename workspace…</button>
         </Show>
         {/* Deleting the only workspace leaves nothing to switch to; Settings still offers it. */}
         <Show when={store().me?.account?.role === "owner" && !store().offline && store().accounts.length > 1}>
-          <button type="button" class="danger" onClick={() => { setMenuOpen(false); void deleteWorkspace(s); }}><Trash2 size={14} aria-hidden="true" />Delete workspace…</button>
+          <button type="button" class="danger" onClick={() => { setMenuOpen(false); void deleteWorkspace(s); }}><Trash2 size={16} aria-hidden="true" />Delete workspace…</button>
         </Show>
       </div>
     </WorkspaceList>
@@ -1351,15 +1351,15 @@ export function Shell(props: { store: Store }) {
       <header class="mobile-bar" classList={{ searching: narrow() && phoneSearch() }}>
         <Show when={narrow() && phoneSearch()} fallback={<>
           {historyControls("touch", barTight())}
-          <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
+          <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={16} /></IconButton>
           <div class="title-slot" classList={{ offline: line.shown() }}>
             {ws.switcher}
             <Show when={line.shown()}><OfflineLine word={offlineWord()} waiting={queued()} /></Show>
           </div>
           <IconButton size="touch" class="bell" label={bellLabel()} title={bellTitle()} ref={(el) => tip(el, () => (store().attentionCount ? bellLabel() : ""), "bottom")} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
-            {bellGlyph(18)}
+            {bellGlyph()}
           </IconButton>
-          <IconButton size="touch" class="search-open" label="Search and commands" onClick={openSearch}><Search size={18} /></IconButton>
+          <IconButton size="touch" class="search-open" label="Search and commands" onClick={openSearch}><Search size={16} /></IconButton>
           <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} ref={(el) => (moreButton = el)} />
         </>}>
           <HeadSearch phone store={s} nav={nav} commands={commands} ask={askWords} selected={() => screenContext(route()).selection} register={(h) => (topSearch = h)}
@@ -1381,7 +1381,7 @@ export function Shell(props: { store: Store }) {
               {ws.widgetPicker}
               <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-end">
                 <PopoverTrigger as={IconButton} label={bellLabel()} title="" ref={(el: HTMLElement) => tip(el, bellLabel, "bottom")} onPointerEnter={prefetchNotifications} onFocus={prefetchNotifications}>
-                  {bellGlyph(16)}
+                  {bellGlyph()}
                 </PopoverTrigger>
                 {/* Focus starts on the panel, not on Mark all read, which would outrank the heading. */}
                 <PopoverContent class="notif-pop w-[360px]" trapFocus onOpenAutoFocus={(e: Event) => { e.preventDefault(); document.querySelector<HTMLElement>(".notif-pop")?.focus({ preventScroll: true }); }}>
@@ -1458,7 +1458,7 @@ export function Shell(props: { store: Store }) {
           <Show when={aiActivity()}>{(text) => (
             <button type="button" class="ai-working" title="Show the conversation" onClick={() => { const at = working(); if (at) expand(at.id); }}>{text()}</button>
           )}</Show>
-          <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" onPointerEnter={prefetchSettings} onFocus={prefetchSettings} {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={13} aria-hidden="true" /></a>
+          <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" onPointerEnter={prefetchSettings} onFocus={prefetchSettings} {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={16} aria-hidden="true" /></a>
         </footer>
       </Show>
       <Show when={narrow()}>
@@ -1476,7 +1476,7 @@ export function Shell(props: { store: Store }) {
                   const anchor = moreButton?.getBoundingClientRect();
                   if (anchor) afterMore = () => open()(anchor);
                   setMoreOpen(false);
-                }}><Ellipsis size={18} aria-hidden="true" /><span class="label">Note options</span></button>
+                }}><Ellipsis size={16} aria-hidden="true" /><span class="label">Note options</span></button>
               )}</Show>
             </section>
           )}</Show>
@@ -1485,17 +1485,17 @@ export function Shell(props: { store: Store }) {
             <Show when={moreExtensions().length}><hr /></Show>
             <Show when={store().aiEnabled}>
               <button type="button" class="more-row" onClick={() => { const at = working(); setMoreOpen(false); if (at) expand(at.id); else openAi(); }}>
-                <MessageSquare size={18} aria-hidden="true" /><span class="label">AI</span>
+                <MessageSquare size={16} aria-hidden="true" /><span class="label">AI</span>
                 <Show when={aiActivity()}>{(text) => <span class="meta">{text()}</span>}</Show>
               </button>
             </Show>
             <a class="more-row" href="#/focus" aria-current={current("focus")}>
-              <Timer size={18} aria-hidden="true" /><span class="label">Focus</span>
+              <Timer size={16} aria-hidden="true" /><span class="label">Focus</span>
               <Show when={store().runningFocus}>{(f) => <span class="meta running">{f().task_title || "Running"}</span>}</Show>
             </a>
             <For each={moreItems}>{(item) => moreRow(item)}</For>
             <a class="more-row" href="#/settings" aria-current={current("settings")}>
-              <Settings size={18} aria-hidden="true" /><span class="label">Settings</span>
+              <Settings size={16} aria-hidden="true" /><span class="label">Settings</span>
             </a>
             <Show when={updateAvailable()}>
               <button type="button" class="more-row" onClick={reloadApp}><span class="update-dot" aria-hidden="true" /><span class="label">Reload to update</span></button>
@@ -1511,8 +1511,8 @@ export function Shell(props: { store: Store }) {
                 </li>
               )}</Index>
             </ul>
-            <button type="button" class="more-row" onClick={() => { setMoreOpen(false); ws.newTab(); }}><SquarePlus size={18} aria-hidden="true" /><span class="label">New tab</span></button>
-            <button type="button" class="more-row" aria-expanded={widgetsOpen() ? "true" : "false"} onClick={() => setWidgetsOpen(!widgetsOpen())}><LayoutGrid size={18} aria-hidden="true" /><span class="label">Add widget…</span></button>
+            <button type="button" class="more-row" onClick={() => { setMoreOpen(false); ws.newTab(); }}><SquarePlus size={16} aria-hidden="true" /><span class="label">New tab</span></button>
+            <button type="button" class="more-row" aria-expanded={widgetsOpen() ? "true" : "false"} onClick={() => setWidgetsOpen(!widgetsOpen())}><LayoutGrid size={16} aria-hidden="true" /><span class="label">Add widget…</span></button>
             <Show when={widgetsOpen()}>
               <ul class="more-widgets" aria-label="Widgets">
                 <For each={ws.widgetKinds()}>{(w) => (
@@ -1522,14 +1522,14 @@ export function Shell(props: { store: Store }) {
             </Show>
           </section>
           <section class="more-sync" classList={{ error: !!syncReason(), offline: store().offline }} aria-label="Sync">
-            <Show when={store().offline} fallback={<RefreshCw size={14} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={14} aria-hidden="true" /></Show>
+            <Show when={store().offline} fallback={<RefreshCw size={16} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={16} aria-hidden="true" /></Show>
             <p>
               <span>{syncLabel() || "Not synced yet"}</span>
               <Show when={syncReason()}><span class="reason">{syncReason()}</span></Show>
             </p>
             <Button size="sm" variant="link" onClick={() => s.refresh()}>Sync now</Button>
           </section>
-          <button type="button" class="more-row" onClick={() => { setMoreOpen(false); void confirmSignOut(s); }}><LogOut size={18} aria-hidden="true" /><span class="label">Sign out</span></button>
+          <button type="button" class="more-row" onClick={() => { setMoreOpen(false); void confirmSignOut(s); }}><LogOut size={16} aria-hidden="true" /><span class="label">Sign out</span></button>
         </DialogContent>
       </Dialog>
 

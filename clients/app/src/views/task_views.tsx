@@ -458,7 +458,7 @@ function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | nu
       <section class={c().fold && !c().fold!.open ? "vcol folded" : "vcol"} ref={dropZone(() => c().patch && c())}>
         <h2>
           <Show when={c().fold} fallback={title()}>
-            {(fold) => <button type="button" class="vfold" aria-expanded={fold().open} onClick={() => fold().set(!fold().open)}>{fold().open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{title()}</button>}
+            {(fold) => <button type="button" class="vfold" aria-expanded={fold().open} onClick={() => fold().set(!fold().open)}>{fold().open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{title()}</button>}
           </Show>
           <span class="count">{c().cards.length}</span>{addButton(c)}
         </h2>
@@ -551,7 +551,7 @@ function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null,
 function addButton(part: Accessor<{ ctx: Ctx; add: (() => Patch) | null }>) {
   return (
     <Show when={part().ctx.onAdd && part().add}>
-      <IconButton size="sm" class="vadd" label="Add task" onClick={() => part().ctx.onAdd!(part().add!())}><Plus size={14} /></IconButton>
+      <IconButton size="sm" class="vadd" label="Add task" onClick={() => part().ctx.onAdd!(part().add!())}><Plus size={16} /></IconButton>
     </Show>
   );
 }

@@ -8,7 +8,7 @@
    in compact widgets. A note card has its own title above, so its headings
    stay at body size. */
 :is(.canvas-card, .canvas-list-item) .card-prose h1 { font-size: var(--text-lg); }
-:is(.canvas-card, .canvas-list-item) .card-prose h2 { font-size: var(--text-md); }
+:is(.canvas-card, .canvas-list-item) .card-prose h2 { font-size: var(--note-text); }
 :is(.canvas-card, .canvas-list-item) .card-prose h3 { font-size: var(--text-sm); }
 :is(.canvas-card, .canvas-list-item) .card-note .card-prose :is(h1, h2, h3, h4) { font-size: var(--text-sm); }
 :is(.canvas-card, .canvas-list-item) .card-placeholder { color: var(--ink-3); }
@@ -33,7 +33,7 @@
 :is(.canvas-card, .canvas-list-item) .card-url { color: var(--ink-3); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The title level: the card's heading alone, never under 12 px on screen. */
-.canvas-card .card-heading { display: flex; align-items: center; gap: 0.35em; min-width: 0; max-height: 100%; overflow: hidden; font-size: max(var(--text-md), calc(var(--text-xs) / var(--canvas-zoom, 1))); font-weight: 600; line-height: 1.2; }
+.canvas-card .card-heading { display: flex; align-items: center; gap: 0.35em; min-width: 0; max-height: 100%; overflow: hidden; font-size: max(var(--note-text), calc(var(--text-xs) / var(--canvas-zoom, 1))); font-weight: 600; line-height: 1.2; }
 .canvas-card[data-shape]:not([data-shape="sticky"]) .card-heading { justify-content: center; }
 .canvas-card .card-heading > svg { flex: none; width: 1em; height: 1em; color: var(--ink-2); }
 /* A task's check state, drawn as the check button is (.check-btn). */

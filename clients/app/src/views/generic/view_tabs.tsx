@@ -205,7 +205,7 @@ export function ViewTabs(props: {
       <>
         <For each={tools()}>{(t) => (
           <DropdownMenuItem aria-label={t.count ? `${t.label}, ${filtersOn(t.count)}` : undefined} onSelect={() => t.run()}>
-            <Dynamic component={t.icon} size={14} aria-hidden="true" />{t.label}<Show when={t.count}><span class="presence-dot" aria-hidden="true" /></Show>
+            <Dynamic component={t.icon} size={16} aria-hidden="true" />{t.label}<Show when={t.count}><span class="presence-dot" aria-hidden="true" /></Show>
           </DropdownMenuItem>
         )}</For>
         <Show when={step > 1}>

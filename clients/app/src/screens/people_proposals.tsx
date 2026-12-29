@@ -246,7 +246,7 @@ function List(props: { list: Proposal; change: (fn: (p: Proposal) => void) => vo
                 )}</Show>
               </span>
               <Field value={row().relation} label={`What ${name(i)} is to you`} placeholder="What they are to you" class="pp-rel" set={(v) => change((p) => { p.rows[i].relation = v; })} />
-              <IconButton label={`Don't add ${name(i)}`} size="sm" class="pp-drop" onClick={() => change((p) => { p.rows[i].dropped = true; })}><X size={14} /></IconButton>
+              <IconButton label={`Don't add ${name(i)}`} size="sm" class="pp-drop" onClick={() => change((p) => { p.rows[i].dropped = true; })}><X size={16} /></IconButton>
             </li>
           );
         }}</For>

@@ -108,7 +108,7 @@
 .sheet form.stack { gap: 4px; }
 .sheet .field { margin: 0; }
 .sheet .field.title, .sheet .make-task, .sheet .form-actions { margin-left: 36px; }
-.sheet .field.title input { min-height: 44px; padding: 4px 10px; font-size: var(--text-3xl); background: none; }
+.sheet .field.title input { min-height: 44px; padding: 4px 10px; font-size: var(--text-3xl); line-height: 1.25; background: none; }
 .sheet .field.title input:focus { background: var(--field-fill-on); }
 .sheet .field.title > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* Lined up with the title's text, past the input's own padding. */
@@ -118,7 +118,6 @@
 .sheet .form-actions .danger { color: var(--danger); }
 .erow { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: start; }
 .erow .ic { display: flex; align-items: center; height: var(--btn-h); color: var(--ink-3); }
-.erow .ic svg { width: 18px; height: 18px; }
 .erow .line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .erow .field { flex: 0 1 auto; min-width: 0; }
 .erow .field:has(.pick, textarea, input[type="url"], #task-subtask) { flex: 1 1 180px; }
@@ -151,7 +150,6 @@
 .when-date:is(.typing, :has(input:focus-visible)) > span { visibility: hidden; }
 .when-date:has(input:disabled), .when-date.blank { color: var(--ink-3); }
 .when-clear { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; }
-.when-clear svg { width: 14px; height: 14px; }
 .when-clear:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
 @media (hover: hover) and (pointer: fine) { .when-clear:hover { background: var(--state-hover); color: var(--ink); } }
 .erow .when-date input:disabled { opacity: 0; cursor: default; }
@@ -196,7 +194,7 @@
 .task-editor[data-fullscreen] .field.title { margin-right: 0; }
 .task-editor .save-as { padding-left: 8px; }
 .task-editor :is(.notes, .subtasks-field) > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.task-editor .notes textarea { min-height: 52px; padding: 5px 7px; background: none; font: inherit; font-size: var(--text-md); line-height: 1.5; color: var(--ink); resize: none; overflow: hidden; }
+.task-editor .notes textarea { min-height: 52px; padding: 5px 7px; background: none; font: inherit; font-size: var(--note-text); line-height: 1.5; color: var(--ink); resize: none; overflow: hidden; }
 .task-editor .notes textarea:focus { background: var(--field-fill-on); }
 .task-editor .subtasks-field { padding: 0 8px; }
 .task-editor .subtasks { list-style: none; margin: 0; padding: 0; }
@@ -212,7 +210,7 @@
   .task-editor .subtasks li:hover button, .task-editor .subtasks li button:focus-visible { opacity: 1; }
 }
 .task-editor .subtask-add { display: flex; align-items: center; gap: 10px; min-height: 32px; color: var(--ink-3); }
-.task-editor .subtask-add svg { flex: none; width: 16px; height: 16px; }
+.task-editor .subtask-add svg { flex: none; }
 .task-editor .subtask-add input { flex: 1; min-width: 0; margin-inline: -6px; padding: 4px 6px; border: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); }
 .task-editor .subtask-add input:focus { background: var(--field-fill-on); }
 .task-editor .subtask-add:focus-within { color: var(--accent-text); }
@@ -220,7 +218,6 @@
 :is(.task-editor, .event-editor) .te-add { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 6px 0 0 39px; }
 :is(.task-editor, .event-editor) .te-add button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-sm); color: var(--ink-3); cursor: pointer; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
 :is(.task-editor, .event-editor) .te-add button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
-:is(.task-editor, .event-editor) .te-add svg { width: 14px; height: 14px; }
 @media (hover: hover) { :is(.task-editor, .event-editor) .te-add button:hover { background: var(--state-hover); color: var(--ink); } }
 .task-editor .linked-from { margin: 8px 0 0 36px; }
 .task-editor .te-actions { display: flex; align-items: center; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
