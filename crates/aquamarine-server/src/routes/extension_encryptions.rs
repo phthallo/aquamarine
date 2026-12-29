@@ -1302,6 +1302,14 @@ async fn redact_ai_history(
         .execute(&mut *tx)
         .await?;
     }
+    // A run still going then saves no further step either (`agent::save_steps`).
+    // Changes are locked before such a run (`agent::hold_running`).
+    sqlx::query(
+        "UPDATE ai_runs SET steps_done = NULL WHERE account_id = $1 AND steps_done IS NOT NULL",
+    )
+    .bind(account)
+    .execute(&mut *tx)
+    .await?;
     ai::forget_quotes(tx, "account_id", account).await?;
     // The prompts and quotes cleared above are in the transcripts too. After
     // the statements above, so an answer that read notes still says so.
