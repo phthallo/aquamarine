@@ -519,7 +519,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                 <div class="settings-tab-heading" aria-hidden="true">{group.name}</div>
                 <For each={group.tabs}>{(name) => (
                   <button
-                    type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
+                    type="button" role="tab" data-bold={name} id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
                     aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={(e) => { setTab(name); followRoute(e.currentTarget); }}
                   >{name}</button>
                 )}</For>
