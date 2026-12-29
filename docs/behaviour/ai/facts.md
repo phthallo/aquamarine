@@ -20,14 +20,24 @@ It answers that a note from 20 December, "Lunch", says that Ana works at Acme. F
 
 **Which notes.** A note that was edited in the last 90 days is read as a whole. These are not:
 
-- a note in which an AI run, a service, an extension, an MCP client or a token with scopes wrote, as far as the last 90 days of changes tell;
 - the note "Memory", an agent's memory note, templates, drafts, canvases, archived notes, and a note marked as text from outside, such as a clip;
 - a note of more than 100,000 bytes, which is about 16,000 words of English, so that reading one note takes about a second in a workspace with 200 people;
 - a note whose title is about health, money, religion or another [sensitive subject](questions-about-you.md).
 
-**Which lines.** In the other notes, headings, quotes, tables, code, checkboxes and lines over 300 characters are left out. So are lines about sensitive subjects, or that may hold a password. This goes by a list of words, which is not complete.
+**Whose lines.** Only lines that a member wrote in the app count. A line that an AI run, a service, an extension, an MCP client or a token with scopes wrote gives nothing, and the member's lines in the same note still do. The server compares the [versions](../notes/note-history.md) it keeps of the note with the last 90 days of changes. A line belongs to whoever first wrote its words in the note, whatever links, marks or time it has: to the member if only members wrote since the version before. When something else wrote in that time too, nobody can tell, and the line gives nothing. So a member's line stays theirs when a run links it, moves it or repeats it later, and a run's line stays the run's when a member links it, moves it or brings it back. When a line that can't state anything, such as a question, a quote or a checkbox, becomes a statement, the statement belongs to whoever made it one.
 
-**"I".** A line about "I" counts only in a workspace that never had a second member, and only in a note that the member made in the last 90 days. When a second member joins, the facts about "I" are deleted, and none are found from then on, also after that member has left. The server can't tell who wrote a line that was pasted, imported or copied, so in a shared workspace such a line could make one member's words a fact about another. In a workspace that always had one member, such lines count as the member's own. The limit of 90 days keeps out text that an AI run, an MCP client or an extension wrote, such as a saved article that says "I".
+A line that a member wrote after such a line of something else can be that line, changed. Where that is unclear, it gives nothing, even if the member wrote it without having seen the other:
+
+- when the two share more than two thirds of their words, as after a correction;
+- when all words of one are in the other in the same order, as after a cut or an addition.
+
+For the second, the name, or a word such as "he" or "his", that a line starts with doesn't count, if three words or more follow. So "Lee Park lives in Oslo" gives nothing after a run's "He lives in Oslo", "My brother lives in Oslo" or "Ana Ruiz lives in Oslo". Any other statement that a member types, also in place of a run's line, counts as theirs.
+
+**What the member captured.** An entry that the member adds on Today, or in the capture box, is their line, also with the link that the app puts on a name. The time in bold before it is skipped, and the entries above it don't count as text it belongs to. An entry with another day's date after its time gives nothing.
+
+**Which lines.** Of these, headings, quotes, tables, code, checkboxes and lines over 300 characters are left out. So are lines that are only a link to a page, as their words are its title, and lines about sensitive subjects, or that may hold a password. This goes by a list of words, which is not complete.
+
+**"I".** A line about "I" counts only in a workspace that never had a second member, and only in a note that the member made in the last 90 days and that nothing else wrote in or changed. The first line of a captured entry gives nothing about "I", as it can be text shared from another app. When a second member joins, the facts about "I" are deleted, and none are found from then on, also after that member has left. The server can't tell who wrote a line that was pasted, imported or copied, so in a shared workspace such a line could make one member's words a fact about another. In a workspace that always had one member, such lines count as the member's own. The limit of 90 days keeps out text that an AI run, an MCP client or an extension wrote, such as a saved article that says "I".
 
 **When.** A note is read once it was left alone for two minutes.
 
@@ -120,8 +130,11 @@ There is nothing to undo. After an edit, a note gives no facts until it was read
 - A note that was made more than 90 days ago never gives a fact about "I", even when the member adds a new line to it.
 - When this version is installed, the server looks for a second member who left before it: in who last edited each note, and in the last 90 days of changes. If neither names one, it can't tell that workspace from one that always had one member, and a line that the former member wrote can give a fact about the one who stayed, when it was copied into a note of theirs.
 - A deleted person or project has no answer, so facts about them are given to nobody. The rows are deleted with the note, or when it is read again. A fact about a project that names a deleted person as its lead is given until then, as the note still says so.
+- What something else wrote more than 90 days ago counts as the member's, as the log of changes doesn't go back further.
+- When a member and something else both wrote in a note before this version was installed, within 10 minutes of each other, the lines of that time give nothing.
+- Text about a person that the member pasted, or shared from another app to the capture box, counts as their line.
 - Saving a note never waits for the rules. They run without a lock on the note.
 
 ## Open questions and verification
 
-- Contract cases: `about/facts-about-a-member-are-only-theirs`, `about/encryption-forgets-the-facts` and `about/a-line-gone-elsewhere-is-no-fact` in `crates/aquamarine-contract/tests/cases/about.rs`.
+- Contract cases: `about/facts-about-a-member-are-only-theirs`, `about/a-runs-line-beside-a-captured-one`, `about/encryption-forgets-the-facts` and `about/a-line-gone-elsewhere-is-no-fact` in `crates/aquamarine-contract/tests/cases/about.rs`.

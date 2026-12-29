@@ -2,9 +2,12 @@
 //! earlier text of a page. A save that changes the title or body keeps the
 //! text it replaces, at most once per `PAUSE`, so a burst of saves while
 //! typing keeps one version. A save sent with `keep_version` keeps it
-//! whatever the time. A page keeps its newest `KEPT` versions, and up to
-//! `NAMED` more that have a name. POST names the text the page holds now;
-//! PATCH names a version, renames it or removes its name.
+//! whatever the time, and so does one by a member after a run or another app
+//! wrote, or the other way round: `facts` tells their lines apart by that. A
+//! page keeps its newest `KEPT` versions, as many again that came within
+//! `PAUSE` of the one before, and up to `NAMED` more that have a name. POST
+//! names the text the page holds now; PATCH names a version, renames it or
+//! removes its name.
 //!
 //! A version of a sealed page keeps the page's ciphertext, sealed for the
 //! page's id under its key version; it is answered opened only to a request
@@ -27,6 +30,7 @@ use super::{
     PageCtx, PageRow, SEALED, base_updated_at, find, json_response, lock, locked, refuse_changed,
     ring, sealed,
 };
+use crate::changes::{BY_OTHERS, Changes};
 use crate::key_ring::Keys;
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
@@ -43,6 +47,10 @@ pub fn router() -> Router<AppState> {
         .route("/pages/{id}/versions/{version_id}", get(show).patch(rename))
 }
 
+/// Whether the change `c` of a page can have changed its text.
+pub(crate) const WROTE: &str = "(c.action <> 'updated' OR c.fields IS NULL \
+     OR c.fields && '{body,encrypted_text}')";
+
 /// Whether the page's columns hold no text. Where pages are sealed, such a
 /// page has no key version, which a version's sealed name needs.
 fn blank(page: &PageRow) -> bool {
@@ -50,11 +58,12 @@ fn blank(page: &PageRow) -> bool {
 }
 
 /// Keeps `before`, the page's columns as they were, when its text changed
-/// and the page has no version from the last `PAUSE` (which `always` skips)
-/// and no named version of the same text.
+/// and the page has no version from the last `PAUSE` (which `always` skips, as
+/// does a member who writes after something else did, or the reverse) and no
+/// named version of the same text.
 pub(super) async fn keep(
     conn: &mut PgConnection,
-    account: Uuid,
+    changes: &Changes,
     before: &PageRow,
     after: &PageRow,
     stamp: NaiveDateTime,
@@ -64,6 +73,20 @@ pub(super) async fn keep(
         != (&after.title, &after.body, &after.ciphertext);
     if !changed || blank(before) {
         return Ok(());
+    }
+    let account = changes.account();
+    let mut always = always;
+    // Nobody reads the lines of an encrypted page.
+    if !always && before.ciphertext.is_none() && after.ciphertext.is_none() {
+        let others: Option<bool> = sqlx::query_scalar(&format!(
+            "SELECT {BY_OTHERS} FROM changes c WHERE c.account_id = $1 AND c.record_id = $2 \
+             AND {WROTE} ORDER BY c.id DESC LIMIT 1"
+        ))
+        .bind(account)
+        .bind(before.id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        always = others.is_some_and(|others| others != changes.by_others());
     }
     let kept = sqlx::query(
         "INSERT INTO page_versions (account_id, page_id, title, body, ciphertext, key_version, \
@@ -85,13 +108,18 @@ pub(super) async fn keep(
     .await?
     .rows_affected();
     if kept > 0 {
+        // One kept within `PAUSE` of the one before it takes no other's place.
         sqlx::query(
-            "DELETE FROM page_versions WHERE page_id = $1 AND named_at IS NULL AND id NOT IN \
-             (SELECT id FROM page_versions WHERE page_id = $1 AND named_at IS NULL \
-             ORDER BY created_at DESC LIMIT $2)",
+            "DELETE FROM page_versions WHERE id IN (SELECT id FROM \
+             (SELECT id, row_number() OVER (PARTITION BY soon ORDER BY created_at DESC) AS place \
+              FROM (SELECT id, created_at, COALESCE(created_at - lag(created_at) \
+                OVER (ORDER BY created_at) < $3, false) AS soon \
+                FROM page_versions WHERE page_id = $1 AND named_at IS NULL) kept) placed \
+             WHERE place > $2)",
         )
         .bind(before.id)
         .bind(KEPT)
+        .bind(PAUSE)
         .execute(&mut *conn)
         .await?;
     }

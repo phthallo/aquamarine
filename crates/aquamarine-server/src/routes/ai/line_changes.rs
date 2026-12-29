@@ -325,10 +325,10 @@ pub(super) async fn taken(
 /// An earlier text of a note.
 #[derive(FromRow)]
 pub(crate) struct Version {
-    pub(super) body: String,
+    pub(crate) body: String,
     pub(super) saved_at: NaiveDateTime,
     /// When it was replaced.
-    pub(super) created_at: NaiveDateTime,
+    pub(crate) created_at: NaiveDateTime,
 }
 
 /// Newest first.

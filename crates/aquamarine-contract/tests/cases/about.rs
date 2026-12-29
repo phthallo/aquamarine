@@ -37,6 +37,10 @@ pub const CASES: &[Case] = &[
         encrypted_meanwhile,
     ),
     case("about/facts-about-a-member-are-only-theirs", own_facts),
+    case(
+        "about/a-runs-line-beside-a-captured-one",
+        captured_beside_a_run,
+    ),
     case("about/encryption-forgets-the-facts", encrypted_facts),
     case("about/a-line-gone-elsewhere-is-no-fact", old_server),
 ];
@@ -1154,6 +1158,70 @@ fn own_facts(env: &Env) -> Outcome {
     let got = facts(&ws, &ws.token, "me")?;
     if !got.is_empty() {
         return Err(format!("Kim got {got:?} once Tom had left"));
+    }
+    Ok(())
+}
+
+const APPENDS: &[&str] = &[
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"today\",\"text\":\"Lee Park works at Acme\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+    REPLY[0],
+];
+
+/// Of a day's note that a run wrote in, only what the member captured is a
+/// fact, also once they linked, corrected or brought back the run's line. "I"
+/// is nobody there.
+fn captured_beside_a_run(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let lee = person(&ws, "Lee Park")?;
+    with_model(&ws, in_turn(APPENDS), |_| {
+        let run = super::ai::finished(&ws, &start(&ws, json!({}))?)?;
+        let action = run.at("/actions/0/id").as_str().unwrap_or_default();
+        ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+            .ok()
+    })?;
+    let entry = json!({ "id": Uuid::new_v4(), "text": "Lee Park lives in Oslo\n\nLee Park moved to Bergen?", "written_at": Utc::now().to_rfc3339() });
+    ws.post("/journal", entry)?.status(201)?;
+    let expect = |when: &str| {
+        read_facts(env)?;
+        let got = facts(&ws, &ws.token, &lee)?;
+        let own = facts(&ws, &ws.token, "me")?;
+        if got != ["lives_in|Oslo"] || !own.is_empty() {
+            return Err(format!("{when}: {got:?} of Lee, {own:?} of Kim"));
+        }
+        Ok(())
+    };
+    expect("captured")?;
+    let page = ws.get("/pages/daily")?;
+    let body = page.at("/body").as_str().unwrap_or_default();
+    let linked = body.replace("Lee Park", &format!("[Lee Park](aquamarine:{lee})"));
+    if !body.contains("Lee Park works at Acme") {
+        return Err(format!("the run wrote nothing: {body}"));
+    }
+    let id = aquamarine_contract::id_of(&page.body)?;
+    let page = format!("/pages/{id}");
+    let others = ws.scoped(&["write:notes"])?;
+    let captured = json!({ "body": body.replace("Lee Park lives", &format!("[Lee Park](aquamarine:{lee}) lives")).replace("Bergen?", "Bergen.") });
+    env.call(
+        "PATCH",
+        &page,
+        Some(&others),
+        Some(&ws.account()),
+        Body::Json(&captured),
+    )?
+    .ok()?;
+    expect("the captured line linked, and the question stated, by something else")?;
+    for (when, body) in [
+        ("linked", linked),
+        (
+            "corrected",
+            body.replace("Park works at Acme", "Park works at Acmes."),
+        ),
+        ("deleted", body.replace("Lee Park works at Acme", "")),
+        ("brought back", format!("I live in Oslo\n\n{body}")),
+    ] {
+        ws.patch(&page, json!({ "body": body }))?.ok()?;
+        expect(when)?;
     }
     Ok(())
 }

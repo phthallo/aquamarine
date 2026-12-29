@@ -139,7 +139,7 @@ fn words(text: &str) -> Vec<String> {
 
 /// Whether `word` is `target` or one slip from it (a letter added, missing,
 /// changed or two swapped). Only targets of 4 letters or more allow a slip.
-fn near(word: &str, target: &str) -> bool {
+pub(crate) fn near(word: &str, target: &str) -> bool {
     if word == target {
         return true;
     }
