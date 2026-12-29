@@ -135,11 +135,13 @@ const REMEMBERED: usize = 50_000;
 const SAME_START: u8 = 1;
 const MISSPELT: u8 = 2;
 const OTHER_FORM: u8 = 3;
-const SAME: u8 = 4;
+/// "2 25" for "225", which are as likely two numbers as one.
+const NUMBERS_JOINED: u8 = 4;
+const SAME: u8 = 5;
 
 fn worth(quality: u8) -> f64 {
     match quality {
-        SAME => 1.0,
+        SAME | NUMBERS_JOINED => 1.0,
         OTHER_FORM => 0.9,
         MISSPELT => 0.6,
         SAME_START => 0.3,
@@ -506,10 +508,22 @@ fn quality(asked: &Word, seen: &str, seen_stem: &str) -> u8 {
     if shared >= 5 { SAME_START } else { 0 }
 }
 
+/// How well two words written as one match `whole`, or it them.
+fn joining(whole: &str) -> u8 {
+    if whole.contains(char::is_alphabetic) {
+        SAME
+    } else {
+        NUMBERS_JOINED
+    }
+}
+
 /// What is searched for.
 #[derive(Debug)]
 pub struct Query {
     phrase: String,
+    /// What an exact match has as it is written, but for the marks in it: the
+    /// phrases in quotes, and codes of several words, such as "INV-2041/B".
+    literal: Vec<String>,
     words: Vec<Word>,
     /// Two neighbouring words written as one, and the words they stand for.
     joined: HashMap<String, Vec<usize>>,
@@ -518,6 +532,8 @@ pub struct Query {
     only_days: bool,
     /// The words that can name a day or a month, by place.
     day_words: Vec<usize>,
+    /// The part that names the day.
+    day: String,
     /// The words of each part of a question, by place, when it has several.
     parts: Vec<Vec<usize>>,
     /// Whether text that holds the query without a word of it matches.
@@ -728,6 +744,19 @@ impl Query {
             .map(|(pair, places)| (pair.concat(), places.iter().copied().flatten().collect()))
             .filter(|(_, stands): &(String, Vec<usize>)| !stands.is_empty())
             .collect();
+        let codes = text
+            .split(|c: char| c.is_whitespace() || unspaced(c))
+            .filter(|part| {
+                let mut count = 0;
+                words(part, |_, _| count += 1);
+                count > 1 && part.contains(|c: char| c.is_ascii_digit())
+            });
+        let quotes = quoted(&text).into_iter().map(|range| &text[range]);
+        let mut literal: Vec<String> = quotes.chain(codes).map(unmarked).collect();
+        if found.is_empty() {
+            // Common words only, as in "to be or not to be".
+            literal.push(unmarked(phrase));
+        }
         let mut day_words = Vec::new();
         words(&day, |_, word| {
             day_words.extend(found.iter().position(|w| w.text == word));
@@ -736,11 +765,13 @@ impl Query {
         day_words.extend((0..found.len()).filter(alone));
         Self {
             phrase: phrase.to_string(),
+            literal,
             words: found,
             joined,
             days,
             only_days,
             day_words,
+            day: unmarked(&day),
             parts: Vec::new(),
             loose: true,
         }
@@ -791,12 +822,53 @@ impl Query {
         scan.absent()
     }
 
+    /// Whether `text` has all that a record `lacks`, as [`Scan::lacks`] has it.
+    /// What names a day counts as there, since a record can have it as its date.
+    pub fn completes(&self, lacks: &[usize], text: &str) -> bool {
+        let mut scan = Scan::new(self);
+        scan.add((), "", text, false);
+        let mut lacks = lacks.iter().filter(|place| !self.names_day(**place));
+        match scan.seen.first() {
+            Some(seen) => lacks.all(|place| !seen.lacks.contains(place)),
+            None => lacks.next().is_none(),
+        }
+    }
+
+    /// Whether the word, or the literal after the words, at `place` is a day.
+    fn names_day(&self, place: usize) -> bool {
+        match place.checked_sub(self.words.len()) {
+            Some(literal) => self.day.contains(&self.literal[literal]),
+            None => self.day_words.contains(&place),
+        }
+    }
+
+    /// The places of the words, and after them of the literals, that a record
+    /// lacks. `best` is how well it matches each word.
+    fn lacks(&self, texts: [&str; 2], best: &[u8]) -> Vec<usize> {
+        let words = self.words.iter().zip(best).map(|(word, quality)| {
+            let digit = word.text.contains(|c: char| c.is_ascii_digit());
+            *quality >= if digit { SAME } else { OTHER_FORM }
+        });
+        let texts = texts.map(|text| {
+            let may_have = |part: &String| part.split(' ').all(|word| text.contains(word));
+            if self.literal.iter().any(may_have) {
+                unmarked(text)
+            } else {
+                String::new()
+            }
+        });
+        let literal = self.literal.iter();
+        let literal = literal.map(|part| texts.iter().any(|text| has_whole(text, part)));
+        let places = words.chain(literal).enumerate();
+        places.filter(|(_, has)| !has).map(|(n, _)| n).collect()
+    }
+
     /// The query's words that `seen` matches, by place, and how well.
     fn matches(&self, seen: &str) -> Vec<(u8, u8)> {
         let seen_stem = stem(seen);
         let mut out: Vec<(u8, u8)> = Vec::new();
         if let Some(stands) = self.joined.get(seen) {
-            out.extend(stands.iter().map(|w| (*w as u8, SAME)));
+            out.extend(stands.iter().map(|w| (*w as u8, joining(seen))));
         }
         let spaced = |(_, word): &(usize, &Word)| !word.unspaced;
         for (n, word) in self.words.iter().enumerate().filter(spaced) {
@@ -841,7 +913,7 @@ impl<'q> Matcher<'q> {
                         && asked.text.starts_with(&last.1)
                         && asked.text.ends_with(word)
                     {
-                        out.push((last.0 as u32, n as u8, SAME));
+                        out.push((last.0 as u32, n as u8, joining(&asked.text)));
                     }
                 }
             }
@@ -888,6 +960,24 @@ fn holds(text: &str, phrase: &str) -> Option<bool> {
     inside
 }
 
+/// `text` with one space for whatever marks and spaces are between its words, so
+/// that "annual **budget**" has "annual budget".
+fn unmarked(text: &str) -> String {
+    let parts = text.split(|c: char| !c.is_alphanumeric() && !unspaced(c));
+    let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
+    parts.join(" ")
+}
+
+/// Whether `text` has `part` without cutting a word at either end.
+fn has_whole(text: &str, part: &str) -> bool {
+    let inside = |c: char| c.is_alphanumeric() && !unspaced(c);
+    text.match_indices(part).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + part.len()..]);
+        !(part.starts_with(inside) && before.ends_with(inside)
+            || part.ends_with(inside) && after.starts_with(inside))
+    })
+}
+
 /// Groups of matches, best first. Within one, the score orders them.
 const TITLE_IS: u8 = 0;
 const TITLE_STARTS: u8 = 1;
@@ -904,6 +994,7 @@ struct Seen<T> {
     title: Vec<u8>,
     best: Vec<u8>,
     hits: Vec<Hit>,
+    lacks: Vec<usize>,
 }
 
 fn raise(best: &mut [u8], hits: &[Hit]) {
@@ -970,6 +1061,8 @@ impl<'q, T> Scan<'q, T> {
             return;
         }
         self.whole |= whole;
+        let mut lacks = query.lacks([&title, &text], &best);
+        lacks.retain(|place| !(named && query.names_day(*place)));
         hits.truncate(NOTE_HITS);
         hits.shrink_to_fit();
         self.seen.push(Seen {
@@ -978,6 +1071,7 @@ impl<'q, T> Scan<'q, T> {
             title: in_title,
             best,
             hits,
+            lacks,
         });
     }
 
@@ -1024,6 +1118,13 @@ impl<'q, T> Scan<'q, T> {
         let most = self.seen.iter().map(had).fold(0.0, f64::max);
         let strong = self.seen.iter().filter(|note| had(note) * 2.0 >= most);
         strong.map(|note| &note.item).collect()
+    }
+
+    /// Each record found, with what it lacks of the query: nothing when it has
+    /// every word, and each code, number and quoted phrase as it is written. A
+    /// daily note has the day it is for.
+    pub fn lacks(&self) -> impl Iterator<Item = (&T, &[usize])> {
+        self.seen.iter().map(|note| (&note.item, &note.lacks[..]))
     }
 
     /// For each part of the query, the records that match it best, all of one

@@ -235,15 +235,17 @@ async fn create(
         let families = ["notes", "events", "tasks"];
         let reads = |scope: &str| ctx.session.allows(scope);
         let (account, words) = (ws.account_id, &picked.absent);
-        found::absent(
+        found::remarks(
             &mut conn,
             account,
             words,
+            None,
             &families,
             "archived notes",
             reads,
         )
         .await?
+        .remove("absent")
     };
     drop((conn, turn));
     if picked.sources.is_empty() {
@@ -257,7 +259,12 @@ async fn create(
         )
             .into_response());
     }
-    let user = prompt(&question, &picked, absent.as_deref(), time::today(ws.home));
+    let user = prompt(
+        &question,
+        &picked,
+        absent.as_ref().and_then(Value::as_str),
+        time::today(ws.home),
+    );
     let sources = picked.sources;
     let asked =
         tokio::task::spawn_blocking(move || text_reply(&provider, SYSTEM, &user, MAX_TOKENS))
@@ -1087,7 +1094,7 @@ fn prompt(question: &str, picked: &Picked, absent: Option<&str>, today: NaiveDat
     };
     let absent = absent.map_or_else(String::new, |absent| {
         format!(
-            "\n{absent} Pass over those that only phrase the question. If the question is about one of the others, say that nothing searched covers that part, unless a source says it in other words. Don't give a near match as the answer."
+            "\n{absent} Pass over those that only phrase the question. If the question is about one of the others, say that nothing searched covers that part, unless a source says the same in other words or shows the same number written another way. For a code or a quoted phrase, other words are not enough. Don't give a near match as the answer."
         )
     });
     let sent = format!(
