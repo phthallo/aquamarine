@@ -1,5 +1,11 @@
-//! Facts: what a record's own fields say about it.
+//! Facts: what a record's own fields say about it, and what the lines of a note
+//! say about whoever wrote it, a person or a project ([`Reader`]).
 use serde_json::Value;
+
+mod period;
+mod read;
+
+pub use read::{Fact, Reader, Subject};
 
 pub const VALUE_CHARS: usize = 200;
 /// The most of a record's yearly and other dates that are facts.
