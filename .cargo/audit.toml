@@ -10,6 +10,8 @@ ignore = [
   # chrono and chrono-tz: unmaintained with no known vulnerability, and no maintained drop-in replacement.
   "RUSTSEC-2026-0543",
   "RUSTSEC-2026-0555",
-  # zbus 5 via the desktop shell's notification, opener and single-instance plugins, which have no release on 6.9: another program of the same user can end the session bus connection.
+  # zbus 4 and zvariant 4 via keyring's secret-service: in Cargo.lock only, keyring is built with dbus-secret-service.
   "RUSTSEC-2026-0724",
+  "RUSTSEC-2026-0740",
+  "RUSTSEC-2026-0741",
 ]
