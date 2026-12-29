@@ -346,19 +346,31 @@ pub(super) async fn versions(
 }
 
 /// A note, as a pass reads it.
-pub(super) struct Note {
-    pub(super) id: Uuid,
-    pub(super) body: String,
-    pub(super) edited_at: NaiveDateTime,
+#[derive(FromRow)]
+pub(crate) struct Note {
+    pub(crate) id: Uuid,
+    pub(crate) body: String,
+    pub(crate) edited_at: NaiveDateTime,
 }
 
-/// The lines that were left as they are for a week, each with a time at which
-/// the note had it already. History keeps no line's own date, so a line that
-/// the kept versions don't show to be that old counts as new.
+/// The lines that were left as they are for a week, as [`since`] has them.
 pub(super) async fn settled(
     conn: &mut PgConnection,
     note: &Note,
     now: NaiveDateTime,
+) -> Result<HashMap<String, NaiveDateTime>, sqlx::Error> {
+    let old = now - TimeDelta::days(SETTLED_DAYS);
+    let mut since = since(conn, note).await?;
+    since.retain(|_, at| *at <= old);
+    Ok(since)
+}
+
+/// The lines of `note`, each with a time at which it had the line already.
+/// History keeps no line's own date, so a line that the kept versions don't
+/// show to be older counts as new.
+pub(crate) async fn since(
+    conn: &mut PgConnection,
+    note: &Note,
 ) -> Result<HashMap<String, NaiveDateTime>, sqlx::Error> {
     fn counts(body: &str) -> HashMap<&str, usize> {
         let mut counts = HashMap::new();
@@ -380,8 +392,6 @@ pub(super) async fn settled(
             *at = version.saved_at.min(*at);
         }
     }
-    let old = now - TimeDelta::days(SETTLED_DAYS);
-    since.retain(|_, at| *at <= old);
     Ok(since
         .into_iter()
         .map(|(line, at)| (line.to_string(), at))

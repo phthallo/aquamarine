@@ -1186,6 +1186,7 @@ impl Toolbox {
     /// in time. It takes its own connection, so the caller must hold none.
     pub(super) async fn connections(&self, ws: &Ws, reference: &str) -> Option<Value> {
         let reader = about::Reader {
+            user: self.author.id,
             preferences: &self.author.preferences,
             allows: &|scope| self.allows(scope),
         };
@@ -2022,6 +2023,7 @@ impl Toolbox {
             let mut conn = self.author.pool.acquire().await?;
             let reply = if tool.name == about::TOOL {
                 let reader = about::Reader {
+                    user: self.author.id,
                     preferences: &self.author.preferences,
                     allows: &|scope| self.allows(scope),
                 };

@@ -391,23 +391,19 @@ fn prose(line: &str) -> String {
     out
 }
 
-/// The ids of the people `line` mentions, in the order it names them: by a
-/// `people/<id>` link, a whole name, or a first name or nickname only one
-/// of `people` has. A first name two people share names neither, and a whole
-/// name of one is not another's other name.
-pub fn mentions(line: &str, people: &[Person]) -> Vec<String> {
-    let mut found = linked(line, people);
-    let text = prose(line);
-    let words = words(&text);
-    let names = Names::new(people);
+/// Words of a text that may name people, by index: more than one where the name
+/// fits several.
+pub(crate) struct Place {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) fits: Vec<usize>,
+}
+
+/// The names in `text`, whole ones first.
+pub(crate) fn placed(text: &str, names: &Names) -> Vec<Place> {
+    let words = words(text);
     let mut used = vec![false; words.len()];
-    let mut add = |fits: &[usize]| {
-        if let [person] = *fits
-            && !found.contains(&people[person].id)
-        {
-            found.push(people[person].id.clone());
-        }
-    };
+    let mut found = Vec::new();
     // Names of several words first: they settle a shared first name.
     for i in 0..words.len() {
         let longest = (2..=names.longest).rev().find_map(|len| {
@@ -415,12 +411,33 @@ pub fn mentions(line: &str, people: &[Person]) -> Vec<String> {
             (!fits.is_empty()).then_some((fits, len))
         });
         if let Some((fits, len)) = longest {
-            add(&fits);
             used[i..i + len].iter_mut().for_each(|u| *u = true);
+            let (from, to) = (words[i].from, words[i + len - 1].to);
+            found.push(Place { from, to, fits });
         }
     }
     for i in (0..words.len()).filter(|&i| !used[i]) {
-        add(&names.alone(&words[i], |name| alone_names(&text, &words, i, name)));
+        let fits = names.alone(&words[i], |name| alone_names(text, &words, i, name));
+        if !fits.is_empty() {
+            let (from, to) = (words[i].from, words[i].to);
+            found.push(Place { from, to, fits });
+        }
+    }
+    found
+}
+
+/// The ids of the people `line` mentions, in the order it names them: by a
+/// `people/<id>` link, a whole name, or a first name or nickname only one
+/// of `people` has. A first name two people share names neither, and a whole
+/// name of one is not another's other name.
+pub fn mentions(line: &str, people: &[Person]) -> Vec<String> {
+    let mut found = linked(line, people);
+    for place in placed(&prose(line), &Names::new(people)) {
+        if let [person] = place.fits[..]
+            && !found.contains(&people[person].id)
+        {
+            found.push(people[person].id.clone());
+        }
     }
     found
 }
