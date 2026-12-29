@@ -14,7 +14,6 @@
   position: sticky; top: 0; z-index: 1;
   margin: -4px 0 0; padding: 4px 0;
   background: var(--bg);
-  font-size: var(--text-sm); font-weight: 600; color: var(--ink-2);
 }
 .activity-more { padding: 12px 0; }
 .activity-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 12px; }

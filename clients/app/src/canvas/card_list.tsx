@@ -48,7 +48,7 @@ export default function CardList(props: CardListProps) {
           <Show when={byId().get(id)}>
             {(n) => (
               <Show when={n().type !== "group"} fallback={
-                <div class="canvas-list-item group" data-node={id}><h3 class="canvas-list-group">{cardTitle(n())}</h3></div>
+                <div class="canvas-list-item group" data-node={id}><h3>{cardTitle(n())}</h3></div>
               }>
                 <Row store={props.store} nav={props.nav} node={n} editing={() => editing() === id} readOnly={!!props.readOnly}
                   edit={() => setEditing(id)} stopEditing={() => { if (editing() === id) setEditing(null); }} change={change} />

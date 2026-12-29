@@ -26,11 +26,7 @@
 .collections-pick { max-width: 240px; font-weight: 400; }
 .collections-pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-.collections-rows h2 { font-size: var(--text-base); font-weight: 500; color: var(--ink-2); }
-.collections-rows .page-row { min-height: 48px; box-sizing: border-box; background-image: linear-gradient(var(--line), var(--line)); background-repeat: no-repeat; background-position: 8px 100%; background-size: calc(100% - 16px) 1px; }
 .collections-rows .page-row .title { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: baseline; }
-.collections-rows .page-row:last-child { background-image: none; }
-.collections-rows .page-row:hover { text-decoration: none; }
 .collections-rows .title .name { font-weight: 500; }
 .collections-second { overflow: hidden; text-overflow: ellipsis; font-size: var(--text-base); color: var(--ink-3); }
 /* As wide as a day of another year, so the middle column lines up. */
@@ -47,7 +43,6 @@
 @container (max-width: 560px) {
   .collections-rows .page-row .title { display: block; }
   .collections-second { display: block; font-size: var(--text-sm); }
-  .collections-rows .page-row { min-height: 52px; }
   .collections-rows .page-row .when { min-width: 0; }
 }
 :root[data-eink="on"] .collections-search .search-box { min-height: 48px; padding-right: 56px; }
