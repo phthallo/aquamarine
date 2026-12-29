@@ -39,6 +39,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [draft notes](behaviour/ai/drafts.md).
 - **Proof:** contract case `ai/make-note-saves-a-draft`.
 
+### Channels
+- **Reach:** sidebar item Channels; bottom nav Channels; Lists, a project's tab, "Open channel". Not shown while notes are end-to-end encrypted.
+- **Route:** `go channels`, `go channels/general`, `go channels/<project id>`, with `/board` and `/thread/<message or task id>`
+- **Behaviour:** [channels](behaviour/ai/channels.md).
+- **Proof:** contract cases `channels/*`; `node script/drive.mjs demo go channels screenshot /tmp/x.png`
+
 ### Lists
 - **Reach:** sidebar item Lists; bottom nav Lists; Mod+3 / Alt+3. Its row of tabs has All, Unscheduled, the projects and the saved views of tasks. `tasks/<view>` opens one way of showing it; `inbox` (Unscheduled) is an optional sidebar item.
 - **Route:** `go tasks`
