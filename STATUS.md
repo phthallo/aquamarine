@@ -15,8 +15,8 @@ or run to write this update.
   WebAssembly for the client. `aquamarine-runner` runs a member's device
   workflows on a machine they control. `aquamarine-contract` holds contract
   cases that run against a live server. `aquamarine-meaning` turns texts into
-  vectors for search by meaning in a container of its own, and nothing calls
-  it yet. The API is JSON under `/api/v1`,
+  vectors for search by meaning in a container of its own, for the server when
+  an operator turns that on. The API is JSON under `/api/v1`,
   multi-tenant by workspace, with UUID keys and every record scoped to a
   workspace. The server also serves the web app, published pages, the
   sign-in pages and mail, the public homepage, `/download`, the docs under
