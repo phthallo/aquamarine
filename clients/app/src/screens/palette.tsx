@@ -78,7 +78,7 @@ export function eventDetail(store: Store, event: CalendarEvent) {
 export function Glyph(props: { of: string | Icon }) {
   return (
     <span class="glyph">
-      <Show when={typeof props.of === "string"} fallback={<Dynamic component={props.of as Icon} size={15} />}>{props.of as string}</Show>
+      <Show when={typeof props.of === "string"} fallback={<Dynamic component={props.of as Icon} size={16} />}>{props.of as string}</Show>
     </span>
   );
 }

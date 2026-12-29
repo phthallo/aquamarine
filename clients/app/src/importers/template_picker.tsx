@@ -42,7 +42,7 @@ export async function pickTemplate(store: Store): Promise<Picked> {
               <For each={store.templates}>{(t) => (
                 <li>
                   <button type="button" onClick={() => close({ template: t.id })}>
-                    <Show when={t.icon} fallback={<FileText size={14} aria-hidden="true" />}><span aria-hidden="true">{t.icon}</span></Show>
+                    <Show when={t.icon} fallback={<FileText size={16} aria-hidden="true" />}><span aria-hidden="true">{t.icon}</span></Show>
                     {t.title || "Untitled"}
                   </button>
                 </li>
@@ -56,7 +56,7 @@ export async function pickTemplate(store: Store): Promise<Picked> {
                 <For each={group.blueprints}>{(blueprint) => (
                   <li>
                     <button type="button" onClick={() => close({ manifest: group.manifest, blueprint })}>
-                      <LayoutTemplate size={14} aria-hidden="true" />
+                      <LayoutTemplate size={16} aria-hidden="true" />
                       {blueprint.name}
                     </button>
                   </li>

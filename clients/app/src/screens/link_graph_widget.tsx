@@ -3,7 +3,7 @@
 // lists the note's footer shows. Loaded only when a graph or the widget is
 // first shown.
 import { createEffect, createMemo, createSignal, createUniqueId, For, Index, on, onCleanup, Show } from "solid-js";
-import { Maximize, SlidersHorizontal } from "lucide-solid";
+import { LocateFixed, SlidersHorizontal } from "lucide-solid";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import type { Store } from "../store";
@@ -412,7 +412,7 @@ function GraphMenuItems(props: MenuProps) {
 function GraphMenu(props: MenuProps) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger as={IconButton} size="sm" label="Graph options"><SlidersHorizontal size={14} aria-hidden="true" /></DropdownMenuTrigger>
+      <DropdownMenuTrigger as={IconButton} size="sm" label="Graph options"><SlidersHorizontal size={16} aria-hidden="true" /></DropdownMenuTrigger>
       <DropdownMenuContent><GraphMenuItems {...props} /></DropdownMenuContent>
     </DropdownMenu>
   );
@@ -447,7 +447,7 @@ function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode;
             <Segmented label="Show links as" options={[["graph", "Graph"], ["list", "List"]]} value={props.mode} onChange={props.setMode} />
           </Show>
           <Show when={props.mode === "graph" && hasLinks()}>
-            <IconButton size="sm" label="Fit graph" onClick={() => setFitRequest((n) => n + 1)}><Maximize size={14} aria-hidden="true" /></IconButton>
+            <IconButton size="sm" label="Fit graph" onClick={() => setFitRequest((n) => n + 1)}><LocateFixed size={16} aria-hidden="true" /></IconButton>
             <Show when={!inPane()}>
               <GraphMenu settings={props.settings} change={props.change} mode={props.mode} setMode={compact() ? props.setMode : undefined}
                 daysOpen={daysOpen()} onDaysOpen={setDaysOpen} />

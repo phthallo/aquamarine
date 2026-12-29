@@ -130,9 +130,9 @@ export function PathCrumbs(props: { store: Store; route: () => string; listed?: 
               <span class="crumb-file-name">{p().file}</span><ChevronDown size={12} aria-hidden="true" />
             </DropdownMenuTrigger>
             <DropdownMenuContent>
-              <DropdownMenuItem onSelect={() => void copyPath(p().rel)}><Copy size={14} aria-hidden="true" />Copy path</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void copyPath(p().rel)}><Copy size={16} aria-hidden="true" />Copy path</DropdownMenuItem>
               <Show when={canShow()}>
-                <DropdownMenuItem onSelect={() => showInFolder(p())}><FolderOpen size={14} aria-hidden="true" />Show in folder</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => showInFolder(p())}><FolderOpen size={16} aria-hidden="true" />Show in folder</DropdownMenuItem>
               </Show>
             </DropdownMenuContent>
           </DropdownMenu>

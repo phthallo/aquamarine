@@ -21,7 +21,7 @@ export const HOME_CSS = `
 .suggest-copy-dot { position: absolute; right: -10px; top: -17px; }
 .suggest-copy-words { border-radius: var(--radius-sm); background: color-mix(in srgb, var(--mark-agent) 18%, transparent); }
 .search-copy { padding: 24px 28px; display: grid; gap: 12px; align-content: start; }
-.search-copy header h1 { margin: 0; font-size: var(--text-xl, 22px); }
+.search-copy header h1 { margin: 0; font-size: var(--text-page-title); }
 .app-preview.is-widget .page { padding: 12px; }
 /* A Today copy too short for the timeline and the daily note tray, as the
    app drops the tray in a narrow pane. */
@@ -47,7 +47,7 @@ export const HOME_CSS = `
 .is-compact .doc .note-links { margin-top: 12px; }
 .is-compact .doc .note-links ul { gap: 2px; }
 .is-compact .search-copy { padding: 14px 16px; gap: 8px; }
-.is-compact .search-copy header h1 { font-size: 18px; }
+.is-compact .search-copy header h1 { font-size: 16px; }
 .side-tree-copy { padding: 12px 8px; }
 /* The [[ list opens under the caret, not fixed to the window. */
 .link-typing { position: relative; }
@@ -67,7 +67,7 @@ export const HOME_CSS = `
 .devices-phone-screen { display: flex; flex-direction: column; width: 390px; height: calc(100% * 390 / 220); transform: scale(calc(220 / 390)); transform-origin: 0 0; }
 .devices-phone .mobile-bar { display: flex; flex: none; align-items: center; gap: 2px; height: 52px; padding: 0 4px; background: var(--case); color: var(--case-ink); }
 .devices-phone .mobile-bar .icon-btn { flex: none; min-width: 44px; min-height: 44px; color: var(--case-ink-3); }
-.devices-phone .mobile-bar .pane-title { font-size: 18px; font-weight: 600; color: var(--case-ink); }
+.devices-phone .mobile-bar .pane-title { font-size: 16px; font-weight: 600; color: var(--case-ink); }
 .devices-phone-body { flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
 .devices-phone-body .doc { padding: 12px 16px 0; }
 .devices-phone-body .doc .title-heading { font-size: 28px; }

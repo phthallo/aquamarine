@@ -1,5 +1,5 @@
 import { For, Show, type JSX } from "solid-js";
-import { Bell, CalendarDays, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Maximize, Menu, Search, Square, Star, User } from "lucide-solid";
+import { Bell, CalendarDays, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, LocateFixed, Menu, Search, Square, Star, User } from "lucide-solid";
 import { render } from "../markdown_render";
 import { createSim, fitView, LABEL_CHAR, placeLabels, seedOf, settle, type GraphNode, type LocalGraph } from "../link_graph_layout";
 import { TodayPreview, type PreviewDay } from "../ui/today_preview";
@@ -147,7 +147,7 @@ function Graph(props: { graph: LocalGraph; width: number; height: number }) {
       <div class="lg-view">
         <div class="lg-bar">
           {/* Graph / List and the graph's settings are in the pane's View settings menu. */}
-          <IconButton size="sm" label="Fit graph"><Maximize size={14} aria-hidden="true" /></IconButton>
+          <IconButton size="sm" label="Fit graph"><LocateFixed size={16} aria-hidden="true" /></IconButton>
         </div>
         <div class="lg-room">
           <div class="lg" style={{ width: `${width}px`, height: `${height}px` }}>
@@ -173,17 +173,17 @@ function Graph(props: { graph: LocalGraph; width: number; height: number }) {
 // The sidebar's note tree (screens/page_tree.tsx).
 function Tree() {
   const row = (title: string, depth: number, current = false) => (
-    <a class="tree-row note" style={{ "--depth": depth }} href="#" aria-current={current ? "page" : undefined}><span class="glyph"><FileText size={14} /></span><span class="title">{title}</span></a>
+    <a class="tree-row note" style={{ "--depth": depth }} href="#" aria-current={current ? "page" : undefined}><span class="glyph"><FileText size={16} /></span><span class="title">{title}</span></a>
   );
   const folder = (title: string, depth: number, open: boolean) => (
     <div class="tree-row folder" style={{ "--depth": depth }} aria-expanded={open}>
-      <ChevronRight size={12} class="chevron" /><span class="glyph">{open ? <FolderOpen size={14} /> : <Folder size={14} />}</span><span class="title">{title}</span>
+      <ChevronRight size={12} class="chevron" /><span class="glyph">{open ? <FolderOpen size={16} /> : <Folder size={16} />}</span><span class="title">{title}</span>
     </div>
   );
   return (
     <div class="side-tree-copy">
       <div class="page-tree">
-        <div class="favorites"><a class="tree-row note starred" href="#"><span class="glyph"><Star size={13} fill="currentColor" /></span><span class="title">Weekly review</span></a></div>
+        <div class="favorites"><a class="tree-row note starred" href="#"><span class="glyph"><Star size={16} fill="currentColor" /></span><span class="title">Weekly review</span></a></div>
         <section class="tree-section">
           <div class="tree-section-head" aria-expanded="true"><ChevronRight size={12} class="chevron" /><span class="title">Travel</span></div>
           <div class="tree-folder">
@@ -260,11 +260,11 @@ function Devices() {
           and the bar's buttons, the note edge to edge and the bottom bar. */}
       <div class="devices-phone app-preview is-bare"><div class="devices-phone-screen">
         <header class="mobile-bar">
-          <IconButton size="touch" label="Open sidebar"><Menu size={18} /></IconButton>
+          <IconButton size="touch" label="Open sidebar"><Menu size={16} /></IconButton>
           <div class="pane-title"><span>Notes</span></div>
-          <IconButton size="touch" label="Notifications"><Bell size={18} /></IconButton>
-          <IconButton size="touch" label="Search and commands"><Search size={18} /></IconButton>
-          <IconButton size="touch" label="More"><Ellipsis size={18} /></IconButton>
+          <IconButton size="touch" label="Notifications"><Bell size={16} /></IconButton>
+          <IconButton size="touch" label="Search and commands"><Search size={16} /></IconButton>
+          <IconButton size="touch" label="More"><Ellipsis size={16} /></IconButton>
         </header>
         <div class="devices-phone-body page">{note()}</div>
         <BottomNav route="pages" trayOpen={false} onCapture={() => {}} />
@@ -285,7 +285,7 @@ function LinkTyping() {
         <p class="link-typing">Dinner: [[Rest<span class="caret-copy" />
           <span class="ref-picker">
             <For each={["Restaurants to try", "Rest days"]}>{(title, i) => (
-              <span class="ref-option" aria-selected={i() === 0}><span class="ref-title"><span class="ref-icon"><FileText size={14} /></span>{title}</span></span>
+              <span class="ref-option" aria-selected={i() === 0}><span class="ref-title"><span class="ref-icon"><FileText size={16} /></span>{title}</span></span>
             )}</For>
           </span>
         </p>

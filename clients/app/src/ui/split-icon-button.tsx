@@ -36,7 +36,7 @@ export const SplitIconButton = (props: {
       <DropdownMenuContent>
         <For each={props.items}>{(item) => (
           <DropdownMenuItem onSelect={() => item.run()}>
-            <item.icon size={14} aria-hidden="true" />
+            <item.icon size={16} aria-hidden="true" />
             {item.label}
           </DropdownMenuItem>
         )}</For>

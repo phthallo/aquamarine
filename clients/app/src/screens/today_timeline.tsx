@@ -838,7 +838,7 @@ export function QuietRow(props: {
       <Show when={props.label}>
         <Show when={count()} fallback={<span class="tl-fold">{props.label}</span>}>
           <button type="button" class="tl-fold" ref={button} aria-expanded={open()} data-focus-key={`free:${props.id}`} onClick={toggle}>
-            {props.label}<Show when={props.count}>{" "}<span class="count">{count()}</span></Show><ChevronRight size={14} aria-hidden="true" />
+            {props.label}<Show when={props.count}>{" "}<span class="count">{count()}</span></Show><ChevronRight size={12} aria-hidden="true" />
           </button>
         </Show>
       </Show>
@@ -879,7 +879,7 @@ function FreeTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
       <Show when={props.doNow}><Button variant="ghost" size="sm" class="tl-do-now" aria-label={`Do now: ${props.task.title}`} onClick={doNow}>Do now</Button></Show>
       <ScheduleMenu store={props.store} task={props.task} date={props.date} gaps={props.gaps} now={props.now} tick={props.tick} open={open()} setOpen={setOpen} done="Added to the timeline"
         first={props.doNow && { label: "Do now", run: doNow }}
-        trigger={<PopoverTrigger as={IconButton} class="tl-add" label={`Add ${props.task.title} to the timeline`} title="Add to timeline"><CalendarPlus size={15} /></PopoverTrigger>} />
+        trigger={<PopoverTrigger as={IconButton} class="tl-add" label={`Add ${props.task.title} to the timeline`} title="Add to timeline"><CalendarPlus size={16} /></PopoverTrigger>} />
       <DraftNotice store={props.store} id={props.task.id} />
     </div>
   );

@@ -140,7 +140,7 @@ function LinkGroup(props: { title: string; items: LinkItem[]; left?: number; pag
           <Show when={r.kind === "days" && r} fallback={props.row((r as { item: LinkItem }).item)}>{(d) => (
             <li class="note-links-days">
               <button type="button" class="note-links-toggle" aria-expanded={daysOpen()} aria-controls={days} onClick={() => setDaysOpen(!daysOpen())}>
-                {d().items.length} daily notes<ChevronRight size={14} aria-hidden="true" />
+                {d().items.length} daily notes<ChevronRight size={12} aria-hidden="true" />
               </button>
               <Show when={daysOpen()}>
                 <ul id={days}><For each={d().items}>{(i) => props.row(i, true)}</For></ul>

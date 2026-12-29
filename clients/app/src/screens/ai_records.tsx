@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { CalendarDays, FileText, MessageCircle, SquareCheckBig, User } from "lucide-solid";
+import { CalendarDays, FileText, MessageSquare, SquareCheckBig, User } from "lucide-solid";
 import { draggable } from "../dnd";
 import type { Store } from "../store";
 import type { AiBlock, AiRecordItem } from "../types";
@@ -86,7 +86,7 @@ export function repeatedNames(names: string[]) {
   return twice;
 }
 
-const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText, person: User, conversation: MessageCircle };
+const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText, person: User, conversation: MessageSquare };
 const SHOWN = 5;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -153,7 +153,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
             return (
               <li>
                 <button type="button" class="ai-ref" classList={{ done: state().done }} {...drag} onClick={() => open(item)}>
-                  <Icon size={14} class="ref-icon" aria-hidden="true" />
+                  <Icon size={16} class="ref-icon" aria-hidden="true" />
                   <span class="t">{titleOf(item)}</span>
                   <span class="about">
                     <Show when={when()}>{(text) => <span class="when"><Show when={state().late}><span class="late">Overdue</span>{" "}</Show>{text()}</span>}</Show>

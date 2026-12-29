@@ -7,7 +7,7 @@
 .composer-piece > .icon-btn:focus-visible { outline-offset: -2px; }
 .composer-piece > .icon-btn:first-child { margin-inline: 4px; color: var(--ink); }
 .piece-icon { flex: none; display: grid; place-items: center; width: 40px; color: var(--ink-2); }
-.piece-text { display: grid; min-width: 0; max-width: 128px; line-height: 1.4; }
+.piece-text { display: grid; min-width: 0; max-width: 128px; }
 .file-frame + .piece-text { padding-left: 8px; }
 .piece-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .piece-name { font-size: var(--text-sm); font-weight: 500; }

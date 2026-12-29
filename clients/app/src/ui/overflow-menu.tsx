@@ -36,7 +36,7 @@ function inMenu(action: Action, size: TileSize) {
 }
 
 const MenuIcon = (props: { icon?: Component<LucideProps> | undefined }) => (
-  <Show when={props.icon}>{(icon) => { const Icon = icon(); return <Icon size={14} aria-hidden="true" /> }}</Show>
+  <Show when={props.icon}>{(icon) => { const Icon = icon(); return <Icon size={16} aria-hidden="true" /> }}</Show>
 )
 
 const BarAction = (props: { action: Action }) => {
@@ -57,7 +57,7 @@ const BarAction = (props: { action: Action }) => {
         {button()}
         <DropdownMenu>
           <DropdownMenuTrigger as={Button} size="sm" variant={variant()} class="split-more" aria-label={`${props.action.label} options`} title={`${props.action.label} options`}>
-            <ChevronDown size={14} aria-hidden="true" />
+            <ChevronDown size={12} aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             <For each={props.action.options}>{(o) => (

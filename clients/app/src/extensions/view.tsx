@@ -682,10 +682,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         <Show when={html() === null}><p class="empty ext-loading">Loading</p></Show>
         <Show when={inkLink()}>{(link) => (
           <div class="ink-tools ext-ink-tools" role="toolbar" aria-label="Handwriting">
-            <IconButton size="sm" label="Pen" pressed={inkTool() === "pen"} onClick={() => setInkTool(inkTool() === "pen" ? null : "pen")}><PenTool size={14} /></IconButton>
+            <IconButton size="sm" label="Pen" pressed={inkTool() === "pen"} onClick={() => setInkTool(inkTool() === "pen" ? null : "pen")}><PenTool size={16} /></IconButton>
             <Show when={inkTool()}>
-              <IconButton size="sm" label="Eraser" pressed={inkTool() === "eraser"} onClick={() => setInkTool("eraser")}><Eraser size={14} /></IconButton>
-              <IconButton size="sm" label="Undo" disabled={!link().canUndo()} onClick={() => link().undo()}><Undo2 size={14} /></IconButton>
+              <IconButton size="sm" label="Eraser" pressed={inkTool() === "eraser"} onClick={() => setInkTool("eraser")}><Eraser size={16} /></IconButton>
+              <IconButton size="sm" label="Undo" disabled={!link().canUndo()} onClick={() => link().undo()}><Undo2 size={16} /></IconButton>
             </Show>
           </div>
         )}</Show>

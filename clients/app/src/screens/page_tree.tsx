@@ -423,7 +423,7 @@ export function PageTree(props: TreeProps) {
   function MenuButton(p: { page: Page }) {
     return (
       <button type="button" class="tree-menu" aria-label={`${noteTitle(p.page)} actions`} onClick={openMenu} onPointerDown={(e) => e.stopPropagation()}>
-        <Ellipsis size={14} />
+        <Ellipsis size={16} />
       </button>
     );
   }
@@ -446,39 +446,39 @@ export function PageTree(props: TreeProps) {
       <Show when={bulk(p.page)} fallback={
       <ContextMenuContent sheet={noteTitle(p.page)} onCloseAutoFocus={focusRow}>
         <Show when={p.page.kind !== "section" && !selection.has({ kind: "page", id: p.page.id })}>
-          <ContextMenuItem onSelect={() => selection.toggle({ kind: "page", id: p.page.id })}><CheckSquare size={14} />Select</ContextMenuItem>
+          <ContextMenuItem onSelect={() => selection.toggle({ kind: "page", id: p.page.id })}><CheckSquare size={16} />Select</ContextMenuItem>
         </Show>
         <Show when={noteRow()} fallback={
           <>
-            <ContextMenuItem onSelect={() => newPage(p.page)}><FilePlus size={14} />New note</ContextMenuItem>
-            <ContextMenuItem onSelect={() => create("folder", p.page)}><FolderPlus size={14} />New folder</ContextMenuItem>
+            <ContextMenuItem onSelect={() => newPage(p.page)}><FilePlus size={16} />New note</ContextMenuItem>
+            <ContextMenuItem onSelect={() => create("folder", p.page)}><FolderPlus size={16} />New folder</ContextMenuItem>
           </>
         }>
-          <ContextMenuItem onSelect={() => props.nav.page(p.page.id)}><FileText size={14} />Open</ContextMenuItem>
+          <ContextMenuItem onSelect={() => props.nav.page(p.page.id)}><FileText size={16} />Open</ContextMenuItem>
           <Show when={props.nav.openTab}>
-            <ContextMenuItem onSelect={() => props.nav.openTab!(`page/${p.page.id}`)}><PanelTop size={14} />Open in new tab</ContextMenuItem>
+            <ContextMenuItem onSelect={() => props.nav.openTab!(`page/${p.page.id}`)}><PanelTop size={16} />Open in new tab</ContextMenuItem>
           </Show>
         </Show>
         <ContextMenuSeparator />
         <ContextMenuItem {...(p.page.locked !== undefined && { disabled: p.page.locked })} onSelect={() => startRename(p.page, !!menuRow()?.el.classList.contains("starred"))}>
-          <Pencil size={14} />Rename
+          <Pencil size={16} />Rename
           <Show when={p.page.locked}><span class="ml-auto text-xs opacity-60">No key on this device</span></Show>
         </ContextMenuItem>
         <Show when={noteRow()} fallback={
           <Show when={p.page.kind !== "section"}>
-            <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={14} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
+            <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={16} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
           </Show>
         }>
           <ContextMenuItem onSelect={() => star(p.page)}>
-            <Star size={14} />{p.page.favorite ? "Unstar" : "Star"}
+            <Star size={16} />{p.page.favorite ? "Unstar" : "Star"}
           </ContextMenuItem>
         </Show>
         <Show when={noteRow() && watch()}>{(w) => (
-          <ContextMenuItem onSelect={w().run}><Dynamic component={w().glyph} size={14} />{w().label}</ContextMenuItem>
+          <ContextMenuItem onSelect={w().run}><Dynamic component={w().glyph} size={16} />{w().label}</ContextMenuItem>
         )}</Show>
         <Show when={destinations(p.page).length}>
           <ContextMenuSub overlap gutter={4}>
-            <ContextMenuSubTrigger><FolderInput size={14} />Move to</ContextMenuSubTrigger>
+            <ContextMenuSubTrigger><FolderInput size={16} />Move to</ContextMenuSubTrigger>
             <ContextMenuSubContent>
               <For each={destinations(p.page)}>{(d) => (
                 <ContextMenuItem onSelect={() => { movePage(props.store, p.page.id, d.id); const into = d.id && props.store.pages.get(d.id); if (into) toggle(into, true); }}>{d.label}</ContextMenuItem>
@@ -489,12 +489,12 @@ export function PageTree(props: TreeProps) {
         {/* Used less often than the rest, so behind one item. */}
         <Show when={noteRow()}>
           <ContextMenuSub overlap gutter={4}>
-            <ContextMenuSubTrigger><Ellipsis size={14} />More</ContextMenuSubTrigger>
+            <ContextMenuSubTrigger><Ellipsis size={16} />More</ContextMenuSubTrigger>
             <ContextMenuSubContent>
-              <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={14} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
-              <ContextMenuItem onSelect={() => duplicatePage(props.store, p.page, props.nav.page)}><Copy size={14} />{p.page.template ? "New note from template" : "Duplicate"}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={16} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => duplicatePage(props.store, p.page, props.nav.page)}><Copy size={16} />{p.page.template ? "New note from template" : "Duplicate"}</ContextMenuItem>
               <ContextMenuItem onSelect={() => setTemplate(props.store, p.page.id, !p.page.template)}>
-                <LayoutTemplate size={14} />{p.page.template ? "Stop using as template" : "Use as template"}
+                <LayoutTemplate size={16} />{p.page.template ? "Stop using as template" : "Use as template"}
               </ContextMenuItem>
             </ContextMenuSubContent>
           </ContextMenuSub>
@@ -502,7 +502,7 @@ export function PageTree(props: TreeProps) {
         <ContextMenuSeparator />
         {/* Both can be undone, so neither is shown as dangerous. */}
         <ContextMenuItem onSelect={() => archivePage(props.store, p.page)}>
-          <Show when={noteRow()} fallback={<><Trash2 size={14} />Delete</>}><Archive size={14} />Archive</Show>
+          <Show when={noteRow()} fallback={<><Trash2 size={16} />Delete</>}><Archive size={16} />Archive</Show>
         </ContextMenuItem>
       </ContextMenuContent>
       }>{(entries) => (
@@ -522,7 +522,7 @@ export function PageTree(props: TreeProps) {
     return (
       <button type="button" class="tree-star" aria-label={`${label()} ${noteTitle(p.page)}`} title={label()} aria-pressed={p.page.favorite ? "true" : "false"}
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); star(p.page); }} onPointerDown={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}>
-        <Star size={13} fill={p.page.favorite ? "currentColor" : "none"} />
+        <Star size={16} fill={p.page.favorite ? "currentColor" : "none"} />
       </button>
     );
   }
@@ -551,7 +551,7 @@ export function PageTree(props: TreeProps) {
         {...draggable({ type: "page", page_id: p.page.id }, noteTitle(p.page))}
       >
         <Show when={!sidebarDay()}>
-          <span class="glyph">{p.starred ? <Star size={13} fill="currentColor" /> : p.page.icon || (p.page.kind === "canvas" ? <LayoutDashboard size={14} /> : <FileText size={14} />)}</span>
+          <span class="glyph">{p.starred ? <Star size={16} fill="currentColor" /> : p.page.icon || (p.page.kind === "canvas" ? <LayoutDashboard size={16} /> : <FileText size={16} />)}</span>
         </Show>
         <Title page={p.page} starred={!!p.starred} />
         <Show when={!p.starred && !sidebarDay()}><StarButton page={p.page} /></Show>
@@ -586,7 +586,7 @@ export function PageTree(props: TreeProps) {
           {...draggable({ type: "folder", page_id: p.page.id }, p.page.title)}
         >
           <ChevronRight size={12} class="chevron" />
-          <span class="glyph">{p.page.icon || (isOpen(p.page) ? <FolderOpen size={14} /> : <Folder size={14} />)}</span>
+          <span class="glyph">{p.page.icon || (isOpen(p.page) ? <FolderOpen size={16} /> : <Folder size={16} />)}</span>
           <Title page={p.page} />
           <MenuButton page={p.page} />
         </div>
@@ -646,7 +646,7 @@ export function PageTree(props: TreeProps) {
           onKeyDown={(e) => { if (e.key === "Enter") saveOpen(id(), !opened()); }}
         >
           <ChevronRight size={12} class="chevron" />
-          <span class="glyph">{opened() ? <FolderOpen size={14} /> : <Folder size={14} />}</span>
+          <span class="glyph">{opened() ? <FolderOpen size={16} /> : <Folder size={16} />}</span>
           <span class="title">{p.label}</span>
         </div>
         <Show when={opened()}>{p.children}</Show>
@@ -738,7 +738,7 @@ export function PageTree(props: TreeProps) {
 
 // The selection's actions (actions/bulk.ts) as rows of the tree's own context menu.
 function BulkItems(props: { entries: MenuEntry[] }) {
-  const icon = (glyph: Action["glyph"]) => (glyph && typeof glyph !== "string" ? <Dynamic component={glyph} size={14} /> : null);
+  const icon = (glyph: Action["glyph"]) => (glyph && typeof glyph !== "string" ? <Dynamic component={glyph} size={16} /> : null);
   return (
     <For each={props.entries}>{(entry) => (
       entry === SEPARATOR ? <ContextMenuSeparator />

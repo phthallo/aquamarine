@@ -208,7 +208,7 @@ export function Composer(props: {
         />
         {props.end}
         <Show when={voice()} keyed>{({ Voice }) => <Voice ref={(s) => { speech = s }} input={input} text={text()} write={setText} changed={changed} holds={signal()} account={props.voice ?? ""} />}</Show>
-        <button type="submit" class="composer-send" aria-label="Send" title="Send (Enter)" disabled={empty()}><ArrowUp size={18} aria-hidden="true" /></button>
+        <button type="submit" class="composer-send" aria-label="Send" title="Send (Enter)" disabled={empty()}><ArrowUp size={16} aria-hidden="true" /></button>
       </div>
       {props.reading}
     </form>

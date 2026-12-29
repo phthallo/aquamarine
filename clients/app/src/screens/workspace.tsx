@@ -570,7 +570,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     onCleanup(() => { if (fullChoice() === props.node) setFull(null); });
     return (
       <IconButton class="full-toggle" label="Full screen" pressed={on()} title={on() ? "Exit full screen (Esc)" : undefined} onClick={() => setFull(on() ? null : props.node)}>
-        {on() ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+        {on() ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
       </IconButton>
     );
   }
@@ -594,7 +594,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       <div class="leaf-actions" classList={{ open: open() }} ref={box}
         onKeyDown={(e) => { if (e.key === "Escape" && open()) { e.stopPropagation(); setOpen(false); box.querySelector<HTMLElement>(".leaf-more")?.focus(); } }}
         onClick={(e) => { if (open() && e.target !== box && !(e.target as Element).closest(".leaf-more, [aria-haspopup]")) setOpen(false); }}>
-        <IconButton size="sm" class="leaf-more" label="Widget actions" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}><MoreHorizontal size={14} /></IconButton>
+        <IconButton size="sm" class="leaf-more" label="Widget actions" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}><MoreHorizontal size={16} /></IconButton>
         <div class="leaf-actions-list">{props.children}</div>
       </div>
     );
@@ -670,12 +670,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               </button>
               {/* A tablist holds only tabs: the pointer's close target is left
                   out of the tab order and the tree, and Delete on the tab closes it. */}
-              <IconButton size="sm" class="close" label={`Close ${(tick(), s(), tabName(tab))}`} tabIndex={-1} aria-hidden="true" onClick={() => closeTab(i())}><X size={14} /></IconButton>
+              <IconButton size="sm" class="close" label={`Close ${(tick(), s(), tabName(tab))}`} tabIndex={-1} aria-hidden="true" onClick={() => closeTab(i())}><X size={16} /></IconButton>
             </div>
             </ExtensionMenu>
           )}</For>
         </div>
-        <IconButton label="New tab" title={keysOf("new-tab") && withKeys("New tab", "new-tab")} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></IconButton>
+        <IconButton label="New tab" title={keysOf("new-tab") && withKeys("New tab", "new-tab")} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={16} /></IconButton>
         <span class="spacer" />
         <FullToggle node={props.node} />
       </div>
@@ -739,7 +739,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             </DropdownMenuContent>
           </DropdownMenu>
           <Show when={shownLeaf()}>{(leaf) => (
-            <IconButton label={(tick(), leaf().widgets.length > 1) ? `Close ${(s(), widgetTitle(store, leaf().widgets[leaf().active]))}` : "Close pane"} onClick={() => remove(leaf())}><X size={18} /></IconButton>
+            <IconButton label={(tick(), leaf().widgets.length > 1) ? `Close ${(s(), widgetTitle(store, leaf().widgets[leaf().active]))}` : "Close pane"} onClick={() => remove(leaf())}><X size={16} /></IconButton>
           )}</Show>
         </Show>
       </Show>
@@ -947,7 +947,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                   </button>
                   {/* With one widget the pane's own Close pane button closes it. */}
                   <Show when={widgets().length > 1}>
-                    <IconButton size="sm" class="close" label={`Close ${(tick(), s(), widgetTitle(store, w))}`} tabIndex={-1} aria-hidden="true" onClick={remove}><X size={14} /></IconButton>
+                    <IconButton size="sm" class="close" label={`Close ${(tick(), s(), widgetTitle(store, w))}`} tabIndex={-1} aria-hidden="true" onClick={remove}><X size={16} /></IconButton>
                   </Show>
                 </div>
                 </ExtensionMenu>
@@ -957,7 +957,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           <LeafActions>
             <div class="leaf-tools" ref={setHead} />
             <FullToggle node={leaf} />
-            <IconButton class="leaf-close" label="Close pane" onClick={() => closePane(leaf)}><X size={14} /></IconButton>
+            <IconButton class="leaf-close" label="Close pane" onClick={() => closePane(leaf)}><X size={16} /></IconButton>
           </LeafActions>
         </header>
         <div class="leaf-body" ref={(body) => { dropBody(leaf, body); onCleanup(observeTile(body, setSize)); }}>

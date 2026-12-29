@@ -1,5 +1,5 @@
 import { RECORD_TYPES } from "../record_types";
-import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2, Workflow, X } from "lucide-solid";
+import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageSquare, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2, Workflow, X } from "lucide-solid";
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
@@ -151,7 +151,7 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
   }
   const asked = c.asked;
   if (asked && f.aiEnabled) {
-    add(SEPARATOR, { label: "Ask AI about this", glyph: MessageCircle, run: () => store.ai.askAbout(asked, t.el.dataset.refLabel || "", t.el.dataset.refKind) });
+    add(SEPARATOR, { label: "Ask AI about this", glyph: MessageSquare, run: () => store.ai.askAbout(asked, t.el.dataset.refLabel || "", t.el.dataset.refKind) });
   }
   const tag = c.tag;
   if (tag) add(SEPARATOR, { label: `Colour of #${tag}`, glyph: Palette, run: () => c.onTag(tag) });

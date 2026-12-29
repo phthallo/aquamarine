@@ -466,7 +466,7 @@ export default function NoteMarks(props: {
         <Portal mount={slot()}>
           <IconButton size="sm" class="changes-btn" label={counted()}
             title={withKeys(counted(), "comments")} pressed={all() || sheet()} onClick={(e) => void press(e.detail === 0)}>
-            <History size={14} />
+            <History size={16} />
             <Show when={props.page.unseen}><span class="changes-dot" aria-hidden="true" /></Show>
           </IconButton>
         </Portal>
@@ -529,8 +529,8 @@ export default function NoteMarks(props: {
                 <Show when={steps().length > 1}>
                   <span class="mark-pop-nav">
                     <span class="mark-pop-count">{open()! + 1} of {steps().length}</span>
-                    <IconButton size="sm" label="Previous change" title={`Previous change (K)`} onClick={() => step(-1)}><ChevronLeft size={14} /></IconButton>
-                    <IconButton size="sm" label="Next change" title={`Next change (J)`} onClick={() => step(1)}><ChevronRight size={14} /></IconButton>
+                    <IconButton size="sm" label="Previous change" title={`Previous change (K)`} onClick={() => step(-1)}><ChevronLeft size={12} /></IconButton>
+                    <IconButton size="sm" label="Next change" title={`Next change (J)`} onClick={() => step(1)}><ChevronRight size={12} /></IconButton>
                   </span>
                 </Show>
               </div></Show>

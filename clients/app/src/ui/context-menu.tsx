@@ -1,6 +1,7 @@
 import type { JSX, ValidComponent } from "solid-js"
 import { createSignal, onCleanup, splitProps } from "solid-js"
 
+import { ChevronRight } from "lucide-solid"
 import * as ContextMenuPrimitive from "@kobalte/core/context-menu"
 import { useMenuContext } from "@kobalte/core/menu"
 import type { PolymorphicProps } from "@kobalte/core/polymorphic"
@@ -134,9 +135,7 @@ const ContextMenuSubTrigger = <T extends ValidComponent = "div">(props: Polymorp
       {...rest}
     >
       {props.children}
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class={chevron()}>
-        <path d="M9 6l6 6l-6 6" />
-      </svg>
+      <ChevronRight size={12} class={chevron()} aria-hidden="true" />
     </ContextMenuPrimitive.SubTrigger>
   )
 }

@@ -109,7 +109,7 @@ export function HeadSearch(props: Omit<SearchProps, "ask"> & { ask?: (text: stri
       }}>
       {/* A press beside the input would drop focus to the page before the input gets it. */}
       <label class="head-field" onMouseDown={(e) => { if (e.target !== input) e.preventDefault(); }}>
-        <Search size={props.phone ? 16 : 14} aria-hidden="true" />
+        <Search size={16} aria-hidden="true" />
         <input
           type="search"
           enterkeyhint="search"

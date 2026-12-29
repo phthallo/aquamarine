@@ -179,8 +179,8 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
         <Show when={props.pane}>{(pane) => (
           <WidgetMenu head={pane().head}>
             <DropdownMenuRadioGroup value={view()} onChange={(v: string) => chooseView(v as NotesView)}>
-              <DropdownMenuRadioItem value="gallery" closeOnSelect><LayoutGrid size={14} aria-hidden="true" />Gallery</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="list" closeOnSelect><List size={14} aria-hidden="true" />List</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="gallery" closeOnSelect><LayoutGrid size={16} aria-hidden="true" />Gallery</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="list" closeOnSelect><List size={16} aria-hidden="true" />List</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </WidgetMenu>
         )}</Show>
@@ -911,7 +911,7 @@ function PageEditor(props: PageViewProps) {
       class="mode"
       label="Mode"
       title={keysOf("mode") && `${keyLabel(keysOf("mode")!)} cycles`}
-      options={([["read", BookOpen, "Read"], ["edit", Pencil, "Edit"], ["source", FileCode, "Source"]] as const).map(([value, Glyph, name]) => [value, <><Glyph size={14} />{named && <span>{name}</span>}</>, name] as const)}
+      options={([["read", BookOpen, "Read"], ["edit", Pencil, "Edit"], ["source", FileCode, "Source"]] as const).map(([value, Glyph, name]) => [value, <><Glyph size={16} />{named && <span>{name}</span>}</>, name] as const)}
       value={mode()}
       onChange={switchTo}
     />
@@ -1021,10 +1021,10 @@ function PageEditor(props: PageViewProps) {
             <span class="page-actions">
               <Show when={!p().archived_at && inSaved(props.store, p())}><Suspense><SavedTools store={props.store} nav={props.nav} pageId={p().id} /></Suspense></Show>
               <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} register={(open) => (openPublish = open)} /></Show>
-              <Show when={!folded()}><IconButton size="sm" label="Star" pressed={!!p().favorite} title={p().favorite ? "Unstar" : "Star"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></IconButton></Show>
+              <Show when={!folded()}><IconButton size="sm" label="Star" pressed={!!p().favorite} title={p().favorite ? "Unstar" : "Star"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={16} fill={p().favorite ? "currentColor" : "none"} /></IconButton></Show>
               <Show when={p().archived_at}>
-                <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
-                <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
+                <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={16} /></IconButton>
+                <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={16} /></IconButton>
               </Show>
               <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() || folded() ? toggleWriting : undefined} onPublish={eink() || folded() ? () => openPublish?.() : undefined} folded={folded() ? { mode: mode(), onMode: switchTo, starred: !!p().favorite, onStar: () => attempt(() => props.store.favoritePage(p().id)) } : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onFind={canFind() ? { label: mode() === "read" ? "Find in note" : "Find and replace", run: () => void openFind() } : undefined} onGraph={() => showGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
             </span>
@@ -1106,12 +1106,12 @@ function PageEditor(props: PageViewProps) {
           <div class="canvas-pill canvas-title">{titleInput()}<NoteStatus edited={page() && editedAt(page()!)} state={shownState()} /></div>
           <div class="canvas-pill canvas-actions">
             <Show when={phone()}>
-              <IconButton size="sm" label={canvasList() ? "Show as canvas" : "Show as list"} pressed={canvasList()} onClick={() => setCanvasList(!canvasList())}><Rows3 size={14} /></IconButton>
+              <IconButton size="sm" label={canvasList() ? "Show as canvas" : "Show as list"} pressed={canvasList()} onClick={() => setCanvasList(!canvasList())}><Rows3 size={16} /></IconButton>
             </Show>
             <Show when={page()}>{(p) => <CanvasLinked store={props.store} nav={props.nav} pageId={p().id} backlinks={backlinks()} phone={phone()} />}</Show>
             {/* The ask entry, in place of the round button that floated over the zoom control. */}
             <Show when={store().aiEnabled && props.nav.ai}>{(ai) => (
-              <IconButton size="sm" label="Ask AI" title={withKeys("Ask AI", "ask")} onClick={() => ai()()}><MessageSquare size={14} /></IconButton>
+              <IconButton size="sm" label="Ask AI" title={withKeys("Ask AI", "ask")} onClick={() => ai()()}><MessageSquare size={16} /></IconButton>
             )}</Show>
             {pageActions()}
           </div>
@@ -1125,7 +1125,7 @@ function PageEditor(props: PageViewProps) {
     return (
       <>
       <Show when={writing()}>
-        <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={toggleWriting}><Minimize2 size={14} /></button>
+        <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={toggleWriting}><Minimize2 size={16} /></button>
       </Show>
       <Show when={finding() > 0 && canFind() && headEl()}>
         <Dynamic component={findCard()!.NoteFind} finder={finder()} prose={prose()} head={headEl()!} opened={finding()} onClose={() => setFinding(0)} />
@@ -1141,21 +1141,21 @@ function PageEditor(props: PageViewProps) {
         </span>
         <Show when={canAddProperty() && unsetProperties().length}>
           <DropdownMenu>
-            <DropdownMenuTrigger as="button" type="button" class={`${buttonVariants({ variant: "ghost", size: "sm" })} add-property`} aria-label="Add property" title="Add property"><Plus size={14} /><span class="add-property-label">Add property</span></DropdownMenuTrigger>
+            <DropdownMenuTrigger as="button" type="button" class={`${buttonVariants({ variant: "ghost", size: "sm" })} add-property`} aria-label="Add property" title="Add property"><Plus size={16} /><span class="add-property-label">Add property</span></DropdownMenuTrigger>
             <DropdownMenuContent onCloseAutoFocus={(e: Event) => { if (focusProperty()) e.preventDefault(); }}>
               <For each={unsetProperties()}>
-                {(key) => { const [label, Icon] = PROPERTY_MENU[key]; return <DropdownMenuItem onSelect={() => addProperty(key)}><Icon size={14} />{label}</DropdownMenuItem>; }}
+                {(key) => { const [label, Icon] = PROPERTY_MENU[key]; return <DropdownMenuItem onSelect={() => addProperty(key)}><Icon size={16} />{label}</DropdownMenuItem>; }}
               </For>
             </DropdownMenuContent>
           </DropdownMenu>
         </Show>
         <span class="marks-slot" ref={setMarksSlot} />
         <Show when={inkTarget()}>
-          <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={14} /></IconButton>
+          <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={16} /></IconButton>
         </Show>
         <Show when={!phone() && !folded()}>{modeSwitch(eink())}</Show>
         <Show when={!eink() && !folded()}>
-          <IconButton size="sm" class="writing-toggle" label="Writing mode" title={withKeys("Writing mode", "writing")} onClick={toggleWriting}><Focus size={14} /></IconButton>
+          <IconButton size="sm" class="writing-toggle" label="Writing mode" title={withKeys("Writing mode", "writing")} onClick={toggleWriting}><Focus size={16} /></IconButton>
         </Show>
         {pageActions()}
       </div>
@@ -1286,37 +1286,37 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
       onOpenChange={(open) => { setTriggered(open && !props.hideTrigger); props.onOpenChange(open); }}
       getAnchorRect={(trigger) => (props.hideTrigger && props.anchor) || trigger?.getBoundingClientRect()}
     >
-      <DropdownMenuTrigger as={IconButton} size="sm" label="Note options" hidden={props.hideTrigger}><Ellipsis size={14} /></DropdownMenuTrigger>
+      <DropdownMenuTrigger as={IconButton} size="sm" label="Note options" hidden={props.hideTrigger}><Ellipsis size={16} /></DropdownMenuTrigger>
       <DropdownMenuContent class="min-w-56">
         <Show when={props.folded}>{(f) => (
           <>
             <DropdownMenuRadioGroup value={f().mode} onChange={(v: string) => f().onMode(v as Mode)}>
-              <DropdownMenuRadioItem value="read" closeOnSelect><BookOpen size={14} />Read</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="edit" closeOnSelect><Pencil size={14} />Edit</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="source" closeOnSelect><FileCode size={14} />Source</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="read" closeOnSelect><BookOpen size={16} />Read</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="edit" closeOnSelect><Pencil size={16} />Edit</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="source" closeOnSelect><FileCode size={16} />Source</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
             <DropdownMenuSeparator />
           </>
         )}</Show>
         <Show when={props.store.aiEnabled}>
-          <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, noteTitle({ title: props.title }))}><MessageSquare size={14} />Ask about this</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, noteTitle({ title: props.title }))}><MessageSquare size={16} />Ask about this</DropdownMenuItem>
           <DropdownMenuSeparator />
         </Show>
-        <Show when={props.folded}>{(f) => <DropdownMenuItem onSelect={f().onStar}><Star size={14} fill={f().starred ? "currentColor" : "none"} />{f().starred ? "Unstar" : "Star"}</DropdownMenuItem>}</Show>
-        <Show when={props.onFind}>{(f) => <DropdownMenuItem onSelect={f().run}><TextSearch size={14} />{f().label}<Show when={keysOf("find")}>{(keys) => <DropdownMenuShortcut>{keyLabel(keys())}</DropdownMenuShortcut>}</Show></DropdownMenuItem>}</Show>
-        <DropdownMenuItem onSelect={props.onGraph}><Network size={14} />Graph</DropdownMenuItem>
-        <DropdownMenuItem onSelect={props.onHistory}><History size={14} />History</DropdownMenuItem>
-        <Show when={props.onPublish}>{(run) => <DropdownMenuItem onSelect={run()}><Globe size={14} />Publish</DropdownMenuItem>}</Show>
-        <Show when={props.onWriting}>{(run) => <DropdownMenuItem onSelect={run()}><Focus size={14} />Writing mode</DropdownMenuItem>}</Show>
-        <Show when={watchItem(props.store, { body: props.body })}>{(w) => <DropdownMenuItem onSelect={w().run}><Dynamic component={w().glyph} size={14} />{w().label}</DropdownMenuItem>}</Show>
+        <Show when={props.folded}>{(f) => <DropdownMenuItem onSelect={f().onStar}><Star size={16} fill={f().starred ? "currentColor" : "none"} />{f().starred ? "Unstar" : "Star"}</DropdownMenuItem>}</Show>
+        <Show when={props.onFind}>{(f) => <DropdownMenuItem onSelect={f().run}><TextSearch size={16} />{f().label}<Show when={keysOf("find")}>{(keys) => <DropdownMenuShortcut>{keyLabel(keys())}</DropdownMenuShortcut>}</Show></DropdownMenuItem>}</Show>
+        <DropdownMenuItem onSelect={props.onGraph}><Network size={16} />Graph</DropdownMenuItem>
+        <DropdownMenuItem onSelect={props.onHistory}><History size={16} />History</DropdownMenuItem>
+        <Show when={props.onPublish}>{(run) => <DropdownMenuItem onSelect={run()}><Globe size={16} />Publish</DropdownMenuItem>}</Show>
+        <Show when={props.onWriting}>{(run) => <DropdownMenuItem onSelect={run()}><Focus size={16} />Writing mode</DropdownMenuItem>}</Show>
+        <Show when={watchItem(props.store, { body: props.body })}>{(w) => <DropdownMenuItem onSelect={w().run}><Dynamic component={w().glyph} size={16} />{w().label}</DropdownMenuItem>}</Show>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, !props.store.pages.get(props.pageId)?.template)}>
-          <LayoutTemplate size={14} />{props.store.pages.get(props.pageId)?.template ? "Stop using as template" : "Use as template"}
+          <LayoutTemplate size={16} />{props.store.pages.get(props.pageId)?.template ? "Stop using as template" : "Use as template"}
         </DropdownMenuItem>
         <Show when={props.onConvert}>{(onConvert) => <ConvertItems from="note" convert onPick={onConvert()} />}</Show>
         <Show when={!props.store.pages.get(props.pageId)?.locked}>
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger><Download size={14} /><span class="flex-1">Export</span></DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger><Download size={16} /><span class="flex-1">Export</span></DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
               <Show when={props.onExport} fallback={
                 <>
@@ -1326,8 +1326,8 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
                 </>
               }>{(onExport) => (
                 <>
-                  <DropdownMenuItem onSelect={() => onExport()("svg")}><ImageDown size={14} />SVG</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => onExport()("png")}><ImageDown size={14} />PNG</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => onExport()("svg")}><ImageDown size={16} />SVG</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => onExport()("png")}><ImageDown size={16} />PNG</DropdownMenuItem>
                 </>
               )}</Show>
             </DropdownMenuSubContent>
@@ -1335,7 +1335,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
         </Show>
         <Show when={suggesting()}>
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger><CircleDot size={14} /><span class="flex-1">Suggestions</span><span class="pl-4 text-xs text-muted-foreground">{modeLabel()}</span></DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger><CircleDot size={16} /><span class="flex-1">Suggestions</span><span class="pl-4 text-xs text-muted-foreground">{modeLabel()}</span></DropdownMenuSubTrigger>
             <DropdownMenuSubContent class="min-w-48 max-w-72">
               <DropdownMenuRadioGroup value={mode()} onChange={(v: string) => saveNoteSuggestMode(props.store, props.pageId, v === "always" || v === "off" ? v : "auto")}>
                 <DropdownMenuRadioItem value="auto">
@@ -1370,7 +1370,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
         </Show>
         <Show when={aiOn()}>
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger><Calculator size={14} />Values on each line</DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger><Calculator size={16} />Values on each line</DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
               <DropdownMenuRadioGroup value={spec()?.preset ?? "off"} onChange={(v: string) => void pickValues(v)}>
                 <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
@@ -1659,7 +1659,7 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
     <section class="linked-records">
       <header>
         <Show when={tasks().length}>{(n) => <h2>Tasks<span class="count">{n()}</span></h2>}</Show>
-        <Button size="sm" variant="ghost" onClick={() => props.nav.newTask({ page_id: props.pageId })}><Plus size={14} />Add task</Button>
+        <Button size="sm" variant="ghost" onClick={() => props.nav.newTask({ page_id: props.pageId })}><Plus size={16} />Add task</Button>
       </header>
       <PendingTasks store={props.store} bulkKey={`page:${props.pageId}`} where={(t) => t.page_id === props.pageId && !t.parent_id} />
       <For each={tasks()}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
@@ -1701,7 +1701,7 @@ function CanvasLinked(props: { store: Store; nav: PageNav; pageId: string; backl
   );
   const badge = () => (
     <>
-      <Link size={14} />
+      <Link size={16} />
       <Show when={count()}><span class="canvas-count" aria-hidden="true">{count()}</span></Show>
     </>
   );

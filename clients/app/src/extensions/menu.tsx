@@ -18,7 +18,7 @@ export const frameRecordMenus = new WeakMap<HTMLElement, { items: FrameMenuItem[
 
 export function ExtensionSettingsItem(props: { extensionId: string; go(path: string): void }) {
   const action = () => extensionSettings(props.extensionId, props.go);
-  return <ContextMenuItem onSelect={() => action().run()}><Dynamic component={action().glyph} size={14} />{action().label}</ContextMenuItem>;
+  return <ContextMenuItem onSelect={() => action().run()}><Dynamic component={action().glyph} size={16} />{action().label}</ContextMenuItem>;
 }
 
 // A right-click menu leading to the extension's settings, around something

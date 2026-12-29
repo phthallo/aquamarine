@@ -28,7 +28,7 @@ function appCss() {
   // (--radius-lg: var(--radius-lg)). In the app the base stylesheet's value
   // wins; on the host that line is a cycle, so these take the page's value.
   const cycles = [...new Set([...kit.matchAll(/--([\w-]+):\s*var\(--\1\)/g)].map((m) => `--${m[1]}: inherit;`))].join(" ");
-  const host = ":host { display: block; height: 100%; font-family: var(--app-font, var(--font)); font-size: 15px; line-height: 1.5; color: var(--ink); text-align: left; font-feature-settings: \"kern\" 1, \"liga\" 1; " + cycles + " }";
+  const host = ":host { display: block; height: 100%; font-family: var(--app-font, var(--font)); font-size: 14px; line-height: 20px; color: var(--ink); text-align: left; font-feature-settings: \"kern\" 1, \"liga\" 1; " + cycles + " }";
   css = [base, app.replace(/:root\b/g, ":host"), kit.replace(/:root\b/g, ":host"), related, noteLinks, graph, host].join("\n");
   // Browsers ignore @property in a shadow root, and Tailwind's utilities
   // read their defaults (such as --tw-border-style) from it. Registering

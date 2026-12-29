@@ -91,7 +91,7 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
         <span class="landed-actions">
           <Button variant="link" tone="quiet" size="sm" disabled={undoing()} onClick={() => void undo()}>{many() ? "Undo all" : "Undo"}</Button>
           <Show when={!many() && !covered()}><Button variant="link" tone="quiet" size="sm" disabled={check()() === "taking"} aria-label={event() ? "Open calendar" : "Open task"} onClick={open}>Open</Button></Show>
-          <IconButton label="Close" size="sm" onClick={close}><X size={14} aria-hidden="true" /></IconButton>
+          <IconButton label="Close" size="sm" onClick={close}><X size={16} aria-hidden="true" /></IconButton>
         </span>
       </div>
     </div>

@@ -199,7 +199,7 @@ export function openNoteHistory(store: Store, pageId: string) {
                           <Show when={!full()} fallback={limit()}><Button size="sm" variant="ghost" data-names onClick={startNaming}>Add name</Button></Show>
                         </>}>
                           <b>{v().name}</b><span class="muted">{when(store, v())}</span>
-                          <Show when={!v().unreadable}><IconButton label="Rename" data-names onClick={startNaming}><Pencil size={14} /></IconButton></Show>
+                          <Show when={!v().unreadable}><IconButton label="Rename" data-names onClick={startNaming}><Pencil size={16} /></IconButton></Show>
                         </Show>
                       )}</Show>
                     </div>

@@ -1508,9 +1508,9 @@ export default function Surface(props: SurfaceProps) {
   const barActions = createMemo(() => {
     const kind = barKind();
     return [
-      ...(kind === "card" ? [{ label: "Connect", icon: <Spline size={14} />, run: (e?: MouseEvent) => { const one = bar()?.nodes[0]; if (one) startLinking(one, e?.detail === 0); }, keys: "C" }] : []),
-      ...(kind !== "arrows" ? [{ label: "Duplicate", icon: <Copy size={14} />, run: duplicate, keys: "Mod+D" }] : []),
-      { label: "Delete", icon: <Trash2 size={14} />, run: removeSelected, keys: "Delete" }
+      ...(kind === "card" ? [{ label: "Connect", icon: <Spline size={16} />, run: (e?: MouseEvent) => { const one = bar()?.nodes[0]; if (one) startLinking(one, e?.detail === 0); }, keys: "C" }] : []),
+      ...(kind !== "arrows" ? [{ label: "Duplicate", icon: <Copy size={16} />, run: duplicate, keys: "Mod+D" }] : []),
+      { label: "Delete", icon: <Trash2 size={16} />, run: removeSelected, keys: "Delete" }
     ];
   });
 

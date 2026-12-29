@@ -87,7 +87,7 @@ export function LayoutParts(props: { parts: Part[]; fields: ViewField[]; shape: 
       )}</Index>
       <Show when={flat().length < MAX_PARTS && missing().length}>
         <DropdownMenu>
-          <DropdownMenuTrigger as={Button} variant="ghost" size="sm" class="gview-part-add" ref={(el: HTMLButtonElement) => { add = el; }}><Plus size={14} aria-hidden="true" />Add</DropdownMenuTrigger>
+          <DropdownMenuTrigger as={Button} variant="ghost" size="sm" class="gview-part-add" ref={(el: HTMLButtonElement) => { add = el; }}><Plus size={16} aria-hidden="true" />Add</DropdownMenuTrigger>
           <DropdownMenuContent>
             <Index each={missing()}>{(m) => <DropdownMenuItem onSelect={() => save([...flat(), m().part])}>{m().label}</DropdownMenuItem>}</Index>
           </DropdownMenuContent>

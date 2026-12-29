@@ -133,7 +133,7 @@ export function OpenButton(props: { head: () => HTMLElement | undefined; label: 
   return (
     <Show when={props.head()}>{(el) => (
       <Portal mount={el()}>
-        <IconButton label={props.label} title={props.label} onClick={props.onOpen}><ArrowUpRight size={14} /></IconButton>
+        <IconButton label={props.label} title={props.label} onClick={props.onOpen}><ArrowUpRight size={16} /></IconButton>
       </Portal>
     )}</Show>
   );
@@ -147,7 +147,7 @@ export function WidgetMenu(props: { head: () => HTMLElement | undefined; label?:
     <Show when={props.head()}>{(el) => (
       <Portal mount={el()}>
         <DropdownMenu>
-          <DropdownMenuTrigger as={IconButton} class="widget-settings" label={props.label ?? "View settings"}><Ellipsis size={14} aria-hidden="true" /></DropdownMenuTrigger>
+          <DropdownMenuTrigger as={IconButton} class="widget-settings" label={props.label ?? "View settings"}><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
           <DropdownMenuContent class="widget-settings-menu" onCloseAutoFocus={(e: Event) => props.onCloseAutoFocus?.(e)}><Suspense>{props.children}</Suspense></DropdownMenuContent>
         </DropdownMenu>
       </Portal>
