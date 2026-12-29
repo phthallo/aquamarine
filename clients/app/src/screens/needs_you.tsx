@@ -187,7 +187,7 @@ function Waiting(props: NeedsProps) {
     return [...kept, ...now.filter((id) => !kept.includes(id))];
   }, []);
   const deciding = createMemo(() => inOrder(waiting(), order()));
-  const cardKeys = createMemo(() => (store(), waitingCards(props.store, order()).filter((key) => !inTalk().has(key))));
+  const cardKeys = createMemo(() => (store(), waitingCards(props.store).filter((key) => !inTalk().has(key))));
   const run = createRun(cardKeys);
   const compact = () => !!props.compact;
   const top = createMemo((was: string[]) => (props.compact ? firstCards(cardKeys(), was, props.compact, (key) => holds(key)) : []), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
@@ -661,9 +661,9 @@ function Waiting(props: NeedsProps) {
   };
   createEffect(on(questionToShow, async (id) => {
     if (id && run.card()) run.stop();
-    if (!id || showQuestion(id)) return;
+    if (!id) return;
     // This first runs before the screen is put in the page (lazyScreen),
-    // where nothing can take focus.
+    // where nothing can take focus, or before the full list is drawn.
     await new Promise<void>(nextTask);
     if (questionToShow() !== id || showQuestion(id)) return;
     await refreshNeeds(props.store);
@@ -778,7 +778,9 @@ function Waiting(props: NeedsProps) {
           {lastLine()}
         </>}>
         <Show when={compact() || (!nothing() && !last()?.placed)}>{lastLine()}</Show>
-        <Show when={!nothing()} fallback={<Show when={!compact()}><EmptyState title="Nothing needs you">{putOffCount(store()) ? `${putOffCount(store())} back tomorrow` : undefined}</EmptyState>{lastLine()}</Show>}>
+        <Show when={compact()}><For each={top()}>{cardOf}</For></Show>
+        <Show when={compact() || !nothing()} fallback={<Show when={!compact()}><EmptyState title="Nothing needs you">{putOffCount(store()) ? `${putOffCount(store())} back tomorrow` : undefined}</EmptyState>{lastLine()}</Show>}>
+          <Show when={!compact()}>
           <For each={deciding().map(idOf).filter((id) => !id)}>{groupOf}</For>
           <For each={asked().map((r) => r.id).filter((id) => shows(laterKey.question(id)))}>{(id) => (
             <Show when={!hidden(laterKey.question(id))} fallback={<DismissedLine line={lineOf(laterKey.question(id))} />}>{askedCard(id)}</Show>
@@ -799,6 +801,7 @@ function Waiting(props: NeedsProps) {
           {foundGroup()}
           {fileGroup()}
           {askGroup()}
+          </Show>
         </Show>
         {/* Beside the timeline only with no card, as what the count is of. */}
         <Show when={status() && !(compact() && cardKeys().length)}>

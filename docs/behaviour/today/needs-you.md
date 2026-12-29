@@ -14,6 +14,15 @@ The proposed changes show with AI off too: a workflow tool step and a task agent
 
 Nothing here decides by itself. A card with no answer stays, and the count stays with it.
 
+<a id="order"></a>**The order.** The cards beside the timeline, the ten-minute run and the "Needs you" widget have one order, by fixed rules:
+
+1. booking requests, the one that ends first at the top;
+2. questions from the AI, a workflow or an agent, and browser tasks, the longest waiting first;
+3. messages to other people: replies to a message somebody sent, then other messages and follow-ups;
+4. stuck tasks by due date, those without one last;
+5. everything else: the change sets of the AI and of MCP clients, those of each agent and workflow, workflows to run, extension questions, people to add, tasks from the journal, entries to file and suggestions to answer;
+6. the fourth and later change sets of one agent or workflow.
+
 ## The simple case
 
 A workflow proposes two tasks. The sidebar shows "1" after "Today". The user opens Today and sees "Needs you 1". They press the arrow beside the heading "Needs you" (in a narrow pane, the tab). Under the open heading "Morning triage" (the workflow's name), one card reads "Add 2 tasks", a row with a tick for each task, and one row of actions: "Add 2", "Dismiss" and "Why?". They press "Add 2". The tasks are added, the card and the counts go, and the tab shows "Nothing needs you".
@@ -41,7 +50,7 @@ stateDiagram-v2
 
 <a id="beside"></a>**A wide pane** has the two columns of [Today](today-dashboard.md): 760 px wide or more, however short. It has no tabs. The right column starts with the heading "Needs you", the count ("99+" past 99) and an arrow, "Open Needs you".
 
-- **Cards.** Under the heading are the first two cards of the list, also when their group is folded in the list. The second shows only where it fits whole. Each names who proposed it, except in a pane under 340 px tall. Long words end after two lines, and the full list has the whole text. A question, and the words that a button sends or copies, a reply's draft and a follow-up, are never cut. No button is filled; the first one and every suggested answer are outlined. One card too tall for the column scrolls inside, with its buttons in view over the text, and keeps the height of its parts while the member types in the note's box.
+- **Cards.** Under the heading are the first two cards [in order](#order), also when their group is folded in the list. The second shows only where it fits whole. Each names who proposed it, except in a pane under 340 px tall. Long words end after two lines, and the full list has the whole text. A question, and the words that a button sends or copies, a reply's draft and a follow-up, are never cut. No button is filled; the first one and every suggested answer are outlined. One card too tall for the column scrolls inside, with its buttons in view over the text, and keeps the height of its parts while the member types in the note's box.
 - **In a short pane** one card shows, a reply without the message it answers and its link to the service. The day's note gives way to the card: first to its heading with its arrow and the write box, then to the write box alone. The write box is always at the bottom of the column. An entry that failed or that waits for an answer still shows. In a pane at most 260 px tall, what the card asks and its buttons share its first row, and the rest scrolls under them. While the note has given way, the line above the chips that says what the typed words will become is left out.
 - **A card in use** keeps its place while new cards arrive: one that has the focus, whose draft is being edited or whose request runs. The new ones show in the count and the full list.
 - **After a decision** the next card comes up, and one line above the cards says what was decided, with Undo where it can be taken back. The next decision's line takes its place. The focus, when it was in the card, goes to the card that takes its place, so that the next key decides that one, or else to Undo. Undo pressed with the keyboard puts the focus on the card that came back. A press within half a second of the cards changing does nothing.
@@ -159,7 +168,7 @@ With nothing waiting the tab shows "Nothing needs you".
 
 "Add" makes the task at once, and the row becomes "Added “<title>”" with "Undo", which gets the focus. While the request runs, the button is greyed and a press does nothing, also when the member left Today and came back. The added row keeps its height until the pane's width changes, so the next "Add" stays where it was. No notice repeats it. The row stays until the member leaves Today, but is not in the number, and with only added rows the heading is "Left off". When the last row goes while it has the focus, the heading takes the focus and stays until the focus leaves it, or, when a press elsewhere takes the focus, until after the click. An added row whose item is listed again, as another device undid it, has "Add" again. "Undo" deletes the task and brings the row back, with the focus on "Add", also when the connection drops before the list is read again. When an open task that is no subtask still has the title, as another device undid the item and added it again, the row goes and a notice says "You already have an open task with this title.", as "Add" does for such a title. `J`, `K` and the filled button skip these rows, and `A`, `D` and `E` do nothing while the focus is on one.
 
-<a id="run"></a>**The ten-minute run.** "10 minutes" shows with two cards or more. It replaces the list, the status lines and "left off" with one card, the first in the page's order, whether or not its group is folded. The bar then reads "2 of 6", "8 min left" and has a Stop button. The card has what it has in the list, with the agent's or workflow's name above its title, as there is no heading.
+<a id="run"></a>**The ten-minute run.** "10 minutes" shows with two cards or more. It replaces the list, the status lines and "left off" with one card, the first [in order](#order), whether or not its group is folded. The bar then reads "2 of 6", "8 min left" and has a Stop button. The card has what it has in the list, with the agent's or workflow's name above its title, as there is no heading.
 
 - **Which cards.** Every card of parts 1 and 2 above, those behind "Show N more" too. The cards are the ones that waited when the run started. One that comes later waits for the list. One decided on another device is left out, so "2 of 6" becomes "2 of 5".
 - **Skip** goes on to the next card and leaves this one in the list.
@@ -271,7 +280,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 - **The sidebar.** A quiet number after "Today". Read aloud as ", N need you".
 - **The phone's bottom navigation bar.** The number after "Today" ("Today 4"), read out "Today, 4 need you".
 - **The tray.** The note's tray carries no count, since the tab or heading above it does. It no longer lists extension questions, people proposals or found tasks.
-- **The widget.** "Needs you" in the widget tray ([panes and widgets](../shell/panes-and-widgets.md)): a button "N need(s) you" and the first 4 lines (a change set as "<agent name, else the source> · <set title>", the same title as the tab, then the questions' text), each opening Today on "Needs you"; with none, "Nothing needs you". Its pane header has "Open Needs you".
+- **The widget.** "Needs you" in the widget tray ([panes and widgets](../shell/panes-and-widgets.md)): a button "N need(s) you" and the first cards [in order](#order), up to 4, each with its title and one plain reason, such as "Morning triage is waiting", "Priya is waiting for a reply", "Due Thu 7" or "From Morning triage". It says that somebody waits only when a run or a person does. Each opens Today on "Needs you"; with none, "Nothing needs you". Its pane header has "Open Needs you".
 
 ## Edge cases
 

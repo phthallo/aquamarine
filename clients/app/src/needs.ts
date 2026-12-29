@@ -474,7 +474,14 @@ export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   const mine = ++asked;
   try {
-    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[] }>("/needs", { limit: "50" });
+    type Page = { items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[]; next?: string | null };
+    const page = await store.api.get<Page>("/needs", { limit: "50" });
+    // The server lists the newest first, and the longest waiting is on top here.
+    for (let after = page.next; after && !store.stale(generation);) {
+      const more = await store.api.get<Page>("/needs", { limit: "50", after });
+      page.items.push(...more.items);
+      after = more.next;
+    }
     if (store.stale(generation) || mine < shown) return;
     shown = mine;
     changes = changes.filter((c) => c.asked >= mine);
@@ -539,32 +546,64 @@ export function todayOf(store: Store) {
 export const asksToAnswer = (store: Store): AskLater[] => askLater(store).filter((a) => awake(store, laterKey.ask(a)));
 
 export const PEOPLE = "people";
-// The keys of the cards that wait, in the order Needs you shows them, one
-// card each: the people an answer named share one. `order`: as in `inOrder`.
-export function waitingCards(store: Store, order: string[] = []): string[] {
+
+// Where a card stands in the one order that every place shows. `late`: the
+// change sets of one agent or workflow after its first three, which let
+// everybody else's cards go first.
+export const RANK = { booking: 0, run: 1, reply: 2, message: 3, stuck: 4, rest: 5, late: 6 } as const;
+export interface RankedCard { key: string; rank: number }
+const EACH = 3;
+
+// Whether the message answers one that somebody sent: a mail draft always
+// does, and one in Slack names the thread it goes to.
+export const answersMessage = (action: AiAction) => !!action.reply && (action.reply.draft || !!action.arguments?.thread_ts);
+
+// The cards that wait, first the one to answer first. The people an answer
+// named share one card.
+export function rankedCards(store: Store): RankedCard[] {
   const host = hostFor(store);
   const today = todayOf(store);
   const chat = store.captureChat;
   const hidden = laterDismissed();
-  const groups = inOrder(agentGroups({ sets: proposalSets(store), stuck: stuckTasks(store), followUps: followUps(store) }), order);
-  const cards = (g: AgentGroup) => [
-    ...g.stuck.map(cardKey.stuck),
-    ...g.followUps.map(cardKey.followUp),
-    ...[...g.sets.filter((s) => s[0].reply), ...g.sets.filter((s) => !s[0].reply)].map(cardKey.changes)
+  const sets = proposalSets(store);
+  const messages = sets.filter(([a]) => a.reply);
+  const bookings = sets.filter(([a]) => a.booking).map((set) => ({ key: cardKey.changes(set), at: eventTimes(store, set[0]).end?.getTime() ?? Infinity }));
+  const waits = [
+    ...openQuestions(store).map((run) => ({ key: laterKey.question(run.id), at: Date.parse(run.created_at) })),
+    ...remoteQuestions(store).map((q) => ({ key: laterKey.question(q.id), at: Date.parse(q.at) })),
+    ...browserNeeds(store).map((b) => ({ key: cardKey.browser(b), at: Date.parse(b.at) }))
   ];
-  return [
-    ...groups.filter((g) => !g.agent).flatMap(cards),
-    ...waitingQuestions(store).map((q) => laterKey.question(q.id)),
-    ...groups.filter((g) => g.agent).flatMap(cards),
-    ...workflowsToStart(store).sort((a, b) => b.at.localeCompare(a.at)).map(laterKey.start),
-    ...browserNeeds(store).map(cardKey.browser),
-    ...(host?.trayRows(today).map(laterKey.offer) ?? []),
-    ...(host?.peopleProposals(today).length ? [PEOPLE] : []),
-    ...chat.found.filter((f) => !f.added).map(laterKey.found),
-    ...chat.toFile.filter((f) => !f.filed).map(laterKey.file),
-    ...asksToAnswer(store).map(laterKey.ask)
-  ].filter((key) => !hidden.has(key));
+  const first = (list: { key: string; at: number }[]) => list.sort((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map((c) => c.key);
+  // The assistant's own and those of MCP clients, then each agent's and
+  // workflow's together, in the order of its first.
+  const owners = new Map<string | undefined, string[]>([[undefined, []]]);
+  for (const set of sets) {
+    if (set[0].reply || set[0].booking) continue;
+    const owner = ownerOf(set[0])?.id;
+    owners.set(owner, [...(owners.get(owner) ?? []), cardKey.changes(set)]);
+  }
+  const late = [...owners].flatMap(([owner, keys]) => (owner ? keys.slice(EACH) : []));
+  const ranks: [number, string[]][] = [
+    [RANK.booking, first(bookings)],
+    [RANK.run, first(waits)],
+    [RANK.reply, messages.filter(([a]) => answersMessage(a)).map(cardKey.changes)],
+    [RANK.message, [...messages.filter(([a]) => !answersMessage(a)).map(cardKey.changes), ...followUps(store).map(cardKey.followUp)]],
+    [RANK.stuck, [...stuckTasks(store)].sort((a, b) => (a.due_on ?? "9999").localeCompare(b.due_on ?? "9999")).map(cardKey.stuck)],
+    [RANK.rest, [
+      ...[...owners].flatMap(([owner, keys]) => (owner ? keys.slice(0, EACH) : keys)),
+      ...workflowsToStart(store).sort((a, b) => b.at.localeCompare(a.at)).map(laterKey.start),
+      ...(host?.trayRows(today).map(laterKey.offer) ?? []),
+      ...(host?.peopleProposals(today).length ? [PEOPLE] : []),
+      ...chat.found.filter((f) => !f.added).map(laterKey.found),
+      ...chat.toFile.filter((f) => !f.filed).map(laterKey.file),
+      ...asksToAnswer(store).map(laterKey.ask)
+    ]],
+    [RANK.late, late]
+  ];
+  return ranks.flatMap(([rank, keys]) => keys.filter((key) => !hidden.has(key)).map((key) => ({ key, rank })));
 }
+
+export const waitingCards = (store: Store): string[] => rankedCards(store).map((c) => c.key);
 
 // The cards, and the workflows paused or stopped at an AI limit.
 export const needsCount = (store: Store): number => waitingCards(store).length + pausedWorkflows(store).length + cappedWorkflows(store).length;

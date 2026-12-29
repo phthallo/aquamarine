@@ -1268,8 +1268,6 @@ describe("The ten-minute run", () => {
     vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
     const { server, store, start, press } = await begin({ today: "2026-11-01", preferences: { timezone: "America/New_York" }, changes: [task("a1", "Call the bank"), task("a2", "Pay rent")], needs: [question] });
     await start();
-    await press("Skip");
-    await press("Skip");
     await press("Tomorrow");
     await vi.waitFor(() => expect(server.state.snoozed).toEqual({ "question:r9": "2026-11-02" }));
     await refreshNeeds(store);
@@ -1315,13 +1313,9 @@ describe("The ten-minute run", () => {
   it("leaves out a card another device decides, and keeps one that arrives for the list", async () => {
     const { server, store, el, place, title, bar, start, press, key } = await begin({ changes: [task("a1", "Call the bank"), task("a2", "Pay rent")], needs: [question, { ...question, id: "r8", question: { text: "Which room?", options: [] } }] });
     await start();
-    await press("Skip");
-    expect(place()).toBe("2 of 4");
     server.state.needs = [question, { ...question, id: "r7", question: { text: "Which day?", options: [] } }];
     await refreshNeeds(store);
-    expect(place()).toBe("2 of 3");
-    expect(title()).toBe("Add task “Pay rent”");
-    await press("Skip");
+    expect(place()).toBe("1 of 3");
     expect(title()).toBe("Which project?");
     // The one on show, too.
     server.state.needs = server.state.needs.slice(1);
@@ -1523,15 +1517,14 @@ describe("The ten-minute run", () => {
   it("has no Tomorrow on this device's own question once its 7 days are nearly over", async () => {
     const { store, el, title, start, press } = await begin();
     const run = (id: string, day: string) => ({ id, status: "done", created_at: `${day}T09:00:00Z`, question: { text: `Which ${id}?`, options: [] } });
-    for (const [id, day] of [["room", "2026-11-02"], ["project", "2026-10-27"]]) store.ai.threads.push({ id: `t-${id}`, busy: false, runs: [run(id, day)] } as never);
+    for (const [id, day] of [["project", "2026-10-27"], ["room", "2026-11-02"]]) store.ai.threads.push({ id: `t-${id}`, busy: false, runs: [run(id, day)] } as never);
     store.changed();
     await start();
-    for (let i = 0; i < 6 && title() !== "Which room?"; i++) await press("Skip");
-    expect(title()).toBe("Which room?");
-    expect(buttonIn(el, "Tomorrow")).toBeTruthy();
-    await press("Skip");
     expect(title()).toBe("Which project?");
     expect(buttonIn(el, "Tomorrow")).toBeUndefined();
+    await press("Skip");
+    expect(title()).toBe("Which room?");
+    expect(buttonIn(el, "Tomorrow")).toBeTruthy();
   });
 
   it("stores a suggestion's Tomorrow without its words, and none where notes are encrypted", async () => {
@@ -2393,10 +2386,10 @@ describe("Needs you beside the timeline", () => {
     await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Add task ‘Renew the card’” Undo"]));
     expect(titles()).toEqual(["Add 2 tasks", "Add task “Water the plants”"]);
     await settle();
-    const tick = cards()[0].querySelector<HTMLInputElement>(".uc-tick")!;
-    tick.click();
-    const same = () => [tick.isConnected, tick.checked, lines()];
-    const kept = [true, false, ["Dismissed “Add task ‘Renew the card’” Undo"]];
+    const tick = () => el.querySelector<HTMLInputElement>(".uc-tick")!;
+    tick().click();
+    const same = () => [tick().checked, lines()];
+    const kept = [false, ["Dismissed “Add task ‘Renew the card’” Undo"]];
     button("Open Needs you")!.click();
     expect(same()).toEqual(kept);
     columns(false);
