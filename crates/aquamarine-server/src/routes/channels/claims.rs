@@ -1,0 +1,440 @@
+//! Claims: one agent's session holds a task for two hours after its last
+//! report, and every other is refused. Moving, closing, reassigning or deleting
+//! the task ends the claim, by triggers of the migration `create_channels`, so
+//! that every way to change a task does. A claim that ran out needs no job: it
+//! counts as none, and the next claim replaces it.
+use std::fmt::Write as _;
+
+use chrono::{NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use serde_json::{Value, json};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use sqlx::Connection as _;
+
+use super::{Draft, Who, key, open, place, post, project_of, refused, used};
+use crate::ApiError;
+use crate::changes::Changes;
+use crate::routes::tasks::{self, Stored, Ws};
+use crate::time;
+
+const LASTS: TimeDelta = TimeDelta::hours(2);
+/// How long an ended claim is told again to an agent that lost an answer.
+pub(crate) const RETOLD: TimeDelta = TimeDelta::hours(2);
+const NEXT: i64 = 1;
+const DOING: i64 = 2;
+
+const NOT_NEXT: &str = "Agents can take only tasks in Next, or tasks given to them. Ask the \
+     member to move this one to Next.";
+const NO_CLAIM: &str = "You have no claim with this id. A claim belongs to the `session` that \
+     made it, so send the same one.";
+
+#[derive(FromRow)]
+struct Claim {
+    id: Uuid,
+    task_id: Uuid,
+    project_id: Option<Uuid>,
+    holder_id: Uuid,
+    holder_name: String,
+    client: String,
+    session: String,
+    expires_at: NaiveDateTime,
+    ended_at: Option<NaiveDateTime>,
+    end_reason: Option<String>,
+    seen_change: i64,
+}
+
+/// `end_reason` also says why a claim counts as over that no one could end yet,
+/// because someone else had it locked (`end_project_claims`, `member_left`).
+const COLUMNS: &str = "id, task_id, project_id, holder_id, holder_name, client, session, \
+     expires_at, ended_at, seen_change, CASE WHEN ended_at IS NOT NULL THEN end_reason \
+       WHEN EXISTS (SELECT 1 FROM projects p WHERE p.id = task_claims.project_id \
+         AND p.archived_at IS NOT NULL) THEN 'archived' \
+       WHEN client <> '' AND NOT EXISTS (SELECT 1 FROM memberships m \
+         WHERE m.account_id = task_claims.account_id AND m.user_id = task_claims.holder_id) \
+         THEN 'left' END AS end_reason";
+
+impl Claim {
+    fn of(&self, who: &Who) -> bool {
+        self.holder_id == who.user && self.client == who.client && self.session == who.session
+    }
+
+    /// Why the claim is over, if it is.
+    fn over(&self) -> Option<&'static str> {
+        let reason = match (&self.ended_at, self.end_reason.as_deref()) {
+            (None, None) if self.expires_at > time::now() => return None,
+            (None, None) | (_, Some("expired")) => "it had no report for two hours",
+            (_, Some("closed")) => "someone closed the task",
+            (_, Some("moved")) => "someone moved the task",
+            (_, Some("assigned")) => "someone gave the task to somebody else",
+            (_, Some("project")) => "the task left the project",
+            (_, Some("archived")) => "the project was archived",
+            (_, Some("left")) => "its member left the workspace",
+            (_, Some("deleted")) => "the task was deleted",
+            (_, Some("finished")) => "you finished the task",
+            (_, Some("given_back")) => "you gave the task back",
+            _ => "it ended",
+        };
+        Some(reason)
+    }
+
+    fn holder(&self) -> String {
+        if self.client.is_empty() {
+            return self.holder_name.clone();
+        }
+        let mut name = format!("{}, signed in for {}", self.client, self.holder_name);
+        if !self.session.is_empty() {
+            let _ = write!(name, " (session {})", self.session);
+        }
+        name
+    }
+
+    fn json(&self, zone: Tz) -> Value {
+        json!({
+            "claim": self.id,
+            "task_id": self.task_id,
+            "until": time::json(self.expires_at, zone),
+        })
+    }
+}
+
+fn over(why: &str) -> ApiError {
+    refused(format!(
+        "Nothing was changed. This claim is over: {why}. Read the channel before you go on."
+    ))
+}
+
+/// Refuses while a task that `task` waits for is open. Its title is only for a
+/// token that reads tasks.
+async fn refuse_blocked(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    task: &Stored,
+) -> Result<(), ApiError> {
+    let open = tasks::open_blockers(conn, account, &task.f.blocked_by).await?;
+    if open.is_empty() {
+        return Ok(());
+    }
+    let names = if who.reads_tasks {
+        open.join(", ")
+    } else {
+        "another task".to_string()
+    };
+    Err(refused(format!(
+        "Nothing was changed. This task waits for {names}. Finish that first."
+    )))
+}
+
+/// Gives `task` to `who`, after `lock`, and moves it to Doing. The same
+/// session asking again gets the claim it has, for two hours more.
+pub(crate) async fn claim(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    who: &Who,
+    task: &str,
+) -> Result<Value, ApiError> {
+    let account = ws.account_id;
+    // Two claims at the same moment follow each other here.
+    let before = tasks::find_for_update(conn, ws, task).await?;
+    let channel = open(conn, account, &key(before.f.project_id), true).await?;
+    let held: Option<Claim> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_claims WHERE task_id = $1 AND ended_at IS NULL FOR UPDATE"
+    ))
+    .bind(before.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let until = time::now() + LASTS;
+    let mut lapsed = false;
+    if let Some(held) = held {
+        if held.over().is_some() {
+            lapsed = true;
+            sqlx::query(
+                "UPDATE task_claims SET ended_at = $2, end_reason = 'expired' WHERE id = $1",
+            )
+            .bind(held.id)
+            .bind(time::now())
+            .execute(&mut *conn)
+            .await?;
+        } else if held.of(who) {
+            let mut answer = extend(conn, held.id, ws.zone).await?;
+            answer["already_yours"] = json!(true);
+            return Ok(answer);
+        } else {
+            return Err(refused(format!(
+                "Nothing was changed. {} has this task until {}. Take another one, or write to \
+                 them in the channel.",
+                held.holder(),
+                time::json(held.expires_at, ws.zone)
+            )));
+        }
+    }
+    let given = who.kind == "agent" && before.f.assignee_id == Some(who.user);
+    let next = before.f.board_column == Some(NEXT);
+    if before.closed() || !(next || given || lapsed) {
+        return Err(refused(NOT_NEXT));
+    }
+    refuse_blocked(conn, account, who, &before).await?;
+    // The changes up to here are not news to the agent, and its own never are.
+    let seen: Option<i64> =
+        sqlx::query_scalar("SELECT max(id) FROM changes WHERE account_id = $1 AND record_id = $2")
+            .bind(account)
+            .bind(before.id)
+            .fetch_one(&mut *conn)
+            .await?;
+    to_column(conn, changes, ws, &before, DOING).await?;
+    let made: Claim = sqlx::query_as(&format!(
+        "INSERT INTO task_claims (account_id, project_id, task_id, holder_id, holder_name, \
+         client, session, created_at, expires_at, seen_change) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {COLUMNS}"
+    ))
+    .bind(account)
+    .bind(channel.project)
+    .bind(before.id)
+    .bind(who.user)
+    .bind(&who.name)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(time::now())
+    .bind(until)
+    .bind(seen.unwrap_or(0))
+    .fetch_one(&mut *conn)
+    .await?;
+    place(conn, &channel, who).await?;
+    Ok(made.json(ws.zone))
+}
+
+async fn to_column(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    before: &Stored,
+    column: i64,
+) -> Result<(), ApiError> {
+    if before.f.board_column == Some(column) {
+        return Ok(());
+    }
+    let mut task = before.clone();
+    task.f.board_column = Some(column);
+    tasks::save(conn, changes, ws, before, task, None).await?;
+    Ok(())
+}
+
+async fn extend(conn: &mut PgConnection, id: Uuid, zone: Tz) -> Result<Value, ApiError> {
+    let claim: Claim = sqlx::query_as(&format!(
+        "UPDATE task_claims SET expires_at = $2 WHERE id = $1 RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(time::now() + LASTS)
+    .fetch_one(conn)
+    .await?;
+    Ok(claim.json(zone))
+}
+
+/// What a holder does with its claim.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Step {
+    Report,
+    Finish,
+    GiveBack,
+}
+
+/// The claim `id` when it is `who`'s, also one that is over.
+async fn own(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    id: Uuid,
+    lock: &str,
+) -> Result<Claim, ApiError> {
+    let found: Option<Claim> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_claims WHERE account_id = $1 AND id = $2 {lock}"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    found
+        .filter(|claim| claim.of(who))
+        .ok_or_else(|| refused(NO_CLAIM))
+}
+
+/// Reports on, finishes or gives back the task of claim `id`, after `lock`,
+/// and posts `text`, if any, in the task's thread. A claim that is over
+/// changes nothing, unless the same step ended it: then the answer was lost.
+/// The step goes through when the text can't be posted, also while the channel
+/// is off.
+pub(crate) async fn step(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    who: &Who,
+    id: Uuid,
+    step: Step,
+    text: Option<Draft>,
+) -> Result<Value, ApiError> {
+    let account = ws.account_id;
+    let claim = own(conn, account, who, id, "").await?;
+    let ends = match step {
+        Step::Report => None,
+        Step::Finish => Some("finished"),
+        Step::GiveBack => Some("given_back"),
+    };
+    let done =
+        |claim: &Claim| json!({ "claim": claim.id, "task_id": claim.task_id, "ended": ends });
+    if let Some(why) = claim.over() {
+        if ends.is_some() && claim.end_reason.as_deref() == ends {
+            return Ok(done(&claim));
+        }
+        return Err(over(why));
+    }
+    let task = claim.task_id.to_string();
+    tasks::lock_for_move(conn, ws, &task, None, step == Step::Finish).await?;
+    let before = match tasks::find_for_update(conn, ws, &task).await {
+        Err(error) if error.status() == axum::http::StatusCode::NOT_FOUND => {
+            return Err(over("the task was deleted"));
+        }
+        found => found?,
+    };
+    // Held, so that archiving the project waits.
+    let project = project_of(conn, account, &key(claim.project_id)).await;
+    // A member may have ended it while this waited.
+    let claim = own(conn, account, who, id, "FOR UPDATE").await?;
+    if let Some(why) = claim.over() {
+        return Err(over(why));
+    }
+    project?;
+    let mut answer = match ends {
+        None => extend(conn, id, ws.zone).await?,
+        Some(reason) => {
+            if step == Step::Finish {
+                refuse_blocked(conn, account, who, &before).await?;
+            }
+            sqlx::query(
+                "UPDATE task_claims SET ended_at = $2, end_reason = $3, told = true WHERE id = $1",
+            )
+            .bind(id)
+            .bind(time::now())
+            .bind(reason)
+            .execute(&mut *conn)
+            .await?;
+            if step == Step::Finish {
+                tasks::complete_task(conn, changes, ws, &before).await?;
+            } else {
+                to_column(conn, changes, ws, &before, NEXT).await?;
+            }
+            done(&claim)
+        }
+    };
+    if let Some(mut draft) = text {
+        draft.thread = Some(before.id);
+        match say(conn, ws, who, &claim, draft).await {
+            Ok(message) => answer["message_id"] = message["id"].clone(),
+            Err(error) if error.status().is_client_error() => {
+                answer["text_not_posted"] = error.body()["error"].clone();
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    used(conn, account, who).await?;
+    Ok(answer)
+}
+
+/// Posts `draft` in the channel of `claim`. A refusal leaves nothing behind.
+async fn say(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    who: &Who,
+    claim: &Claim,
+    draft: Draft,
+) -> Result<Value, ApiError> {
+    let account = ws.account_id;
+    let mut tx = conn.begin().await?;
+    let posted = match open(&mut tx, account, &key(claim.project_id), true).await {
+        Ok(channel) => post(&mut tx, account, &channel, who, draft, ws.zone).await,
+        Err(error) => Err(error),
+    };
+    match posted {
+        Ok((message, _)) => {
+            tx.commit().await?;
+            Ok(message)
+        }
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
+        }
+    }
+}
+
+/// What happened to the tasks of `who` since it was last told: a claim that
+/// ended, or fields that someone else changed. Each is told once, but a claim
+/// that ended after `again` is told in any case. A claim that someone is
+/// changing is left for the next look, because waiting for it here could make
+/// their change fail.
+pub(crate) async fn news(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    again: Option<NaiveDateTime>,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let claims: Vec<Claim> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_claims WHERE account_id = $1 AND holder_id = $2 \
+         AND client = $3 AND session = $4 \
+         AND (NOT told OR COALESCE(ended_at, expires_at) > $5) \
+         ORDER BY id FOR UPDATE SKIP LOCKED"
+    ))
+    .bind(account)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(again)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut news = Vec::new();
+    for claim in claims {
+        if let Some(why) = claim.over() {
+            // One that only ran out stays open, so that the task can be taken.
+            sqlx::query(
+                "UPDATE task_claims SET told = true, end_reason = $2, \
+                 ended_at = CASE WHEN $2 = 'archived' THEN COALESCE(ended_at, $3) ELSE ended_at END \
+                 WHERE id = $1",
+            )
+            .bind(claim.id)
+            .bind(&claim.end_reason)
+            .bind(time::now())
+            .execute(&mut *conn)
+            .await?;
+            news.push(json!({
+                "claim": claim.id, "task_id": claim.task_id, "ended": true, "why": why,
+            }));
+            continue;
+        }
+        let (last, fields): (Option<i64>, Option<Vec<String>>) = sqlx::query_as(
+            "SELECT max(c.id), array_agg(DISTINCT f::text) FROM changes c, unnest(c.fields) f \
+             WHERE c.account_id = $1 AND c.record_id = $2 AND c.id > $3 AND c.record_type = 'Task' \
+             AND ((c.caller = $4 OR c.origin = 'mcp' AND c.client = $4) \
+             AND c.writer_identity_id = \
+               (SELECT identity_id FROM users WHERE id = $5)) IS NOT TRUE",
+        )
+        .bind(account)
+        .bind(claim.task_id)
+        .bind(claim.seen_change)
+        .bind(&who.client)
+        .bind(who.user)
+        .fetch_one(&mut *conn)
+        .await?;
+        if let (Some(last), Some(fields)) = (last, fields) {
+            sqlx::query("UPDATE task_claims SET seen_change = $2 WHERE id = $1")
+                .bind(claim.id)
+                .bind(last)
+                .execute(&mut *conn)
+                .await?;
+            news.push(json!({
+                "claim": claim.id, "task_id": claim.task_id, "ended": false, "changed": fields,
+            }));
+        }
+    }
+    Ok(news)
+}
