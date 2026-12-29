@@ -717,8 +717,8 @@ async fn save(
         sqlx::query(&format!(
             "INSERT INTO facts (account_id, user_id, subject, relation, value, value_key, \
                starts_on, ends_on, said_on, page_id, line_key, paragraph, place, quote, made_by, sure, \
-               is_change, created_at) \
-             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'rule', $15, $16, $17 \
+               is_change, is_guess, created_at) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'rule', $15, $16, $17, $18 \
              WHERE (SELECT count(*) FROM facts WHERE page_id = $10) < {A_NOTE} \
              AND (SELECT count(*) FROM facts WHERE user_id = $2 AND account_id = $1) < {A_MEMBER}"
         ))
@@ -738,6 +738,7 @@ async fn save(
         .bind(one.line.line.said.trim())
         .bind(one.fact.sure)
         .bind(one.fact.is_change)
+        .bind(one.fact.is_guess)
         .bind(time::now())
         .execute(&mut *conn)
         .await?;
@@ -863,6 +864,8 @@ struct Row {
     said_on: NaiveDate,
     sure: bool,
     is_change: bool,
+    is_guess: bool,
+    user_id: Uuid,
     quote: String,
     page_id: Uuid,
     title: String,
@@ -879,7 +882,7 @@ pub(crate) async fn of(
 ) -> Result<Vec<(Value, bool)>, sqlx::Error> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
         "SELECT f.relation, f.value, f.value_key, f.starts_on, f.ends_on, f.said_on, f.sure, \
-           f.is_change, f.quote, f.page_id, p.title \
+           f.is_change, f.is_guess, f.user_id, f.quote, f.page_id, p.title \
          FROM facts f JOIN pages p ON p.id = f.page_id \
          JOIN fact_lines l ON l.page_id = f.page_id AND l.paragraph = f.paragraph \
          WHERE f.account_id = $1 AND f.subject = ANY($2) AND {READABLE} \
@@ -890,6 +893,16 @@ pub(crate) async fn of(
     .bind(subjects)
     .fetch_all(conn)
     .await?;
+    // What someone says they live in or work at is a place or an employer.
+    let told: HashSet<(Uuid, &str, &str)> = rows
+        .iter()
+        .filter(|row| row.sure && !row.is_guess)
+        .map(|row| (row.user_id, &*row.relation, &*row.value_key))
+        .collect();
+    let sure = |row: &Row| {
+        let key = (row.user_id, &*row.relation, &*row.value_key);
+        row.sure && (!row.is_guess || told.contains(&key))
+    };
     let said = rows.iter().map(|row| facts::Said {
         relation: &row.relation,
         value: &row.value,
@@ -899,7 +912,7 @@ pub(crate) async fn of(
         said_on: row.said_on,
         // The day of the note, and not one that it began on.
         noted: !row.is_change && row.starts_on.is_some_and(|on| on.to_string() == row.title),
-        sure: row.sure,
+        sure: sure(row),
         is_change: row.is_change,
     });
     let said: Vec<facts::Said> = said.collect();

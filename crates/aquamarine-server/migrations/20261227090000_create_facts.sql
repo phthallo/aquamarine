@@ -24,6 +24,8 @@ CREATE TABLE facts (
   made_by text NOT NULL CHECK (made_by IN ('rule', 'model')),
   sure boolean NOT NULL,
   is_change boolean NOT NULL,
+  -- The value may be no place or employer, unless another line tells.
+  is_guess boolean NOT NULL,
   created_at timestamp(6) without time zone NOT NULL,
   CHECK (num_nonnulls(page_id, run_id) = 1)
 );

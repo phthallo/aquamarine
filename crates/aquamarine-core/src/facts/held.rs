@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 
 /// The relations of which only one value can hold at a time.
-const ONLY_ONE: [&str; 4] = ["lives_in", "birthday", "led_by", "due_on"];
+const ONLY_ONE: [&str; 5] = ["lives_in", "birthday", "led_by", "due_on", "status"];
 
 /// The relations that a newer fact can upset, such as the gym of someone who
 /// moved. What isn't in here is never marked.
@@ -105,12 +105,15 @@ pub fn held(said: &[Said], today: NaiveDate) -> Vec<Held> {
             let (sure, unsure): (Vec<usize>, Vec<usize>) =
                 rows.into_iter().partition(|at| said[*at].sure);
             let sure = only_one(said, sure, today);
-            let mut other = only_one(said, unsure, today);
+            let mut other = beside(said, by_value(said, unsure), today);
             other.retain(|one| !sure.iter().any(|is| said[is.at].key == said[one.at].key));
             found.extend(sure.into_iter().chain(other));
             continue;
         }
-        for rows in by_value(said, rows) {
+        for mut rows in by_value(said, rows) {
+            if rows.iter().any(|at| said[*at].sure) {
+                rows.retain(|at| said[*at].sure);
+            }
             let ended = ended(said, &rows, today);
             // Someone who is back isn't told as having been away.
             if ended.is_none() || relation != "away" {
@@ -275,11 +278,17 @@ fn only_one(said: &[Said], rows: Vec<usize>, today: NaiveDate) -> Vec<Held> {
         found.push(fact);
     }
     groups.extend(by_value(said, stays));
-    for group in groups {
+    found.extend(beside(said, groups, today));
+    found
+}
+
+/// The facts of `groups` that end no other and are ended by none.
+fn beside(said: &[Said], groups: Vec<Vec<usize>>, today: NaiveDate) -> Vec<Held> {
+    let fact = |group: Vec<usize>| {
         let end = ended(said, &group, today);
         let mut fact = one(said, &group, end.map_or(When::Now, |_| When::Before));
         fact.to = end.or(fact.to.filter(|to| *to >= today));
-        found.push(fact);
-    }
-    found
+        fact
+    };
+    groups.into_iter().map(fact).collect()
 }
