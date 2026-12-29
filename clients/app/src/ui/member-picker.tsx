@@ -10,13 +10,13 @@ const NONE = "none"
 export type PickedMember = { user_id: string; name: string; you?: boolean }
 
 // Picks one member of a workspace, one of its agents, or nobody. `value` is
-// a user id, or "" for nobody; someone no longer in the lists shows as
+// a user id, or "" for nobody, which needs the words `none`; someone no longer in the lists shows as
 // "Former member".
-export const MemberPicker = (props: { id: string; label: string; none: string; members: readonly PickedMember[]; agents?: readonly PickedMember[]; value: string; onChange: (userId: string) => void }) => {
+export const MemberPicker = (props: { id: string; label: string; none?: string; members: readonly PickedMember[]; agents?: readonly PickedMember[]; value: string; onChange: (userId: string) => void }) => {
   const nameOf = (m: PickedMember) => (m.you ? `${m.name} (you)` : m.name)
   const agents = () => props.agents ?? []
   const current = () => {
-    if (!props.value) return props.none
+    if (!props.value) return props.none ?? ""
     const member = [...props.members, ...agents()].find((m) => m.user_id === props.value)
     return member ? nameOf(member) : "Former member"
   }
@@ -36,8 +36,10 @@ export const MemberPicker = (props: { id: string; label: string; none: string; m
               <For each={agents()}>{(m) => <DropdownMenuRadioItem value={m.user_id} closeOnSelect>{m.name}</DropdownMenuRadioItem>}</For>
             </DropdownMenuGroup>
           </Show>
-          <DropdownMenuSeparator />
-          <DropdownMenuRadioItem value={NONE} closeOnSelect>{props.none}</DropdownMenuRadioItem>
+          <Show when={props.none}>
+            <DropdownMenuSeparator />
+            <DropdownMenuRadioItem value={NONE} closeOnSelect>{props.none}</DropdownMenuRadioItem>
+          </Show>
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
