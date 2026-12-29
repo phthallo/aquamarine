@@ -2,7 +2,7 @@
 
 ## Summary
 
-A window less than 768 px wide is a narrow window. The sidebar becomes a drawer that slides over the content, a top bar appears with a menu button, the shown screen's name, the notifications bell, a search button and a More button, a bottom bar holds Today, Lists, Capture, Calendar and Notes, and the panes are shown one at a time, picked from the name in the top bar instead of being tiled. The content runs to the screen's edges with no panel frame. Widening the window back restores the tiled layout exactly, because the choice of pane is not saved.
+A window less than 768 px wide is a narrow window. The sidebar becomes a drawer that slides over the content, a top bar appears with a menu button, the shown screen's name, the notifications bell, a search button and a More button, a bottom bar holds Today, Lists, Channels, Capture, Calendar and Notes, and the panes are shown one at a time, picked from the name in the top bar instead of being tiled. The content runs to the screen's edges with no panel frame. Widening the window back restores the tiled layout exactly, because the choice of pane is not saved.
 
 Inside panes and dashboard cards, content adapts to the size of its own tile, not to the window. Tile sizes are in [panes and widgets](panes-and-widgets.md) and [today dashboard](../today/today-dashboard.md#modifiers). Narrow is a property of the window; compact is a property of a tile. A tile can be compact in a wide window.
 
@@ -41,7 +41,7 @@ The drawer opens with the menu button, labelled "Open sidebar". It slides in ove
 - An open note is named "Notes" in the bar; the note's title is its page's own heading. A page heading that only repeats the bar's name (such as "Today" on today's timeline, or an extension view's name) is kept for screen readers but not shown. A heading that adds to it, such as a date range or a settings section, is shown smaller.
 - The content has no panel frame: no gap, border or rounded corners around it. List rows are at least 44 px tall.
 - In the Android app the app's colours run behind the system's status and navigation bars. Bars, sheets, dialogs, notes, and the sign-in and setup screens keep their text and buttons clear of both, and of a camera cutout when the phone is held sideways. While the keyboard is open it covers the navigation bar, so no room is kept for that. A tablet in the wide layout does the same around the whole window.
-- The bottom bar holds Today, Lists, Capture, Calendar and Notes. Capture docks Today's tray at the bottom of the page ([quick capture](quick-capture.md)).
+- The bottom bar holds Today, Lists, Channels, Capture, Calendar and Notes. Capture docks Today's tray at the bottom of the page ([quick capture](quick-capture.md)).
 - The notifications bell has a badge of the unread count ("9+" past nine). It and the palette entry "Notifications" open the list as a full-screen sheet ([notifications](notifications.md)).
 - The More button's sheet starts with the sidebar's Extensions section, in the same order: "Collections", the collections that have a link of their own, and the other extension views ([sidebar](sidebar.md)). Under a line come AI, Focus, Activity, "Workflows and agents", Routines, Unscheduled and Settings, then the open tabs, sync status and Sign out.
 - Sync problems show as a strip under the top bar ([sync status](sync-status.md)); there is no footer.
