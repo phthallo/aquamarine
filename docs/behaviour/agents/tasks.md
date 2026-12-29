@@ -20,7 +20,7 @@ Standing agents in `community/agents/tasks/` that watch the member's tasks and t
 - **Moved:** changed 3 or more times in their due day or time. Moves are read from the change log, which keeps 90 days. Close-out's moves count too: a task moved to tomorrow three evenings running is stuck.
 - **Idle:** 14 or more days past due and untouched for 14 days.
 
-A flag whose task is no longer stuck goes. Needs you shows each flagged task in the Stuck detector's group, above its change sets: the title, which opens the task, then "Moved 4 times · due 12 Dec" or "Overdue since 2 Dec", then:
+A flag whose task is no longer stuck goes. Needs you shows each flagged task as a card, by due date: the title, which opens the task, then "Moved 4 times · due 12 Dec" or "Overdue since 2 Dec", then:
 
 - **Split** (the filled button): asks the member's model for 2 to 5 subtasks, the first a step of about 15 minutes. They wait as one change set of the Stuck detector, which takes the card's place. Hidden while AI is off, and for a subtask, which can't have subtasks.
 - **Give to agent**: assigns the task to one of the member's agents.
@@ -77,7 +77,7 @@ The task quotes the promise, so on Suggest it waits as a suggestion on that line
 
 > Hi Maya, just checking in on "Contract back from Maya". Any news?
 
-The draft shows in Needs you, in Waiting-on's group: the task, "Waiting on Maya Okafor", the words, then **Copy** (filled) and **Mark sent**. Nothing is ever sent from Aquamarine. Mark sent logs a message with the person in People (sealed on the device where People is encrypted), and a new follow-up comes only after the task waits 3 more days. Resuming or finishing the task drops its draft.
+The draft shows in Needs you, on a card from Waiting-on: the task, "Waiting on Maya Okafor", the words, then **Copy** (filled) and **Mark sent**. Nothing is ever sent from Aquamarine. Mark sent logs a message with the person in People (sealed on the device where People is encrypted), and a new follow-up comes only after the task waits 3 more days. Resuming or finishing the task drops its draft.
 
 The draft is not written into the person's note: it is a message the member may never send, and People keeps what happened, which Mark sent records.
 

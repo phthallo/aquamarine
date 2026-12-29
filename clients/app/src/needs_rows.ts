@@ -6,6 +6,7 @@ import type { AiAction } from "./types";
 import { askText } from "./browser_task";
 import { oldInstruction } from "./screens/ai_args";
 import { hostFor } from "./extensions/hosts";
+import { kindsOf, kindSummary } from "./ai_session";
 import { eventTimes, timePassed } from "./event_times";
 import { pageOf } from "./filing";
 import { fmtDay, noteTitle } from "./format";
@@ -13,8 +14,8 @@ import { conversationOf, titleOf } from "./reply_send";
 import { followUps, stuckTasks } from "./task_agents";
 import { dayOf } from "./zone";
 import {
-  answersMessage, asksToAnswer, browserNeeds, burstTitle, cardKey, heldSets, isTalk, laterKey, openQuestions, ownerOf, PEOPLE, proposalSets, remoteQuestions, setTitle, todayOf, workflowsToStart,
-  type RemoteQuestion
+  answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, heldSets, isTalk, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, setTitle, todayOf, workflowRef, workflowsToStart,
+  type AgentRef, type PausedWorkflow, type RemoteQuestion, type ToStart
 } from "./needs";
 
 export type Mark = "ai" | "workflow" | "agent" | "client" | "browser" | "message" | "booking" | "extension" | "journal" | "note" | "people";
@@ -24,6 +25,9 @@ export const noteName = (store: Store, id: string) => {
   const page = pageOf(store, id);
   return page ? noteTitle(page) : "a note";
 };
+
+const dayAt = (store: Store, at: string) => fmtDay(dayOf(new Date(at), store.timezone), todayOf(store));
+export const askedOn = (store: Store, w: Pick<ToStart, "at">) => `Asked ${dayAt(store, w.at)}`;
 
 // Who gets the answer to a question.
 export const askerOf = (q: Pick<RemoteQuestion, "workflow_name">) => q.workflow_name ?? "AI";
@@ -44,20 +48,35 @@ function markOf(action: AiAction): Mark {
   return owner ? (owner.workflow ? "workflow" : "agent") : action.client ? "client" : "ai";
 }
 
+// "Claude wants to complete 26 more tasks", over the changes of a client that
+// is over its limit; of more than one kind, "… wants to make 5 more changes:
+// add 4 tasks and delete an event".
+function burstTitle(actions: AiAction[]): string {
+  const n = actions.length;
+  const wants = `${actions[0].client} wants to`;
+  const kinds = kindsOf(actions);
+  const [kind] = kinds;
+  const known = kinds.every((k) => k.verb !== "Accept");
+  if (known && kind.n === n) return `${wants} ${kind.verb.toLowerCase()} ${n} more ${n === 1 ? kind.noun : kind.many}`;
+  const what = kindSummary(actions);
+  return `${wants} make ${n} more ${n === 1 ? "change" : "changes"}${known ? `: ${what.charAt(0).toLowerCase()}${what.slice(1)}` : ""}`;
+}
+
+// Whose change it is.
+export const sourceOf = (action: AiAction) => ownerOf(action)?.name ?? action.client ?? "AI";
+
 function fromOf(action: AiAction): string {
-  const name = ownerOf(action)?.name ?? action.client;
-  if (name) return `From ${name}`;
+  if (ownerOf(action) || action.client) return `From ${sourceOf(action)}`;
   if (action.memory) return action.memory.note ? `From ${action.memory.note.title}` : "From your notes";
   return action.run_id ? "From your AI conversation" : "From AI";
 }
 
 function setWhy(store: Store, action: AiAction): string {
-  const day = (at: Date) => fmtDay(dayOf(at, store.timezone), todayOf(store));
   if (action.booking) {
     const { start } = eventTimes(store, action);
     if (timePassed(store, action, Date.now())) return "This time has passed";
     if (!start) return action.booking;
-    const on = day(start), at = store.clock(start.toISOString());
+    const on = dayAt(store, start.toISOString()), at = store.clock(start.toISOString());
     return `Answer by ${on === "today" ? at : `${on} at ${at}`}`;
   }
   // The service is asked who it goes to as the card or its row first shows.
@@ -72,10 +91,9 @@ function setWhy(store: Store, action: AiAction): string {
 export function needRows(store: Store): Map<string, NeedRow> {
   const rows = new Map<string, NeedRow>();
   const today = todayOf(store);
-  const dayAt = (at: string) => fmtDay(dayOf(new Date(at), store.timezone), today);
   const host = hostFor(store);
   for (const set of proposalSets(store)) rows.set(cardKey.changes(set), { title: setLabel(store, set), why: setWhy(store, set[0]), mark: markOf(set[0]) });
-  for (const set of heldSets(store)) rows.set(heldKey(set), { title: setLabel(store, set), why: `Held back from ${ownerOf(set[0])?.name ?? "AI"}`, mark: markOf(set[0]) });
+  for (const set of heldSets(store)) rows.set(heldKey(set), { title: setLabel(store, set), why: `Held back from ${sourceOf(set[0])}`, mark: markOf(set[0]) });
   for (const run of openQuestions(store)) rows.set(laterKey.question(run.id), { title: run.question!.text, why: "AI is waiting", mark: "ai" });
   for (const q of remoteQuestions(store)) {
     // No run goes on with the answer to one about the member or a goal, or
@@ -86,14 +104,14 @@ export function needRows(store: Store): Map<string, NeedRow> {
   for (const b of browserNeeds(store)) rows.set(cardKey.browser(b), { title: b.browser.title || askText(b.browser.waiting[0]!), why: "Your browser task is waiting", mark: "browser" });
   for (const f of followUps(store)) {
     const paused = store.tasks.get(f.task_id)?.paused_at;
-    rows.set(cardKey.followUp(f), { title: f.title || "Untitled", why: f.person && paused ? `No reply from ${f.person} since ${dayAt(paused)}` : `From ${f.agent?.name ?? "AI"}`, mark: "agent" });
+    rows.set(cardKey.followUp(f), { title: f.title || "Untitled", why: f.person && paused ? `No reply from ${f.person} since ${dayAt(store, paused)}` : `From ${f.agent?.name ?? "AI"}`, mark: "agent" });
   }
   for (const s of stuckTasks(store)) {
-    const why = s.due_on ? `${s.due_on < today ? "Overdue since" : "Due"} ${fmtDay(s.due_on, today)}` : s.reason === "moved" ? `Moved ${s.moves} times` : `Stuck since ${dayAt(s.flagged_at)}`;
+    const why = s.due_on ? `${s.due_on < today ? "Overdue since" : "Due"} ${fmtDay(s.due_on, today)}` : s.reason === "moved" ? `Moved ${s.moves} times` : `Stuck since ${dayAt(store, s.flagged_at)}`;
     rows.set(cardKey.stuck(s), { title: s.title || "Untitled", why, mark: "agent" });
   }
-  for (const w of workflowsToStart(store)) rows.set(laterKey.start(w), { title: `Run ${w.workflow_name}`, why: `Asked ${dayAt(w.at)}`, mark: "workflow" });
-  for (const o of host?.trayRows(today) ?? []) rows.set(laterKey.offer(o), { title: o.text, why: `From ${o.extensionName}`, mark: "extension" });
+  for (const w of workflowsToStart(store)) rows.set(laterKey.start(w), { title: `Run ${w.workflow_name}`, why: askedOn(store, w), mark: "workflow" });
+  for (const o of offersOf(store)) rows.set(laterKey.offer(o), { title: o.text, why: `From ${o.extensionName}`, mark: "extension" });
   const people = host?.peopleProposals(today) ?? [];
   if (people.length) rows.set(PEOPLE, { title: "Add to People", why: people[0].question ? `From “${people[0].question}”` : "From your answer", mark: "people" });
   const chat = store.captureChat;
@@ -104,3 +122,15 @@ export function needRows(store: Store): Map<string, NeedRow> {
 }
 
 export const heldKey = (set: AiAction[]) => `held:${cardKey.changes(set)}`;
+
+// What only needs knowing, by agent or workflow: the sets the Reviewer held
+// back from it, and its workflows paused or stopped at the AI limit.
+export interface AgentStatus { agent: AgentRef; held: AiAction[][]; paused: PausedWorkflow[]; capped: PausedWorkflow[] }
+export function agentStatus(store: Store): AgentStatus[] {
+  const all = new Map<string, AgentStatus>();
+  const of = (agent: AgentRef) => all.get(agent.id) ?? all.set(agent.id, { agent, held: [], paused: [], capped: [] }).get(agent.id)!;
+  for (const set of heldSets(store)) of(ownerOf(set[0]) ?? { id: "", name: "AI" }).held.push(set);
+  for (const w of pausedWorkflows(store)) of(w.agent ?? workflowRef(w.workflow_name)).paused.push(w);
+  for (const w of cappedWorkflows(store)) of(w.agent ?? workflowRef(w.workflow_name)).capped.push(w);
+  return [...all.values()];
+}

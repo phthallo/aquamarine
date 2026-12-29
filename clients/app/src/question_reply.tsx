@@ -1,8 +1,8 @@
-// Answers to the questions the AI asked, typed in Today's box or in the
-// question's card (screens/needs_you.tsx). Loaded with Needs you.
+// Answers to the questions the AI asked, typed in Today's box or picked in
+// the question's card (screens/needs_you.tsx). Loaded with Needs you.
 import { createSignal, Show, untrack, type Accessor, type Signal } from "solid-js";
 import { Superseded } from "./api";
-import { awake, dropRemoteQuestion, GONE, laterDismissed, laterKey, questionsRead, remoteQuestions, replyOwner, setTrayAnswering, trayAnswering, typedReplies, waitingQuestions, type RemoteQuestion, type Saved, type Unsaved } from "./needs";
+import { awake, dropRemoteQuestion, GONE, laterDismissed, laterKey, listShown, questionsRead, quoteTitle, remoteQuestions, replyOwner, setTrayAnswering, showCard, todayTab, trayAnswering, typedReplies, waitingQuestions, type RemoteQuestion, type Saved, type Unsaved } from "./needs";
 import { nextTask } from "./next_task";
 import { errorText, notice, undoNote } from "./notify";
 import { isDrawn } from "./one_place";
@@ -35,17 +35,6 @@ export async function answerQuestion(store: Store, q: RemoteQuestion, text: stri
   return true;
 }
 
-// A Needs you on screen. `answered` is asked for before the answer is sent,
-// and called once it is, when another card may show.
-interface List { root: () => HTMLElement; shown: () => boolean; answered: (q: RemoteQuestion) => (done: true | Saved) => void }
-export const lists = new Set<List>();
-const listShown = () => [...lists].find((l) => l.shown());
-
-const trayOf = (el: Element) => el.closest(".today-timeline")?.querySelector<HTMLElement>(":scope > .today-tray");
-// Whether the card `el` has Today's box beside or under it. The full list
-// hides the box until it answers.
-export const hasBox = (el: Element) => { const tray = trayOf(el); return !!tray && (tray.hidden || isDrawn(tray)); };
-
 export interface Reply {
   owner: string | null;
   busy: Signal<boolean>;
@@ -58,12 +47,16 @@ export interface Reply {
   done: (sent: string) => void;
   // The words go and the box is the note's.
   drop: () => void;
-  // Turns the box beside the card `from` to the question. False where none
-  // can be shown.
-  open: (from: Element) => boolean;
+  // Why the question no longer waits, while its card stays for the words.
+  gone: Accessor<string | undefined>;
+  // Turns Today's box to the question.
+  turn: () => void;
 }
 
 const replies = new Map<string, Reply>();
+
+// Whether words are typed for the question `id`.
+export const hasWords = (id: string) => !!replies.get(id)?.words[0]().trim();
 
 // The reply to `q`, one for each question, so that its cards and the box have
 // the same words. They are in `typedReplies` until the answer is saved.
@@ -129,14 +122,14 @@ export function replyTo(store: Store, q: RemoteQuestion): Reply {
   const box: TrayAnswer = {
     get question() { return <>{title}<Show when={shared}><br />{shared}</Show></>; },
     label: `Reply: ${title} ${shared}`.trim(),
-    placeholder: "Reply",
+    placeholder: `Reply to ${q.workflow_name ?? "AI"}`,
     text: [words, type],
     error: () => gone() ?? refused() ?? (unsaved() && <>Not saved. {unsaved()!.why}<Show when={unsaved()!.page}>{(page) => <>{" "}<Button variant="link" size="sm" class="h-auto p-0" onClick={() => { location.hash = `#/page/${page()}`; }}>Open it</Button></>}</Show></>),
     async send(text) {
       if (busy() || gone()) return false;
       const { generation } = store;
       const list = listShown();
-      const said = list?.answered(q);
+      const said = list?.decided(laterKey.question(id));
       setBusy(true);
       setRefused(null);
       // The box is empty while they are sent.
@@ -149,7 +142,7 @@ export function replyTo(store: Store, q: RemoteQuestion): Reply {
         // The full list hides the box, which had the focus.
         const at = document.activeElement;
         if (at instanceof HTMLElement && !isDrawn(at)) at.blur();
-        if (said && list!.shown()) said(made);
+        if (said && list!.shown()) made === true ? said(`Answered ${quoteTitle(title)}`) : said(made.text, made.undo);
         else if (made !== true) undoNote(made.text, made.undo);
         return true;
       } catch (e) {
@@ -157,16 +150,11 @@ export function replyTo(store: Store, q: RemoteQuestion): Reply {
         const why = `Not sent: ${errorText(e)}`;
         setRefused(why);
         const trays = [...document.querySelectorAll(".today-timeline > .today-tray")].some(isDrawn);
-        if (!answering() || !trays) notice({ kind: "failed", text: why, action: { label: "Open reply", run: () => { if (store.stale(generation)) return; turn(); if (!trays) location.hash = "#/today"; } } });
+        if (!answering() || !trays) notice({ kind: "failed", text: why, action: { label: "Open reply", run: () => { if (store.stale(generation)) return; if (todayTab() === "needs") return showCard(laterKey.question(id)); turn(); if (!trays) location.hash = "#/today"; } } });
         return false;
       } finally { setBusy(false); }
     },
-    cancel() {
-      setTrayAnswering(null);
-      const card = listShown()?.root().querySelector<HTMLElement>(`[data-question="${id}"]`);
-      const tray = card && trayOf(card);
-      if (tray && !isDrawn(tray)) card.querySelector<HTMLElement>("[data-key='e']")?.focus();
-    }
+    cancel: () => setTrayAnswering(null)
   };
   const turn = () => {
     setTyped(!!untrack(words).trim());
@@ -188,15 +176,7 @@ export function replyTo(store: Store, q: RemoteQuestion): Reply {
     setTrayAnswering({ extensionId: "", id, answer });
   };
   const reply: Reply = {
-    owner, busy: [busy, setBusy], words: [words, type], unsaved, full, done, drop,
-    open(from) {
-      const tray = trayOf(from);
-      if (!tray) return false;
-      turn();
-      if (!isDrawn(tray)) { setTrayAnswering(null); return false; }
-      tray.querySelector("textarea")?.focus();
-      return true;
-    }
+    owner, busy: [busy, setBusy], words: [words, type], unsaved, full, done, drop, gone, turn
   };
   full(q.question.unsaved);
   replies.set(id, reply);

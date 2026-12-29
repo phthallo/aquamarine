@@ -11,7 +11,7 @@ import { fmtMinutes, fmtRelative, fmtTime, noteTitle } from "../format";
 import { plainText } from "../markdown";
 import { shownSummary, summaryText } from "../ai_session";
 import { asSentence, changes, runResult, type RunResult } from "../run_result";
-import { setQuestionToShow, setTodayTab } from "../needs";
+import { laterKey, setCardToShow, setTodayTab } from "../needs";
 import { attempt } from "../notify";
 import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
 import { FinishedRow, WorkList, WorkRow } from "~/ui/work-row";
@@ -167,7 +167,7 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; on
     const run = item.status === "failed" ? `run=${item.id}` : "";
     if (item.workflow_id && !item.asks) return props.nav.go(`workflows?workflow=${item.workflow_id}${run && `&${run}`}`);
     if (item.waiting || item.asks) {
-      setQuestionToShow(item.asks ? item.id : null);
+      setCardToShow(item.asks ? laterKey.question(item.id) : null);
       setTodayTab("needs");
       return props.nav.open("today");
     }
