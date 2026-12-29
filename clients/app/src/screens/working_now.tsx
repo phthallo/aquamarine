@@ -9,7 +9,8 @@ import type { BrowserTask } from "../types";
 import { sitesDone } from "../browser_task";
 import { fmtMinutes, fmtRelative, fmtTime, noteTitle } from "../format";
 import { plainText } from "../markdown";
-import { shownSummary, summaryText } from "../ai_session";
+import { shownSummary } from "../ai_session";
+import { changeText } from "../done_words";
 import { asSentence, changes, runResult, type RunResult } from "../run_result";
 import { setQuestionToShow, setTodayTab } from "../needs";
 import { attempt } from "../notify";
@@ -138,7 +139,7 @@ const over = (items: FinishedItem[]) => items.filter((item) => !item.asks);
 function outcomeOf(item: FinishedItem): { result: string; tone?: RunResult["tone"]; detail?: string | undefined; also?: string; more?: number } {
   const { text, tone, also } = resultOf(item);
   const change = item.status !== "failed" && item.change;
-  const line = change ? summaryText(change) : plainText(item.summary);
+  const line = change ? changeText(change, !item.proposed && !item.failed && !item.saving) : plainText(item.summary);
   const error = item.status === "failed" && line;
   return {
     result: text,

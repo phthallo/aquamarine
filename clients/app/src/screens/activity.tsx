@@ -7,7 +7,7 @@ import type { Nav, Screen } from "./shell";
 import { byDay, changedFields, fetchActivity, noun, RECORD_TYPES, undoPlan, verbLine, writerLabel, type Receipt, type WriterFilter } from "../activity";
 import { dayLabel, fmtFullDate, parseTime } from "../format";
 import { dayOf } from "../zone";
-import { summaryText } from "../ai_session";
+import { changeText } from "../done_words";
 import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
@@ -177,7 +177,7 @@ function Details(props: { store: Store; nav: Nav; receipt: Receipt | null; onClo
             <ul class="activity-items">
               <For each={x().actions}>{(a) => (
                 <li>
-                  <span>{summaryText(a)}</span>
+                  <span>{changeText(a)}</span>
                   <Show when={a.status !== "applied"}><span class="hint">{a.status}</span></Show>
                 </li>
               )}</For>
