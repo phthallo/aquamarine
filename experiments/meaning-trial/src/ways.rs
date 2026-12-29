@@ -38,25 +38,44 @@ pub fn words(records: &[Record], ask: &str) -> (Vec<usize>, f64) {
     (scan.ranked().0, share)
 }
 
+/// A section over this many characters is cut where a paragraph ends.
+const SECTION: usize = 1_200;
+
 /// The passages of a record: its paragraphs, or its headings' sections, each
 /// under the title so that it says what it is about.
 pub fn passages(record: &Record, by_section: bool) -> Vec<String> {
     let mut heading = String::new();
-    let mut parts: Vec<(String, String)> = Vec::new();
+    let mut section = 0;
+    let mut paragraphs: Vec<(usize, String, String)> = Vec::new();
     let mut open = false;
     for line in record.body.lines() {
         if let Some(title) = line.strip_prefix('#') {
             heading = title.trim_start_matches('#').trim().to_string();
+            section += 1;
             open = false;
         } else if line.trim().is_empty() {
-            open &= by_section;
+            open = false;
         } else if open {
-            let (_, text) = parts.last_mut().unwrap();
+            let (_, _, text) = paragraphs.last_mut().unwrap();
             text.push('\n');
             text.push_str(line);
         } else {
-            parts.push((heading.clone(), line.to_string()));
+            paragraphs.push((section, heading.clone(), line.to_string()));
             open = true;
+        }
+    }
+    let mut parts: Vec<(usize, String, String)> = Vec::new();
+    for (section, heading, paragraph) in paragraphs {
+        match parts.last_mut() {
+            Some((same, _, text))
+                if by_section
+                    && *same == section
+                    && text.chars().count() + paragraph.chars().count() < SECTION =>
+            {
+                text.push('\n');
+                text.push_str(&paragraph);
+            }
+            _ => parts.push((section, heading, paragraph)),
         }
     }
     let mut title = record.title.clone();
@@ -66,7 +85,7 @@ pub fn passages(record: &Record, by_section: bool) -> Vec<String> {
     if parts.is_empty() {
         return vec![title];
     }
-    let shown = |(heading, text): (String, String)| match heading.is_empty() {
+    let shown = |(_, heading, text): (usize, String, String)| match heading.is_empty() {
         true => format!("{title}\n{text}"),
         false => format!("{title}, {heading}\n{text}"),
     };
@@ -75,7 +94,6 @@ pub fn passages(record: &Record, by_section: bool) -> Vec<String> {
 
 /// Records by their best passage: `scores` has one for each passage, `of` the
 /// record each belongs to.
-#[cfg_attr(not(feature = "model"), allow(dead_code))]
 pub fn by_best(scores: &[f32], of: &[usize]) -> Vec<(usize, f32)> {
     let mut best: HashMap<usize, f32> = HashMap::new();
     for (score, record) in scores.iter().zip(of) {
@@ -88,7 +106,6 @@ pub fn by_best(scores: &[f32], of: &[usize]) -> Vec<(usize, f32)> {
 }
 
 /// Reciprocal rank fusion of several orders.
-#[cfg_attr(not(feature = "model"), allow(dead_code))]
 pub fn joined(orders: &[&[usize]]) -> Vec<usize> {
     let mut points: HashMap<usize, f64> = HashMap::new();
     for order in orders {
@@ -103,7 +120,7 @@ pub fn joined(orders: &[&[usize]]) -> Vec<usize> {
 
 /// The words of `text` with a digit in them, without what separates
 /// thousands.
-fn numbers(text: &str) -> BTreeSet<String> {
+pub fn numbers(text: &str) -> BTreeSet<String> {
     text.split(|c: char| !c.is_alphanumeric() && !"-,.".contains(c))
         .map(|word| {
             word.trim_matches(['-', ',', '.'])
@@ -190,6 +207,16 @@ mod tests {
             ["Van, Oil\nOld.\nNew.", "Van, Tyres\nWinter."]
         );
         assert_eq!(passages(&record("Van", "", ""), true), ["Van"]);
+    }
+
+    #[test]
+    fn a_long_section_is_cut_where_a_paragraph_ends() {
+        let (one, two) = ("a".repeat(700), "b".repeat(600));
+        let note = record("Van", &format!("## Oil\n{one}\n\n{two}\n\nEnd."), "");
+        assert_eq!(
+            passages(&note, true),
+            [format!("Van, Oil\n{one}"), format!("Van, Oil\n{two}\nEnd.")]
+        );
     }
 
     #[test]

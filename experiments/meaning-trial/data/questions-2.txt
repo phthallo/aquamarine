@@ -1,0 +1,33 @@
+# The 30 questions of the second run, written together with long-notes.txt and
+# before any search was run on them. Don't change them.
+# kind | question | keys that answer it (any one is right), "-" when nothing does
+long | What happens to the garden plot that nobody looks after? | long_board
+long | How much will members pay per year if the proposal goes through? | long_board
+long | Who at the museum holds the purse strings? | long_museum
+long | What should happen to bookings when it is too windy? | long_museum
+long | Why will the footbridge be finished late? | long_bridge
+long | Which accident did the trainee have on the building site? | long_bridge
+long | At what time can we wade across the estuary? | long_carrow
+long | Who carries our rucksacks on the hike? | long_carrow
+long | Which food can Severin not eat? | long_north
+long | How do we find out that the aurora is visible? | long_north
+long | The motor hums but the needle doesn't move, what now? | long_sewing
+long | May volunteers mend a microwave? | long_repair
+long | Why did some notes on the accordion go silent in the heat? | long_accordion
+long | How did I catch the swarm of bees? | long_bees
+long | What do I do when a toddler has something stuck in the throat? | long_firstaid
+long | Where can we wash while the builders are in the house? | long_bathroom
+long | Who inherits the plates and bowls of Aunt Clothilde? | long_aunt
+long | What do we do with a kid who can't find its parents? | long_festival
+long | maximum crowd Bishop's Yard | long_festival
+long | Why does the old man ride the bus at night? | long_nightbus
+new, no answer | What is the phone number of Morwenna Pike? | -
+new, no answer | How old is the sewing machine? | -
+new, no answer | Who won the prize for the best honey? | -
+new, no answer | What does the ferry back from Tarn Quay cost? | -
+new, no answer | Which songs did the choir sing at the festival? | -
+new, no answer | What is the name of the new tenant of Aunt Clothilde's flat? | -
+new, other language | Until what time may we run the machines in the new workshop? | long_werkstatt
+new, other language | Wie viel kostet das Zimmer im Pflegeheim im Monat? | long_aunt
+new, other language | ¿Cuándo hay que cambiar la aguja de la máquina de coser? | long_sewing
+new, other language | Que faire en cas de brûlure ? | long_firstaid

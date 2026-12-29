@@ -1,6 +1,9 @@
 mod data;
+mod exact;
 #[cfg(feature = "model")]
 mod model;
+mod orders;
+mod second;
 mod storage;
 mod ways;
 
@@ -155,8 +158,15 @@ fn run(name: &str, set: &Set) {
 #[cfg(feature = "model")]
 fn with_model(set: &Set, orders: &[Vec<usize>]) -> Vec<Way> {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("model");
+    let from = Instant::now();
     let model = match model::Model::load(&folder) {
-        Ok(model) => model,
+        Ok(model) => {
+            println!("loaded in {:?}", from.elapsed());
+            if let Ok(sum) = model::checksum(&folder.join("model.onnx")) {
+                println!("model.onnx: {sum}");
+            }
+            model
+        }
         Err(e) => {
             println!("NOT RUN: meaning, and both together: {e}");
             return Vec::new();
@@ -239,10 +249,13 @@ fn main() {
             run("new questions", &data::new_questions());
             sizes();
         }
+        ["second", ref flags @ ..] => second::run(second::Flags::read(flags)),
+        ["memory", ref flags @ ..] => second::memory(second::Flags::read(flags)),
+        ["orders", file] => print!("{}", orders::report(&orders::read(file))),
         ["storage", "fill", count] => storage::fill(count.parse().expect("a number")),
         ["storage", way, count] => storage::measure(way, count.parse().expect("a number")),
         _ => eprintln!(
-            "meaning-trial search | storage fill COUNT | storage bytes|small|pgvector|hnsw COUNT"
+            "meaning-trial second [--paragraphs] [--stand-in] | memory [--stand-in] | orders FILE | search | storage fill COUNT | storage bytes|small|pgvector|hnsw COUNT"
         ),
     }
 }

@@ -1,8 +1,6 @@
 //! multilingual-e5-small, quantized, on the processor only. The files are
-//! put in `model/` by hand; see README.md. NEVER RUN: the machine this was
-//! written on could not download the model.
+//! put in `model/` by hand; see README.md.
 use std::path::Path;
-use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 use tokenizers::Tokenizer;
@@ -19,17 +17,18 @@ pub struct Model {
 
 type Failed = Box<dyn std::error::Error + Send + Sync>;
 
+/// The size and checksum of a file, read piece by piece.
+pub fn checksum(file: &Path) -> Result<String, Failed> {
+    let named = |e| format!("{}: {e}", file.display());
+    let mut sum = Sha256::new();
+    let size = std::io::copy(&mut std::fs::File::open(file).map_err(named)?, &mut sum)?;
+    Ok(format!("{size} bytes, sha256 {:x}", sum.finalize()))
+}
+
 impl Model {
+    /// It reads each file once and says nothing, as the server would.
     pub fn load(folder: &Path) -> Result<Self, Failed> {
-        let from = Instant::now();
         let file = folder.join("model.onnx");
-        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        println!(
-            "model.onnx: {} bytes, sha256 {:x}",
-            bytes.len(),
-            Sha256::digest(&bytes)
-        );
-        drop(bytes);
         let tokenizer = Tokenizer::from_file(folder.join("tokenizer.json"))?;
         let graph = tract_onnx::onnx().model_for_path(&file)?;
         let inputs = graph
@@ -38,7 +37,6 @@ impl Model {
             .map(|outlet| graph.node(outlet.node).name.clone())
             .collect();
         let plan = graph.into_optimized()?.into_runnable()?;
-        println!("loaded in {:?}", from.elapsed());
         Ok(Self {
             tokenizer,
             plan,

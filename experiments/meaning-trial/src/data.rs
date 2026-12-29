@@ -4,6 +4,8 @@ use serde_json::Value;
 
 const RECORDS: &str = include_str!("../data/records.json");
 const QUESTIONS: &str = include_str!("../data/questions.txt");
+const LONG_NOTES: &str = include_str!("../data/long-notes.txt");
+const SECOND_QUESTIONS: &str = include_str!("../data/questions-2.txt");
 const FILLER: &str = include_str!("../data/filler.json");
 const PRESENT: &str =
     include_str!("../../../crates/aquamarine-core/tests/fixtures/note_search.json");
@@ -114,7 +116,7 @@ fn set(records: Vec<Record>, asked: Vec<(String, String, Vec<String>)>) -> Set {
     Set { records, questions }
 }
 
-pub fn new_questions() -> Set {
+fn known_records() -> Vec<Record> {
     let known: Value = serde_json::from_str(RECORDS).unwrap();
     let mut records: Vec<Record> = known
         .as_array()
@@ -129,7 +131,11 @@ pub fn new_questions() -> Set {
         })
         .collect();
     records.extend(filler(FILLER_NOTES));
-    let asked = QUESTIONS
+    records
+}
+
+fn asked(lines: &str) -> Vec<(String, String, Vec<String>)> {
+    lines
         .lines()
         .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
         .map(|line| {
@@ -139,8 +145,40 @@ pub fn new_questions() -> Set {
             let right = right.split(',').filter(|key| *key != "-");
             (kind, ask, right.map(str::to_string).collect())
         })
-        .collect();
-    set(records, asked)
+        .collect()
+}
+
+pub fn new_questions() -> Set {
+    set(known_records(), asked(QUESTIONS))
+}
+
+/// The notes of many sections, each after a line "=== key | title | date".
+fn long_notes() -> Vec<Record> {
+    let notes = LONG_NOTES.split("=== ").filter(|note| !note.is_empty());
+    notes
+        .map(|note| {
+            let (head, body) = note.split_once('\n').unwrap();
+            let head: Vec<&str> = head.split(" | ").collect();
+            Record {
+                key: head[0].into(),
+                family: "note".into(),
+                title: head[1].into(),
+                body: body.trim_end().into(),
+                at: head[2].into(),
+            }
+        })
+        .collect()
+}
+
+/// The questions of the first run, and then the 30 of the second, all among
+/// the same records and the long notes. Answers how many are of the first.
+pub fn second_run() -> (Set, usize) {
+    let mut records = known_records();
+    records.extend(long_notes());
+    let mut all = asked(QUESTIONS);
+    let first = all.len();
+    all.extend(asked(SECOND_QUESTIONS));
+    (set(records, all), first)
 }
 
 pub fn present_questions() -> Set {
