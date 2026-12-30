@@ -1641,9 +1641,20 @@ fn member_closes(env: &Env) -> Outcome {
     }
     led.is(&ws, "ended", "done")?;
     match next()? {
-        1 => Ok(()),
-        n => Err(format!("{n} next tasks")),
+        1 => {}
+        n => return Err(format!("{n} next tasks")),
     }
+    // In another project the work couldn't wait for the member any more.
+    ws.made("PATCH", &path, json!({ "project_id": shed }))?;
+    ws.delete(&card)?.status(409)?;
+    ws.made("PATCH", &path, json!({ "project_id": led.garden }))?;
+    ws.made(
+        "POST",
+        &format!("/projects/{}/archive", led.garden),
+        json!({}),
+    )?;
+    ws.delete(&card)?.status(409)?;
+    led.is(&ws, "ended", "done")
 }
 
 /// With another agent that completes the task at the same moment as its finish and

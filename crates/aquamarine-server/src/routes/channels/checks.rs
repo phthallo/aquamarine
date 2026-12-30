@@ -1056,6 +1056,18 @@ async fn undo(
         // Not once it was reopened and closed again.
         let task = task.filter(|task| task.done() && task.f.completed_at <= check.done_at);
         let task = task.ok_or_else(late)?;
+        // Not in another project, nor an archived one: nothing would end the check there.
+        let there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM channels c LEFT JOIN projects p ON p.id = c.project_id \
+             WHERE c.id = $1 AND c.project_id IS NOT DISTINCT FROM $2 AND p.archived_at IS NULL)",
+        )
+        .bind(brief.channel_id)
+        .bind(task.f.project_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !there {
+            return Err(late());
+        }
         tasks::reopen_by_hand(&mut tx, &mut changes, &ws, &task).await?;
         // Closing the task again would make a second one.
         let next: bool =
