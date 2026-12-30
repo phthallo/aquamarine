@@ -244,6 +244,8 @@ const METHOD_SCOPES: Record<string, string | null> = Object.fromEntries(spec.met
 // `web.read`, whose address the server and the page's site see. Deletes
 // carry no text; records check their own collection on the server.
 const PLAIN_WRITES = new Set([...spec.methods.filter((m) => ["write:tasks", "write:calendar", "write:routines"].includes(m.scope ?? "") && !m.name.endsWith(".delete")).map((m) => m.name), "web.read"]);
+// The fields of a card that Study counts and groups by (withoutText).
+const DRAWN = ["note_id", "state", "due", "introduced"];
 const RECORD_WRITES = new Set(["records.create", "records.update", "records.delete"]);
 // The most records the server lists at once (extension_records.rs).
 const LIST_LIMIT = 500;
@@ -1355,6 +1357,7 @@ export class ExtensionHost extends EventTarget {
     for (const key of [...this.storedKeys("ext_settings:"), ...[...unstored.keys()].filter((k) => k.startsWith("ext_settings:"))]) this.dropSettings(key);
     // The approvals of whoever signs in next decide what is on.
     for (const key of this.storedKeys("ext_enabled:")) this.store.write(key, null);
+    this.deckNames = [];
     this.autoTried.clear();
     this.installTried.clear();
     this.installedApproved.clear();
@@ -2066,8 +2069,10 @@ export class ExtensionHost extends EventTarget {
   private keepsRenders(ext: Running) {
     const keys = keysFor(this.store);
     if (!keys.loaded) return false;
-    if (Object.keys(ext.manifest.collections).some((name) => keys.encrypted(ext.manifest.id, name))) return false;
-    return !(ext.manifest.scopes.includes("read:notes") && keys.encrypted(CORE, "pages"));
+    // A part and its whole draw from each other's records too.
+    const { id } = ext.manifest;
+    return [ext.manifest, this.wholeOf(id), ...this.partsOf(id).map((part) => this.installed.get(part)!.manifest)].every((m) => !m
+      || (!Object.keys(m.collections).some((name) => keys.encrypted(m.id, name)) && !(m.scopes.includes("read:notes") && keys.encrypted(CORE, "pages"))));
   }
 
   // References -----------------------------------------------------------------
@@ -2352,7 +2357,7 @@ export class ExtensionHost extends EventTarget {
       const [other, name] = String(args[0]).split("/");
       const own = running.manifest.id;
       const owner = name && (this.wholeOf(other)?.id === own || this.wholeOf(own)?.id === other) && this.running.get(other);
-      if (owner) return this.call(owner, method, [name, ...args.slice(1)]);
+      if (owner) return this.withoutText(running, owner, name, args[1], await this.call(owner, method, [name, ...args.slice(1)]));
     }
     const scope = METHOD_SCOPES[method];
     if (scope && !running.manifest.scopes.includes(scope)) throw new ScopeError(running.manifest.name, scope);
@@ -2376,6 +2381,38 @@ export class ExtensionHost extends EventTarget {
       void import("../saved").then((m) => m.itemWritten(this.store, method, itemId, data, before?.data)).catch(() => {});
     }
     return result;
+  }
+
+  // What an extension without read:notes gets of `rows` it read from one that
+  // has it. Where notes or those records are end-to-end encrypted, it could
+  // write their text into a task, an event or a plain record. So the official
+  // pair's whole gets only what it draws, with a stand-in for each deck's
+  // name that the app fills in on the page (enhance.ts), and any other nothing.
+  private async withoutText(reader: Running, owner: Running, collection: string, options: unknown, rows: unknown) {
+    const { id: other, name } = owner.manifest;
+    if (reader.manifest.scopes.includes("read:notes") || !this.scopesOf(other).includes("read:notes")) return rows;
+    const keys = keysFor(this.store);
+    // Not known counts as encrypted.
+    try { await keys.ready(); } catch { /* read below */ }
+    if (!keys.stateUnknown && !keys.encrypted(CORE, "pages") && !keys.encrypted(other, collection)) return rows;
+    const { query, filter } = (options ?? {}) as { query?: unknown; filter?: unknown };
+    if (!this.installed.get(reader.manifest.id)?.official || query || filter) throw new Error(`${name} can hold text of end-to-end encrypted notes, so ${reader.manifest.name} cannot read it`);
+    const list = [rows].flat() as StoredRecord[];
+    const deck = (row: StoredRecord) => (typeof row.data?.deck === "string" ? row.data.deck : "");
+    // In order of name, as the reader sorts by the stand-ins.
+    for (const text of [...new Set(list.map(deck))].sort((a, b) => a.localeCompare(b))) if (text && !this.deckNames.includes(text)) this.deckNames.push(text);
+    const drawn = list.map((row) => ({
+      id: row.id, created_at: row.created_at, updated_at: row.updated_at,
+      data: { ...Object.fromEntries(DRAWN.filter((k) => row.data?.[k] != null).map((k) => [k, row.data![k]])), ...(deck(row) && { deck: `\uE000${String(this.deckNames.indexOf(deck(row))).padStart(5, "0")}\uE001` }) }
+    }));
+    return Array.isArray(rows) ? drawn : drawn[0];
+  }
+
+  private deckNames: string[] = [];
+
+  // `text` of a page with the names in place of their stand-ins.
+  withNames(text: string) {
+    return text.replace(/\uE000(\d+)\uE001/g, (_, at) => this.deckNames[Number(at)] ?? "");
   }
 
   // Mirrors the server: while notes are end-to-end encrypted, an extension
