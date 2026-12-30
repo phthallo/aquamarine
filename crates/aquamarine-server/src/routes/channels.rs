@@ -1049,6 +1049,18 @@ pub(crate) async fn concerning(
     who: &Who,
     zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
+    // Two waits of one session at the same moment: the second looks after the first.
+    sqlx::query(
+        "SELECT 1 FROM channel_places r JOIN channels c ON c.id = r.channel_id \
+         WHERE c.account_id = $1 AND r.reader_id = $2 AND r.client = $3 AND r.session = $4 \
+         ORDER BY r.channel_id FOR UPDATE OF r",
+    )
+    .bind(account)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .execute(&mut *conn)
+    .await?;
     let found = unheard(conn, account, who, HEARD).await?;
     heard(conn, who, &last_of_each(&found)).await?;
     let found = questions::given(conn, account, who, found).await?;
