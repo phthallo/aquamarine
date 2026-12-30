@@ -8,7 +8,8 @@
 //! channel is off, because the server can read the messages.
 //!
 //! Locks are always taken in this order: the writer's own and the workspace's
-//! row ([`lock`]), a task, its project, a claim, the channel, a waiter, a place,
+//! row ([`lock`]), a task, its project, a claim, a brief, the channel, the
+//! membership whose default orchestrator the channel follows, a waiter, a place,
 //! a question, and the change log's. A transaction that changes claims without
 //! their tasks' locks passes over those that are locked instead of waiting
 //! (`claims::news`, [`member_left`] and the trigger `end_project_claims`). One that
@@ -33,6 +34,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
+pub(crate) mod briefs;
 pub(crate) mod claims;
 pub(crate) mod orchestrator;
 pub(crate) mod questions;
@@ -228,6 +230,16 @@ pub(crate) async fn open(
     })
 }
 
+/// Locks the row of `channel` as a new message does, so that messages and changes
+/// of its orchestrator wait until the transaction ends.
+async fn hold(conn: &mut PgConnection, channel: &Channel) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM channels WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(channel.id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Tells open apps and waiting agents, once the transaction commits.
 async fn tell(
     conn: &mut PgConnection,
@@ -339,7 +351,9 @@ impl Message {
     fn for_agent(&self, who: &Who, zone: Tz) -> Value {
         let mut message = self.json(zone);
         if self.answers.is_some() {
-            message["by_your_member"] = json!(self.author_id == Some(who.user));
+            // An orchestrator can answer too, signed in for the same member.
+            let member = self.author_kind == "member";
+            message["by_your_member"] = json!(member && self.author_id == Some(who.user));
         }
         message
     }
@@ -1245,8 +1259,10 @@ pub(crate) async fn member_left(
     .bind(user)
     .execute(&mut *conn)
     .await?;
-    orchestrator::member_left(conn, account, user).await?;
-    questions::member_left(conn, account, user).await
+    briefs::member_left(conn, account, user).await?;
+    // First all of their questions, as a transaction locks questions in one order.
+    questions::member_left(conn, account, user).await?;
+    orchestrator::member_left(conn, account, user).await
 }
 
 /// Every channel of the workspace with its messages, for the export. An export
@@ -1275,6 +1291,7 @@ pub(crate) async fn exported(
                 .fetch_all(&mut *conn)
                 .await?;
         let asked = questions::exported(conn, id, app, zone).await?;
+        let mut given = briefs::exported(conn, id).await?;
         let messages: Vec<Value> = messages
             .iter()
             .filter(|m| {
@@ -1289,6 +1306,9 @@ pub(crate) async fn exported(
                     fields.remove("concerns_you");
                     if let Some(question) = question {
                         fields.insert("question".into(), question);
+                    }
+                    if let Some(brief) = given.remove(&m.id) {
+                        fields.insert("brief".into(), brief);
                     }
                 }
                 message

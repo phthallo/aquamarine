@@ -115,6 +115,7 @@ const ALL_TOOLS: &[&str] = &[
     "channel_ask",
     "channel_wait",
     "tasks_claim",
+    "channel_orchestrate",
 ];
 
 pub(super) fn post(
