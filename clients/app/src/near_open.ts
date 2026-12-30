@@ -77,6 +77,7 @@ type Taken = { task: Task; added: (keyof Task)[] };
 
 async function check(store: Store, made: Landed, set: (covered: Covered) => void) {
   const { generation } = store;
+  if (made.kind === "events") return;
   const event = made.kind === "event";
   if (!store.aiEnabled || store.offline || (!event && made.ids.length > 1)) return;
   const local = event ? made.id : made.ids[0];
