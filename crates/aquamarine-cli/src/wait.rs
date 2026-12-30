@@ -25,8 +25,8 @@ const TRADE: Duration = Duration::from_secs(60);
 /// after its pause and its request.
 const REPLACED: Duration = Duration::from_secs(120);
 
-/// `aq hook` has the lock for a moment to see whether it is free.
-const PROBED: Duration = Duration::from_millis(100);
+/// `aq hook` has the lock while it looks, for at most 2 seconds.
+const HOOKED: Duration = Duration::from_millis(2_500);
 
 const ASK: &str = "If no other aq wait runs for this session, call channel_wait with command: \
      true for a new command.";
@@ -210,7 +210,7 @@ async fn open(id: &str) -> Result<(Saved, File), Stop> {
     }
     let read = || waits::read(id).map_err(|e| failed("could not read the wait", &e));
     read()?.ok_or_else(none)?;
-    let lock = lock(id, PROBED).await?;
+    let lock = lock(id, HOOKED).await?;
     // Again, as the one that had the lock may have changed it.
     Ok((read()?.ok_or_else(none)?, lock))
 }

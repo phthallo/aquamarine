@@ -109,27 +109,31 @@ async fn stop(session: &str, began: Instant) -> Option<()> {
     let ids = waits::of_session(session).ok()?;
     let mut client = None;
     for id in ids {
-        // An `aq wait` that runs wakes the agent itself.
-        if !matches!(waits::hold(&id), Ok(Some(_))) {
+        // An `aq wait` that runs wakes the agent itself. One that starts now waits
+        // for the lock, so that it doesn't tell the same again.
+        let Ok(Some(lock)) = waits::hold(&id) else {
             continue;
-        }
+        };
         if let Ok(Some(saved)) = waits::read(&id)
             && secure_url(&saved.server)
         {
             let client = client.get_or_insert_with(|| client_within(CONNECT)).clone();
-            looks.spawn(async move { timeout_at(until, look(client, saved)).await });
+            looks.spawn(async move {
+                let found = timeout_at(until, look(client, saved)).await.ok()??;
+                Some((found, lock))
+            });
         }
     }
     let mut text = String::new();
     let mut shown = Vec::new();
     while let Some(found) = looks.join_next().await {
-        let Ok(Ok(Some((api, answer, again)))) = found else {
+        let Ok(Some(((api, answer, again), lock))) = found else {
             continue;
         };
         let frame = frame::frame(&answer, &again);
         if text.len() + frame.len() <= MAX_BYTES {
             text.push_str(&frame);
-            shown.push((api, answer["seen"].clone()));
+            shown.push((api, answer["seen"].clone(), lock));
         } else {
             // Stays unheard, so that command prints it at once.
             text.push_str(&frame::notice(&answer, &again));
@@ -147,8 +151,9 @@ async fn stop(session: &str, began: Instant) -> Option<()> {
     out.flush().ok()?;
     drop(out);
     let mut told = JoinSet::new();
-    for (api, seen) in shown {
+    for (api, seen, lock) in shown {
         told.spawn(async move {
+            let _lock = lock;
             let seen = json!({ "seen": seen });
             let path = "/channel_waits/seen";
             let _ = api
