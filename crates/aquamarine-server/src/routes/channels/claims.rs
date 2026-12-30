@@ -17,7 +17,7 @@ use uuid::Uuid;
 use sqlx::Connection as _;
 
 use super::{ChannelsCtx, Draft, Who, app_only, key, open, place, post, project_of, refused, tell};
-use super::{briefs, questions, refuse_encrypted, shown, used};
+use super::{briefs, checks, questions, refuse_encrypted, shown, used};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -248,6 +248,12 @@ pub(crate) async fn claim(
     }
     let brief = briefs::for_claim(conn, account, who, sign_in, before.id).await?;
     let given = brief.is_some() || who.kind == "agent" && before.f.assignee_id == Some(who.user);
+    if brief.is_none() {
+        briefs::refuse_given_back(conn, account, who, before.id).await?;
+        if before.f.assignee_id.is_some_and(|id| id != who.user) {
+            briefs::refuse_reassigned(conn, account, who, before.id).await?;
+        }
+    }
     let next = before.f.board_column == Some(NEXT);
     if before.closed() || !(next || given || lapsed) {
         return Err(refused(NOT_NEXT));
@@ -298,6 +304,13 @@ async fn with_brief(
         answer["brief"] = brief;
     }
     Ok(())
+}
+
+/// Adds the fields of `more` to `answer`.
+fn with(answer: &mut Value, more: Option<Value>) {
+    for (name, value) in more.iter().filter_map(Value::as_object).flatten() {
+        answer[name] = value.clone();
+    }
 }
 
 async fn to_column(
@@ -380,7 +393,9 @@ pub(crate) async fn step(
         |claim: &Claim| json!({ "claim": claim.id, "task_id": claim.task_id, "ended": ends });
     if let Some(why) = claim.over() {
         if ends.is_some() && claim.end_reason.as_deref() == ends {
-            return Ok(done(&claim));
+            let mut answer = done(&claim);
+            with(&mut answer, checks::finished(conn, claim.id).await?);
+            return Ok(answer);
         }
         return Err(over(why));
     }
@@ -406,8 +421,10 @@ pub(crate) async fn step(
             extend(conn, id, ws.zone).await?
         }
         Some(reason) => {
+            let mut checked = None;
             if step == Step::Finish {
                 refuse_blocked(conn, account, who, &before).await?;
+                checked = checks::finish(conn, ws, who, id, &before).await?;
             }
             sqlx::query(
                 "UPDATE task_claims SET ended_at = $2, end_reason = $3, told = true WHERE id = $1",
@@ -417,20 +434,26 @@ pub(crate) async fn step(
             .bind(reason)
             .execute(&mut *conn)
             .await?;
-            briefs::claim_ended(conn, id, reason).await?;
-            if step == Step::Finish {
+            if checked.is_none() {
+                briefs::claim_ended(conn, id, reason).await?;
+            }
+            if checked.is_some() {
+                // The member closes it.
+            } else if step == Step::Finish {
                 tasks::complete_task(conn, changes, ws, &before).await?;
             } else {
                 to_column(conn, changes, ws, &before, NEXT).await?;
             }
-            done(&claim)
+            let mut answer = done(&claim);
+            with(&mut answer, checked);
+            answer
         }
     };
     // Before the message, which locks one place alone.
     used(conn, account, who).await?;
     if let Some(mut draft) = text {
         draft.thread = Some(before.id);
-        match say(conn, ws, who, &claim, draft).await {
+        match say(conn, ws, who, claim.project_id, draft).await {
             Ok(message) => answer["message_id"] = message["id"].clone(),
             Err(error) if error.status().is_client_error() => {
                 answer["text_not_posted"] = error.body()["error"].clone();
@@ -478,17 +501,17 @@ pub(crate) async fn plan(
     Ok(answer)
 }
 
-/// Posts `draft` in the channel of `claim`. A refusal leaves nothing behind.
-async fn say(
+/// Posts `draft` in the channel of `project`. A refusal leaves nothing behind.
+pub(super) async fn say(
     conn: &mut PgConnection,
     ws: &Ws,
     who: &Who,
-    claim: &Claim,
+    project: Option<Uuid>,
     draft: Draft,
 ) -> Result<Value, ApiError> {
     let account = ws.account_id;
     let mut tx = conn.begin().await?;
-    let posted = match open(&mut tx, account, &key(claim.project_id), true).await {
+    let posted = match open(&mut tx, account, &key(project), true).await {
         Ok(channel) => post(&mut tx, account, &channel, who, draft, ws.zone).await,
         Err(error) => Err(error),
     };

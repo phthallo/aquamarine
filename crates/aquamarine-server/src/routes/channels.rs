@@ -8,14 +8,15 @@
 //! channel is off, because the server can read the messages.
 //!
 //! Locks are always taken in this order: the writer's own and the workspace's
-//! row ([`lock`]), a task, its project, a claim, a brief, the channel, the
-//! membership whose default orchestrator the channel follows, a waiter, a place,
-//! a question, and the change log's. A transaction that changes claims without
-//! their tasks' locks passes over those that are locked instead of waiting
-//! (`claims::news`, [`member_left`] and the trigger `end_project_claims`). One that
-//! locks several questions takes them in the order of their messages. Only
-//! `claims::step` locks places before the channel: its own session's, which nobody
-//! else who holds the channel waits for.
+//! row ([`lock`]), a task, its project, a claim, a brief with its check, the
+//! channel, the membership whose default orchestrator the channel follows, a
+//! waiter, a place, a question, and the change log's. A transaction that
+//! changes claims without their tasks' locks passes over those that are locked
+//! instead of waiting (`claims::news`, [`member_left`] and the trigger
+//! `end_project_claims`). One that locks several questions takes them in the
+//! order of their messages. Only `claims::step` and `checks::check` lock places
+//! before the channel: its own session's, which nobody else who holds the
+//! channel waits for.
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, State};
@@ -35,6 +36,7 @@ use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
 pub(crate) mod briefs;
+pub(crate) mod checks;
 pub(crate) mod claims;
 pub(crate) mod orchestrator;
 pub(crate) mod questions;
@@ -58,6 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/channels/{id}/read", posted(mark_read))
         .route("/channels/{id}/people", get(people))
         .route("/channels/claims", get(claims::index))
+        .merge(checks::router())
         .merge(orchestrator::router())
         .merge(questions::router())
         .merge(waiters::router())

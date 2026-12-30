@@ -272,6 +272,9 @@ pub(crate) async fn save(
     } else {
         project.check(false)?;
     }
+    if project.archived_at.is_some() && before.archived_at.is_none() {
+        super::tasks::refuse_checked_in(conn, changes, &[project.id]).await?;
+    }
     if project.same(before) {
         changes.resaved("Project", project.id);
         return Ok(project);
@@ -522,6 +525,13 @@ pub(crate) async fn delete(
     id: Uuid,
 ) -> Result<(), ApiError> {
     let group = merges::group(conn, changes.account(), PROJECT, id).await?;
+    if !changes.by_member() {
+        sqlx::query("SELECT 1 FROM tasks WHERE project_id = ANY($1) ORDER BY id FOR UPDATE")
+            .bind(&group)
+            .execute(&mut *conn)
+            .await?;
+        super::tasks::refuse_checked_in(conn, changes, &group).await?;
+    }
     let tasks: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE tasks SET project_id = NULL, updated_at = $2 WHERE id IN \
          (SELECT id FROM tasks WHERE project_id = ANY($1) ORDER BY id FOR UPDATE) RETURNING id",
