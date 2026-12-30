@@ -10,8 +10,10 @@ use crate::ApiError;
 use crate::auth::{self, Grant};
 use crate::changes::Changes;
 use crate::routes::ai::workspace::{self, Reply, Tool};
+use crate::routes::channels::briefs::{self, Give};
 use crate::routes::channels::claims::{self, Step};
-use crate::routes::channels::questions::{self, Ask};
+use crate::routes::channels::orchestrator;
+use crate::routes::channels::questions::{self, Ask, Plan};
 use crate::routes::channels::waiters::{self, MAX_WAIT, Wait};
 use crate::routes::channels::{self, Draft, Who, refused};
 use crate::routes::workflows;
@@ -22,7 +24,8 @@ pub(in crate::routes::ai) const POST: &str = "channel_post";
 pub(in crate::routes::ai) const ASK: &str = "channel_ask";
 pub(in crate::routes::ai) const WAIT: &str = "channel_wait";
 pub(in crate::routes::ai) const CLAIM: &str = "tasks_claim";
-const TOOLS: &[&str] = &[READ, POST, ASK, WAIT, CLAIM];
+pub(in crate::routes::ai) const ORCHESTRATE: &str = "channel_orchestrate";
+const TOOLS: &[&str] = &[READ, POST, ASK, WAIT, CLAIM, ORCHESTRATE];
 
 const MAX_SESSION: usize = 60;
 
@@ -42,6 +45,9 @@ const NO_SESSION: &str = "Nothing was posted. Send `session` with `request_id`, 
 const COMMAND: &str = "Run this command in the background within 10 minutes. It works once. It \
      ends when something concerns you, prints it, and says how to wait again. If your computer \
      has no aq, call channel_wait without `command` instead.";
+const SEND_SESSION: &str = "Nothing was done. Send `session`, the same in every call.";
+const READS_NONE: &str = "Nothing was done. You may not read tasks. Ask your member to let you.";
+const ACTION: &str = "Nothing was done. Send `action`: give, answer or pass_on.";
 const BURST: &str = "Nothing was changed. You made many changes in a short time. Try again in \
      ten minutes.";
 
@@ -109,6 +115,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
                     },
                 },
                 "blocked": { "type": "boolean", "description": "true when you can't go on without the answer" },
+                "to_person": { "type": "boolean", "description": "true when only the person may decide. Else a question about a task that an orchestrator gave you goes to it first" },
                 "id": { "type": "string", "description": "With `withdraw`: the question's id" },
                 "session": session,
                 "request_id": request_id,
@@ -129,16 +136,38 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
         tool(
             CLAIM,
             "write:tasks",
-            "Take a task so that no other agent works on it, and say how it goes. `claim` takes a task that is in Next and moves it to Doing; the answer's `claim` is the id the other actions need, and `already_yours` says that your session had it before. `report` keeps it for two hours more, `finish` completes the task, and `give_back` returns it to Next. After two hours without a report another agent can take it. When the answer has `text_not_posted`, the action was done but its `text` was not posted, for the reason given.",
+            "Take a task so that no other agent works on it, and say how it goes. `claim` takes a task that is in Next, or that an orchestrator gave you, and moves it to Doing; the answer's `claim` is the id the other actions need, and `already_yours` says that your session had it before. `report` keeps it for two hours more, `plan` posts your plan as `text` and you go on, `finish` completes the task, and `give_back` returns it to Next. After two hours without a report another agent can take it. When the answer has `text_not_posted`, the action was done but its `text` was not posted, for the reason given.",
             json!({
-                "action": { "type": "string", "enum": ["claim", "report", "finish", "give_back"] },
+                "action": { "type": "string", "enum": ["claim", "report", "plan", "finish", "give_back"] },
                 "task": { "type": "string", "description": "With `claim`: the task's id" },
                 "claim": { "type": "string", "description": "With the other actions: the claim's id" },
                 "text": { "type": "string", "description": "With the other actions: a message to post in the task's thread" },
+                "needs_ok": { "type": "string", "maxLength": 300, "description": "With `plan`: the one step you leave out until the person approves it" },
                 "session": session,
                 "request_id": request_id,
             }),
             &["action"],
+        ),
+        tool(
+            ORCHESTRATE,
+            "write:tasks",
+            "For the agent that a member chose to lead a channel. `give` gives a task to another agent of your member and needs `task`, `from`, `goal`, `settled`, `check` and `stop`; `answer` answers a question that waits for you; `pass_on` gives it to your member, with your advice as `text`. channel_read then has `orchestrator`: the tasks you gave, the agents and the questions. A task that is `expired` had no report for two hours: give it again.",
+            json!({
+                "action": { "type": "string", "enum": ["give", "answer", "pass_on"] },
+                "channel": { "type": "string" },
+                "task": { "type": "string", "description": "The id of an open task of this channel's project" },
+                "agent": { "type": "string", "description": "App, or App/session. Without it, who had the task last" },
+                "from": { "type": "string", "description": "The id of your member's message that asks for this" },
+                "goal": { "type": "string", "maxLength": 1000 },
+                "settled": { "type": "string", "maxLength": 1000, "description": "What is decided already" },
+                "check": { "type": "string", "maxLength": 1000, "description": "How to check the work" },
+                "stop": { "type": "string", "maxLength": 1000, "description": "When to stop and ask" },
+                "question": { "type": "string", "description": "The question's id" },
+                "text": { "type": "string", "maxLength": 500 },
+                "session": { "type": "string", "maxLength": MAX_SESSION, "description": "Required" },
+                "request_id": { "type": "string", "maxLength": 100 },
+            }),
+            &["action", "channel"],
         ),
     ]
 }
@@ -196,6 +225,8 @@ pub(super) async fn call(
             POST => post(caller, &who, args).await?,
             ASK => ask(caller, &who, args).await?,
             WAIT => wait(caller, &who, args, gone).await?,
+            ORCHESTRATE if made => return Err(refused(SEND_SESSION)),
+            ORCHESTRATE => orchestrate(caller, &who, args).await?,
             _ => {
                 let (answer, started) = claim(caller, &who, args).await?;
                 starts = started;
@@ -229,7 +260,14 @@ async fn read(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<V
         let channel = channels::open(&mut tx, account, channel, false).await?;
         // Before the place, as a report locks them.
         let news = claims::news(&mut tx, account, who, again).await?;
-        let answer = channels::read(&mut tx, account, &channel, who, args, caller.zone).await?;
+        let mut answer = channels::read(&mut tx, account, &channel, who, args, caller.zone).await?;
+        // Another sign-in of the same app may only read.
+        if orchestrator::works(&caller.session)
+            && let Some(leads) =
+                briefs::overview(&mut tx, account, &channel, who, caller.zone).await?
+        {
+            answer["orchestrator"] = leads;
+        }
         (answer, news)
     };
     tx.commit().await?;
@@ -350,6 +388,61 @@ async fn ask(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Va
     Ok(answer)
 }
 
+/// `error` of a call that did `nothing`, which its words then say first.
+fn said(nothing: &str, error: ApiError) -> ApiError {
+    let status = error.status();
+    if !status.is_client_error() {
+        return error;
+    }
+    let why = match error.body()["error"].as_str() {
+        _ if status == StatusCode::NOT_FOUND => "There is no such channel or task.",
+        Some(why) if why.starts_with("Nothing was") => return error,
+        why => why.unwrap_or_default(),
+    };
+    ApiError::new(status, format!("{nothing} {why}"))
+}
+
+async fn orchestrate(
+    caller: &Caller,
+    who: &Who,
+    args: &Map<String, Value>,
+) -> Result<Value, ApiError> {
+    may_write(caller)?;
+    if !orchestrator::works(&caller.session) {
+        return Err(refused(READS_NONE));
+    }
+    let account = caller.account.id;
+    let (zone, ws) = (caller.zone, caller.ws());
+    let channel = args.get("channel").map(params::to_s).unwrap_or_default();
+    let channel = channel.trim();
+    let action = args.get("action").map(params::to_s).unwrap_or_default();
+    let gives = match &*action {
+        "give" => true,
+        "answer" | "pass_on" => false,
+        _ => return Err(refused(ACTION)),
+    };
+    let done = async {
+        let mut tx = caller.state.pool.begin().await?;
+        let answer = if gives {
+            let give = Give::new(args)?;
+            channels::lock(&mut tx, account, who).await?;
+            Ok(briefs::give(&mut tx, &ws, who, &caller.session, channel, give).await?)
+        } else {
+            let reply = briefs::Reply::new(args, action == "pass_on")?;
+            channels::lock(&mut tx, account, who).await?;
+            briefs::reply(&mut tx, account, who, channel, reply, zone).await?
+        };
+        tx.commit().await?;
+        answer
+    };
+    let nothing = if gives {
+        "Nothing was given."
+    } else {
+        "Nothing was done."
+    };
+    done.await.map_err(|error| said(nothing, error))
+}
+
 async fn claim(
     caller: &Caller,
     who: &Who,
@@ -358,7 +451,13 @@ async fn claim(
     may_write(caller)?;
     let ws = caller.ws();
     let account = ws.account_id;
-    let step = match args.get("action").map(params::to_s).as_deref() {
+    let action = args.get("action").map(params::to_s);
+    if action.as_deref() == Some("plan") {
+        let planned = plan(caller, who, args).await;
+        let answer = planned.map_err(|error| said("Nothing was changed.", error))?;
+        return Ok((answer, Vec::new()));
+    }
+    let step = match action.as_deref() {
         Some("report") => Some(Step::Report),
         Some("finish") => Some(Step::Finish),
         Some("give_back") => Some(Step::GiveBack),
@@ -397,8 +496,10 @@ async fn claim(
         }
         None => {
             let task = id("task")?;
-            let made = claims::claim(&mut tx, &mut changes, &ws, who, &task.to_string()).await;
-            let mut answer = made?;
+            let named = task.to_string();
+            let sign_in = &caller.session;
+            let made = claims::claim(&mut tx, &mut changes, &ws, who, sign_in, &named);
+            let mut answer = made.await?;
             answer["task"] = workspace::one(&mut tx, &ws, "Task", task).await?;
             answer
         }
@@ -417,6 +518,21 @@ async fn claim(
     tx.commit().await?;
     events.send(&caller.state.pool);
     Ok((answer, starts))
+}
+
+async fn plan(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
+    let account = caller.account.id;
+    let claim = channels::id_in(args.get("claim"), "claim")?;
+    let claim = claim.ok_or_else(|| refused("Give `claim`."))?;
+    let plan = Plan::new(args)?;
+    let mut tx = caller.state.pool.begin().await?;
+    channels::lock(&mut tx, account, who).await?;
+    let sign_in = caller.session.id;
+    let mut answer = claims::plan(&mut tx, &caller.ws(), who, sign_in, claim, plan).await?;
+    let answers = questions::went_on(&mut tx, account, who, None, caller.zone).await?;
+    tx.commit().await?;
+    with_answers(&mut answer, answers);
+    Ok(answer)
 }
 
 /// `channel_wait`. Between its looks it holds no database connection.

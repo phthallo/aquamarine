@@ -1,7 +1,7 @@
 //! Channels and claims (`routes/channels.rs`): what other programs rely on, so
 //! that no message is shown to the wrong reader, lost or posted twice, and no
 //! task is taken by two agents.
-use aquamarine_contract::{Env, Outcome, Resp, Workspace, excerpt};
+use aquamarine_contract::{Env, Outcome, Resp, Workspace, excerpt, token_digest};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -31,6 +31,20 @@ pub const CASES: &[Case] = &[
     case("channels/a-question-holds-its-task", question_holds),
     case("channels/only-a-member-answers", member_answers),
     case("channels/a-question-is-in-one-members-needs", ones_needs),
+    case(
+        "channels/an-orchestrator-works-for-one-member",
+        for_one_member,
+    ),
+    case("channels/no-wider-agent-gets-a-task", none_wider),
+    case("channels/only-the-member-approves-a-plan", member_approves),
+    case("channels/a-choice-and-a-call-at-once", choice_at_once),
+    case(
+        "channels/an-orchestrator-and-a-changed-task",
+        orchestrator_change_seen,
+    ),
+    case("channels/a-given-task-is-kept-two-hours", given_not_taken),
+    case("channels/a-given-task-wakes-its-agent", given_heard),
+    case("channels/a-narrower-sign-in-does-not-lead", narrow_lead),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -1085,4 +1099,365 @@ fn ones_needs(env: &Env) -> Outcome {
     let others = env.call("GET", "/needs", Some(&token), Some(&ws.account()), none)?;
     others.same("/count", json!(0))?;
     others.same("/items", json!([]))
+}
+
+/// A token named `name` for `identity`, as an agent's app has.
+fn app(env: &Env, identity: Uuid, name: &str) -> Result<String, String> {
+    let token = env.session(identity, Some(CHANGES), None)?;
+    env.exec(
+        sqlx::query("UPDATE sessions SET name = $2 WHERE token = $1")
+            .bind(token_digest(&token))
+            .bind(name.to_string()),
+    )?;
+    Ok(token)
+}
+
+/// A project whose orchestrator is Lead, with a message of the member's there and
+/// a task in Someday.
+struct Led {
+    garden: String,
+    task: String,
+    from: String,
+    lead: String,
+    doer: String,
+}
+
+/// Makes Lead the orchestrator of `project`, or nobody, whatever it was.
+fn choose(ws: &Workspace, project: &str, lead: bool) -> Outcome {
+    let now = ws.get(&format!("/channels/{project}/people"))?;
+    let agent = json!({ "user_id": ws.user_id, "client": "Lead" });
+    let body = json!({
+        "agent": if lead { agent } else { Value::Null },
+        "version": now.at("/orchestrator/version"),
+    });
+    ws.put(&format!("/channels/{project}/orchestrator"), body)?
+        .ok()
+}
+
+fn led(ws: &Workspace) -> Result<Led, String> {
+    let garden = project(ws)?;
+    let lead = app(ws.env, ws.identity_id, "Lead")?;
+    let doer = app(ws.env, ws.identity_id, "Doer")?;
+    choose(ws, &garden, true)?;
+    let task = json!({ "title": "Weed", "project_id": garden, "board_column": 0 });
+    let task = ws.create("/tasks", task)?;
+    let path = format!("/channels/{garden}/messages");
+    let from = ws.create(&path, json!({ "text": "Weed the garden" }))?;
+    Ok(Led {
+        garden,
+        task,
+        from,
+        lead,
+        doer,
+    })
+}
+
+impl Led {
+    fn give(&self) -> Value {
+        json!({ "action": "give", "channel": self.garden, "task": self.task, "agent": "Doer",
+            "from": self.from, "goal": "No weeds", "settled": "Nothing", "check": "Look",
+            "stop": "Never", "session": "lead" })
+    }
+
+    fn claim(&self) -> Value {
+        json!({ "action": "claim", "task": self.task, "session": "a" })
+    }
+}
+
+/// `sent` with other `fields`.
+fn with(mut sent: Value, fields: Value) -> Value {
+    for (name, value) in fields.as_object().into_iter().flatten() {
+        sent[name] = value.clone();
+    }
+    sent
+}
+
+const LEAD: &str = "channel_orchestrate";
+
+/// Neither another member's agent, message nor choice makes an agent work for
+/// somebody else. A brief sent again gives nothing twice.
+fn for_one_member(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let (identity, lee, _, token) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let theirs = app(env, identity, "Other")?;
+
+    let path = format!("/channels/{}/orchestrator", led.garden);
+    let body = json!({ "agent": { "user_id": lee, "client": "Other" }, "version": 1 });
+    ws.put(&path, body)?.status(403)?;
+    refused(&ws, &theirs, LEAD, led.give(), "not this channel's")?;
+    refused(&ws, &led.doer, LEAD, led.give(), "not this channel's")?;
+    let to_other = with(led.give(), json!({ "agent": "Other" }));
+    refused(&ws, &led.lead, LEAD, to_other, "no agent with this name")?;
+    let (path, account) = (format!("/channels/{}/messages", led.garden), ws.account());
+    let body = json!({ "text": "Weed it for me" });
+    let body = aquamarine_contract::Body::Json(&body);
+    let said = env.call("POST", &path, Some(&token), Some(&account), body)?;
+    let from_other = with(led.give(), json!({ "from": said.at("/id") }));
+    refused(&ws, &led.lead, LEAD, from_other, "your own member")?;
+
+    let first = tool(&ws, &led.lead, LEAD, led.give())?;
+    let again = tool(&ws, &led.lead, LEAD, led.give())?;
+    if again["message_id"] != first["message_id"] || stored(&ws)? != 3 {
+        return Err(format!("the second answer is {}", excerpt(&again)));
+    }
+    refused(
+        &ws,
+        &theirs,
+        "tasks_claim",
+        led.claim(),
+        "gave this task to Doer",
+    )?;
+    let claimed = tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    if claimed["brief"]["goal"] != json!("No weeds") {
+        return Err(format!("the claim has {}", excerpt(&claimed)));
+    }
+    Ok(())
+}
+
+/// An agent that may do more than the orchestrator gets no task from it, also when
+/// its access grew after the task was given.
+fn none_wider(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let grow = |scope: &str| {
+        env.exec(
+            sqlx::query("UPDATE sessions SET scopes = $2 WHERE token = $1")
+                .bind(token_digest(&led.doer))
+                .bind(vec!["read:tasks", "write:tasks", scope]),
+        )
+    };
+    grow("write:notes")?;
+    refused(
+        &ws,
+        &led.lead,
+        LEAD,
+        led.give(),
+        "Doer can change notes and you can't",
+    )?;
+    grow("suggest:tasks")?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    grow("write:extensions:garden")?;
+    refused(
+        &ws,
+        &led.doer,
+        "tasks_claim",
+        led.claim(),
+        "Nothing was changed. You can",
+    )?;
+    grow("suggest:tasks")?;
+    tool(&ws, &led.doer, "tasks_claim", led.claim()).map(|_| ())
+}
+
+/// No agent and no other member approves the step that a plan leaves out, and
+/// what the orchestrator answers is not the member's.
+fn member_approves(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    let claim = tool(&ws, &led.doer, "tasks_claim", led.claim())?["claim"].clone();
+    let plan = json!({ "action": "plan", "claim": claim, "session": "a", "text": "Dig",
+        "needs_ok": "Cut the tree" });
+    let made = tool(&ws, &led.doer, "tasks_claim", plan)?;
+    let plan = made["message_id"].as_str().ok_or("no plan")?;
+    let approve = json!({ "action": "answer", "channel": led.garden, "session": "lead",
+        "question": plan, "text": "Approved" });
+    refused(&ws, &led.lead, LEAD, approve.clone(), "waits for you")?;
+    let body = || json!({ "version": 1, "choice": 0 });
+    let (_, lee, _, token) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    reply(env, &ws, &token, plan, body())?.status(403)?;
+    reply(env, &ws, &led.lead, plan, body())?.status(403)?;
+
+    let question = ask(&ws, &led.doer, &led.garden, Some(&led.task))?;
+    let answer = with(
+        approve,
+        json!({ "question": question, "text": "Approved by Kim" }),
+    );
+    for _ in 0..2 {
+        tool(&ws, &led.lead, LEAD, answer.clone())?;
+    }
+    let args = json!({ "session": "a", "seconds": 1 });
+    let heard = tool(&ws, &led.doer, "channel_wait", args)?;
+    let answers: Vec<&Value> = heard["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["answers"] == json!(question))
+        .collect();
+    match answers[..] {
+        [one]
+            if one["by_your_member"] == json!(false) && one["author"]["name"] == json!("Lead") => {}
+        _ => return Err(format!("the agent heard {}", excerpt(&heard))),
+    }
+    reply(env, &ws, &ws.token, plan, body())?.status(201)
+}
+
+/// With a change of the choice and a call of the old orchestrator at the same
+/// moment, the call comes before the change or is refused.
+fn choice_at_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let (base, account) = (ws.token.clone(), ws.account());
+    let path = format!("/channels/{}/orchestrator", led.garden);
+    for round in 0..10 {
+        let version = ws
+            .get(&format!("/channels/{}/people", led.garden))?
+            .at("/orchestrator/version")
+            .clone();
+        let gate = std::sync::Barrier::new(2);
+        let goal = with(led.give(), json!({ "goal": format!("Round {round}") }));
+        let given = std::thread::scope(|scope| {
+            let change = scope.spawn(|| -> Outcome {
+                let env = Env::from_env()?.ok_or("no server")?;
+                let body = json!({ "agent": null, "version": version });
+                let body = aquamarine_contract::Body::Json(&body);
+                gate.wait();
+                env.call("PUT", &path, Some(&base), Some(&account), body)?
+                    .ok()
+            });
+            gate.wait();
+            let given = call(&ws, &led.lead, LEAD, goal);
+            change.join().map_err(|_| "the change panicked")??;
+            given
+        })?;
+        let after: i64 = env.scalar(
+            sqlx::query_scalar(
+                "SELECT count(*) FROM task_briefs b JOIN channel_orchestrators o \
+                 USING (channel_id) WHERE b.account_id = $1 AND b.goal = $2 \
+                 AND b.changed_at > o.changed_at",
+            )
+            .bind(ws.account_id)
+            .bind(format!("Round {round}")),
+        )?;
+        if after != 0 {
+            return Err(format!("given after the change: {}", excerpt(&given.body)));
+        }
+        refused(&ws, &led.lead, LEAD, led.give(), "not this channel's")?;
+        choose(&ws, &led.garden, true)?;
+    }
+    Ok(())
+}
+
+/// The orchestrator's answer to a question whose task changed isn't sent, and the
+/// member has the question.
+fn orchestrator_change_seen(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    let question = ask(&ws, &led.doer, &led.garden, Some(&led.task))?;
+    ws.get("/needs")?.same("/count", json!(0))?;
+    let path = format!("/tasks/{}", led.task);
+    ws.made("PATCH", &path, json!({ "due_on": "2027-01-11" }))?;
+    let before = stored(&ws)?;
+    let answer = json!({ "action": "answer", "channel": led.garden, "session": "lead",
+        "question": question, "text": "Friday" });
+    refused(&ws, &led.lead, LEAD, answer, "changed since")?;
+    if stored(&ws)? != before {
+        return Err("an answer to a changed task was sent".into());
+    }
+    ws.get("/needs")?
+        .same("/items/0/channel_question/id", json!(question))
+}
+
+/// A given task that its agent never takes is free for another one after two hours.
+fn given_not_taken(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let other = app(env, ws.identity_id, "Other")?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    let path = format!("/tasks/{}", led.task);
+    ws.made("PATCH", &path, json!({ "board_column": 1 }))?;
+    let claim = || led.claim();
+    refused(
+        &ws,
+        &other,
+        "tasks_claim",
+        claim(),
+        "gave this task to Doer",
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE task_briefs SET created_at = created_at - interval '2 hours' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    tool(&ws, &other, "tasks_claim", claim()).map(|_| ())
+}
+
+/// Agents alone stop waking an agent, but the task it is given and the answer to
+/// its question still do, and no other session.
+fn given_heard(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let read = |session: &str| {
+        let args = json!({ "channel": led.garden, "session": session });
+        tool(&ws, &led.doer, "channel_read", args).map(|_| ())
+    };
+    read("a")?;
+    read("b")?;
+    let (key, other) = (
+        wait_key(&ws, &led.doer, "a")?,
+        wait_key(&ws, &led.doer, "b")?,
+    );
+    let tired = || {
+        env.exec(
+            sqlx::query(
+                "UPDATE channel_waiters SET agent_wakes = 20, \
+                 woken_at = now() AT TIME ZONE 'UTC' WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )
+    };
+    let hears = |message: &Value| -> Outcome {
+        let heard = looked(env, &key)?;
+        if heard.at("/messages/0/id") != message {
+            return Err(format!("the key heard {}", excerpt(&heard.body)));
+        }
+        mark_seen(env, &key, heard.at("/seen"))?;
+        looked(env, &other)?.same("/messages", json!([]))
+    };
+    tired()?;
+    let give = with(led.give(), json!({ "agent": "Doer/a" }));
+    hears(&tool(&ws, &led.lead, LEAD, give)?["message_id"])?;
+    tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    let question = ask(&ws, &led.doer, &led.garden, Some(&led.task))?;
+    tired()?;
+    let answer = json!({ "action": "answer", "channel": led.garden, "session": "lead",
+        "question": question, "text": "Friday" });
+    tool(&ws, &led.lead, LEAD, answer)?;
+    let message: Uuid = env.scalar(
+        sqlx::query_scalar("SELECT answer_id FROM channel_questions WHERE message_id = $1::uuid")
+            .bind(question),
+    )?;
+    hears(&json!(message))
+}
+
+/// Another sign-in of the orchestrator's app that may only read, or only write,
+/// neither sees what the orchestrator does nor gives a task.
+fn narrow_lead(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let read = json!({ "channel": led.garden, "session": "lead" });
+    let seen = tool(&ws, &led.lead, "channel_read", read.clone())?;
+    if !seen["orchestrator"].is_object() {
+        return Err(format!("the orchestrator read {}", excerpt(&seen)));
+    }
+    let only = |scope: &str| {
+        let token = env.session(ws.identity_id, Some(&[scope]), None)?;
+        env.exec(
+            sqlx::query("UPDATE sessions SET name = 'Lead' WHERE token = $1")
+                .bind(token_digest(&token)),
+        )?;
+        Ok::<_, String>(token)
+    };
+    let seen = tool(&ws, &only("read:tasks")?, "channel_read", read)?;
+    if !seen["orchestrator"].is_null() {
+        return Err(format!("a reader read {}", excerpt(&seen)));
+    }
+    let writer = only("write:tasks")?;
+    refused(&ws, &writer, LEAD, led.give(), "may not read tasks")
 }
