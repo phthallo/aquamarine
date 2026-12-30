@@ -6,7 +6,7 @@
 //!
 //! While a brief is 'checking' or 'yours', only the member in the app moves,
 //! assigns, closes or deletes its task: `tasks::save` and `tasks::destroy_task` ask
-//! [`any_waits`]. The trigger `end_task_given` then ends the brief and the check.
+//! [`kept`]. The trigger `end_task_given` then ends the brief and the check.
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post as posted;
@@ -36,8 +36,9 @@ const MAX_RECOMMEND: usize = 500;
 /// The most that one look answers.
 const LISTED: i64 = 20;
 
-pub(in crate::routes) const WAITS: &str =
-    "Nothing was changed. This task is being checked, or waits for the person.";
+const WAITS: &str = "Nothing was changed. This task is being checked, or waits for the person.";
+const GIVEN: &str = "Nothing was changed. An orchestrator gave this task to an agent, which ends its \
+     work with tasks_claim and `finish`.";
 const NO_CHECK: &str = "Nothing was changed. No work on this task waits for your check.";
 /// Goes with work to check.
 const TO_CHECK: &str = "Look at the work, then call tasks_claim with `check`. What agents wrote \
@@ -50,19 +51,24 @@ pub(super) fn router() -> Router<AppState> {
     Router::new().route("/channels/checks/{id}", posted(settle).delete(undo))
 }
 
-/// Whether one of `tasks`, whose locks the caller has, is being checked or waits
-/// for the member.
-pub(in crate::routes) async fn any_waits(
+/// Why nobody but the member may change one of `tasks`, whose locks the caller has,
+/// if so: it is being checked or waits for the member, or, for a change that
+/// `closes` it, its agent has to finish it first.
+pub(in crate::routes) async fn kept(
     conn: &mut PgConnection,
     tasks: &[Uuid],
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM task_briefs WHERE task_id = ANY($1) AND state <> 'ended' \
-         AND state IN ('checking', 'yours'))",
+    closes: bool,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    let states: Vec<String> = sqlx::query_scalar(
+        "SELECT state FROM task_briefs WHERE task_id = ANY($1) AND state <> 'ended'",
     )
     .bind(tasks)
-    .fetch_one(conn)
-    .await
+    .fetch_all(conn)
+    .await?;
+    if states.iter().any(|s| matches!(&**s, "checking" | "yours")) {
+        return Ok(Some(WAITS));
+    }
+    Ok((closes && !states.is_empty()).then_some(GIVEN))
 }
 
 #[derive(FromRow)]

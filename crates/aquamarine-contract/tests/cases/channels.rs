@@ -58,6 +58,7 @@ pub const CASES: &[Case] = &[
         moved_while_checked,
     ),
     case("channels/a-reassigned-task-is-not-taken", reassigned),
+    case("channels/a-given-task-needs-a-finish", needs_finish),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -1646,7 +1647,7 @@ fn member_closes(env: &Env) -> Outcome {
 }
 
 /// With another agent that completes the task at the same moment as its finish and
-/// as the verdict, the work is closed before the finish or waits.
+/// as the verdict, the work still waits and is not closed.
 fn finish_at_once(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let led = led(&ws)?;
@@ -1690,14 +1691,10 @@ fn finish_at_once(env: &Env) -> Outcome {
             let closed = close.join().map_err(|_| "the close panicked")??;
             Ok::<_, String>((closed, answered(&stepped?).is_ok()))
         })?;
-        if closed == stepped || verdict && closed {
+        if closed || !stepped {
             return Err(format!("round {round}: closed {closed}, step {stepped}"));
         }
-        match (closed, verdict) {
-            (true, _) => led.is(&ws, "ended", "done")?,
-            (_, true) => led.is(&ws, "yours", "inbox")?,
-            _ => led.is(&ws, "checking", "inbox")?,
-        }
+        led.is(&ws, if verdict { "yours" } else { "checking" }, "inbox")?;
     }
     Ok(())
 }
@@ -1937,4 +1934,28 @@ fn reassigned(env: &Env) -> Outcome {
     ws.made("PATCH", &path, to_lee)?;
     let claim = led.claim();
     refused(&ws, &led.doer, "tasks_claim", claim, "somebody else")
+}
+
+/// An agent that was given a task can't close it another way than with a finish,
+/// which is checked. The member can.
+fn needs_finish(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    let account = ws.account();
+    let close = || -> Outcome {
+        let args = json!({ "id": led.task });
+        refused(&ws, &led.doer, "tasks_complete", args, "`finish`")?;
+        let path = format!("/tasks/{}/wont_do", led.task);
+        let none = aquamarine_contract::Body::None;
+        env.call("POST", &path, Some(&led.doer), Some(&account), none)?
+            .status(422)
+    };
+    close()?;
+    tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    close()?;
+    led.is(&ws, "working", "inbox")?;
+    ws.post(&format!("/tasks/{}/complete", led.task), json!({}))?
+        .ok()?;
+    led.is(&ws, "ended", "done")
 }

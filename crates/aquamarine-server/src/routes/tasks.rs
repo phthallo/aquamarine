@@ -1424,16 +1424,20 @@ pub(crate) async fn parent_after_undo(
 
 /// Refuses, for all but the member in the app, a change that would end the check of
 /// one of `tasks`, whose locks the caller has: what an agent finished is closed by
-/// the member.
+/// the member. One that `closes` a task is refused from when an orchestrator gave it.
 async fn refuse_checked(
     conn: &mut PgConnection,
     changes: &Changes,
     tasks: &[Uuid],
+    closes: bool,
 ) -> Result<(), ApiError> {
-    if changes.by_member() || !channels::checks::any_waits(conn, tasks).await? {
+    if changes.by_member() {
         return Ok(());
     }
-    Err(channels::refused(channels::checks::WAITS))
+    match channels::checks::kept(conn, tasks, closes).await? {
+        Some(why) => Err(channels::refused(why)),
+        None => Ok(()),
+    }
 }
 
 /// As [`refuse_checked`], for all tasks of `projects`, which are archived or deleted.
@@ -1453,7 +1457,7 @@ pub(crate) async fn refuse_checked_in(
     .bind(projects)
     .fetch_all(&mut *conn)
     .await?;
-    refuse_checked(conn, changes, &tasks).await
+    refuse_checked(conn, changes, &tasks, false).await
 }
 
 /// `update!`: new tags replace the old ones before the task is checked;
@@ -1472,7 +1476,7 @@ pub(crate) async fn save(
         || task.f.project_id != before.f.project_id
         || task.f.assignee_id.is_some() && task.f.assignee_id != before.f.assignee_id;
     if ends && !before.closed() {
-        refuse_checked(conn, changes, &[task.id]).await?;
+        refuse_checked(conn, changes, &[task.id], task.closed()).await?;
     }
     if let Some(names) = tag_names {
         let tag_ids = tags::find_or_create(conn, changes, ws.account_id, &names).await?;
@@ -1871,7 +1875,7 @@ pub(crate) async fn destroy_task(
     .fetch_all(&mut *conn)
     .await?;
     let gone = subtasks_first(id, &below);
-    refuse_checked(conn, changes, &gone).await?;
+    refuse_checked(conn, changes, &gone, false).await?;
     for task in gone {
         tags::remove_all(conn, "Task", task).await?;
         let events: Vec<Uuid> =
