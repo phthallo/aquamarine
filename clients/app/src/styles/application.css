@@ -1126,6 +1126,8 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .week .allday-more { position: relative; }
   :root :is(.week .block-more, .week .allday-more, .rich li.todo > input, .ext-html [data-action][type="checkbox"])::before { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
   :root :is(.rich li.todo > input, .ext-html [data-action][type="checkbox"]) { position: relative; }
+  /* The area ends where the text starts, so a tap there places the caret. */
+  :root .rich li.todo > input[type="checkbox"]::before { inset-inline: auto -10px; width: 44px; }
   :root .rich li.todo { padding-block: 10px; }
   /* Inline text buttons and small pills keep their drawn size; an invisible
      area grows each side under 44px to 44px and never shrinks a larger one.
