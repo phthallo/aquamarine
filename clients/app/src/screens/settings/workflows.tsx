@@ -2,11 +2,11 @@ import { batch, createEffect, createMemo, createResource, createSignal, For, on,
 import { unwrap } from "solid-js/store";
 import type { Store } from "../../store";
 import { keptEdits } from "../../kept_edits";
-import type { AiAction, AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowStep, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
+import type { AiAction, AiRun, AiServer, AiService, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowStep, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
 import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { moreOf, MoreSteps, readMore, refusedStep, StepError, type MoreStep, type StepProblem } from "./workflow_steps";
-import { cardsOf, nextSource, SourceCards, sourcesOf, sourcesProblem, WHATS_NEW, type SourceCard } from "./workflow_sources";
+import { cardsOf, nextSource, ServerUnreadable, SourceCards, sourcesOf, sourcesProblem, WHATS_NEW, type SourceCard } from "./workflow_sources";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
 import { causeOf } from "../../run_result";
@@ -355,6 +355,14 @@ export function Workflows(props: {
   const usesAi = () => !allTools();
   const [fetches, setFetches] = createSignal(false);
   const [servers, setServers] = createSignal<string[]>([]);
+  // Which switches each listed service has, read once a listed one is ticked.
+  const [services, setServices] = createSignal<AiService[] | null>(null);
+  let servicesAsked = false;
+  createEffect(() => {
+    if (servicesAsked || !formOpen() || !props.servers.some((s) => s.preset && servers().includes(s.id))) return;
+    servicesAsked = true;
+    api().aiServices().then(setServices, () => { servicesAsked = false; });
+  });
   const [level, setLevel] = createSignal<Level>("ask");
   const saves = () => level() === "auto";
   const [device, setDevice] = createSignal(false);
@@ -1412,9 +1420,12 @@ export function Workflows(props: {
                 <Show when={news()}><div class="hint sub" id="workflow-fetch-hint">Off with What's new.</div></Show>
                 <Show when={reviewing() && editing()!.proposed_fetches}><div class="hint sub">{editing()!.proposed_by} asked for this</div></Show>
                 <For each={props.servers}>{(s) => (
+                  <>
                   <label class="check">
                     <input type="checkbox" checked={!outboundLocked() && servers().includes(s.id)} disabled={outboundLocked()} onChange={(e) => setServers([...toggled(new Set(servers()), s.id, e.currentTarget.checked)])} />{s.name}
                   </label>
+                  <Show when={!outboundLocked() && servers().includes(s.id)}><ServerUnreadable server={s} services={services()} /></Show>
+                  </>
                 )}</For>
               </div>
               <Show when={outboundLocked()}><div class="hint">{runsOnDevice() && !copy() && !granting() ? "Off while it runs on this device." : "Off while it reads encrypted data."}</div></Show>
