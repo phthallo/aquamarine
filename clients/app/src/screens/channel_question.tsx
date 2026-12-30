@@ -84,14 +84,15 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
   const elsewhere = () => (q().state === "waiting" ? place?.elsewhere(questionKey(q().id)) : undefined);
   // One at a time. The buttons aren't disabled for it, as that takes the focus
   // from the one that was pressed; once that one is gone, the keyboard goes on
-  // from here.
+  // from here, unless the person has moved the focus meanwhile.
   const during = async (run: () => Promise<unknown>) => {
     if (busy()) return;
     setBusy(true);
     const had = card.contains(document.activeElement);
     try { await run(); } finally {
       setBusy(false);
-      if (had && !card.contains(document.activeElement)) (card.querySelector<HTMLElement>(".ask-done button") ?? card).focus({ preventScroll: true });
+      const at = document.activeElement;
+      if (had && (!at || at === document.body || at.matches("h1"))) (card.querySelector<HTMLElement>(".ask-done button") ?? card).focus({ preventScroll: true });
     }
   };
   const send = (reply: Reply) => void during(() => (need ? need.answer(reply) : props.channels.answer(q(), reply)));
