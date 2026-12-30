@@ -168,7 +168,7 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
   const question = (key: string, m: Kept): Question => {
     const { due: _, given, answer = null, ...asks } = m.asked!;
     const task = s.tasks.find((t) => t.id === m.task_id);
-    return { ...asks, id: m.id, at: m.at, channel: key, thread: m.thread, task: task ? { id: task.id, title: task.title } : null, agent: m.author.name, for_you: true, answer, undo: !!answer && !given };
+    return { ...asks, id: m.id, at: m.at, channel: key, thread: m.thread, task: task ? { id: task.id, title: task.title } : null, agent: m.author.name, member: "You", user_id: YOU, for_you: true, answer, undo: !!answer && !given };
   };
   if (key === "questions") {
     const all = Object.entries(s.channels).flatMap(([key, c]) => c.messages.filter((m) => m.asked).map((m) => ({ key, m })));
@@ -214,7 +214,8 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
       .map((a) => (a.kind === "agent" ? { ...a, at: messages.filter((m) => m.author.name === a.name).at(-1)!.at } : a));
     const lead = channel.lead ?? { client: s.lead, version: 0 };
     return ok({ orchestrator: { agent: chosen(lead.client), picked: !!channel.lead, version: lead.version }, mention: [MARA, CLAUDE, CODEX, GEMINI].map((a) => ({ name: a.name, user_id: a.user_id, member: a.member ?? null })), recent,
-      waiting: key === "general" ? [] : [{ name: CLAUDE.name, member: CLAUDE.member!, user_id: YOU, subagents: ["Explore", "reviewer"] }] });
+      waiting: key === "general" ? [] : [{ name: CLAUDE.name, member: CLAUDE.member!, user_id: YOU, subagents: ["Explore", "reviewer"] }],
+      running: key === "general" ? [] : [{ name: CLAUDE.name, user_id: YOU, subagents: [{ kind: "Explore", description: "Read the 48 replies to the invitation" }, { kind: "reviewer", description: "" }] }] });
   }
   if (part === "read") {
     channel.read_to = Math.max(channel.read_to, Number(body.number) || 0);
