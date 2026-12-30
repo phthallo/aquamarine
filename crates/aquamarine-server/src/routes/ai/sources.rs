@@ -773,14 +773,17 @@ pub(super) async fn about(
         // link of their own, so the message is known by the link that the
         // model named, once Slack was read. It is one item, whatever else is
         // in its thread.
-        let read = message.is_some() && read_slack(conn, by).await?;
+        let read = match &message {
+            Some(_) => read_slack(conn, by).await?,
+            None => None,
+        };
         if let Some((message, at)) = message
-            && (!found.is_empty() || read)
+            && (!found.is_empty() || read.is_some())
         {
             // The thread's key is that of the message it starts with, and
             // would hide a reply or put it in that one's place.
             let reply = message != key;
-            if reply && read {
+            if reply && read.is_some() {
                 found.clear();
             }
             let copy = synced(conn, by.account, &message).await?;
@@ -794,7 +797,9 @@ pub(super) async fn about(
                 dated: true,
                 record_type,
                 record_id,
-                until: found.is_empty().then_some(now),
+                // Of a thread that a search found, all that was there when
+                // Slack was read. What came since is new.
+                until: read.filter(|_| found.is_empty()).map(|read| at.max(read)),
             });
         }
         if !found.is_empty() {
@@ -813,14 +818,17 @@ pub(super) async fn about(
     Ok(about)
 }
 
-/// Whether a tool of this conversation read the member's Slack.
-async fn read_slack(conn: &mut PgConnection, by: By) -> Result<bool, sqlx::Error> {
+/// When the run of this conversation started that first read the member's
+/// Slack, or for a workflow, which reads anew each time, this one.
+async fn read_slack(conn: &mut PgConnection, by: By) -> Result<Option<NaiveDateTime>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM remote_mcp_servers s JOIN ai_runs r \
+        "SELECT COALESCE(\
+          MIN(r.created_at) FILTER (WHERE r.id = $1 AND r.workflow_id IS NOT NULL), \
+          MIN(r.created_at)) FROM remote_mcp_servers s JOIN ai_runs r \
           ON r.context -> 'untrusted_from' ?| ARRAY[s.id::text, 'server:' || s.id] \
          WHERE s.user_id = $2 AND (s.preset = 'slack' OR s.url ILIKE 'https://mcp.slack.com/%') \
           AND r.conversation_id = \
-          (SELECT conversation_id FROM ai_runs WHERE id = $1))",
+          (SELECT conversation_id FROM ai_runs WHERE id = $1)",
     )
     .bind(by.run)
     .bind(by.user)

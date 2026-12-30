@@ -25,6 +25,7 @@ pub const CASES: &[Case] = &[
     case("sources/several-items", several_items),
     case("sources/slack-message-once", slack_message_once),
     case("sources/slack-thread", slack_thread),
+    case("sources/slack-reply-after-reading", slack_reply_after),
     case("sources/one-thread", one_thread),
     case("sources/apart", apart),
     case("sources/three-services", three_services),
@@ -1123,6 +1124,35 @@ fn slack_thread(env: &Env) -> Outcome {
         waiting(&ws, title, 2)?;
     }
     Ok(())
+}
+
+/// A reply sent after Slack was read, and before the task was made, still
+/// brings its thread up.
+fn slack_reply_after(env: &Env) -> Outcome {
+    let (services, ws, servers, search) = searching(env)?;
+    let read = services.ask(&ws, json!({ "prompt": "What is new?" }), vec![search])?;
+    let sent = chrono::Utc::now();
+    let told = finished(&ws, &read)?;
+    let asked = json!({ "prompt": "Make tasks", "conversation_id": told.at("/conversation_id") });
+    let adds_first = vec![adds("Look at the login", &[MESSAGE])];
+    services.ask(&ws, asked, vec![adds_first])?;
+    let first = waiting(&ws, "the task", 1)?;
+    let id = first[0]["id"].as_str().unwrap_or("");
+    ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?
+        .ok()?;
+    services.change(|w| {
+        let at = sent.format("%s%.6f");
+        w.said = format!(
+            "\n--- Reply ---\nFrom: Sam (U0SAM)\nMessage TS: {at}\nThe signup too, please."
+        );
+    });
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let turns = vec![
+        servers.message(),
+        vec![adds("Look at the signup", &[MESSAGE])],
+    ];
+    services.run(&ws, &morning, turns)?;
+    waiting(&ws, "a reply after Slack was read", 1).map(drop)
 }
 
 /// A task about a pull request, a Slack message that links it and Linear's
