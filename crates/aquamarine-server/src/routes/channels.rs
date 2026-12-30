@@ -782,6 +782,39 @@ pub(crate) async fn used(
     Ok(places.rows_affected() > 0)
 }
 
+/// Notes that `who` waits until `until`, or no longer, and tells open apps of the
+/// channels where that is new.
+pub(crate) async fn waits(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    until: Option<NaiveDateTime>,
+) -> Result<(), sqlx::Error> {
+    let places: Vec<(Option<Uuid>, bool)> = sqlx::query_as(
+        "WITH place AS (SELECT r.channel_id, c.project_id, COALESCE(r.waits_until > $5, false) \
+             AS waited FROM channel_places r JOIN channels c ON c.id = r.channel_id \
+           WHERE c.account_id = $1 AND r.reader_id = $2 AND r.client = $3 AND r.session = $4 \
+           ORDER BY r.channel_id FOR UPDATE OF r) \
+         UPDATE channel_places r SET waits_until = $6 FROM place \
+         WHERE r.channel_id = place.channel_id AND r.reader_id = $2 AND r.client = $3 \
+         AND r.session = $4 RETURNING place.project_id, place.waited",
+    )
+    .bind(account)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(time::now())
+    .bind(until)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (project, waited) in places {
+        if waited != until.is_some() {
+            tell(conn, account, project).await?;
+        }
+    }
+    Ok(())
+}
+
 /// An agent starts to wait. One that has used no channel gets its place in
 /// General, when that is on, so that it can be mentioned there.
 pub(crate) async fn arrive(
@@ -1641,6 +1674,7 @@ async fn people(
     .bind(time::now() - PLACE_LASTS)
     .fetch_all(&mut *tx)
     .await?;
+    let waiting = waiters::waiting_in(&mut tx, account, channel.id).await?;
     tx.commit().await?;
     let recent: Vec<Value> = recent
         .into_iter()
@@ -1653,7 +1687,9 @@ async fn people(
             }
         })
         .collect();
-    Ok(Json(json!({ "mention": mention, "recent": recent })))
+    Ok(Json(
+        json!({ "mention": mention, "recent": recent, "waiting": waiting }),
+    ))
 }
 
 /// `POST /channels/:id/messages` with `text` and optionally `thread`, `task`

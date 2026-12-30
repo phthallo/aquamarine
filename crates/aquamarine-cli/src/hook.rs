@@ -1,11 +1,11 @@
 //! `aq hook`: what the hooks of Claude Code and Codex run. It reads an event on
 //! standard input and finds the waits of its session. When the agent stops, it
-//! looks once for what concerns the agent and has it go on with that. An agent
-//! must never fail or hang because of it, so whatever goes wrong it ends with
+//! looks once for what concerns the agent and has it go on with that. When a
+//! subagent starts or ends, it reports those that run. An agent must never fail or hang because of it, so whatever goes wrong it ends with
 //! exit 0 and without a word, within [`IN_ALL`].
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use aquamarine_core::api::client::{Api, Client, Method, client_within, secure_url};
@@ -15,6 +15,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 
 use crate::frame;
+use crate::subagents::{self, Change};
 use crate::waits::{self, Saved};
 
 const IN_ALL: Duration = Duration::from_secs(2);
@@ -35,15 +36,18 @@ struct Event {
     stop_hook_active: bool,
     #[serde(default)]
     agent_id: Option<String>,
+    #[serde(default)]
+    agent_type: Option<String>,
 }
 
 pub fn run() -> ExitCode {
     let began = Instant::now();
+    let at = subagents::now();
     let (done, ended) = mpsc::channel();
     // On its own, as an input that doesn't end or a name that isn't resolved
     // can't be given up.
     std::thread::spawn(move || {
-        let _ = hear(began);
+        let _ = hear(began, at);
         let _ = done.send(());
     });
     let _ = ended.recv_timeout(IN_ALL);
@@ -52,7 +56,7 @@ pub fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn hear(began: Instant) -> Option<()> {
+fn hear(began: Instant, at: u64) -> Option<()> {
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input).ok()?;
     let event: Event = serde_json::from_slice(&input).ok()?;
@@ -63,14 +67,40 @@ fn hear(began: Instant) -> Option<()> {
         .enable_all()
         .build()
         .ok()?;
-    match event.hook_event_name.as_str() {
+    let agent = event.agent_id.filter(|id| !id.is_empty());
+    let change = match event.hook_event_name.as_str() {
         // Once for each turn. One with `agent_id` is a subagent's, whom no
         // message is for.
-        "Stop" if !event.stop_hook_active && event.agent_id.is_none_or(|id| id.is_empty()) => {
-            runtime.block_on(stop(&event.session_id, began))
+        "Stop" if !event.stop_hook_active && agent.is_none() => {
+            return runtime.block_on(stop(&event.session_id, began));
         }
-        _ => None,
+        "SubagentStart" => Change::Started {
+            id: agent?,
+            kind: event.agent_type.unwrap_or_default(),
+        },
+        "SubagentStop" => Change::Ended { id: agent? },
+        "SessionEnd" => Change::SessionEnded,
+        _ => return None,
+    };
+    runtime.block_on(report(&event.session_id, change, at))
+}
+
+/// Tells the server of each wait of `session` which subagents run now.
+async fn report(session: &str, change: Change, at: u64) -> Option<()> {
+    let change = Arc::new(change);
+    let mut told = JoinSet::new();
+    let mut client = None;
+    for id in waits::of_session(session).ok()? {
+        if let Ok(Some(saved)) = waits::read(&id)
+            && secure_url(&saved.server)
+        {
+            let client = client.get_or_insert_with(|| client_within(CONNECT)).clone();
+            let change = Arc::clone(&change);
+            told.spawn(async move { subagents::tell(client, saved, &change, at).await });
+        }
     }
+    told.join_all().await;
+    Some(())
 }
 
 async fn stop(session: &str, began: Instant) -> Option<()> {
