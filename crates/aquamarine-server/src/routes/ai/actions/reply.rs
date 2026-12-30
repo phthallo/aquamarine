@@ -5,9 +5,10 @@
 //! The service has no key that makes a repeated send harmless, so a send is
 //! claimed on the row before the call, and a claim whose outcome is unknown
 //! stays until the member decides again.
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -27,7 +28,7 @@ use crate::params::{self, Params};
 use crate::routes::ai::catalog::{self, Chat, Sends, Service};
 use crate::routes::ai::mail::{self, Conversation, Problem};
 use crate::routes::ai::toolbox::Outside;
-use crate::routes::ai::{servers, tool_offer};
+use crate::routes::ai::{servers, slack_names, tool_offer};
 use crate::{ApiError, AppState, time};
 
 pub(super) fn router() -> Router<AppState> {
@@ -305,11 +306,14 @@ async fn read_mail(
     }))
 }
 
+/// The conversation `target` answers. With `names`, people have the names
+/// they show in the service, which takes a request for each of them.
 async fn read(
     pool: &PgPool,
     server: &servers::Stored,
     sends: &Sends,
     target: &Target,
+    names: bool,
 ) -> Result<Result<Read, Unread>, ApiError> {
     let Some(chat) = &sends.chat else {
         return read_mail(pool, server, sends, target).await;
@@ -347,7 +351,21 @@ async fn read(
         messages.clear();
     }
     let total = messages.len();
-    let shown = &messages[total.saturating_sub(SHOWN)..];
+    let from = total.saturating_sub(SHOWN);
+    let others: Vec<&str> = messages[from..]
+        .iter()
+        .rev()
+        .chain(&messages[..from])
+        .filter_map(|m| m.user.as_deref())
+        .filter(|user| slack_names::is_person(user) && Some(*user) != me.as_deref())
+        .collect();
+    let can_look_up = !others.is_empty() && slack_names::allowed(server);
+    let known = match names {
+        true => slack_names::display_names(pool, server, &others).await,
+        false => HashMap::new(),
+    };
+    name_people(&mut messages, &known, me.as_deref());
+    let shown = &messages[from..];
     let seen = if post { String::new() } else { seen(&text) };
     Ok(Ok(Read {
         json: json!({
@@ -356,12 +374,69 @@ async fn read(
             "person": person(&messages, &target.to, me.as_deref()),
             "messages": shown.iter().map(|m| m.json(me.as_deref())).collect::<Vec<_>>(),
             "total": total,
+            // The names people show there can be asked for.
+            "names": can_look_up && !names,
             "link": link(&text, &target.to).unwrap_or_else(|| target.link()),
             "seen": seen,
         }),
         seen,
         arguments: target.arguments(sends, chat),
     }))
+}
+
+/// Gives each author but the member, `me`, their name in `known`, and tells
+/// apart those whose names are then the same.
+fn name_people(messages: &mut [Message], known: &HashMap<String, String>, me: Option<&str>) {
+    // Each author once, with the name in the answer and the name to show.
+    let mut people: Vec<(Option<String>, String, String)> = Vec::new();
+    for message in messages.iter() {
+        let user = message.user.clone();
+        if me.is_some() && user.as_deref() == me {
+            continue;
+        }
+        let full = message.name.clone();
+        if !people
+            .iter()
+            .any(|(id, name, _)| *id == user && *name == full)
+        {
+            let shown = user.as_ref().and_then(|user| known.get(user));
+            let shown = shown.unwrap_or(&full).clone();
+            people.push((user, full, shown));
+        }
+    }
+    // First by the full name, then by the id.
+    for by_id in [false, true] {
+        let same: Vec<bool> = people
+            .iter()
+            .map(|(id, _, shown)| {
+                let shown = shown.to_lowercase();
+                let others: HashSet<_> = people
+                    .iter()
+                    .filter(|(_, _, other)| other.to_lowercase() == shown)
+                    .map(|(id, ..)| id)
+                    .collect();
+                id.is_some() && others.len() > 1
+            })
+            .collect();
+        for ((id, full, shown), same) in people.iter_mut().zip(same) {
+            if !same {
+                continue;
+            }
+            if by_id {
+                *shown = format!("{shown} ({})", id.as_deref().unwrap_or_default());
+            } else if shown != full {
+                *shown = format!("{shown} ({full})");
+            }
+        }
+    }
+    for message in messages {
+        let person = people
+            .iter()
+            .find(|(id, full, _)| *id == message.user && *full == message.name);
+        if let Some((_, _, shown)) = person {
+            message.name.clone_from(shown);
+        }
+    }
 }
 
 /// Who a reply answers: the person it is addressed to, or else the last
@@ -617,11 +692,20 @@ fn conflict(body: Value) -> Response {
     (StatusCode::CONFLICT, Json(body)).into_response()
 }
 
-/// `GET /ai/actions/{id}/thread`: the messages a held message answers.
+#[derive(Deserialize)]
+struct Asked {
+    #[serde(default)]
+    names: bool,
+}
+
+/// `GET /ai/actions/{id}/thread`: the messages a held message answers. The
+/// names people show there take longer, so a card asks for them with
+/// `?names=true` once it has the messages.
 async fn thread(
     ctx: Ctx<ActionsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(asked): Query<Asked>,
 ) -> Result<Response, ApiError> {
     require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
     let mut conn = state.pool.acquire().await?;
@@ -630,7 +714,7 @@ async fn thread(
     let server = server_of(&mut conn, &action, service).await?;
     drop(conn);
     let answer = match server {
-        Ok(server) => read(&state.pool, &server, sends, &target).await?,
+        Ok(server) => read(&state.pool, &server, sends, &target, asked.names).await?,
         Err(why) => Err(why),
     };
     Ok(match answer {
@@ -688,7 +772,7 @@ async fn send(
         Err(why) => return Ok(unsent(why)),
     };
     drop(conn);
-    let now = match read(&state.pool, &server, sends, &target).await? {
+    let now = match read(&state.pool, &server, sends, &target, false).await? {
         Ok(now) => now,
         Err(why) => return Ok(unsent(why)),
     };
@@ -841,7 +925,7 @@ pub(in crate::routes::ai) async fn save_allowed(pool: &PgPool, id: Uuid) -> Resu
         return Ok(false);
     };
     drop(conn);
-    let Ok(now) = read(pool, &server, sends, &target).await? else {
+    let Ok(now) = read(pool, &server, sends, &target, false).await? else {
         return Ok(false);
     };
     // The switch may have been turned off since the run read its tools.
@@ -976,6 +1060,49 @@ mod tests {
         // An author without an id may be the member.
         let unknown = messages("From: Leo\nMessage TS: 1766355060.000200\nHi");
         assert_eq!(person(&unknown, "C0STUDIO", Some("U0ME")), None);
+    }
+
+    #[test]
+    fn people_have_the_names_they_show_and_two_of_one_name_stay_apart() {
+        let said = |user: Option<&str>, name: &str| Message {
+            id: None,
+            user: user.map(str::to_string),
+            name: name.into(),
+            text: String::new(),
+        };
+        let known = |names: &[(&str, &str)]| -> HashMap<String, String> {
+            (names.iter())
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .collect()
+        };
+        let mut found = [
+            said(Some("U0ME"), "Alex Kim"),
+            said(Some("U0A"), "Alex Kim"),
+            said(Some("U0B"), "Alex Roy"),
+            said(Some("U0C"), "Leo"),
+            said(Some("U0A"), "Alex Kim"),
+        ];
+        name_people(
+            &mut found,
+            &known(&[("U0A", "alex"), ("U0B", "alex"), ("U0ME", "me")]),
+            Some("U0ME"),
+        );
+        let names: Vec<_> = found.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Alex Kim",
+                "alex (Alex Kim)",
+                "alex (Alex Roy)",
+                "Leo",
+                "alex (Alex Kim)"
+            ]
+        );
+        // The same full name too, or no display name.
+        let mut found = [said(Some("U0A"), "Alex"), said(Some("U0B"), "Alex")];
+        name_people(&mut found, &HashMap::new(), None);
+        assert_eq!(found[0].name, "Alex (U0A)");
+        assert_eq!(found[1].name, "Alex (U0B)");
     }
 
     #[test]
