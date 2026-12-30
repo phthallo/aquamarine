@@ -475,6 +475,19 @@ pub(crate) async fn lock_all_of(conn: &mut PgConnection, of: &[Uuid]) -> Result<
     Ok(())
 }
 
+/// Locks the changes made with the token `session`. Deleting a session unlinks
+/// them, and removing a member locks them before the sessions.
+pub(crate) async fn lock_of_session(
+    conn: &mut PgConnection,
+    session: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM ai_actions WHERE session_id = $1 ORDER BY id FOR UPDATE")
+        .bind(session)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, ApiError> {
     Ok(
         sqlx::query_as(&format!("SELECT {} FROM {FROM} WHERE a.id = $1", columns()))
