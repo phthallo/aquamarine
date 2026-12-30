@@ -14,12 +14,23 @@
 .task-source .date { white-space: nowrap; }
 @media (hover: none) { .task-source .date { -webkit-touch-callout: none; user-select: none; } }
 @container task-source (width < 340px) { .task-source:not([data-whole]) .owner { display: none; } }
+/* The rest of the task's line follows the source on the same line, where both
+   fit. The row's text is then what the source's width is measured by. */
+:is(.vbody, .body):has(> .task-source + .meta-line) { container: task-source / inline-size; display: flex; flex-wrap: wrap; column-gap: 12px; }
+:is(.vbody, .body):has(> .task-source + .meta-line) > * { flex: 0 0 100%; min-width: 0; }
+:is(.vbody, .body) > .task-source:has(+ .meta-line) { container-type: normal; flex: 0 1 auto; max-width: 100%; }
+:is(.vbody, .body) > .task-source + .meta-line.meta-line { flex: 0 1 auto; margin-top: 0; line-height: 18px; }
 .source-open { flex: none; position: relative; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius); color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { .source-open:hover { color: var(--ink); background: var(--state-hover); } }
 .task-source .source-open { margin: -3px 0; }
 .row-end .source-open { margin: -2px -4px -4px 0; }
 /* On the line of what it opens, also with no day above it. */
 .row-end .source-open:first-child { margin-top: 18px; }
+/* With two days above it, beside the second, so that the row has two lines. */
+@container (width >= 480px) {
+  .row-end:has(> .source-open:nth-child(3)) { display: grid; grid-template-columns: auto auto; justify-items: end; column-gap: 4px; }
+  .row-end:has(> .source-open:nth-child(3)) > :first-child { grid-column: 1 / -1; }
+}
 @media (pointer: coarse) {
   .source-open::after { content: ""; position: absolute; inset: -10px; }
   /* In the row's own right end, which is as wide as the press. */
