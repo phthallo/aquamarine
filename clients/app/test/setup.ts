@@ -12,6 +12,13 @@ vi.mock("../src/wasm/aquamarine_wasm.js", async (original) => {
   return { ...wasm, default: async () => undefined };
 });
 
+// A server that a test takes down stays down, so no request waits out a deploy.
+vi.mock("../src/api", async (original) => {
+  const api = await original<typeof import("../src/api")>();
+  api.Api.gap = 0;
+  return api;
+});
+
 // A store's timers outlive the test that made it, and one that fires after the
 // file has ended finds no `window`: every store is stopped at the end.
 const stores = new Set<{ stop(): void }>();

@@ -44,7 +44,7 @@ export abstract class StoreFocus extends StorePreferences {
     const applied = session.planned_minutes - before;
     const task = this.startedBlockTask(session);
     if (task && applied) this.tasks.set(task.id, { ...task, duration_minutes: Math.min(1440, Math.max(1, blockMinutes(task) + applied)) });
-    this.enqueue({ kind: "focus.stretch", id, delta: deltaMinutes, ...(once ? { if_planned: before } : {}) });
+    this.enqueue({ kind: "focus.stretch", id, delta: deltaMinutes, planned: session.planned_minutes, ...(once ? { if_planned: before } : {}) });
     return session;
   }
 

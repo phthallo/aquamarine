@@ -216,7 +216,7 @@ export abstract class StorePages extends StoreTasks {
 
   async favoritePage(id: string) {
     const page = this.patchPage(id, { favorite: !this.pages.get(id)?.favorite });
-    this.enqueue({ kind: "page.favorite", id });
+    this.enqueue({ kind: "page.favorite", id, on: !!page.favorite });
     return page;
   }
 
