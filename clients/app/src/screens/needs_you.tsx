@@ -61,9 +61,10 @@ import { MoreMenu } from "./settings/row";
 import "../styles/needs_you.css";
 
 // Beside the timeline: the gap between cards and the padding of their box
-// (needs_you.css, today.css), the note's heading with its gap, and the height
-// from which a card that scrolls is still easy to read.
-const GAP = 8, PAD = 4, NOTE_HEAD = 28, LEAST = 240;
+// (needs_you.css, today.css), the note's heading with its gap and the panel's
+// padding and border, and the height from which a card that scrolls is still
+// easy to read.
+const GAP = 8, PAD = 4, NOTE_HEAD = 60, LEAST = 240;
 
 // What was last decided, on the card `of`. `undo` puts it back; `send`, when
 // set, is the dismiss itself, sent as the line goes. `link`: a place named
@@ -486,7 +487,7 @@ function Waiting(props: NeedsProps) {
     const above = list.getBoundingClientRect().top - section.getBoundingClientRect().top;
     const room = height - above - PAD - (parseFloat(getComputedStyle(section).paddingBottom) || 0) - (line ? line.offsetHeight + GAP : 0);
     const whole = (c: HTMLElement) => c.scrollHeight + c.offsetHeight - c.clientHeight;
-    const note = Math.max(height * 0.3, 180);
+    const note = Math.max(height * 0.36, 226);
     let used = 0, shown = 0, full = false;
     const later = all.findIndex((c, i) => i > 0 && inUse(c));
     all.forEach((c, i) => {
