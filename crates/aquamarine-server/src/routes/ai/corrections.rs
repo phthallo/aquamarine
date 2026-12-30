@@ -15,7 +15,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get};
 use axum::{Json, Router};
-use chrono::NaiveDateTime;
+use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -383,11 +383,19 @@ pub(super) async fn told(
                 told.kind = if person { "person" } else { "note" }.to_string();
                 told.about.names = title.map(|title| vec![title]);
             }
-            // Its name says what it is: another value makes it no other thing.
+            // Its name says what it is: another value makes it no other thing,
+            // but another day or another record that it names does.
             _ => {
                 told.about.title.clone_from(&title);
+                let tells = |value: &Value| {
+                    let text = value.as_str();
+                    let day = text.and_then(|text| text.get(..10));
+                    let mut named = value.as_array().into_iter().flatten().chain([value]);
+                    day.is_some_and(|day| day.parse::<NaiveDate>().is_ok())
+                        || named.any(|one| record_of(one.as_str()).is_some())
+                };
                 if title.is_some() {
-                    fields.retain(|key, _| key == "title" || key == "name");
+                    fields.retain(|key, one| key == "title" || key == "name" || tells(one));
                 }
             }
         }
