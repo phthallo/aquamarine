@@ -219,7 +219,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
           <Show when={board()} fallback={
             <Show when={props.channel.on} fallback={off()}>
               <Talk store={props.store} channels={props.channels} channel={props.id} thread={null} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} onConnect={props.channel.read_only ? undefined : connect} />
-              <Show when={!props.channel.read_only && !store().offline && people()?.waiting?.length}><p class="channel-waiting">{people()!.waiting!.map((a) => waitsText(a, store())).join(". ")}</p></Show>
+              <p class="channel-waiting">{!props.channel.read_only && !store().offline && people()?.waiting?.map((a) => waitsText(a, store())).join(". ")}</p>
               <Write store={props.store} channels={props.channels} channel={props.channel} thread={null} mention={people()?.mention ?? []} />
             </Show>
           }>
