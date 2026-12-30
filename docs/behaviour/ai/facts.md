@@ -2,7 +2,7 @@
 
 ## Summary
 
-When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked. The rules can be wrong, so each of these facts is unsure, and none changes or hides another. One that a newer line may have made untrue [has a mark](#possibly-out-of-date) for the assistant. The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. The app lists them as "From your notes", where the member can take out one that is wrong with "Not right". There is no setting. Nothing here changes a note, a record or a task.
+When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked. The rules can be wrong, so each of these facts is unsure, and none changes or hides another. One that a newer line may have made untrue [has a mark](#possibly-out-of-date) for the assistant, and with "Contradicting notes" on the member can be asked about it: ["Still true?"](contradicting-notes.md#facts). The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. The app lists them as "From your notes", where the member can take out one that is wrong with "Not right". There is no setting. Nothing here changes a note, a record or a task.
 
 ## The simple case
 
@@ -74,11 +74,12 @@ A fact from an older line can stop being true when something else changes. `abou
 | `works_at` | `job`, `commutes_by`, `habit_on` |
 | `studies_at` | `commutes_by`, `habit_on` |
 
-- The two are about the same person. The newer line says that something happened ("moved to", "started at", "got a job at", "started studying at"), or gives another value than a line before it: "I live in Hobart" after "I live in Sydney". A first "I live in Hobart" marks nothing.
+- The two are about the same person. The newer line says that something happened ("moved to", "started at", "got a job at", "started studying at"), or gives another value than a line before it: "I live in Hobart" after "I live in Sydney". A first "I live in Hobart" marks nothing. Neither does the same place again: "I live in Sydney, Australia" after "I live in Sydney", or "I moved to Hobart" without a date where that was the last home already.
 - The change came after the last line that states the older fact, and after the day that fact began, if it has one. The change is on the day that its line gives, or else on the day the line was written. So a gym written down two days after the move has no mark.
-- When several lines give the new home, the first has the date. When there were several changes, the last counts.
+- When several lines give the new home, the first has the date. When there were several changes, the last counts, and an earlier home or job never comes up again once the model saw no reason to ask about the last.
+- A line that says only that it was some weeks, months or years ago, such as "I moved to Hobart three years ago" or "last month", marks nothing, as nobody can tell from which day.
 - A line with an end, such as "I live in Hobart until March" or "I left my job at Acme", marks nothing. A fact that ended has no mark.
-- The mark goes with the newer line.
+- The mark goes with the newer line, when the member answers "Keep" to "Still true?", and when the model that was asked sees no reason to ask.
 
 ### The list
 
@@ -105,19 +106,19 @@ A row has a label, the value, and a link with the day the line was written and t
 | `due_on` | Due | Was due |
 | `status` | Status | |
 
-Facts that ended are under the fold "Earlier", closed at first. One that begins later says from when: "Acme, from 1 Feb". The first 8 rows show, and "Show more" adds 20 each time. Lines that say the same are one row, with the newest line.
+Facts that ended are under the fold "Earlier", closed at first. One that begins later says from when: "Acme, from 1 Feb". The first 8 rows show, and "Show more" adds 20 each time. Lines that say the same are one row, with the newest line. A fact to which the member answered ["Not any more"](contradicting-notes.md#facts) is under "Earlier" too, with the label for one that ended. When a later line says the same again, that one is a row of its own above.
 
 A fact that only repeats what is typed on the same page isn't listed: a person's company, job or birthday, or a line of "About me" that states the same. One that ended is.
 
 The page doesn't wait for the list. With no facts, or when the server can't be reached and the app has shown none of them since it was opened, there is no heading and no message.
 
-**Not right.** The row goes at once, and "Fact removed" has "Undo". The fact is hidden in the list and in `about`, for everyone in the workspace. It stays hidden after an edit, when another note says the same, and when the line gets a date. For merged records it is hidden for each of them, also after the merge is undone. The note isn't touched. The answer is deleted with the note that the row linked, and then another note that says the same shows again. When the server can't be reached, the row comes back with a message.
+**Not right.** The row goes at once, and "Fact removed" has "Undo". The fact is hidden in the list and in `about`, for everyone in the workspace. It stays hidden after an edit, when another note says the same, and when the line gets a date. For merged records it is hidden for each of them, also after the merge is undone. The note isn't touched. It counts over an answer to "Still true?", also a later "Undo" of that answer. The answer is deleted with the note that the row linked, and then another note that says the same shows again. When the server can't be reached, the row comes back with a message.
 
 Only the member in the app can answer, never a token, an extension, an MCP client or the assistant. Any member may answer about a person or project.
 
 ### Undoing
 
-"Undo" after "Not right" brings the fact back for everyone, also when the note was read again or a merge was made or undone meanwhile. After an edit, a note gives no facts until it was read again, two minutes after the last edit. Deleting the note deletes its facts. Archiving it hides them at once, and they are deleted within a minute or so. Restoring it brings them back if it was edited in the last 90 days.
+"Undo" after "Not right" brings the fact back for everyone, as it was before, so one that was kept or ended is that again, also when the note was read again or a merge was made or undone meanwhile. After an edit, a note gives no facts until it was read again, two minutes after the last edit. Deleting the note deletes its facts. Archiving it hides them at once, and they are deleted within a minute or so. Restoring it brings them back if it was edited in the last 90 days.
 
 ## Modifiers
 
@@ -150,7 +151,7 @@ Only the member in the app can answer, never a token, an extension, an MCP clien
 
 **Permissions.** Facts from notes need `read:notes`, and the record they are about needs its own scope.
 
-**Encryption.** When notes become encrypted, the server deletes all facts and answers, and runs that were told a fact lose it, as they do with [other records](about.md#interactions-with-other-systems). When it is turned off again, the notes are read as any others.
+**Encryption.** When notes become encrypted, the server deletes all facts and answers, the questions about them, and what the model said of them, and runs that were told a fact lose it, as they do with [other records](about.md#interactions-with-other-systems). When it is turned off again, the notes are read as any others.
 
 **Offline and sync.** The server does the reading. Offline, the app shows a list that it had since it was opened, and "Not right" doesn't work.
 

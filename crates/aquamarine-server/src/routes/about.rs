@@ -529,11 +529,14 @@ struct Fact {
 }
 
 impl From<Stated> for Fact {
-    fn from(
-        Stated {
+    fn from(stated: Stated) -> Self {
+        let doubt = stated.maybe_outdated();
+        let Stated {
             mut json, earlier, ..
-        }: Stated,
-    ) -> Self {
+        } = stated;
+        if let Some(doubt) = doubt {
+            json["maybe_outdated"] = doubt;
+        }
         let quote = json["quote"].as_str().unwrap_or_default();
         json["quote"] = json!(LINK.replace_all(quote, "$1$2"));
         Self { json, earlier }
@@ -882,6 +885,7 @@ pub(crate) async fn at_start(
 pub(crate) struct Noted {
     /// The references that stand for the record.
     pub(crate) subjects: Vec<String>,
+    pub(crate) title: String,
     /// What its own fields say.
     pub(crate) own: Vec<Own>,
     pub(crate) stated: Vec<Stated>,
@@ -889,16 +893,18 @@ pub(crate) struct Noted {
 }
 
 /// What the notes say about `reference`, a record or `me`. Nothing for one that
-/// is encrypted, or that the reader can't see.
+/// is encrypted, or that the reader can't see. `unread` as in [`stated::of`].
 pub(crate) async fn noted(
     conn: &mut PgConnection,
     ws: &Ws,
     reader: &Reader<'_>,
     reference: &str,
+    unread: bool,
 ) -> Result<Noted, ApiError> {
     let mut lookup = Lookup::new(conn, ws, reader).await?;
-    let (subjects, own) = if reference == ME {
-        (vec![stated::of_member(reader.user)], Vec::new())
+    let (subjects, title, own) = if reference == ME {
+        let subjects = vec![stated::of_member(reader.user)];
+        (subjects, String::new(), Vec::new())
     } else {
         let Some(key) = Key::parse(reference).map(|key| lookup.kept(key)) else {
             return Ok(Noted::default());
@@ -911,11 +917,13 @@ pub(crate) async fn noted(
             return Ok(Noted::default());
         };
         let own = lookup.own(&key, &subject).await?;
-        (lookup.merges.links(&key.reference()), own)
+        let subjects = lookup.merges.links(&key.reference());
+        (subjects, subject.title, own)
     };
-    let stated = lookup.stated(&subjects).await?;
+    let stated = lookup.stated(&subjects, unread).await?;
     Ok(Noted {
         subjects,
+        title,
         own,
         stated,
         merges: lookup.merges,
@@ -1284,20 +1292,25 @@ impl<'a> Lookup<'a> {
                 how: Vec::new(),
                 passage: None,
             },
-            facts: fitting(self.stated(&subjects).await?.into_iter().map(Fact::from)),
+            facts: fitting(
+                self.stated(&subjects, false)
+                    .await?
+                    .into_iter()
+                    .map(Fact::from),
+            ),
             groups: Vec::new(),
             encrypted: self.sealed.iter().map(|kind| kind.name().into()).collect(),
         })
     }
 
     /// What the notes say about the record that `subjects` stand for.
-    async fn stated(&mut self, subjects: &[String]) -> Result<Vec<Stated>, ApiError> {
+    async fn stated(&mut self, subjects: &[String], unread: bool) -> Result<Vec<Stated>, ApiError> {
         if !self.reader.reads(Kind::Note) {
             return Ok(Vec::new());
         }
         let today = time::today(self.ws.zone);
         let account = self.ws.account_id;
-        let found = stated::of(self.conn, account, subjects, &self.merges, today).await?;
+        let found = stated::of(self.conn, account, subjects, &self.merges, today, unread).await?;
         Ok(found)
     }
 
@@ -1369,7 +1382,7 @@ impl<'a> Lookup<'a> {
             })
         });
         let subjects = self.merges.links(&key.reference());
-        let stated = self.stated(&subjects).await?;
+        let stated = self.stated(&subjects, false).await?;
         Ok(fitting(found.chain(stated.into_iter().map(Fact::from))))
     }
 

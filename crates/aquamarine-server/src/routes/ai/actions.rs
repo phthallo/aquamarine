@@ -23,8 +23,8 @@ use super::workspace::{
     self, SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions,
 };
 use super::{
-    agent, fixed_step, line_changes, merges, old_instructions, require_ai_enabled, toolbox,
-    whats_new,
+    agent, fact_doubts, fixed_step, line_changes, merges, old_instructions, require_ai_enabled,
+    toolbox, whats_new,
 };
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
@@ -1151,7 +1151,8 @@ async fn decide_half<C: Controller>(
     {
         return Ok(Outcome::Refused(reply::FROM_ITS_CARD.of(sends).into()));
     }
-    if matches!(step, Step::Apply { .. })
+    let answers_fact = matches!(step, Step::Reject) && action.tool == fact_doubts::TOOL;
+    if (matches!(step, Step::Apply { .. }) || answers_fact)
         && proposed
         && let Some(why) = line_changes::refused(conn, ctx.account.id, action).await?
     {
@@ -2268,6 +2269,9 @@ async fn reject_action(
     }
     skip(conn, action.id, account).await?;
     old_instructions::keep(conn, action).await?;
+    if !fact_doubts::keep(conn, account, action).await? {
+        return Err(Failure::Refused(NOTE_READ_STALE.into()));
+    }
     super::self_tuning::after_dismissal(conn, action.ai_run_id).await?;
     Ok(())
 }
@@ -2400,6 +2404,7 @@ async fn reopen_action(
         return Err(Failure::Refused(why.into()));
     }
     old_instructions::unkeep(conn, action).await?;
+    fact_doubts::unkeep(conn, account, action).await?;
     set_status(conn, action.id, ActionStatus::Proposed).await?;
     Ok(())
 }

@@ -35,7 +35,7 @@ pub(super) static PASS: Pass = Pass {
     nothing: "Nothing to change in your Memory note.",
     most: 5,
     full: "Five changes to your Memory note already wait.",
-    rows: "memory IS NOT NULL AND NOT memory ?| array['older', 'instruction']",
+    rows: "memory IS NOT NULL AND NOT memory ?| array['older', 'instruction', 'fact']",
     key: "key",
     checked_on: "memory_checked_on",
     read_to: "memory_read_to",

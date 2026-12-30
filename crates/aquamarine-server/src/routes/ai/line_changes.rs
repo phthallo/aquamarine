@@ -28,12 +28,12 @@ use super::providers::{self, Stored};
 use super::rule_passes::{REPLACE_LINE, replace_line};
 use super::suggestions::structured_counted;
 use super::workspace::versions::version_of;
-use super::{agent, left_off, note_conflicts, old_instructions, toolbox, usage};
+use super::{agent, fact_doubts, left_off, note_conflicts, old_instructions, toolbox, usage};
 use crate::auth::hex;
 use crate::queue::{self, Failure, Job};
 use crate::routes::pages::text::without_frontmatter;
 use crate::routes::web_read::marked_untrusted;
-use crate::routes::workflows;
+use crate::routes::{facts, workflows};
 use crate::{ApiError, preferences, time};
 
 /// The argument of a `notes_replace_line` that takes its line out. It is in no
@@ -92,11 +92,16 @@ const PASSES: [&Pass; 2] = [&super::memory_tidy::PASS, &super::note_conflicts::P
 impl Pass {
     /// The pass that a change with this `memory` is from.
     fn of(memory: &Value) -> &'static Self {
-        match memory["older"].is_string() || old_instructions::is_one(memory) {
+        match memory["older"].is_string() || asks(memory) {
             true => &super::note_conflicts::PASS,
             false => &super::memory_tidy::PASS,
         }
     }
+}
+
+/// Whether a change with this `memory` is a question, "Still true?".
+fn asks(memory: &Value) -> bool {
+    old_instructions::is_one(memory) || fact_doubts::is_one(memory)
 }
 
 fn due(member: &Member, pass: &Pass, now: NaiveDateTime) -> bool {
@@ -172,7 +177,7 @@ pub(super) async fn room(
     conn: &mut PgConnection,
     pass: &Pass,
     member: &Member,
-) -> Result<usize, sqlx::Error> {
+) -> Result<usize, ApiError> {
     drop_stale(conn, member.account, member.user).await?;
     let waiting = waiting(conn, pass, member.account, member.user).await?;
     Ok(pass.most.saturating_sub(waiting))
@@ -320,6 +325,55 @@ pub(super) async fn taken(
     .fetch_all(conn)
     .await?;
     Ok(keys.into_iter().collect())
+}
+
+/// What a member was asked about old lines, so that no look asks the same in
+/// other words.
+pub(super) struct Asked {
+    /// `note_conflicts::line_key` of each line whose change waits or was decided
+    /// on.
+    pub(super) changes: HashSet<String>,
+    /// The notes and lines of the facts that were asked about, and the keys of
+    /// those facts.
+    lines: HashSet<(Uuid, String)>,
+    pub(super) facts: HashSet<String>,
+    /// The keys of the facts that instructions state that were asked about.
+    pub(super) instructions: HashSet<String>,
+}
+
+impl Asked {
+    /// Whether the line that says `said` was asked about as a fact.
+    pub(super) fn as_fact(&self, note: Uuid, said: &str) -> bool {
+        let line = (note, said.trim().to_string());
+        self.lines.contains(&line)
+    }
+}
+
+pub(super) async fn asked(conn: &mut PgConnection, member: &Member) -> Result<Asked, ApiError> {
+    let changes: Vec<String> = sqlx::query_scalar(
+        "SELECT memory ->> 'key' FROM ai_actions WHERE account_id = $1 AND user_id = $2 \
+           AND memory ? 'older' AND memory ? 'key' \
+           AND status IN ('proposed', 'rejected', 'undone', 'applied') \
+         UNION ALL SELECT split_part(unnest(conflicts_dismissed), ' ', 1) FROM memberships \
+           WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(member.account)
+    .bind(member.user)
+    .fetch_all(&mut *conn)
+    .await?;
+    let (stated, keys) = facts::all(conn, member.account).await?;
+    let instructions = old_instructions::asked(conn, member.user).await?;
+    let instructions = facts::keys_in(conn, member.account, member.user, &instructions).await?;
+    Ok(Asked {
+        changes: changes.into_iter().collect(),
+        lines: stated
+            .into_iter()
+            .filter(|line| line.asked)
+            .map(|line| (line.page_id, line.quote))
+            .collect(),
+        facts: keys,
+        instructions: instructions.into_iter().flatten().collect(),
+    })
 }
 
 /// An earlier text of a note.
@@ -653,6 +707,9 @@ impl Item {
         if old_instructions::is_one(&self.memory) {
             out["instruction"] = json!(true);
         }
+        if fact_doubts::is_one(&self.memory) {
+            out["fact"] = json!(true);
+        }
         out
     }
 }
@@ -899,7 +956,7 @@ pub(super) async fn finish(
 }
 
 /// Asks about the first instruction of `questions`, unless one waits already.
-/// It is in a run of its own, as Needs you has one card for each run.
+/// Needs you has one card for each run, so it gets its own.
 async fn ask_about(
     conn: &mut PgConnection,
     pass: &Pass,
@@ -922,6 +979,17 @@ async fn ask_about(
     {
         return Ok(());
     }
+    ask_alone(conn, pass, member, question, old_instructions::FOUND).await
+}
+
+/// Puts `question` in a run of its own, whose reply is `found`.
+pub(super) async fn ask_alone(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+    question: Proposal,
+    found: &str,
+) -> Result<(), ApiError> {
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, status, \
@@ -933,14 +1001,14 @@ async fn ask_about(
     .bind(member.account)
     .bind(pass.title)
     .bind(json!({ pass.context: true }))
-    .bind(old_instructions::FOUND)
+    .bind(found)
     .bind(time::now())
     .execute(&mut *conn)
     .await?;
     propose(conn, member, id, &[question]).await
 }
 
-async fn still_on(
+pub(super) async fn still_on(
     conn: &mut PgConnection,
     pass: &Pass,
     member: &Member,
@@ -955,7 +1023,7 @@ async fn fitting(
     pass: &Pass,
     member: &Member,
     found: Vec<Proposal>,
-) -> Result<Vec<Proposal>, sqlx::Error> {
+) -> Result<Vec<Proposal>, ApiError> {
     let room = pass
         .most
         .saturating_sub(waiting(conn, pass, member.account, member.user).await?);
@@ -1008,6 +1076,7 @@ async fn propose(
     for (n, proposal) in (0..).zip(kept) {
         let tool = match old_instructions::is_one(&proposal.memory) {
             true => old_instructions::TOOL,
+            false if fact_doubts::is_one(&proposal.memory) => fact_doubts::TOOL,
             false => REPLACE_LINE,
         };
         let tool = toolbox::workspace_tool(conn, account, tool, false, true).await?;
@@ -1017,7 +1086,7 @@ async fn propose(
         // Both, as app 0.1.11 shows only the summary, and a card with several
         // changes only the reason.
         // The line above an instruction can be another one, which it isn't under.
-        let place = match old_instructions::is_one(&proposal.memory) {
+        let place = match asks(&proposal.memory) {
             true => String::new(),
             false => place(&proposal.memory),
         };
@@ -1103,7 +1172,10 @@ async fn stale(
     user: Uuid,
     args: &Value,
     memory: &Value,
-) -> Result<bool, sqlx::Error> {
+) -> Result<bool, ApiError> {
+    if fact_doubts::is_one(memory) {
+        return fact_doubts::stale(conn, (account, user), args, memory, false).await;
+    }
     if !agent::alone(conn, account).await? {
         return Ok(true);
     }
@@ -1122,7 +1194,7 @@ async fn stale(
     if note.is_none() {
         return Ok(true);
     }
-    source_changed(conn, account, memory, pair).await
+    Ok(source_changed(conn, account, memory, pair).await?)
 }
 
 /// Whether the newer note that a change came from is gone or says something
@@ -1157,10 +1229,20 @@ pub(super) async fn refused(
     conn: &mut PgConnection,
     account: Uuid,
     action: &Action,
-) -> Result<Option<&'static str>, sqlx::Error> {
+) -> Result<Option<&'static str>, ApiError> {
     let Some(memory) = &action.memory else {
         return Ok(None);
     };
+    if fact_doubts::is_one(memory) {
+        let kept = action.status == ActionStatus::Rejected;
+        let by = (account, action.user_id);
+        old_instructions::lock(conn, action.user_id).await?;
+        if fact_doubts::stale(conn, by, &action.arguments, memory, kept).await? {
+            return Ok(Some(super::actions::NOTE_READ_STALE));
+        }
+        let full = kept && old_instructions::waits(conn, action.user_id).await?;
+        return Ok(full.then_some(old_instructions::FULL));
+    }
     if old_instructions::is_one(memory) {
         old_instructions::lock(conn, action.user_id).await?;
         if stale(conn, account, action.user_id, &action.arguments, memory).await? {
@@ -1190,7 +1272,7 @@ pub(crate) async fn drop_stale(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), ApiError> {
     let rows: Vec<(Uuid, Value, Value)> = sqlx::query_as(
         "SELECT id, arguments, memory FROM ai_actions WHERE account_id = $1 AND user_id = $2 \
          AND memory IS NOT NULL AND status = 'proposed' ORDER BY id",

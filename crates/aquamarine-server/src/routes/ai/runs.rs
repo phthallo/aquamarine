@@ -641,7 +641,7 @@ async fn index(
     let statuses: Vec<(Uuid, String, i64)> = sqlx::query_as(
         "SELECT r.conversation_id, \
            CASE WHEN a.status = 'applied' AND a.tool = $4 THEN 'sent' \
-            WHEN a.status = 'rejected' AND a.tool = $5 THEN 'kept' ELSE a.status END, \
+            WHEN a.status = 'rejected' AND a.tool = ANY($5) THEN 'kept' ELSE a.status END, \
            COUNT(*) FROM ai_actions a \
          JOIN ai_runs r ON r.id = a.ai_run_id WHERE r.user_id = $1 AND r.account_id = $2 \
          AND r.conversation_id = ANY($3) AND a.moved_with IS NULL GROUP BY 1, 2",
@@ -650,7 +650,7 @@ async fn index(
     .bind(ctx.account.id)
     .bind(&ids)
     .bind(super::workspace::NOTIFY_ME)
-    .bind(super::old_instructions::TOOL)
+    .bind([super::old_instructions::TOOL, super::fact_doubts::TOOL])
     .fetch_all(&mut *conn)
     .await?;
     let mut outcomes: HashMap<Uuid, serde_json::Map<String, Value>> = HashMap::new();

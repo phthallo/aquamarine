@@ -588,13 +588,14 @@ pub(super) async fn own_tools(
     for tool in workspace::tools() {
         // Only an agent's run hands work on (`handing_off`), and only the
         // Self-tuning and Auto offer jobs propose a tuning or a tier, only
-        // a nightly look a removed instruction, and only a browser task its
-        // results.
+        // a nightly look a removed instruction or an ended fact, and only a
+        // browser task its results.
         if workspace::MCP_TOOLS.contains(&tool.name)
             || tool.name == workspace::handoff::TOOL
             || tool.name == super::self_tuning::TOOL
             || tool.name == super::auto_offer::TOOL
             || tool.name == super::old_instructions::TOOL
+            || tool.name == super::fact_doubts::TOOL
             || tool.name == super::browser::results::TOOL
         {
             continue;
@@ -2437,8 +2438,12 @@ pub(super) async fn summary(
             let said = super::old_instructions::said(&line).unwrap_or(line);
             // In full: its card asks about the whole line.
             let said: Vec<&str> = said.split_whitespace().collect();
-            format!("Remove “{}” from your instructions", said.join(" "))
+            return Ok(format!(
+                "Remove “{}” from your instructions",
+                said.join(" ")
+            ));
         }
+        super::fact_doubts::TOOL => return Ok(super::fact_doubts::summary(&arg("line"))),
         "notes_replace_line" => format!(
             "Edit {}: {}",
             page(conn, account, &arg("id")).await?,

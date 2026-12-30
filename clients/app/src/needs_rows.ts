@@ -4,7 +4,7 @@
 import type { Store } from "./store";
 import type { AiAction } from "./types";
 import { askText } from "./browser_task";
-import { oldInstruction } from "./screens/ai_args";
+import { askedLine } from "./screens/ai_args";
 import { hostFor } from "./extensions/hosts";
 import { kindsOf, kindSummary } from "./ai_session";
 import { eventTimes, timePassed } from "./event_times";
@@ -37,7 +37,7 @@ export function setLabel(store: Store, set: AiAction[]): string {
   const [first] = set;
   if (first.reply) return titleOf(first, conversationOf(first.id)?.thread);
   if (first.burst_id) return burstTitle(set);
-  const asked = oldInstruction(first);
+  const asked = askedLine(first);
   if (asked) return `Still true? ${asked}`;
   return set.length > 1 && set.every(isTalk) ? `Add ${set.length} talks` : setTitle(store, set);
 }

@@ -7,7 +7,7 @@ mod period;
 mod read;
 
 pub use outdated::{Dated, outdated_by, upsets};
-pub use read::{Fact, Reader, Subject, key_of, words_of};
+pub use read::{Fact, Reader, Subject, key_of, plain, words_of};
 
 pub const VALUE_CHARS: usize = 200;
 /// The most of a record's yearly and other dates that are facts.

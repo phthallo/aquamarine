@@ -997,6 +997,13 @@ pub fn words_of(line: &str) -> String {
     key_of(&without_links(without_lead(line)))
 }
 
+/// What a line says, without its mark, its time, and the addresses of its links.
+pub fn plain(line: &str) -> String {
+    let text = without_links(without_lead(line));
+    let text = text.replace("**", "").replace("__", "");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// What two values that say the same have in common.
 pub fn key_of(value: &str) -> String {
     let low = value.to_lowercase();
