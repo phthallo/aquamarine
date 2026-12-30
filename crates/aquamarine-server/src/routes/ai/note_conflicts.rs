@@ -449,7 +449,7 @@ fn passage_of(new: &New, newer: &Source, said: &str, member: &Member) -> Passage
 
 /// The lines that each of `notes` had at `at`, and none for one made since. A
 /// note whose history doesn't say is left out.
-async fn texts_at(
+pub(super) async fn texts_at(
     conn: &mut PgConnection,
     notes: &[Uuid],
     at: NaiveDateTime,

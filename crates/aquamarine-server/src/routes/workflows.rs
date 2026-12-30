@@ -5108,7 +5108,7 @@ async fn begin(
         }
         (Some(true), Some(provider), false) => Ok(Some(provider)),
     };
-    let capped = !model_free && over_token_cap(conn, account, user, now, zone).await?;
+    let capped = !model_free && over_token_cap(conn, account, user, now, zone, 0).await?;
     // Runs the member starts neither count toward the daily run limit nor
     // are held to it.
     let by_hand = matches!(
@@ -5118,7 +5118,7 @@ async fn begin(
     let run_capped = !model_free
         && !by_hand
         && !capped
-        && over_daily_runs(conn, account, user, now, zone).await?;
+        && over_daily_runs(conn, account, user, now, zone, 0).await?;
     let provider = provider
         .and_then(|p| if capped { Err(TOKEN_CAP) } else { Ok(p) })
         .and_then(|p| if run_capped { Err(RUN_CAP) } else { Ok(p) })
@@ -6543,25 +6543,26 @@ fn start_of_day(now: NaiveDateTime, zone: Tz) -> NaiveDateTime {
 }
 
 /// The runs, of `ai_runs`, whose tokens the monthly limit counts.
-const LIMITED: &str = "(workflow_id IS NOT NULL OR context ?| array['member_question', 'memory_tidy', 'note_conflicts'])";
+const LIMITED: &str = "(workflow_id IS NOT NULL OR context ?| array['member_question', 'memory_tidy', 'note_conflicts', 'fact_look'])";
 
 /// The runs the daily run limit counts, of `ai_runs`: workflow runs that
 /// reached a model and that the member did not start ("Run now", a try). One
 /// that "What's new" ended reached none. A look for a question about the
 /// member (`ai/member_questions.rs`) or a nightly look at their notes
 /// (`ai/line_changes.rs`) counts like one of them.
-const COUNTED_RUN: &str = "(workflow_id IS NOT NULL OR context ?| array['member_question', 'memory_tidy', 'note_conflicts']) AND ai_provider_id IS NOT NULL \
+const COUNTED_RUN: &str = "(workflow_id IS NOT NULL OR context ?| array['member_question', 'memory_tidy', 'note_conflicts', 'fact_look']) AND ai_provider_id IS NOT NULL \
      AND NOT context ?| array['asked', 'replay'] AND NOT context @? '$.whats_new.ended'";
 
 /// Whether the member's workflows have started their daily limit of runs
 /// that use AI (`workflow_daily_runs`, off at 0) today on the workspace's
-/// clock.
+/// clock, with `more` of them.
 async fn over_daily_runs(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
     now: NaiveDateTime,
     zone: Tz,
+    more: i64,
 ) -> Result<bool, sqlx::Error> {
     let cap = member_limit(conn, account, user, "workflow_daily_runs").await?;
     if cap <= 0 {
@@ -6576,7 +6577,7 @@ async fn over_daily_runs(
     .bind(start_of_day(now, zone))
     .fetch_one(&mut *conn)
     .await?;
-    Ok(started >= cap)
+    Ok(started + more >= cap)
 }
 
 /// The member's workflow runs today that the daily run limit counts, and
@@ -6610,19 +6611,35 @@ pub(super) async fn over_limits(
     now: NaiveDateTime,
     zone: Tz,
 ) -> Result<bool, sqlx::Error> {
-    Ok(over_token_cap(conn, account, user, now, zone).await?
-        || over_daily_runs(conn, account, user, now, zone).await?)
+    over_after(conn, account, user, now, zone, (0, 0)).await
+}
+
+/// The same once `more`, runs and their tokens, are used too.
+pub(super) async fn over_after(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    now: NaiveDateTime,
+    zone: Tz,
+    more: (i64, i64),
+) -> Result<bool, sqlx::Error> {
+    Ok(
+        over_token_cap(conn, account, user, now, zone, more.1).await?
+            || over_daily_runs(conn, account, user, now, zone, more.0).await?,
+    )
 }
 
 /// Whether the member's workflow runs have used their monthly token limit
 /// (`workflow_token_cap`, off at 0) in this calendar month on the
-/// workspace's clock. A try counts: it calls the provider too.
+/// workspace's clock, with `more` of them. A try counts: it calls the provider
+/// too.
 async fn over_token_cap(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
     now: NaiveDateTime,
     zone: Tz,
+    more: i64,
 ) -> Result<bool, sqlx::Error> {
     let cap = member_limit(conn, account, user, "workflow_token_cap").await?;
     if cap <= 0 {
@@ -6641,7 +6658,7 @@ async fn over_token_cap(
     .bind(since)
     .fetch_one(&mut *conn)
     .await?;
-    Ok(used >= cap)
+    Ok(used + more >= cap)
 }
 
 /// The records a relative start reached that pass the workflow's record
@@ -7656,7 +7673,7 @@ async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), s
     let capped = asks_model && {
         let (account, user) = (row.try_get("account_id")?, row.try_get("user_id")?);
         let zone = time::zone_of(&row.try_get("preferences")?);
-        over_token_cap(&mut tx, account, user, time::now(), zone).await?
+        over_token_cap(&mut tx, account, user, time::now(), zone, 0).await?
     };
     if lost || !may_start || running || changed || capped {
         sqlx::query(

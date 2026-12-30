@@ -159,9 +159,9 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### From your notes
 - **Reach:** a person's Overview tab and the page of an organisation or place, under "About"; a project's dialog (double-click its tab in Lists), under the fold; Settings, Behaviour, under "About me". A row's "⋯" has "Open note" and "Not right".
-- **Route:** `go ext/people/<id>`, `go tasks`, `go settings/behaviour`. `GET /api/v1/facts`, `PUT` and `DELETE /api/v1/facts/answers/{key}`.
+- **Route:** `go ext/people/<id>`, `go tasks`, `go settings/behaviour`. `GET /api/v1/facts`, `PUT` and `DELETE /api/v1/facts/answers/{key}`. "Find facts in my notes" in `go settings/behaviour` has its number from `GET /api/v1/facts/estimate`.
 - **Behaviour:** [facts](behaviour/ai/facts.md#the-list).
-- **Proof:** contract cases `about/a-hidden-fact-stays-hidden` and `fact-doubts/asked-once` (the card "Still true?" in Needs you).
+- **Proof:** contract cases `about/a-hidden-fact-stays-hidden`, `fact-look/sends-a-line-once` and `fact-doubts/asked-once` (the card "Still true?" in Needs you).
 
 ### Activity
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip (with the Daily brief agent's line above the list, from `GET /api/v1/presence/away`), search, "Show more", Undo where it can work and a details sheet.

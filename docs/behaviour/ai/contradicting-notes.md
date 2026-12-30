@@ -138,7 +138,7 @@ The note "Week" from May has the line "My gym is the one in Newtown". In Decembe
 
 **Notifications and webhooks.** No notification is sent.
 
-**Preferences.** A night that asks the model counts toward "Monthly token limit" and "Runs a day", apart from memory tidy-ups. It sends at most about 6,000 tokens and gets at most 2,000 back.
+**Preferences.** A night that asks the model counts toward "Monthly token limit" and "Runs a day", apart from memory tidy-ups. When a limit has no room for all nightly looks, the one whose last night is longest ago goes first. It sends at most about 6,000 tokens and gets at most 2,000 back.
 
 ## Edge cases
 

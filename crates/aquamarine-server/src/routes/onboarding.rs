@@ -1091,6 +1091,8 @@ pub(super) async fn save(
         .bind(time::now())
         .execute(&mut *conn)
         .await?;
+        super::ai::fact_look::switched(conn, (account, state.user), &member_before, &member)
+            .await?;
     }
     sqlx::query(
         "UPDATE accounts SET preferences = $2, onboarded_at = $3, onboarding_step = $4, \
