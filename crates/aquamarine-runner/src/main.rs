@@ -417,7 +417,7 @@ async fn run_claimed(
     let end = match key {
         Err(end) => end,
         Ok(key) => {
-            let mut runner = Runner {
+            let runner = Runner {
                 client,
                 api,
                 run_id,
@@ -426,8 +426,13 @@ async fn run_claimed(
             let system = text("system_prompt");
             if let Some(steps) = &steps {
                 let (preamble, prompt) = (text("preamble"), text("instructions"));
+                let mut device = coding::WithPulls {
+                    runner,
+                    coding,
+                    pulls: offer.get("pull_requests").unwrap_or(&Value::Null),
+                };
                 agent::drive_steps(
-                    &mut runner,
+                    &mut device,
                     &key.kind,
                     &key.model,
                     system,
@@ -457,6 +462,7 @@ async fn run_claimed(
                         .await
                     }
                     None => {
+                        let mut runner = runner;
                         agent::drive(
                             &mut runner,
                             &key.kind,

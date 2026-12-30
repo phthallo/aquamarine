@@ -5,25 +5,34 @@
 //! AI off. Each line is recorded with `notes_append`, so it waits in Needs
 //! you on the agent's tier, and a pull request the agent logged before,
 //! whatever became of that line, is never logged again.
+//!
+//! The Pull requests agent follows the open tasks' pull requests. Only a
+//! runner with coding on can read GitHub, so its run is driven there: the
+//! runner is offered the addresses ([`open_pulls`]), reads each and sends
+//! what it read with the step's one call ([`follow_pulls`]).
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use aquamarine_core::note_write::journal;
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use serde_json::{Map, json};
-use sqlx::{PgPool, Row};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
-use super::study_agents::{earlier, own_tool};
+use super::study_agents::{SAME_AGENT, earlier, own_tool};
 use crate::routes::journal::{author, clock};
-use crate::routes::tasks::Ws;
+use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, time};
 
 pub(crate) const DEV_LOG: &str = "dev_log";
 
-pub(crate) const SCANS: &[&str] = &[DEV_LOG];
+/// Its name in the runner is `coding::PULLS_TOOL`.
+pub(crate) const PULLS: &str = "dev_pull_requests";
+
+pub(crate) const SCANS: &[&str] = &[DEV_LOG, PULLS];
 
 const APPEND: &str = "notes_append";
 /// The line the coding runner adds to a task's notes.
@@ -31,17 +40,30 @@ pub(crate) const PR_LINE: &str = "Draft PR:";
 /// Tasks completed this far back are read.
 const DONE_HOURS: i64 = 48;
 const TASKS_READ: i64 = 100;
+/// Open tasks whose pull request one run follows.
+const PULLS_READ: usize = 10;
+const NEEDS_RUNNER: &str = "This needs a runner set up for code changes.";
 
 pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
-    vec![Tool {
-        name: DEV_LOG.to_string(),
-        description: "For each task completed in the last 2 days whose notes have a \"Draft PR: <address>\" line, propose a line in the Journal section of that day's daily note naming the task and linking the pull request.".to_string(),
+    let pass = |name: &str, description: &str| Tool {
+        name: name.to_string(),
+        description: description.to_string(),
         input_schema: json!({ "type": "object", "properties": {} }),
         write: true,
         server: None,
         remote_name: None,
         extension: None,
-    }]
+    };
+    vec![
+        pass(
+            DEV_LOG,
+            "For each task completed in the last 2 days whose notes have a \"Draft PR: <address>\" line, propose a line in the Journal section of that day's daily note naming the task and linking the pull request.",
+        ),
+        pass(
+            PULLS,
+            "For each open task whose notes have a \"Draft PR: <address>\" line, at most 10, complete it once the pull request is merged, and propose a \"Fix CI on <branch>\" task while its checks fail. Only a runner set up for code changes can read the pull requests.",
+        ),
+    ]
 }
 
 pub(crate) async fn scan(
@@ -53,6 +75,7 @@ pub(crate) async fn scan(
 ) -> Result<Result<String, String>, ApiError> {
     match name {
         DEV_LOG => dev_log(pool, by, saves, ws).await,
+        PULLS => Ok(Ok(NEEDS_RUNNER.to_string())),
         _ => Ok(Err(format!("{name} is not a Dev agent's pass."))),
     }
 }
@@ -190,10 +213,197 @@ async fn dev_log(
     }))
 }
 
+/// The open tasks `user` follows, theirs or no one's, that name a pull
+/// request, each as (id, address): the ones changed last, at most
+/// [`PULLS_READ`].
+async fn followed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, notes FROM tasks WHERE account_id = $1 \
+         AND (assignee_id = $2 OR assignee_id IS NULL) AND status NOT IN ('done', 'wont_do') \
+         AND position($3 in notes) > 0 ORDER BY updated_at DESC, id LIMIT $4",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(PR_LINE)
+    .bind(TASKS_READ)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, notes)| Some((id, pull_request(&notes)?.to_string())))
+        .take(PULLS_READ)
+        .collect())
+}
+
+/// The addresses a runner reads for a run of [`PULLS`].
+pub(crate) async fn open_pulls(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut urls: Vec<String> = Vec::new();
+    for (_, url) in followed(conn, account, user).await? {
+        if !urls.contains(&url) {
+            urls.push(url);
+        }
+    }
+    Ok(urls)
+}
+
+/// A pull request as a runner read it (`pull_request_status`). GitHub's
+/// words in it are only ever names in a task.
+#[derive(Deserialize)]
+struct Pull {
+    url: String,
+    state: String,
+    #[serde(default)]
+    branch: String,
+    #[serde(default)]
+    checks: String,
+    #[serde(default)]
+    failing_checks: Vec<String>,
+}
+
+/// One line of at most `limit` characters.
+fn one_line(text: &str, limit: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let line = words.join(" ");
+    line.chars()
+        .filter(|c| !c.is_control())
+        .take(limit)
+        .collect()
+}
+
+/// G39 Dev: completes the open tasks whose pull request is merged, and
+/// proposes "Fix CI on <branch>" for one that is open with failing checks,
+/// unless an open task has that title or this agent's last such task still
+/// waits, was dismissed or was deleted. `sent` is what the runner read;
+/// without it, no runner with coding on has the run.
+pub(crate) async fn follow_pulls(
+    pool: &PgPool,
+    by: (Uuid, Uuid, Uuid),
+    saves: bool,
+    ws: &Ws,
+    sent: Option<&Value>,
+) -> Result<Result<String, String>, ApiError> {
+    let (run, user, account) = by;
+    let Some(sent) = sent.and_then(Value::as_array) else {
+        return Ok(Ok(NEEDS_RUNNER.to_string()));
+    };
+    let pulls: Vec<Pull> = sent
+        .iter()
+        .take(PULLS_READ)
+        .filter_map(|pull| serde_json::from_value(pull.clone()).ok())
+        .collect();
+    let mut conn = pool.acquire().await?;
+    let tasks = followed(&mut conn, account, user).await?;
+    if tasks.is_empty() {
+        return Ok(Ok("No open tasks have a pull request.".to_string()));
+    }
+    let own = (
+        own_tool(&mut conn, account, "tasks_complete").await?,
+        own_tool(&mut conn, account, "tasks_create").await?,
+    );
+    let (Some(complete), Some(create)) = own else {
+        return Ok(Err("Tasks can't be changed here.".to_string()));
+    };
+    let completed = earlier(&mut conn, account, run, "tasks_complete").await?;
+    // The titles it may not use again. A task made of an earlier one, and
+    // since done, is over; one deleted or not done was dismissed.
+    let created: Vec<Option<String>> = sqlx::query_scalar(&format!(
+        "SELECT a.arguments ->> 'title' FROM ai_actions a WHERE a.account_id = $1 \
+         AND a.tool = 'tasks_create' AND {SAME_AGENT} \
+         AND NOT (a.status = 'applied' AND EXISTS (SELECT 1 FROM tasks t \
+         WHERE t.account_id = $1 AND t.id::text = a.result ->> 'id' AND t.status = 'done'))"
+    ))
+    .bind(account)
+    .bind(run)
+    .fetch_all(&mut *conn)
+    .await?;
+    drop(conn);
+    let (mut merged, mut failing, mut unread) = (0, 0, 0);
+    let mut titles: Vec<String> = Vec::new();
+    for (task, url) in &tasks {
+        let Some(pull) = pulls.iter().find(|pull| pull.url == *url) else {
+            unread += 1;
+            continue;
+        };
+        let (tool, args) = match (pull.state.as_str(), pull.checks.as_str()) {
+            ("merged", _) => {
+                let id = json!(task.to_string());
+                if completed.iter().any(|(_, a)| a["id"] == id) {
+                    continue;
+                }
+                (&complete, json!({ "id": id }))
+            }
+            ("open", "failing") => {
+                let branch = one_line(&pull.branch, 200);
+                let title = format!("Fix CI on {branch}");
+                let known = created.iter().flatten().any(|used| *used == title);
+                if branch.is_empty() || titles.contains(&title) || known {
+                    continue;
+                }
+                let args = json!({ "title": title });
+                let twin = args.as_object().cloned().unwrap_or_default();
+                if tasks::open_twin(&mut *pool.acquire().await?, account, &twin, &[])
+                    .await?
+                    .is_some()
+                {
+                    continue;
+                }
+                let checks: Vec<String> = pull
+                    .failing_checks
+                    .iter()
+                    .take(5)
+                    .map(|check| one_line(&check.replace('`', " "), 80))
+                    .filter(|check| !check.is_empty())
+                    // As code, since an address or a tag in words would link.
+                    .map(|check| format!("`{check}`"))
+                    .collect();
+                let mut notes = format!("Pull request: {url}");
+                if !checks.is_empty() {
+                    notes.push_str(&format!("\n\nFailing: {}", checks.join(", ")));
+                }
+                titles.push(title);
+                (&create, json!({ "title": args["title"], "notes": notes }))
+            }
+            _ => continue,
+        };
+        let args = args.as_object().cloned().unwrap_or_default();
+        let done = fixed_step::record(pool, pool.acquire().await?, by, tool, args, saves, ws);
+        if done.await?.is_ok() {
+            match pull.state.as_str() {
+                "merged" => merged += 1,
+                _ => failing += 1,
+            }
+        }
+    }
+    let count = |n: usize, what: &str| match n {
+        0 => None,
+        1 => Some(format!("1 pull request {what}.")),
+        n => Some(format!("{n} pull requests {what}.")),
+    };
+    let said: Vec<String> = [
+        count(merged, "merged"),
+        count(failing, "with failing checks"),
+        count(unread, "could not be read"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    Ok(Ok(match said.is_empty() {
+        true => "Nothing new on pull requests.".to_string(),
+        false => said.join(" "),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use aquamarine_core::note_write::log;
-    use serde_json::Value;
 
     use super::*;
 
@@ -257,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn every_dev_pack_runs_a_dev_pass_or_the_runner() {
+    fn every_dev_pack_runs_a_dev_pass() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../community/agents/dev");
         let mut passes = 0;
         for entry in std::fs::read_dir(root).unwrap() {
@@ -265,13 +475,12 @@ mod tests {
                 serde_json::from_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap())
                     .unwrap();
             for workflow in pack["workflows"].as_array().unwrap() {
-                match workflow["tool"].as_str() {
-                    Some(tool) => {
-                        assert!(SCANS.contains(&tool));
-                        passes += 1;
-                    }
-                    None => assert_eq!(workflow["runs_on"], json!("device")),
-                }
+                let tool = workflow["tool"].as_str().unwrap();
+                assert!(SCANS.contains(&tool));
+                // Only a runner reads GitHub.
+                let on = if tool == PULLS { "device" } else { "server" };
+                assert_eq!(workflow["runs_on"], json!(on));
+                passes += 1;
             }
         }
         assert_eq!(passes, SCANS.len());
