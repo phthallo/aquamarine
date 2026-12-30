@@ -20,7 +20,8 @@ import "../styles/landed.css";
 // startup bundle stays as it was.
 export type Landed =
   | { kind: "task"; ids: string[]; undo: ReturnType<typeof silentUndo> }
-  | { kind: "event"; id: string; attrs: Partial<CalendarEvent>; undo: ReturnType<typeof silentUndo> };
+  | { kind: "event"; id: string; attrs: Partial<CalendarEvent>; undo: ReturnType<typeof silentUndo> }
+  | { kind: "events"; count: number; undo: ReturnType<typeof silentUndo> };
 
 export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">; landed: Landed; onClose: (made: Landed) => void; focusBox: () => void; ref: (el: HTMLElement) => void }) {
   const store = useStore(props.store);
@@ -28,7 +29,8 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
   const task = (id: string): Task | undefined => (store(), props.store.knownTask(props.store.serverId(id)) ?? props.store.knownTask(id));
   // The tasks that are still there.
   const tasks = () => (props.landed.kind === "task" ? props.landed.ids.flatMap((id) => task(id) ?? []) : []);
-  const many = () => tasks().length > 1;
+  const events = () => (props.landed.kind === "events" ? props.landed.count : 0);
+  const many = () => events() > 1 || tasks().length > 1;
   const event = () => (props.landed.kind === "event" ? props.landed.attrs : null);
   createEffect(() => {
     const { landed } = props;
@@ -38,7 +40,7 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
   // The open task that took the record's place.
   const check = createMemo(() => coveredBy(props.store, props.landed));
   const covered = () => { const c = check()(); return typeof c === "object" ? c : null; };
-  createEffect(() => { if (check()() === "closed" || (!check()() && !event() && !tasks().length)) props.onClose(props.landed); });
+  createEffect(() => { if (check()() === "closed" || (!check()() && !event() && !events() && !tasks().length)) props.onClose(props.landed); });
   // A key pressed on a button here goes on in the box, as the button goes.
   const toBox = () => { if (line.contains(document.activeElement)) props.focusBox(); };
   const close = () => { toBox(); props.onClose(props.landed); };
@@ -57,7 +59,7 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
   };
   const today = () => store().today?.date || undefined;
   const day = (at: string) => dayLabel(dayOf(new Date(at), props.store.timezone), today());
-  const title = () => event() ? event()!.title || "Event" : many() ? `${tasks().length} tasks` : tasks()[0]?.title || "Task";
+  const title = () => event() ? event()!.title || "Event" : events() ? `${events()} events` : many() ? `${tasks().length} tasks` : tasks()[0]?.title || "Task";
   const when = () => {
     const e = event();
     if (e) return !e.starts_at ? null : e.all_day ? day(e.starts_at) : `${day(e.starts_at)}, ${props.store.clock(e.starts_at)}–${props.store.clock(e.ends_at)}`;

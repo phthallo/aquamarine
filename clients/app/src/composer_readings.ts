@@ -2,7 +2,7 @@ import type { Store } from "./store";
 import type { CalendarEvent, Parsed, Task, Workflow, WorkflowStart } from "./types";
 import { fmtDay } from "./format";
 import { cut } from "./point_context";
-import { describeParsed, readContext, readingsOf, readingsWhole, takeMember, taskLinesOf, workflowsNamed, type IntentTask, type Reading } from "./quick_parse";
+import { describeParsed, readContext, readingsOf, readingsWhole, takeMember, taskLinesOf, workflowsNamed, type IntentEvent, type IntentTask, type Reading } from "./quick_parse";
 import { repeatLabel } from "./repeat";
 import { instant, toInput } from "./zone";
 import { localId } from "./store/shared";
@@ -29,7 +29,7 @@ export interface ComposerReading {
 }
 
 export type TaskReading = Extract<Reading, { kind: "task" }>;
-export type EventReading = Extract<Reading, { kind: "event" }>;
+type EventReading = Extract<Reading, { kind: "event" | "events" }>;
 export type WorkflowReading = Extract<Reading, { kind: "workflow" }>;
 
 // `assignees`: the member an "@name" gives each of `task`'s tasks to, by user
@@ -47,7 +47,9 @@ export interface Readings extends Tasks {
   fallback: ReadingId;
   // The line as one task, when `task` makes several of it.
   whole: Tasks | null;
-  event: EventReading | null;
+  // The events that Event makes, and the words of each when it makes several.
+  events: IntentEvent[];
+  eventParts: string[];
   workflow: WorkflowReading | null;
   // The workflows the line names.
   run: Workflow[];
@@ -89,28 +91,69 @@ export interface ReadOptions {
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const taskIn = (core: Reading[]) => (core.find((r) => r.kind === "task") as TaskReading | undefined) ?? null;
 
+interface Name { user: string; at: number; said: string }
+
+// An event has no assignee, so the names taken out of its words go back in
+// its title: after the title's words that stood before each of them in `text`.
+function withNames(title: string, text: string, names: Pick<Name, "at" | "said">[]) {
+  return names.reduceRight((title, { at, said }) => {
+    const before = text.slice(0, at).toLowerCase().split(/\s+/);
+    const words = title.split(" ").filter(Boolean);
+    let seen = 0;
+    let count = 0;
+    for (const word of words) {
+      const found = before.indexOf(word.toLowerCase(), seen);
+      if (found < 0) break;
+      seen = found + 1;
+      count++;
+    }
+    return [...words.slice(0, count), said.slice(1), ...words.slice(count)].join(" ");
+  }, title);
+}
+
 // One line's readings with its "@name"s taken out, and who they give each
 // task to. In a line of several tasks, a name belongs to the part it stands
 // in; two in one part keep the line whole, where only the first counts.
 function readLine(store: Store, line: string, box: boolean, day: string | null): { core: Reading[]; assignees: (string | null)[]; whole?: Tasks } {
   const cx = readContext(store);
   const first = takeMember(line, store.members);
-  const one = () => ({ core: readingsWhole(first?.title ?? line, cx, day), assignees: [first?.member.user_id ?? null] });
+  const name = (taken: NonNullable<typeof first>): Name => ({ user: taken.member.user_id, at: taken.at, said: taken.said });
+  const named = (core: Reading[], text: string, names: Name[]) => core.map((r) => (r.kind === "event" ? { ...r, title: withNames(r.title, text, names) } : r));
+  const one = () => ({ core: named(readingsWhole(first?.title ?? line, cx, day), first?.title ?? line, first ? [name(first)] : []), assignees: [first?.member.user_id ?? null] });
   if (!box) {
-    const names: { user: string; at: number }[] = [];
+    const names: Name[] = [];
     let rest = line;
     for (let next = first; next; next = takeMember(rest, store.members)) {
-      names.push({ user: next.member.user_id, at: next.at });
+      names.push(name(next));
       rest = next.title;
     }
-    const core = readingsOf(rest, cx, day);
+    const core = named(readingsOf(rest, cx, day), rest, names);
     const parts = taskIn(core)?.parts;
     if (parts) {
       let end = 0;
-      const ends = parts.map((part) => (end = rest.indexOf(part, end) + part.length));
-      const owners = names.map(({ at }) => { const i = ends.findIndex((e) => at <= e); return i < 0 ? parts.length - 1 : i; });
+      // A part can start with words shared from the one before it ("email",
+      // "CS220:"), which the line doesn't have there.
+      const spans = parts.map((part) => {
+        let words = part;
+        while (words && !rest.includes(words, end)) words = words.replace(/^\S+\s*/, "");
+        const from = rest.indexOf(words, end);
+        end = from + words.length;
+        return { shared: part.length - words.length, from, end };
+      });
+      const owners = names.map(({ at }) => { const i = spans.findIndex((s) => at <= s.end); return i < 0 ? parts.length - 1 : i; });
       if (new Set(owners).size === owners.length) {
         const whole = one();
+        const several = core.find((r) => r.kind === "events");
+        // The words of an event that can't be saved go back in the box, so
+        // they keep their "@name".
+        if (several) parts.forEach((part, i) => {
+          const own = names[owners.indexOf(i)];
+          if (!own) return;
+          const { said } = own;
+          const at = spans[i].shared + Math.max(0, own.at - spans[i].from);
+          several.events[i].title = withNames(several.events[i].title, part, [{ at, said }]);
+          several.parts[i] = [part.slice(0, at).trim(), said, part.slice(at).trim()].filter(Boolean).join(" ");
+        });
         return { core, assignees: parts.map((_, i) => names[owners.indexOf(i)]?.user ?? null), whole: { task: taskIn(whole.core), assignees: whole.assignees } };
       }
     }
@@ -120,7 +163,7 @@ function readLine(store: Store, line: string, box: boolean, day: string | null):
 
 // The readings of `text` for the chips, and the one picked when the person
 // picks none: a single line the core is sure is a task or an event becomes
-// one, or several tasks when each part names its own day; a line that only
+// one, or several when each part names its own day; a line that only
 // asks to start one of the member's workflows starts it; a question, or a
 // line the core reads as a search, a bulk move, a routine or a workflow,
 // goes to the AI; the rest, and any text of several
@@ -130,7 +173,7 @@ function readLine(store: Store, line: string, box: boolean, day: string | null):
 // to them, as /parse does.
 export function composerReadings(store: Store, text: string, opts: ReadOptions): Readings {
   const trimmed = text.trim();
-  if (!trimmed) return { list: [], fallback: "journal", task: null, whole: null, event: null, workflow: null, run: [], runMore: false, assignees: [] };
+  if (!trimmed) return { list: [], fallback: "journal", task: null, whole: null, events: [], eventParts: [], workflow: null, run: [], runMore: false, assignees: [] };
   const lines = trimmed.split("\n").filter((l) => l.trim());
   const made = taskLinesOf(text);
   const boxes = made.length === lines.length;
@@ -139,8 +182,9 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   const under = boxes ? made.map((l) => l.under) : [];
   const { core, assignees, whole = null } = lines.length === 1 ? readLine(store, body, boxes, opts.day) : { core: readingsOf(body, readContext(store), opts.day), assignees: [] };
   const task = taskIn(core);
-  const event = (core.find((r) => r.kind === "event") as EventReading | undefined) ?? null;
-  const other = Math.max(0, ...core.filter((r) => r.kind !== "task" && r.kind !== "event").map((r) => r.score));
+  const event = (core.find((r) => r.kind === "events") ?? core.find((r) => r.kind === "event")) as EventReading | undefined;
+  const events = !event ? [] : event.kind === "events" ? event.events : [event];
+  const other = Math.max(0, ...core.filter((r) => !["task", "event", "events"].includes(r.kind)).map((r) => r.score));
   // A workflow runs the AI, so it is offered only with the AI on. A repeated
   // chore the core reads weakly as one ("clean the bathroom every saturday")
   // still offers it, after the others.
@@ -160,7 +204,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
     // An event has nobody to do it, so a line the core is sure is a task stays one.
     const given = assignees.some(Boolean) && !!task && task.score >= SURE;
     const best = [task, given ? null : event, workflow].filter((r): r is TaskReading | EventReading | WorkflowReading => !!r && r.score >= SURE).sort((a, b) => b.score - a.score)[0];
-    if (best) fallback = best.kind;
+    if (best) fallback = best.kind === "events" ? "event" : best.kind;
     else if (opts.ai && (trimmed.endsWith("?") || other >= 80)) fallback = "ask";
   }
 
@@ -168,7 +212,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   const today = store.today?.date || undefined;
   if (task?.tasks.length) list.push({ id: "task", label: taskLabel(store, task, today), preview: taskPreview(store, readTasks(store, { task, assignees, under }, opts.day)) });
   if (whole?.task) list.push({ id: "whole", label: "1 task", preview: taskPreview(store, readTasks(store, whole, opts.day)) });
-  if (event && lines.length === 1) list.push({ id: "event", label: eventLabel(store, event, today), preview: eventPreview(store, event) });
+  if (events.length && lines.length === 1) list.push({ id: "event", label: eventLabel(store, events, today), preview: eventPreview(store, events) });
   const short = (w: Workflow) => cut(w.name, 36);
   for (const w of run) {
     // Two that read the same are told apart by when they start.
@@ -186,7 +230,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   if (sure && !(opts.asking && opts.ai)) fallback = sure.id;
   list.sort((a, b) => rank(a.id) - rank(b.id));
   if (!list.some((r) => r.id === fallback)) fallback = "journal";
-  return { list, fallback, task, whole, event, workflow, run, runMore: asked.more, assignees, under };
+  return { list, fallback, task, whole, events, eventParts: event?.kind === "events" ? event.parts : [], workflow, run, runMore: asked.more, assignees, under };
 }
 
 const DAY_NAMES: Record<string, string> = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
@@ -234,13 +278,15 @@ function taskLabel(store: Store, reading: TaskReading, today?: string) {
   return `Task ${capital(fmtDay(day, today))}${time}`;
 }
 
-function eventLabel(store: Store, e: EventReading, today?: string) {
+function eventLabel(store: Store, events: IntentEvent[], today?: string) {
+  if (events.length > 1) return `${events.length} events`;
+  const [e] = events;
   const span = e.time ? ` ${eventSpan(store, e)}` : "";
   return `Event ${capital(fmtDay(eventDay(store, e), today))}${span}`;
 }
 
 // The minutes into its day an event starts, and its length.
-function eventMinutes(e: EventReading, time: string) {
+function eventMinutes(e: IntentEvent, time: string) {
   const [hour, minute] = time.split(":").map(Number);
   return [hour * 60 + minute, e.duration_minutes && e.duration_minutes > 0 ? e.duration_minutes : 60];
 }
@@ -251,7 +297,7 @@ const isOver = (store: Store, day: string, at: Date) => day === store.today?.dat
 // The day an event starts on, today when its words name none. A repeating
 // event takes its times on the clock from its first meeting, so it starts on
 // the first one still ahead whose start and end no clock change skips.
-function eventDay(store: Store, e: EventReading) {
+function eventDay(store: Store, e: IntentEvent) {
   const day = e.date ?? store.today?.date ?? new Date().toISOString().slice(0, 10);
   if (!e.repeat || !e.time) return day;
   const zone = store.timezone;
@@ -269,7 +315,7 @@ function nextDue(store: Store, t: IntentTask): IntentTask {
   return on === day ? t : { ...t, due_on: on, scheduled_at: `${on}T${time}` };
 }
 
-function eventSpan(store: Store, e: EventReading) {
+function eventSpan(store: Store, e: IntentEvent) {
   const { starts_at, ends_at } = eventTimes(store, e);
   return `${store.clock(starts_at)}–${store.clock(ends_at)}`;
 }
@@ -292,7 +338,12 @@ function taskPreview(store: Store, tasks: Parsed[]) {
   return { head: `Adds a task: ${title}`, parts };
 }
 
-function eventPreview(store: Store, e: EventReading) {
+function eventPreview(store: Store, events: IntentEvent[]) {
+  if (events.length > 1) return { head: `Adds ${events.length} events`, parts: [], lines: events.map((e) => [e.title, ...eventFields(store, e)].join(", ")) };
+  return { head: `Adds an event: ${events[0].title}`, parts: eventFields(store, events[0]) };
+}
+
+function eventFields(store: Store, e: IntentEvent) {
   const parts: string[] = [];
   const today = store.today?.date || undefined;
   const day = fmtDay(eventDay(store, e), today);
@@ -300,7 +351,7 @@ function eventPreview(store: Store, e: EventReading) {
   if (e.repeat) parts.push(repeatLabel(e.repeat, today ?? ""));
   if (e.location) parts.push(`@ ${e.location}`);
   parts.push(...e.tags.map((t) => `#${t}`));
-  return { head: `Adds an event: ${e.title}`, parts };
+  return parts;
 }
 
 // A core task as the fields a new task is made with. A task without a day
@@ -327,7 +378,7 @@ export function taskAttrs(parsed: Parsed): Partial<Task> {
   return attrs;
 }
 
-function eventTimes(store: Store, e: EventReading) {
+function eventTimes(store: Store, e: IntentEvent) {
   const zone = store.timezone;
   const day = eventDay(store, e);
   if (!e.time) return { all_day: true, starts_at: instant(day, 0, 0, zone).toISOString(), ends_at: instant(shiftDay(day, 1), 0, 0, zone).toISOString() };
@@ -339,7 +390,7 @@ function eventTimes(store: Store, e: EventReading) {
   return { all_day: false, starts_at: start.toISOString(), ends_at: end.toISOString() };
 }
 
-export function eventAttrs(store: Store, e: EventReading): Partial<CalendarEvent> {
+export function eventAttrs(store: Store, e: IntentEvent): Partial<CalendarEvent> {
   const attrs: Partial<CalendarEvent> = { title: e.title, tags: e.tags, location: e.location, ...eventTimes(store, e) };
   // Its weekdays are the workspace's, not this device's.
   return e.repeat ? withRule({ ...attrs, ...(store.timezone && { timezone: store.timezone }) }, parseRule(e.repeat)) : attrs;
