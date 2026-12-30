@@ -109,8 +109,8 @@ export function AiSettingsPanel(props: { store: Store }) {
           </Row>
           <Suspense><Corrections store={props.store} /></Suspense>
           <QuestionsAboutYou store={props.store} enabled={s().ai_enabled} />
-          <NightlyLook store={props.store} enabled={s().ai_enabled} name="memory_tidy"
-            title="Sends lines of your Memory note and of your newer notes to your model, and suggests what to change." />
+          <NightlyLook store={props.store} enabled={s().ai_enabled} name="memory_tidy" requests={2} sends="Sends lines of your notes and facts from them to your model. "
+            title="Sends lines of your Memory note and of your newer notes, and facts from your notes about you, people and projects, to your model, and suggests what to change." />
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="note_conflicts"
             title="Sends lines of your notes that may contradict each other to your model, and suggests what to change. Also asks about old instructions that a newer note contradicts." />
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="fact_look" estimate />
@@ -259,14 +259,15 @@ function QuestionsAboutYou(props: { store: Store; enabled: boolean }) {
   );
 }
 
-// The most that one look uses (SENT_TOKENS and ANSWER_TOKENS in
+// The most that one request of a look uses (SENT_TOKENS and ANSWER_TOKENS in
 // routes/ai/line_changes.rs).
 const NIGHTLY = { counted: 8000, output: 2000 };
 
 // A look at the member's notes at night, off by default. `title` says what it
 // sends. With `estimate` the hint says so, with the requests a month that the
-// server counts.
-function NightlyLook(props: { store: Store; enabled: boolean; name: string; title?: string; estimate?: boolean }) {
+// server counts. `sends`: what goes before the hint's cost, which is for as many
+// `requests` a night.
+function NightlyLook(props: { store: Store; enabled: boolean; name: string; title?: string; estimate?: boolean; sends?: string; requests?: number }) {
   const store = useStore(props.store);
   const [sealed] = createResource(() => notesSealed(props.store));
   const [alone] = createResource(() => props.store.api.members().then((m) => m.members.length === 1, () => undefined));
@@ -281,8 +282,9 @@ function NightlyLook(props: { store: Store; enabled: boolean; name: string; titl
       const count = requests.state === "ready" ? requests() : null;
       return `Sends your notes to your model${count == null ? "" : `, about ${count} ${count === 1 ? "request" : "requests"} a month`}.`;
     }
-    const cost = aboutCost(NIGHTLY.counted, NIGHTLY.output, store().preferences);
-    return `Once a night at most${cost && `${cost} each time`}.`;
+    const times = props.requests ?? 1;
+    const cost = aboutCost(times * NIGHTLY.counted, times * NIGHTLY.output, store().preferences);
+    return `${props.sends ?? ""}Once a night at most${cost && `${cost} each time`}.`;
   };
   return (
     <SwitchRow id={`pref-${key}`} label={label} disabled={!usable()} checked={usable() && store().preferences[key] === true}

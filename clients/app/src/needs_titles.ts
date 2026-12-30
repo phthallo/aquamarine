@@ -10,13 +10,14 @@ import { fieldWord } from "./field_labels";
 
 // A set's title in Needs you: the change itself for one; "Check N changes
 // to <note>" when every change is to one note, or "… in <service>" to one
-// service; "Add 2 tasks and 1 event" when every change adds; else the
+// service; "Check N facts" when each tidies up one; "Add 2 tasks and 1 event" when every change adds; else the
 // changes by kind.
 export function setTitle(store: Store, actions: AiAction[]): string {
   const [first] = actions;
   if (actions.length === 1) return oneTitle(store, first);
   const check = `Check ${actions.length} changes`;
   if (first.remote && first.server && actions.every((a) => a.remote && a.server === first.server)) return `${check} in ${first.server}`;
+  if (actions.every((a) => ["facts_merge", "facts_retire"].includes(a.tool))) return `Check ${actions.length} facts`;
   const note = noteOf(first);
   if (note && actions.every((a) => noteOf(a) === note)) {
     const page = store.pages.get(note) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === note);

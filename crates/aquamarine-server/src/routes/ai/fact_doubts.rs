@@ -57,7 +57,7 @@ pub(super) fn is_one(memory: &Value) -> bool {
 }
 
 /// A line that may be sent and quoted, and its note.
-struct Quoted {
+pub(super) struct Quoted {
     source: Source,
     line: String,
     said: String,
@@ -66,7 +66,7 @@ struct Quoted {
 
 /// The line of the member's note `page` that says `quote`, unless the note or
 /// the line is one that a look never sends.
-async fn quotable(
+pub(super) async fn quotable(
     conn: &mut PgConnection,
     (account, user): (Uuid, Uuid),
     page: Uuid,
@@ -126,7 +126,7 @@ impl Doubted {
 
 /// What the notes say about `reference`, as the app lists it, with the name of
 /// the record. Also what notes said that were edited and not read again yet.
-async fn listed(
+pub(super) async fn listed(
     conn: &mut PgConnection,
     member: &Member,
     reference: &str,
@@ -504,8 +504,9 @@ pub(super) async fn revert(
     facts::take_back(conn, account, &keys, ENDED).await
 }
 
-/// Takes the questions back and forgets their words, as the notes, or with
-/// `people` the people, are end-to-end encrypted.
+/// Takes the questions, and the changes of `fact_tidy.rs`, back and forgets
+/// their words, as the notes, or with `people` the people, are end-to-end
+/// encrypted.
 pub(crate) async fn forget(
     conn: &mut PgConnection,
     account: Uuid,
@@ -513,14 +514,15 @@ pub(crate) async fn forget(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE ai_actions SET memory = '{}', arguments = '{}', result = NULL, undo = NULL, \
-           summary = 'Mark a fact as no longer true', \
+           summary = CASE WHEN tool = $2 THEN 'Mark a fact as no longer true' ELSE 'Tidy up facts' END, \
            status = CASE WHEN status = 'proposed' THEN 'replaced' ELSE status END \
-         WHERE id IN (SELECT id FROM ai_actions WHERE account_id = $1 AND tool = $2 \
+         WHERE id IN (SELECT id FROM ai_actions WHERE account_id = $1 AND tool = ANY($4) \
            AND (NOT $3 OR arguments ->> 'ref' LIKE 'people/%') ORDER BY id FOR UPDATE)",
     )
     .bind(account)
     .bind(TOOL)
     .bind(people)
+    .bind([TOOL, super::fact_tidy::MERGE, super::fact_tidy::RETIRE])
     .execute(conn)
     .await?;
     Ok(())

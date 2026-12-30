@@ -24,7 +24,7 @@ export const askedLine = (action: AiAction | undefined): string | undefined =>
 // already holds it. A change sent to another server shows its arguments.
 function noteChange(action: AiAction, store: Store | undefined): { before: string; after: string } | null {
   // Its title has the line.
-  if (askedLine(action)) return null;
+  if (askedLine(action) || action.tool.startsWith("facts_")) return null;
   if (action.memory) return { before: asText(action.arguments.line), after: action.arguments.remove ? "" : asText(action.arguments.text) };
   const key = NOTE_TEXT[action.tool];
   const args = action.arguments;

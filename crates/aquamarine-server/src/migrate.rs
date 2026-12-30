@@ -777,6 +777,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20270102000000_extend_suggestion_decisions.sql"),
     ),
     (
+        "20270102000001",
+        include_str!("../migrations/20270102000001_add_fact_tidy.sql"),
+    ),
+    (
         "20270103000000",
         include_str!("../migrations/20270103000000_create_channel_orchestrators.sql"),
     ),

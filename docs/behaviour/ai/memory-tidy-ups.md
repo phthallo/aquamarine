@@ -2,7 +2,7 @@
 
 ## Summary
 
-The AI looks over the member's note titled "Memory" at night and suggests what to take out or change: a line that repeats another one, and a line that a newer note contradicts. Each suggestion is a [proposed change](proposed-actions.md) in [Needs you](../today/needs-you.md), with a reason and Undo. The note never changes by itself. It is off by default; the switch "Memory tidy-ups" is in Settings, Behaviour, under "Questions about you". Its hint reads "Once a night at most.", or "Once a night at most, about 0.02 each time." with the most a night can cost once the member set a price per million tokens. Its tooltip says what is sent: "Sends lines of your Memory note and of your newer notes to your model, and suggests what to change."
+The AI looks over the member's note titled "Memory" at night and suggests what to take out or change: a line that repeats another one, and a line that a newer note contradicts. In the same night it looks over the [facts from their notes](facts.md#tidy-up) and suggests to merge two that say the same, or to mark one as no longer true that a newer one replaced, also when there is no "Memory" note. Each suggestion is a [proposed change](proposed-actions.md) in [Needs you](../today/needs-you.md), with a reason and Undo. The note never changes by itself. It is off by default; the switch "Memory tidy-ups" is in Settings, Behaviour, under "Questions about you". Its hint reads "Sends lines of your notes and facts from them to your model. Once a night at most.", or "…, about 0.04 each time." with the most a night can cost once the member set a price per million tokens. Its tooltip says more of what is sent: "Sends lines of your Memory note and of your newer notes, and facts from your notes about you, people and projects, to your model, and suggests what to change."
 
 ## The simple case
 
@@ -12,7 +12,7 @@ The "Memory" note has the line "- Works at Acme as a designer". On Monday the me
 
 ### Starting
 
-**When.** Once a night at most, between 02:00 and 08:00 on the workspace's clock. Nothing starts, and no model is asked, when neither the "Memory" note nor any note that may be read changed since the last look, while five suggestions wait, while "Pause all" is on, or once an AI limit is used up.
+**When.** Once a night at most, between 02:00 and 08:00 on the workspace's clock. Nothing starts, and no model is asked, while "Pause all" is on, or once an AI limit is used up. The note is left out when neither it nor any note that may be read changed since the last look, and while five suggestions for it wait. The facts are left out as [their own page](facts.md#tidy-up) says.
 
 **Repeated lines** need no model. Lines are compared without case, list marks and spaces around them, and the last copy is suggested for removal. Copies count only as items of one list under the same item, with nothing else between them, not even a blank line. So the same fact about two people stays, however their names are written. A copy that states a rule or a safety fact that the rest of the note doesn't state in the same way stays.
 
@@ -27,11 +27,13 @@ The "Memory" note has the line "- Works at Acme as a designer". On Monday the me
 - A line that states a rule or a safety fact, such as "Never" or an allergy. So is one that stands under a heading, text or item that does so, starts with "always", or has "avoid", "not", "no", "never", "don't", "must", "only", "rule", "limits" or "boundaries" anywhere, and one right after such an item or text. The model is not shown it.
 - A line whose suggestion was dismissed or undone, until the line changes, also when the run was deleted in [AI history](ai-history.md).
 
-At most five suggestions wait at once.
+At most five suggestions for the note wait at once. Those about facts don't count toward them.
+
+**Facts.** What is sent of them, and what is suggested, is in [Tidy up](facts.md#tidy-up). They go in a request of their own, after the one about the note.
 
 ### The card
 
-All suggestions of one night are one card. A single one is titled "Edit “Memory”: “<the new line>”" or "Remove “<the line>” from “Memory”", with a line over 80 characters cut; more are titled "Check 2 changes to Memory", each with a checkbox. The title of a single one and each reason end with the nearest heading and the nearest text above the line, where it has them: "(under “House rules”)". That shows a rule that the words above miss. Under it is the whole line, with what goes struck through and what comes in marked, then the reason. For a repeated line that is "Same as an earlier line here". For a contradicted line it is what changed in one short sentence, with a link to the newer note. "Why?" says which setting it comes from. The margin of the open "Memory" note doesn't show them.
+All suggestions of one night for the note are one card, and those about facts are another. A single one is titled "Edit “Memory”: “<the new line>”" or "Remove “<the line>” from “Memory”", with a line over 80 characters cut; more are titled "Check 2 changes to Memory", each with a checkbox. The title of a single one and each reason end with the nearest heading and the nearest text above the line, where it has them: "(under “House rules”)". That shows a rule that the words above miss. Under it is the whole line, with what goes struck through and what comes in marked, then the reason. For a repeated line that is "Same as an earlier line here". For a contradicted line it is what changed in one short sentence, with a link to the newer note. "Why?" says which setting it comes from. The margin of the open "Memory" note doesn't show them.
 
 ### Finishing
 
@@ -75,7 +77,7 @@ All suggestions of one night are one card. A single one is titled "Edit “Memor
 
 **Other devices and members.** The card goes on every device once it is decided.
 
-**History and undo.** A night that asked the model or suggested something is a row "Memory tidy-up" in [AI history](ai-history.md). It is not in [Working now](../today/working-now.md).
+**History and undo.** A night that asked the model or suggested something is a row "Memory tidy-up" in [AI history](ai-history.md), and one for the facts "Tidy-up of facts". It is not in [Working now](../today/working-now.md).
 
 **Containers.** The "Memory" note counts wherever it is filed.
 
@@ -91,7 +93,7 @@ All suggestions of one night are one card. A single one is titled "Edit “Memor
 
 **Notifications and webhooks.** No notification is sent.
 
-**Preferences.** A night that asks the model counts toward "Monthly token limit" and "Runs a day". It sends at most about 6,000 tokens and gets at most 2,000 back.
+**Preferences.** A night that asks the model counts toward "Monthly token limit" and "Runs a day". It makes at most two requests, one about the note and one about facts, and each sends at most about 6,000 tokens and gets at most 2,000 back.
 
 ## Edge cases
 
@@ -105,4 +107,4 @@ All suggestions of one night are one card. A single one is titled "Edit “Memor
 ## Open questions and verification
 
 - How often a real model is right was not checked.
-- Contract cases: `crates/aquamarine-contract/tests/cases/memory_tidy.rs`.
+- Contract cases: `crates/aquamarine-contract/tests/cases/memory_tidy.rs` and `fact_tidy.rs`.

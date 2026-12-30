@@ -2299,6 +2299,11 @@ async fn revert(
                 return Err(refused(tasks::EDITED_SINCE));
             }
         }
+        Some(super::fact_tidy::UNDO) => {
+            if !super::fact_tidy::revert(conn, account, undo).await? {
+                return Err(refused(tasks::EDITED_SINCE));
+            }
+        }
         Some(super::fact_doubts::UNDO) => {
             if !super::fact_doubts::revert(conn, account, undo).await? {
                 return Err(refused(tasks::EDITED_SINCE));

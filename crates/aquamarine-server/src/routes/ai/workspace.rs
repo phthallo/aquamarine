@@ -202,6 +202,8 @@ pub(super) const AI_TOOLS: &[&str] = &[
     super::tool_offer::TOOL,
     super::old_instructions::TOOL,
     super::fact_doubts::TOOL,
+    super::fact_tidy::MERGE,
+    super::fact_tidy::RETIRE,
     results::TOOL,
 ];
 /// Tells the member a run works for something, as a notification; it
@@ -1018,6 +1020,20 @@ pub(super) fn tools() -> Vec<Tool> {
             super::fact_doubts::DESCRIPTION,
             super::fact_doubts::input_schema(),
             &["ref", "fact", "line"],
+        ),
+        tool(
+            super::fact_tidy::MERGE,
+            "write:settings",
+            "Show the fact `fact` from a note as one with `other`, which says the same.",
+            super::fact_tidy::input_schema(),
+            &["ref", "fact", "other"],
+        ),
+        tool(
+            super::fact_tidy::RETIRE,
+            "write:settings",
+            "Say that the fact `fact` from a note is no longer so, as `other` took its place.",
+            super::fact_tidy::input_schema(),
+            &["ref", "fact", "other"],
         ),
         tool(
             results::TOOL,
@@ -2618,6 +2634,13 @@ async fn result(
         }
         super::fact_doubts::TOOL => {
             let (reply, undo) = super::fact_doubts::apply(conn, account, writes.user, args).await?;
+            writes.undo = Some(undo);
+            reply
+        }
+        super::fact_tidy::MERGE | super::fact_tidy::RETIRE => {
+            let merge = name == super::fact_tidy::MERGE;
+            let (reply, undo) =
+                super::fact_tidy::apply(conn, account, writes.user, merge, args).await?;
             writes.undo = Some(undo);
             reply
         }
