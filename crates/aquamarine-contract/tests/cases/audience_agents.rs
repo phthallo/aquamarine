@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("audience-agents/studio-moodboard-offers", moodboard_offers),
     case("audience-agents/dev-log", dev_log),
     case("audience-agents/pull-requests", pull_requests),
+    case("audience-agents/what-i-shipped", shipped),
     case("audience-agents/ai-off-passes-call-no-model", ai_off),
 ];
 
@@ -80,6 +81,73 @@ fn waiting(ws: &Workspace, tool: &str) -> Result<Vec<Value>, String> {
         .flat_map(|item| item["actions"].as_array().cloned().unwrap_or_default())
         .filter(|a| a["tool"] == json!(tool))
         .collect())
+}
+
+/// What I shipped writes nothing in an empty week. Then it adds one section
+/// to today's daily note, with the finished tasks and a dev log line that has
+/// no task, and none on a second run, also once the week has a note.
+fn shipped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "What I shipped", "instructions": null, "level": "auto",
+            "tool": "dev_shipped", "tool_arguments": {} }),
+    )?;
+    ws.create("/tasks", json!({ "title": "Still open" }))?;
+    let says = |when: &str, want: &str| -> Outcome {
+        let done = run(&ws, &workflow)?;
+        match done["reply"].as_str() {
+            Some(reply) if reply.starts_with(want) => Ok(()),
+            _ => Err(format!("{when}: the run answered {done}")),
+        }
+    };
+    says("in an empty week", "Nothing finished this week.")?;
+    for (title, notes) in [
+        (
+            "Fix login",
+            "Draft PR: https://github.com/owner/repo/pull/7",
+        ),
+        ("Water #plants", ""),
+    ] {
+        let id = ws.create("/tasks", json!({ "title": title, "notes": notes }))?;
+        ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+    }
+    let daily = ws.get("/pages/daily")?;
+    daily.ok()?;
+    let id = daily.at("/id").as_str().unwrap_or_default().to_string();
+    let log = |n: u32| format!("Done: [Pull {n}](https://github.com/owner/repo/pull/{n})");
+    ws.put(
+        &format!("/pages/{id}"),
+        json!({ "body": format!("## Journal\n\n**09:00** {}\n\n**10:00** {}", log(7), log(8)) }),
+    )?
+    .ok()?;
+    env.exec(
+        sqlx::query(
+            "UPDATE pages SET updated_at = updated_at - interval '1 hour', \
+             edited_at = edited_at - interval '1 hour' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    says("with finished work", "Done: Add “What I shipped” to ")?;
+    let body = || -> Result<String, String> {
+        let note = ws.get(&format!("/pages/{id}"))?;
+        Ok(note.at("/body").as_str().unwrap_or_default().to_string())
+    };
+    let section = "## What I shipped\n\n- [Fix login](https://github.com/owner/repo/pull/7)\n\
+        - Water \\#plants\n- [Pull 8](https://github.com/owner/repo/pull/8)";
+    let first = body()?;
+    if !first.contains(section) {
+        return Err(format!("not the section: {first}"));
+    }
+    let week: String = env.scalar(sqlx::query_scalar(
+        "SELECT to_char(now() AT TIME ZONE 'UTC', 'IYYY\"-W\"IW')",
+    ))?;
+    ws.create("/pages", json!({ "title": week, "body": "Plans" }))?;
+    says("on a second run", "This week is written already.")?;
+    if body()? != first {
+        return Err("the second run changed the note".into());
+    }
+    Ok(())
 }
 
 /// The Pull requests step as a runner sends it, with AI off: a merged pull

@@ -2,12 +2,13 @@
 
 ## Summary
 
-Two standing agents in `community/agents/dev/` follow the draft pull requests that the coding runner opens for tasks ([code changes on a runner](../ai/coding-on-runners.md)). The runner adds a "Draft PR: <address>" line to a task's notes, and these agents work from that line.
+Three standing agents in `community/agents/dev/`. Two follow the draft pull requests that the coding runner opens for tasks ([code changes on a runner](../ai/coding-on-runners.md)): the runner adds a "Draft PR: <address>" line to a task's notes, and these agents work from that line. The third lists the week's finished work.
 
 | Agent | Runs on | Starts | Level | Needs AI |
 |---|---|---|---|---|
 | Dev log | Server | Every hour | Ask | No |
 | Pull requests | A runner with coding on | Every hour | Ask | No |
+| What I shipped | Server | Fridays at 16:00 | Ask | No |
 
 The plan's row (G39) names no level, so each starts on Ask: every change is a proposal the member accepts or dismisses in Needs you.
 
@@ -40,6 +41,27 @@ What GitHub answers is used only as names in a task: one line each, with Markdow
 
 An installed Pull requests agent moved to the tool with the update. One whose instructions its owner had changed, or that holds a key copy, stays as it was: a workflow with instructions, which needs a model and `pull_request_status`.
 
+## What I shipped
+
+`dev_shipped` is a rule pass that runs with AI off. Like every agent on the "Ready-made" tab, it is not there until the member adds it. It adds one section to the weekly note ([weekly notes](../notes/daily-note.md#weekly-notes)), or to today's daily note while the week has no note, since the server never makes a weekly note:
+
+```markdown
+## What I shipped
+
+- [Fix login](https://github.com/owner/repo/pull/7)
+- Water the plants
+- [Tidy docs](https://github.com/owner/repo/pull/8)
+```
+
+- **Tasks:** those finished this week, the member's and the unassigned ones, in the order they were finished, at most 100. Subtasks are left out. A task with a pull request links it. In other titles, whatever would link, tag or format is escaped.
+- **Dev log lines:** then the "Done: [title](address)" lines in the Journals of the week's daily notes whose pull request no task above has.
+- **The week** starts on the "Week starts" day, on the workspace's clock. What is finished after the run is not added.
+- **Once a week.** When the weekly note or one of the week's daily notes has the section, or the agent proposed it before, whatever became of it, the run replies "This week is written already." and writes nothing.
+- **An empty week** writes nothing: "Nothing finished this week."
+- **Several members:** the heading has the member's name, "What I shipped · Kim", and only the dev log lines they signed count, so each member has a section of their own.
+
+Where notes are end-to-end encrypted it proposes nothing and says it waits for a device.
+
 ## Not built
 
 - **D1 (GitHub issues as tasks):** not built. Without it the agent can't sort new issues, so "new issues sorted" in the plan's G39 row is left out. It needs a way to read a repository's issues into the workspace first.
@@ -55,5 +77,6 @@ An installed Pull requests agent moved to the tool with the update. One whose in
 - `cargo test -p aquamarine-server --lib dev_agents`: the "Draft PR:" line table, the appended entry landing where `aq log` puts it, a title that can't break the link, and every Dev pack running a Dev pass, on the server or a runner.
 - Contract case `audience-agents/dev-log`: a Journal line for each completed task with a pull request, none for an open task or one with no pull request, the accepted line in the daily note, no repeats, and a dismissal that sticks. Once daily notes are sealed, a new pull request gets the "waits for a device" reply and no line.
 - Contract case `audience-agents/pull-requests`: the step as a runner sends it, with AI off: one completion and one "Fix CI on" task, no repeats while they wait or once dismissed, none where an open task has the title, and nothing without a runner's read.
+- Contract case `audience-agents/what-i-shipped`: nothing in an empty week, one section with the finished tasks and the dev log lines, and none on a second run, also after the week gets a note.
 - Contract case `audience-agents/ai-off-passes-call-no-model`: with AI off and a provider selected, the Dev log, Study and Studio passes each propose a change and send nothing to the provider.
 - The runner's tests for `pull_request_status`, listed in [code changes on a runner](../ai/coding-on-runners.md#kept-tests).
