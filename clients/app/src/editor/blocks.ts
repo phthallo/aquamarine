@@ -340,6 +340,8 @@ function el(tag: string, className: string, title = "") {
 const SCROLL_EDGE = 48;
 const SCROLL_STEP = 12;
 
+const onCheckbox = (e: MouseEvent) => (e.target as Element).matches("li.todo > input");
+
 // A handle beside the block or list item under the pointer that drags it
 // elsewhere, a second one for the block of the page it is in, and the
 // boundary between two columns, which drags to resize them. A touch or a
@@ -399,12 +401,17 @@ export function blockHandles() {
         if (gripped) place(grip, { left: gripped.left.rect.right, top: gripped.row.top, width: gripped.right.rect.left - gripped.left.rect.right, height: gripped.row.height });
         show(top && hovered(top, x, y));
       };
+      // A touch on a checkbox ticks it: the handle would come up under the
+      // finger and take the click, or the mouse move a browser sends before it.
+      let ticking = false;
       const moved = (e: MouseEvent) => {
-        if (resizing || e.buttons || parts.includes(e.target as HTMLElement)) return;
+        if (resizing || e.buttons || parts.includes(e.target as HTMLElement) || (ticking && onCheckbox(e))) return;
         point(e.clientX, e.clientY);
       };
       const pressed = (e: PointerEvent) => {
+        ticking = e.pointerType !== "mouse" && onCheckbox(e);
         if (e.pointerType === "mouse" || resizing || parts.includes(e.target as HTMLElement)) return;
+        if (ticking) return show(null);
         point(e.clientX, e.clientY);
       };
       const left = (e: MouseEvent) => {
