@@ -27,6 +27,8 @@ import { COLUMNS } from "../views/task_views";
 import { dayOf } from "../zone";
 import { CaretMenu, stepIndex } from "./caret_menu";
 import { askWord, QuestionCard, standingFrom, WhereItStands } from "./channel_question";
+import { deckOf, planItem, workItem, type Item, type Kind } from "../channel_sets";
+import { DecidedInChannel, PlanView, WaitingCard } from "./channel_cards";
 import { AgentsButton } from "./channel_agents";
 import { LoadState } from "./load_state";
 import type { Nav } from "./shell";
@@ -417,6 +419,41 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
     look();
   };
 
+  // What waits for this member: all of the channel in the chat, the work on its own
+  // task in a thread, where a plan's message has the plan.
+  props.channels.watchCards();
+  const decks = { plans: deckOf(props.store, props.channels, "plans", props.channel), check: deckOf(props.store, props.channels, "check", props.channel) };
+  onCleanup(() => { if (!props.thread) for (const deck of Object.values(decks)) deck.done[1](null); });
+  const waiting: Record<Kind, () => Item[]> = {
+    plans: createMemo(() => (props.thread ? [] : props.channels.plans[0]().flatMap((id) => {
+      const plan = props.channels.question(id);
+      return plan?.channel === props.channel && plan.state === "waiting" ? [planItem(plan)] : [];
+    }))),
+    check: createMemo(() => props.channels.finished[0]().filter((w) => w.channel === props.channel && (!props.thread || w.task_id === props.thread)).map(workItem))
+  };
+  // The message that a card stands under: the last one before its newest plan or
+  // work. A card that is in view stays where it is.
+  const under = (kind: Kind) => createMemo<string | undefined>((was) => {
+    const all = rows();
+    const at = Math.max(...waiting[kind]().map((item) => Date.parse(item.at)));
+    if (was && all.some((r) => r.id === was) && (at === -Infinity || inSight(untrack(() => list?.querySelector(`.channel-card[data-kind="${kind}"]`))))) return was;
+    return at === -Infinity ? all.at(-1)?.id : (all.filter((r) => Date.parse(r.message[0]().at) <= at).at(-1) ?? all[0])?.id;
+  });
+  const inSight = (el: Element | null | undefined) => {
+    const [at, box] = [el?.getBoundingClientRect(), list?.getBoundingClientRect()];
+    return !!at?.height && at.top < box.bottom && at.bottom > box.top;
+  };
+  const places = { plans: under("plans"), check: under("check") };
+  const [typing, setTyping] = createSignal<Kind | null>(null);
+  const cardOf = (kind: Kind, row: string) => (
+    <Show when={places[kind]() === row}>
+      <Show when={!props.thread && decks[kind].done[0]()}>{(done) => <DecidedInChannel store={props.store} done={done()} />}</Show>
+      <Show when={waiting[kind]().length || typing() === kind}>
+        <WaitingCard store={props.store} channels={props.channels} kind={kind} channel={props.channel} items={waiting[kind]()} inThread={!!props.thread} typing={(on) => setTyping((was) => (on ? kind : was === kind ? null : was))} onThread={props.onThread && ((id) => props.onThread!(id))} />
+      </Show>
+    </Show>
+  );
+
   createEffect(on(rows, (now, before) => {
     if (first) list.scrollTop += (find(first.id)?.offsetTop ?? first.top) - first.top;
     const last = before?.at(-1);
@@ -455,6 +492,8 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
               <>
                 <Show when={days().get(row.id)}>{(day) => <p class="channel-day">{dayLabel(day(), dayOf(new Date(), store().timezone))}</p>}</Show>
                 <MessageView store={props.store} channels={props.channels} onReply={reply} message={row.message[0]()} open={!!props.open && threadOf(row.message[0]()) === props.open} onThread={props.onThread} onTask={props.onTask} />
+                {cardOf("plans", row.id)}
+                {cardOf("check", row.id)}
               </>
             )}</For>
           </Show>
@@ -475,6 +514,7 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
   // Whom an agent works for, when that isn't the reader.
   const member = () => (author().member && author().user_id !== store().me?.user.id ? author().member : null);
   const question = () => props.message.question && props.channels.question(props.message.id);
+  const plan = () => { const q = question(); return q && q.kind === "plan" ? q : undefined; };
   const known = () => (props.message.task ? store().knownTask(props.message.task.id) : undefined);
   const column = () => {
     const task = known() ?? props.message.task;
@@ -487,7 +527,7 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
         <header>
           <b>{author().name}<Show when={author().kind === "agent"}><span class="sr-only">, agent</span></Show></b>
           <Show when={member()}><span>for {member()}</span></Show>
-          <Show when={question()}>{(question) => <span>{askWord(question())}</span>}</Show>
+          <Show when={!plan() && question()}>{(question) => <span>{askWord(question())}</span>}</Show>
           <time dateTime={props.message.at}>{store().clock(props.message.at)}</time>
           <Show when={props.onTask && !store().offline}>
             <span class="message-actions">
@@ -505,7 +545,11 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
             // A choice is the asking agent's words, so it is only text.
             <Show when={props.message.picked} fallback={<Text text={props.message.text} names={props.message.mentions} />}><p class="message-text prose">{props.message.text}</p></Show>
           }>{(brief) => <BriefView brief={brief()} short={!!props.onThread} />}</Show>
-        }>{(question) => <QuestionCard store={props.store} channels={props.channels} question={question()} inThread={!props.onThread} onReply={() => props.onReply(question())} />}</Show>
+        }>{(question) => (
+          <Show when={plan()} fallback={<QuestionCard store={props.store} channels={props.channels} question={question()} inThread={!props.onThread} onReply={() => props.onReply(question())} />}>
+            {(plan) => <PlanView store={props.store} channels={props.channels} plan={plan()} inThread={!props.onThread} />}
+          </Show>
+        )}</Show>
         <Show when={props.onThread && props.message.task}>{(task) => (
           <Chip size="md" class="message-task" onClick={() => props.onThread!(task().id)}>
             <CircleCheck size={16} aria-hidden="true" /><span class="name">{known()?.title ?? task().title ?? "Deleted task"}</span><Show when={column()}><span class="message-column">{column()}</span></Show>

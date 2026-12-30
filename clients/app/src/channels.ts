@@ -40,10 +40,18 @@ export interface Standing { text: string; done: string[]; left: string[] }
 export interface Answer { id: string; name: string; user_id: string | null; text: string; picked: boolean; dismissed: boolean; at: string }
 // What an agent asked. `suggested`: its place in `choices`. `version` changes with
 // each answer, undo and end. `undo`: this member can take the answer back.
+// `kind`: a plan is one too, with the step in `reason` that its agent leaves out
+// until its own member approves it. An older server says nothing.
 export interface Question {
-  id: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; text: string; reason: string; choices: string[]; suggested: number | null;
+  id: string; kind?: "question" | "plan"; at: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; text: string; reason: string; choices: string[]; suggested: number | null;
   standing: Standing | null; blocked: boolean; state: "waiting" | "answered" | "withdrawn" | "left" | "expired" | "deleted" | "archived" | "off"; version: number;
   for_you: boolean; undo: boolean; answer: Answer | null;
+}
+// Work that waits for this member to close it. `said`: what `agent` wrote last. `why`
+// is "passed" or "failed" once `checker` looked, else why it didn't.
+export interface Finished {
+  id: string; task_id: string; title: string; channel: string; at: string; version: number; agent: string; said: string;
+  checker: string | null; why: string | null; wrong: string | null; recommend: string | null; by_member: boolean;
 }
 export interface TaskChange { field: string; from?: unknown; to?: unknown }
 export type Reply = { choice: number } | { text: string } | { dismiss: true };
@@ -218,6 +226,10 @@ export class Channels {
   private refusals = new Map<string, Signal<Refused | null>>();
   // The question that the box of its thread answers.
   readonly replying = createSignal<Question | null>(null);
+  // What waits for this member in all channels, once a screen shows its cards.
+  readonly plans = createSignal<string[]>([]);
+  readonly finished = createSignal<Finished[]>([]);
+  private cards = 0;
   private questionsAt = "1970-01-01T00:00:00Z";
   private watchers = 0;
   private unwatch: (() => void) | undefined;
@@ -258,6 +270,12 @@ export class Channels {
     onCleanup(() => { if (!--this.watchers) this.unwatch?.(); });
   }
 
+  // For as long as a caller shows the cards of plans and finished work.
+  watchCards() {
+    if (!this.cards++) void this.askQuestions(), void this.askFinished();
+    onCleanup(() => { this.cards--; });
+  }
+
   // Something in channel `id`, or in any of them, may be new. The list comes
   // first, as it says which are off and refuse the rest.
   async touched(id: string | null) {
@@ -267,7 +285,8 @@ export class Channels {
     if (this.store.stale(this.generation)) return;
     const on = (key: string) => hear(key) && !untrack(this.list[0])?.some((c) => c.id === key && !c.on);
     const caught = [...this.logs.values()].filter((log) => log.shown && on(log.channel)).map((log) => log.catchUp());
-    if (this.questions.size) void Promise.all(caught).then(() => this.askQuestions());
+    if (this.questions.size || this.cards) void Promise.all(caught).then(() => this.askQuestions());
+    if (this.cards) void this.askFinished();
     for (const key of this.people.keys()) if (on(key)) void this.askPeople(key);
   }
 
@@ -333,7 +352,7 @@ export class Channels {
       if (was && question.version > was.version) this.notSent(question.id)[1](null);
       if (was && question.for_you && question.state !== was.state) {
         if (question.state === "waiting") void refreshNeeds(this.store);
-        else change((all) => ({ ...all, items: all.items.filter((q) => q.id !== question.id) }));
+        else this.leaves(question.id);
       }
       if (!was?.answer || was.answer.id === question.answer?.id) return;
       const thread = question.thread ?? question.id;
@@ -342,12 +361,56 @@ export class Channels {
     });
   }
 
+  // A question, a plan or finished work doesn't wait in Needs you any more.
+  private leaves(id: string) {
+    const rest = <T extends { id: string }>(all: T[]) => all.filter((one) => one.id !== id);
+    change((all) => ({
+      ...all, items: rest(all.items),
+      channels: all.channels.flatMap((n) => {
+        const { plans, checks } = n;
+        const now = { ...n, ...(plans && { plans: rest(plans) }), ...(checks && { checks: rest(checks) }) };
+        return now.plans?.length || now.checks?.length ? [now] : [];
+      })
+    }));
+  }
+
+  // The member closed the work or sent it back, or with `again` took that back.
+  settled(work: Finished, again: boolean) {
+    this.finished[1]((all) => [...all.filter((w) => w.id !== work.id), ...(again ? [work] : [])]);
+    if (again) void refreshNeeds(this.store);
+    else this.leaves(work.id);
+  }
+
+  // An older server has no such route.
+  private async askFinished() {
+    const found = await this.store.api.get<Finished[]>("/channels/checks").catch(() => null);
+    if (!found || this.store.stale(this.generation)) return;
+    batch(() => {
+      this.finished[1](found);
+      // Words for work that went are kept in the thread's box, unless they are
+      // being typed now.
+      for (const [place, { draft: [words, write] }] of [...this.drafts]) {
+        const [channel, thread, reply] = place.split("/");
+        if (!reply || this.typed.has(place) || !untrack(words).trim() || found.some((w) => w.task_id === thread)) continue;
+        const [there, put] = this.draft(channel!, thread!);
+        put([untrack(there), untrack(words)].filter((text) => text.trim()).join("\n"));
+        write("");
+      }
+    });
+  }
+
+  // What is typed to send the work on `task` back.
+  words(channel: string, task: string) { return this.draft(channel, `${task}/reply`); }
+
   // What changed on the questions since they were last asked for.
   private async askQuestions() {
     const found = await this.store.api.get<{ at: string; questions: Question[] }>("/channels/questions", { since: this.questionsAt }).catch(() => null);
     if (!found || this.store.stale(this.generation)) return;
     this.questionsAt = found.at;
-    batch(() => { for (const question of found.questions) this.hear(question); });
+    batch(() => {
+      for (const question of found.questions) this.hear(question);
+      this.plans[1](found.questions.filter((q) => q.kind === "plan" && q.for_you && q.state === "waiting").map((q) => q.id));
+    });
   }
 
   // Answers whether the reply was sent. `seen` is the changed task that the
