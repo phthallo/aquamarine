@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::actions::Action;
 use super::auto_offer::{self, About, Due};
+use super::catalog::Service;
 use super::servers;
 use crate::queue::Failure;
 use crate::{ApiError, jobs, time};
@@ -85,8 +86,25 @@ pub(super) async fn after_refusal(
     Ok(())
 }
 
-/// Takes back the offers for the connection `server`, which is being removed.
-pub(super) async fn disconnected(conn: &mut PgConnection, server: Uuid) -> Result<(), sqlx::Error> {
+/// After a sign-in to the connection `server`, maybe with another account: its
+/// tools allowed by an offer ask again.
+pub(super) async fn signed_in(
+    conn: &mut PgConnection,
+    server: Uuid,
+    service: &Service,
+) -> Result<(), sqlx::Error> {
+    let offered: Vec<&str> = service.offered.iter().map(|o| o.tool).collect();
+    sqlx::query("UPDATE remote_mcp_servers SET allowed_tools = allowed_tools - $2 WHERE id = $1")
+        .bind(server)
+        .bind(offered)
+        .execute(&mut *conn)
+        .await?;
+    withdraw_all(conn, server).await
+}
+
+/// Takes back the offers for the connection `server`, which is being removed
+/// or signed in to again.
+pub(super) async fn withdraw_all(conn: &mut PgConnection, server: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE ai_actions SET status = 'replaced', updated_at = $3 WHERE tool = $1 \
          AND status = 'proposed' AND starts_with(arguments->>'tool', $2)",

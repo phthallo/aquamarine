@@ -1088,6 +1088,19 @@ fn sign_in(env: &Env) -> Outcome {
     gmail.answers.lock().unwrap().granted = format!("{COMPOSE} {READ}");
     sign_in("code=contract-code")?;
     status("ready")?;
+    // Another sign-in can be another account.
+    env.exec(
+        sqlx::query("UPDATE remote_mcp_servers SET allowed_tools = $2 WHERE id = $1")
+            .bind(row)
+            .bind(json!(["gmail_get_thread", "gmail_create_draft"])),
+    )?;
+    sign_in("code=contract-code")?;
+    let allowed: Value = env.scalar(
+        sqlx::query_scalar("SELECT allowed_tools FROM remote_mcp_servers WHERE id = $1").bind(row),
+    )?;
+    if allowed != json!(["gmail_get_thread"]) {
+        return Err(format!("after another sign-in, {allowed} are allowed"));
+    }
     if gmail
         .requests
         .lock()

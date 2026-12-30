@@ -753,7 +753,7 @@ async fn destroy(
     .await?;
     if server.preset.is_some() {
         super::actions::skip_of_server(&mut tx, server.id).await?;
-        super::tool_offer::disconnected(&mut tx, server.id).await?;
+        super::tool_offer::withdraw_all(&mut tx, server.id).await?;
     }
     sqlx::query("DELETE FROM remote_mcp_servers WHERE id = $1")
         .bind(server.id)
