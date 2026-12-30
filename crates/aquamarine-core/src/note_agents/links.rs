@@ -27,13 +27,13 @@ pub struct Target {
 }
 
 impl Target {
-    /// The link the editor writes for a person or a project
+    /// The link the editor writes for a person or a project over `words`
     /// (`referenceMarkdown` in the client): a person's name after an "@".
-    fn reference(&self) -> Option<String> {
+    fn reference(&self, words: &str) -> Option<String> {
         let to = self.record.as_ref()?;
         let at = if to.starts_with("people/") { "@" } else { "" };
-        let title = self.title.split_whitespace().collect::<Vec<_>>().join(" ");
-        Some(format!("[{at}{}](aquamarine:{to})", escaped(&title)))
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(format!("[{at}{}](aquamarine:{to})", escaped(&words)))
     }
 
     /// Whether a person or project may be linked by `name`. One word may be
@@ -168,17 +168,19 @@ pub fn link_mentions(body: &str, targets: &[Target], options: &LinkOptions) -> V
         };
         done.insert(name.target.id.as_str());
         let written = &line[range.clone()];
-        let link = if let Some(reference) = name.target.reference() {
-            reference
-        } else if options.markdown {
-            let folders: Vec<&str> = name.target.folders.iter().map(String::as_str).collect();
-            note_link(written, &folders, &name.target.title)
-        } else if written == name.target.title {
-            format!("[[{}]]", name.target.title)
-        } else {
-            // A mention is words only, so it needs no escaping.
-            format!("[[{}|{written}]]", name.target.title)
-        };
+        let title = name.target.title.as_str();
+        let link =
+            if let Some(reference) = name.target.reference(if exact { written } else { title }) {
+                reference
+            } else if options.markdown {
+                let folders: Vec<&str> = name.target.folders.iter().map(String::as_str).collect();
+                note_link(written, &folders, &name.target.title)
+            } else if written == name.target.title {
+                format!("[[{}]]", name.target.title)
+            } else {
+                // A mention is words only, so it needs no escaping.
+                format!("[[{}|{written}]]", name.target.title)
+            };
         out.push(LinkEdit {
             line: line.to_string(),
             text: format!("{}{link}{}", &line[..range.start], &line[range.end..]),
@@ -500,7 +502,10 @@ mod tests {
         let cases: &[(&str, Option<(String, bool)>)] = &[
             ("Ask Priya Shah", Some((format!("Ask {person}"), true))),
             ("ask priya shah", Some((format!("ask {person}"), false))),
-            ("Ask Captain Shah", Some((format!("Ask {person}"), true))),
+            (
+                "Ask Captain Shah",
+                Some(("Ask [@Captain Shah](aquamarine:people/p)".into(), true)),
+            ),
             (
                 "Read for BIO214",
                 Some((
