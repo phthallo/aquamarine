@@ -12,7 +12,6 @@ use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::is_combining_mark;
 
 use crate::task_words::stem;
 use crate::typo::distance;
@@ -414,10 +413,61 @@ fn has(list: &[String], word: &str) -> bool {
     list.iter().any(|other| near(word, other))
 }
 
+/// The text without the accents of European scripts. The marks of others are
+/// vowels: without them "रमा" would be "राम".
+fn unmarked(text: &str) -> String {
+    text.nfd()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .nfc()
+        .collect()
+}
+
+/// Whether a title says the same as one that was refused somewhere else, where
+/// no sentence says that it is the same thing: small words, plurals and order
+/// aside, one word in five may be added or left out, but no word may stand for
+/// another, and no name, day or number may be new.
+pub fn says_same(old: &str, new: &str) -> bool {
+    let bare = |text: &str| -> Vec<Word> {
+        let mut out: Vec<Word> = Vec::new();
+        for w in words(&unmarked(text))
+            .iter()
+            .filter(|w| !w.time && !w.filler)
+        {
+            let word = w.word.trim_end_matches(':');
+            if !FILLER.contains(word) && !out.iter().any(|other| other.word == word) {
+                out.push(Word {
+                    word: word.to_string(),
+                    ..w.clone()
+                });
+            }
+        }
+        out
+    };
+    let (a, b) = (bare(old), bare(new));
+    if a.is_empty() || b.is_empty() {
+        let whole = |text: &str| unmarked(text).trim().to_lowercase();
+        return !whole(old).is_empty() && whole(old) == whole(new);
+    }
+    let one = |a: &Word, b: &Word| {
+        a.word == b.word || !a.capital && !b.capital && stem(&a.word) == stem(&b.word)
+    };
+    let apart = |of: &[Word], from: &[Word]| -> Option<usize> {
+        let missing = of
+            .iter()
+            .filter(|w| !from.iter().any(|other| one(w, other)));
+        let (count, named) = missing.fold((0, false), |(n, named), w| (n + 1, named || w.capital));
+        (!named).then_some(count)
+    };
+    let (Some(gone), Some(added)) = (apart(&a, &b), apart(&b, &a)) else {
+        return false;
+    };
+    (gone == 0 || added == 0) && 5 * (gone + added) <= a.len().max(b.len()) && !adds_time(new, old)
+}
+
 /// Whether two texts say the same thing: one word in five of the shorter may
 /// be missing from the longer, but not the word each starts with, which is
 /// the action. Added, removed, reordered and misspelt words change nothing.
-pub fn alike(a: &str, b: &str) -> bool {
+fn alike(a: &str, b: &str) -> bool {
     let (mut short, mut long) = (plain(a), plain(b));
     if long.len() < short.len() {
         std::mem::swap(&mut short, &mut long);
@@ -433,10 +483,6 @@ pub fn alike(a: &str, b: &str) -> bool {
     }
     let shared = short.iter().filter(|word| has(&long, word)).count();
     5 * shared >= 4 * short.len() && (has(&long, first) || has(&short, &long[0]))
-}
-
-fn unmarked(text: &str) -> String {
-    text.nfd().filter(|c| !is_combining_mark(*c)).collect()
 }
 
 /// Within a note a first name also stands for the full one, and a longer
@@ -712,10 +758,8 @@ pub fn same_value(a: &Value, b: &Value) -> bool {
     let (one, other) = (of(a), of(b));
     one.to_lowercase() == other.to_lowercase()
         || plain(&one).len().min(plain(&other).len()) > 2
-            && alike(&one, &other)
-            && !names_differ(&one, &other)
+            && says_same(&one, &other)
             && !adds_time(&one, &other)
-            && !adds_time(&other, &one)
 }
 
 /// Whether all values of `few` are in `all`.
@@ -727,7 +771,7 @@ fn within(few: &Map<String, Value>, all: &Map<String, Value>) -> bool {
 }
 
 fn same_title(a: &Subject, b: &Subject) -> bool {
-    matches!((&a.title, &b.title), (Some(a), Some(b)) if alike(a, b) && !names_differ(a, b))
+    matches!((&a.title, &b.title), (Some(a), Some(b)) if says_same(a, b))
 }
 
 fn same_record(a: &Subject, b: &Subject) -> bool {
@@ -739,9 +783,7 @@ fn rule_covers(rule: Scope, kind: &str, data: &Data, p: &Proposed) -> bool {
         return rule == Scope::Value && data.of == p.of && within(&data.fields, &p.fields);
     };
     match rule {
-        Scope::Title => {
-            (kind == p.kind || p.kind == CHANGE && data.of == p.of) && same_title(about, &p.about)
-        }
+        Scope::Title => kind == p.kind && same_title(about, &p.about),
         Scope::Record => same_record(about, &p.about),
         Scope::Value => data.of == p.of && within(&data.fields, &p.fields),
     }
@@ -853,10 +895,25 @@ fn covers(kind: &str, data: &Data, p: &Proposed, others: &[String]) -> bool {
     same && !stands_elsewhere(was, said.unwrap_or(&p.text), others)
 }
 
-/// Whether `p` was refused. `rows` are those of its note, or, for a proposal
-/// that is in none, all of them. Of `elsewhere`, a person holds in every note by
-/// the whole name, and the rest as they say. `others`: the note's text without
-/// the suggestion's own sentence.
+/// Whether a task or event that was refused somewhere else is `p`: its title or
+/// the words it was read from say the same, for the same day and time.
+fn plan_covers(data: &Data, p: &Proposed) -> bool {
+    let about = data.about.as_ref();
+    let old = about.and_then(|about| about.title.as_deref());
+    let Some(title) = p.about.title.as_deref() else {
+        return false;
+    };
+    !new_time(about, &data.text, p)
+        && [old, Some(data.text.as_str())]
+            .into_iter()
+            .flatten()
+            .any(|old| says_same(old, title))
+}
+
+/// Whether `p` was refused. `rows` are those of its note, which the text of a
+/// sentence there tells apart. Of `elsewhere`, a person or a new note holds by
+/// the whole name, a task or event by [`says_same`], and the rest as they say.
+/// `others`: the note's text without the suggestion's own sentence.
 pub fn refused(rows: &[Refused], elsewhere: &[Refused], p: &Proposed, others: &[String]) -> bool {
     let p = &filled(p);
     let of = |row: &Refused| {
@@ -880,7 +937,21 @@ pub fn refused(rows: &[Refused], elsewhere: &[Refused], p: &Proposed, others: &[
             // A link was refused in its note. A new note that was refused says
             // nothing about a link to one that is there.
             "link" => false,
-            "note" => p.kind == "note" && p.about.record.is_none() && of(row),
+            "note" => {
+                let names = |of: Option<&Subject>| of.and_then(|a| a.names.clone());
+                let theirs = names(row.data.as_ref().and_then(|d| d.about.as_ref()));
+                p.kind == "note"
+                    && p.about.record.is_none()
+                    && shared_name(
+                        &theirs.unwrap_or_default(),
+                        &names(Some(&p.about)).unwrap_or_default(),
+                        false,
+                    )
+            }
+            "task" | "event" if row.data.as_ref().is_some_and(|d| d.rule.is_none()) => {
+                PLANS.contains(&p.kind.as_str())
+                    && row.data.as_ref().is_some_and(|data| plan_covers(data, p))
+            }
             _ => of(row),
         })
 }
@@ -904,4 +975,55 @@ pub fn asks_for(typed: &str, p: &Proposed) -> bool {
     }
     let mut texts = p.fields.values().filter_map(Value::as_str);
     texts.any(|text| plain(text).len() > 2 && says(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A refused title, and one that is proposed somewhere else.
+    #[test]
+    fn another_thing_with_like_words_is_not_refused() {
+        let same = [
+            ("Call Sam about the lease", "Call Sam re: lease"),
+            ("Paint the fence", "PAINT FENCE"),
+            ("Water the ferns", "Water the fern"),
+            ("Book a table at the café", "Book table at the cafe"),
+            ("🎉", "🎉"),
+            (
+                "Call Sam about the lease tomorrow",
+                "Call Sam about the lease",
+            ),
+        ];
+        let other = [
+            ("Call Sam", "Call Sam about the lease"),
+            ("Call Sam about the lease", "Call Sam"),
+            ("Dentist", "Dentist about the crown"),
+            ("Buy milk", "Buy milk and eggs"),
+            ("Report", "Write the report"),
+            ("Email Marta about the lease", "Email Maria about the lease"),
+            ("Email Ana Ruiz the lease", "Email Ana Lopez the lease"),
+            (
+                "Book a return flight to Rome",
+                "Book a return flight to Paris",
+            ),
+            (
+                "Write the quarterly sales report for Acme",
+                "Write the quarterly sales report for Globex",
+            ),
+            ("Prepare the January report", "Prepare the February report"),
+            ("Read chapter 3", "Read chapter 4"),
+            ("Turn on the heating", "Turn off the heating"),
+            ("给李明打电话", "给李强打电话"),
+            ("राम को फोन", "रमा को फोन"),
+            ("🎉", "🎂"),
+            ("", ""),
+        ];
+        for (old, new) in same {
+            assert!(says_same(old, new), "{old} | {new}");
+        }
+        for (old, new) in other {
+            assert!(!says_same(old, new), "{old} | {new}");
+        }
+    }
 }

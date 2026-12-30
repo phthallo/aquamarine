@@ -78,11 +78,10 @@ fn everywhere(env: &Env) -> Outcome {
     refused.same("/result/isError", json!(true))?;
     let text = refused.at("/result/content/0/text").to_string();
     expect("the answer to the client", &text, !text.contains("Sam"))?;
-    proposed(
-        &ws,
-        "tasks_create",
-        &json!({ "title": "Call Tim about the lease" }),
-    )?;
+    // Another person, or something else about the same one, is not.
+    for title in ["Call Tim about the lease", "Call Sam"] {
+        proposed(&ws, "tasks_create", &json!({ "title": title }))?;
+    }
     // What the member asks for is done.
     let (made, reply) = propose(
         &ws,

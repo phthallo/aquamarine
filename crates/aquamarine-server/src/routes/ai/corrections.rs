@@ -442,7 +442,7 @@ pub(super) async fn refused(
     if let Some(record) = &mut of.about.record {
         *record = merges.link(record).into_owned();
     }
-    Ok(core::refused(&rows, &[], &of, &[]))
+    Ok(core::refused(&[], &rows, &of, &[]))
 }
 
 /// [`refused`] of a change that a pass without a model would propose.
@@ -890,7 +890,7 @@ fn candidates(rows: &[(String, Data)]) -> Vec<Candidate> {
                 let old = data.about.as_ref()?;
                 let title = |about: &Subject| about.title.clone().unwrap_or_default();
                 let (one, two) = (title(about), title(old));
-                let same = core::alike(&one, &two) && !core::names_differ(&one, &two);
+                let same = core::says_same(&one, &two);
                 (other == kind && same).then(|| old.day.clone())
             });
             if distinct(days.collect()) {
