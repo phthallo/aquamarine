@@ -1088,7 +1088,7 @@ async fn call_extension(
             // Without a key ring the tool is refused before it writes.
             let tool = toolbox::Tool::of_extension(declared.clone());
             left_off::lock_accounts(&mut tx, &[ws.account_id]).await?;
-            let (events, reply) =
+            let (events, reply, _) =
                 executor::run_unlogged(&mut tx, &ws, caller.user.id, &caller.session, &tool, &args)
                     .await?;
             if !reply.error && declared.encrypted() {
@@ -1137,9 +1137,16 @@ async fn call_extension(
 const SEALED_LOSS: &str = "This workspace is end-to-end encrypted, so this change keeps no \
     copy to undo it with. Show the person what will be lost, then call again with \
     `confirm: true`.";
+const SEALED_NOTE_LOSS: &str = "Notes here are end-to-end encrypted. The earlier text is kept \
+    for 24 hours or until the note changes again, and only the person can put it back, with \
+    Undo in Aquamarine. Show the person what will be lost, then call again with `confirm: true`.";
+/// What a client is told after a change to a sealed collection that the
+/// person can undo.
+const SEALED_UNDO: &str = "You can't undo this. The person can, with Undo in Aquamarine, for 24 \
+    hours or until it is changed again.";
 
 /// A change in an end-to-end encrypted collection that would lose text for
-/// good, which `run_unlogged` cannot undo, sent without `confirm: true`.
+/// good, at once or after a day, sent without `confirm: true`.
 fn unconfirmed_loss(name: &str, args: &Map<String, Value>) -> bool {
     let loses = match name {
         "events_delete" | "notes_replace_section" => true,
@@ -1372,11 +1379,15 @@ async fn call(
         return suggest(caller, tx, &tool, args, waits).await.map(alone);
     }
     if sealed && unconfirmed_loss(name, &args) {
-        return Ok(alone(workspace::failure(SEALED_LOSS, Map::new())));
+        let why = match name.starts_with("notes_") {
+            true => SEALED_NOTE_LOSS,
+            false => SEALED_LOSS,
+        };
+        return Ok(alone(workspace::failure(why, Map::new())));
     }
     let (events, reply) = if sealed {
         left_off::lock_accounts(&mut tx, &[ws.account_id]).await?;
-        let (events, reply) =
+        let (events, reply, undo) =
             executor::run_unlogged(&mut tx, &ws, caller.user.id, &caller.session, &tool, &args)
                 .await?;
         if reply.error {
@@ -1401,7 +1412,16 @@ async fn call(
                 ActionStatus::Applied,
             )
             .await?;
-            (events, with_receipt(reply, id))
+            let mut reply = with_receipt(reply, id);
+            if let Some(undo) = undo {
+                sqlx::query("UPDATE ai_actions SET undo = $2 WHERE id = $1")
+                    .bind(id)
+                    .bind(undo)
+                    .execute(&mut *tx)
+                    .await?;
+                reply = with_field(reply, "undo", json!(SEALED_UNDO));
+            }
+            (events, reply)
         }
     } else {
         let args = tool.sent_args(&Value::Object(args));
@@ -1838,7 +1858,11 @@ async fn publication_warning(
 
 /// A write's answer with the id of its receipt in Activity, which is its
 /// change's own: an MCP client's change belongs to no run.
-fn with_receipt(mut reply: Reply, action: Uuid) -> Reply {
+fn with_receipt(reply: Reply, action: Uuid) -> Reply {
+    with_field(reply, "receipt_id", json!(format!("a:{action}")))
+}
+
+fn with_field(mut reply: Reply, key: &str, value: Value) -> Reply {
     // A list's text is the bare array, which has no room for it.
     let Ok(Value::Object(mut data)) = serde_json::from_str::<Value>(&reply.text) else {
         return reply;
@@ -1846,7 +1870,7 @@ fn with_receipt(mut reply: Reply, action: Uuid) -> Reply {
     if reply.error {
         return reply;
     }
-    data.insert("receipt_id".into(), json!(format!("a:{action}")));
+    data.insert(key.into(), value);
     reply.text = serde_json::to_string(&data).unwrap_or_default();
     reply.structured = Some(Value::Object(data));
     reply

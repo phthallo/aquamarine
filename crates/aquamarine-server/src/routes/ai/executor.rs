@@ -257,9 +257,10 @@ fn read_by(session: &Session) -> Overwrite {
     }
 }
 
-/// `McpWorkspace#call_encrypted`: a write run without the undo snapshot,
-/// which would keep end-to-end encrypted text in plain. A failed write
-/// leaves nothing behind.
+/// `McpWorkspace#call_encrypted`: a write run without the usual undo
+/// snapshot, which would keep end-to-end encrypted text in plain. A failed
+/// write leaves nothing behind. Answers what the app's Undo puts back
+/// ([`sealed_undo`]).
 pub(super) async fn run_unlogged(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -267,15 +268,22 @@ pub(super) async fn run_unlogged(
     session: &Session,
     tool: &Tool,
     args: &Map<String, Value>,
-) -> Result<(Events, workspace::Reply), ApiError> {
+) -> Result<(Events, workspace::Reply, Option<Value>), ApiError> {
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
     let mut writes = writes_by(ws.account_id, user, Some(session), None, None);
     writes.overwrite = read_by(session);
+    let mut before = None;
     let reply = match daily_note(conn, ws, Some(session), &mut writes, tool, args).await? {
         Ok(dated) => {
+            let made_daily = dated.as_ref().is_some_and(|(_, created)| *created);
             let args = dated.as_ref().map_or(args, |(args, _)| args);
+            let id = args.get("id").map(params::to_s).unwrap_or_default();
+            before = match made_daily {
+                true => Some(json!({ "kind": "archive_page", "id": id })),
+                false => sealed_before(conn, ws, tool, &id).await?,
+            };
             run(conn, ws, Some(session), true, &mut writes, tool, args).await?
         }
         Err(refusal) => refusal,
@@ -284,7 +292,7 @@ pub(super) async fn run_unlogged(
         sqlx::query("ROLLBACK TO SAVEPOINT executor")
             .execute(&mut *conn)
             .await?;
-        return Ok((Events::new(ws.account_id), reply));
+        return Ok((Events::new(ws.account_id), reply, None));
     }
     sqlx::query("RELEASE SAVEPOINT executor")
         .execute(&mut *conn)
@@ -294,7 +302,102 @@ pub(super) async fn run_unlogged(
     for page in writes.announce {
         events.extend(announce(conn, ws.account_id, page, &maker).await?);
     }
-    Ok((events, reply))
+    let undo = sealed_undo(conn, ws, tool, before, &reply).await?;
+    Ok((events, reply, undo))
+}
+
+/// What a client's write to the encrypted note `id` replaces, read before it
+/// runs: the note's ciphertext, or where it was. `None` for a create and for
+/// a tool that keeps nothing.
+async fn sealed_before(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    tool: &Tool,
+    id: &str,
+) -> Result<Option<Value>, ApiError> {
+    if tool.extension.is_some() || !tool.name.starts_with("notes_") || id.is_empty() {
+        return Ok(None);
+    }
+    let page = match workspace::note_for_update(conn, ws.account_id, id).await {
+        Ok(page) => page,
+        // The tool says so itself.
+        Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if tool.name == "notes_archive" {
+        return snapshot(conn, ws, &tool.name, id).await;
+    }
+    let row = sqlx::query(
+        "SELECT ciphertext, key_version, category, note_date, parent_id, position, updated_at \
+         FROM pages WHERE id = $1",
+    )
+    .bind(page)
+    .fetch_one(&mut *conn)
+    .await?;
+    if tool.name == "notes_move" {
+        let parent: Option<Uuid> = row.try_get("parent_id")?;
+        return Ok(Some(
+            json!({ "kind": "page", "id": page.to_string(), "attrs": {
+            "parent_id": parent.map(|p| p.to_string()),
+            "position": row.try_get::<Option<i32>, _>("position")?,
+        } }),
+        ));
+    }
+    let Some(ciphertext) = row.try_get::<Option<String>, _>("ciphertext")? else {
+        return Ok(None);
+    };
+    let names = tags::names(conn, "Page", &[page]).await?.remove(&page);
+    Ok(Some(json!({
+        "kind": SEALED_PAGE_UNDO,
+        "id": page.to_string(),
+        "ciphertext": ciphertext,
+        "key_version": row.try_get::<Option<i32>, _>("key_version")?,
+        "category": row.try_get::<Option<String>, _>("category")?,
+        "date": row.try_get::<Option<String>, _>("note_date")?,
+        "tag_names": names.unwrap_or_default(),
+        "updated_at": at_text(row.try_get("updated_at")?),
+    })))
+}
+
+/// The undo of a client's write that was saved, from what [`sealed_before`]
+/// read. It holds no text but the earlier ciphertext, which the server can't
+/// read and the app puts back without a key.
+async fn sealed_undo(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    tool: &Tool,
+    before: Option<Value>,
+    reply: &workspace::Reply,
+) -> Result<Option<Value>, ApiError> {
+    if tool.extension.is_some() {
+        return Ok(None);
+    }
+    let undo = before.or_else(|| created(&tool.name, reply.structured.as_ref()));
+    let Some(Value::Object(mut undo)) = undo else {
+        return Ok(None);
+    };
+    if undo.get("kind") != Some(&json!(SEALED_PAGE_UNDO)) {
+        let digest = stamp(conn, ws, &Value::Object(undo.clone())).await?;
+        undo.insert("stamp".into(), json!(digest));
+        return Ok(Some(Value::Object(undo)));
+    }
+    let page = undo.get("id").and_then(Value::as_str);
+    let page = page.and_then(|id| Uuid::parse_str(id).ok());
+    let saved: Option<NaiveDateTime> =
+        sqlx::query_scalar("SELECT updated_at FROM pages WHERE id = $1")
+            .bind(page)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let (Some(page), Some(saved)) = (page, saved.map(at_text)) else {
+        return Ok(None);
+    };
+    // Nothing was written, so what an earlier change keeps still holds.
+    if undo.get("updated_at") == Some(&json!(saved)) {
+        return Ok(None);
+    }
+    undo.insert("updated_at".into(), json!(saved));
+    forget_page_undo(conn, ws.account_id, page).await?;
+    Ok(Some(Value::Object(undo)))
 }
 
 /// The writes of one change, marked with who makes it. MCP clients pass
