@@ -363,6 +363,14 @@ fn of_listed(service: &'static str, object: &Map<String, Value>) -> Option<Origi
         let named = key.unwrap_or(linked(link)?);
         Some((named, task_source::address(link, Host::Listed(service))?))
     })?;
+    // A comment links to its place in an issue, and its time is its own.
+    let mut page = Url::parse(&url).ok()?;
+    page.set_query(None);
+    page.set_fragment(None);
+    let comment = key.service == service
+        && page.as_str() != url
+        && Key::of_link(page.as_str()).as_ref() == Some(&key);
+    let url = if comment { page.to_string() } else { url };
     let issue = matches!(service, "linear" | "atlassian") && key.service == service;
     // `studio/eng-12`
     let number = key.id.rsplit('/').next().filter(|_| issue);
@@ -374,7 +382,7 @@ fn of_listed(service: &'static str, object: &Map<String, Value>) -> Option<Origi
     let kind = if issue { "opened" } else { "added" };
     Some(Origin {
         names: vec![key],
-        source: dated(source, kind, made_at(object)),
+        source: dated(source, kind, made_at(object).filter(|_| !comment)),
     })
 }
 
@@ -705,6 +713,12 @@ mod tests {
             "html_url": format!("{link}#issuecomment-5"), "created_at": "2025-12-09T10:00:00Z",
         }));
         let found = of_github(&comment).unwrap().source;
+        assert_eq!((found.date, found.url.as_deref()), (None, Some(link)));
+        let link = "https://linear.app/studio/issue/ENG-5";
+        let comment = args(json!({
+            "url": format!("{link}#comment-5"), "createdAt": "2025-12-09T10:00:00Z",
+        }));
+        let found = of_listed("linear", &comment).unwrap().source;
         assert_eq!((found.date, found.url.as_deref()), (None, Some(link)));
     }
 
