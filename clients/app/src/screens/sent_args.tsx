@@ -55,6 +55,10 @@ function rows(action: AiAction): [name: string, text: string][] {
   });
 }
 
+// Signs that turn or hide the text around them, so that it reads as something
+// else than what is sent, by their codes.
+const shown = (text: string) => text.replace(/[\u200b\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu, (sign) => `[U+${sign.codePointAt(0)!.toString(16).toUpperCase()}]`);
+
 // What a change sends to another service, all of it, for the member to read
 // before accepting.
 export function SentArgs(props: { action: AiAction; class?: string | undefined }) {
@@ -76,7 +80,7 @@ function Sent(props: { text: string }) {
   const long = () => props.text.length > CHARS || props.text.split("\n").length > LINES;
   return (
     <dd>
-      <span class="sent-text" classList={{ cut: long() && !all() }}>{props.text}</span>
+      <span class="sent-text" classList={{ cut: long() && !all() }}>{shown(props.text)}</span>
       <Show when={long()}>
         <Button variant="link" size="sm" tone="quiet" class="h-auto p-0" aria-expanded={all()} onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</Button>
       </Show>
