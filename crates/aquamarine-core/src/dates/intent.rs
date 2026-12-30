@@ -405,10 +405,29 @@ fn tied(part: &str, s: &Settings) -> bool {
     });
     let title = task(part, s).title;
     let title = words(&title);
-    let bare = |w: &Word| BARE.contains(&w.lower.as_str()) || day_name(&w.lower).is_some();
+    let day = |w: &Word| day_name(&w.lower).is_some();
+    let bare = |w: &Word| BARE.contains(&w.lower.as_str()) || day(w);
+    // "Fri 7am" of "gym mon, wed, fri 7am".
+    let last_day = words(part).first().is_some_and(day) && title.first().is_some_and(day);
     // "Call mum friday, sam's flight is monday".
     let says = |w: &Word| matches!(w.lower.as_str(), "is" | "are" | "was" | "were");
-    first || title.last().is_some_and(says) || !title.is_empty() && title.iter().all(bare)
+    first
+        || last_day
+        || title.last().is_some_and(says)
+        || !title.is_empty() && title.iter().all(bare)
+}
+
+/// Whether `part` goes on about the part before it: the "fri 7am with ana" of
+/// "gym mon, wed, fri 7am with ana". "Friday at gym, monday at work" are two.
+fn goes_on(before: &str, part: &str, s: &Settings) -> bool {
+    let title = task(part, s).title;
+    let title = words(&title);
+    let on_day = |part: &str| {
+        let first = words(part).into_iter().next();
+        first.is_some_and(|w| day_name(&w.lower).is_some())
+    };
+    let joins = |w: &Word| matches!(w.lower.as_str(), "for" | "with" | "at" | "in");
+    title.first().is_some_and(joins) && on_day(part) && !on_day(before)
 }
 
 fn has_day_ahead(task: &Task, s: &Settings) -> bool {
@@ -460,7 +479,12 @@ fn deadline(part: &str, s: &Settings) -> Option<Task> {
     }
     let read = task(part, s);
     // "Wednesday" and "move it to friday" keep their day in the title.
-    let named = !words(&read.title).is_empty() && task(&read.title, s).due_on.is_none();
+    let title = words(&read.title);
+    // "Cabin fri-sun" does too, and is due on the first of them.
+    let days = || {
+        recurrence::names_days(&read.title) && !title.iter().all(|w| day_name(&w.lower).is_some())
+    };
+    let named = !title.is_empty() && (task(&read.title, s).due_on.is_none() || days());
     (has_day_ahead(&read, s)
         && named
         && !past::told(part, s.today, true, read.scheduled_at.is_some()))
@@ -649,7 +673,7 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
     for range in cut_at(text, &LIST, s) {
         let part = &text[range.clone()];
         if let Some((lead, last, task)) = out.last_mut()
-            && tied(part, s)
+            && (tied(part, s) || goes_on(&text[last.clone()], part, s))
         {
             last.end = range.end;
             *task = self::task(&format!("{lead}{}", &text[last.clone()]), s);
@@ -662,7 +686,10 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
         let kept = out.len();
         for (i, p) in joined.iter().enumerate() {
             let at = range.start + p.start..range.start + p.end;
-            if i > 0 && tied(&text[at.clone()], s) {
+            let own = &text[at.clone()];
+            let same =
+                |(_, last, _): &(String, Range<usize>, Task)| goes_on(&text[last.clone()], own, s);
+            if i > 0 && (tied(own, s) || out.last().is_some_and(same)) {
                 break;
             }
             let Some(next) = after(out.last(), at) else {
@@ -3302,6 +3329,25 @@ mod tests {
                 "pay rent friday and laundry monday",
                 &[("pay rent", "2026-12-25"), ("laundry", "2026-12-28")],
             ),
+            (
+                "cabin fri-sun, pay rent monday",
+                &[("cabin fri-sun", "2026-12-25"), ("pay rent", "2026-12-28")],
+            ),
+            (
+                "gym tuesday and thursday, essay friday",
+                &[
+                    ("gym tuesday and thursday", "2026-12-29"),
+                    ("essay", "2026-12-25"),
+                ],
+            ),
+            (
+                "gym mon, wed, fri 7am, essay thursday",
+                &[("gym", "2026-12-25"), ("essay", "2026-12-31")],
+            ),
+            (
+                "friday at gym, monday at work",
+                &[("at gym", "2026-12-25"), ("at work", "2026-12-28")],
+            ),
             // These colons end no label.
             (
                 "email sam re: invoice friday, pay rent monday",
@@ -3411,6 +3457,8 @@ mod tests {
             "cancel gym friday and yoga monday",
             "need to cancel gym friday, yoga class monday",
             "call mum friday, sam's flight is monday",
+            "gym mon, wed, fri 7am with ana",
+            "gym mon, wed and fri with ana",
             "`essay friday, quiz monday`",
             "run `git log friday`, quiz monday",
             "read https://example.com/friday, quiz monday",
