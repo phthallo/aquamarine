@@ -420,7 +420,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `cargo test -p aquamarine-server --lib studio_agents`; contract cases `audience-agents/studio-image-palettes`, `audience-agents/studio-moodboard-offers`.
 
 ### Dev agents
-- **Reach:** the agent packs in `community/agents/dev/`, added from the Ready-made tab: Dev log, Pull requests and What I shipped. Their changes wait in Needs you: a Journal line in the daily note for a finished task with a pull request, a ticked task when its pull request merges, a "Fix CI on <branch>" task when checks fail, and the week's finished work in the weekly note. Pull requests runs only on a runner with coding on.
+- **Reach:** the agent packs in `community/agents/dev/`, added from the Ready-made tab: Dev log, Pull requests and What I shipped, and three templates under "Dev" in "New note from template" for a member who has one of them. Their changes wait in Needs you: a Journal line in the daily note for a finished task with a pull request, a ticked task when its pull request merges, a "Fix CI on <branch>" task when checks fail, and the week's finished work in the weekly note. Pull requests runs only on a runner with coding on.
 - **Behaviour:** [dev agents](behaviour/agents/dev.md); [code changes on a runner](behaviour/ai/coding-on-runners.md).
 - **Proof:** `cargo test -p aquamarine-server --lib dev_agents`; `cargo test -p aquamarine-runner`; contract cases `audience-agents/dev-log`, `audience-agents/pull-requests`, `audience-agents/what-i-shipped`.
 
