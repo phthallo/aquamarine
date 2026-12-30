@@ -7,9 +7,11 @@
 .highlights-file .count { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .highlights-file .btn, .highlights-file button { flex: none; margin-left: auto; padding: 0; }
 .highlights-tab ul { margin: 0; padding: 0; list-style: none; }
-.highlights-tab li { display: flex; align-items: center; gap: 4px; }
+.highlights-tab li { display: flex; align-items: flex-start; gap: 4px; }
+/* The menu is on the row's first line, as the page is. */
+.highlights-tab li > :last-child { flex: none; margin-top: calc((44px - var(--btn-h)) / 2); }
 .highlights-tab li + li { border-top: 1px solid var(--line); }
-.highlights-row { display: flex; align-items: center; gap: 16px; flex: 1; min-width: 0; min-height: 44px; margin: 0 0 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.highlights-row { display: flex; align-items: baseline; gap: 16px; flex: 1; min-width: 0; min-height: 44px; margin: 0 0 0 -8px; padding: 10px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .highlights-row:disabled { cursor: default; }
 @media (hover: hover) and (pointer: fine) { .highlights-row:not(:disabled):hover { background: var(--state-hover); } }
 .highlights-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
