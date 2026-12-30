@@ -861,7 +861,7 @@ pub(crate) enum JoinedDays {
 /// Whether a line that starts with `before`, the words up to its days, asks
 /// to move, cancel, skip or book something ("cancel gym", "no gym"). "Push
 /// ups", "book club", "put bins out" and "shift at cafe" do not.
-fn changes_plan(before: &str) -> bool {
+pub(crate) fn changes_plan(before: &str) -> bool {
     static VERB: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?i)^\s*(?:(?:please|pls|plz|to|(?:remind\s+me|remember|do\s+not\s+forget|don['’]?t\s+forget|(?:i\s+)?(?:need|have|want))\s+to|(?:can|could)\s+(?:you|we|i))\s+)*([a-z]+)[\s-]+([a-z]+)",
@@ -946,10 +946,27 @@ pub(crate) fn joined_days(
     let p = &*PATTERNS;
     let dashed = |days: &str| days.contains(['-', '–', '—']);
     let listed = |days: &str| !dashed(days) && !TO.is_match(days);
-    let found: Vec<_> = p
+    // "Read mon-fri.pdf 9am", "see example.com/mon-fri 9am": part of a name.
+    let named = |days: &Range<usize>| {
+        let mut after = line[days.end..].chars();
+        let ends = match after.next() {
+            Some('.' | ':') => after.next().is_none_or(char::is_whitespace),
+            next => !next.is_some_and(|c| c.is_alphanumeric() || "-–—/_@".contains(c)),
+        };
+        let joined = line[..days.start].ends_with(['-', '–', '—', '/', '_', '@', '#', '.']);
+        !ends || joined
+    };
+    let literal = past::literal(line);
+    let (kept, found): (Vec<_>, Vec<_>) = p
         .joined_days
         .captures_iter(line)
         .filter_map(|c| Some((c.get(0)?, c.get(1)?)))
+        .partition(|(_, days)| {
+            named(&days.range()) || literal.iter().any(|at| at.contains(&days.start()))
+        });
+    let kept: Vec<_> = kept.iter().map(|(_, days)| days.range()).collect();
+    let found: Vec<_> = found
+        .into_iter()
         .filter(|(whole, days)| {
             let apart = LOOSE.captures(days.as_str()).is_some_and(|pair| {
                 DUE.is_match(&line[..whole.start()]) || pair.name("verb").is_some()
@@ -957,7 +974,9 @@ pub(crate) fn joined_days(
             !(possessive(line, whole.end()) || apart)
         })
         .collect();
-    let &(whole, days) = found.first()?;
+    let Some(&(whole, days)) = found.first() else {
+        return (!kept.is_empty()).then_some(JoinedDays::Once(kept, None));
+    };
     let before = &line[..whole.start()];
     let list_only = listed(days.as_str());
     let (asks, last) = (line.trim_end().ends_with('?'), LAST.is_match(before));
@@ -967,8 +986,12 @@ pub(crate) fn joined_days(
     let first = day_list(p.day.find(days.as_str())?.as_str())[0];
     let list = day_list(days.as_str());
     let mut rest = line.to_string();
-    for (_, days) in &found {
-        rest.replace_range(days.range(), &"_".repeat(days.len()));
+    for days in found
+        .iter()
+        .map(|(_, days)| days.range())
+        .chain(kept.clone())
+    {
+        rest.replace_range(days.clone(), &"_".repeat(days.len()));
     }
     // Some dates are found with the word before them.
     let dated = phrases(&rest).iter().any(|date| {
@@ -1072,6 +1095,7 @@ pub(crate) fn joined_days(
         })
         .collect();
     ranges.extend(commas);
+    ranges.extend(kept);
     ranges.sort_by_key(|range| range.start);
     Some(JoinedDays::Once(ranges, day))
 }
@@ -1110,7 +1134,7 @@ pub(crate) fn repeat_ending(
         LazyLock::new(|| Regex::new(&format!(r"(?i)^(?:{UNTIL})\s")).expect("a valid pattern"));
     let p = &*PATTERNS;
     let until = SURE.is_match(&line[word.clone()]);
-    let repeats = repeats_in(line);
+    let repeats: Vec<_> = repeats(line).collect();
     if let Some(before) = repeats.iter().rfind(|found| found.end <= word.start)
         && (p.details.is_match(&line[before.end..word.start])
             || (until || dated) && p.details.is_match(&line[to..]))
@@ -1124,11 +1148,7 @@ pub(crate) fn repeat_ending(
 
 /// Where the first repeat of `line` is.
 pub(crate) fn first_repeat(line: &str) -> Option<Range<usize>> {
-    PATTERNS
-        .repeat
-        .find_iter(line)
-        .map(|found| found.range())
-        .find(|found| !part_of_name(line, found))
+    repeats(line).next()
 }
 
 /// The days that end `text`, and where they start, an "on" before them
@@ -1149,7 +1169,7 @@ pub(crate) fn repeat_starting(
     to: usize,
     dated: bool,
 ) -> Option<Range<usize>> {
-    starting(line, &repeats_in(line), word, to, dated)
+    starting(line, &repeats(line).collect::<Vec<_>>(), word, to, dated)
 }
 
 /// Which of `repeats`, each the words of a repeat or a list of days, starts
@@ -1175,13 +1195,13 @@ fn starting(
 
 /// Whether `line` names a repeat or days joined into a list or a range.
 pub(crate) fn names_days(line: &str) -> bool {
-    PATTERNS.joined_days.is_match(line) || !repeats_in(line).is_empty()
+    PATTERNS.joined_days.is_match(line) || first_repeat(line).is_some()
 }
 
 /// Where the words of each repeat in `line` are.
-fn repeats_in(line: &str) -> Vec<Range<usize>> {
+fn repeats(line: &str) -> impl Iterator<Item = Range<usize>> {
     let found = PATTERNS.repeat.find_iter(line).map(|found| found.range());
-    found.filter(|found| !part_of_name(line, found)).collect()
+    found.filter(|found| !part_of_name(line, found))
 }
 
 /// The date the line says its repeat starts on.

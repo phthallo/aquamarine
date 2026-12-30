@@ -88,6 +88,17 @@ pub(crate) fn quoted(text: &str) -> Vec<Range<usize>> {
     QUOTED.find_iter(text).map(|m| m.range()).collect()
 }
 
+/// Where `text` has quotes, code, square brackets and web addresses, whose
+/// words are not the line's own.
+pub(crate) fn literal(text: &str) -> Vec<Range<usize>> {
+    static LITERAL: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"`[^`]+`|\[[^\[\]]*\](?:\([^()\s]*\))?|\b(?:[a-z][a-z0-9+.-]*://|www\.)\S*[^\s,;.:!?)]")
+    });
+    let mut found = quoted(text);
+    found.extend(LITERAL.find_iter(text).map(|m| m.range()));
+    found
+}
+
 /// The words of `text` outside quotes: a quoted day is a name ("watch
 /// "Yesterday" 7pm").
 fn words(text: &str) -> Vec<(Range<usize>, String)> {

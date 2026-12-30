@@ -497,7 +497,7 @@ fn parse_rest(
     let mut trimmed = strip(&closed);
     // "Every monday: bins", without the repeat.
     if repeated || r.recurrence.is_some() {
-        trimmed = trimmed.trim_start_matches([':', ',', ' ']);
+        trimmed = trimmed.trim_matches([':', ',', ' ']);
     }
     let asked = without_reminder(trimmed);
     let trimmed = asked.as_deref().unwrap_or(trimmed);
@@ -518,6 +518,11 @@ fn leads_to_length(after: &str, first: bool, today: NaiveDate, order: Option<Dat
         )
         .expect("a valid pattern")
     });
+    // Enough for a length and a date, so that a long line is read quickly.
+    let after = after
+        .char_indices()
+        .nth(60)
+        .map_or(after, |(at, _)| &after[..at]);
     let length = |re: &Regex, unit: f64| {
         let caps = re.captures(after)?;
         let whole = caps.get(0).filter(|whole| whole.start() == 0)?;
@@ -714,11 +719,12 @@ pub fn time_range(text: &str) -> Option<(Range<usize>, (u32, u32), i64)> {
     static ISO_DATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(r"\b{D}{{4}}-{D}{{2}}-{D}{{2}}\b")).expect("a valid pattern")
     });
+    let dates: Vec<_> = ISO_DATE.find_iter(text).map(|date| date.range()).collect();
     TIME_RANGE.captures_iter(text).find_map(|c| {
         let span = c.get(0)?.range();
-        if ISO_DATE
-            .find_iter(text)
-            .any(|date| span.start < date.end() && span.end > date.start())
+        if dates
+            .iter()
+            .any(|date| span.start < date.end && span.end > date.start)
         {
             return None;
         }
@@ -2292,6 +2298,20 @@ mod tests {
                 "gym mon and wed 7am, fri 9am",
                 None,
                 Some(6),
+            ),
+            // Days in a name, a quote, code or an address.
+            ("read mon-fri.pdf 9am", "read mon-fri.pdf", None, None),
+            (
+                "read \"mon, tue and wed\" 9am",
+                "read \"mon, tue and wed\"",
+                None,
+                None,
+            ),
+            (
+                "open https://example.com/mon-fri 9am",
+                "open https://example.com/mon-fri",
+                None,
+                None,
             ),
             // A first day, which none of the days is.
             (
