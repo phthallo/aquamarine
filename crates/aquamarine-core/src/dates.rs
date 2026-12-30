@@ -251,16 +251,23 @@ impl Marked {
                     .is_some_and(|rule| {
                         date >= rule.aligned_day(marked.start.unwrap_or(first_day))
                     });
-            let starts_repeat = marked.start.is_none()
-                && caps.get(2).is_some()
-                && recurrence::repeat_starting(line, &word.range(), span.end, dated)
-                    .is_some_and(|repeat| rule_of(&line[repeat]).is_some());
+            let started = caps
+                .get(2)
+                .filter(|_| marked.start.is_none())
+                .and_then(|_| recurrence::repeat_starting(line, &word.range(), span.end, dated))
+                .and_then(|repeat| rule_of(&line[repeat]));
+            let starts_repeat = started.is_some();
             if caps.get(2).is_some() && !starts_repeat {
                 continue;
             }
             if ends_repeat || starts_repeat {
-                if starts_repeat {
-                    marked.start = Some(date);
+                if let Some(rule) = started {
+                    // "Starting 1 dec" on 30 December is this month's.
+                    let mut numbers = line[span.clone()].split(|c: char| !c.is_ascii_digit());
+                    let passed = (date - today).num_days() > 300 && numbers.all(|n| n.len() != 4);
+                    let first = date - Months::new(12);
+                    let next = || rule.dates(first, today, date).next();
+                    marked.start = Some(date).filter(|_| !passed).or_else(next).or(Some(date));
                 } else {
                     marked.until = Some(date);
                 }
@@ -2145,6 +2152,21 @@ mod tests {
                 "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
                 jan(11),
                 jan(9),
+            ),
+            // Already started, as today is Tuesday 3 November.
+            (
+                "gym mon-fri 9am starting 26 oct",
+                "gym",
+                "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+                TUESDAY,
+                TUESDAY,
+            ),
+            (
+                "rent every month starting 26 oct",
+                "rent",
+                "monthly",
+                date(2026, 11, 26),
+                date(2026, 11, 26),
             ),
             // Not where the repeat starts.
             (
