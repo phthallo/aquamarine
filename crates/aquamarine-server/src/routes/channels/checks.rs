@@ -413,7 +413,7 @@ pub(crate) async fn check(
     ws: &Ws,
     who: &Who,
     own: &Session,
-    verdict: Verdict,
+    mut verdict: Verdict,
 ) -> Result<Result<Value, ApiError>, ApiError> {
     let account = ws.account_id;
     let task = tasks::find_for_update(conn, ws, &verdict.task.to_string()).await?;
@@ -470,6 +470,15 @@ pub(crate) async fn check(
             "This is the second check. Send `recommend`: what the person should do.",
         ));
     }
+    let message = verdict.message();
+    // Its words can have what the notes say, so they are not kept then either.
+    match super::refuse_encrypted(conn, account).await {
+        Err(error) if error.status().is_client_error() => {
+            verdict.text.clear();
+            verdict.recommend.clear();
+        }
+        open => open?,
+    }
     check.passed = Some(verdict.passed);
     sqlx::query(
         "UPDATE task_checks SET passed = $2, wrong = $3, recommend = $4, ended_at = $5, \
@@ -495,7 +504,7 @@ pub(crate) async fn check(
     tell(conn, account, task.f.project_id).await?;
     let mut answer = judged(task.id, &check);
     super::used(conn, account, who).await?;
-    if let Some(text) = verdict.message() {
+    if let Some(text) = message {
         let mut draft = Draft::new(&text, None, None, None)?;
         draft.thread = Some(task.id);
         draft.names_nobody = true;

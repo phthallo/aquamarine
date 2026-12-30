@@ -770,8 +770,7 @@ pub(super) async fn refuse_given_back(
         return Ok(());
     };
     let choice = orchestrator::choice(conn, brief.channel_id).await?;
-    if !choice.is(brief.by_user, &brief.by_client)
-        || brief.givers(conn, account).await?.is_empty()
+    if !choice.is(brief.by_user, &brief.by_client) || brief.givers(conn, account).await?.is_empty()
     {
         return Ok(());
     }

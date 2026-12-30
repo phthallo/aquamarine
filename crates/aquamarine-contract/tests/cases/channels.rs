@@ -59,6 +59,10 @@ pub const CASES: &[Case] = &[
     ),
     case("channels/a-reassigned-task-is-not-taken", reassigned),
     case("channels/a-given-task-needs-a-finish", needs_finish),
+    case(
+        "channels/a-check-while-notes-are-encrypted",
+        check_encrypted,
+    ),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -1993,4 +1997,37 @@ fn needs_finish(env: &Env) -> Outcome {
     ws.post(&format!("/tasks/{}/complete", led.task), json!({}))?
         .ok()?;
     led.is(&ws, "ended", "done")
+}
+
+/// A check that ends while notes are encrypted keeps nothing of what its checker
+/// wrote.
+fn check_encrypted(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    led.finish(&ws)?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_installs (account_id, extension_id, name, version, \
+             declaration, encrypted_collections, created_at, updated_at) \
+             VALUES ($1, 'aquamarine', 'Aquamarine', '1', '{}', '{\"pages\": 1}', now(), now())",
+        )
+        .bind(ws.account_id),
+    )?;
+    let failed = tool(&ws, &led.lead, "tasks_claim", led.check(false))?;
+    if failed["text_not_posted"].is_null() {
+        return Err(format!("the check answered {}", excerpt(&failed)));
+    }
+    led.is(&ws, "given", "inbox")?;
+    let kept: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM task_checks c JOIN task_briefs b ON b.id = c.brief_id \
+             WHERE b.account_id = $1 AND (c.wrong IS NOT NULL OR c.recommend IS NOT NULL)",
+        )
+        .bind(ws.account_id),
+    )?;
+    match kept {
+        0 => Ok(()),
+        _ => Err("the checker's words were kept".into()),
+    }
 }
