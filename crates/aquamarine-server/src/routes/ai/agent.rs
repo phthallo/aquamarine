@@ -22,7 +22,7 @@ use aquamarine_core::provider_error::Cause;
 use aquamarine_core::untrusted;
 use aquamarine_core::workflow_steps::{self, Step as WorkflowStep};
 use axum::http::StatusCode;
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
@@ -2326,6 +2326,30 @@ impl Calls<'_> {
                         self.seen.acted = true;
                     }
                 }
+                if let Some(tool) = self.tools.find(&call.name)
+                    && let Some(server) = tool.server.as_ref()
+                    && run.workflow_id.is_some()
+                {
+                    // One that is off is no read that failed.
+                    let name = tool.remote_name.as_deref();
+                    let off = name.and_then(|name| server.read_is_off(name));
+                    let read = (server.id, call.name.clone());
+                    let (seen, answered) = (&mut self.seen, answer["error"] == json!(false));
+                    if answered {
+                        seen.read_badly.remove(&read);
+                    } else if !tool.write && answer["content"].as_str() != off.as_deref() {
+                        seen.read_badly.insert(read);
+                    }
+                    let badly = seen.read_badly.iter().any(|(id, _)| *id == server.id);
+                    let changed = match badly {
+                        true => seen.read_well.remove(&server.id),
+                        false => answered && seen.read_well.insert(server.id),
+                    };
+                    if changed {
+                        let conn = &mut *pool.acquire().await?;
+                        store_read_well(conn, run.id, server.id, !badly).await?;
+                    }
+                }
                 results.push(answer);
                 let outside = self.tools.outside();
                 if outside != self.seen.outside_stored {
@@ -3358,7 +3382,7 @@ async fn first_text(
     let text = user_text(conn, ws, run, tools, connected).await?;
     let made = earlier_results(conn, run, tools, ws.zone).await?;
     let changes = changes_text(conn, run).await? + &waiting_elsewhere(conn, run, tools).await?;
-    let now = replies_to(conn, run).await? + &now;
+    let now = last_read(conn, run, tools, ws.zone).await? + &replies_to(conn, run).await? + &now;
     let text = if follows {
         let earlier = retold(conn, run).await?;
         tools.relied().add_retold(&earlier);
@@ -3750,6 +3774,75 @@ pub(super) async fn withheld_words(
         }
     }
     Ok(withheld)
+}
+
+/// The context key for the servers that answered a workflow's run, by id. One
+/// of whose tools the last call failed is not among them.
+const READ_WELL: &str = "read_well";
+
+async fn store_read_well(
+    conn: &mut PgConnection,
+    run: Uuid,
+    server: Uuid,
+    well: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE ai_runs SET context = context || jsonb_build_object('{READ_WELL}', \
+         (COALESCE(context -> '{READ_WELL}', '[]') - $2::text) \
+         || CASE WHEN $3 THEN jsonb_build_array($2::text) ELSE '[]' END) WHERE id = $1"
+    ))
+    .bind(run)
+    .bind(server.to_string())
+    .bind(well)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// When the workflow last read each of its connected services, so that its
+/// run can read on from there after a late, skipped or failed one. A run
+/// that failed or got no answer doesn't count.
+async fn last_read(
+    conn: &mut PgConnection,
+    run: &Run,
+    tools: &Toolbox,
+    zone: Tz,
+) -> Result<String, sqlx::Error> {
+    let connected = tools.connected();
+    if run.workflow_id.is_none() || connected.is_empty() {
+        return Ok(String::new());
+    }
+    let mut lines = String::from("\n");
+    for (id, name) in connected {
+        // The first of the runs, when none ended well: what it should have
+        // read is still unread.
+        let (at, first): (Option<NaiveDateTime>, Option<NaiveDateTime>) = sqlx::query_as(&format!(
+            "SELECT MAX(created_at) FILTER \
+              (WHERE status = 'done' AND context -> '{READ_WELL}' ? $3), \
+             CASE WHEN bool_or(status = 'done') THEN NULL ELSE MIN(created_at) END \
+             FROM ai_runs WHERE workflow_id = $1 AND id <> $2 AND NOT context ? 'replay'"
+        ))
+        .bind(run.workflow_id)
+        .bind(run.id)
+        .bind(id.to_string())
+        .fetch_one(&mut *conn)
+        .await?;
+        let name = data_text(&name);
+        let day = |at| zone.from_utc_datetime(&at).format("%A %-d %B %Y, %H:%M");
+        lines.push_str(&match (at, first) {
+            (Some(at), _) => format!(
+                "\nThe last run of this workflow that read {name} started on {}.",
+                day(at)
+            ),
+            (None, Some(first)) => format!(
+                "\nNo earlier run of this workflow has read {name}. The first one started on {} \
+                 and did not finish, so count the time that a first run reads back from then.",
+                day(first)
+            ),
+            (None, None) => format!("\nNo earlier run of this workflow has read {name}."),
+        });
+    }
+    Ok(lines)
 }
 
 /// The most tasks [`earlier_results`] lists.
@@ -5241,7 +5334,10 @@ async fn handle(
         ));
     }
     if !seen.step
-        && let Some(told) = refused_before(conn, run, seen, tool, &args, &summary).await?
+        && let Some(told) = {
+            let news = about.as_ref().is_some_and(|(_, about)| about.news);
+            refused_before(conn, run, seen, tool, (&args, &summary), news).await?
+        }
     {
         return Ok(result(&call.id, told, false));
     }
@@ -5809,15 +5905,15 @@ async fn refused_before(
     run: &Run,
     seen: &mut Seen,
     tool: &toolbox::Tool,
-    args: &Map<String, Value>,
-    summary: &str,
+    (args, summary): (&Map<String, Value>, &str),
+    news: bool,
 ) -> Result<Option<String>, ApiError> {
     let by = (run.account_id, run.user_id);
     let of = corrections::Of::tool(tool);
     let Some(told) = corrections::told(conn, by, of, args, summary).await? else {
         return Ok(None);
     };
-    if !corrections::refused(conn, by, &told).await? {
+    if !corrections::refused(conn, by, &told, news).await? {
         return Ok(None);
     }
     let typed = run.workflow_id.is_none() && !unattended(&run.context);
@@ -6952,6 +7048,10 @@ struct Seen {
     /// Where the row says outside text came from, as this process last
     /// wrote it.
     outside_stored: Outside,
+    /// The servers in the row's [`READ_WELL`].
+    read_well: HashSet<Uuid>,
+    /// The reads of servers whose last call failed.
+    read_badly: HashSet<(Uuid, String)>,
 }
 
 impl Seen {

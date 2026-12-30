@@ -72,11 +72,7 @@ impl Key {
             };
             let thread = match query("thread_ts") {
                 Some(thread) => thread,
-                None => {
-                    let digits = message.strip_prefix('p').filter(|d| number(d))?;
-                    let at = digits.len().checked_sub(6).filter(|at| *at > 0)?;
-                    format!("{}.{}", &digits[..at], &digits[at..])
-                }
+                None => timestamp(message)?,
             };
             return Self::slack(channel, &thread);
         }
@@ -157,6 +153,27 @@ const EVENT: usize = 1_024;
 /// More than any other id or number of these services has.
 const ID: usize = 64;
 const DIGITS: usize = 20;
+
+/// The timestamp in the last part of a Slack message's link, `p` and its
+/// digits.
+fn timestamp(part: &str) -> Option<String> {
+    let digits = part.strip_prefix('p').filter(|d| number(d))?;
+    let at = digits.len().checked_sub(6).filter(|at| *at > 0)?;
+    Some(format!("{}.{}", &digits[..at], &digits[at..]))
+}
+
+/// The one Slack message that a link names, also inside a thread, and when
+/// it was sent.
+fn slack_message(link: &str) -> Option<(Key, NaiveDateTime)> {
+    Key::of_link(link).filter(|key| key.service == "slack")?;
+    let url = Url::parse(link.trim()).ok()?;
+    let mut path = url.path_segments()?.filter(|s| !s.is_empty()).skip(1);
+    let (channel, sent) = (path.next()?, timestamp(path.next()?)?);
+    let (seconds, micros) = sent.split_once('.')?;
+    let nanos = micros.parse::<u32>().ok()? * 1_000;
+    let at = DateTime::from_timestamp(seconds.parse().ok()?, nanos)?.naive_utc();
+    Some((Key::slack(channel, &sent)?, at))
+}
 
 fn number(text: &str) -> bool {
     (1..=DIGITS).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
@@ -645,6 +662,10 @@ struct Named {
     dated: bool,
     record_type: Option<String>,
     record_id: Option<Uuid>,
+    /// Up to when a change about it deals with it, if that is not
+    /// `activity_at`.
+    #[sqlx(default)]
+    until: Option<NaiveDateTime>,
 }
 
 /// What a change is about.
@@ -654,6 +675,8 @@ pub(super) struct About {
     items: Vec<Vec<Named>>,
     /// What it also names although no read gave it.
     unread: Vec<Unread>,
+    /// Whether [`check`] found something new about an item.
+    pub(super) news: bool,
 }
 
 struct Unread {
@@ -719,15 +742,21 @@ pub(super) async fn about(
     args: &Map<String, Value>,
 ) -> Result<About, sqlx::Error> {
     let mut about = About::default();
-    let keys: Vec<Key> = match service {
-        Some(service) => of_arguments(service, args).into_iter().collect(),
+    let keys: Vec<(Key, Option<(Key, NaiveDateTime)>)> = match service {
+        Some(service) => of_arguments(service, args)
+            .into_iter()
+            .map(|key| (key, None))
+            .collect(),
         None => named_in(args)
             .iter()
-            .map(|text| Key::of_link(text).unwrap_or_else(|| Key::mail(text)))
+            .map(|text| {
+                let key = Key::of_link(text).unwrap_or_else(|| Key::mail(text));
+                (key, slack_message(text))
+            })
             .collect(),
     };
-    for key in keys {
-        let found: Vec<Named> = sqlx::query_as(
+    for (key, message) in keys {
+        let mut found: Vec<Named> = sqlx::query_as(
             "SELECT s.key, s.service, s.reporter, \
              COALESCE(MAX(s.activity_at), MAX(s.read_at)) AS activity_at, \
              COUNT(s.activity_at) > 0 AS dated, \
@@ -742,6 +771,39 @@ pub(super) async fn about(
         .bind(hashed(by.user, &key))
         .fetch_all(&mut *conn)
         .await?;
+        // Nothing of a Slack search is kept, and a channel's messages have no
+        // link of their own, so the message is known by the link that the
+        // model named, once Slack was read. It is one item, whatever else is
+        // in its thread.
+        let read = match &message {
+            Some(_) => read_slack(conn, by).await?,
+            None => None,
+        };
+        if let Some((message, at)) = message
+            && (!found.is_empty() || read.is_some())
+        {
+            // The thread's key is that of the message it starts with, and
+            // would hide a reply or put it in that one's place.
+            let reply = message != key;
+            if reply && read.is_some() {
+                found.clear();
+            }
+            let copy = synced(conn, by.account, &message).await?;
+            let (record_type, record_id) = copy.unzip();
+            let now = time::now();
+            found.push(Named {
+                key: hashed(by.user, &message),
+                service: message.service.into(),
+                reporter: message.service.into(),
+                activity_at: at.min(now),
+                dated: true,
+                record_type,
+                record_id,
+                // Of a thread that a search found, all that was there when
+                // Slack was read. What came since is new.
+                until: read.filter(|_| found.is_empty()).map(|read| at.max(read)),
+            });
+        }
         if !found.is_empty() {
             about.add(found);
             continue;
@@ -756,6 +818,24 @@ pub(super) async fn about(
         }
     }
     Ok(about)
+}
+
+/// When the run of this conversation started that first read the member's
+/// Slack, or for a workflow, which reads anew each time, this one.
+async fn read_slack(conn: &mut PgConnection, by: By) -> Result<Option<NaiveDateTime>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(\
+          MIN(r.created_at) FILTER (WHERE r.id = $1 AND r.workflow_id IS NOT NULL), \
+          MIN(r.created_at)) FROM remote_mcp_servers s JOIN ai_runs r \
+          ON r.context -> 'untrusted_from' ?| ARRAY[s.id::text, 'server:' || s.id] \
+         WHERE s.user_id = $2 AND (s.preset = 'slack' OR s.url ILIKE 'https://mcp.slack.com/%') \
+          AND r.conversation_id = \
+          (SELECT conversation_id FROM ai_runs WHERE id = $1)",
+    )
+    .bind(by.run)
+    .bind(by.user)
+    .fetch_one(conn)
+    .await
 }
 
 /// The links and ids in a call's `about`.
@@ -1150,7 +1230,7 @@ async fn checked(
     let none = Map::new();
     let args = input.as_object().unwrap_or(&none);
     let service = tool.server.as_ref().and_then(|s| s.reached());
-    let about = about(conn, by, service.map(|s| s.key), args).await?;
+    let mut about = about(conn, by, service.map(|s| s.key), args).await?;
     let keys: Vec<&[u8]> = about.keys().collect();
     let mut apart = apart(conn, (by.account, by.user), kind, &keys).await?;
     let go = |about, older, apart| {
@@ -1184,6 +1264,8 @@ async fn checked(
     }
     let found = before(conn, by, kind, &about).await?;
     apart.changes.extend(found.kept);
+    let news = matches!(found.before, Before::Nothing | Before::Older(_));
+    about.news = news && !about.items.is_empty();
     let copied = matches!(found.before, Before::Synced(_));
     let record = match found.before {
         Before::Synced(id) | Before::Open(id) => Some(id),
@@ -1386,8 +1468,10 @@ async fn handled(
         for key in item {
             // When a mail was read says nothing of when it came, and would
             // hide what came between the two.
-            let at = (key.dated || key.reporter != "gmail")
-                .then(|| key.activity_at.and_utc().timestamp_millis());
+            let at = (key.dated || key.reporter != "gmail").then(|| {
+                let at = key.until.unwrap_or(key.activity_at);
+                at.and_utc().timestamp_millis()
+            });
             sqlx::query(
                 "INSERT INTO handled_items (account_id, user_id, key, kind, service, seen, \
                  expires_at, ai_action_id, record_id, item) \

@@ -93,6 +93,10 @@ const OWN: [&str; 16] = [
 
 pub struct CorrectionsController;
 
+/// In `data` of a refused change that was about an item of a connected
+/// service, which `sources` knows by its own key.
+const ITEM: &str = "item";
+
 /// Only the app itself. Nobody else learns that a member refused anything.
 impl Controller for CorrectionsController {
     const PATH: &'static str = "corrections";
@@ -417,10 +421,13 @@ pub(super) async fn told(
 }
 
 /// Whether the member refused the proposal `told` before, wherever that was.
+/// `news`: it is about something new in a connected service, so what they
+/// refused about an item of one says nothing about it, unless it is a rule.
 pub(super) async fn refused(
     conn: &mut PgConnection,
     (account, user): (Uuid, Uuid),
     told: &Told,
+    news: bool,
 ) -> Result<bool, ApiError> {
     // A link, a note or a person that is there was refused for the words of one
     // note only.
@@ -429,10 +436,12 @@ pub(super) async fn refused(
            AND data IS NOT NULL AND decision IN ('dismissed', 'undone') \
            AND kind IN ('task', 'event', 'note', 'person', 'change') \
            AND (kind NOT IN ('note', 'person') OR data #>> '{{about,record}}' IS NULL) \
+           AND NOT ($3 AND data ? '{ITEM}') \
          ORDER BY data ? 'rule' DESC, created_at DESC, id LIMIT {READ}"
     ))
     .bind(account)
     .bind(user)
+    .bind(news)
     .fetch_all(&mut *conn)
     .await?;
     if rows.is_empty() {
@@ -465,7 +474,7 @@ pub(super) async fn was_refused(
 ) -> Result<bool, ApiError> {
     let args = args.as_object().cloned().unwrap_or_default();
     match told(conn, by, Of::tool(tool), &args, summary).await? {
-        Some(told) => refused(conn, by, &told).await,
+        Some(told) => refused(conn, by, &told, false).await,
         None => Ok(false),
     }
 }
@@ -630,7 +639,15 @@ pub(super) async fn keep(
         page,
         action: Some(action.id),
     };
-    insert(conn, (account, action.user_id), row).await?;
+    let id = insert(conn, (account, action.user_id), row).await?;
+    sqlx::query(&format!(
+        "UPDATE suggestion_decisions SET data = data || '{{\"{ITEM}\": true}}' WHERE id = $1 \
+         AND EXISTS (SELECT 1 FROM handled_items WHERE ai_action_id = $2 AND seen <> '{{}}')"
+    ))
+    .bind(id)
+    .bind(action.id)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
