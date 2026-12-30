@@ -150,6 +150,7 @@
 .when-date:is(.typing, :has(input:focus-visible)) > span { visibility: hidden; }
 .when-date:has(input:disabled), .when-date.blank { color: var(--ink-3); }
 .when-clear { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; }
+@media (pointer: coarse) { .when-clear { width: 44px; height: 44px; } }
 .when-clear:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
 @media (hover: hover) and (pointer: fine) { .when-clear:hover { background: var(--state-hover); color: var(--ink); } }
 .erow .when-date input:disabled { opacity: 0; cursor: default; }
@@ -178,6 +179,7 @@
 .task-editor .pick ul { position: fixed; right: auto; z-index: var(--z-popover); margin: 0; }
 .task-editor .te-title { display: flex; align-items: flex-start; gap: 8px; }
 .task-editor .te-title .check-btn { flex: none; margin-top: 14px; }
+@media (pointer: coarse) { .task-editor .te-title { gap: 12px; } .task-editor .te-body { margin-inline: -12px; padding-inline: 12px; } }
 .task-editor .field.title { flex: 1; min-width: 0; margin: 0 32px 0 0; }
 .task-editor .field.title textarea { display: block; width: 100%; min-height: 44px; padding: 4px 7px; background: none; font: inherit; font-size: var(--text-3xl); line-height: 1.25; color: var(--ink); resize: none; overflow: hidden; overflow-wrap: anywhere; }
 .task-editor .field.title textarea:focus { background: var(--field-fill-on); }

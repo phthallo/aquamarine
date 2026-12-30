@@ -40,6 +40,10 @@
 .simple-tasks { padding: 6px 12px; }
 .simple-tasks .task { margin: 0; padding: 4px 8px; min-height: var(--row-widget); }
 .simple-tasks .task .title { font-size: var(--text-sm); }
+/* The area ends at the title, a row's gap past the circle. */
+@media (pointer: coarse) {
+  .simple-tasks .task .check-btn::before { inset-inline: auto -12px; width: 44px; }
+}
 .simple-tasks .task .when { flex: none; color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .simple-tasks .task .when.overdue { color: var(--ink); font-weight: 600; }
 /* NARROW_WIDTH in responsive.ts: "Mon 21" becomes "21", so the title keeps the room. */
@@ -47,6 +51,7 @@
   .simple-tasks { padding-inline: 4px; }
   .simple-tasks .task { gap: 6px; padding-inline: 6px; }
   .simple-tasks .task .when .weekday { display: none; }
+  @media (pointer: coarse) { .simple-tasks .task .check-btn::before { inset-inline-end: -6px; } }
 }
 .week-report .bars .bar > span { white-space: nowrap; font-size: var(--text-2xs); }
 .week-report .week-nav { max-width: 360px; flex-wrap: wrap; }

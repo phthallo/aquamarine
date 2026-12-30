@@ -59,6 +59,10 @@
    tint; open, it turns into an opaque field. */
 .head-search { position: relative; min-width: 0; }
 .head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius); background: var(--case-fill); color: var(--case-ink-3); cursor: text; }
+@media (pointer: coarse) {
+  .head-field { position: relative; isolation: isolate; }
+  .head-field::before { content: ""; position: absolute; inset: calc(50% - 22px) 0; z-index: -1; }
+}
 .head-search:not(.phone) .head-field input { color: var(--case-ink); }
 .head-search:not(.phone) .head-field input::placeholder { color: var(--case-ink-3); }
 .head-field:focus-within, .head-search:has(.head-results) .head-field { background: var(--field); color: var(--ink-3); }

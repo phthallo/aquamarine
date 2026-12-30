@@ -25,7 +25,8 @@ aquamarine.ui.style(`
 .recipe-uses-line { margin: 2px 0 0 21px; }
 .recipe-use { display: inline-block; max-width: 100%; }
 [data-tile="compact"] .recipe-bar { column-gap: 8px; }
-[data-tile="compact"] .recipe-scaler { margin-left: -14px; gap: 0; }
+[data-tile="compact"] .recipe-scaler { gap: 0; }
+[data-tile="compact"] .recipe-scaler > button:first-child { justify-content: flex-start; }
 .recipe-photo:not(.recipe-lead *) { max-width: 420px; }
 [data-tile="compact"] .recipe-facts { flex-basis: 100%; }
 :is([data-tile="compact"], [data-tile="medium"]) .recipe-body { grid-template-columns: 1fr; gap: 24px; }
