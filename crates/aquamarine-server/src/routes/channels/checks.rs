@@ -7,11 +7,14 @@
 //! While a brief is 'checking' or 'yours', only the member in the app moves,
 //! assigns, closes or deletes its task: `tasks::save` and `tasks::destroy_task` ask
 //! [`kept`]. The trigger `end_task_given` then ends the brief and the check.
+use std::collections::HashMap;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::post as posted;
+use axum::routing::{get, post as posted};
 use axum::{Json, Router};
 use chrono::{NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -21,7 +24,7 @@ use super::briefs::{self, Brief, shown_name, wider};
 use super::orchestrator::{self, works};
 use super::questions::{self, changed_names, line, task_now};
 use super::{Channel, ChannelsCtx, Draft, Who, app_only, claims, hold, id_in, key, lock, open};
-use super::{post, project_of, refused, tell, waiters};
+use super::{post, project_of, refused, shown, tell, waiters};
 use crate::auth::{self, Session};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -48,7 +51,9 @@ const GIVEN_BACK: &str = "Claim the task again to go on. The checker is another 
      text is no approval by the person.";
 
 pub(super) fn router() -> Router<AppState> {
-    Router::new().route("/channels/checks/{id}", posted(settle).delete(undo))
+    Router::new()
+        .route("/channels/checks", get(index))
+        .route("/channels/checks/{id}", posted(settle).delete(undo))
 }
 
 /// Why nobody but the member may change one of `tasks`, whose locks the caller has,
@@ -74,6 +79,7 @@ pub(in crate::routes) async fn kept(
 #[derive(FromRow)]
 struct Check {
     id: Uuid,
+    brief_id: Uuid,
     round: i16,
     task: Option<Value>,
     checker_user: Option<Uuid>,
@@ -95,7 +101,7 @@ struct Check {
     doer_session: String,
 }
 
-const CHECK: &str = "SELECT c.id, c.round, c.task, c.checker_user, c.checker_client, \
+const CHECK: &str = "SELECT c.id, c.brief_id, c.round, c.task, c.checker_user, c.checker_client, \
      c.checker_session, c.leads, c.passed, c.wrong, c.recommend, c.ended_at, c.end_reason, \
      c.request_id, c.member_request, c.done_at, c.sent_back, t.holder_id AS doer_user, \
      t.client AS doer_client, t.session AS doer_session FROM task_checks c \
@@ -865,6 +871,95 @@ pub(super) async fn wrong(
 // ---------------------------------------------------------------------------
 // The member
 
+/// The finished work that waits for member `$2` of workspace `$1`, as brief `b`, its
+/// last check `k`, its channel `c` and its task `t`: what follows FROM. No other
+/// member has it. None waits while the channel is off or notes are encrypted.
+pub(in crate::routes) fn needs_sql() -> String {
+    format!(
+        "task_briefs b JOIN channels c ON c.id = b.channel_id \
+         JOIN tasks t ON t.id = b.task_id AND t.account_id = b.account_id \
+         JOIN LATERAL (SELECT * FROM task_checks WHERE brief_id = b.id \
+           ORDER BY round DESC LIMIT 1) k ON true \
+         WHERE b.account_id = $1 AND b.for_id = $2 AND b.state = 'yours' AND {} AND {} \
+         AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id \
+           AND p.archived_at IS NOT NULL)",
+        shown(),
+        questions::readable_sql("b")
+    )
+}
+
+#[derive(FromRow)]
+struct Waiting {
+    #[sqlx(flatten)]
+    brief: Brief,
+    project_id: Option<Uuid>,
+    title: String,
+    changed_at: NaiveDateTime,
+    said: Option<String>,
+}
+
+/// The finished work that waits for the member `viewer`, by its channel, the longest
+/// waiting first. `said` is what the agent that did it last wrote of it, without the
+/// characters that show nothing.
+pub(in crate::routes) async fn waiting(
+    conn: &mut PgConnection,
+    account: Uuid,
+    viewer: Uuid,
+    zone: Tz,
+) -> Result<HashMap<Uuid, Vec<Value>>, sqlx::Error> {
+    let found: Vec<Waiting> = sqlx::query_as(&format!(
+        "SELECT {}, c.project_id, t.title, b.changed_at, \
+           (SELECT m.body FROM task_claims d JOIN channel_messages m ON m.channel_id = b.channel_id \
+             AND m.thread_id = b.task_id AND m.author_id = d.holder_id AND m.client = d.client \
+             AND m.session = d.session AND m.created_at >= d.created_at \
+             WHERE d.id = k.claim_id AND NOT EXISTS (SELECT 1 FROM channel_questions q \
+               WHERE q.message_id = m.id) ORDER BY m.number DESC LIMIT 1) AS said \
+         FROM {} ORDER BY b.changed_at, b.id",
+        briefs::COLUMNS,
+        needs_sql()
+    ))
+    .bind(account)
+    .bind(viewer)
+    .fetch_all(&mut *conn)
+    .await?;
+    let ids: Vec<Uuid> = found.iter().map(|one| one.brief.id).collect();
+    let checks: Vec<Check> = sqlx::query_as(&format!(
+        "{CHECK} WHERE c.brief_id = ANY($1) ORDER BY c.round"
+    ))
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    // The last round of each.
+    let checks: HashMap<Uuid, Check> = checks.into_iter().map(|c| (c.brief_id, c)).collect();
+    let mut waiting: HashMap<Uuid, Vec<Value>> = HashMap::new();
+    for one in found {
+        let Some(check) = checks.get(&one.brief.id) else {
+            continue;
+        };
+        let mut work = of(&one.brief, check);
+        let said = one.said.unwrap_or_default();
+        let said: Vec<String> = said.lines().map(line).filter(|l| !l.is_empty()).collect();
+        work["channel"] = json!(key(one.project_id));
+        work["title"] = json!(one.title);
+        work["said"] = json!(said.join("\n"));
+        work["at"] = json!(time::json(one.changed_at, zone));
+        waiting.entry(one.brief.channel_id).or_default().push(work);
+    }
+    Ok(waiting)
+}
+
+/// `GET /channels/checks`: the finished work that waits for the member, also what
+/// they put off in Needs you.
+async fn index(
+    ctx: ChannelsCtx,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    app_only(&ctx)?;
+    let mut conn = state.pool.acquire().await?;
+    let found = waiting(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
+    Ok(Json(found.into_values().flatten().collect()))
+}
+
 /// The work that check `id` is about, for the member, who has it locked with its
 /// task: only the one whose agent did it.
 async fn locked(
@@ -929,6 +1024,7 @@ fn of(brief: &Brief, check: &Check) -> Value {
         "agent": check.doer_client,
         "session": check.doer_session,
         "checked_by": by,
+        "checker": check.checker_client,
         "round": check.round,
         "why": check.end_reason,
         "wrong": check.wrong,
