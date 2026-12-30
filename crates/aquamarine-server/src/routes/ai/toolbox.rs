@@ -596,6 +596,8 @@ pub(super) async fn own_tools(
             || tool.name == super::auto_offer::TOOL
             || tool.name == super::old_instructions::TOOL
             || tool.name == super::fact_doubts::TOOL
+            || tool.name == super::fact_tidy::MERGE
+            || tool.name == super::fact_tidy::RETIRE
             || tool.name == super::browser::results::TOOL
         {
             continue;
@@ -2444,6 +2446,8 @@ pub(super) async fn summary(
             ));
         }
         super::fact_doubts::TOOL => return Ok(super::fact_doubts::summary(&arg("line"))),
+        super::fact_tidy::MERGE => return Ok(super::fact_tidy::summary(true, args)),
+        super::fact_tidy::RETIRE => return Ok(super::fact_tidy::summary(false, args)),
         "notes_replace_line" => format!(
             "Edit {}: {}",
             page(conn, account, &arg("id")).await?,

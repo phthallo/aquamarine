@@ -350,6 +350,7 @@ async fn claim(pool: &PgPool, me: Uuid) -> Result<Option<Claimed>, sqlx::Error> 
             jobs::MEMORY_TIDY,
             jobs::NOTE_CONFLICTS,
             jobs::FACT_LOOK,
+            jobs::FACT_TIDY,
         ]
         .as_slice(),
     )
@@ -662,6 +663,12 @@ pub(crate) fn recurring(environment: &str) -> Vec<Recurring> {
             "Search for facts in notes",
             jobs::FACT_LOOK_DUE,
             Every::HourAt(55),
+        ),
+        (
+            "fact_tidy",
+            "Search for facts to merge or retire",
+            jobs::FACT_TIDY_DUE,
+            Every::HourAt(45),
         ),
         (
             "facts",

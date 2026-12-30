@@ -96,6 +96,7 @@
         "memory_tidy": false,
         "note_conflicts": false,
         "fact_look": false,
+        "fact_tidy": false,
         "ai_off_start": "",
         "ai_off_end": ""
       }

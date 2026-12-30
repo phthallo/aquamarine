@@ -28,6 +28,7 @@ mod existing_records;
 mod extensions;
 mod fact_doubts;
 mod fact_look;
+mod fact_tidy;
 mod focus;
 mod goal_keeper;
 mod identity;
@@ -125,6 +126,7 @@ pub fn all() -> Vec<Case> {
         old_instructions::CASES,
         fact_doubts::CASES,
         fact_look::CASES,
+        fact_tidy::CASES,
         goal_keeper::CASES,
         ink::CASES,
         attachments::CASES,

@@ -29,8 +29,8 @@ use super::rule_passes::{REPLACE_LINE, replace_line};
 use super::suggestions::structured_counted;
 use super::workspace::versions::version_of;
 use super::{
-    agent, corrections, fact_doubts, fact_look, left_off, note_conflicts, old_instructions,
-    toolbox, usage,
+    agent, corrections, fact_doubts, fact_look, fact_tidy, left_off, note_conflicts,
+    old_instructions, toolbox, usage,
 };
 use crate::auth::hex;
 use crate::queue::{self, Failure, Job};
@@ -94,15 +94,19 @@ pub(super) struct Pass {
 const PASSES: [&Pass; 2] = [&super::memory_tidy::PASS, &super::note_conflicts::PASS];
 
 /// All of them.
-const LOOKS: [&Pass; 3] = [
+const LOOKS: [&Pass; 4] = [
     &super::memory_tidy::PASS,
     &super::note_conflicts::PASS,
     &fact_look::PASS,
+    &fact_tidy::PASS,
 ];
 
 impl Pass {
     /// The pass that a change with this `memory` is from.
     fn of(memory: &Value) -> &'static Self {
+        if fact_tidy::is_one(memory) {
+            return &fact_tidy::PASS;
+        }
         match memory["older"].is_string() || asks(memory) {
             true => &super::note_conflicts::PASS,
             false => &super::memory_tidy::PASS,
@@ -1120,7 +1124,11 @@ async fn refused_before(
     if asks(&proposal.memory) {
         return Ok(false);
     }
-    let tool = toolbox::workspace_tool(conn, member.account, REPLACE_LINE, false, true).await?;
+    let tool = match fact_tidy::is_one(&proposal.memory) {
+        true => fact_tidy::tool_of(&proposal.memory),
+        false => REPLACE_LINE,
+    };
+    let tool = toolbox::workspace_tool(conn, member.account, tool, false, true).await?;
     let tool = tool.ok_or_else(ApiError::internal)?;
     let by = (member.account, member.user);
     corrections::was_refused(conn, by, (&tool, &proposal.args, "")).await
@@ -1158,6 +1166,7 @@ async fn propose(
         let tool = match old_instructions::is_one(&proposal.memory) {
             true => old_instructions::TOOL,
             false if fact_doubts::is_one(&proposal.memory) => fact_doubts::TOOL,
+            false if fact_tidy::is_one(&proposal.memory) => fact_tidy::tool_of(&proposal.memory),
             false => REPLACE_LINE,
         };
         let tool = toolbox::workspace_tool(conn, account, tool, false, true).await?;
@@ -1200,6 +1209,17 @@ async fn propose(
             .await?;
     }
     Ok(tell(conn, account, user).await?)
+}
+
+/// Moves the place that a pass has read up to where it had nothing to ask.
+pub(super) async fn read_up_to(
+    pool: &PgPool,
+    pass: &Pass,
+    member: &Member,
+    at: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    mark_read(&mut conn, pass, member, at).await
 }
 
 async fn mark_read(
@@ -1256,6 +1276,9 @@ async fn stale(
 ) -> Result<bool, ApiError> {
     if fact_doubts::is_one(memory) {
         return fact_doubts::stale(conn, (account, user), args, memory, false).await;
+    }
+    if fact_tidy::is_one(memory) {
+        return fact_tidy::stale(conn, (account, user), args, memory).await;
     }
     if !agent::alone(conn, account).await? {
         return Ok(true);

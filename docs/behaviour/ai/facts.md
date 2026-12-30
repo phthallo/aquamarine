@@ -2,7 +2,7 @@
 
 ## Summary
 
-When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked unless the member turns on ["Find facts in my notes"](#with-a-model). Both can be wrong, so each of these facts is unsure, and none changes or hides another. One that a newer line may have made untrue [has a mark](#possibly-out-of-date) for the assistant, and with "Contradicting notes" on the member can be asked about it: ["Still true?"](contradicting-notes.md#facts). The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. The app lists them as "From your notes", where the member can take out one that is wrong with "Not right". The rules have no setting. Nothing here changes a note, a record or a task.
+When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked unless the member turns on ["Find facts in my notes"](#with-a-model). Both can be wrong, so each of these facts is unsure, and none changes or hides another. One that a newer line may have made untrue [has a mark](#possibly-out-of-date) for the assistant, and with "Contradicting notes" on the member can be asked about it: ["Still true?"](contradicting-notes.md#facts). The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. The app lists them as "From your notes", where the member can take out one that is wrong with "Not right". The rules have no setting. With ["Tidy up facts"](#tidy-up) on, the member is asked about facts that say the same and old ones. Nothing here changes a note, a record or a task.
 
 ## The simple case
 
@@ -91,6 +91,28 @@ From then on it is a fact like those of the rules: in [the list](#the-list), in 
 **When it fails.** After an error, no answer or one that ran out of tokens, nothing is saved and no line counts as sent. The model is asked again on the third night after, or on the next one when the member changes the provider.
 
 **Limits.** The request counts toward "Monthly token limit" and "Runs a day". When a limit has no room for all nightly looks, the one whose last night is longest ago goes first.
+
+### Tidy up
+
+With the switch "Tidy up facts", in Settings, Behaviour, under "Find facts in my notes", the member's own model compares facts at night and proposes in [Needs you](../today/needs-you.md) to merge two that say the same, or to retire an old one that a newer one replaced. It is off by default, for each workspace. Its hint reads "Sends facts from your notes to your model, about 4 requests a month.", with the server's own count, and "Sends facts from your notes to your model." while that loads or when it fails.
+
+**When.** Once a night at most, between 02:00 and 08:00 on the workspace's clock. A plain check comes first: no model is asked while no fact is new since the last good pass, and none when a new fact has no other of its kind about the same person or project. Reading a note again doesn't make its facts new. Nothing starts either while ten proposals wait, while "Pause all" is on, or once an AI limit is used up.
+
+**What is sent.** Up to ten groups of facts, at most about 6,000 tokens. A group has up to six facts of one relation about the member, one person or one project: the name, and of each fact its value, its day and its line. What [contradicting notes](contradicting-notes.md#starting) never sends stays out. Groups without room go the next night.
+
+**What comes back** are only numbers of facts, so no word of a proposal is the model's. A fact is retired only for one that a line of a later day states, and never a habit, a gym or a time away, as there can be several.
+
+**The card.** "Merge “Acme Pty Ltd” into “Acme” in the facts about Ana Ruiz", or "Retire “works at Acme” from the facts about you", with the reason below it, "“I live in Sydney” is no longer so since “I live in Hobart”.", and a link to the note of the one that stays. Several in one night are one card with a checkbox and the reason for each. The buttons are those of any proposed change. Nothing is applied by itself, also when agents are on Auto.
+
+- **Merge** shows the two as one, with the value that stays and a link to each note. When the line with that value goes, the other fact shows again with its own.
+- **Retire** puts the fact under "Earlier", as "Not any more" does.
+- **Undo** has both facts as before.
+- **Dismiss** is a [correction](corrections.md): the same proposal doesn't come back, whichever of the two would go.
+- **Changed since.** The card goes when either line changes, when a member answers about either fact, or when the switch is turned off. That is no dismissal.
+
+**Left alone.** Two people or projects are never merged. A fact that the member kept with "Keep", one they took out, one that is over or yet to begin, and all facts in a workspace that has another member or encrypted notes.
+
+**When it fails.** The place that was read up to stays, so the facts go again on the next night, three times at most. The place is the start of the pass and moves together with the proposals being saved. A night that asked the model is a row "Tidy-up of facts" in [AI history](ai-history.md), and counts toward "Monthly token limit" and "Runs a day".
 
 ### Possibly out of date
 
@@ -227,5 +249,5 @@ Only the member in the app can answer, never a token, an extension, an MCP clien
 
 ## Open questions and verification
 
-- Contract cases: `about/facts-about-a-member-are-only-theirs`, `about/a-runs-line-beside-a-captured-one`, `about/encryption-forgets-the-facts`, `about/a-line-gone-elsewhere-is-no-fact` and `about/a-hidden-fact-stays-hidden` in `crates/aquamarine-contract/tests/cases/about.rs`, and `fact-look/sends-a-line-once` in `fact_look.rs`.
+- Contract cases: `about/facts-about-a-member-are-only-theirs`, `about/a-runs-line-beside-a-captured-one`, `about/encryption-forgets-the-facts`, `about/a-line-gone-elsewhere-is-no-fact` and `about/a-hidden-fact-stays-hidden` in `crates/aquamarine-contract/tests/cases/about.rs`, `fact-look/sends-a-line-once` in `fact_look.rs`, and `fact-tidy/only-proposes` and `fact-tidy/a-failed-pass-is-tried-three-times` in `fact_tidy.rs`.
 - How often a real model is right was not checked.

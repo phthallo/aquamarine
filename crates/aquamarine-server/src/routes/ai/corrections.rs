@@ -275,7 +275,9 @@ pub(super) async fn told(
     let account = by.0;
     let (family, verb) = tool.action.split_once('_').unwrap_or((&tool.action, ""));
     let own = !tool.remote && tool.extension.is_none();
-    let records = ["tasks", "events", "notes", "projects", "tags", "routines"];
+    let records = [
+        "tasks", "events", "notes", "projects", "tags", "routines", "facts",
+    ];
     let elsewhere = [super::browser::results::TOOL, super::fact_doubts::TOOL];
     if own && (!records.contains(&family) || elsewhere.contains(&tool.action.as_str())) {
         return Ok(None);
@@ -319,6 +321,17 @@ pub(super) async fn told(
                 let named = summary.split_once('“').and_then(|(_, s)| s.split_once('”'));
                 told.about.title = named.map(|(name, _)| name.to_string());
             }
+        }
+        (None, "facts") if own => {
+            told.of = "fact".to_string();
+            told.about.record = text("ref");
+            told.about.title = Some(text("name").unwrap_or_else(|| "you".into()));
+            let mut said = [text("value"), text("with")];
+            // Either of two that say the same can be the one that goes.
+            if tool.action == super::fact_tidy::MERGE {
+                said.sort_unstable();
+            }
+            fields = Map::from_iter([(verb.to_string(), json!(said))]);
         }
         (None, _) if own => {
             told.of = family.trim_end_matches('s').to_string();
@@ -911,7 +924,7 @@ fn candidates(rows: &[(String, Data)]) -> Vec<Candidate> {
                 || TIMES.contains(&key.as_str())
                 || !(value.is_string() || value.is_array() || key == "priority")
                 || key == "change"
-                || data.of.is_empty()
+                || ["", "fact"].contains(&data.of.as_str())
             {
                 continue;
             }
@@ -955,6 +968,9 @@ async fn question(
     Ok(match data.rule {
         Some(Scope::Title) => {
             quoted.map(|title| format!("Never suggest the {one} {title} again, on any day?"))
+        }
+        Some(Scope::Record) if data.of == "fact" => {
+            title.map(|title| format!("Never suggest a tidy-up of the facts about {title} again?"))
         }
         Some(Scope::Record) => {
             quoted.map(|title| format!("Never suggest a change to the {one} {title} again?"))

@@ -112,6 +112,7 @@ export function AiSettingsPanel(props: { store: Store }) {
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="note_conflicts"
             title="Sends lines of your notes that may contradict each other to your model, and suggests what to change. Also asks about old instructions that a newer note contradicts." />
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="fact_look" estimate />
+          <NightlyLook store={props.store} enabled={s().ai_enabled} name="fact_tidy" estimate />
         </div>
         <div class="group">
           <h2>While writing</h2>
@@ -270,14 +271,14 @@ function NightlyLook(props: { store: Store; enabled: boolean; name: string; titl
   const [alone] = createResource(() => props.store.api.members().then((m) => m.members.length === 1, () => undefined));
   const { key, label } = prefField(props.name);
   const usable = () => props.enabled && sealed() === false && alone() === true;
-  const [requests] = createResource(() => props.estimate && usable(), () => props.store.api.get<{ requests: number | null }>("/facts/estimate").then((e) => e.requests, () => null));
+  const [requests] = createResource(() => props.estimate && usable(), () => props.store.api.get<{ requests: number | null }>(`/facts/estimate?of=${key}`).then((e) => e.requests, () => null));
   const hint = () => {
     if (sealed()) return "Off because your notes are encrypted.";
     if (alone() === false) return "Off because this workspace has other members.";
     if (props.estimate) {
       // Read while it loads, it would hide the whole tab.
       const count = requests.state === "ready" ? requests() : null;
-      return `Sends your notes to your model${count == null ? "" : `, about ${count} ${count === 1 ? "request" : "requests"} a month`}.`;
+      return `Sends ${key === "fact_tidy" ? "facts from your notes" : "your notes"} to your model${count == null ? "" : `, about ${count} ${count === 1 ? "request" : "requests"} a month`}.`;
     }
     const cost = aboutCost(NIGHTLY.counted, NIGHTLY.output, store().preferences);
     return `Once a night at most${cost && `${cost} each time`}.`;

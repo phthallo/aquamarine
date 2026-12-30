@@ -75,6 +75,10 @@ pub(crate) const NOTE_CONFLICTS: &str = "NoteConflictsJob";
 pub(crate) const FACT_LOOK_DUE: &str = "FactLookDueJob";
 /// Not from Rails: asks one member's model for facts in their notes.
 pub(crate) const FACT_LOOK: &str = "FactLookJob";
+/// Not from Rails: queues a tidy-up of facts for each member who has that on.
+pub(crate) const FACT_TIDY_DUE: &str = "FactTidyDueJob";
+/// Not from Rails: looks for facts of one member to merge or retire.
+pub(crate) const FACT_TIDY: &str = "FactTidyJob";
 /// Not from Rails: reads what the lines of edited notes state.
 pub(crate) const FACTS: &str = "FactsJob";
 /// `deliver_later` of each mailer method.
@@ -137,6 +141,8 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         NOTE_CONFLICTS => boxed(|| ai::note_conflicts::look(pool, args)),
         FACT_LOOK_DUE => boxed(|| ai::fact_look::queue_due(pool)),
         FACT_LOOK => boxed(|| ai::fact_look::look(pool, args)),
+        FACT_TIDY_DUE => boxed(|| ai::fact_tidy::queue_due(pool)),
+        FACT_TIDY => boxed(|| ai::fact_tidy::tidy(pool, args)),
         FACTS => boxed(|| routes::facts::read_due(pool)),
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             boxed(|| mailer::deliver(pool, kind, args))

@@ -165,7 +165,7 @@ async fn index(
     // A workflow's try (`workflow_tries`) shows only in its runs pane. A
     // browser task may wait a day for the member and ends itself.
     let running = "r.account_id = $1 AND r.user_id = $2 AND r.status = 'running' \
-         AND NOT r.context ?| array['replay', 'member_question', 'memory_tidy', 'note_conflicts', 'fact_look'] AND (r.updated_at > $3 OR EXISTS ( \
+         AND NOT r.context ?| array['replay', 'member_question', 'memory_tidy', 'note_conflicts', 'fact_look', 'fact_tidy'] AND (r.updated_at > $3 OR EXISTS ( \
            SELECT 1 FROM browser_tasks b WHERE b.run_id = r.id AND b.phase <> 'ended'))";
     let waiting = "w.account_id = $1 AND w.user_id = $2 AND w.enabled \
          AND w.session_next_at IS NOT NULL \
@@ -363,7 +363,7 @@ async fn finished(
              FROM ai_actions a WHERE a.ai_run_id = r.id) o \
            WHERE r.account_id = $1 AND r.user_id = $2 \
              AND r.status <> 'running' AND r.updated_at > $3 \
-             AND NOT r.context ?| array['replay', 'retried', 'member_question', 'memory_tidy', 'note_conflicts', 'fact_look', $4] \
+             AND NOT r.context ?| array['replay', 'retried', 'member_question', 'memory_tidy', 'note_conflicts', 'fact_look', 'fact_tidy', $4] \
              AND NOT (r.status = 'done' AND r.updated_at = r.created_at) \
              AND NOT (r.status = 'done' AND o.left_any IS NULL AND btrim(coalesce(r.reply, '')) = '' \
                AND coalesce(r.question, 'null') = 'null' \
