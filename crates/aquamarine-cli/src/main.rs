@@ -8,6 +8,7 @@ mod hook;
 mod login;
 mod output;
 mod store;
+mod subagents;
 mod wait;
 mod waits;
 

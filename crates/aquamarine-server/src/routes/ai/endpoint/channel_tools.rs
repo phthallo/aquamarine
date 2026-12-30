@@ -441,6 +441,7 @@ async fn wait(
     // On its own, because a look locks claims before places.
     let mut tx = pool.begin().await?;
     channels::arrive(&mut tx, account, who).await?;
+    channels::waits(&mut tx, account, who, Some(wait.until)).await?;
     tx.commit().await?;
     loop {
         let mut tx = pool.begin().await?;
@@ -460,6 +461,9 @@ async fn wait(
         }
         let tasks = claims::news(&mut tx, account, who, None).await?;
         let messages = channels::concerning(&mut tx, account, who, caller.zone).await?;
+        if !messages.is_empty() || !tasks.is_empty() {
+            channels::waits(&mut tx, account, who, None).await?;
+        }
         tx.commit().await?;
         let answer = json!({ "messages": messages, "your_tasks": tasks, "note": NOTE });
         if !messages.is_empty() || !tasks.is_empty() || !wait.again(&mut gone).await {
