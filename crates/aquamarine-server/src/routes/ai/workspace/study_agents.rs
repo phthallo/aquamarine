@@ -86,6 +86,13 @@ pub(crate) async fn scan(
     }
 }
 
+/// SQL: whether the action `a` is of any workflow of run $2's agent, or of
+/// the run's workflow when it has no agent.
+pub(crate) const SAME_AGENT: &str = "EXISTS (SELECT 1 FROM ai_runs hr \
+     JOIN workflows hw ON hw.id = hr.workflow_id, \
+     ai_runs r JOIN workflows w ON w.id = r.workflow_id \
+     WHERE hr.id = a.ai_run_id AND r.id = $2 AND (hw.id = w.id OR hw.agent_id = w.agent_id))";
+
 /// What run `run`'s agent proposed before with `tool`: each action's
 /// status and arguments, from any workflow of the agent, or of the run's
 /// workflow when it has no agent.
@@ -95,12 +102,10 @@ pub(crate) async fn earlier(
     run: Uuid,
     tool: &str,
 ) -> Result<Vec<(String, Value)>, sqlx::Error> {
-    sqlx::query_as(
+    sqlx::query_as(&format!(
         "SELECT a.status, a.arguments FROM ai_actions a WHERE a.account_id = $1 AND a.tool = $3 \
-         AND EXISTS (SELECT 1 FROM ai_runs hr JOIN workflows hw ON hw.id = hr.workflow_id, \
-           ai_runs r JOIN workflows w ON w.id = r.workflow_id \
-           WHERE hr.id = a.ai_run_id AND r.id = $2 AND (hw.id = w.id OR hw.agent_id = w.agent_id))",
-    )
+         AND {SAME_AGENT}"
+    ))
     .bind(account)
     .bind(run)
     .bind(tool)

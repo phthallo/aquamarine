@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
-use super::study_agents::{earlier, own_tool};
+use super::study_agents::{SAME_AGENT, earlier, own_tool};
 use super::task_agents::plain;
 use crate::routes::journal::{author, clock};
 use crate::routes::tasks::{self, Ws};
@@ -454,8 +454,8 @@ fn one_line(text: &str, limit: usize) -> String {
 /// G39 Dev: completes the open tasks whose pull request is merged, and
 /// proposes "Fix CI on <branch>" for one that is open with failing checks,
 /// unless an open task has that title or this agent's last such task still
-/// waits or was dismissed. `sent` is what the runner read; without it, no
-/// runner with coding on has the run.
+/// waits, was dismissed or was deleted. `sent` is what the runner read;
+/// without it, no runner with coding on has the run.
 pub(crate) async fn follow_pulls(
     pool: &PgPool,
     by: (Uuid, Uuid, Uuid),
@@ -485,7 +485,18 @@ pub(crate) async fn follow_pulls(
         return Ok(Err("Tasks can't be changed here.".to_string()));
     };
     let completed = earlier(&mut conn, account, run, "tasks_complete").await?;
-    let created = earlier(&mut conn, account, run, "tasks_create").await?;
+    // The titles it may not use again. A task made of an earlier one, and
+    // since done, is over; one deleted or not done was dismissed.
+    let created: Vec<Option<String>> = sqlx::query_scalar(&format!(
+        "SELECT a.arguments ->> 'title' FROM ai_actions a WHERE a.account_id = $1 \
+         AND a.tool = 'tasks_create' AND {SAME_AGENT} \
+         AND NOT (a.status = 'applied' AND EXISTS (SELECT 1 FROM tasks t \
+         WHERE t.account_id = $1 AND t.id::text = a.result ->> 'id' AND t.status = 'done'))"
+    ))
+    .bind(account)
+    .bind(run)
+    .fetch_all(&mut *conn)
+    .await?;
     drop(conn);
     let (mut merged, mut failing, mut unread) = (0, 0, 0);
     let mut titles: Vec<String> = Vec::new();
@@ -505,11 +516,8 @@ pub(crate) async fn follow_pulls(
             ("open", "failing") => {
                 let branch = one_line(&pull.branch, 200);
                 let title = format!("Fix CI on {branch}");
-                // A task made of an earlier one, and since done, is over.
-                let known = |(status, a): &(String, Value)| {
-                    status != "applied" && a["title"] == json!(title)
-                };
-                if branch.is_empty() || titles.contains(&title) || created.iter().any(known) {
+                let known = created.iter().flatten().any(|used| *used == title);
+                if branch.is_empty() || titles.contains(&title) || known {
                     continue;
                 }
                 let args = json!({ "title": title });
