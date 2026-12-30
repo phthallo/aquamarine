@@ -24,10 +24,22 @@
 .ask-rows > .card-row > .card-text { flex-basis: 14ch; }
 .ask-rows > .card-row > button { flex: none; }
 .ask-rows > .card-row:last-child { padding-bottom: 4px; }
-/* Its task and its channel, in Needs you: a link to the thread. */
+.ask-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+.ask-head > .needs-from { display: block; min-width: 0; margin: 0; font-size: inherit; color: inherit; overflow-wrap: anywhere; }
+/* Above the writing box, where it scrolls once it is higher than its share. */
+.channel-card.ask-above { flex: 0 1 auto; gap: 8px; max-width: none; max-height: 40cqh; box-sizing: border-box; margin: 0 16px 8px; padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain; line-height: var(--text-line); }
+.ask-above > * { flex-shrink: 0; }
+.ask-above > .ask-head { min-height: 28px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ask-above > .ask-head > .stepper { flex: none; margin-inline: auto -8px; }
+/* The words of a quiet button line up with the text above. */
+.ask-above > .needs-actions > [data-variant="ghost"]:first-child { margin-inline-start: calc(-1px - var(--btn-pad-sm)); }
+:root[data-phone="on"] .channel-card.ask-above { margin-inline: 8px; }
+/* Its task and its channel, in Needs you and above the writing box: a link to the thread. */
 .ask-where { margin: 0; font-size: var(--text-sm); }
+.ask-head > .ask-where { flex: 1 1 8ch; min-width: 0; }
+.ask-head > .ask-where > .link { display: block; height: auto; max-width: 100%; padding: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
 .needs-card > .ask-where > .link { margin-inline-start: -1px; display: inline-flex; align-items: center; height: auto; padding: 0; font: inherit; white-space: normal; text-align: start; overflow-wrap: anywhere; }
-.needs-card > :is(.ask-reason, .ask-refused, .ask-standing) { margin: 0; overflow-wrap: anywhere; }
+:is(.needs-card, .ask-above) > :is(.ask-reason, .ask-refused, .ask-standing) { margin: 0; overflow-wrap: anywhere; }
 .ask-actions > .ai-to-rows { margin-inline-start: -9px; }
 /* Four long choices would cover the question above them. In a lower pane they are
    beside it (needs_you.css). */
@@ -39,6 +51,6 @@
   .needs[data-compact] .needs-card[data-state] > .needs-actions { position: static; max-height: none; }
 }
 @media (pointer: coarse) {
-  .ask-actions > button, .ask-rows > .card-row > button, .ask-done > .link, .needs-card > .ask-where > .link { min-height: 44px; }
+  .ask-actions > button, .ask-rows > .card-row > button, .ask-done > .link, :is(.needs-card, .ask-head) > .ask-where > .link { min-height: 44px; }
   .ask-done > .link { min-width: 44px; }
 }

@@ -39,14 +39,15 @@ export interface Brief { agent: string; goal: string; settled: string; check: st
 export interface Standing { text: string; done: string[]; left: string[] }
 export interface Answer { id: string; name: string; user_id: string | null; text: string; picked: boolean; dismissed: boolean; at: string }
 // What an agent asked. `suggested`: its place in `choices`. `facts`: one for each of
-// them, or empty text. `version` changes with each answer, undo and end. `undo`:
-// this member can take the answer back.
+// them, or empty text. `version` changes with each answer, undo and end.
+// `waits_for_you`: as in Needs you, so not while the orchestrator has it first.
+// `undo`: this member can take the answer back.
 // `kind`: a plan is one too, with the step in `reason` that its agent leaves out
 // until its own member approves it. An older server says nothing.
 export interface Question {
   id: string; kind?: "question" | "plan"; at: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; text: string; reason: string; choices: string[]; facts?: string[] | null; suggested: number | null;
   standing: Standing | null; blocked: boolean; state: "waiting" | "answered" | "withdrawn" | "left" | "expired" | "deleted" | "archived" | "off"; version: number;
-  for_you: boolean; undo: boolean; answer: Answer | null;
+  for_you: boolean; waits_for_you?: boolean; undo: boolean; answer: Answer | null;
 }
 // Work that waits for this member to close it. `said`: what `agent` wrote last. `why`
 // is "passed" or "failed" once `checker` looked, else why it didn't.
@@ -229,6 +230,7 @@ export class Channels {
   readonly replying = createSignal<Question | null>(null);
   // What waits for this member in all channels, once a screen shows its cards.
   readonly plans = createSignal<string[]>([]);
+  readonly asks = createSignal<string[]>([]);
   readonly finished = createSignal<Finished[]>([]);
   private cards = 0;
   private questionsAt = "1970-01-01T00:00:00Z";
@@ -410,7 +412,9 @@ export class Channels {
     this.questionsAt = found.at;
     batch(() => {
       for (const question of found.questions) this.hear(question);
-      this.plans[1](found.questions.filter((q) => q.kind === "plan" && q.for_you && q.state === "waiting").map((q) => q.id));
+      const waiting = (plan: boolean) => found.questions.filter((q) => (q.kind === "plan") === plan && (q.waits_for_you ?? q.for_you) && q.state === "waiting").map((q) => q.id);
+      this.plans[1](waiting(true));
+      this.asks[1](waiting(false));
     });
   }
 
