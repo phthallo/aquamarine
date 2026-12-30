@@ -2345,16 +2345,31 @@ impl Calls<'_> {
                         self.seen.acted = true;
                     }
                 }
-                results.push(answer);
-                if let Some(server) = self.tools.find(&call.name).and_then(|t| t.server.as_ref())
+                if let Some(tool) = self.tools.find(&call.name)
+                    && let Some(server) = tool.server.as_ref()
                     && run.workflow_id.is_some()
-                    && results
-                        .last()
-                        .is_some_and(|last| last["error"] == json!(false))
-                    && self.seen.read_well.insert(server.id)
                 {
-                    store_read_well(&mut *pool.acquire().await?, run.id, server.id).await?;
+                    // One that is off is no read that failed.
+                    let name = tool.remote_name.as_deref();
+                    let off = name.and_then(|name| server.read_is_off(name));
+                    let read = (server.id, call.name.clone());
+                    let (seen, answered) = (&mut self.seen, answer["error"] == json!(false));
+                    if answered {
+                        seen.read_badly.remove(&read);
+                    } else if !tool.write && answer["content"].as_str() != off.as_deref() {
+                        seen.read_badly.insert(read);
+                    }
+                    let badly = seen.read_badly.iter().any(|(id, _)| *id == server.id);
+                    let changed = match badly {
+                        true => seen.read_well.remove(&server.id),
+                        false => answered && seen.read_well.insert(server.id),
+                    };
+                    if changed {
+                        let conn = &mut *pool.acquire().await?;
+                        store_read_well(conn, run.id, server.id, !badly).await?;
+                    }
                 }
+                results.push(answer);
                 let outside = self.tools.outside();
                 if outside != self.seen.outside_stored {
                     store_outside(&mut *pool.acquire().await?, run.id, &outside).await?;
@@ -3780,20 +3795,24 @@ pub(super) async fn withheld_words(
     Ok(withheld)
 }
 
-/// The context key for the servers that answered a workflow's run, by id.
+/// The context key for the servers that answered a workflow's run, by id. One
+/// of whose tools the last call failed is not among them.
 const READ_WELL: &str = "read_well";
 
 async fn store_read_well(
     conn: &mut PgConnection,
     run: Uuid,
     server: Uuid,
+    well: bool,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(&format!(
         "UPDATE ai_runs SET context = context || jsonb_build_object('{READ_WELL}', \
-         COALESCE(context -> '{READ_WELL}', '[]') || to_jsonb($2::text)) WHERE id = $1"
+         (COALESCE(context -> '{READ_WELL}', '[]') - $2::text) \
+         || CASE WHEN $3 THEN jsonb_build_array($2::text) ELSE '[]' END) WHERE id = $1"
     ))
     .bind(run)
     .bind(server.to_string())
+    .bind(well)
     .execute(conn)
     .await?;
     Ok(())
@@ -3814,9 +3833,13 @@ async fn last_read(
     }
     let mut lines = String::from("\n");
     for (id, name) in connected {
-        let at: Option<NaiveDateTime> = sqlx::query_scalar(&format!(
-            "SELECT MAX(created_at) FROM ai_runs WHERE workflow_id = $1 AND id <> $2 \
-             AND status = 'done' AND NOT context ? 'replay' AND context -> '{READ_WELL}' ? $3"
+        // The first of the runs, when none ended well: what it should have
+        // read is still unread.
+        let (at, first): (Option<NaiveDateTime>, Option<NaiveDateTime>) = sqlx::query_as(&format!(
+            "SELECT MAX(created_at) FILTER \
+              (WHERE status = 'done' AND context -> '{READ_WELL}' ? $3), \
+             CASE WHEN bool_or(status = 'done') THEN NULL ELSE MIN(created_at) END \
+             FROM ai_runs WHERE workflow_id = $1 AND id <> $2 AND NOT context ? 'replay'"
         ))
         .bind(run.workflow_id)
         .bind(run.id)
@@ -3824,12 +3847,18 @@ async fn last_read(
         .fetch_one(&mut *conn)
         .await?;
         let name = data_text(&name);
-        lines.push_str(&match at {
-            Some(at) => format!(
+        let day = |at| zone.from_utc_datetime(&at).format("%A %-d %B %Y, %H:%M");
+        lines.push_str(&match (at, first) {
+            (Some(at), _) => format!(
                 "\nThe last run of this workflow that read {name} started on {}.",
-                zone.from_utc_datetime(&at).format("%A %-d %B %Y, %H:%M")
+                day(at)
             ),
-            None => format!("\nNo earlier run of this workflow has read {name}."),
+            (None, Some(first)) => format!(
+                "\nNo earlier run of this workflow has read {name}. The first one started on {} \
+                 and did not finish, so count the time that a first run reads back from then.",
+                day(first)
+            ),
+            (None, None) => format!("\nNo earlier run of this workflow has read {name}."),
         });
     }
     Ok(lines)
@@ -7040,6 +7069,8 @@ struct Seen {
     outside_stored: Outside,
     /// The servers in the row's [`READ_WELL`].
     read_well: HashSet<Uuid>,
+    /// The reads of servers whose last call failed.
+    read_badly: HashSet<(Uuid, String)>,
 }
 
 impl Seen {

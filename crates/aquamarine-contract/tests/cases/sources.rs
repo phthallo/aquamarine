@@ -27,6 +27,7 @@ pub const CASES: &[Case] = &[
     case("sources/slack-thread", slack_thread),
     case("sources/slack-reply-after-reading", slack_reply_after),
     case("sources/slack-same-title", slack_same_title),
+    case("sources/slack-read-in-part", slack_read_in_part),
     case("sources/one-thread", one_thread),
     case("sources/apart", apart),
     case("sources/three-services", three_services),
@@ -306,6 +307,9 @@ impl World {
             Some("get_thread") => {
                 let thread = arguments["threadId"].as_str().unwrap_or("");
                 answer(self.threads.get(thread).cloned().unwrap_or(json!({})))
+            }
+            Some("slack_search_public") if arguments["query"] == "fails" => {
+                json!({ "isError": true, "content": [{ "type": "text", "text": "rate_limited" }] })
             }
             Some("slack_search_public") => json!({ "content": [{ "type": "text", "text": format!(
                 "# Search Results\nFrom: Sam (U0SAM)\nPermalink: [link]({MESSAGE})\nCan someone look?\n---\nFrom: Priya (U0PRIYA)\nPermalink: [link]({REPLY})\nAnd book the room?"
@@ -1176,6 +1180,27 @@ fn slack_same_title(env: &Env) -> Outcome {
     waiting(&ws, "dismissed", 0)?;
     run(&["https://studio.slack.com/archives/C0STUDIO/p1766436400000300"])?;
     waiting(&ws, "another message", 1).map(drop)
+}
+
+/// A run that failed, or in which a read of the service failed, does not
+/// count as the last one that read it.
+fn slack_read_in_part(env: &Env) -> Outcome {
+    let (services, ws, servers, search) = searching(env)?;
+    let told = |words: &str| match services.last_asked().to_string() {
+        asked if asked.contains(words) => Ok(()),
+        asked => Err(format!("the run was not told {words:?}: {asked}")),
+    };
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    services.run(&ws, &morning, vec![search.clone()])?;
+    ws.env.exec(
+        sqlx::query("UPDATE ai_runs SET status = 'failed' WHERE account_id = $1")
+            .bind(ws.account_id),
+    )?;
+    let fails = vec![(search[0].0.clone(), json!({ "query": "fails" }))];
+    services.run(&ws, &morning, vec![servers.message(), fails])?;
+    told("The first one started on")?;
+    services.run(&ws, &morning, vec![search])?;
+    told("No earlier run of this workflow has read \\\"Slack\\\"")
 }
 
 /// A task about a pull request, a Slack message that links it and Linear's
