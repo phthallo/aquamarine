@@ -340,8 +340,24 @@ impl Record {
                 .is_some_and(|keys| keys.holds(self.key_version))
     }
 
-    /// `payload`: the data, decrypted at rest or opened with the token's key.
+    /// `payload`: the data, decrypted at rest or opened with the token's key,
+    /// without what an own collection keeps of removed fields.
     pub(crate) fn payload(&self, records: &Records) -> Result<Value, ApiError> {
+        let mut data = self.stored(records)?;
+        records.install.hide_removed(&records.collection, &mut data);
+        Ok(data)
+    }
+
+    /// What [`Record::payload`] leaves out of an own collection's record.
+    pub(crate) fn hidden(&self, records: &Records) -> Result<Map<String, Value>, ApiError> {
+        let shown = self.payload(records)?;
+        let mut data = self.stored(records)?;
+        let mut data = data.as_object_mut().map(std::mem::take).unwrap_or_default();
+        data.retain(|field, _| shown.get(field).is_none());
+        Ok(data)
+    }
+
+    fn stored(&self, records: &Records) -> Result<Value, ApiError> {
         if self.sealed() {
             let clear = match (&records.keys, &self.ciphertext) {
                 (Some(keys), Some(ciphertext)) => keys.open(self.id, self.key_version, ciphertext),
@@ -380,7 +396,8 @@ impl Record {
         let own = self.id.to_string();
         records.merges.unfollow(&own, before, &mut data);
         let mut data = data.as_object().cloned().unwrap_or_default();
-        data.retain(|_, value| !value.is_null());
+        // A null for a removed field still clears it (`Shape::settle`).
+        data.retain(|_, value| !value.is_null() || records.install.own());
         data
     }
 
@@ -613,6 +630,8 @@ pub(crate) async fn scan<T: Send + 'static>(
     let (sender, mut read) = mpsc::channel::<PgRow>(ROWS_AHEAD);
     let at_rest = records.at_rest.clone();
     let merges = records.merges.clone();
+    let install = records.install.clone();
+    let collection = records.collection.clone();
     let scanning = tokio::task::spawn_blocking(move || {
         let _place = place;
         let mut found = Vec::new();
@@ -625,6 +644,7 @@ pub(crate) async fn scan<T: Send + 'static>(
                 continue;
             }
             let mut data = json_of(id, &clear)?;
+            install.hide_removed(&collection, &mut data);
             merges.follow(&id.to_string(), &mut data);
             found.extend(pick(Opened {
                 id,
@@ -830,6 +850,34 @@ pub(crate) fn data_problems(records: &Records, payload: &Map<String, Value>) -> 
         .collect()
 }
 
+/// Before a transaction touches a record of an own collection: locks its
+/// install against a change of its fields, which locks that row and then the
+/// records, and reads the fields again.
+pub(crate) async fn hold(conn: &mut PgConnection, records: &mut Records) -> Result<(), ApiError> {
+    if records.install.own() {
+        let id = &records.install.extension_id;
+        records.install = extensions::find_locked(conn, records.account_id, id, "FOR SHARE")
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+    }
+    Ok(())
+}
+
+/// `payload` as an own collection's record that holds `stored` keeps it.
+fn settled(
+    records: &Records,
+    stored: &Value,
+    payload: Map<String, Value>,
+) -> Result<Map<String, Value>, ApiError> {
+    let Some(shape) = records.install.shape() else {
+        return Ok(payload);
+    };
+    let none = Map::new();
+    shape
+        .settle(stored.as_object().unwrap_or(&none), payload)
+        .map_err(|wrong| params::invalid(&wrong[..wrong.len().min(3)]))
+}
+
 /// `collection_has_room`.
 async fn room_problem(
     conn: &mut PgConnection,
@@ -920,6 +968,7 @@ pub(crate) async fn create(
     id: Option<Uuid>,
 ) -> Result<Record, ApiError> {
     let sealing = sealing(records)?;
+    let payload = settled(records, &Value::Null, payload)?;
     let mut errors = data_problems(records, &payload);
     errors.extend(room_problem(conn, records).await?);
     if !errors.is_empty() {
@@ -1068,6 +1117,13 @@ pub(crate) async fn save(
 ) -> Result<Record, ApiError> {
     merges::refuse_hidden(conn, records.account_id, RECORD, record.id).await?;
     let sealing = sealing(records)?;
+    let stored;
+    let (before, payload) = if records.install.own() {
+        stored = record.stored(records)?;
+        (&stored, settled(records, &stored, payload)?)
+    } else {
+        (before, payload)
+    };
     let errors = data_problems(records, &payload);
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
@@ -1193,12 +1249,13 @@ pub(crate) async fn destroy(
 /// `key_version` with the record's `id`. Plain data may name an `id` too,
 /// so Undo after a delete brings the record back under the same id.
 async fn create_record(
-    access: Access,
+    mut access: Access,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let records = &access.records;
     let mut tx = state.pool.begin().await?;
+    hold(&mut tx, &mut access.records).await?;
+    let records = &access.records;
     let mut changes = Changes::new(records.account_id);
     let id = match params.get("id").filter(|v| !v.is_null()).map(ruby_to_s) {
         Some(id) if uuid_text(&id) => {
@@ -1236,34 +1293,36 @@ async fn create_record(
 /// Tries once more after a deadlock, as `destroy_record` does: a goal's end
 /// also takes back what the Goal keeper has waiting for it.
 async fn update(
-    access: Access,
+    mut access: Access,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
-    match update_once(&access, &state, &params).await {
+    match update_once(&mut access, &state, &params).await {
         Err(error) if error.deadlock() => {
-            goal_keeper::again(update_once(&access, &state, &params).await)
+            goal_keeper::again(update_once(&mut access, &state, &params).await)
         }
         done => done,
     }
 }
 
 async fn update_once(
-    access: &Access,
+    access: &mut Access,
     state: &AppState,
     params: &Params,
 ) -> Result<Json<Value>, ApiError> {
-    let records = &access.records;
+    let zone = access.records.zone;
     let base = match params.get("base_updated_at").filter(|v| params::present(v)) {
         Some(value) => Some(
             value
                 .as_str()
-                .and_then(|text| time::parse_time(text, records.zone))
+                .and_then(|text| time::parse_time(text, zone))
                 .ok_or_else(params::bad_request)?,
         ),
         None => None,
     };
     let mut tx = state.pool.begin().await?;
+    hold(&mut tx, &mut access.records).await?;
+    let records = &access.records;
     // The merge below reads the data and writes it back whole, so a PATCH
     // from another device waits for this one rather than losing its fields.
     if let Some(id) = access.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) {

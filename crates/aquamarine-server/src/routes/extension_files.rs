@@ -73,9 +73,14 @@ impl FromRequestParts<AppState> for Access {
         let ctx = Ctx::<ExtensionFilesController>::from_request_parts(parts, state).await?;
         require_extension_data_scope(&ctx, &extension_id, read_verb(&parts.method))?;
         let mut conn = state.pool.acquire().await?;
-        extensions::find(&mut conn, ctx.account.id, &extension_id)
+        let install = extensions::find(&mut conn, ctx.account.id, &extension_id)
             .await?
             .ok_or_else(ApiError::not_found)?;
+        if install.own() {
+            return Err(ApiError::unprocessable(
+                "a collection made without an extension keeps no files",
+            ));
+        }
         Ok(Self {
             ctx,
             extension_id,
