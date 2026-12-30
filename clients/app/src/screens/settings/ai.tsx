@@ -18,6 +18,7 @@ import { ManagersOnly, PrefRow, prefField } from "./prefs";
 import { ConsentRows } from "./consent_rows";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, savedSuggestions, saveSuggestions, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
+import { CHECKS_LABEL, KIND_LABEL } from "../../suggest_off";
 import { saveSums, sumsOn } from "../../line_values/setting";
 import { refreshNeeds } from "../../needs";
 import { handwritingOn, saveHandwriting } from "../../ink/setting";
@@ -295,13 +296,12 @@ function MistakeChecks(props: { store: Store; enabled: boolean }) {
   const [checking] = createResource(() => props.enabled && suggestionSaves() + 1, () => aiSuggestionsOn(props.store).then((r) => r.on));
   const usable = () => props.enabled && checking() === true;
   return (
-    <SwitchRow label="Point out mistakes" disabled={!usable()} checked={usable() && on()}
+    <SwitchRow label={CHECKS_LABEL} disabled={!usable()} checked={usable() && on()}
       title={!props.enabled ? NEEDS_AI : checking() === false ? "Turn on Check with AI first." : undefined}
       onChange={(next) => saveMistakeChecks(props.store, next)} />
   );
 }
 
-const KIND_LABEL: Record<PolicyKind, string> = { link: "Links", task: "Tasks", event: "Events", note: "Notes", person: "People", file: "Filing journal entries" };
 // "3 runs, 12,400 tokens", or "none".
 function usedToday(used: AiSettings["workflow_usage_today"]) {
   if (!used || (!used.runs && !used.tokens && !used.unreported)) return "none";

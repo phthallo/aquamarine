@@ -387,7 +387,7 @@ export function autonomyIn(store: Store, pageId: string | null): Record<PolicyKi
 
 const COUNTS_KEY = "aquamarine.suggest-counts";
 
-export function suggestionCounts(store: Store): Partial<Record<PolicyKind, Counts>> {
+export function suggestionCounts(store: Store): Partial<Record<PolicyKind | "check", Counts>> {
   return readJson(COUNTS_KEY, store, {});
 }
 
@@ -413,10 +413,19 @@ export function countSuggestion(store: Store, kind: PolicyKind, accepted: boolea
   last.push(accepted);
   last.splice(0, last.length - RECENT);
   const taken = last.filter(Boolean).length;
-  all[kind] = { accepted: taken, skipped: last.length - taken, streak: accepted ? (before?.streak ?? 0) + 1 : 0, last };
+  all[kind] = { ...before, accepted: taken, skipped: last.length - taken, streak: accepted ? (before?.streak ?? 0) + 1 : 0, last, ...(accepted && { accepted_at: new Date().toISOString() }) };
   writeJson(COUNTS_KEY, store, all);
   // A new run of accepts may be offered again.
   if (!accepted) markTrustOffered(store, kind, false);
+}
+
+// Counts a dismissal for the offer to turn its kind off (suggest_off.ts), or
+// with `back` takes the last one back.
+export function countDismissal(store: Store, kind: PolicyKind | "check", back = false) {
+  const all = suggestionCounts(store);
+  const was = all[kind]?.dismissed_at ?? [];
+  all[kind] = { accepted: 0, skipped: 0, ...all[kind], dismissed_at: back ? was.slice(1) : [new Date().toISOString(), ...was].slice(0, 5) };
+  writeJson(COUNTS_KEY, store, all);
 }
 
 // Takes back the last skip counted. `instead`: as it was counted with.
@@ -427,6 +436,6 @@ export function uncountSkip(store: Store, kind: PolicyKind, { instead = false } 
   if (at < 0) return;
   last.splice(at, 1, ...(instead ? [true] : []));
   const taken = last.filter(Boolean).length;
-  all[kind] = { accepted: taken, skipped: last.length - taken, streak: last.length - 1 - last.lastIndexOf(false), last };
+  all[kind] = { ...all[kind], accepted: taken, skipped: last.length - taken, streak: last.length - 1 - last.lastIndexOf(false), last };
   writeJson(COUNTS_KEY, store, all);
 }
