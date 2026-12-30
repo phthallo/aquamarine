@@ -12,6 +12,7 @@ import { createPlace, LAST, PAST, questionKey } from "../one_place";
 import { WorkLead } from "../one_place_links";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import { MOVED_MS } from "../views/task_day";
 import { changeWords } from "./channel_question";
 import "../styles/change-set.css";
 import "../styles/channel_cards.css";
@@ -80,10 +81,18 @@ export function WaitingCard(props: Props) {
   const decide = async (items: Item[], how: { text?: string; anyway?: boolean } = {}) => {
     const had = card.contains(document.activeElement);
     const done = await deck.decide(items, how);
+    ended = Date.now();
     if (done) need?.done(done);
     const at = document.activeElement;
     if (had && card.isConnected && (!at || at === document.body || at.matches("h1"))) card.focus({ preventScroll: true });
     return !!done;
+  };
+  // The second press of two, or a key still held, was meant for what the button said
+  // before the answer to the first.
+  let ended = 0;
+  const press = (items: Item[], anyway: boolean) => {
+    if (Math.abs(Date.now() - ended) < MOVED_MS) ended = Date.now();
+    else void decide(items, { anyway });
   };
   const verb = () => (plans ? "Approve" : "Move to Done");
   const label = () => {
@@ -112,7 +121,7 @@ export function WaitingCard(props: Props) {
             const row = createMemo((was: Row) => rows().find((r) => r.item.id === id) ?? was, untrack(rows).find((r) => r.item.id === id)!);
             const mark = markOf(untrack(row));
             return <CardRow store={props.store} channels={props.channels} item={row().item} gone={row().gone} away={!!elsewhere()} many={many()} ticked={mark.ticked} refused={mark.refused[0]} replying={mark.replying} off={off()}
-              open={props.inThread ? undefined : open(row().item)} anyway={() => void decide([row().item], { anyway: true })} reply={(text) => decide([row().item], { text })} />;
+              open={props.inThread ? undefined : open(row().item)} anyway={() => press([row().item], true)} reply={(text) => decide([row().item], { text })} />;
           }}</For>
         </ul>
       </Show>
@@ -120,7 +129,7 @@ export function WaitingCard(props: Props) {
         <Show when={deck.failed[0]()}>{(why) => <p class="card-refused" role="alert">Not sent. {why()}</p>}</Show>
         <Show when={live().length}>
           <div class="needs-actions">
-            <Button variant={need && !need.primary ? "outline" : "default"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => void decide(ticked(), { anyway: !!changed() })}>{label()}</Button>
+            <Button variant={need && !need.primary ? "outline" : "default"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => press(ticked(), !!changed())}>{label()}</Button>
             <Show when={!plans && !many() && live()[0]}>{(item) => {
               const [replying, setReplying] = deck.mark(item()).replying;
               return <Button variant="ghost" size="sm" data-key="e" {...off()} aria-expanded={replying()} onClick={() => setReplying(!replying())}>Reply</Button>;

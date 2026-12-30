@@ -55,4 +55,17 @@ describe("a card in the chat", () => {
     expect(card.button(/^Move/).disabled).toBe(true);
     expect(card.sent.map((one) => one.id)).toEqual(["1"]);
   });
+
+  it("sends a task that changed only for a press after the change could be read", async () => {
+    const card = await open("check", [work("1")], true);
+    card.button(/^Move to Done$/).click();
+    await soon();
+    card.button(/^Move to Done anyway$/).click();
+    await soon();
+    expect(card.sent).toHaveLength(1);
+    await new Promise((done) => setTimeout(done, 520));
+    card.button(/^Move to Done anyway$/).click();
+    await soon();
+    expect(card.sent[1]?.body.task_version).toBe("v2");
+  });
 });
