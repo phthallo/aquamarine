@@ -40,6 +40,12 @@
 .simple-tasks { padding: 6px 12px; }
 .simple-tasks .task { margin: 0; padding: 4px 8px; min-height: var(--row-widget); }
 .simple-tasks .task .title { font-size: var(--text-sm); }
+/* The row's start, up to the title, ticks it. */
+@media (pointer: coarse) {
+  .simple-tasks .task { position: relative; }
+  .simple-tasks .task .check-btn { position: static; transform: none; }
+  .simple-tasks .task .check-btn::before { inset: 0 auto 0 0; width: 44px; }
+}
 .simple-tasks .task .when { flex: none; color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .simple-tasks .task .when.overdue { color: var(--ink); font-weight: 600; }
 /* NARROW_WIDTH in responsive.ts: "Mon 21" becomes "21", so the title keeps the room. */

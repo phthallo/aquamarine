@@ -13,9 +13,9 @@
     "name": "Recipes",
     "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. Import a recipe from a web page's address, or have an MCP client import one it read online.",
     "author": "Aquamarine",
-    "version": "1.18.2",
+    "version": "1.18.3",
     "url": "recipes/",
-    "sha256": "25c0dcc8a909bc7446de3617f7b482cb6ad4c18b3a1f21aa3908b88c921addfa"
+    "sha256": "6543dcc5c2c749be2303c3c3419525875989ea366e300eeb0973fbde43e983db"
   },
   {
     "id": "people",

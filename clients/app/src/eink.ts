@@ -204,7 +204,7 @@ ${E} .bottom-nav > :is(a, button) { color: #000; }
 /* Lists: a group's + is on its heading's line, reaching past the line so
    the heading stays as tall as its text. */
 ${E} :is(.vcol, .vgroup) > h2 { align-items: center; }
-${E} .vadd.icon-btn { min-width: 48px !important; min-height: 48px !important; margin-block: -12px; }
+${E} .vadd.icon-btn { min-width: 48px !important; min-height: 48px !important; margin-block: -12px -8px; }
 ${E} .vmatrix > .vcol { background: #fff; }
 ${E} .vmatrix > .vcol > h2 > span:first-child { white-space: normal; line-height: 1.2; }
 /* The coming events beside a month: the title has a line of its own. */

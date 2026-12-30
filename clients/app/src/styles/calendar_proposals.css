@@ -72,7 +72,7 @@
    with 44px each for the tick and the rest gives its top left corner to the
    tick. No area leaves its block, so a tap never lands on a neighbour. */
 @media (pointer: coarse) {
-  :root .week .allday .block { min-height: 24px; }
+  :root .week .allday :is(.block, .allday-more) { min-height: 44px; }
   :root :is(.week .allday, .allday-list) .block.task { position: relative; }
   :root .allday-list .block.task { min-height: 44px; }
   :root :is(.week, .allday-list) .block.task .open::before { content: ""; position: absolute; inset: 0; }
