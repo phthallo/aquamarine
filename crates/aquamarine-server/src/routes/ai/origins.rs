@@ -11,17 +11,18 @@ use aquamarine_core::api::tasks::TaskSource;
 use chrono::{DateTime, NaiveDateTime};
 use regex::Regex;
 use serde_json::{Map, Value};
-use sqlx::PgConnection;
 use sqlx::types::Json;
+use sqlx::{PgConnection, PgPool};
 use url::Url;
 use uuid::Uuid;
 
 use super::actions::reply::{self, ChatMessage};
 use super::sources::{self, By, Key};
 use super::toolbox::Toolbox;
-use super::{catalog, mail, servers};
+use super::{catalog, mail, servers, slack_names};
+use crate::changes::Changes;
 use crate::task_source::{self, Host};
-use crate::{params, time};
+use crate::{ApiError, params, time};
 
 /// The most items kept of one answer.
 const KEPT: usize = 100;
@@ -187,10 +188,86 @@ pub(super) fn of_mail(thread: &Value) -> Option<Origin> {
     Some(Origin { names, source })
 }
 
-/// The name to show for a person of Slack, and whether it is the one they
-/// chose. An answer only has their full name.
-fn slack_name(full: &str, _id: Option<&str>) -> (Option<String>, bool) {
-    (task_source::name(full), false)
+/// Gives the task that `action` makes the name its person shows in Slack. An
+/// answer only has their full name, which stays while this is looked up and
+/// when it can't be told.
+pub(super) fn slack_name(pool: &PgPool, action: Uuid) {
+    let pool = pool.clone();
+    tokio::spawn(async move {
+        if let Err(error) = look_up_name(&pool, action).await {
+            tracing::warn!(error = %error.body(), "the name of a task's person was not looked up");
+        }
+    });
+}
+
+async fn look_up_name(pool: &PgPool, action: Uuid) -> Result<(), ApiError> {
+    let mut conn = pool.acquire().await?;
+    let unconfirmed: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT user_id, account_id, source ->> 'person_id' FROM ai_actions WHERE id = $1 \
+         AND source ->> 'service' = 'slack' AND source ->> 'person_id' IS NOT NULL \
+         AND source -> 'person_unconfirmed' = 'true'::jsonb",
+    )
+    .bind(action)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((user, account, person)) = unconfirmed else {
+        return Ok(());
+    };
+    let connected: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM remote_mcp_servers WHERE user_id = $1 AND enabled ORDER BY created_at, id",
+    )
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut slack = Vec::new();
+    for id in connected {
+        let server = servers::load(&mut conn, id)
+            .await?
+            .map(|(server, _)| server);
+        slack.extend(server.filter(|s| s.reached().is_some_and(|s| s.key == "slack")));
+    }
+    drop(conn);
+    let mut found = None;
+    for server in slack {
+        found = slack_names::display_name(pool, &server, &person).await;
+        if found.is_some() {
+            break;
+        }
+    }
+    let Some(name) = found.as_deref().and_then(task_source::name) else {
+        return Ok(());
+    };
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE ai_actions SET source = source - 'person_unconfirmed' \
+         || jsonb_build_object('person', $2::text) WHERE id = $1",
+    )
+    .bind(action)
+    .bind(&name)
+    .execute(&mut *tx)
+    .await?;
+    // It is made by now when the run saves at once.
+    let tasks: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE tasks t SET source = t.source - 'person_unconfirmed' \
+         || jsonb_build_object('person', $2::text) FROM ai_actions a WHERE a.id = $1 \
+         AND a.status = 'applied' AND t.account_id = $3 AND t.id::text = a.result ->> 'id' \
+         AND t.source ->> 'person_id' = $4 RETURNING t.id",
+    )
+    .bind(action)
+    .bind(&name)
+    .bind(account)
+    .bind(&person)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut changes = Changes::new(account);
+    changes.by_agent();
+    for task in tasks {
+        changes.updated("Task", task);
+    }
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(pool);
+    Ok(())
 }
 
 /// The messages of a channel or thread that was read.
@@ -222,10 +299,10 @@ fn of_slack(args: &Map<String, Value>, text: &str) -> Vec<Origin> {
             }
             task_source::address(&url, Host::Listed("slack"))
         });
-        let (person, confirmed) = slack_name(&message.name, message.user.as_deref());
+        let person = task_source::name(&message.name);
         let source = TaskSource {
             url,
-            person_unconfirmed: person.is_some() && !confirmed,
+            person_unconfirmed: person.is_some(),
             person,
             person_id: message.user,
             place: place.clone(),

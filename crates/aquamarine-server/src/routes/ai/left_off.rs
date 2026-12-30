@@ -834,6 +834,7 @@ async fn add(
         .remove(&id);
     tx.commit().await?;
     events.send(&state.pool);
+    origins::slack_name(&state.pool, action);
     Ok(Json(json!({ "item": item, "action": done.json(ctx.zone) })))
 }
 
