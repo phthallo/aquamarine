@@ -718,7 +718,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
 }
 
 export const defaultMinutes = (s: Store) => Number(s.pref("default_task_minutes")) || 30;
-const minutesOf = (t: Task, s: Store) => lengthOf(t, defaultMinutes(s));
+export const minutesOf = (t: Task, s: Store) => lengthOf(t, defaultMinutes(s));
 function rowEnd(r: Row) {
   if (r.kind === "event") return Date.parse(r.event.ends_at || r.event.starts_at || "") || r.at;
   if (r.kind === "task") return r.at + r.minutes * 60_000;
@@ -740,34 +740,29 @@ function lengthAndBlockers(store: Store, task: Task, minutes: number) {
   return [fmtMinutes(minutes), blockedMeta(task, (id) => store.tasks.get(id)), workingMeta(task.id)].filter(Boolean).join(", ");
 }
 
-// A done, planned or event row, the same on every day. `running`: an event that
+// Imported on click: the home page draws this screen, and must not load the
+// calendar and extension code with it.
+export function openEvent(store: Store, nav: Nav, e: CalendarEvent) {
+  const { extension_id, record_id } = e;
+  if (extension_id && record_id) {
+    void import("./open_reference").then((m) => { m.openRecord(store, nav, extension_id, record_id); });
+    return;
+  }
+  void import("./calendar").then((m) => m.eventEditor(store, { event: e })).then((changed) => { if (changed) store.refresh(); });
+}
+
+// A done, planned or event row of today or a later day. `running`: an event that
 // goes on now has the size of the Now row.
-export function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; at: number; task: Task }; band?: string | undefined; running?: boolean }) {
+export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: string | undefined; running?: boolean }) {
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const time = () => clock(props.row.at, store().timeFormat, tz());
-  // Imported on click: the home page draws this screen, and must not load
-  // the calendar and extension code with it.
-  function openEvent(e: CalendarEvent) {
-    const { extension_id, record_id } = e;
-    if (extension_id && record_id) {
-      void import("./open_reference").then((m) => { m.openRecord(props.store, props.nav, extension_id, record_id); });
-      return;
-    }
-    void import("./calendar").then((m) => m.eventEditor(props.store, { event: e })).then((changed) => { if (changed) props.store.refresh(); });
-  }
   return (
     <Switch>
       <Match when={props.row.kind === "done" && props.row}>{(r) => (
         <li class="tl-row done" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button>
           <span class="sr-only">done</span>
-          <SourceLine store={props.store} source={r().task.source} open /></li>
-      )}</Match>
-      <Match when={props.row.kind === "missed" && props.row}>{(r) => (
-        <li class="tl-row missed" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
-          <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button>
-          <small>not done</small>
           <SourceLine store={props.store} source={r().task.source} open /></li>
       )}</Match>
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
@@ -778,7 +773,7 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "mi
           <DraftNotice store={props.store} id={r().task.id} /></li>
       )}</Match>
       <Match when={props.row.kind === "event" && props.row}>{(r) => {
-        const title = () => <button type="button" class={props.running ? "tl-now-title" : "tl-title"} onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>;
+        const title = () => <button type="button" class={props.running ? "tl-now-title" : "tl-title"} onClick={() => openEvent(props.store, props.nav, r().event)}>{r().event.title || "Untitled"}</button>;
         const note = () => <Show when={store().eventNotSent(r().event.id)} fallback={<small>{r().event.feed?.name ?? eventLength(r().event)}</small>}>
           {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}
         </Show>;
