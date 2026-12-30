@@ -14,6 +14,8 @@ interface Fact {
   key: string; relation: string; value: string; quote: string; said_on: string;
   from?: string; to?: string; earlier?: true; coming?: true;
   source: { id: string; title: string };
+  // The notes of the facts that were merged into this one.
+  also?: { id: string; title: string; said_on: string; quote: string }[];
 }
 
 // Where a menu opens: its ⋯ button's right and lower edge in the window, the
@@ -144,6 +146,8 @@ export function factList(store: Store, of: string, heading: "h2" | "h3" | null, 
   const day = (ymd: string) => fmtDayLabel(localDay(ymd), today());
   const today = () => store.today?.date ?? "";
 
+  const note = (on: string, title: string, press: string) => el("button", "facts-note", `${day(on)}, `, { press, kids: [el("bdi", "", titleDay(title) ? "Daily note" : title.trim() || "Untitled")] });
+
   function rows(which: keyof typeof limits): Node[] {
     const facts = part(which);
     if (!facts.length) return [];
@@ -156,7 +160,8 @@ export function factList(store: Store, of: string, heading: "h2" | "h3" | null, 
           el("div", "facts-row", [
             el("div", "", [
               el("div", "", value, { attrs: { dir: "auto" } }),
-              el("button", "facts-note", `${day(fact.said_on)}, `, { press: id("note", fact), kids: [el("bdi", "", titleDay(title) ? "Daily note" : title.trim() || "Untitled")] })
+              note(fact.said_on, title, id("note", fact)),
+              ...(fact.also ?? []).map((one, n) => el("div", "facts-also", [note(one.said_on, one.title, `${id("also", fact)}:${n}`)]))
             ]),
             el("button", "icon-btn", "", { press: id("menu", fact), menu: true, svg: DOTS, attrs: { "aria-label": `More for ${label} ${value}`, "aria-haspopup": "menu", "aria-expanded": "false" } })
           ])
@@ -191,7 +196,7 @@ export function factList(store: Store, of: string, heading: "h2" | "h3" | null, 
     },
     // Answers which button gets the focus after a press that isn't a menu's.
     press(name: string, at?: PressedAt): string[] {
-      const [verb, which, key] = name.split(":");
+      const [verb, which, key, n] = name.split(":");
       if (verb === "fact-more") {
         const from = limits[which as keyof typeof limits];
         limits[which as keyof typeof limits] += MORE;
@@ -200,6 +205,8 @@ export function factList(store: Store, of: string, heading: "h2" | "h3" | null, 
       }
       const fact = shown().find((f) => f.key === key && !!f.earlier === (which === "earlier"));
       if (fact && verb === "fact-note") open(fact);
+      const also = verb === "fact-also" && fact?.also?.[Number(n)];
+      if (also) openNoteLine(go, also.id, also.quote);
       if (fact && at && verb === "fact-menu") openMenu(at, words(fact, day, today()).join(" "), [["Open note", () => open(fact)], ["Not right", () => remove(fact)]]);
       return [name];
     }

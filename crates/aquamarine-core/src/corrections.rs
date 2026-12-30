@@ -798,7 +798,7 @@ fn rule_covers(rule: Scope, kind: &str, data: &Data, p: &Proposed) -> bool {
     };
     match rule {
         Scope::Title => kind == p.kind && same_title(about, &p.about),
-        Scope::Record => same_record(about, &p.about),
+        Scope::Record => data.of == p.of && same_record(about, &p.about),
         Scope::Value => data.of == p.of && within(&data.fields, &p.fields),
     }
 }

@@ -3,6 +3,8 @@
 //! contradicts, and proposes each as a change in Needs you. It never changes
 //! the note by itself.
 //!
+//! With it goes a look at the facts from their notes (`fact_tidy.rs`).
+//!
 //! `MemoryTidyDueJob` finds the members who have it on, and `MemoryTidyJob`
 //! makes one pass. Nothing starts while neither the note nor any note that
 //! may be read changed since the last one. Repeated lines need no model; the
@@ -16,14 +18,16 @@ use chrono::{NaiveDateTime, TimeDelta};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::agent;
 use super::line_changes::{
     self, Item, NOTES, NOTES_A_LINE, Note, PASSAGE_CHARS, Pass, Passage, Proposal, REMOVE,
     SETTLED_DAYS, Source, kept, key_of,
 };
 use super::member_questions::{Member, sources_sql};
+use super::providers::Stored;
 use super::workspace::versions::version_of;
+use super::{agent, fact_tidy};
 use crate::queue::Failure;
+use crate::routes::workflows;
 use crate::{ApiError, jobs, time};
 
 pub(super) static PASS: Pass = Pass {
@@ -34,8 +38,9 @@ pub(super) static PASS: Pass = Pass {
         lines that repeat or that a newer note contradicts.",
     nothing: "Nothing to change in your Memory note.",
     most: 5,
+    requests: 2,
     full: "Five changes to your Memory note already wait.",
-    rows: "memory IS NOT NULL AND NOT memory ?| array['older', 'instruction', 'fact']",
+    rows: "memory IS NOT NULL AND NOT memory ?| array['older', 'instruction', 'fact', 'tidy']",
     key: "key",
     checked_on: "memory_checked_on",
     read_to: "memory_read_to",
@@ -62,32 +67,71 @@ pub(crate) async fn queue_due(pool: &PgPool) -> Result<(), Failure> {
     line_changes::queue_due(pool, &PASS, jobs::MEMORY_TIDY).await
 }
 
-/// `MemoryTidyJob`: one pass for `args.user`.
+/// `MemoryTidyJob`: one pass for `args.user`, over the note and then over the
+/// facts from notes (`fact_tidy.rs`), each with a request of its own.
 pub(crate) async fn tidy(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let mut conn = pool.acquire().await?;
     let now = time::now();
     let Some((member, provider)) = line_changes::begin(&mut conn, &PASS, args, now).await? else {
         return Ok(());
     };
-    let note = agent::memory_note(&mut conn, member.account).await?;
+    let note = due(&mut conn, &member).await?;
+    let facts = fact_tidy::due(pool, &mut conn, &member).await?;
+    if note.is_none() && facts.is_none()
+        || !line_changes::take_day(&mut conn, &PASS, &member, now).await?
+    {
+        return Ok(());
+    }
+    drop(conn);
+    if let Some(note) = note {
+        look(pool, &member, &provider, note, now).await?;
+    }
+    let Some(facts) = facts else {
+        return Ok(());
+    };
+    // The note's request can have used up a limit.
+    let (account, user) = (member.account, member.user);
+    let mut conn = pool.acquire().await?;
+    if workflows::over_limits(&mut conn, account, user, now, member.zone).await? {
+        return Ok(());
+    }
+    drop(conn);
+    fact_tidy::look(pool, &member, &provider, facts).await
+}
+
+/// The "Memory" note, when the last pass was, and how many more proposals may
+/// wait. None when neither it nor a note that may be read changed since.
+async fn due(
+    conn: &mut PgConnection,
+    member: &Member,
+) -> Result<Option<(Note, Option<NaiveDateTime>, usize)>, ApiError> {
+    let note = agent::memory_note(conn, member.account).await?;
     let Some(note) = note.map(|(id, body, edited_at)| Note {
         id,
         body,
         edited_at,
     }) else {
-        return Ok(());
+        return Ok(None);
     };
-    let read_to = line_changes::read_to(&mut conn, &PASS, &member).await?;
-    let room = line_changes::room(&mut conn, &PASS, &member).await?;
+    let read_to = line_changes::read_to(conn, &PASS, member).await?;
+    let room = line_changes::room(conn, &PASS, member).await?;
     let changed = match read_to.filter(|at| note.edited_at <= *at) {
-        Some(read_to) => line_changes::changed_since(&mut conn, &member, read_to).await?,
+        Some(read_to) => line_changes::changed_since(conn, member, read_to).await?,
         None => true,
     };
-    if room == 0 || !changed || !line_changes::take_day(&mut conn, &PASS, &member, now).await? {
-        return Ok(());
-    }
+    Ok((room > 0 && changed).then_some((note, read_to, room)))
+}
+
+async fn look(
+    pool: &PgPool,
+    member: &Member,
+    provider: &Stored,
+    (note, read_to, room): (Note, Option<NaiveDateTime>, usize),
+    now: NaiveDateTime,
+) -> Result<(), Failure> {
+    let mut conn = pool.acquire().await?;
     let settled = line_changes::settled(&mut conn, &note, now).await?;
-    let taken = line_changes::taken(&mut conn, &PASS, &member).await?;
+    let taken = line_changes::taken(&mut conn, &PASS, member).await?;
     let free = |line: &str| settled.contains_key(line) && !taken.contains(&key_of(line));
     let found: Vec<Proposal> = memory::repeats(&note.body)
         .into_iter()
@@ -98,28 +142,27 @@ pub(crate) async fn tidy(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let left = room - found.len();
     let items = if left > 0 {
         let since = |line: &str| settled.get(line).copied().filter(|_| free(line));
-        gather(&mut conn, &member, &note, read_to, since).await?
+        gather(&mut conn, member, &note, read_to, since).await?
     } else {
         Vec::new()
     };
     let ask = !items.is_empty()
-        && !line_changes::failed_lately(&mut conn, &PASS, &member, provider.id, now).await?;
+        && !line_changes::failed_lately(&mut conn, &PASS, member, provider.id, now).await?;
     drop(conn);
     // Before the call, so that one that fails doesn't hide the repeats.
     let asked = ask.then_some(provider.id);
-    let run =
-        line_changes::start(pool, &PASS, &member, now, asked, found, items.is_empty()).await?;
+    let run = line_changes::start(pool, &PASS, member, now, asked, found, items.is_empty()).await?;
     let Some(run) = run.filter(|_| ask) else {
         return Ok(());
     };
-    let found = match line_changes::ask(pool, run, &provider, SYSTEM, &items).await? {
+    let found = match line_changes::ask(pool, run, provider, SYSTEM, &items).await? {
         Ok(answer) => {
             let mut conn = pool.acquire().await?;
             Ok(checked(&mut conn, &note, &items, &answer, left).await?)
         }
         Err(error) => Err(error),
     };
-    Ok(line_changes::finish(pool, &PASS, &member, now, run, found).await?)
+    Ok(line_changes::finish(pool, &PASS, member, now, run, found).await?)
 }
 
 fn repeated(note: &Note, line: &memory::Line) -> Proposal {

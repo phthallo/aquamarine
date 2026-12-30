@@ -27,5 +27,6 @@
   /* The tap's area takes in the value above it, and stays off the next row. */
   .facts-note { position: relative; }
   .facts-note::after { content: ""; position: absolute; inset: -20px 0 -6px; }
+  .facts-also { margin-top: 26px; }
   .facts-more, .facts summary { min-height: 44px; line-height: 44px; }
 }

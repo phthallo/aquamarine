@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("corrections/three-alike-ask-once-for-a-rule", rule),
     case("corrections/are-the-members-own", own),
     case("corrections/another-one-of-the-same-name", others),
+    case("corrections/encryption-leaves-none-in-plain", encrypted),
 ];
 
 /// What a run of its own that proposes `args` left, and its answer.
@@ -301,7 +302,10 @@ fn own(env: &Env) -> Outcome {
         let empty = seen.body == json!([]) || seen.body == json!({});
         expect(&format!("{path} for a token for notes"), &seen.body, empty)?;
     }
+    let apart = json!({ "title": "Oil the gate" });
+    decide(&ws, &proposed(&ws, "tasks_create", &apart)?, "reject")?;
     for token in [&notes, &all] {
+        read("/suggestion_decisions/people", token)?.same("", json!([]))?;
         read("/corrections", token)?.status(403)?;
     }
 
@@ -338,5 +342,77 @@ fn others(env: &Env) -> Outcome {
     let start = json!({ "id": routine });
     decide(&ws, &proposed(&ws, "routines_start", &start)?, "reject")?;
     proposed(&ws, "routines_start", &start)?;
+    Ok(())
+}
+
+/// Once a kind of record is end-to-end encrypted, the server has no words about
+/// one in a correction, and keeps none that it is sent.
+fn encrypted(env: &Env) -> Outcome {
+    for (extension, collection) in [("aquamarine", "pages"), ("people", "people")] {
+        let ws = super::ai::enabled(env)?;
+        install(&ws, "people")?;
+        let lee = json!({ "data": { "name": "Lee Park" } });
+        let lee = ws.create("/extensions/people/records/people", lee)?;
+        let page = ws.create("/pages", json!({ "title": "Monday", "body": "" }))?;
+        let task = json!({ "title": "Call Lee Park", "page_id": page });
+        decide(&ws, &proposed(&ws, "tasks_create", &task)?, "reject")?;
+        let kept = json!({ "title": "Oil the gate" });
+        decide(&ws, &proposed(&ws, "tasks_create", &kept)?, "reject")?;
+        // Of a fact about them, one that they lead, and a tidy-up of both.
+        for (key, of, about, fields) in [
+            (
+                "fact|1",
+                "people/people",
+                format!("people/{lee}"),
+                json!({ "company": "Acme" }),
+            ),
+            (
+                "fact|2",
+                "project",
+                format!("aquamarine/project-{lee}"),
+                json!({ "led_by": "Lee Park" }),
+            ),
+            (
+                "facts_merge",
+                "fact",
+                format!("people/{lee}"),
+                json!({ "merge": ["Lee Park", "Lee"] }),
+            ),
+        ] {
+            let data = json!({ "key": key, "text": "Lee Park", "of": of, "fields": fields,
+                "about": { "record": about, "title": "Lee Park" } });
+            env.exec(
+                sqlx::query(
+                    "INSERT INTO suggestion_decisions (account_id, user_id, kind, decision, data, \
+                       created_at, updated_at) VALUES ($1, $2, 'change', 'dismissed', $3, now(), now())",
+                )
+                .bind(ws.account_id)
+                .bind(ws.user_id)
+                .bind(data),
+            )?;
+        }
+        super::keys::encrypt(env, &ws, extension, collection)?;
+        let plain = || -> Result<Vec<String>, String> {
+            env.scalar(
+                sqlx::query_scalar(
+                    "SELECT COALESCE(array_agg(data ->> 'text' ORDER BY data ->> 'text'), '{}') \
+                     FROM suggestion_decisions WHERE account_id = $1 AND data IS NOT NULL",
+                )
+                .bind(ws.account_id),
+            )
+        };
+        // A task may name a person.
+        let left = plain()?;
+        let expected: &[&str] = match collection {
+            "pages" => &[],
+            _ => &["Create task “Call Lee Park”", "Create task “Oil the gate”"],
+        };
+        expect(collection, &left, left == expected)?;
+        if collection == "pages" {
+            let note = json!({ "title": "Trip to Leeds", "body": "By train" });
+            decide(&ws, &proposed(&ws, "notes_create", &note)?, "reject")?;
+            expect("a refused note", plain()?, plain()?.is_empty())?;
+        }
+    }
     Ok(())
 }

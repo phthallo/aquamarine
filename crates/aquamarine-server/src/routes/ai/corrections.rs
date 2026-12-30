@@ -275,7 +275,9 @@ pub(super) async fn told(
     let account = by.0;
     let (family, verb) = tool.action.split_once('_').unwrap_or((&tool.action, ""));
     let own = !tool.remote && tool.extension.is_none();
-    let records = ["tasks", "events", "notes", "projects", "tags", "routines"];
+    let records = [
+        "tasks", "events", "notes", "projects", "tags", "routines", "facts",
+    ];
     let elsewhere = [super::browser::results::TOOL, super::fact_doubts::TOOL];
     if own && (!records.contains(&family) || elsewhere.contains(&tool.action.as_str())) {
         return Ok(None);
@@ -323,6 +325,17 @@ pub(super) async fn told(
                 let named = summary.split_once('“').and_then(|(_, s)| s.split_once('”'));
                 told.about.title = named.map(|(name, _)| name.to_string());
             }
+        }
+        (None, "facts") if own => {
+            told.of = "fact".to_string();
+            told.about.record = text("ref");
+            told.about.title = Some(text("name").unwrap_or_else(|| "you".into()));
+            let mut said = [text("value"), text("with")];
+            // Either of two that say the same can be the one that goes.
+            if tool.action == super::fact_tidy::MERGE {
+                said.sort_unstable();
+            }
+            fields = Map::from_iter([(verb.to_string(), json!(said))]);
         }
         (None, _) if own => {
             told.of = family.trim_end_matches('s').to_string();
@@ -823,6 +836,17 @@ pub(crate) async fn forget_collection(
         "calendar_events" => "event".to_string(),
         _ => format!("{extension}/{collection}"),
     };
+    // Those of facts name whom a fact is about, or who leads a project.
+    if collection == "people" {
+        sqlx::query(
+            "DELETE FROM suggestion_decisions WHERE account_id = $1 \
+             AND (data ->> 'of' = 'fact' OR starts_with(data ->> 'key', 'fact|')) \
+             AND COALESCE(data #>> '{about,record}', '') NOT IN ('me', 'user/' || user_id)",
+        )
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    }
     // Suggestions of a note about these are the note's words.
     sqlx::query("DELETE FROM suggestion_decisions WHERE account_id = $1 AND data ->> 'of' = $2")
         .bind(account)
@@ -900,7 +924,8 @@ fn candidates(rows: &[(String, Data)]) -> Vec<Candidate> {
                 found.push(rule(Scope::Title, Some(about), Map::new()));
             }
         }
-        if about.record.is_some() {
+        // What is not right of the member themselves is no record of a kind.
+        if about.record.is_some() && !data.of.is_empty() {
             let same = |other: &Data| {
                 other
                     .about
@@ -923,7 +948,7 @@ fn candidates(rows: &[(String, Data)]) -> Vec<Candidate> {
                 || TIMES.contains(&key.as_str())
                 || !(value.is_string() || value.is_array() || key == "priority")
                 || key == "change"
-                || data.of.is_empty()
+                || ["", "fact"].contains(&data.of.as_str())
             {
                 continue;
             }
@@ -965,8 +990,9 @@ async fn question(
         format!("{one}s")
     };
     Ok(match data.rule {
-        Some(Scope::Title) => {
-            quoted.map(|title| format!("Never suggest the {one} {title} again?"))
+        Some(Scope::Title) => quoted.map(|title| format!("Never suggest the {one} {title} again?")),
+        Some(Scope::Record) if data.of == "fact" => {
+            title.map(|title| format!("Never suggest a tidy-up of the facts about {title} again?"))
         }
         Some(Scope::Record) => {
             quoted.map(|title| format!("Never suggest a change to the {one} {title} again?"))

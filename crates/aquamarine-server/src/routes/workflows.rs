@@ -6682,14 +6682,14 @@ fn start_of_day(now: NaiveDateTime, zone: Tz) -> NaiveDateTime {
 }
 
 /// The runs, of `ai_runs`, whose tokens the monthly limit counts.
-const LIMITED: &str = "(workflow_id IS NOT NULL OR context ?| array['member_question', 'memory_tidy', 'note_conflicts', 'fact_look'])";
+const LIMITED: &str = "(workflow_id IS NOT NULL OR context ?| array['member_question', 'memory_tidy', 'note_conflicts', 'fact_look', 'fact_tidy'])";
 
 /// The runs the daily run limit counts, of `ai_runs`: workflow runs that
 /// reached a model and that the member did not start ("Run now", a try). One
 /// that "What's new" ended reached none. A look for a question about the
 /// member (`ai/member_questions.rs`) or a nightly look at their notes
 /// (`ai/line_changes.rs`) counts like one of them.
-const COUNTED_RUN: &str = "(workflow_id IS NOT NULL OR context ?| array['member_question', 'memory_tidy', 'note_conflicts', 'fact_look']) AND ai_provider_id IS NOT NULL \
+const COUNTED_RUN: &str = "(workflow_id IS NOT NULL OR context ?| array['member_question', 'memory_tidy', 'note_conflicts', 'fact_look', 'fact_tidy']) AND ai_provider_id IS NOT NULL \
      AND NOT context ?| array['asked', 'replay'] AND NOT context @? '$.whats_new.ended'";
 
 /// Whether the member's workflows have started their daily limit of runs
