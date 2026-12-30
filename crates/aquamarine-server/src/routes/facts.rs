@@ -954,9 +954,10 @@ pub(crate) struct OpenLine {
     pub(crate) told: Told,
     /// The last edit of its note.
     pub(crate) edited_at: NaiveDateTime,
+    /// The day it was written, where that was read, or that of the last edit.
+    pub(crate) said_on: NaiveDate,
     place: usize,
     quote: String,
-    said_on: NaiveDate,
     writer: Option<String>,
 }
 

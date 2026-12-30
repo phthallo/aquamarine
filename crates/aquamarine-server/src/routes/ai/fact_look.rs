@@ -133,7 +133,7 @@ pub(crate) async fn look(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         return Ok(());
     }
     let sent = sent(&mut conn, &member).await?;
-    let mut lines = gather(&mut conn, &member, Which::Since(from), sent, LINES).await?;
+    let mut lines = gather(&mut conn, &member, Which::Since(from, false), sent, LINES).await?;
     lines.truncate(fitting(lines.iter().map(size)));
     drop(conn);
     if lines.is_empty() {
@@ -207,8 +207,9 @@ fn fitting(sizes: impl Iterator<Item = usize>) -> usize {
 
 /// The lines that are looked for.
 enum Which<'a> {
-    /// Those written since then, in the notes that changed.
-    Since(NaiveDateTime),
+    /// Those written since then, in the notes that changed, and whether each has
+    /// the day it was written.
+    Since(NaiveDateTime, bool),
     /// All of these notes, each with the day it was written.
     Of(&'a [Uuid]),
 }
@@ -223,9 +224,9 @@ async fn gather(
     mut sent: HashSet<String>,
     most: usize,
 ) -> Result<Vec<OpenLine>, ApiError> {
-    let (from, only) = match which {
-        Which::Since(from) => (from, None),
-        Which::Of(pages) => (DateTime::UNIX_EPOCH.naive_utc(), Some(pages)),
+    let (from, dated, only) = match which {
+        Which::Since(from, dated) => (from, dated, None),
+        Which::Of(pages) => (DateTime::UNIX_EPOCH.naive_utc(), true, Some(pages)),
     };
     // Until the rules have read a note, nobody knows what they leave.
     let sources: Vec<Source> = sqlx::query_as(&format!(
@@ -248,10 +249,10 @@ async fn gather(
         let ids: Vec<Uuid> = sources.iter().map(|source| source.id).collect();
         before = texts_at(conn, &ids, from).await?;
     }
-    let dated = only.is_some();
+    let all = only.is_some();
     let notes = sources
         .into_iter()
-        .filter(|source| dated || before.contains_key(&source.id))
+        .filter(|source| all || before.contains_key(&source.id))
         .map(|source| {
             let note = Note {
                 id: source.id,
@@ -276,7 +277,7 @@ async fn gather(
             };
             for line in reading.open(new, &sent) {
                 // The same words in two notes are asked about once.
-                if dated || sent.insert(line.key.clone()) {
+                if all || sent.insert(line.key.clone()) {
                     found.push(line);
                 }
             }
@@ -494,17 +495,14 @@ pub(crate) async fn estimate(
     let lines = gather(
         &mut *conn,
         &member,
-        Which::Since(from),
+        Which::Since(from, true),
         HashSet::new(),
         most,
     )
     .await?;
     let sent = sent(conn, &member).await?;
     let first = time::date_in(from, member.zone);
-    let day = |line: &OpenLine| {
-        let day = time::date_in(line.edited_at, member.zone);
-        ((day - first).num_days(), size(line))
-    };
+    let day = |line: &OpenLine| ((line.said_on - first).num_days(), size(line));
     let unsent = lines.iter().filter(|line| !sent.contains(&line.key));
     let unsent = unsent.map(size).collect();
     Ok(Some(nights(
