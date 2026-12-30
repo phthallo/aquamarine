@@ -18,7 +18,6 @@ use aquamarine_core::estimate;
 use aquamarine_core::ink;
 use aquamarine_core::markdown::highlight;
 use aquamarine_core::memory;
-use aquamarine_core::note_agents;
 use aquamarine_core::note_search;
 use aquamarine_core::note_write::log;
 use aquamarine_core::people;
@@ -682,22 +681,11 @@ pub fn task_bias(
     }
 }
 
-/// The notes agents' rule passes (core `note_agents`), for a device that
-/// runs them on sealed notes. Each takes and answers JSON; input it can't
-/// read finds nothing.
+/// JSON that a function takes; input it can't read finds nothing.
 macro_rules! parsed {
     ($json:expr) => {
         serde_json::from_str($json).unwrap_or_default()
     };
-}
-
-/// `link_mentions`: `targets` is a JSON array of `Target`, `options` a
-/// `LinkOptions` object. Answers a JSON array of `LinkEdit`.
-#[wasm_bindgen]
-pub fn note_link_mentions(body: &str, targets: &str, options: &str) -> String {
-    let targets: Vec<note_agents::Target> = parsed!(targets);
-    let options: note_agents::LinkOptions = parsed!(options);
-    json!(note_agents::link_mentions(body, &targets, &options)).to_string()
 }
 
 /// `people::mentions`: `people` is a JSON array of `{id, names}`. Answers a
@@ -706,44 +694,6 @@ pub fn note_link_mentions(body: &str, targets: &str, options: &str) -> String {
 pub fn people_mentions(line: &str, people: &str) -> String {
     let people: Vec<people::Person> = parsed!(people);
     json!(people::mentions(line, &people)).to_string()
-}
-
-/// `stale_lines`: days are YYYY-MM-DD, `written_on` empty when unknown;
-/// `newer` is a JSON array of `Newer`. Answers a JSON array of `LineEdit`.
-#[wasm_bindgen]
-pub fn note_stale_lines(body: &str, written_on: &str, today: &str, newer: &str) -> String {
-    let Ok(today) = NaiveDate::parse_from_str(today, "%Y-%m-%d") else {
-        return "[]".into();
-    };
-    let written_on = NaiveDate::parse_from_str(written_on, "%Y-%m-%d").ok();
-    let newer: Vec<note_agents::Newer> = parsed!(newer);
-    json!(note_agents::stale_lines(body, written_on, today, &newer)).to_string()
-}
-
-/// `distil` over JSON arrays of `Daily` and `Topic`.
-#[wasm_bindgen]
-pub fn note_distil(daily: &str, topics: &str) -> String {
-    let daily: Vec<note_agents::Daily> = parsed!(daily);
-    let topics: Vec<note_agents::Topic> = parsed!(topics);
-    json!(note_agents::distil(&daily, &topics)).to_string()
-}
-
-/// A note's heading structure, or an empty string without one.
-#[wasm_bindgen]
-pub fn note_heading_signature(body: &str) -> String {
-    note_agents::heading_signature(body).unwrap_or_default()
-}
-
-/// The page template a note's headings make.
-#[wasm_bindgen]
-pub fn note_template_body(body: &str) -> String {
-    note_agents::template_body(body)
-}
-
-/// The share of `a`'s five-word runs that `b` has, from 0 to 1.
-#[wasm_bindgen]
-pub fn note_overlap(a: &str, b: &str) -> f64 {
-    note_agents::shingle_overlap(a, b)
 }
 
 /// The coloured runs of a fenced code block (markdown/highlight.rs) for

@@ -956,6 +956,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs/:id/forget_reply (Rust only: clears the reply of an ended "Ask about this" run; case `ai/runs-forget-reply`)
 - [x] POST /api/v1/ai/runs/:id/dismiss_question (Rust only: takes the run's question out of `GET /needs`, unanswered; case `working/finished-with-a-dismissed-question`)
 - [x] POST /api/v1/ai/runs/:id/tool_calls (Rust only: `{ calls: [{ id, name, arguments, step?, outputs? }] }`, 1 to 20, of a run a device drives, answered `{ results: [{ id, content, is_error }] }`. A run of steps takes a tool step's call alone, with `step` and `outputs`, checked against the saved step; cases `ai/workflows-device-loop`, `device/steps-run-on-device`)
+- [x] POST /api/v1/ai/runs/:id/sealed_changes (the app's session, where notes are end-to-end encrypted: `{ earlier, changes: [{ tool, page_id, parent_id, may_save, sealed }] }`, what a notes agent's rule pass found on this device; answers `{ actions, save }`; 409 `taken` when another device sent its changes first, `changed` when the agent has changes that this device didn't know of; an unknown field is refused; case `notes-agents/encrypted-notes-are-read-by-one-device-that-seals-its-changes`)
 - [x] POST /api/v1/ai/runs/:id/finish (Rust only: `{ reply, failed, error }` from the device that drove the run; case `ai/workflows-device-loop`)
 - [x] POST /api/v1/browser/tasks (full session; `{ prompt, sites?, canvas_id?, page_id? }`, answered 202 with the run, whose `browser` lists each site's state and last step; cases `browser/`. An ask's answer can suggest a task in a `browser_task` block, which starts nothing)
 - [x] POST /api/v1/browser/tasks/:id/pause (full session)
@@ -1983,7 +1984,9 @@ job or a device gets to it: one that was due while they were false is
 skipped and moves to its next time, with no run and no notification;
 `GET /workflows/due` likewise leaves out a device workflow they hold back
 and moves its due starts on (in a transaction of its own that locks the
-workflow row first), and its `claim` answers 409. They don't hold back a run
+workflow row first), and its `claim` answers 409. With `passes=1` from the
+app it also lists the notes agents' rule passes that wait for a device to read
+encrypted notes, each with its `pass`, without the runs named in `had`. They don't hold back a run
 the member asked for that waits to start (`workflow_requests`): like "Run
 now" it also ignores "Pause all" and a paused workflow. `GET /workflows/due`
 lists its device workflow first, `claim` gives the request before a due

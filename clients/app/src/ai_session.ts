@@ -17,7 +17,7 @@ import { fieldWord } from "./field_labels";
 
 // The agent's note writes this device builds and encrypts where notes are
 // end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
-export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_upsert", "notes_replace_section", "notes_update", "notes_add_results"]);
+export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_upsert", "notes_replace_section", "notes_update", "notes_add_results", "notes_replace_line"]);
 
 export type Verb = "apply" | "reject" | "undo";
 // "reopen": Undo on a dismiss, which puts the changes back to waiting.
@@ -889,7 +889,7 @@ export class AiSession {
   // A device run's change refused here because its note or record changed
   // after the run read it is asked for again once: accepting an earlier
   // change of the same run moves the time the server keeps for it.
-  private async accept(action: AiAction, earlier: ProposedRecord[] = [], waiting = false): Promise<AiAction> {
+  async accept(action: AiAction, earlier: ProposedRecord[] = [], waiting = false): Promise<AiAction> {
     const here = this.fromHere();
     try {
       return await this.acceptOnce(action, earlier, waiting);
@@ -971,7 +971,7 @@ export class AiSession {
   // the ones after it.
   async applyWaiting() {
     const { store } = this;
-    if (this.applying || !store.aiEnabled || !store.holdsNotesKey) return;
+    if (this.applying || !store.holdsNotesKey) return;
     this.applying = true;
     const generation = store.generation;
     const here = this.fromHere();

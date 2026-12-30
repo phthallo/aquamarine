@@ -3013,9 +3013,12 @@ fn fallback(now: &str) -> String {
 /// Pull requests agent is listed for a runner only, as no app reads GitHub; a
 /// run the member asked for is listed for an app too while no runner was seen
 /// in `DEVICE_SEEN_WITHIN`, so that the run says what it needs.
+/// With `passes=1` also the rule passes that wait for a device
+/// (`ai::device_passes`), but for the runs that `had` names, comma-separated.
 async fn due(
     ctx: Ctx<DeviceRunsController>,
     State(state): State<AppState>,
+    params: Params,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let now = time::now();
@@ -3078,6 +3081,15 @@ async fn due(
     for (id, name) in found {
         let since = since(&mut conn, id, ctx.zone).await?;
         out.push(json!({ "id": id.to_string(), "name": name, "since": since }));
+    }
+    if ctx.session.app()
+        && params
+            .get("passes")
+            .is_some_and(crate::preferences::boolean)
+    {
+        let had = params.text("had").split(',').map(str::to_string).collect();
+        let by = (ctx.account.id, ctx.user.id);
+        out.extend(super::ai::device_passes::waiting(&mut conn, by, &had, ctx.zone).await?);
     }
     Ok(Json(out))
 }
@@ -7859,6 +7871,22 @@ fn told_cause(error: &str, failure: Option<&Value>) -> String {
         Some(step) if step > 1 && failure["cause"].is_null() => format!("Step {step} stopped."),
         _ => workflow_steps::cause(error).to_string(),
     }
+}
+
+/// Tells the member of the changes of `run` that wait, for ones that came
+/// after it ended (`ai::device_passes`).
+pub(crate) async fn tell_of_late(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    let waits: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = $1 AND {})",
+        workflow_notices::waits_sql()
+    ))
+    .bind(run)
+    .fetch_one(&mut *conn)
+    .await?;
+    if waits {
+        count_and_notify(conn, run).await?;
+    }
+    Ok(())
 }
 
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
