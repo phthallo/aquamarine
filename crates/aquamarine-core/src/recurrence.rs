@@ -950,6 +950,8 @@ pub(crate) fn joined_days(
         ))
         .expect("a valid pattern")
     });
+    static BETWEEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bbetween\s+$").expect("a valid pattern"));
     let p = &*PATTERNS;
     let dashed = |days: &str| days.contains(['-', '–', '—']);
     let listed = |days: &str| !dashed(days) && !TO.is_match(days);
@@ -978,7 +980,8 @@ pub(crate) fn joined_days(
             let apart = LOOSE.captures(days.as_str()).is_some_and(|pair| {
                 DUE.is_match(&line[..whole.start()]) || pair.name("verb").is_some()
             });
-            !(possessive(line, whole.end()) || apart)
+            let between = BETWEEN.is_match(&line[..whole.start()]);
+            !(possessive(line, whole.end()) || apart || between)
         })
         .collect();
     let Some(&(whole, days)) = found.first() else {
