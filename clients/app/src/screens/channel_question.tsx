@@ -2,7 +2,8 @@ import { createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
 import type { Channels, Question, Refused, Reply, Standing, TaskChange } from "../channels";
 import { timeOf } from "../claims";
-import { fmtDay } from "../format";
+import { fmtDate, fmtFullDate, localDay } from "../format";
+import { todayOf } from "../needs";
 import { attempt } from "../notify";
 import { createPlace, LAST, PAST, questionKey } from "../one_place";
 import { QuestionLead } from "../one_place_links";
@@ -17,18 +18,21 @@ const OVER: Partial<Record<Question["state"], string>> = {
   withdrawn: "Withdrawn", expired: "No answer in 7 days", deleted: "The task was deleted", left: "The agent’s member left"
 };
 
-// "due Fri 8 → Mon 11, notes changed". The status and the column are one move.
+// "due date Fri 8 Jan → Mon 11 Jan, notes changed". The status and the column are one move.
 export function changeWords(store: Store, changes: TaskChange[]) {
   const of = (field: string) => changes.find((c) => c.field === field);
   const pair = (from: string, to: string) => `${from} → ${to}`;
   const project = (id: unknown) => (id ? store.projects.get(String(id))?.name ?? "another project" : "no project");
-  const day = (at: unknown) => (at ? fmtDay(String(at), store.today?.date) : "no date");
+  const day = (at: unknown) => {
+    const date = localDay(String(at));
+    return String(at).slice(0, 4) === todayOf(store).slice(0, 4) ? fmtDate(date) : fmtFullDate(date);
+  };
   const [title, due, status, column, paused, moved] = ["title", "due_on", "status", "board_column", "paused", "project_id"].map(of);
   const closed = (s: unknown) => (s === "wont_do" ? "Won’t do" : s === "done" ? COLUMNS[3]! : null);
   const place = (side: "from" | "to") => closed(status?.[side]) ?? (column ? COLUMNS[columnOf({ status: "inbox", board_column: Number(column[side]) } as Task)]! : status ? "open" : "");
   return [
     title && `title “${title.from}” → “${title.to}”`,
-    due && `due ${pair(day(due.from), day(due.to))}`,
+    due && (!due.from ? `due date added: ${day(due.to)}` : due.to ? `due date ${pair(day(due.from), day(due.to))}` : "due date removed"),
     (closed(status?.from) || closed(status?.to) || column) && pair(place("from"), place("to")),
     paused && (paused.to ? "paused" : "no longer paused"),
     moved && pair(project(moved.from), project(moved.to)),
