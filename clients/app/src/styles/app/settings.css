@@ -18,7 +18,7 @@
 /* The one width cap left on a screen: a row's label and its control drift
    about 1000px apart in a 1920px window, too far to read as a pair. A
    plain fieldset draws no box, so its children take the width. */
-.settings-body > .settings-panel > *, .settings-body > .settings-panel > fieldset.plain > * { max-width: 680px; }
+.settings-panel > *, .settings-panel > fieldset.plain > *, .settings-list { max-width: 680px; }
 /* The list is taller on e-ink, so it scrolls away with the page there. */
 :root[data-eink="on"] .settings-tabs { position: static; }
 /* Too narrow for the list beside the settings, or too short to show all of
