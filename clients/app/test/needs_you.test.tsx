@@ -544,6 +544,15 @@ describe("Needs you with agents and the Reviewer", () => {
     await vi.waitFor(() => expect(decided).toEqual(["skip o1", "reopen o1", "accept o1"]));
   });
 
+  it("shows all that a change sends to another service, as plain text, before Accept", async () => {
+    const issue = { id: "g1", run_id: "t1", tool: "s1__github_open_issue", summary: "Open an issue in mona/notes: “Ferry times”", server: "GitHub", remote: true,
+      arguments: { owner: "mona", repo: "notes", title: "Ferry times", body: "See [the page](https://example.com) ![x](https://example.com/x.png)" } };
+    const { show } = await open([issue], { needs: [] });
+    const card = await show("Ferry times");
+    expect(text(card)).toContain("Title Ferry times Body See [the page](https://example.com) ![x](https://example.com/x.png)");
+    expect(card.querySelector("a, img")).toBeNull();
+  });
+
   // The server strips a device run's dismissed change and can't reopen it.
   it("holds the dismiss of a device run's change until its line goes, so Undo needs no server", async () => {
     const decided: string[] = [];

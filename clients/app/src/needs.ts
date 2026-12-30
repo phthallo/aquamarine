@@ -25,13 +25,14 @@ export function proposalSets(store: Store): AiAction[][] {
   const sets = new Map<string, AiAction[]>();
   const hidden = laterDismissed();
   // A set's first change says whose it is, so those merged into it go last.
-  const proposals = store.ai.proposals.sort((a, b) => Number(!!mergedInto(a)) - Number(!!mergedInto(b)));
-  for (const action of [...store.ai.replies, ...proposals]) {
+  const proposals = store.ai.proposals.concat(store.ai.toServices).sort((a, b) => Number(!!mergedInto(a)) - Number(!!mergedInto(b)));
+  for (const action of proposals) {
     if (hidden.has(action.id)) continue;
     // A message to another person is always a card of its own.
     if (action.reply) { sets.set(action.id, [action]); continue; }
-    // A tuning proposal has no note to show in, so it always asks.
-    if (action.suggest_only && action.tool !== "workflows_tune") continue;
+    // A tuning proposal, and a change to another service, has no note to show
+    // in, so it always asks.
+    if (action.suggest_only && action.tool !== "workflows_tune" && !action.remote) continue;
     if (action.review?.held && !mergedInto(action)) continue;
     const key = setKey(action);
     sets.set(key, [...(sets.get(key) ?? []), action]);
@@ -53,7 +54,7 @@ const setKey = (action: AiAction) => mergedInto(action) ?? action.run_id ?? acti
 // Sets the Reviewer held back, one per run, shown when the member asks.
 export function heldSets(store: Store): AiAction[][] {
   const sets = new Map<string, AiAction[]>();
-  for (const action of store.ai.proposals) {
+  for (const action of store.ai.proposals.concat(store.ai.toServices)) {
     if (!action.review?.held || mergedInto(action) || action.suggest_only) continue;
     const key = action.run_id ?? action.id;
     sets.set(key, [...(sets.get(key) ?? []), action]);
@@ -107,7 +108,7 @@ export const takeBack = (store: Store, key: string) => store.snooze(snoozeKey(ke
 // How many cards are put off. A set decided in the AI bar meanwhile is not.
 export function putOffCount(store: Store) {
   const today = todayOf(store);
-  const sets = new Set(store.ai.proposals.concat(store.ai.replies).map((a) => cardKey.changes([a])));
+  const sets = new Set(store.ai.proposals.concat(store.ai.toServices).map((a) => cardKey.changes([a])));
   return Object.entries(store.snoozed).filter(([key, day]) => day > today && (!key.startsWith("changes:") || sets.has(key))).length;
 }
 
