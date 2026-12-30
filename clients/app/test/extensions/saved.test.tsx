@@ -22,6 +22,7 @@ import { inlineSandbox } from "../../src/extensions/sandbox";
 import { addressLine, keyOf } from "../../src/saved_address";
 import { answerForLinks, itemOf, markRead, readWaiting, savedBefore } from "../../src/saved";
 import SavedTools from "../../src/screens/saved_tools";
+import { takeFromBrowser } from "../../src/from_browser";
 import { saveFile } from "../../src/saved_files";
 import { joinSame } from "../../src/saved_join";
 import { forgetTexts, keepTexts } from "../../src/saved_offline";
@@ -754,6 +755,23 @@ describe("where notes are encrypted", () => {
     // The words are in the notes only, which the extension can't read.
     const found = async (query: string) => (await w.host.call("saved", "records.list", ["items", { query }]) as StoredRecord[]).map((r) => r.id).sort();
     expect([await found("moon pulls"), await found("sun pulls")]).toEqual([(await w.items()).map((i) => i.id).sort(), []]);
+  });
+
+  it("takes a page and words that the browser extension hands over, once, and tells the server neither", async () => {
+    const w = await workspace({ pages: { [TIDES]: page() }, encrypted: "with Saved" });
+    takeFromBrowser(w.store);
+    const hand = (sent: object, origin = location.origin) => dispatchEvent(new MessageEvent("message", { origin, data: { aquamarineCapture: { account: "a1", until: Date.now() + 5000, url: null, text: null, ...sent } } }));
+    hand({ id: "h1", url: TIDES }, "https://other.example");
+    hand({ id: "h2", url: TIDES, account: "a2" });
+    expect(w.chat.messages).toEqual([]);
+    hand({ id: "h3", url: TIDES });
+    hand({ id: "h3", url: TIDES });
+    hand({ id: "h4", text: "Neap tides" });
+    await vi.waitFor(async () => expect(await w.item()).toMatchObject({ url: TIDES, problem: "permission" }));
+    await vi.waitFor(() => expect(w.chat.messages.map((m) => !!m.written)).toEqual([true, true]));
+    await w.store.flush();
+    expect(w.read()).toEqual([]);
+    expect(JSON.stringify(w.server.state.requests)).not.toMatch(/tides\.example|Neap/);
   });
 
   it("asks a second member who signs in on the device, whose answer leaves the first one's", async () => {

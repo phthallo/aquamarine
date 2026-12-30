@@ -114,9 +114,10 @@ function preloadScreens(store: Store) {
 
 // Extensions start once the store is signed in to a workspace.
 async function startExtensions(store: Store) {
-  const [{ ExtensionHost }, { watchAutoEnable }] = await Promise.all([import("./extensions/host"), import("./extensions/auto_enable")]);
+  const [{ ExtensionHost }, { watchAutoEnable }, { takeFromBrowser }] = await Promise.all([import("./extensions/host"), import("./extensions/auto_enable"), import("./from_browser")]);
   const extensions = new ExtensionHost(store, { fs: localFs(), autoUpdate: true });
   watchAutoEnable(extensions);
+  takeFromBrowser(store);
   if (store.signedIn && store.hasWorkspace) extensions.load();
 }
 

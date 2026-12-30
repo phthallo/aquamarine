@@ -5,7 +5,7 @@ if (typeof importScripts === "function") importScripts("api.js", "connection.js"
 const MENU_ID = "aquamarine-capture";
 
 ext.runtime.onInstalled.addListener(async () => {
-  ext.contextMenus.create({ id: MENU_ID, title: "Send to Aquamarine", contexts: [ "selection", "link", "page" ] });
+  ext.contextMenus.create({ id: MENU_ID, title: "Send to Aquamarine", contexts: [ "selection", "link", "page", "image" ] });
   await scheduleSync();
 });
 
@@ -14,12 +14,15 @@ ext.runtime.onStartup?.addListener(() => AquamarineTasks.forgetOld());
 
 ext.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== MENU_ID) return;
-  await captureFromTab(tab, info.selectionText, info.linkUrl);
+  await askForScripting();
+  await captureFromTab(tab, info);
 });
 
 ext.commands.onCommand.addListener(async (command) => {
   if (command !== "capture-page") return;
+  const asked = askForScripting();
   const [ tab ] = await ext.tabs.query({ active: true, currentWindow: true });
+  await asked;
   if (tab) await captureFromTab(tab);
 });
 
@@ -49,6 +52,10 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sync().then(() => sendResponse({ ok: true })).catch((e) => sendResponse({ ok: false, error: e.message }));
     return true;
   }
+  if (message?.type === "save-page") {
+    savePage(message.tab).then((made) => sendResponse({ saved: !!made }), (e) => sendResponse({ error: e.message, signIn: e.signIn }));
+    return true;
+  }
   if (message?.type === "reschedule") {
     scheduleSync().then(() => sendResponse({ ok: true }));
     return true;
@@ -56,17 +63,93 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-async function captureFromTab(tab, selection, link) {
-  const title = (tab?.title || link || "Untitled").trim();
-  const url = link || tab?.url || "";
+async function captureFromTab(tab, { selectionText, linkUrl, srcUrl } = {}) {
   try {
-    const made = await AquamarineApi.createTask({ title: selection ? selection.trim().slice(0, 300) : title.slice(0, 300), notes: [ selection ? title : null, url ].filter(Boolean).join("\n") });
+    const made = await (selectionText?.trim() ? saveSelection(tab, selectionText.trim())
+      : linkUrl ? saveLink(tab, linkUrl)
+      : srcUrl ? savePicture(tab, srcUrl)
+      : savePage(tab));
     // Grey when the capture waits for the server.
     await AquamarineApi.badge("+1", made ? "#1b6e45" : "#5d6067", "Aquamarine");
     setTimeout(() => sync(), 1500);
   } catch (e) {
     await AquamarineApi.showFailure(e);
   }
+}
+
+// Lets the extension read the tab that the member saves. Called before
+// anything else is waited for, as a browser asks only straight after a click.
+const askForScripting = () => ext.permissions.request({ permissions: [ "scripting" ] }).catch(() => false);
+
+const taskFor = (title, ...notes) => ({ title: title.slice(0, 300), notes: notes.filter(Boolean).join("\n") });
+const titleOf = (tab) => (tab?.title || "Untitled").trim();
+
+async function savePage(tab) {
+  const page = await readTab(tab.id) ?? { url: tab.url, title: tab.title };
+  return orSignIn(AquamarineApi.savePage(page, taskFor(page.title?.trim() || page.url, page.url)));
+}
+const saveLink = (tab, url) => orSignIn(AquamarineApi.savePage({ url }, taskFor((tab?.title || url).trim(), url)));
+
+function saveSelection(tab, words) {
+  const from = pageLink(tab);
+  const lines = words.split(/\s*\n\s*/).map(shownAsWritten).join("\n").slice(0, ENTRY_CHARS - from.length).replace(/\\+$/, "");
+  return orSignIn(AquamarineApi.addEntry([ from, lines ].filter(Boolean).join("\n"), taskFor(words, titleOf(tab), tab?.url)));
+}
+async function savePicture(tab, address) {
+  if (!/^https?:/.test(address) || address.length > 2000) throw new Error("This picture has no address to keep.");
+  return orSignIn(AquamarineApi.addEntry([ pageLink(tab), `![](${linkTarget(address)})` ].filter(Boolean).join("\n"), taskFor(titleOf(tab), address)));
+}
+
+// A sign-in from before pages went to Saved.
+const orSignIn = (saving) => saving.catch((e) => {
+  throw e.status === 403 ? Object.assign(new Error("This sign-in can't save pages."), { signIn: true }) : e;
+});
+
+// The server takes 20,000 characters.
+const ENTRY_CHARS = 19000;
+// The words of a page add no links, tags or formatting to the note. The
+// workspace reads tags, highlights and comments before Markdown's escapes, so
+// those are written as entities (web_read/markdown.rs `escaped`).
+const ENTITIES = { "#": "&#35;", "=": "&#61;", "%": "&#37;", "&": "&amp;" };
+const withEntities = (text) => text.replace(/&(?=#?\w+;)|#(?=[\p{L}\p{N}_/-]*[\p{L}_])|=(?==)|%(?=%)/gu, (c) => ENTITIES[c]);
+const asLabel = (text) => withEntities(text).replace(/[\\`*_[\]<>|~!]/g, "\\$&");
+const shownAsWritten = (line) => withEntities(line)
+  .replace(/[\\`*[\]]|~(?=~)|<(?=[a-z/!])|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/giu, "\\$&")
+  .replace(/^(?=#{1,6}(\s|$)|>|\||[-+](\s|$)|-[-\s]*$|~)/, "\\")
+  .replace(/^(\d{1,9})(?=[.)](\s|$))/, "$1\\");
+// As the server writes one (web_read/markdown.rs `link_address`).
+const linkTarget = (url) => url.replace(/[()<>\s|\\[]|%(?=%)/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+const pageLink = (tab) => (/^https?:/.test(tab?.url ?? "") ? `[${asLabel(titleOf(tab).replace(/\s+/g, " ").slice(0, 120))}](${linkTarget(tab.url)})` : "");
+
+// What the server reads of a page (web_fetch.rs MAX_BYTES).
+const PAGE_BYTES = 1_000_000;
+// The page as the member sees it. Null without the permission, and where the
+// browser lets no extension read.
+async function readTab(tabId) {
+  try {
+    const [ { result } ] = await ext.scripting.executeScript({ target: { tabId }, func: readPage });
+    if (!result) return null;
+    const bytes = new TextEncoder().encode(result.html);
+    return { ...result, html: new TextDecoder().decode(bytes.subarray(0, PAGE_BYTES)) };
+  } catch {
+    return null;
+  }
+}
+// Runs in the page. Leaves out what is no text of the page, so that a long
+// one fits, what the page hides, and fields, which hold what the member typed.
+function readPage() {
+  if (!/html/.test(document.contentType)) return null;
+  const page = document.implementation.createHTMLDocument("").importNode(document.documentElement, true);
+  const copies = page.querySelectorAll("body *");
+  const hidden = [];
+  for (const [ i, element ] of document.documentElement.querySelectorAll("body *").entries()) {
+    const { display, visibility } = getComputedStyle(element);
+    if (display === "none" && element.localName !== "script") hidden.push(copies[i]);
+    else if (visibility !== "visible") hidden.push(...[ ...copies[i].childNodes ].filter((node) => node.nodeType === Node.TEXT_NODE));
+  }
+  for (const node of hidden) node.remove();
+  for (const element of page.querySelectorAll("script:not([type='application/ld+json' i]), style, noscript, template, svg, img, picture, video, audio, canvas, iframe, object, input, textarea, select, [contenteditable]:not([contenteditable='false' i]), [role='textbox' i]")) element.remove();
+  return { url: location.href, title: document.title, html: page.outerHTML };
 }
 
 // The sync interval is a workspace preference, so the alarm follows it.
