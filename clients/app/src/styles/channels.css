@@ -151,3 +151,5 @@
   .chip.message-task, .message-replies, .channel-to, .thread-fields > .member-picker { min-height: 44px; }
   .channel-to { min-width: 44px; }
 }
+/* Room to scroll the last card's buttons out from under New messages. */
+.channel-talk:has(> .channel-newer) > .channel-log { padding-bottom: 60px; }
