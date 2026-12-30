@@ -12,7 +12,7 @@ import { COARSE, useMedia } from "~/ui/responsive";
 import { Tabs } from "~/ui/tabs";
 import { WhoPicture } from "~/ui/who";
 import { channelPanel } from "../channel_panel";
-import { channelsOf, GENERAL, MAX_CHARS, type Author, type Brief, type Channel, type Channels, type Mentionable, type Message, type MessageTask, type Question, type Row, type Unsent, type Waiting, type WaitingAgent } from "../channels";
+import { channelsOf, GENERAL, MAX_CHARS, type Author, type Brief, type Channel, type Channels, type Mentionable, type Message, type MessageTask, type Question, type Row, type Unsent, type Waiting } from "../channels";
 import { claimOf, timeOf, watchClaims } from "../claims";
 import { followBottom } from "../follow_bottom";
 import { dayLabel } from "../format";
@@ -29,7 +29,7 @@ import { CaretMenu, stepIndex } from "./caret_menu";
 import { askWord, QuestionCard, standingFrom, WhereItStands } from "./channel_question";
 import { deckOf, planItem, workItem, type Item, type Kind } from "../channel_sets";
 import { DecidedInChannel, PlanView, WaitingCard } from "./channel_cards";
-import { AgentsButton } from "./channel_agents";
+import { AgentsButton, AgentsLine } from "./channel_agents";
 import { LoadState } from "./load_state";
 import type { Nav } from "./shell";
 import { GivenLine, moveWithUndo, TaskViews } from "./views";
@@ -222,7 +222,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
           <Show when={board()} fallback={
             <Show when={props.channel.on} fallback={off()}>
               <Talk store={props.store} channels={props.channels} channel={props.id} thread={null} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} onConnect={props.channel.read_only ? undefined : connect} />
-              <p class="channel-waiting">{!props.channel.read_only && !store().offline && people()?.waiting?.map((a) => waitsText(a, store())).join(". ")}</p>
+              <p class="channel-waiting"><Show when={!props.channel.read_only && !store().offline && people()}>{(people) => <AgentsLine store={props.store} channels={props.channels} channel={props.channel} people={people()} />}</Show></p>
               <Write store={props.store} channels={props.channels} channel={props.channel} thread={null} mention={people()?.mention ?? []} />
             </Show>
           }>
@@ -267,13 +267,6 @@ function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Ch
       </Show>
     </aside>
   );
-}
-
-function waitsText(agent: WaitingAgent, store: Store) {
-  const n = agent.subagents.length;
-  const kinds = [...new Set(agent.subagents)].filter(Boolean).join(", ");
-  const whose = agent.user_id === store.me?.user.id ? "" : ` for ${agent.member}`;
-  return `${agent.name}${whose} is waiting${n ? `, ${n} subagent${n > 1 ? "s" : ""}${kinds && `: ${kinds}`}` : ""}`;
 }
 
 // What a task's thread is about: its title, its column and who has it.

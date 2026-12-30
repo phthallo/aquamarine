@@ -1,5 +1,6 @@
 // The agents of a channel, behind one button in its head: what each does now,
-// the subagents it runs, and which one is the orchestrator.
+// the subagents it runs, and which one is the orchestrator. And the line above the
+// writing box that says it in short.
 import { Bot } from "lucide-solid";
 import { createComputed, createEffect, createMemo, createResource, createSignal, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
@@ -12,6 +13,7 @@ import { WorkList } from "~/ui/work-row";
 import type { Channel, Channels, OwnOrchestrators, People, Question, Subagent } from "../channels";
 import { allClaims, timeOf } from "../claims";
 import { attempt } from "../notify";
+import { projectTasks } from "../project_tasks";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import { agentKey, OrchestratorPicker, signedOut } from "./orchestrator_picker";
@@ -55,6 +57,27 @@ function useDoing(props: About) {
     if (!store().offline && props.people.waiting?.some(same)) return { is: "waits", text: "Waiting" };
     return { is: "here", text: row.at ? `Last here ${timeOf(row.at, store(), now())}` : null };
   };
+}
+
+// Above the writing box. What waits for this member has its own card, and is
+// left out. Nothing announces it.
+export function AgentsLine(props: About) {
+  const store = useStore(props.store);
+  const doing = useDoing(props);
+  const line = createMemo(() => {
+    const all = rowsOf(props.people).map((row) => ({ row, is: doing(row) }));
+    const works = all.filter((a) => a.is.is === "works");
+    const [one, ...more] = works.length ? works : all.filter((a) => a.is.is === "waits" || a.is.is === "asks-other");
+    if (!one) return null;
+    if (more.length) return { text: `${more.length + 1} agents are ${works.length ? "working" : "waiting"}` };
+    const { row, is } = one;
+    const name = `${row.name}${row.member && row.user_id !== store().me?.user.id ? ` for ${row.member}` : ""}`;
+    if (!works.length) return { text: `${name} is waiting` };
+    const { open, done } = projectTasks(store(), props.channel.project_id ?? "");
+    const finished = done.filter((t) => t.status === "done").length;
+    return { text: `${name} is working on “${is.text}”`, tasks: props.channel.project_id && `, ${finished} of ${open.length + finished} tasks done` };
+  });
+  return <Show when={line()}>{(line) => <><span>{line().text}</span><span>{line().tasks}</span></>}</Show>;
 }
 
 export function AgentsButton(props: Props) {
