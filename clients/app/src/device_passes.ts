@@ -12,7 +12,8 @@ import { isNote } from "./page_kind";
 import { derivedFields } from "./markdown";
 import { titleDay } from "./format";
 import { dayOf } from "./zone";
-import { wasmRuns } from "./wasm_runs";
+import { nextTask } from "./next_task";
+import { notePass } from "./wasm_runs";
 
 export type Pass = NonNullable<DueWorkflow["pass"]>;
 interface Proposal { tool: string; args: Record<string, unknown>; summary: string; may_save: boolean }
@@ -21,6 +22,7 @@ interface Proposal { tool: string; args: Record<string, unknown>; summary: strin
 // nothing, which the server is not told of, is not looked at again.
 const KEY = "aquamarine.passes-had";
 const KEPT = 50;
+const READ_AT_ONCE = 200;
 export function hadPasses(): string[] {
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "[]");
@@ -66,7 +68,10 @@ async function findings(store: Store, due: DueWorkflow, pass: Pass): Promise<Pro
   const zone = store.timezone;
   const notes = [];
   const templates: string[] = [];
-  for (const page of store.pages.values()) {
+  let read = 0;
+  for (const page of [...store.pages.values()]) {
+    // Lets the page draw between.
+    if (++read % READ_AT_ONCE === 0) await new Promise<void>((done) => nextTask(done));
     if (!isNote(page) || page.archived_at || page.draft || page.locked || typeof page.body !== "string") continue;
     if (page.template) { templates.push(page.body); continue; }
     if (isLocal(page.id)) continue;
@@ -90,7 +95,7 @@ async function findings(store: Store, due: DueWorkflow, pass: Pass): Promise<Pro
     people: known, projects,
     earlier: pass.earlier.map(({ tool, arguments: args, waiting, at }) => ({ tool, arguments: args, waiting, at: instant(at) }))
   };
-  return JSON.parse((await wasmRuns()).note_pass(pass.tool, JSON.stringify(opened)));
+  return JSON.parse(await notePass(pass.tool, JSON.stringify(opened)));
 }
 
 async function sealed(sealing: Sealing, { tool, args, summary, may_save }: Proposal) {
