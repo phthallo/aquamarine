@@ -103,18 +103,38 @@ const FROM: &str = "channel_questions q JOIN channel_messages m ON m.id = q.mess
      LEFT JOIN tasks t ON t.id = m.task_id AND t.account_id = q.account_id \
      LEFT JOIN channel_messages a ON a.id = q.answer_id";
 
+/// That notes of the workspace of row `row` are not encrypted, as channels are off
+/// then.
+pub(super) fn readable_sql(row: &str) -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM extension_installs i \
+           WHERE i.account_id = {row}.account_id AND i.extension_id = '{CORE}' \
+           AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)"
+    )
+}
+
 /// The questions that wait for member `$2` of workspace `$1` in Needs you
 /// (`needs.rs`), as `q` and its message `m`: what follows FROM. No other member
 /// has them there. None waits while notes are encrypted, as channels are off then.
 pub(in crate::routes) fn needs_sql() -> String {
     format!(
-        "{FROM} WHERE q.account_id = $1 AND q.for_id = $2 AND q.kind = 'question' \
-         AND (q.for_client = '' OR q.asked_at <= now() AT TIME ZONE 'UTC' - interval '10 minutes') \
-         AND q.answer_id IS NULL AND q.ended_at IS NULL \
-         AND {} = 'waiting' AND NOT EXISTS (SELECT 1 FROM extension_installs i \
-           WHERE i.account_id = q.account_id AND i.extension_id = '{CORE}' \
-           AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)",
-        state()
+        "{} AND (q.for_client = '' \
+           OR q.asked_at <= now() AT TIME ZONE 'UTC' - interval '10 minutes')",
+        waits_sql("question")
+    )
+}
+
+/// The plans with a step that waits for that member, in the same form.
+pub(in crate::routes) fn plans_sql() -> String {
+    waits_sql("plan")
+}
+
+fn waits_sql(kind: &str) -> String {
+    format!(
+        "{FROM} WHERE q.account_id = $1 AND q.for_id = $2 AND q.kind = '{kind}' \
+         AND q.answer_id IS NULL AND q.ended_at IS NULL AND {} = 'waiting' AND {}",
+        state(),
+        readable_sql("q")
     )
 }
 
@@ -321,6 +341,40 @@ pub(super) async fn hand_over(
     Ok(())
 }
 
+/// The plans that wait for the member `viewer`, by their channel, the longest
+/// waiting first.
+pub(in crate::routes) async fn plans(
+    conn: &mut PgConnection,
+    account: Uuid,
+    viewer: Uuid,
+    zone: Tz,
+) -> Result<HashMap<Uuid, Vec<Value>>, sqlx::Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(&format!("SELECT q.message_id FROM {}", plans_sql()))
+        .bind(account)
+        .bind(viewer)
+        .fetch_all(&mut *conn)
+        .await?;
+    let found: Vec<Question> = sqlx::query_as(&rows(
+        "WHERE q.account_id = $1 AND q.message_id = ANY($2) ORDER BY q.asked_at, m.id",
+    ))
+    .bind(account)
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    let mut plans: HashMap<Uuid, Vec<Value>> = HashMap::new();
+    for plan in found.iter().filter(|q| q.state == "waiting") {
+        let of = plans.entry(plan.channel_id).or_default();
+        of.push(plan.json(viewer, zone));
+    }
+    Ok(plans)
+}
+
+/// That the app of member `$n` has question `q`: another member's agent's plan is
+/// only a message to it.
+fn has_card(n: u8) -> String {
+    format!("(q.kind <> 'plan' OR q.for_id = ${n})")
+}
+
 /// The questions among the messages `ids`, for the app of `viewer`.
 pub(in crate::routes) async fn among(
     conn: &mut PgConnection,
@@ -332,12 +386,15 @@ pub(in crate::routes) async fn among(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let found: Vec<Question> =
-        sqlx::query_as(&rows("WHERE q.account_id = $1 AND q.message_id = ANY($2)"))
-            .bind(account)
-            .bind(ids)
-            .fetch_all(conn)
-            .await?;
+    let found: Vec<Question> = sqlx::query_as(&rows(&format!(
+        "WHERE q.account_id = $1 AND q.message_id = ANY($2) AND {}",
+        has_card(3)
+    )))
+    .bind(account)
+    .bind(ids)
+    .bind(viewer)
+    .fetch_all(conn)
+    .await?;
     Ok(found.iter().map(|q| (q.id, q.json(viewer, zone))).collect())
 }
 
@@ -1194,10 +1251,11 @@ async fn index(
     refuse_encrypted(&mut conn, ctx.account.id).await?;
     let waiting = format!("{} = 'waiting'", state());
     let found: Vec<Question> = sqlx::query_as(&rows(&format!(
-        "WHERE q.account_id = $1 AND {} AND ({waiting} OR q.changed_at > $3 \
+        "WHERE q.account_id = $1 AND {} AND {} AND ({waiting} OR q.changed_at > $3 \
            OR (a.author_id = $2 AND q.given_at IS NULL)) \
          ORDER BY q.changed_at DESC LIMIT {LISTED}",
-        shown()
+        shown(),
+        has_card(2)
     )))
     .bind(ctx.account.id)
     .bind(ctx.user.id)
