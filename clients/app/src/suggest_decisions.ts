@@ -192,6 +192,13 @@ export function dismissedElsewhere(store: Store, account?: string): Accessor<Sug
   return () => peopleEntry(store, account).list();
 }
 
+// The same once the server's list is in, or can't be read.
+export async function elsewhereRead(store: Store): Promise<SuggestionDecision[]> {
+  const e = peopleEntry(store);
+  await e.reading;
+  return e.list();
+}
+
 type Data = NonNullable<SuggestionDecision["data"]>;
 
 // Starts the key of a line that Capture made a task from and Undo took back.

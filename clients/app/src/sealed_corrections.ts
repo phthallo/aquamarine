@@ -3,14 +3,16 @@
 // apart for a note that isn't there, and holds each new change against them.
 import type { AiAction, SuggestionDecision } from "./types";
 import type { Store } from "./store";
-import { decisionsRead, dismissedElsewhere, readAgain, recordDecision } from "./suggest_decisions";
+import { decisionsRead, elsewhereRead, readAgain, recordDecision } from "./suggest_decisions";
 import { isRefused } from "./suggest_subject";
 import { correction_asked } from "./wasm/aquamarine_wasm.js";
 import { wasmReady } from "./wasm";
 
 const SAID = ["title", "body", "text", "heading", "section", "entries"];
 
-function told(action: AiAction) {
+type Change = Pick<AiAction, "tool" | "arguments" | "summary">;
+
+function told(action: Change) {
   const { tool, arguments: args } = action;
   const text = (key: string) => (typeof args[key] === "string" ? (args[key] as string).trim() : "");
   const creates = tool === "notes_create";
@@ -28,7 +30,7 @@ function told(action: AiAction) {
 }
 
 // The note of a change that names a day.
-const pageOf = (store: Store, action: AiAction, page: string | null) =>
+const pageOf = (store: Store, action: Change, page: string | null) =>
   page ?? (typeof action.arguments.date === "string" ? store.pageByTitle(action.arguments.date)?.id ?? null : null);
 
 export async function keepRefused(store: Store, action: AiAction) {
@@ -43,11 +45,10 @@ export async function keepRefused(store: Store, action: AiAction) {
 
 // Whether the member refused `action` before, and `prompt`, what they typed for
 // it, doesn't ask for it now.
-export async function wasRefused(store: Store, action: AiAction, prompt: string): Promise<boolean> {
+export async function wasRefused(store: Store, action: Change, prompt: string): Promise<boolean> {
   const { page, kind, data } = told(action);
   const at = pageOf(store, action, page);
-  dismissedElsewhere(store)();
-  const [rows] = await Promise.all([at ? decisionsRead(store, at) : ([] as SuggestionDecision[]), wasmReady]);
+  const [rows, elsewhere] = await Promise.all([at ? decisionsRead(store, at) : ([] as SuggestionDecision[]), elsewhereRead(store), wasmReady]);
   const proposed = { kind, ...data };
-  return isRefused(rows, dismissedElsewhere(store)(), proposed) && !(prompt && correction_asked(prompt, JSON.stringify(proposed)));
+  return isRefused(rows, elsewhere, proposed) && !(prompt && correction_asked(prompt, JSON.stringify(proposed)));
 }
