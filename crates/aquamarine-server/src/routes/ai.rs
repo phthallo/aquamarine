@@ -23,6 +23,7 @@ mod checks;
 mod clock_words;
 mod context;
 mod decision;
+mod device_asks;
 pub(crate) mod device_passes;
 pub mod endpoint;
 pub(crate) mod etiquette;
@@ -100,6 +101,7 @@ pub fn router() -> Router<AppState> {
         .merge(runs::router())
         .merge(actions::router())
         .merge(device_passes::router())
+        .merge(device_asks::router())
         .merge(left_off::router())
         .merge(member_questions::router())
         .merge(browser::router())

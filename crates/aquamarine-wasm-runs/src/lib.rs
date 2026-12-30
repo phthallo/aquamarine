@@ -3,7 +3,7 @@
 //! that no start of the app loads it. Values are JSON; input that can't be
 //! read finds nothing.
 use aquamarine_core::browser_task::{self, driver::Driver, results, turn};
-use aquamarine_core::note_agents::passes;
+use aquamarine_core::note_agents::{in_place, passes};
 use serde_json::{Value, json};
 use wasm_bindgen::JsError;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -69,4 +69,36 @@ pub fn note_pass(tool: &str, opened: &str) -> String {
 #[wasm_bindgen]
 pub fn note_replace_line(body: &str, line: &str, text: &str) -> Result<String, JsError> {
     passes::replace_line(body, line, text).map_err(JsError::new)
+}
+
+/// `in_place::selection`: the lines of blocks `from` to `to` of `body`.
+/// Fails with why there are none.
+#[wasm_bindgen]
+pub fn ask_selection(body: &str, from: usize, to: usize) -> Result<String, JsError> {
+    in_place::selection(body, from, to).map_err(JsError::new)
+}
+
+/// `in_place::prompt`: what an agent asked about `lines` is told after its
+/// instructions. An empty `ask` is none.
+#[wasm_bindgen]
+pub fn ask_prompt(title: &str, id: &str, ask: &str, lines: &str) -> String {
+    in_place::prompt(title, id, Some(ask).filter(|a| !a.is_empty()), lines)
+}
+
+/// `in_place::changed`: fails with why the agent can't propose the change.
+#[wasm_bindgen]
+pub fn ask_changed(
+    body: &str,
+    lines: &str,
+    tool: &str,
+    line: &str,
+    text: &str,
+) -> Result<String, JsError> {
+    in_place::changed(body, lines, tool, (line, text)).map_err(JsError::new)
+}
+
+/// `in_place::insert_after`: fails with why the text can't be added.
+#[wasm_bindgen]
+pub fn note_insert_after(body: &str, after: &str, text: &str) -> Result<String, JsError> {
+    in_place::insert_after(body, after, text).map_err(JsError::new)
 }
