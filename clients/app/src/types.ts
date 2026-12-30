@@ -222,6 +222,8 @@ export interface Project {
   position?: number;
   archived_at?: string | null;
   updated_at?: string;
+  // Sent with a project that an import makes; the server never answers it.
+  imported?: boolean;
 }
 
 export type PageKind = "page" | "folder" | "section" | "canvas";
