@@ -63,6 +63,7 @@ mod zones;
 
 pub use error::ApiError;
 pub use push::warn_of_settings as warn_of_push_settings;
+pub use routes::live::close_streams;
 
 #[derive(Clone)]
 pub struct AppState {
