@@ -897,7 +897,7 @@ pub(crate) fn joined_days(
 ) -> Option<JoinedDays> {
     static ONE_OFF: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)\b(?:conf(?:erence)?|convention|expo|camp(?:ing)?|bootcamp|trip|flights?|worked|was|were|tour|cruise|holidays?|vacation|away|(?:days?|time)\s+off|off\s+work|offsite|retreat|festival|fair|hackathon|sprint|workshop|course|training|summit|seminar|visit(?:ing)?|stay(?:ing)?|hotel|airbnb|exams?|finals|midterms|tests|interviews|open|opens|opening|hours|closed|available|free|cancell?ed)\b|\b(?:next|this|coming)\s+$",
+            r"(?i)\b(?:conf(?:erence)?|convention|expo|camp(?:ing)?|bootcamp|trip|flights?|worked|was|were|tour|cruise|holidays?|vacation|away|(?:days?|time)\s+off|off\s+work|offsite|retreat|festival|fair|hackathon|sprint|workshop|course|training|summit|seminar|mocks|placement|induction|jury|on\s+call|work\s+experience|(?:annual|sick|study|on)\s+leave|visit(?:ing)?|stay(?:ing)?|hotel|airbnb|exams?|finals|midterms|tests|interviews|open|opens|opening|hours|closed|available|free|cancell?ed)\b|\b(?:next|this|coming)\s+$",
         )
         .expect("a valid pattern")
     });

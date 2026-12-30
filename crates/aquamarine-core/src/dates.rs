@@ -1795,6 +1795,12 @@ mod tests {
             ),
             ("camp mon-fri 12 jan", "camp mon-fri", date(2027, 1, 12)),
             (
+                "annual leave mon-fri 9am",
+                "annual leave mon-fri",
+                date(2026, 11, 9),
+            ),
+            ("on call mon-sun 9am", "on call mon-sun", date(2026, 11, 9)),
+            (
                 "finish essay between friday and tuesday",
                 "finish essay between friday and tuesday",
                 date(2026, 11, 6),
