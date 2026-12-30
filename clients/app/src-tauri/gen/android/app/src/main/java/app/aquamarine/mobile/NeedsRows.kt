@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 // A line of the Needs you widget, as kept in NeedsStore's state.
 class NeedsRow(val json: JSONObject) {
-  // The run, task or workflow it is about.
+  // The run, task, question or workflow it is about.
   val id: String = json.optString("id")
   // Changes with the proposed changes in it, so that a tap decides only what the row showed.
   val version: String = json.optString("version")
@@ -144,11 +144,19 @@ object NeedsRows {
     return when (item.optString("kind")) {
       "changes" -> changes(item)
       "question" -> row(id, NeedsRow.OPEN, item.optJSONObject("question")?.text("text").orEmpty()) { put("label", "question") }
+      // It opens at the question in its thread.
+      "channel_question" -> row(id, NeedsRow.OPEN, item.optJSONObject("question")?.text("text").orEmpty()) {
+        val asked = item.optJSONObject("channel_question")
+        put("label", "question").put("open", channel(asked?.text("channel"), asked?.text("thread") ?: id))
+      }
       "paused" -> label("paused")
       "capped" -> label("limit")
       else -> null
     }
   }
+
+  private fun channel(channel: String?, thread: String) =
+    if (channel != null && (channel == "general" || isId(channel)) && isId(thread)) "channels/$channel/thread/$thread" else ""
 
   private fun open(task: String) = if (isId(task)) "task/$task" else ""
 
