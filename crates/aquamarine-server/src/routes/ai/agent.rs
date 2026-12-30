@@ -56,8 +56,8 @@ use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
     actions, ask, changes_since, corrections, executor, existing_records, extension_tools,
-    fixed_step, left_off, mail, meeting_notes, member_memory, member_rules, near_tasks, relied,
-    same_section, servers, sign_in_offer, step, whats_new, workflow_draft, workspace,
+    fixed_step, left_off, mail, meeting_notes, member_memory, member_rules, near_tasks, own_style,
+    relied, same_section, servers, sign_in_offer, step, whats_new, workflow_draft, workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -331,11 +331,11 @@ pub(crate) async fn forget_sealed_text(
     .execute(&mut *conn)
     .await?;
     sqlx::query(
-        "UPDATE ai_runs SET context = context - $2::text \
-         WHERE id = $1 AND status <> 'running' AND context ? $2",
+        "UPDATE ai_runs SET context = context - $2 \
+         WHERE id = $1 AND status <> 'running' AND context ?| $2",
     )
     .bind(run)
-    .bind(near_tasks::KEY)
+    .bind([near_tasks::KEY, own_style::KEY])
     .execute(&mut *conn)
     .await?;
     let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
@@ -2133,6 +2133,10 @@ impl Calls<'_> {
             }
             settled.extend(results);
         }
+        // Written again or not, no draft is lost.
+        while let Some(call) = self.seen.styles.take_left() {
+            settled.extend(self.answer(vec![&call]).await?);
+        }
         self.seen.settling = false;
         Ok(settled)
     }
@@ -2150,6 +2154,7 @@ impl Calls<'_> {
         // From here on, a `call_tool` is the call of the tool it names.
         let made: Vec<Call> = made.into_iter().map(|c| self.tools.meant(c)).collect();
         self.seen.near.next_turn();
+        self.seen.styles.next_turn();
         self.seen.turn = made
             .iter()
             .filter(|call| call.name == "tasks_create")
@@ -2311,6 +2316,10 @@ impl Calls<'_> {
                 }
                 self.seen
                     .near
+                    .store(&mut *pool.acquire().await?, run.id)
+                    .await?;
+                self.seen
+                    .styles
                     .store(&mut *pool.acquire().await?, run.id)
                     .await?;
                 if capture || unattended {
@@ -2865,7 +2874,7 @@ async fn settle_row(pool: &PgPool, run: &Run) -> Result<Vec<Value>, Stop> {
         .await?;
     let mut shown = workspace::array(Some(&blocks));
     let mut seen = Seen::of(run);
-    if !seen.near.waits() {
+    if !seen.near.waits() && !seen.styles.waits() {
         return Ok(shown);
     }
     seen.outside_stored = Outside::of_context(&run.context);
@@ -4730,7 +4739,7 @@ async fn handle(
 ) -> Result<Value, Stop> {
     let save = save.then_some(pool);
     let mut acquired = pool.acquire().await?;
-    let conn = &mut *acquired;
+    let mut conn = &mut *acquired;
     let Some(tool) = tools.find(&call.name) else {
         return Ok(result(
             &call.id,
@@ -4840,6 +4849,15 @@ async fn handle(
     }
     if let Some(refused) = tool.input_refused(&input) {
         return Ok(result(&call.id, refused, true));
+    }
+    if own_style::writes_to_people(tool) && !seen.settling && !seen.step {
+        // Nothing is held while another service answers.
+        drop(acquired);
+        if let Some(told) = seen.styles.hold(pool, tools, tool, call).await {
+            return Ok(result(&call.id, told, true));
+        }
+        acquired = pool.acquire().await?;
+        conn = &mut *acquired;
     }
     if tool.server.is_none() && tool.name == changes_since::TOOL {
         let (text, error) = changes_since::answer(conn, ws, run.id, tools, &input).await?;
@@ -7058,6 +7076,7 @@ struct Seen {
     /// The call is a workflow's tool step that its owner filled in.
     typed_step: bool,
     near: near_tasks::Seen,
+    styles: own_style::Styles,
     /// The calls are those that the model never came back to ([`Calls::settle`]).
     settling: bool,
     /// The input of each `tasks_create` of the turn being answered.
@@ -7110,6 +7129,7 @@ impl Seen {
             quick: kept(run, "device_quick_lines"),
             off_hours: kept(run, "device_off_hours"),
             near: near_tasks::Seen::of_context(&run.context),
+            styles: own_style::Styles::of_context(&run.context),
             saved_after_read: saved
                 .and_then(|s| s["count"].as_u64())
                 .and_then(|n| usize::try_from(n).ok())
