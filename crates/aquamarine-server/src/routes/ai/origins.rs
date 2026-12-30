@@ -421,11 +421,14 @@ pub(super) async fn remember(conn: &mut PgConnection, by: By, found: Vec<Origin>
 
 async fn keep(conn: &mut PgConnection, by: By, origin: Origin) -> Result<(), sqlx::Error> {
     for name in &origin.names {
-        // A later answer can say less, such as a comment's.
+        // A later answer can say less, such as a comment's. Two services that
+        // are not listed can link one page: the parts of one don't go with
+        // the name of the other.
         sqlx::query(
             "INSERT INTO ai_run_origins (ai_run_id, named, service, source, read_at) \
              VALUES ($1, $2, $3, $4, $5) ON CONFLICT (ai_run_id, named, service) DO UPDATE \
-             SET source = ai_run_origins.source || EXCLUDED.source, read_at = EXCLUDED.read_at",
+             SET source = ai_run_origins.source || EXCLUDED.source, read_at = EXCLUDED.read_at \
+             WHERE ai_run_origins.source ->> 'name' = EXCLUDED.source ->> 'name'",
         )
         .bind(by.run)
         .bind(sources::hashed(by.user, name))
@@ -466,7 +469,7 @@ pub(super) async fn find(
             "SELECT service, source FROM ai_run_origins WHERE named = ANY($2) AND ai_run_id IN (\
              SELECT id FROM ai_runs WHERE conversation_id = \
               (SELECT conversation_id FROM ai_runs WHERE id = $1)) \
-             ORDER BY service = 'gmail', read_at DESC LIMIT 1",
+             ORDER BY service = 'gmail', service = '', read_at DESC LIMIT 1",
         )
         .bind(by.run)
         .bind(&hashes)
