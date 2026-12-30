@@ -7,11 +7,12 @@ import type { Store } from "./store";
 import type { TrayAnswer } from "./screens/today_tray";
 import type { TrayOffer } from "./extensions/host";
 import type { Finished, Question } from "./channels";
-import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
+import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask, Task } from "./types";
 import { followUps, refreshAgentCards, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { eventTimes } from "./event_times";
 import { shiftDay } from "./recurrence";
+import { isClosed } from "./task_status";
 import { dayOf } from "./zone";
 import { askKey, askLater, type AskLater } from "./ask_later";
 import { hideUntilSent, laterDismissed } from "./ai_session";
@@ -29,7 +30,10 @@ export function proposalSets(store: Store): AiAction[][] {
   for (const action of proposals) {
     if (hidden.has(action.id)) continue;
     // A message to another person is always a card of its own.
-    if (action.reply) { sets.set(action.id, [action]); continue; }
+    if (action.reply) {
+      if (!shownReplies().some((r) => r.id === action.id) && !closedWith(store, action.reply.task_id)) sets.set(action.id, [action]);
+      continue;
+    }
     // A tuning proposal, and a change to another service, has no note to show
     // in, so it always asks.
     if (action.suggest_only && action.tool !== "workflows_tune" && !action.remote) continue;
@@ -39,6 +43,20 @@ export function proposalSets(store: Store): AiAction[][] {
   }
   return [...sets].filter(([key]) => awake(store, `changes:${key}`)).map(([, set]) => (set[0].burst_id ? set.sort(oldestFirst) : set));
 }
+
+// The replies that a task's card shows, which Needs you then leaves out. Of two
+// cards with the same one, the later has it.
+export const [shownReplies, setShownReplies] = createSignal<{ id: string }[]>([]);
+
+// Whether a reply's task was closed or deleted here: its reply goes with it.
+function closedWith(store: Store, id: string | null | undefined) {
+  const task = id && store.knownTask(id);
+  return !!id && (task ? isClosed(task) : store.heldBack(id));
+}
+
+// The waiting reply that a task's card shows.
+export const replyOf = (store: Store, task: Task) =>
+  store.ai.toServices.find((a) => a.reply?.task_id === task.id && !isClosed(task) && store.mine(task) && !laterDismissed().has(a.id));
 
 // The run whose card shows this held change; null when its set stands alone.
 function mergedInto(action: AiAction): string | null {

@@ -1,4 +1,8 @@
 import { createSignal, Show } from "solid-js"
+import { Dynamic } from "solid-js/web"
+import { replyOf } from "~/needs"
+import type { TaskReplyProps } from "~/screens/task_reply"
+import { useStore } from "~/solid"
 import type { Store } from "~/store"
 import type { TaskSource } from "~/types"
 
@@ -36,4 +40,18 @@ export function SourceOpen(props: SourceProps) {
       <Show when={load()}>{(m) => m().sourceOpen(props.store!, source)}</Show>
     )}</Show>
   )
+}
+
+const [reply, setReply] = createSignal<typeof import("~/screens/task_reply").default>()
+
+// A task's card: `children`, or the drafted reply that waits for it.
+export function WithReply(props: Omit<TaskReplyProps, "task"> & { task: TaskReplyProps["task"] | undefined }) {
+  const live = useStore(props.store)
+  const action = () => props.task?.source && replyOf(live(), props.task)
+  const part = () => {
+    if (!action()) return
+    if (!reply()) import("~/screens/task_reply").then((m) => setReply(() => m.default), () => {})
+    return reply()
+  }
+  return <Show when={part()} fallback={props.children}>{(Part) => <Dynamic component={Part()} {...props} task={props.task!} action={action()!} />}</Show>
 }

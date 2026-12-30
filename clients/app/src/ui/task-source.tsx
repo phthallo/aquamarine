@@ -112,7 +112,8 @@ const nameOf = (source: TaskSource, installed: string | undefined) => (source.ex
 
 const hashNav = { go: (route: string) => { window.location.hash = `#/${route}` } }
 
-export function sourceLine(store: Store, source: Accessor<TaskSource>, open: Accessor<boolean | undefined>): JSX.Element {
+// `quote`: a press on the words shows or hides the message itself.
+export function sourceLine(store: Store, source: Accessor<TaskSource>, open: Accessor<boolean | undefined>, quote?: { shown: Accessor<boolean>; toggle: () => void }): JSX.Element {
   const live = useStore(store)
   const extension = () => source().extension
   const states = () => (live(), extension() ? hostFor(store)?.states().find((s) => s.id === extension()) : undefined)
@@ -133,7 +134,7 @@ export function sourceLine(store: Store, source: Accessor<TaskSource>, open: Acc
     return (
       <>
         <Show when={named}>{called()}{comma(s.person || s.place || s.subject || hasDate())} </Show>
-        <Show when={s.person}><span class="cut"><bdi>{s.person}</bdi>{comma(!channel && (s.place || s.subject || hasDate()))}</span>{channel ? " in " : " "}</Show>
+        <Show when={s.person}><span class="cut person"><bdi>{s.person}</bdi>{comma(!channel && (s.place || s.subject || hasDate()))}</span>{channel ? " in " : " "}</Show>
         <Show when={s.place}>
           <span class="cut"><span class="owner">{s.place!.slice(0, slash)}</span><bdi>{s.place!.slice(slash)}</bdi>{number ? "" : comma(s.subject || hasDate())}</span>{" "}
           <Show when={number}>{number}{comma(s.subject || hasDate())} </Show>
@@ -155,7 +156,7 @@ export function sourceLine(store: Store, source: Accessor<TaskSource>, open: Acc
   )
   return (
     <>
-      <Show when={extension() && source().record_id} fallback={<span class="from">{words()}</span>}>{(record) => (
+      <Show when={extension() && source().record_id} fallback={quote ? <button type="button" class="from" aria-expanded={quote.shown()} onClick={quote.toggle}>{words()}</button> : <span class="from">{words()}</span>}>{(record) => (
         <button type="button" class="from" onClick={(e) => { e.stopPropagation(); openRecord(store, hashNav, extension()!, record()) }}>{words()}</button>
       )}</Show>
       <Show when={open() && source().url}>{sourceOpen(store, source)}</Show>

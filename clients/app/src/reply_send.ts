@@ -9,10 +9,11 @@ import { batch, createSignal } from "solid-js";
 import type { Store } from "./store";
 import type { AiAction, ReplyThread } from "./types";
 import { ApiError } from "./api";
-import { errorText, holdNote, notice, undoFirst } from "./notify";
+import { attempt, errorText, holdNote, notice, undoFirst } from "./notify";
 import { summaryText } from "./ai_session";
 import { openNeeds } from "./needs";
 import { retries } from "./note_words";
+import { isClosed } from "./task_status";
 import { DRAFTS, keepText, openText, unstored } from "./stored_text";
 
 export const WAIT_MS = 5000;
@@ -37,7 +38,8 @@ export interface Conversation { thread?: ReplyThread | undefined; error?: string
 export const signedOut = (talk: Conversation | undefined) => ["sign_in", "off", "gone"].includes(talk?.code ?? "");
 
 interface Pending { store: Store; id: string; name: string; draft: boolean; text: string; seen: string; again: string | undefined; generation: number; started: number; end: () => void }
-type Sent = (name: string, link: string) => void;
+type Undo = () => Promise<unknown>;
+type Sent = (name: string, link: string, undo: Undo | undefined) => void;
 
 const [flows, setFlows] = createSignal<ReadonlyMap<string, Flow>>(new Map());
 const [conversations, setConversations] = createSignal<ReadonlyMap<string, Conversation>>(new Map());
@@ -45,8 +47,9 @@ const [online, setOnline] = createSignal(typeof navigator === "undefined" || nav
 export { online };
 
 const pending = new Map<string, Pending>();
-// The cards on screen, by action id, and what each does once it is sent.
-const cards = new Map<string, Sent>();
+// The cards on screen, by action id, and what each does once it is sent. A
+// task's card does nothing: a notice says so.
+const cards = new Map<string, Sent | undefined>();
 
 function put<T>(map: ReadonlyMap<string, T>, id: string, value: T | null) {
   const next = new Map(map);
@@ -65,7 +68,9 @@ export const conversationOf = (id: string) => conversations().get(id);
 // notes of its workspace, `account`, are known to be plain: the AI may have
 // quoted them. An earlier build's draft has no `account`. One with neither
 // text was cleared: another window's older one, stored late, stays out.
-export interface StoredDraft { text?: string; sealed?: string; account?: string; at: number }
+// `to`: the conversation, by the service's ids, where a newer draft can take
+// the place of the one edited.
+export interface StoredDraft { text?: string; sealed?: string; account?: string; at: number; to?: string }
 const DRAFTS_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 function loadDrafts(): Record<string, StoredDraft> {
   try {
@@ -123,11 +128,29 @@ export function setDraft(store: Store, action: AiAction, text: string | null) {
     return;
   }
   cleared.delete(id);
-  void keepText(store, account, id, kept, (value) => storeDraft(id, { ...(value === kept ? { text: kept } : { sealed: value }), account, at }))
+  void keepText(store, account, id, kept, (value) => storeDraft(id, { ...(value === kept ? { text: kept } : { sealed: value }), account, at, to: placeOf(action) }))
     // No room in storage: it stays in `unstored`.
     .catch(() => {});
 }
 export const draftOf = (action: AiAction) => drafts().get(action.id) ?? action.reply!.text;
+
+const placeOf = ({ arguments: a, reply }: AiAction) => [reply!.service, a.channel_id, a.thread_ts, a.threadId].join(" ");
+// The words typed on a draft that a newer one took the place of go on there.
+// Answers whether its box was still open.
+export function takeOver(store: Store, action: AiAction): boolean {
+  if (drafts().has(action.id)) return false;
+  const place = placeOf(action);
+  const old = Object.entries(loadDrafts()).find(([id, d]) => d.to === place && d.account === store.accountId && drafts().has(id) && store.ai.actions.get(id)?.status !== "proposed");
+  if (!old) return false;
+  setDraft(store, action, drafts().get(old[0])!);
+  setDrafts((all) => put(all, old[0], null));
+  cleared.set(old[0], Date.now());
+  storeCleared();
+  return old[0] === leftOpen;
+}
+// The card that went last with its box open.
+let leftOpen: string | undefined;
+export const leaveOpen = (id: string) => { leftOpen = id; };
 
 const edit = async (store: Store, action: AiAction, text: string) => {
   const generation = store.generation;
@@ -181,6 +204,9 @@ export async function loadConversation(store: Store, id: string) {
     next = { thread: conversationOf(id)?.thread, error: errorText(e), code: e instanceof ApiError ? e.data?.code : undefined };
   }
   setConversation(id, store.stale(generation) ? null : next);
+  // Its task was open again, and the member had answered meanwhile.
+  const action = store.ai.actions.get(id);
+  if (next.code === "answered" && action && !store.stale(generation)) return store.ai.set({ ...action, status: "replaced" });
   void showNames(store, id);
 }
 
@@ -214,7 +240,7 @@ async function showNames(store: Store, id: string) {
 }
 
 // A card came on screen; the function answered says that it left.
-export function showCard(id: string, sent: Sent) {
+export function showCard(id: string, sent?: Sent) {
   cards.set(id, sent);
   showAway();
   return () => {
@@ -301,6 +327,13 @@ async function fire(p: Pending) {
   p.end();
   const { store, id } = p;
   const late = Date.now() - p.started > WAIT_MS + LATE_MS;
+  // Finished here during the wait, which closes the reply unsent.
+  const task = store.knownTask(store.ai.actions.get(id)?.reply?.task_id ?? "");
+  if (task && isClosed(task)) {
+    setFlow(id, null);
+    showAway();
+    return tell(p, notSentTo(p));
+  }
   if (store.stale(p.generation)) {
     setFlow(id, null);
     showAway();
@@ -342,15 +375,25 @@ export async function follow(store: Store, action: AiAction) {
 function sent(p: Pick<Pending, "store" | "id" | "name" | "draft" | "generation">, done: AiAction) {
   const link = done.result?.link || conversationOf(p.id)?.thread?.link || "";
   const show = cards.get(p.id);
+  const { store } = p, id = done.result?.task, task = id && !store.stale(p.generation) ? store.tasks.get(id) : undefined;
+  const undo = id && !store.stale(p.generation) ? async () => {
+    await store.reopenTask(id);
+    notice({ text: "Task reopened. The message stays sent." });
+  } : undefined;
   batch(() => {
     setFlow(p.id, null);
     setConversation(p.id, null);
     if (p.store.stale(p.generation)) return;
     if (done.reply) setDraft(p.store, done, null);
-    show?.(p.name, link);
+    // The server finished it with the send.
+    if (task && !isClosed(task)) store.tasks.set(task.id, { ...task, status: "done", completed_at: done.applied_at ?? new Date().toISOString() });
+    show?.(p.name, link, undo);
     p.store.ai.set(done);
   });
-  if (!show) notice({ text: sentTo(p.draft, p.name) });
+  if (!show) notice({ text: sentTo(p.draft, p.name), ...(undo && { action: { label: "Undo", run: () => void attempt(undo) } }) });
+  if (!undo) return;
+  void import("./task_lines").then((m) => m.syncTaskLines(store, id!, true)).catch(() => {});
+  void store.sync();
 }
 
 async function refused(p: Pending, e: unknown) {

@@ -156,7 +156,7 @@ After any of these the user is back on the screen they were on, with the task as
 
 **Containers.** The Project field moves the task into a project. The Note field links a note.
 
-**What the task came from** is under the title of the sheet, with its arrow ([task views](task-views.md)). It can't be edited. Undo of a deleted task and of a merge put it back; the next one of a repeating task has none, since it isn't about that message again.
+**What the task came from** is under the title of the sheet, with its arrow ([task views](task-views.md)). It can't be edited. When a drafted reply to that message waits, it is there too, with "Send" ([a reply on its task](../today/needs-you.md#reply-on-task)), and "Save" has no fill in a wide window. The sheet closes once the reply was sent, unless it has changes that aren't saved. Undo of a deleted task and of a merge put it back; the next one of a repeating task has none, since it isn't about that message again.
 
 **Archived and locked state.** Archived projects are not offered in the Project field. A task already in one keeps it until changed.
 
