@@ -7,6 +7,10 @@ import { startWorker } from "./workers";
 type Runs = typeof import("./wasm_runs/aquamarine_wasm_runs.js");
 let loading: Promise<Runs> | null = null;
 
+// `value` as JSON for these rules, which can't read text that was cut in the
+// middle of an emoji: the half left of it becomes "\ufffd".
+export const runsJson = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "string" ? v.replace(/\p{Surrogate}/gu, "\ufffd") : v));
+
 // `note_pass` in a worker, or on the page where there are none.
 export async function notePass(tool: string, opened: string): Promise<string> {
   if (typeof Worker === "undefined") return (await wasmRuns()).note_pass(tool, opened);

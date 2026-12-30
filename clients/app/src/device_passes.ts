@@ -13,7 +13,7 @@ import { derivedFields } from "./markdown";
 import { titleDay } from "./format";
 import { dayOf } from "./zone";
 import { nextTask } from "./next_task";
-import { notePass } from "./wasm_runs";
+import { notePass, runsJson } from "./wasm_runs";
 
 export type Pass = NonNullable<DueWorkflow["pass"]>;
 interface Proposal { tool: string; args: Record<string, unknown>; summary: string; may_save: boolean }
@@ -95,7 +95,7 @@ async function findings(store: Store, due: DueWorkflow, pass: Pass): Promise<Pro
     people: known, projects,
     earlier: pass.earlier.map(({ tool, arguments: args, waiting, at }) => ({ tool, arguments: args, waiting, at: instant(at) }))
   };
-  return JSON.parse(await notePass(pass.tool, JSON.stringify(opened)));
+  return JSON.parse(await notePass(pass.tool, runsJson(opened)));
 }
 
 async function sealed(sealing: Sealing, { tool, args, summary, may_save }: Proposal) {
