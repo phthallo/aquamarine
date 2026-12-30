@@ -25,8 +25,9 @@ export const RECENT = 30;
 
 // Accepted and skipped among the last RECENT suggestions of one kind, and
 // those in order (`last`, oldest first, true for accepted). `streak`:
-// accepted since the last skip, however long ago.
-export interface Counts { accepted: number; skipped: number; streak?: number; last?: boolean[] }
+// accepted since the last skip, however long ago. `accepted_at`: the last
+// time one was. `dismissed_at`: when the last 5 dismissed were.
+export interface Counts { accepted: number; skipped: number; streak?: number; last?: boolean[]; accepted_at?: string | null; dismissed_at?: string[] }
 
 const GAIN: Record<PolicyKind, number> = { link: 1, note: 1.1, person: 1.1, task: 1.3, event: 1.3, file: 1 };
 // Rises link < note < person < task < event: a wrong event lands on the

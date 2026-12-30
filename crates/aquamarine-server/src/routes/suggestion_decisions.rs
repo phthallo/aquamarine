@@ -75,6 +75,9 @@ const SKIPPED: &[&str] = &["dismissed", "undone"];
 /// How many of a kind's decisions count, so old ones stop counting. The
 /// client's `RECENT` is the same number.
 const RECENT: i64 = 30;
+/// Dismissals after which the app offers to turn a kind off. The client's
+/// `DISMISSALS` is the same number.
+const DISMISSED: usize = 5;
 /// Starts the key of a captured line whose task was undone. The app adds the
 /// row itself, so it says nothing about a suggestion. The client's
 /// `UNDONE_LINE` starts the same way.
@@ -421,20 +424,24 @@ async fn destroy(
 /// last `RECENT` suggestions in this workspace were taken and how many
 /// skipped, those in order as `last` (oldest first, true for taken), and the
 /// streak: how many of all were taken in a row since the last one skipped,
-/// which "Do this without asking" is offered after.
+/// which "Do this without asking" is offered after. For the offer to turn the
+/// kind off: when the last one was taken, and when the last ones were dismissed.
 async fn counts(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "SELECT kind, COALESCE(min(place) FILTER (WHERE NOT taken) - 1, count(*)) AS streak, \
-         array_agg(taken ORDER BY place DESC) FILTER (WHERE place <= $6) AS last \
-         FROM (SELECT kind, decision = ANY($3) AS taken, \
+         array_agg(taken ORDER BY place DESC) FILTER (WHERE place <= $6) AS last, \
+         max(updated_at) FILTER (WHERE taken) AS accepted_at, \
+         (array_agg(updated_at ORDER BY place) FILTER (WHERE decision = 'dismissed'))[1:{DISMISSED}] \
+           AS dismissed_at \
+         FROM (SELECT kind, updated_at, decision, decision = ANY($3) AS taken, \
            row_number() OVER (PARTITION BY kind ORDER BY updated_at DESC, id DESC) AS place \
            FROM suggestion_decisions \
            WHERE account_id = $1 AND user_id = $2 AND kind <> $5 \
            AND NOT COALESCE(starts_with(data->>'key', $7), false) \
            AND (decision = ANY($3) OR decision = ANY($4))) d \
-         GROUP BY kind ORDER BY kind",
-    )
+         GROUP BY kind ORDER BY kind"
+    ))
     .bind(ctx.account.id)
     .bind(ctx.user.id)
     .bind(ACCEPTED)
@@ -448,10 +455,17 @@ async fn counts(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Respo
     for row in rows {
         let streak: i64 = row.try_get("streak")?;
         let last: Vec<bool> = row.try_get("last")?;
+        let accepted_at: Option<NaiveDateTime> = row.try_get("accepted_at")?;
+        let dismissed: Option<Vec<NaiveDateTime>> = row.try_get("dismissed_at")?;
         let accepted = last.iter().filter(|taken| **taken).count();
         out.insert(
             row.try_get("kind")?,
-            json!({ "accepted": accepted, "skipped": last.len() - accepted, "streak": streak, "last": last }),
+            json!({
+                "accepted": accepted, "skipped": last.len() - accepted, "streak": streak, "last": last,
+                "accepted_at": accepted_at.map(|at| time::json(at, ctx.zone)),
+                "dismissed_at": dismissed.into_iter().flatten()
+                    .map(|at| time::json(at, ctx.zone)).collect::<Vec<_>>(),
+            }),
         );
     }
     Ok(json_response(StatusCode::OK, Value::Object(out)))
