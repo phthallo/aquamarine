@@ -487,6 +487,34 @@ describe("sync", () => {
     store.stop();
   });
 
+  it("stars a note and stretches a session once when the server's answers are lost", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Plan", favorite: false, updated_at: "2026-11-01T10:00:00Z", tags: [], links: [] }] });
+    let lose = false;
+    const fetch = async (url, init) => {
+      const answer = await server.fetch(url, init);
+      if (lose && init?.method !== "GET") throw new TypeError("fetch failed");
+      return answer;
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const session = await store.startFocus(null, 25);
+    await store.flush();
+    const id = store.serverId(session.id);
+    const planned = () => server.state.focusSessions.find((s) => s.id === id).planned_minutes;
+    for (const [write, held] of [[() => store.favoritePage("p1"), () => server.state.pages[0].favorite], [() => store.stretchFocus(id, 15), planned]]) {
+      lose = true;
+      await write();
+      await store.flush();
+      const once = held();
+      lose = false;
+      await store.sync();
+      expect(store.pending).toBe(0);
+      expect(held()).toBe(once);
+    }
+    expect([server.state.pages[0].favorite, planned()]).toEqual([true, 40]);
+    store.stop();
+  });
+
   it("starts from what an earlier version kept: one offline copy, one outbox and its count", async () => {
     for (const full of [false, true]) {
       const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Plan", updated_at: "2026-11-01T10:00:00Z" }] });
