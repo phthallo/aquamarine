@@ -83,12 +83,12 @@ pub(crate) async fn review(
            a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%', s.name, {MOVES}, count(*) OVER () \
          FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id \
-         WHERE r.workflow_id = $1 AND a.tool <> $2 AND {} \
+         WHERE r.workflow_id = $1 AND a.tool NOT IN {} AND {} \
          ORDER BY r.created_at DESC, r.id, a.created_at, a.id LIMIT 3",
+        auto_offer::OFFERS_SQL,
         waits_sql()
     ))
     .bind(workflow)
-    .bind(auto_offer::TOOL)
     .fetch_all(&mut *conn)
     .await?;
     let Some((.., count)) = waiting.first() else {
@@ -287,12 +287,12 @@ pub(crate) async fn settle(conn: &mut PgConnection, workflow: Uuid) -> Result<()
 /// Whether any change of `workflow` is still proposed, also one that
 /// [`waits_sql`] leaves out, but not an offer of Auto.
 async fn any_proposed(conn: &mut PgConnection, workflow: Uuid) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-         WHERE r.workflow_id = $1 AND a.tool <> $2 AND a.status = 'proposed')",
-    )
+         WHERE r.workflow_id = $1 AND a.tool NOT IN {} AND a.status = 'proposed')",
+        auto_offer::OFFERS_SQL
+    ))
     .bind(workflow)
-    .bind(auto_offer::TOOL)
     .fetch_one(conn)
     .await
 }

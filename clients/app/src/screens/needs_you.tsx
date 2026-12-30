@@ -16,7 +16,7 @@ import { hostFor } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { attempt, notice } from "../notify";
 import { causeOf, fixOf } from "../run_result";
-import { hideUntilSent, kindSummary, summaryText, type BulkVerb } from "../ai_session";
+import { hideUntilSent, isOffer, kindSummary, summaryText, TOOL_OFFER, type BulkVerb } from "../ai_session";
 import { noteTitle } from "../format";
 import { pageOf } from "../filing";
 import { askDetail, askTitle, dismissAskLater } from "../ask_later";
@@ -25,6 +25,7 @@ import { nextTask } from "../next_task";
 import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
+import { acceptedLast } from "../notification_rows";
 import { asksToAnswer, browserNeeds, cardKey, cardToShow, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AskedAbout, type BrowserNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
 import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
 import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
@@ -981,13 +982,13 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   const title = () => setTitle(props.store, actions());
   const burst = () => !!first().burst_id;
   const asks = () => askedLine(first());
-  // An offer of Auto says why in its title.
+  // An offer says why itself.
   const [card, setCard] = createSignal<HTMLElement>();
   const place = createPlace(CARD, card, () => actions().filter((a) => a.status === "proposed").map((a) => a.id), () => focusCard(card()!));
   // Those that their record's own row on this screen decides are links to it.
   const there = createMemo(() => actions().filter((a) => a.status === "proposed" && place.elsewhere(a.id)));
   const here = createMemo(() => (there().length ? actions().filter((a) => !there().includes(a)) : actions()));
-  const explains = () => !first().booking && first().tool !== "workflows_set_level";
+  const explains = () => !first().booking && !isOffer(first());
   // Loaded only on "Why?".
   const [run, { refetch }] = createResource(() => (explains() && why() ? first().run_id : null), (id) => props.store.api.aiRunStatus(id).catch(() => undefined));
   const failed = () => why() && !run.loading && !run();
@@ -1024,7 +1025,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   const refused = (a: AiAction) => (store(), props.store.ai.bulks.get(bulkKey)?.failed.find((f) => f.action.id === a.id)?.error);
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
-  const rows = () => here().length > 1 || (there().length > 0 && here().length > 0) || burst() || !!refused(first()) || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || told(actions()[0]) || timePassed(props.store, actions()[0], now());
+  const rows = () => here().length > 1 || (there().length > 0 && here().length > 0) || burst() || !!refused(first()) || !!first().booking || ["workflows_tune", "notes_add_results", TOOL_OFFER].includes(first().tool) || told(actions()[0]) || timePassed(props.store, actions()[0], now());
   const whyLink = () => (
     <Show when={explains()}>
       <Show when={first().run_id}>
@@ -1037,7 +1038,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
     <section class="needs-card needs-set" data-need data-asks={asks() ? "" : undefined} tabindex="-1" aria-busy={busy()} ref={(el) => { keyed(key)(el); setCard(el); }}>
       <Show when={!burst()}><p class="needs-from">{first().booking ?? sourceOf(first())}</p></Show>
       <ChangeSet label={setLabel(props.store, actions())} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={!needs.compact()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
-        verbs={asks() ? { accept: first().tool === "facts_end" ? "Not any more" : "Remove", dismiss: "Keep", dismissFirst: true } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
+        verbs={asks() ? { accept: first().tool === "facts_end" ? "Not any more" : "Remove", dismiss: "Keep", dismissFirst: true } : first().tool === TOOL_OFFER ? { accept: "Always allow", dismiss: "Keep asking" } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}
@@ -1051,6 +1052,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
                 <div class="ai-args"><ActionArgs store={props.store} action={a} /></div>
               </Show>
               <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
+              <Show when={a.tool === TOOL_OFFER}><p class="needs-why">{acceptedLast(a)}</p></Show>
               <Show when={a.tool === "workflows_tune"}>
                 <Show when={tuning(a)}>{(t) => <p class="needs-why">{t().reason}</p>}</Show>
                 <InstructionsDiff before={String(a.arguments.before ?? "")} after={String(a.arguments.instructions ?? "")} />

@@ -2291,6 +2291,9 @@ async fn revert(
         Some(super::auto_offer::UNDO) => {
             super::auto_offer::revert(conn, ws, undo).await?;
         }
+        Some(super::tool_offer::UNDO) => {
+            super::tool_offer::revert(conn, undo).await?;
+        }
         Some(super::old_instructions::UNDO) => {
             if !super::old_instructions::revert(conn, undo).await? {
                 return Err(refused(tasks::EDITED_SINCE));
