@@ -195,7 +195,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
   @media (pointer: coarse) {
     .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
-    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title { min-height: 44px; }
+    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title { min-height: 44px; margin-block: 0; }
   }
 }
 }
