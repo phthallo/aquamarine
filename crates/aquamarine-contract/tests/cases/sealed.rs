@@ -373,6 +373,13 @@ fn attachments(env: &Env) -> Outcome {
         json!({ "name": "photo.png", "content_type": "image/png" }),
     )?;
     let bytes = crypto::random::<64>().to_vec();
+    // What a sealed video looks like never reaches the server in plain form.
+    ws.call(
+        "POST",
+        &format!("/attachments?id={id}&key_version=1&ciphertext={meta}&seconds=3&picture=AAAA"),
+        Body::Raw("application/octet-stream", &bytes),
+    )?
+    .status(422)?;
     let made = ws.call(
         "POST",
         &format!("/attachments?id={id}&key_version=1&ciphertext={meta}"),

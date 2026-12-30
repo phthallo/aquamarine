@@ -1,0 +1,23 @@
+/* media_card.ts and ui/media_player.tsx */
+.media-card.media-card { position: relative; display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; min-height: 44px; margin: 0 0 12px; padding: 0 12px 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); text-decoration: none; white-space: nowrap; cursor: pointer; user-select: none; }
+:is(.prose, .doc .rich) a.media-card.media-card { color: var(--ink); }
+.media-card:focus-visible { outline: 2px solid var(--focus, var(--ink)); outline-offset: 2px; }
+@media (hover: hover) { .media-card:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); } }
+.media-play { flex: none; display: grid; place-items: center; width: 28px; height: 28px; }
+.media-play::before { content: ""; width: 16px; height: 16px; background: currentColor; clip-path: polygon(15% 5%, 95% 50%, 15% 95%); }
+.media-card[aria-busy="true"] { opacity: 0.6; cursor: progress; }
+.media-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.media-length { color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.media-card.media-card:has(> img) { width: 320px; padding: 0; overflow: hidden; }
+.media-card.media-card > img { display: block; width: 100%; max-width: none; max-height: 320px; margin: 0; border-radius: 0; object-fit: cover; }
+.media-card > img + .media-play { position: absolute; inset: 0; margin: auto; width: 48px; height: 48px; border-radius: 50%; background: rgb(0 0 0 / 0.74); color: #fff; }
+.media-card > .file-length { left: 8px; bottom: 8px; }
+.media-place { display: block; max-width: 100%; margin: 0 0 12px; white-space: normal; }
+.media-player { display: block; max-width: 100%; }
+video.media-player { max-height: 70vh; border-radius: var(--radius); background: #000; }
+audio.media-player { width: 420px; }
+.media-off { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); font-size: var(--text-sm); }
+.rich .wikilink[data-embed]:has(> .media-card, > .media-place) { display: inline-block; max-width: 100%; vertical-align: top; background: none; padding: 0; }
+.file-view-body > .media-player, .file-view-body > .media-off { margin: auto; }
+.file-view-body > video.media-player { max-height: 100%; }
+@media (pointer: coarse) { .media-off button { min-height: 44px; } }

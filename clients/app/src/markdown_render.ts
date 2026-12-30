@@ -9,6 +9,7 @@ import { isRawLabel, urlLabel } from "./link_label";
 import { calloutType } from "./callout";
 import { imageSize } from "./image_size";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
+import { mediaCard } from "./media_card";
 import { highlightCode } from "./editor/code_highlight";
 
 // An embedded image, or a link that opens the file.
@@ -37,6 +38,7 @@ function attachmentNode(l: WikiMatch, found: { name: string; url: string | null;
   a.href = "#";
   a.className = "attachment-link";
   a.dataset.attachment = found.name;
+  if (l.embed) a.dataset.embed = "";
   a.title = `Download ${found.name}`;
   a.textContent = wikiText(l);
   if (found.size != null) {
@@ -284,6 +286,10 @@ export function render(source: string, { exists = () => true, remoteImages = "li
   // Markdown links to notes' files; wikilinks are marked as they are placed.
   for (const a of fragment.querySelectorAll<HTMLAnchorElement>("a.wikilink")) if (!exists(a.dataset.wiki!)) a.classList.add("missing");
   placeLinks(fragment, out.links, exists, attachment);
+  for (const a of fragment.querySelectorAll<HTMLElement>("a.attachment-link[data-embed]")) {
+    const card = mediaCard(attachment?.(a.dataset.attachment ?? "") ?? null);
+    if (card) a.replaceWith(card);
+  }
   highlightCode(fragment);
   // The task list checkbox is the only input a note has.
   for (const input of fragment.querySelectorAll("input")) {

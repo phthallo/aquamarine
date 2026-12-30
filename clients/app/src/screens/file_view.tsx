@@ -1,6 +1,7 @@
 // An attachment opened from a note or a canvas: a PDF in the reader with
-// its highlights, an image as it is. Both offer a new version and the
-// file's history; an image can be annotated on a canvas. The bytes are
+// its highlights, an image as it is, a video or a sound in its player. All
+// offer a new version and the file's history; an image can be annotated on a
+// canvas. The bytes are
 // read, and a sealed file decrypted, on this device; nothing about the
 // file goes back to the server but what a new version or a highlight
 // stores, sealed as the file is.
@@ -13,24 +14,29 @@ import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
 import type { Attachment } from "../attachments";
+import { kindOf } from "../capture_kinds";
 import { namesImage } from "../markdown";
 import { savesFiles } from "../extensions/hosts";
 import { attempt, notice, undoNote } from "../notify";
+import { MediaPlayer } from "../ui/media_player";
 import "../styles/files.css";
 
 export const isPdf = (a: Pick<Attachment, "name" | "content_type">) => a.content_type === "application/pdf" || /\.pdf$/i.test(a.name);
 export const isImage = (a: Pick<Attachment, "name" | "content_type">) => a.content_type.startsWith("image/") && namesImage(a.name);
 
+// "video", "sound", or null for any other file.
+const mediaOf = (a: Attachment) => { const kind = kindOf(a.content_type, a.name); return kind === "video" || kind === "sound" ? kind : null; };
+
 export interface FileViewNav { page: (id: string) => void }
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-// Opens the file `name` names: in the viewer when it is a PDF or an image,
-// else as a download.
+// Opens the file `name` names: in the viewer when it is a PDF, an image, a
+// video or a sound, else as a download.
 export function openFile(store: Store, name: string, nav: FileViewNav) {
   const a = store.attachments.find(name);
   if (!a) return;
-  if (!isPdf(a) && !isImage(a)) return void store.attachments.download(name);
+  if (!isPdf(a) && !isImage(a) && !mediaOf(a)) return void store.attachments.download(name);
   return openDialog<void>((close) => <FileView store={store} id={a.id} nav={nav} close={close} />);
 }
 
@@ -48,13 +54,14 @@ function FileView(props: { store: Store; id: string; nav: FileViewNav; close: ()
   // pdf.js and the reader load only once a PDF opens.
   const [Reader] = createResource(() => file() && isPdf(file()!), async () => (await import("../pdf/file_reader")).PdfFileReader);
 
-  const imageUrl = createMemo<string | null>((old) => {
+  const media = () => (file() ? mediaOf(file()!) : null);
+  const url = createMemo<string | null>((old) => {
     if (old) URL.revokeObjectURL(old);
     const b = bytes();
     const a = file();
-    return b && a && isImage(a) ? URL.createObjectURL(new Blob([new Uint8Array(b)], { type: a.content_type })) : null;
+    return b && a && (isImage(a) || mediaOf(a)) ? URL.createObjectURL(new Blob([new Uint8Array(b)], { type: a.content_type })) : null;
   });
-  onCleanup(() => { const url = imageUrl(); if (url) URL.revokeObjectURL(url); });
+  onCleanup(() => { const last = url(); if (last) URL.revokeObjectURL(last); });
 
   async function newVersion(chosen: File) {
     const a = file();
@@ -79,9 +86,9 @@ function FileView(props: { store: Store; id: string; nav: FileViewNav; close: ()
     if (!a) return [];
     const pdf = isPdf(a);
     return [
-      pdf
+      ...(media() ? [] : [pdf
         ? { label: "Highlights", icon: Highlighter, collapse: "never" as const, pressed: listOpen(), run: () => setListOpen(!listOpen()) }
-        : { label: "Annotate", icon: PenLine, collapse: "never" as const, run: () => void annotate() },
+        : { label: "Annotate", icon: PenLine, collapse: "never" as const, run: () => void annotate() }]),
       { label: "History", icon: History, run: () => void import("./attachment_history").then((m) => m.openAttachmentHistory(props.store, a.id)) },
       { label: "New version", icon: Upload, collapse: "full" as const, run: () => picker.click() },
       { label: "Download", icon: Download, collapse: "full" as const, run: () => void attachments.download(a.name) },
@@ -104,13 +111,15 @@ function FileView(props: { store: Store; id: string; nav: FileViewNav; close: ()
             </div>
           </Show>
           <OverflowMenu actions={actions()} label="More file actions" />
-          <input ref={picker} type="file" hidden aria-label="New version" accept={file() && isPdf(file()!) ? "application/pdf" : "image/*"}
+          <input ref={picker} type="file" hidden aria-label="New version" accept={media() ? `${media() === "video" ? "video" : "audio"}/*` : file() && isPdf(file()!) ? "application/pdf" : "image/*"}
             onChange={(e) => { const chosen = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (chosen) void newVersion(chosen); }} />
         </header>
         <div class="file-view-body">
           <Show when={!bytes.error} fallback={<EmptyState title="This file couldn't be opened">Check your connection, or that this device has the workspace's encryption key.</EmptyState>}>
             <Show when={bytes()} fallback={<p class="file-view-loading" role="status">Opening {file()?.name}</p>}>{(b) => (
-              <Show when={file() && isPdf(file()!)} fallback={<Show when={imageUrl()}>{(url) => <img class="file-view-image" src={url()} alt="" />}</Show>}>
+              <Show when={file() && isPdf(file()!)} fallback={<Show when={url()} keyed>{(url) => (
+                <Show when={media()} fallback={<img class="file-view-image" src={url} alt="" />}>{(kind) => <MediaPlayer url={url} kind={kind()} name={file()?.name ?? ""} onDownload={() => void attachments.download(file()!.name)} />}</Show>
+              )}</Show>}>
                 <Show when={Reader()} fallback={<p class="file-view-loading" role="status">Opening {file()?.name}</p>}>{(R) => {
                   const Component = R();
                   return <Component store={props.store} bytes={b()} file={file()!} listOpen={listOpen()} zoom={zoom()} />;

@@ -765,6 +765,10 @@ export interface PasskeyOptions {
 
 // A file added to notes, as the server keeps it. A sealed one has no name:
 // its name, type and file key are in `ciphertext`.
+// The length of a video or a sound, and a small picture of a video as a base64
+// JPEG (media_preview.ts).
+export interface MediaPreview { seconds?: number; picture?: string }
+
 export interface StoredAttachment {
   id: string;
   name: string | null;
@@ -774,6 +778,8 @@ export interface StoredAttachment {
   sealed: boolean;
   ciphertext?: string;
   key_version?: number;
+  // A sealed file's is in its ciphertext.
+  preview?: MediaPreview;
   created_at: string;
   // When a newer version, or an earlier one restored, replaced the bytes.
   replaced_at?: string | null;
