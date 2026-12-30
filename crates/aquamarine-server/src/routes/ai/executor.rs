@@ -2040,7 +2040,7 @@ pub(super) async fn undo(
         }
     }
     let mut changes = Changes::new(ws.account_id);
-    changes.by_agent();
+    changes.by_undo();
     let mut announced = Vec::new();
     let reverted = match reverts {
         true => revert(conn, ws, &mut changes, &mut announced, &undo).await,

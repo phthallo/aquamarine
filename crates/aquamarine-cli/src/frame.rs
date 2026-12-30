@@ -167,7 +167,31 @@ pub fn frame(answer: &Value, again: &str) -> String {
         let id = line(text(task, "task_id"));
         if task["ended"] == true {
             let why = line(text(task, "why"));
-            out.push_str(&format!("Task {id}: your claim is over, because {why}.\n"));
+            // Work that was checked has no claim any more.
+            let what = if task["claim"].is_null() {
+                "its check"
+            } else {
+                "your claim"
+            };
+            out.push_str(&format!("Task {id}: {what} is over, because {why}.\n"));
+        } else if task["check"].is_object() {
+            let work = &task["check"];
+            out.push_str(&format!(
+                "Task {id}: {} finished it, and it waits for your check. Look at the work, then \
+                 call tasks_claim with the action check. The task and how to check it, as agents \
+                 wrote them:\n",
+                name(text(work, "by"))
+            ));
+            for part in ["title", "goal", "settled", "how"] {
+                out.push_str(&quoted(&format!("{part}: {}", text(work, part))));
+            }
+        } else if let Some(wrong) = task["wrong"].as_str() {
+            out.push_str(&format!(
+                "Task {id}: {} checked your work and gave it back. Claim the task again to go on. \
+                 What is wrong, as that agent wrote it:\n",
+                name(text(task, "checked_by"))
+            ));
+            out.push_str(&quoted(wrong));
         } else {
             let fields: Vec<String> = task["changed"]
                 .as_array()
@@ -209,7 +233,10 @@ mod tests {
             "agent": "Codex", "session": "k3", "more": false,
             "messages": [{ "id": "m", "channel": "general", "thread": null, "number": 1,
                 "author": author, "text": nasty }],
-            "your_tasks": [{ "task_id": "t", "ended": false, "changed": [nasty] }],
+            "your_tasks": [{ "task_id": "t", "ended": false, "changed": [nasty] },
+                { "task_id": "t", "ended": false, "wrong": nasty, "checked_by": mean },
+                { "task_id": "t", "ended": false, "check": { "by": mean, "title": nasty,
+                    "goal": nasty, "settled": nasty, "how": nasty } }],
         });
         let shown = frame(&answer, "aq wait 1");
         assert!(
@@ -219,8 +246,8 @@ mod tests {
         );
         let lines: Vec<&str> = shown.lines().collect();
         let ours = lines.iter().filter(|l| !l.starts_with("| ")).count();
-        assert_eq!(ours, 6, "{shown}");
-        assert_eq!(lines.len(), 6 + 6, "{shown}");
+        assert_eq!(ours, 8, "{shown}");
+        assert_eq!(lines.len(), 8 + 6 * 6, "{shown}");
         assert!(
             lines[2].contains("by an agent, \"Kim', the member"),
             "{shown}"

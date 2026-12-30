@@ -22,6 +22,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::channels;
 use super::identity;
 use super::pages::{base_updated_at, changed_since};
 use super::projects::{id_list, page_of};
@@ -1421,6 +1422,44 @@ pub(crate) async fn parent_after_undo(
     top_of(conn, account, parent).await
 }
 
+/// Refuses, for all but the member in the app, a change that would end the check of
+/// one of `tasks`, whose locks the caller has: what an agent finished is closed by
+/// the member. One that `closes` a task is refused from when an orchestrator gave it.
+async fn refuse_checked(
+    conn: &mut PgConnection,
+    changes: &Changes,
+    tasks: &[Uuid],
+    closes: bool,
+) -> Result<(), ApiError> {
+    if changes.by_member() {
+        return Ok(());
+    }
+    match channels::checks::kept(conn, tasks, closes).await? {
+        Some(why) => Err(channels::refused(why)),
+        None => Ok(()),
+    }
+}
+
+/// As [`refuse_checked`], for all tasks of `projects`, which are archived or deleted.
+/// The caller has the locks of the projects or of their tasks, which a finish needs.
+pub(crate) async fn refuse_checked_in(
+    conn: &mut PgConnection,
+    changes: &Changes,
+    projects: &[Uuid],
+) -> Result<(), ApiError> {
+    if changes.by_member() {
+        return Ok(());
+    }
+    let tasks: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT t.id FROM tasks t JOIN task_briefs b ON b.task_id = t.id AND b.state <> 'ended' \
+         WHERE t.project_id = ANY($1)",
+    )
+    .bind(projects)
+    .fetch_all(&mut *conn)
+    .await?;
+    refuse_checked(conn, changes, &tasks, false).await
+}
+
 /// `update!`: new tags replace the old ones before the task is checked;
 /// `updated_at` moves only when a column changed, and the update is
 /// logged either way.
@@ -1432,6 +1471,13 @@ pub(crate) async fn save(
     mut task: Stored,
     tag_names: Option<Vec<String>>,
 ) -> Result<Stored, ApiError> {
+    let ends = task.closed()
+        || task.f.board_column != before.f.board_column
+        || task.f.project_id != before.f.project_id
+        || task.f.assignee_id.is_some() && task.f.assignee_id != before.f.assignee_id;
+    if ends && !before.closed() {
+        refuse_checked(conn, changes, &[task.id], task.closed()).await?;
+    }
     if let Some(names) = tag_names {
         let tag_ids = tags::find_or_create(conn, changes, ws.account_id, &names).await?;
         if tags::repeats(&tag_ids) {
@@ -1598,7 +1644,7 @@ pub(crate) async fn reopen_task(
 /// `reopen_task` for a person's reopen, which also takes back the next
 /// occurrence. The AI's reopen leaves it: its undo restores the task's
 /// fields only, so the repeat would end with no occurrence.
-async fn reopen_by_hand(
+pub(crate) async fn reopen_by_hand(
     conn: &mut PgConnection,
     changes: &mut Changes,
     ws: &Ws,
@@ -1620,7 +1666,7 @@ async fn take_back_occurrence(
     conn: &mut PgConnection,
     changes: &mut Changes,
     id: Uuid,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), ApiError> {
     let untouched: Vec<Uuid> = sqlx::query_scalar(
         "SELECT t.id FROM tasks t WHERE t.spawned_from_id = $1 \
          AND t.status NOT IN ('done', 'wont_do') \
@@ -1815,7 +1861,7 @@ pub(crate) async fn destroy_task(
     conn: &mut PgConnection,
     changes: &mut Changes,
     id: Uuid,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), ApiError> {
     lock_to_destroy(conn, changes.account(), id).await?;
     let below: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "WITH RECURSIVE down(id, parent_id, position, created_at) AS ( \
@@ -1828,7 +1874,9 @@ pub(crate) async fn destroy_task(
     .bind(id)
     .fetch_all(&mut *conn)
     .await?;
-    for task in subtasks_first(id, &below) {
+    let gone = subtasks_first(id, &below);
+    refuse_checked(conn, changes, &gone, false).await?;
+    for task in gone {
         tags::remove_all(conn, "Task", task).await?;
         let events: Vec<Uuid> =
             sqlx::query_scalar("SELECT id FROM calendar_events WHERE task_id = $1")

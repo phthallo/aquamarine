@@ -11,6 +11,7 @@ use crate::auth::{self, Grant};
 use crate::changes::Changes;
 use crate::routes::ai::workspace::{self, Reply, Tool};
 use crate::routes::channels::briefs::{self, Give};
+use crate::routes::channels::checks::{self, Verdict};
 use crate::routes::channels::claims::{self, Step};
 use crate::routes::channels::orchestrator;
 use crate::routes::channels::questions::{self, Ask, Plan};
@@ -136,13 +137,16 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
         tool(
             CLAIM,
             "write:tasks",
-            "Take a task so that no other agent works on it, and say how it goes. `claim` takes a task that is in Next, or that an orchestrator gave you, and moves it to Doing; the answer's `claim` is the id the other actions need, and `already_yours` says that your session had it before. `report` keeps it for two hours more, `plan` posts your plan as `text` and you go on, `finish` completes the task, and `give_back` returns it to Next. After two hours without a report another agent can take it. When the answer has `text_not_posted`, the action was done but its `text` was not posted, for the reason given.",
+            "Take a task so that no other agent works on it, and say how it goes. `claim` takes a task that is in Next, or that an orchestrator gave you, and moves it to Doing; the answer's `claim` is the id the other actions need, and `already_yours` says that your session had it before. `report` keeps it for two hours more, `plan` posts your plan as `text` and you go on, `finish` completes the task, or has one that you were given checked, and `give_back` returns it to Next. `check` ends a check that `your_tasks` gave you: `ok`, or `text` with what is wrong. After two hours without a report another agent can take it. When the answer has `text_not_posted`, the action was done but its `text` was not posted, for the reason given.",
             json!({
-                "action": { "type": "string", "enum": ["claim", "report", "plan", "finish", "give_back"] },
-                "task": { "type": "string", "description": "With `claim`: the task's id" },
+                "action": { "type": "string", "enum": ["claim", "report", "plan", "finish", "give_back", "check"] },
+                "task": { "type": "string", "description": "With `claim` and `check`: the task's id" },
                 "claim": { "type": "string", "description": "With the other actions: the claim's id" },
                 "text": { "type": "string", "description": "With the other actions: a message to post in the task's thread" },
                 "needs_ok": { "type": "string", "maxLength": 300, "description": "With `plan`: the one step you leave out until the person approves it" },
+                "ok": { "type": "boolean" },
+                "recommend": { "type": "string", "maxLength": 500 },
+                "task_version": { "type": "string" },
                 "session": session,
                 "request_id": request_id,
             }),
@@ -162,6 +166,8 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
                 "settled": { "type": "string", "maxLength": 1000, "description": "What is decided already" },
                 "check": { "type": "string", "maxLength": 1000, "description": "How to check the work" },
                 "stop": { "type": "string", "maxLength": 1000, "description": "When to stop and ask" },
+                "checker": { "type": "string", "description": "Who checks the work, as `agent`. Else you" },
+                "by_member": { "type": "boolean" },
                 "question": { "type": "string", "description": "The question's id" },
                 "text": { "type": "string", "maxLength": 500 },
                 "session": { "type": "string", "maxLength": MAX_SESSION, "description": "Required" },
@@ -253,13 +259,15 @@ async fn read(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<V
     let again = args.get("after").and_then(params::integer);
     let again = again.map(|_| time::now() - claims::RETOLD);
     let (mut answer, news) = if channel.is_empty() {
-        let news = claims::news(&mut tx, account, who, again).await?;
+        let mut news = claims::news(&mut tx, account, who, again).await?;
+        news.extend(checks::news(&mut tx, account, who, true).await?);
         let names = caller.allowed("read:projects");
         (channels::on(&mut tx, account, who, names).await?, news)
     } else {
         let channel = channels::open(&mut tx, account, channel, false).await?;
         // Before the place, as a report locks them.
-        let news = claims::news(&mut tx, account, who, again).await?;
+        let mut news = claims::news(&mut tx, account, who, again).await?;
+        news.extend(checks::news(&mut tx, account, who, true).await?);
         let mut answer = channels::read(&mut tx, account, &channel, who, args, caller.zone).await?;
         // Another sign-in of the same app may only read.
         if orchestrator::works(&caller.session)
@@ -457,6 +465,9 @@ async fn claim(
         let answer = planned.map_err(|error| said("Nothing was changed.", error))?;
         return Ok((answer, Vec::new()));
     }
+    if action.as_deref() == Some("check") {
+        return Ok((check(caller, who, args).await?, Vec::new()));
+    }
     let step = match action.as_deref() {
         Some("report") => Some(Step::Report),
         Some("finish") => Some(Step::Finish),
@@ -535,6 +546,29 @@ async fn plan(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<V
     Ok(answer)
 }
 
+async fn check(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
+    if !orchestrator::works(&caller.session) {
+        return Err(refused(READS_NONE));
+    }
+    let account = caller.account.id;
+    let done = async {
+        let verdict = Verdict::new(args)?;
+        let mut tx = caller.state.pool.begin().await?;
+        channels::lock(&mut tx, account, who).await?;
+        let own = &caller.session;
+        let mut answer = checks::check(&mut tx, &caller.ws(), who, own, verdict).await?;
+        if let Ok(answer) = &mut answer {
+            let answers = questions::went_on(&mut tx, account, who, None, caller.zone).await?;
+            with_answers(answer, answers);
+        }
+        tx.commit().await?;
+        Ok::<_, ApiError>(answer)
+    };
+    // The inner refusal changed something.
+    done.await
+        .map_err(|error| said("Nothing was changed.", error))?
+}
+
 /// `channel_wait`. Between its looks it holds no database connection.
 async fn wait(
     caller: &Caller,
@@ -575,7 +609,8 @@ async fn wait(
         if !still {
             return Err(ApiError::unauthenticated());
         }
-        let tasks = claims::news(&mut tx, account, who, None).await?;
+        let mut tasks = claims::news(&mut tx, account, who, None).await?;
+        tasks.extend(checks::news(&mut tx, account, who, false).await?);
         let messages = channels::concerning(&mut tx, account, who, caller.zone).await?;
         if !messages.is_empty() || !tasks.is_empty() {
             channels::waits(&mut tx, account, who, None).await?;
