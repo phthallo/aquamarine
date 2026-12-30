@@ -2,10 +2,11 @@
 // service it reads, in the look of the start cards (workflow_blocks.tsx).
 import { createEffect, For, Index, on, Show, type JSX } from "solid-js";
 import { X } from "lucide-solid";
-import type { AiServer } from "../../types";
+import type { AiServer, AiService } from "../../types";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Field } from "./row";
+import { listed } from "./workflow_blocks";
 
 // The step's name as a tool, and the tool no workflow may have beside it.
 export const WHATS_NEW = "whats_new";
@@ -75,15 +76,33 @@ export function sourcesProblem(cards: SourceCard[]): SourcesProblem | null {
   return null;
 }
 
-// The step reads with the member's own connection and only what they allowed
-// without asking. Says what is missing, or null.
-function unreadable(service: Service, servers: AiServer[]): string | null {
+// A run reads with the member's own connection and only what they allowed
+// without asking. `reads`: the tools it needs under each switch of the
+// service's settings. Says what is missing, or null.
+function unreadable(service: { key: string; name: string }, reads: AiService["reads"], servers: AiServer[]): string | null {
   const server = servers.find((s) => s.preset === service.key);
   // The server lists a service's tools only once someone has signed in.
   if (!server || (server.status === "needs_sign_in" && !server.tools_refreshed_at)) return `${service.name} isn't connected.`;
   if (!server.enabled) return `${service.name} is turned off.`;
   if (server.status === "needs_sign_in") return `${service.name} is signed out.`;
-  return service.reads.every((name) => server.tools.some((t) => t.name === name && t.allowed)) ? null : `“${service.allow}” is off.`;
+  const off = reads.filter((r) => !r.tools.every((name) => server.tools.some((t) => t.name === name && t.allowed))).map((r) => `“${r.label}”`);
+  return off.length ? `${listed(off)} ${off.length > 1 ? "are" : "is"} off.` : null;
+}
+const sourceUnreadable = (s: Service, servers: AiServer[]) => unreadable(s, [{ label: s.allow, tools: s.reads }], servers);
+
+const Unreadable = (props: { service: { key: string; name: string }; text: string | null; class?: string }) => (
+  <Show when={props.text}>
+    <div class={`hint ${props.class ?? ""}`}>{props.text} <a href={`#/settings/integrations/${props.service.key}`}>Open {props.service.name} settings</a></div>
+  </Show>
+);
+
+// The same line under a service that is ticked for the whole workflow.
+// `services`: null until they have loaded.
+export function ServerUnreadable(props: { server: AiServer; services: AiService[] | null }) {
+  const service = () => props.services?.find((s) => s.key === props.server.preset);
+  // As the service's settings have them: no switch for a tool that isn't there.
+  const reads = () => service()!.reads.map((r) => ({ ...r, tools: r.tools.filter((name) => props.server.tools.some((t) => t.name === name)) })).filter((r) => r.tools.length);
+  return <Show when={service()}>{(s) => <Unreadable service={s()} text={unreadable(s(), reads(), [props.server])} class="sub" />}</Show>;
 }
 
 const unused = (cards: SourceCard[]) => SERVICES.filter((s) => !cards.some((c) => c.source.service === s.key));
@@ -91,7 +110,7 @@ const unused = (cards: SourceCard[]) => SERVICES.filter((s) => !cards.some((c) =
 // The next source to add: a service that can be read before one that can't.
 export function nextSource(cards: SourceCard[], servers: AiServer[]): SourceCard | undefined {
   const left = unused(cards);
-  const service = left.find((s) => !unreadable(s, servers)) ?? left[0];
+  const service = left.find((s) => !sourceUnreadable(s, servers)) ?? left[0];
   return service && cards.length < MAX_SOURCES ? cardFor(service) : undefined;
 }
 const cardFor = (service: Service): SourceCard => ({ source: { service: service.key, ...service.fresh }, narrow: false, names: "" });
@@ -175,9 +194,7 @@ export function SourceCards(props: { cards: SourceCard[]; setCards: (cards: Sour
             <div class="wf-adds"><Button size="sm" variant="ghost" type="button" onClick={() => { set(i, { narrow: true }); focus(`[data-source="${i}"] input[type=text]`); }}>Choose repositories</Button></div>
           }>{namesField("mona/notes, mona/site")}</Show>
         </Show>
-        <Show when={service() && unreadable(service()!, props.servers)}>{(text) => (
-          <div class="hint">{text()} <a href={`#/settings/integrations/${service()!.key}`}>Open {name()} settings</a></div>
-        )}</Show>
+        <Show when={service()}>{(s) => <Unreadable service={s()} text={sourceUnreadable(s(), props.servers)} />}</Show>
         <Show when={unknown()}><div class="hint">Has a choice this app can't show.</div></Show>
         {errorAt("names")}
         <IconButton size="sm" label={`Remove source: ${name()}`} class="wf-remove" onClick={(e: MouseEvent) => remove(i, e)}><X size={16} aria-hidden="true" /></IconButton>
