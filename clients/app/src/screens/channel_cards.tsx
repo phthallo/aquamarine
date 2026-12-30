@@ -84,7 +84,7 @@ export function WaitingCard(props: Props) {
     ended = Date.now();
     if (done) need?.done(done);
     const at = document.activeElement;
-    if (had && card.isConnected && (!at || at === document.body || at.matches("h1"))) card.focus({ preventScroll: true });
+    if (had && card.isConnected && (!at || at === document.body || at.matches("h1, :disabled"))) card.focus({ preventScroll: true });
     return !!done;
   };
   // The second press of two, or a key still held, was meant for what the button said
