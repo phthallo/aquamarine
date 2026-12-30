@@ -100,6 +100,9 @@ pub(super) struct Service {
     pub(super) client: ClientKind,
     /// Every other tool of the service asks before each call.
     pub(super) reads: &'static [Reads],
+    /// Whether a new description of a tool turns its switch off, as new inputs
+    /// always do.
+    pub(super) follows_descriptions: bool,
     /// Those of `reads` whose results the service forbids storing.
     pub(super) unstored: &'static [&'static str],
     /// Empty for a service that "What's new" can't read.
@@ -150,6 +153,7 @@ const fn registered(
         authorize_params: &[],
         client: ClientKind::Registered,
         reads: &[],
+        follows_descriptions: false,
         unstored: &[],
         news: &[],
         asks: &[],
@@ -199,6 +203,7 @@ const SERVICES: &[Service] = &[
                 tools: &["slack_search_users", "slack_read_user_profile"],
             },
         ],
+        follows_descriptions: false,
         unstored: &[
             "slack_search_public",
             "slack_search_public_and_private",
@@ -247,6 +252,7 @@ const SERVICES: &[Service] = &[
                 tools: &["gmail_get_thread"],
             },
         ],
+        follows_descriptions: false,
         unstored: &["gmail_search_threads"],
         news: &[News {
             key: "inbox",
@@ -327,6 +333,7 @@ const SERVICES: &[Service] = &[
                 tools: &["github_search_code", "github_read_file"],
             },
         ],
+        follows_descriptions: false,
         unstored: &[],
         // Searches, because GitHub's notifications can't be read. One search
         // finds issues or pull requests, not both, so with every choice on
@@ -544,12 +551,59 @@ const SERVICES: &[Service] = &[
         "Read and change pages",
         "https://mcp.notion.com/mcp",
     ),
-    registered(
-        "todoist",
-        "Todoist",
-        "Read and change tasks",
-        "https://ai.todoist.net/mcp",
-    ),
+    // Every tool here is marked as read-only in Todoist's open source server,
+    // github.com/Doist/todoist-mcp (14.0.5). `view-attachment` is too, but it
+    // reads any address it is given, which could carry text out.
+    Service {
+        reads: &[
+            Reads {
+                label: "Search tasks and projects",
+                tools: &[
+                    "search",
+                    "find-tasks",
+                    "find-tasks-by-date",
+                    "find-completed-tasks",
+                    "find-projects",
+                    "find-sections",
+                    "find-labels",
+                    "find-filters",
+                    "list-workspaces",
+                ],
+            },
+            Reads {
+                label: "Read tasks, projects and comments",
+                tools: &[
+                    "fetch",
+                    "fetch-object",
+                    "get-overview",
+                    "find-comments",
+                    "find-reminders",
+                ],
+            },
+            Reads {
+                label: "Read activity and statistics",
+                tools: &[
+                    "find-activity",
+                    "get-productivity-stats",
+                    "get-project-activity-stats",
+                    "get-project-health",
+                    "get-workspace-insights",
+                ],
+            },
+            Reads {
+                label: "Look up people",
+                tools: &["find-project-collaborators", "user-info"],
+            },
+        ],
+        follows_descriptions: true,
+        asks: &["Comment", "Change tasks and projects"],
+        ..registered(
+            "todoist",
+            "Todoist",
+            "Read and change tasks",
+            "https://ai.todoist.net/mcp",
+        )
+    },
     registered(
         "fastmail",
         "Fastmail",
@@ -614,6 +668,19 @@ pub(super) fn reached(preset: Option<&str>, url: &str) -> Option<&'static Servic
     }
 }
 
+/// The service that lists the tool a run called as `<server>__<tool>`. Todoist's
+/// names, such as `search`, don't say whose they are, so there the server's
+/// part has to.
+pub(super) fn called(name: &str) -> Option<(&'static Service, &str)> {
+    let (server, tool) = name.split_once("__")?;
+    let service = with_tool(tool)?;
+    let own = |name: &str| {
+        name.strip_prefix(service.key)
+            .is_some_and(|rest| rest.starts_with('_'))
+    };
+    (own(tool) || own(server)).then_some((service, tool))
+}
+
 /// The service that lists `tool`, by the service's own name for it.
 pub(super) fn with_tool(tool: &str) -> Option<&'static Service> {
     SERVICES
@@ -642,11 +709,10 @@ pub(super) fn send_labels_sql() -> String {
 }
 
 /// Whether a call of `tool` always asks the member first, whatever a server
-/// or a workflow is set to: any tool of a service that messages people or
-/// has its own tool list, except those listed as only reading.
+/// or a workflow is set to: any tool of a service with listed reads, except
+/// those reads.
 pub(super) fn always_asks(preset: Option<&str>, url: &str, tool: &str) -> bool {
-    reached(preset, url)
-        .is_some_and(|s| (s.sends.is_some() || !s.own.is_empty()) && !s.only_reads(tool))
+    reached(preset, url).is_some_and(|s| !s.reads.is_empty() && !s.only_reads(tool))
 }
 
 impl Service {
@@ -808,6 +874,9 @@ mod tests {
                 false,
             ),
             (Some("linear"), "", "create_issue", false),
+            (Some("todoist"), "", "find-tasks", false),
+            (Some("todoist"), "", "add-comments", true),
+            (None, "https://ai.todoist.net/mcp", "add-tasks", true),
             (Some("github"), "", "github_comment", true),
             (Some("github"), "", "github_read_issue", false),
             (

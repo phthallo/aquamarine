@@ -758,7 +758,7 @@ On Sunday from 18:00 in the workspace's time zone, a job that runs every 15 minu
 | "Ask" | Every write waits in Needs you. | The next run follows the new level. |
 | "Auto" | Saves what can be undone. | The Undo of a change it saved without asking sets it to "Ask". |
 | "Fetch web pages" | At most 8 pages a run. After the run read a connected service, only addresses in the workflow's instructions. Not possible with a key copy or on a device. | Ticking it while a copy exists, or while one is being given, is refused. |
-| Remote server ticked | Its tools are available. Not possible with a key copy or on a device. | A tool not marked "allow without asking" waits even on "Auto". A listed read of Slack, Gmail or GitHub that is off is refused instead. One run can read several of these services, until it reads a web page or another server ([outside text](ai/proposed-actions.md#outside-text-and-sending-out)). |
+| Remote server ticked | Its tools are available. Not possible with a key copy or on a device. | A tool not marked "allow without asking" waits even on "Auto". A listed read of Slack, Gmail, GitHub or Todoist that is off is refused instead. One run can read several of these services, until it reads a web page or another server ([outside text](ai/proposed-actions.md#outside-text-and-sending-out)). |
 | Encrypted workspace | Notes cannot be read unless the workflow holds a key copy. Writes wait for a device. | No effect. |
 | Key copy | The runs read the chosen collections, with no fetching and no remote servers. | Editing the instructions, moving to or from "Auto", or switching to "Tool", removes it unless confirmed again in the same save. |
 | Paused workflow | Starts only on "Run now". | Resume. |
