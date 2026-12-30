@@ -1,6 +1,7 @@
 //! `/ai/servers` (`Api::V1::Ai::ServersController`): a user's own
 //! third-party MCP servers. Secrets (the header value, an OAuth client
 //! secret, tokens) are write-only: the answer says whether they are set.
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use aquamarine_core::api::ai::{self as api, McpServer, RefreshFailed, SignIn};
@@ -109,24 +110,7 @@ pub(super) struct Stored {
 impl Stored {
     /// `slug`: a short prefix that keeps this server's tool names apart.
     pub(super) fn slug(&self) -> String {
-        let lower = self.name().to_lowercase();
-        let mut base = String::new();
-        let mut gap = false;
-        for c in lower.chars() {
-            if c.is_ascii_lowercase() || c.is_ascii_digit() {
-                if gap && !base.is_empty() {
-                    base.push('_');
-                }
-                gap = false;
-                base.push(c);
-            } else {
-                gap = true;
-            }
-        }
-        let base: String = base.chars().take(16).collect();
-        let base = if base.is_empty() { "mcp".into() } else { base };
-        let id: String = self.id.simple().to_string().chars().take(4).collect();
-        format!("{base}_{id}")
+        slug(self.name(), self.id)
     }
 
     /// `allowed_tool?`. A tool allowed before it was known to message people
@@ -767,7 +751,8 @@ async fn destroy(
 
 /// `POST /ai/servers/:id/refresh` (`Ai::RemoteSession#refresh_tools!`):
 /// lists the server's tools and caches them. A tool keeps its permission
-/// only while it is listed with the same input schema. A failure is saved
+/// only while it is listed with the same input schema, and for a service that
+/// `follows_descriptions` the same description. A failure is saved
 /// as the server's last error and answered with the server.
 async fn refresh(
     ctx: Ctx<ServersController>,
@@ -837,13 +822,21 @@ pub(super) async fn refresh_tools(
             let names: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
             service.own_tools(&names)
         }
-        None => listed.iter().take(TOOL_LIMIT).map(cached).collect(),
+        None => {
+            // A run is given only the first tool of a name, so a second one
+            // must not keep a permission that was given for it.
+            let mut names = HashSet::new();
+            let first = |tool: &&Value| names.insert(tool["name"].to_string());
+            let own = listed.iter().filter(first);
+            own.take(TOOL_LIMIT).map(cached).collect()
+        }
     };
     let may_stay: Vec<&Value> = tools
         .iter()
         .filter(|tool| server.may_allow(&tool["name"]))
         .collect();
     let may_stay = json!(may_stay);
+    let descriptions = server.reached().is_some_and(|s| s.follows_descriptions);
     // Only at the listed address: a server standing in for GitHub in a test
     // has no token that GitHub knows.
     let on_github = server
@@ -863,7 +856,8 @@ pub(super) async fn refresh_tools(
          (SELECT COALESCE(jsonb_agg(tool), '[]') FROM jsonb_array_elements(allowed_tools) \
          AS kept (tool) WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(tools) AS a (was), \
          jsonb_array_elements($3) AS b (stays) WHERE was -> 'name' = tool \
-         AND stays -> 'name' = tool AND was -> 'input_schema' = stays -> 'input_schema')), \
+         AND stays -> 'name' = tool AND was -> 'input_schema' = stays -> 'input_schema' \
+         AND (NOT $6 OR was -> 'description' = stays -> 'description'))), \
          tools_refreshed_at = $4, last_error = NULL, updated_at = $4, \
          account = COALESCE(account, '{}') || $5 WHERE id = $1",
     )
@@ -872,9 +866,52 @@ pub(super) async fn refresh_tools(
     .bind(may_stay)
     .bind(now)
     .bind(account)
+    .bind(descriptions)
     .execute(pool)
     .await?;
     Ok(Ok(()))
+}
+
+fn slug(name: &str, id: Uuid) -> String {
+    let lower = name.to_lowercase();
+    let mut base = String::new();
+    let mut gap = false;
+    for c in lower.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            if gap && !base.is_empty() {
+                base.push('_');
+            }
+            gap = false;
+            base.push(c);
+        } else {
+            gap = true;
+        }
+    }
+    let base: String = base.chars().take(16).collect();
+    let base = if base.is_empty() { "mcp".into() } else { base };
+    let id: String = id.simple().to_string().chars().take(4).collect();
+    format!("{base}_{id}")
+}
+
+/// The start of a server's tool names and the listed service it reaches.
+pub(super) type Reached = (String, Option<&'static Service>);
+
+/// The servers of the member that `run` is for.
+pub(super) async fn reached_in(pool: &PgPool, run: Uuid) -> Result<Vec<Reached>, sqlx::Error> {
+    let servers: Vec<(Uuid, Option<String>, String, Option<String>)> = sqlx::query_as(
+        "SELECT s.id, s.name, s.url, s.preset FROM remote_mcp_servers s \
+         JOIN ai_runs r ON r.user_id = s.user_id WHERE r.id = $1",
+    )
+    .bind(run)
+    .fetch_all(pool)
+    .await?;
+    Ok(servers
+        .into_iter()
+        .map(|(id, name, url, preset)| {
+            let service = catalog::reached(preset.as_deref(), &url);
+            (slug(name.as_deref().unwrap_or(""), id), service)
+        })
+        .collect())
 }
 
 pub(super) fn first(text: &str, chars: usize) -> String {
