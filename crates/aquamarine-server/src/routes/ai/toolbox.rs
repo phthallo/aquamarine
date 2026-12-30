@@ -123,6 +123,7 @@ pub(super) const SEALED_NOTE_WRITES: &[&str] = &[
     // Only the app proposes these there (`sealed_changes`).
     super::browser::results::TOOL,
     super::rule_passes::REPLACE_LINE,
+    workspace::in_place::INSERT_AFTER,
 ];
 
 pub(super) const SEALED_WRITE_NOTE: &str = "Notes here are end-to-end encrypted: you cannot read or \

@@ -15,6 +15,7 @@ use super::agent;
 use super::browser::results;
 use super::rule_passes::REPLACE_LINE;
 use super::toolbox::workspace_tool;
+use super::workspace::in_place::INSERT_AFTER;
 use crate::routes::sealed;
 use crate::{ApiError, params};
 
@@ -60,6 +61,7 @@ fn summary(tool: &str) -> Option<&'static str> {
     Some(match tool {
         results::TOOL => "Add results to a canvas",
         REPLACE_LINE => "Change a line of a note",
+        INSERT_AFTER => "Add new text to a note",
         "notes_upsert" => "Add entries to a note",
         "notes_append" => "Add to a note",
         "notes_create" => "Add a note",

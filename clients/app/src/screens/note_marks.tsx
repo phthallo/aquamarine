@@ -374,7 +374,16 @@ export default function NoteMarks(props: {
     let done = 0, answered = false, error: string | null = null;
     const now: AiAction[] = [];
     try {
-      for (let i = 0; i < marks.length; i += BATCH) {
+      // Where notes are end-to-end encrypted this app writes the note itself.
+      const own = decision === "accept" ? marks.map((m) => ({ ...m, created_at: m.at }) as unknown as AiAction) : [];
+      if (own.length && await props.store.sealsNoteOf(own[0])) {
+        for (const action of own) {
+          now.push(await props.store.ai.accept(action));
+          accepted.add(action.id);
+          answered = true;
+          done++;
+        }
+      } else for (let i = 0; i < marks.length; i += BATCH) {
         const { results } = await props.store.api.post<{ results: { id: string; status: number; error?: string; action?: AiAction }[] }>("/ai/actions/batch", {
           ids: marks.slice(i, i + BATCH).map((m) => m.id), decision, together: decision === "undo"
         });

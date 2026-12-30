@@ -2751,6 +2751,18 @@ fn stamp(value: Option<&Value>, zone: Tz) -> Result<Option<String>, ApiError> {
 }
 
 impl DeviceLoop {
+    /// Of an agent asked about a selection in an encrypted note.
+    pub(crate) fn of_ask() -> Self {
+        Self {
+            memory_notes: Vec::new(),
+            through: None,
+            more: false,
+            context: None,
+            driver: None,
+            seals_left_off: false,
+        }
+    }
+
     /// `None` when the request does not ask for one.
     fn parse(sent: &RunSent, zone: Tz) -> Result<Option<Self>, ApiError> {
         let refused = |message: &str| params::invalid(&[message.to_string()]);
@@ -4129,6 +4141,7 @@ pub(crate) async fn ask_in_place(
     owner: Uuid,
     agent: Uuid,
     asked: &InPlace,
+    sent: FromDevice<'_>,
 ) -> Result<Uuid, ApiError> {
     let found: Option<(Uuid, String)> = sqlx::query_as(&format!(
         "SELECT w.id, a.name FROM workflows w JOIN users a ON a.id = w.agent_id \
@@ -4149,7 +4162,7 @@ pub(crate) async fn ask_in_place(
         workflow,
         time::now(),
         Trigger::AskedInPlace(asked),
-        FromDevice::Nothing,
+        sent,
     )
     .await?;
     match started {
@@ -4567,7 +4580,8 @@ async fn begin(
         extra_prompt = Some(handoff.prompt(&title.flatten().unwrap_or_default(), plan.as_deref()));
         started_by = Some((format!("{HANDOFF_PREFIX}{}", handoff.from), false));
     }
-    if let Trigger::AskedInPlace(asked) = trigger {
+    // Without the text of the ask, which only the app that drives it knows.
+    if let (Trigger::AskedInPlace(asked), None) = (trigger, driven) {
         extra_prompt = Some(asked.prompt());
     }
     let mut reach = Reach::Full;

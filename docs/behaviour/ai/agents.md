@@ -144,7 +144,7 @@ When the run fails, a notice gives its reason. When it ends with no change, the 
 | Case | Answer |
 |---|---|
 | AI is off | 403 "Turn on Use AI in Settings > Behaviour first." |
-| Notes are end-to-end encrypted | 409. The ask is refused before the note is read, and no run is made. |
+| Notes are end-to-end encrypted | The app runs the ask itself ([below](#encrypted-notes)). `POST /agents/{id}/asks` answers 409 and makes no run. |
 | The agent has no askable workflow, or isn't the member's | 404 |
 | The agent's workflow is already running | 409 "<Name> is working on something else. Try again in a few minutes." |
 | The blocks are not in the note, or span more than 8,000 characters | 422 |
@@ -158,9 +158,16 @@ Asks share the member's AI rate limit with other runs.
 - The run is asked for changes to the note only. If it proposes a change to another record anyway, that change waits only in that record's own marks, never in Needs you.
 - A canvas has no lines, so an ask in one is refused.
 
-### Why sealed notes are refused
+### Encrypted notes
 
-Where notes are end-to-end encrypted, the server can't read the selection. Running the ask on the device would need a device run that drives the agent's workflow for one selection, which no device does yet. The ask is refused instead, and the assistant's own "Ask about this" in the selection toolbar still works there.
+Where notes are end-to-end encrypted, the server can't read the selection, so the open app runs the ask. `POST /agents/{id}/asks/device {page_id, block_from, block_to}` starts the same run, with the same limits, and answers the agent's instructions. The app adds the lines, the member's words and, for a member alone in the workspace, the memory note, and asks the member's model itself. That text goes to the model's provider and never to the server.
+
+The agent is offered only `notes_replace_line` and `notes_insert_after`, because the arguments of any other tool would tell the server what the note says. The app refuses a change to a line that isn't selected. It sends each other change sealed with the notes' key (`POST /ai/runs/{id}/asked_changes`), and the change waits in the margin as above. Accepting one encrypts the note on the device; Undo puts the earlier encrypted text back. AI history shows the run without the member's words.
+
+- The app reads the lines from the note as the editor shows it, so edits not yet saved are part of the ask.
+- A device without the notes' key says so and starts nothing.
+- When the app closes in the middle, the changes sent so far stay, and the run fails after 15 minutes. Until then the agent answers that it is working on something else.
+- In a browser, a model on the member's own computer can't be reached, and the notice says "Could not reach" its address.
 
 ## From MCP clients and extensions
 
