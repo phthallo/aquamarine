@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use super::existing_records::similar_titles;
 use super::suggestions::structured_counted;
-use super::{agent, left_off, providers, settings, usage};
+use super::{agent, corrections, left_off, providers, settings, usage};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -355,9 +355,10 @@ pub(crate) async fn ask(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     .bind(time::date_in(now, member.zone))
     .execute(&mut *conn)
     .await?;
-    if mine.rows_affected() == 0
-        || workflows::over_limits(&mut conn, account, user, now, member.zone).await?
-    {
+    if mine.rows_affected() == 0 || ask_rule(&mut conn, &member, now).await? {
+        return Ok(());
+    }
+    if workflows::over_limits(&mut conn, account, user, now, member.zone).await? {
         return Ok(());
     }
     let provider = match providers::chosen(&mut conn, user).await? {
@@ -390,6 +391,54 @@ pub(crate) async fn ask(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let found = answer.map(|answer| Question::of(&answer, &items, &asked));
     finish(pool, &member, run, found).await?;
     Ok(())
+}
+
+/// Asks whether refusals that are alike make a rule, in place of today's
+/// question. No model words it, so it counts toward no limit.
+async fn ask_rule(
+    conn: &mut PgConnection,
+    member: &Member,
+    now: NaiveDateTime,
+) -> Result<bool, ApiError> {
+    let (account, user) = (member.account, member.user);
+    let mut tx = conn.begin().await?;
+    left_off::lock_accounts(&mut tx, &[account]).await?;
+    // As in `begin`.
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    let pace = Pace {
+        asked: &asked(&mut tx, user).await?,
+        zone: member.zone,
+    };
+    if !pace.allows(now) {
+        return Ok(false);
+    }
+    let Some((about, text)) = corrections::rule_to_ask(&mut tx, (account, user)).await? else {
+        return Ok(false);
+    };
+    sqlx::query(
+        "WITH made AS (INSERT INTO ai_runs (id, user_id, account_id, prompt, context, \
+           conversation_id, status, reply, question, transcript, created_at, updated_at) \
+           VALUES ($1, $2, $3, $4, $5, $1, 'done', $6, $7, '[]', $8, $8)) \
+         INSERT INTO member_questions (id, account_id, user_id, about, question, created_at) \
+         VALUES ($1, $3, $2, $9, $6, $8)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user)
+    .bind(account)
+    .bind(TITLE)
+    .bind(json!({ CONTEXT: true }))
+    .bind(&text)
+    .bind(json!({ "text": text, "options": ["Yes", "No"], "about": about }))
+    .bind(now)
+    .bind(&about)
+    .execute(&mut *tx)
+    .await?;
+    tell(&mut tx, account, user).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 async fn asked(conn: &mut PgConnection, user: Uuid) -> Result<Vec<Asked>, sqlx::Error> {
@@ -1238,6 +1287,8 @@ enum Place {
     Note,
     /// The "Memory" note, or "About me" in a shared workspace.
     Member,
+    /// The answer says whether the rule holds (`corrections.rs`).
+    Rule,
 }
 
 /// `undo`: also a record that was archived, to take an answer out of it.
@@ -1247,6 +1298,15 @@ async fn about(
     named: &str,
     undo: bool,
 ) -> Result<Option<About>, ApiError> {
+    if named.starts_with(corrections::RULE) {
+        let there = corrections::is_there(conn, account, named).await?;
+        return Ok(there.then(|| About {
+            about: named.to_string(),
+            id: Uuid::nil(),
+            title: String::new(),
+            place: Place::Rule,
+        }));
+    }
     let merges = identity::standing(conn, account).await?;
     let about = kept(&merges, named);
     let Some((start, id)) = split(&about) else {
@@ -1330,7 +1390,7 @@ pub(crate) async fn waiting(
             withdraw(conn, account, user, Some(run)).await?;
             continue;
         };
-        let shared = !member.alone && !matches!(about.place, Place::Member);
+        let shared = !member.alone && !matches!(about.place, Place::Member | Place::Rule);
         let about = json!({ "ref": about.about, "title": about.title, "shared": shared });
         waiting.insert(run, about);
     }
@@ -1345,22 +1405,24 @@ pub(crate) async fn withdraw(
     user: Uuid,
     one: Option<Uuid>,
 ) -> Result<(), sqlx::Error> {
-    let gone = sqlx::query(
+    let gone: Vec<String> = sqlx::query_scalar(
         "WITH gone AS (UPDATE member_questions SET outcome = 'withdrawn', decided_at = $3 \
            WHERE account_id = $1 AND user_id = $2 AND about IS NOT NULL AND outcome IS NULL \
-             AND ($4::uuid IS NULL OR id = $4) RETURNING id) \
-         UPDATE ai_runs SET question = question || '{\"dismissed\": true}' \
-         WHERE id IN (SELECT id FROM gone) AND question IS NOT NULL",
+             AND ($4::uuid IS NULL OR id = $4) RETURNING id, about), \
+         told AS (UPDATE ai_runs SET question = question || '{\"dismissed\": true}' \
+           WHERE id IN (SELECT id FROM gone) AND question IS NOT NULL) \
+         SELECT about FROM gone",
     )
     .bind(account)
     .bind(user)
     .bind(time::now())
     .bind(one)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
-    if gone.rows_affected() == 0 {
+    if gone.is_empty() {
         return Ok(());
     }
+    corrections::withdraw(conn, account, &gone).await?;
     tell(conn, account, user).await
 }
 
@@ -1573,8 +1635,8 @@ async fn undo(
 }
 
 struct Kept {
-    /// What the member reads that it was saved to.
-    to: String,
+    /// What the member reads that it was saved to, where it has a name.
+    to: Option<String>,
     /// For the Undo: the `line` added, to which `page`, and whether that was
     /// `made` for it.
     saved: Value,
@@ -1596,7 +1658,7 @@ async fn save(
     let account = ctx.account.id;
     let on_record = |saved: Value| {
         Ok(Ok(Kept {
-            to: about.title.clone(),
+            to: Some(about.title.clone()),
             saved,
         }))
     };
@@ -1636,6 +1698,18 @@ async fn save(
             on_record(json!({ "line": text, "page": about.id }))
         }
         Place::Member => remember(conn, changes, ctx, &about.title, text).await,
+        Place::Rule => {
+            let holds = match text.trim_end_matches(['.', '!']).to_lowercase().as_str() {
+                "yes" => true,
+                "no" => false,
+                _ => return Err(params::invalid(&["Answer yes or no".into()])),
+            };
+            corrections::set_rule(conn, account, &about.about, holds).await?;
+            Ok(Ok(Kept {
+                to: None,
+                saved: json!({ "rule": holds }),
+            }))
+        }
     }
 }
 
@@ -1674,7 +1748,7 @@ async fn remember(
         }
         set_about_me(conn, ctx.user.id, &after).await?;
         return Ok(Ok(Kept {
-            to: "About me".into(),
+            to: Some("About me".into()),
             saved: json!({ "line": line }),
         }));
     }
@@ -1687,7 +1761,7 @@ async fn remember(
         attrs.insert("parent_id".into(), json!(folder.to_string()));
         let page = pages::save_page(conn, account, changes, None, None, &Params(attrs)).await?;
         return Ok(Ok(Kept {
-            to,
+            to: Some(to),
             saved: json!({ "line": line, "page": page, "made": true }),
         }));
     };
@@ -1699,7 +1773,7 @@ async fn remember(
     }
     add_to_page(conn, changes, account, page, &line).await?;
     Ok(Ok(Kept {
-        to,
+        to: Some(to),
         saved: json!({ "line": line, "page": page }),
     }))
 }
@@ -1799,6 +1873,9 @@ async fn take_out(
 ) -> Result<(), ApiError> {
     let account = ctx.account.id;
     let edited = || conflict("The answer was edited since, so change it where it is.");
+    if saved["rule"].is_boolean() {
+        return Ok(corrections::set_rule(conn, account, named, false).await?);
+    }
     let line = saved["line"].as_str().unwrap_or_default();
     if let Some(page) = saved["page"].as_str().and_then(|p| Uuid::parse_str(p).ok()) {
         let body = body_of(conn, account, page).await.map_err(|_| edited())?;

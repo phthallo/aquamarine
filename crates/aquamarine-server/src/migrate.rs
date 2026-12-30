@@ -773,6 +773,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20270101000000_add_read_changes_to_workflows.sql"),
     ),
     (
+        "20270102000000",
+        include_str!("../migrations/20270102000000_extend_suggestion_decisions.sql"),
+    ),
+    (
         "20270103000000",
         include_str!("../migrations/20270103000000_create_channel_orchestrators.sql"),
     ),

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { forgetDecision, isDismissed, namesDiffer, planSubject, type Proposed } from "../src/suggest_subject";
-import { dismissedPeople, noteDecisions, recordDecision, UNDONE_LINE } from "../src/suggest_decisions";
+import { dismissedElsewhere, noteDecisions, recordDecision, UNDONE_LINE } from "../src/suggest_decisions";
 import { isLocal, Store } from "../src/store";
 import type { SuggestionDecision, SuggestionSubject } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -216,11 +216,11 @@ describe("a dismissed person, link or note", () => {
     dismiss("Priya", null);
     dismiss("Greg", "people/g1");
     const priya = named("person", "Priya");
-    expect(isDismissed(noteDecisions(first, "n2")(), dismissedPeople(first)(), priya, () => [])).toBe(true);
+    expect(isDismissed(noteDecisions(first, "n2")(), dismissedElsewhere(first)(), priya, () => [])).toBe(true);
     await vi.waitFor(() => expect(server.state.decisions).toHaveLength(2));
 
     const second = await device("subject-2");
-    const people = dismissedPeople(second);
+    const people = dismissedElsewhere(second);
     await vi.waitFor(() => expect(people().map((d) => d.data?.text)).toEqual(["Priya"]));
     forgetDecision(second, "n2", people()[0]);
     expect(people()).toEqual([]);

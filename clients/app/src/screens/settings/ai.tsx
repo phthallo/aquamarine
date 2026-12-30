@@ -27,6 +27,7 @@ import { fitText } from "~/lib/fit_text";
 import { checkFields } from "~/ui/check_fields";
 
 const FactsPart = lazy(() => import("../facts_part"));
+const Corrections = lazy(() => import("./corrections"));
 
 // The server refuses a longer About me.
 const ABOUT_ME_LIMIT = 2000;
@@ -106,6 +107,7 @@ export function AiSettingsPanel(props: { store: Store }) {
             <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("Memory") ? "Open the Memory note" : "Make the Memory note"}</Button>
             <Suspense><FactsPart store={props.store} of="me" /></Suspense>
           </Row>
+          <Suspense><Corrections store={props.store} /></Suspense>
           <QuestionsAboutYou store={props.store} enabled={s().ai_enabled} />
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="memory_tidy"
             title="Sends lines of your Memory note and of your newer notes to your model, and suggests what to change." />

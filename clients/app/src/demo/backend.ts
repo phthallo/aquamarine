@@ -574,6 +574,7 @@ export class DemoBackend extends EventTarget {
           .filter((e) => ["extension_id", "record_id", "id"].every((k) => !q.has(k) || e[k as "id"] === q.get(k))));
         case "/agents": return json({ agents: [], next: null, workspace_count: 0 });
         case "/suggestion_decisions/counts": return json({});
+        case "/corrections": return json([]);
         case "/rates": return json({ base: "EUR", date: null, rates: {} });
         case "/needs": return json({ items: waitingQuestions(s) });
         // What agents and other members do: the demo has none of them, so

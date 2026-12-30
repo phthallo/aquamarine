@@ -9,9 +9,9 @@ import type { Store } from "./store";
 export async function answerAbout(store: Store, id: string, text: string): Promise<Saved | Unsaved> {
   const path = `/member_questions/${id}/answer`;
   try {
-    const { saved_to } = await store.api.post<{ saved_to: string }>(path, { text });
+    const { saved_to } = await store.api.post<{ saved_to: string | null }>(path, { text });
     dropRemoteQuestion(id);
-    return { text: `Saved to ${saved_to}`, undo: async () => { await store.api.delete<null>(path); await refreshNeeds(store); } };
+    return { text: saved_to ? `Saved to ${saved_to}` : "Saved", undo: async () => { await store.api.delete<null>(path); await refreshNeeds(store); } };
   } catch (e) {
     if (e instanceof ApiError && e.data?.code === "no_room") return { text, why: e.data.error, page: e.data.page };
     // Answered on another device, or what it was about was deleted.

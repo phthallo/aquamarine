@@ -21,6 +21,7 @@ mod capture_token;
 mod changes_since;
 mod channels;
 mod context;
+mod corrections;
 mod device;
 mod device_records;
 mod diagnostics;
@@ -113,6 +114,7 @@ pub fn all() -> Vec<Case> {
         pages::CASES,
         presence::CASES,
         context::CASES,
+        corrections::CASES,
         marks::CASES,
         notes_agents::CASES,
         reports::CASES,

@@ -1102,14 +1102,17 @@ export interface AiCheck { paragraph_id: string; span: [number, number]; quote: 
 export type SuggestionVerdict = "accepted" | "dismissed" | "auto" | "kept" | "undone" | "confirmed" | "typed";
 export interface SuggestionDecision {
   id: string;
-  // Missing on one made on this device this session, before a reload.
-  page_id?: string;
-  kind: "link" | "task" | "event" | "note" | "person" | "file" | "check" | "value";
+  // Missing on one made on this device this session, before a reload. Null on
+  // one that was refused on no note.
+  page_id?: string | null;
+  kind: "link" | "task" | "event" | "note" | "person" | "file" | "check" | "value" | "change";
   decision: SuggestionVerdict;
   // `key` keeps a dismissed suggestion dismissed when its words move, and
   // `about` when they are edited. A line's value keeps its number and unit,
   // and `written` when the line already says it.
-  data: { key: string; text: string; about?: SuggestionSubject; number?: number; unit?: string; written?: boolean } | null;
+  // `fields`: the values refused, of a record of the kind `of`. `rule`: how far
+  // it holds beyond the one it was about.
+  data: { key: string; text: string; about?: SuggestionSubject; number?: number; unit?: string; written?: boolean; fields?: Record<string, unknown>; of?: string; rule?: "title" | "record" | "value" } | null;
   created_at: string;
   locked?: boolean;
 }

@@ -164,6 +164,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [facts](behaviour/ai/facts.md#the-list).
 - **Proof:** contract cases `about/a-hidden-fact-stays-hidden`, `fact-look/sends-a-line-once` and `fact-doubts/asked-once` (the card "Still true?" in Needs you).
 
+### Corrections
+- **Reach:** Settings, Behaviour, below "About me", once the member dismissed, undid or changed something the assistant proposed. Each row has "Remove".
+- **Route:** `go settings/behaviour`. `GET /api/v1/corrections`, `DELETE /api/v1/corrections/{id}`.
+- **Behaviour:** [corrections](behaviour/ai/corrections.md).
+- **Proof:** contract cases `corrections/*`; `suggest_subject.test.ts`.
+
 ### Activity
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip (with the Daily brief agent's line above the list, from `GET /api/v1/presence/away`), search, "Show more", Undo where it can work and a details sheet.
 - **Route:** `go activity`

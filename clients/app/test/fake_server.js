@@ -849,6 +849,7 @@ export function fakeServer(options = {}) {
       return json(row);
     }
     if (path === "/suggestion_decisions/counts") return json({});
+    if (path === "/corrections") return json(state.corrections ?? []);
     if (path === "/suggestion_decisions/people") return json(state.decisions.filter((d) => d.kind === "person" && d.decision === "dismissed").reverse());
     // /ink: groups of handwriting, listed in id order.
     if (path === "/ink" && method === "GET") {

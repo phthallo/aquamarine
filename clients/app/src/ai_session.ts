@@ -214,7 +214,7 @@ export class AiSession {
   private put(thread: Thread, run: AiRun) {
     const i = thread.runs.findIndex((r) => r.id === run.id);
     thread.runs = i < 0 ? [...thread.runs, run] : thread.runs.map((r, n) => (n === i ? run : r));
-    for (const action of run.actions) this.keepAction(action);
+    for (const action of run.actions) this.keepAction(action, run.prompt);
     if (run.status !== "running") this.driven.delete(run.id);
     // Not for each piece of a reply's text.
     if (i < 0 || run.status !== "running") this.keep();
@@ -507,9 +507,30 @@ export class AiSession {
 
   // A moved date takes the place of the skip it was made with, which may have
   // come first.
-  private keepAction(action: AiAction) {
+  private keepAction(action: AiAction, prompt?: string) {
     if (action.moves) this.actions.delete(action.moves.id);
     this.actions.set(action.id, withArguments(action));
+    // A workflow's prompt is not what the member asks for now.
+    if (action.workflow_name) prompt = "";
+    if (prompt == null || action.status !== "proposed" || this.checked.has(action.id) || !SEALED_NOTE_WRITES.has(action.tool)) return;
+    this.checked.add(action.id);
+    void this.dropRefused(action, prompt).catch(() => this.checked.delete(action.id));
+  }
+
+  // The server can't read what a change to an encrypted note was refused for,
+  // so this device leaves out a new one (sealed_corrections.ts).
+  private checked = new Set<string>();
+  private async dropRefused(action: AiAction, prompt: string): Promise<boolean> {
+    const { store } = this;
+    if (!store.holdsNotesKey || !(await store.sealsNoteOf(action))) return false;
+    const here = this.fromHere();
+    if (!(await (await import("./sealed_corrections")).wasRefused(store, action, prompt)) || !here()) return false;
+    here(await store.api.rejectAiAction(action.id));
+    return true;
+  }
+  private keepRefused(action: AiAction) {
+    const { store } = this;
+    if (SEALED_NOTE_WRITES.has(action.tool)) void store.sealsNoteOf(action).then(async (seals) => { if (seals) await (await import("./sealed_corrections")).keepRefused(store, action); }).catch(() => {});
   }
 
   // A run started elsewhere, such as a question asked in a note: the
@@ -874,6 +895,7 @@ export class AiSession {
       if (!(e instanceof Superseded)) notice({ kind: "failed", text: (e as Error).message || "That didn't work. Try again." });
       return false;
     }
+    if (verb !== "apply") this.keepRefused(action);
     noticePartly([this.latest(action)]);
     if (verb !== "reject" && !action.remote) await this.reload([action]);
     return true;
@@ -982,6 +1004,7 @@ export class AiSession {
         if (action.status !== "proposed" || !SEALED_NOTE_WRITES.has(action.tool) || (this.parked.get(action.id) ?? 0) > Date.now()) continue;
         const park = () => this.parked.set(action.id, Date.now() + PARKED_RETRY_MS);
         try {
+          if (action.workflow_name && await this.dropRefused(action, "")) continue;
           here(await this.accept(action, [], true));
           this.parked.delete(action.id);
         } catch (e) {
@@ -1123,7 +1146,10 @@ export class AiSession {
         for (const [n, result] of results.entries()) {
           const action = sent[n];
           put(action, result.action);
-          if (result.status === 200) done++;
+          if (result.status === 200) {
+            done++;
+            if (verb === "reject" || verb === "undo") this.keepRefused(action);
+          }
           else failed.push({ action, error: result.error || "That didn't work.", refused: result.status === 409 });
         }
         update({ done: state.done + done, failed: [...state.failed, ...failed] });

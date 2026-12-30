@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/store";
 import * as cc from "../src/collection_crypto";
 import { CORE } from "../src/collection_keys";
 import { runDueWorkflows } from "../src/device_workflows";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
+import { keepRefused } from "../src/sealed_corrections";
+import type { AiAction } from "../src/types";
 
 // A rule pass that the server left for a device, as it can't read the notes.
 const LINE = "Ask Priya about Venue options";
@@ -66,5 +68,15 @@ describe("a rule pass over encrypted notes", () => {
     await runDueWorkflows(store);
     expect(localStorage.getItem("aquamarine.passes-had")).toBe('["r1"]');
     expect(sent).toEqual([]);
+  });
+
+  it("leaves out a change that the member refused elsewhere, whose words the server never gets", async () => {
+    const { store, sent, id } = await workspace();
+    await keepRefused(store, { tool: "notes_replace_line", summary: "Edit", arguments: { id, line: LINE, text: "Ask Priya about [[Venue options]]" } } as unknown as AiAction);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(JSON.stringify(sent[0])).not.toMatch(/Priya|Venue/);
+    await runDueWorkflows(store);
+    expect(sent).toHaveLength(1);
+    expect(localStorage.getItem("aquamarine.passes-had")).toBe('["r1"]');
   });
 });
