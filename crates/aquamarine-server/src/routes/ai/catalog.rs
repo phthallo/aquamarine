@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use super::github;
+use super::servers::Reached;
 use crate::params;
 use crate::routes::connections;
 
@@ -670,15 +671,22 @@ pub(super) fn reached(preset: Option<&str>, url: &str) -> Option<&'static Servic
 
 /// The service that lists the tool a run called as `<server>__<tool>`. Todoist's
 /// names, such as `search`, don't say whose they are, so there the server's
-/// part has to.
-pub(super) fn called(name: &str) -> Option<(&'static Service, &str)> {
+/// part has to: by the member's `servers`, or for one that is gone its name.
+pub(super) fn called<'a>(
+    name: &'a str,
+    servers: &[Reached],
+) -> Option<(&'static Service, &'a str)> {
     let (server, tool) = name.split_once("__")?;
     let service = with_tool(tool)?;
     let own = |name: &str| {
         name.strip_prefix(service.key)
             .is_some_and(|rest| rest.starts_with('_'))
     };
-    (own(tool) || own(server)).then_some((service, tool))
+    let from_it = match servers.iter().find(|(slug, _)| slug == server) {
+        Some((_, reached)) => reached.is_some_and(|reached| reached.key == service.key),
+        None => own(server),
+    };
+    (own(tool) || from_it).then_some((service, tool))
 }
 
 /// The service that lists `tool`, by the service's own name for it.

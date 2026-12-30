@@ -1203,7 +1203,8 @@ async fn end(
             None => return Ok(false),
         },
     };
-    let read_service = service_text::strip(&mut transcript, question.as_mut());
+    let servers = servers::reached_in(pool, id).await?;
+    let read_service = service_text::strip(&mut transcript, question.as_mut(), &servers);
     let status = match error {
         Some(_) => RunStatus::Failed,
         None => RunStatus::Done,
@@ -8740,7 +8741,7 @@ mod tests {
             ] }),
             json!({ "role": "assistant", "content": [{ "type": "text", "text": LISTED }] }),
         ];
-        service_text::strip(&mut transcript, None);
+        service_text::strip(&mut transcript, None, &[]);
         transcript.push(json!({ "role": "user", "content": "Make a task for each." }));
         let system = system_prompt("Home", "Ada", "Europe/Berlin", &[], "");
         let body = request_body("anthropic", "m", &system, &transcript, &[]);

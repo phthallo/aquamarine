@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::routes::ai::agent::{NOT_SAVED, WAITING};
 use crate::routes::ai::catalog;
+use crate::routes::ai::servers::Reached;
 use crate::routes::ai::toolbox::call_tool::{self, CALL_TOOL};
 use crate::time;
 
@@ -35,11 +36,15 @@ pub(in crate::routes::ai) fn kept<'a>(tool: &str, answer: &'a str) -> &'a str {
 
 /// Replaces the results that a service forbids storing in what an ended run
 /// saves, and answers whether the run called a listed service's tool.
-pub(in crate::routes::ai) fn strip(transcript: &mut [Value], question: Option<&mut Value>) -> bool {
+pub(in crate::routes::ai) fn strip(
+    transcript: &mut [Value],
+    question: Option<&mut Value>,
+    servers: &[Reached],
+) -> bool {
     let mut called = false;
     let mut unstored: HashSet<String> = HashSet::new();
     for (id, name) in service_calls(transcript) {
-        if let Some((service, tool)) = catalog::called(&name) {
+        if let Some((service, tool)) = catalog::called(&name, servers) {
             called = true;
             if service.unstored.contains(&tool) {
                 unstored.insert(id.to_string());
@@ -207,7 +212,7 @@ mod tests {
                 { "type": "tool_result", "tool_use_id": "d", "content": "a thread" },
             ] }),
         ];
-        assert!(strip(&mut anthropic, None));
+        assert!(strip(&mut anthropic, None, &[]));
         for (at, kept) in [NOT_KEPT, "a thread", NOT_KEPT, "a thread"]
             .iter()
             .enumerate()
@@ -226,7 +231,7 @@ mod tests {
         let mut question = json!({ "text": "Which?", "results": [
             { "id": "u", "content": "private words", "error": false },
         ] });
-        assert!(strip(&mut openai, Some(&mut question)));
+        assert!(strip(&mut openai, Some(&mut question), &[]));
         assert_eq!(openai[1]["content"], NOT_KEPT);
         assert_eq!(question["results"][0]["content"], NOT_KEPT);
         assert_eq!(question["text"], "Which?");
@@ -239,7 +244,7 @@ mod tests {
             ] }),
             json!({ "role": "tool", "tool_call_id": "c", "content": "private words" }),
         ];
-        assert!(strip(&mut through, None));
+        assert!(strip(&mut through, None, &[]));
         assert_eq!(through[1]["content"], NOT_KEPT);
     }
 
@@ -276,7 +281,7 @@ mod tests {
             { "id": "last", "type": "function", "function": { "name": THREAD, "arguments": "{}" } },
         ] }));
         for mut transcript in [anthropic, openai] {
-            strip(&mut transcript, None);
+            strip(&mut transcript, None, &[]);
             assert_eq!(answered_calls(&transcript), [SEARCH, THREAD]);
         }
     }
@@ -294,7 +299,7 @@ mod tests {
             ] }),
         ];
         let mut transcript = stored.clone();
-        assert!(!strip(&mut transcript, None));
+        assert!(!strip(&mut transcript, None, &[]));
         assert_eq!(transcript, stored);
     }
 }

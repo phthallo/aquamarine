@@ -110,24 +110,7 @@ pub(super) struct Stored {
 impl Stored {
     /// `slug`: a short prefix that keeps this server's tool names apart.
     pub(super) fn slug(&self) -> String {
-        let lower = self.name().to_lowercase();
-        let mut base = String::new();
-        let mut gap = false;
-        for c in lower.chars() {
-            if c.is_ascii_lowercase() || c.is_ascii_digit() {
-                if gap && !base.is_empty() {
-                    base.push('_');
-                }
-                gap = false;
-                base.push(c);
-            } else {
-                gap = true;
-            }
-        }
-        let base: String = base.chars().take(16).collect();
-        let base = if base.is_empty() { "mcp".into() } else { base };
-        let id: String = self.id.simple().to_string().chars().take(4).collect();
-        format!("{base}_{id}")
+        slug(self.name(), self.id)
     }
 
     /// `allowed_tool?`. A tool allowed before it was known to message people
@@ -887,6 +870,48 @@ pub(super) async fn refresh_tools(
     .execute(pool)
     .await?;
     Ok(Ok(()))
+}
+
+fn slug(name: &str, id: Uuid) -> String {
+    let lower = name.to_lowercase();
+    let mut base = String::new();
+    let mut gap = false;
+    for c in lower.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            if gap && !base.is_empty() {
+                base.push('_');
+            }
+            gap = false;
+            base.push(c);
+        } else {
+            gap = true;
+        }
+    }
+    let base: String = base.chars().take(16).collect();
+    let base = if base.is_empty() { "mcp".into() } else { base };
+    let id: String = id.simple().to_string().chars().take(4).collect();
+    format!("{base}_{id}")
+}
+
+/// The start of a server's tool names and the listed service it reaches.
+pub(super) type Reached = (String, Option<&'static Service>);
+
+/// The servers of the member that `run` is for.
+pub(super) async fn reached_in(pool: &PgPool, run: Uuid) -> Result<Vec<Reached>, sqlx::Error> {
+    let servers: Vec<(Uuid, Option<String>, String, Option<String>)> = sqlx::query_as(
+        "SELECT s.id, s.name, s.url, s.preset FROM remote_mcp_servers s \
+         JOIN ai_runs r ON r.user_id = s.user_id WHERE r.id = $1",
+    )
+    .bind(run)
+    .fetch_all(pool)
+    .await?;
+    Ok(servers
+        .into_iter()
+        .map(|(id, name, url, preset)| {
+            let service = catalog::reached(preset.as_deref(), &url);
+            (slug(name.as_deref().unwrap_or(""), id), service)
+        })
+        .collect())
 }
 
 pub(super) fn first(text: &str, chars: usize) -> String {
