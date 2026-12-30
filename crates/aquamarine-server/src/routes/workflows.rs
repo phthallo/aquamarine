@@ -1639,6 +1639,57 @@ async fn add(
     Ok(out)
 }
 
+/// A draft that the form's save would take, as the server reads it.
+pub(crate) struct Draft {
+    pub(crate) name: String,
+    pub(crate) instructions: String,
+    pub(crate) starts: Vec<Value>,
+}
+
+/// Checks `sent`, a new workflow as `POST /workflows` takes it, with the
+/// rules of that save: the draft, or why it would be refused. Saves nothing.
+pub(crate) async fn check_draft(
+    pool: &PgPool,
+    account: Uuid,
+    user: Uuid,
+    sent: Value,
+) -> Result<Result<Draft, String>, ApiError> {
+    let sent = Params(sent.as_object().cloned().unwrap_or_default());
+    let mut workflow = Workflow::blank();
+    // Taken back below: the check makes the tag that a start waits for.
+    let mut tx = pool.begin().await?;
+    let checked = async {
+        workflow.assign(&sent)?;
+        workflow
+            .validate(&mut tx, account, user, true, true, true)
+            .await?;
+        if counts(&mut tx, account, user).await?.0 >= MAX_WORKFLOWS {
+            return Err(too_many_workflows());
+        }
+        let on_project =
+            |start: &Start| start.on_record.as_deref() == Some(workflow_starts::PROJECT);
+        if workflow.starts.iter().any(on_project) {
+            return Err(params::invalid(
+                &[workflow_starts::NOT_A_RECORD.to_string()],
+            ));
+        }
+        Ok(())
+    }
+    .await;
+    tx.rollback().await?;
+    match checked {
+        Ok(()) => Ok(Ok(Draft {
+            starts: workflow.starts.iter().map(Start::json).collect(),
+            name: workflow.name,
+            instructions: workflow.instructions.unwrap_or_default(),
+        })),
+        Err(error) if error.status() == StatusCode::UNPROCESSABLE_ENTITY => {
+            Ok(Err(params::to_s(&error.body()["error"])))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// The agent workflow a new agent starts with: on a task made or changed
 /// so that it is assigned to the agent, on Ask. Made in the
 /// transaction that makes the agent.
