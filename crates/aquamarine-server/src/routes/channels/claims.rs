@@ -24,7 +24,7 @@ use crate::routes::tasks::{self, Stored, Ws};
 use crate::time;
 use crate::{ApiError, AppState};
 
-const LASTS: TimeDelta = TimeDelta::hours(2);
+pub(super) const LASTS: TimeDelta = TimeDelta::hours(2);
 /// How long an ended claim is told again to an agent that lost an answer.
 pub(crate) const RETOLD: TimeDelta = TimeDelta::hours(2);
 const NEXT: i64 = 1;

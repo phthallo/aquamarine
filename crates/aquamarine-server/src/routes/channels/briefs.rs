@@ -54,11 +54,12 @@ struct Brief {
     to_client: String,
     to_session: Option<String>,
     claim_id: Option<Uuid>,
+    created_at: NaiveDateTime,
 }
 
 const COLUMNS: &str = "b.id, b.channel_id, b.task_id, b.message_id, b.from_id, b.goal, b.settled, \
      b.check_how, b.stop, b.by_user, b.by_client, b.by_session, b.sign_in_id, b.to_client, \
-     b.to_session, b.claim_id";
+     b.to_session, b.claim_id, b.created_at";
 
 /// An agent as `give` names it: its app, and the session if one is meant.
 fn shown_name(client: &str, session: Option<&str>) -> String {
@@ -459,8 +460,9 @@ async fn end(conn: &mut PgConnection, brief: Uuid, reason: &str) -> Result<(), s
 // The agent that gets the task
 
 /// The brief that gives `task` to `who`, who claims it with the sign-in `own`.
-/// Refuses another agent while the one who gave the task is the orchestrator, and
-/// one that may do more than that by now. After the task's claim is locked.
+/// Refuses another agent while the one who gave the task is the orchestrator, for
+/// as long as a claim lasts without a report, and one that may do more than that
+/// by now. After the task's claim is locked.
 pub(super) async fn for_claim(
     conn: &mut PgConnection,
     account: Uuid,
@@ -488,7 +490,8 @@ pub(super) async fn for_claim(
         return Ok(Some(brief.id));
     }
     let choice = orchestrator::choice(conn, brief.channel_id).await?;
-    if choice.is(brief.by_user, &brief.by_client) {
+    let kept = brief.claim_id.is_none() && time::now() < brief.created_at + claims::LASTS;
+    if kept && choice.is(brief.by_user, &brief.by_client) {
         return Err(refused(format!(
             "Nothing was changed. The orchestrator gave this task to {}. Take another one.",
             brief.to()

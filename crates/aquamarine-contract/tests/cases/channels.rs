@@ -42,6 +42,7 @@ pub const CASES: &[Case] = &[
         "channels/an-orchestrator-and-a-changed-task",
         orchestrator_change_seen,
     ),
+    case("channels/a-given-task-is-kept-two-hours", given_not_taken),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -1357,4 +1358,30 @@ fn orchestrator_change_seen(env: &Env) -> Outcome {
     }
     ws.get("/needs")?
         .same("/items/0/channel_question/id", json!(question))
+}
+
+/// A given task that its agent never takes is free for another one after two hours.
+fn given_not_taken(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let other = app(env, ws.identity_id, "Other")?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    let path = format!("/tasks/{}", led.task);
+    ws.made("PATCH", &path, json!({ "board_column": 1 }))?;
+    let claim = || led.claim();
+    refused(
+        &ws,
+        &other,
+        "tasks_claim",
+        claim(),
+        "gave this task to Doer",
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE task_briefs SET created_at = created_at - interval '2 hours' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    tool(&ws, &other, "tasks_claim", claim()).map(|_| ())
 }
