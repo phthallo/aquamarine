@@ -362,6 +362,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry > time { white-space: nowrap; }
 .tray-entry.earlier > time { grid-column: 1 / -1; }
 .tray-entry > .tray-said { grid-column: 2; }
+.tray-picture { display: inline-block; vertical-align: top; }
+.tray-picture > img { display: block; max-width: 100%; max-height: 72px; border-radius: 6px; }
 @container not (min-width: 760px) {
   /* The entries and an opened reply scroll in their own box, so the Now card
      stays in view. The inline padding holds the check, which sticks out of

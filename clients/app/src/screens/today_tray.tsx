@@ -27,7 +27,8 @@ import { createHoverPopover, Popover, PopoverContent, PopoverTrigger } from "../
 import { ReadingChips } from "../ui/reading-chips";
 import { NARROW, useMedia } from "../ui/responsive";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
-import { linkWords } from "../journal_links";
+import { shownWords } from "../journal_links";
+import { openExternal } from "../platform";
 import { lineNow } from "../box_marks";
 import { hideCovered, keepEnd, keepHeight, wholeLines } from "../lib/keep_end";
 import { wasmLoaded, wasmReady } from "../wasm";
@@ -907,23 +908,43 @@ function Said(props: { words: string; line: number | undefined; tick: Tick | nul
     }
     return parts;
   });
-  // Index keeps each box while the note changes. A text drawn again would move
-  // the boxes beside it, which takes the focus off them, so it is one node too.
+  // Index keeps each box, and its focus, while the note changes.
   return <Index each={parts()}>{(part, i) => {
-    const words = () => linkWords(part().text.join("\n"));
+    const words = createMemo(() => shownWords(part().text.join("\n")));
     if (i % 2) {
       const line = () => props.line! + part().at;
       const tick = () => (props.line == null ? null : props.tick);
       return (
         <label class="tray-box">
-          <input type="checkbox" aria-label={words() ? undefined : "Done"} disabled={!tick()} checked={tick()?.pressed(line()) ?? part().done} onChange={(e) => tick()!.press(line(), e.currentTarget.checked)} />{words()}
+          <input type="checkbox" aria-label={words().some(Boolean) ? undefined : "Done"} disabled={!tick()} checked={tick()?.pressed(line()) ?? part().done} onChange={(e) => tick()!.press(line(), e.currentTarget.checked)} /><Words parts={words()} />
         </label>
       );
     }
+    return <Words parts={words()} />;
+  }}</Index>;
+}
+
+// `parts`: as shownWords gives them. A text drawn again would move what is
+// beside it, so each is one node.
+function Words(props: { parts: string[] }) {
+  return <Index each={props.parts.filter((_, i) => i % 3 !== 1)}>{(part, i) => {
+    if (i % 2) return <Picture url={part()} alt={props.parts[(i - 1) / 2 * 3 + 1] ?? ""} />;
     const text = document.createTextNode("");
-    createRenderEffect(() => { text.data = words(); });
+    createRenderEffect(() => { text.data = part(); });
     return text;
   }}</Index>;
+}
+
+function Picture(props: { url: string; alt: string }) {
+  const [broken, setBroken] = createSignal<string>();
+  const open = (e: MouseEvent) => { e.preventDefault(); void attempt(() => openExternal(props.url)); };
+  return (
+    <a class={broken() === props.url ? "link" : "tray-picture"} href={props.url} target="_blank" rel="noopener noreferrer" onClick={open}>
+      <Show when={broken() !== props.url} fallback="Picture">
+        <img src={props.url} alt={props.alt || "Picture"} referrerpolicy="no-referrer" onError={() => setBroken(props.url)} />
+      </Show>
+    </a>
+  );
 }
 
 // `step` is what a running reply shows in place of `text`. The log is a live
