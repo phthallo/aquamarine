@@ -26,7 +26,8 @@ use crate::auth::Ctx;
 use crate::params::{self, Params};
 use crate::routes::ai::catalog::{self, Chat, Sends, Service};
 use crate::routes::ai::mail::{self, Conversation, Problem};
-use crate::routes::ai::servers;
+use crate::routes::ai::toolbox::Outside;
+use crate::routes::ai::{servers, tool_offer};
 use crate::{ApiError, AppState, time};
 
 pub(super) fn router() -> Router<AppState> {
@@ -671,6 +672,64 @@ async fn send(
         Ok(server) => server,
         Err(why) => return Ok(unsent(why)),
     };
+    drop(conn);
+    let by = (service, sends);
+    let (done, unsent) = match call_once(
+        &state.pool,
+        &action,
+        server,
+        by,
+        target,
+        now.arguments,
+        false,
+    )
+    .await?
+    {
+        Ok(called) => called,
+        Err(action) => {
+            let error = action
+                .decided()
+                .unwrap_or_else(|| IN_PROGRESS.of(sends).into());
+            return Ok(conflict(
+                json!({ "error": error, "action": action.json(ctx.zone) }),
+            ));
+        }
+    };
+    if done.status == ActionStatus::Applied {
+        // It is saved, so a failure here is not the member's to see.
+        let mut conn = state.pool.acquire().await?;
+        if let Err(error) = tool_offer::after_accept(&mut conn, &done).await {
+            tracing::error!(action = %done.id, error = %error.body(), "the offer to always allow a tool could not be checked");
+        }
+        return Ok(Json(done.json(ctx.zone)).into_response());
+    }
+    let error = done.error.as_deref().unwrap_or(NOT_CONFIRMED.of(sends));
+    if unsent {
+        // It may have been disconnected just before the call.
+        let server = server_of(&mut *state.pool.acquire().await?, &done, service).await?;
+        let why = server.err().unwrap_or_else(|| unread("refused", error));
+        return Ok(conflict(json!({
+            "error": why.message, "code": why.code, "action": done.json(ctx.zone),
+        })));
+    }
+    Ok(conflict(
+        json!({ "error": error, "action": done.json(ctx.zone) }),
+    ))
+}
+
+/// Marks `action` as being sent and calls the service, once. Answers the
+/// change as it is then, and whether it was not sent for a known reason; or
+/// the change as another press left it, when that one was first.
+async fn call_once(
+    pool: &PgPool,
+    action: &Action,
+    server: servers::Stored,
+    (service, sends): (&'static Service, &'static Sends),
+    target: Target,
+    arguments: Value,
+    unasked: bool,
+) -> Result<Result<(Action, bool), Action>, ApiError> {
+    let mut conn = pool.acquire().await?;
     // Committed before the call, so that of two presses only one matches.
     let claimed: Option<NaiveDateTime> = sqlx::query_scalar(
         "UPDATE ai_actions SET send_started_at = $2, error = NULL, updated_at = $2 \
@@ -684,20 +743,14 @@ async fn send(
     .fetch_optional(&mut *conn)
     .await?;
     let Some(claimed) = claimed else {
-        let action = super::reload(&mut conn, action.id).await?;
-        let error = action
-            .decided()
-            .unwrap_or_else(|| IN_PROGRESS.of(sends).into());
-        return Ok(conflict(
-            json!({ "error": error, "action": action.json(ctx.zone) }),
-        ));
+        return Ok(Err(super::reload(&mut conn, action.id).await?));
     };
     drop(conn);
     // Its own task: a client that goes away does not stop the outcome from
     // being written.
-    let (pool, action_id, before) = (state.pool.clone(), action.id, action.before());
-    let (done, unsent) = tokio::spawn(async move {
-        let called = match servers::call(&pool, &server, sends.tool, now.arguments).await {
+    let (pool, action_id, before) = (pool.clone(), action.id, action.before());
+    tokio::spawn(async move {
+        let called = match servers::call(&pool, &server, sends.tool, arguments).await {
             Ok(called) => called,
             Err(error) => {
                 before.put_back(&pool, action_id, claimed).await?;
@@ -723,26 +776,76 @@ async fn send(
         let mut conn = pool.acquire().await?;
         let claim = (claimed, before.mark);
         settle(&mut conn, action_id, claim, (service, sends), outcome).await?;
+        if unasked {
+            sqlx::query(
+                "UPDATE ai_actions SET result = result || jsonb_build_object($2::text, true) \
+                 WHERE id = $1 AND status = 'applied'",
+            )
+            .bind(action_id)
+            .bind(tool_offer::UNASKED)
+            .execute(&mut *conn)
+            .await?;
+        }
         let done = super::reload(&mut conn, action_id).await?;
-        Ok::<_, ApiError>((done, unsent))
+        Ok::<_, ApiError>(Ok((done, unsent)))
     })
     .await
-    .map_err(|_| ApiError::internal())??;
-    if done.status == ActionStatus::Applied {
-        return Ok(Json(done.json(ctx.zone)).into_response());
+    .map_err(|_| ApiError::internal())?
+}
+
+/// Saves the draft that the run's change `id` holds, for a member who always
+/// allows its tool. Answers whether it was saved: otherwise it waits in Needs
+/// you as any other draft.
+pub(in crate::routes::ai) async fn save_allowed(pool: &PgPool, id: Uuid) -> Result<bool, ApiError> {
+    let mut conn = pool.acquire().await?;
+    let action = super::reload(&mut conn, id).await?;
+    let Some((service, sends)) = action.sends() else {
+        return Ok(false);
+    };
+    let target = Target::of(sends, &action.arguments);
+    if action.status != ActionStatus::Proposed || params::blank(&target.text) {
+        return Ok(false);
     }
-    let error = done.error.as_deref().unwrap_or(NOT_CONFIRMED.of(sends));
-    if unsent {
-        // It may have been disconnected just before the call.
-        let server = server_of(&mut *state.pool.acquire().await?, &done, service).await?;
-        let why = server.err().unwrap_or_else(|| unread("refused", error));
-        return Ok(conflict(json!({
-            "error": why.message, "code": why.code, "action": done.json(ctx.zone),
-        })));
+    let Ok(server) = server_of(&mut conn, &action, service).await? else {
+        return Ok(false);
+    };
+    drop(conn);
+    let Ok(now) = read(pool, &server, sends, &target).await? else {
+        return Ok(false);
+    };
+    // The switch may have been turned off since the run read its tools.
+    let mut conn = pool.acquire().await?;
+    let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
+        .bind(action.ai_run_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let context = context.as_ref().and_then(Value::as_object);
+    let outside = context.map(Outside::of_context).unwrap_or_default();
+    if !outside.lets(server.id)
+        || !tool_offer::still_allowed(&mut conn, server.id, sends.tool).await?
+    {
+        return Ok(false);
     }
-    Ok(conflict(
-        json!({ "error": error, "action": done.json(ctx.zone) }),
-    ))
+    // A run saves one draft in a thread, also when it isn't known whether the
+    // first one was saved. Another waits.
+    let saved: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_actions WHERE ai_run_id = $1 AND id <> $2 AND tool = $3 \
+         AND btrim(arguments->>$4) = $5 AND (status = 'applied' OR send_started_at IS NOT NULL))",
+    )
+    .bind(action.ai_run_id)
+    .bind(action.id)
+    .bind(&action.tool)
+    .bind(sends.thread)
+    .bind(&target.thread)
+    .fetch_one(&mut *conn)
+    .await?;
+    if saved {
+        return Ok(false);
+    }
+    drop(conn);
+    let by = (service, sends);
+    let called = call_once(pool, &action, server, by, target, now.arguments, true).await?;
+    Ok(called.is_ok_and(|(done, _)| done.status == ActionStatus::Applied))
 }
 
 enum Outcome {

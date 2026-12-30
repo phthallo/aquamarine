@@ -237,8 +237,14 @@ impl Tool {
                 .remote_name
                 .as_deref()
                 .is_some_and(|name| server.only_reads(name));
+            let offered = self
+                .remote_name
+                .as_deref()
+                .is_some_and(|name| server.always_allowed(name));
             if reads && !self.write {
                 Kind::ServiceRead(server.id.as_u128())
+            } else if offered {
+                Kind::Offered(server.id.as_u128())
             } else {
                 Kind::Remote
             }
@@ -554,13 +560,14 @@ pub(super) async fn own_tools(
     let mut tools = Vec::new();
     for tool in workspace::tools() {
         // Only an agent's run hands work on (`handing_off`), and only the
-        // Self-tuning and Auto offer jobs propose a tuning or a tier, only
+        // Self-tuning and offer jobs propose a tuning, a tier or a tool, only
         // a nightly look a removed instruction or an ended fact, and only a
         // browser task its results.
         if workspace::MCP_TOOLS.contains(&tool.name)
             || tool.name == workspace::handoff::TOOL
             || tool.name == super::self_tuning::TOOL
             || tool.name == super::auto_offer::TOOL
+            || tool.name == super::tool_offer::TOOL
             || tool.name == super::old_instructions::TOOL
             || tool.name == super::fact_doubts::TOOL
             || tool.name == super::browser::results::TOOL
@@ -686,7 +693,7 @@ impl Outside {
     pub(super) fn of(tool: &Tool) -> Self {
         match tool.kind() {
             Kind::ServiceRead(id) => Self::service(Uuid::from_u128(id)),
-            Kind::Remote => Self {
+            Kind::Remote | Kind::Offered(_) => Self {
                 server: true,
                 servers: tool.server.iter().map(|server| server.id).collect(),
                 ..Self::elsewhere()
@@ -825,6 +832,19 @@ impl Outside {
     /// Whether all of it came from connected services.
     fn only_services(&self) -> bool {
         !self.elsewhere && !self.services.is_empty()
+    }
+
+    /// The one connection that all of it came from.
+    fn only_from(&self) -> Option<u128> {
+        let mut services = self.services.iter();
+        let first = services.next().filter(|_| self.only_services())?;
+        services.next().is_none().then(|| first.as_u128())
+    }
+
+    /// Whether a tool of the connection `id` that the member allowed by an
+    /// offer may run after all this.
+    pub(super) fn lets(&self, id: Uuid) -> bool {
+        !self.any() || self.only_from() == Some(id.as_u128())
     }
 
     /// Whether any of it came from a server the member connected.
@@ -1069,6 +1089,7 @@ impl Toolbox {
                 untrusted_read: outside.any(),
                 only_services: outside.only_services(),
                 service_read: outside.service_read(),
+                only_from: outside.only_from(),
             },
             rules: self.rules,
             own_after_outside: self.workflow_sets("after_outside"),

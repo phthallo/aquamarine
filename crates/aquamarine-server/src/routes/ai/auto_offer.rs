@@ -51,9 +51,35 @@ const UNDO_HOURS: i64 = 24;
 pub(crate) const DESCRIPTION: &str = "Set the workflow `workflow`'s level to `level`, when it \
      is still `before`.";
 
+/// The tools of the offers that accepted changes leads to, for SQL.
+/// Each is a question about the workflow it is filed under, not its change.
+pub(crate) const OFFERS_SQL: &str = "('workflows_set_level', 'services_allow_tool')";
+
+/// Runs whose changes the member didn't decide as a set of their own.
+const NOT_OWN: &str = "r.context ?| array['replay', 'retrying', 'in_place', 'tier_offer']";
 /// Runs that are not the workflow's own work as the member decides it.
 const NOT_COUNTED: &str = "r.context ?| array['replay', 'retrying', 'in_place', 'tier_offer'] \
      OR r.context @> '{\"saves\": true}'::jsonb";
+
+/// What an offer is about, for the rules that every offer keeps.
+pub(super) struct About<'a> {
+    /// The offer's tool, and the argument of it that has `id`.
+    pub(super) offer: &'static str,
+    pub(super) key: &'static str,
+    pub(super) id: &'a str,
+    /// SQL for the changes that count, of `ai_actions a` and its run `r`, with
+    /// `id` as `$1`.
+    pub(super) changes: &'static str,
+}
+
+fn about(workflow: &str) -> About<'_> {
+    About {
+        offer: TOOL,
+        key: "workflow",
+        id: workflow,
+        changes: "r.workflow_id = $1::uuid AND NOT (r.context @> '{\"saves\": true}'::jsonb)",
+    }
+}
 
 /// SQL for whether the workflow `w` is one of the member's on Ask.
 const ON_ASK: &str = "(w.enabled AND NOT w.suggest_only AND NOT w.saves AND w.proposed_by IS NULL)";
@@ -65,18 +91,6 @@ pub(super) fn input_schema() -> Value {
         "level": { "type": "string", "enum": ["off", "suggest", "ask", "auto"] },
         "before": { "type": "string", "description": "The workflow's level now" },
     })
-}
-
-fn tool() -> Tool {
-    Tool {
-        name: TOOL.to_string(),
-        description: DESCRIPTION.to_string(),
-        input_schema: json!({ "type": "object", "properties": input_schema() }),
-        write: true,
-        server: None,
-        remote_name: None,
-        extension: None,
-    }
 }
 
 /// The workflow on Ask that made run `run`, when the run counts.
@@ -101,15 +115,8 @@ pub(super) async fn after_accept(
     let Some(workflow) = workflow_of(conn, run).await? else {
         return Ok(());
     };
-    let queued: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM queue_jobs WHERE kind = $1 AND args->>'workflow' = $2 \
-         AND claimed_at IS NULL AND failed_at IS NULL)",
-    )
-    .bind(jobs::AUTO_OFFER)
-    .bind(workflow.to_string())
-    .fetch_one(&mut *conn)
-    .await?;
-    if queued {
+    let id = workflow.to_string();
+    if queued(conn, jobs::AUTO_OFFER, &about(&id)).await? {
         return Ok(());
     }
     let now = time::now();
@@ -118,16 +125,66 @@ pub(super) async fn after_accept(
         Due::At(at) => at,
         Due::No => return Ok(()),
     };
-    queue::enqueue(conn, job(workflow, at)).await?;
+    enqueue(conn, jobs::AUTO_OFFER, &about(&id), at).await
+}
+
+async fn queued(conn: &mut PgConnection, job: &str, about: &About<'_>) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM queue_jobs WHERE kind = $1 AND args->>$3 = $2 \
+         AND claimed_at IS NULL AND failed_at IS NULL)",
+    )
+    .bind(job)
+    .bind(about.id)
+    .bind(about.key)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+pub(super) async fn enqueue(
+    conn: &mut PgConnection,
+    job: &'static str,
+    about: &About<'_>,
+    at: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let args = json!({ (about.key): about.id });
+    queue::enqueue(conn, Job::new(job, args).at(at)).await?;
     Ok(())
 }
 
-fn job(workflow: Uuid, at: NaiveDateTime) -> Job {
-    Job::new(
-        jobs::AUTO_OFFER,
-        json!({ "workflow": workflow.to_string() }),
+/// Queues `job` for when the offer is due, unless one is queued or the offer
+/// can't come.
+pub(super) async fn schedule(
+    conn: &mut PgConnection,
+    job: &'static str,
+    about: &About<'_>,
+) -> Result<(), ApiError> {
+    if queued(conn, job, about).await? {
+        return Ok(());
+    }
+    let now = time::now();
+    match counted(conn, about, now).await? {
+        Due::Now(_) => enqueue(conn, job, about, now).await,
+        Due::At(at) => enqueue(conn, job, about, at).await,
+        Due::No => Ok(()),
+    }
+}
+
+/// Takes back the offer that waits.
+pub(super) async fn withdraw(
+    conn: &mut PgConnection,
+    about: &About<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ai_actions SET status = 'replaced', updated_at = $3 \
+         WHERE tool = $1 AND arguments->>$4 = $2 AND status = 'proposed'",
     )
-    .at(at)
+    .bind(about.offer)
+    .bind(about.id)
+    .bind(time::now())
+    .bind(about.key)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// After the member undid the change `action`: an offer waiting for its
@@ -144,21 +201,12 @@ pub(super) async fn after_undo(conn: &mut PgConnection, action: Uuid) -> Result<
     let Some(workflow) = workflow_of(conn, run).await? else {
         return Ok(());
     };
-    sqlx::query(
-        "UPDATE ai_actions SET status = 'replaced', updated_at = $3 \
-         WHERE tool = $1 AND arguments->>'workflow' = $2 AND status = 'proposed'",
-    )
-    .bind(TOOL)
-    .bind(workflow.to_string())
-    .bind(time::now())
-    .execute(conn)
-    .await?;
-    Ok(())
+    withdraw(conn, &about(&workflow.to_string())).await
 }
 
-/// Whether, and when, a workflow is offered Auto.
+/// Whether, and when, an offer is made.
 #[derive(Debug, PartialEq)]
-enum Due {
+pub(super) enum Due {
     /// Now, with the sets counted.
     Now(usize),
     /// Once more sets' Undo has run out.
@@ -167,36 +215,54 @@ enum Due {
 }
 
 async fn due(conn: &mut PgConnection, workflow: Uuid, now: NaiveDateTime) -> Result<Due, ApiError> {
-    let row = sqlx::query(&format!(
-        "SELECT w.account_id, \
-         (SELECT max(o.created_at) FROM ai_actions o WHERE o.tool = $2 \
-          AND o.arguments->>'workflow' = $1::text) AS offered, \
-         EXISTS (SELECT 1 FROM ai_actions o WHERE o.tool = $2 \
-          AND o.arguments->>'workflow' = $1::text \
-          AND (o.status = 'proposed' OR (o.status IN ('rejected', 'undone') AND o.updated_at >= $3))) \
-          AS quiet \
-         FROM workflows w WHERE w.id = $1 AND {ON_ASK}"
+    let account: Option<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT w.account_id FROM workflows w WHERE w.id = $1 AND {ON_ASK}"
     ))
     .bind(workflow)
-    .bind(TOOL)
-    .bind(now - TimeDelta::days(QUIET_DAYS))
     .fetch_optional(&mut *conn)
     .await?;
-    let Some(row) = row else { return Ok(Due::No) };
-    if row.try_get::<bool, _>("quiet")? {
+    let Some(account) = account else {
+        return Ok(Due::No);
+    };
+    let when = counted(conn, &about(&workflow.to_string()), now).await?;
+    if when == Due::No || reaches_others_or_deletes(conn, account, workflow).await? {
+        return Ok(Due::No);
+    }
+    Ok(when)
+}
+
+/// The rules that every offer keeps: 5 accepted sets in 14 days since the last
+/// offer, none refused, one offer at a time and none for 60 days after a
+/// refused one.
+pub(super) async fn counted(
+    conn: &mut PgConnection,
+    about: &About<'_>,
+    now: NaiveDateTime,
+) -> Result<Due, ApiError> {
+    let (offered, quiet): (Option<NaiveDateTime>, bool) = sqlx::query_as(
+        "SELECT max(o.created_at), COALESCE(bool_or(o.status = 'proposed' \
+          OR (o.status IN ('rejected', 'undone') AND o.updated_at >= $4)), false) \
+         FROM ai_actions o WHERE o.tool = $1 AND o.arguments->>$2 = $3",
+    )
+    .bind(about.offer)
+    .bind(about.key)
+    .bind(about.id)
+    .bind(now - TimeDelta::days(QUIET_DAYS))
+    .fetch_one(&mut *conn)
+    .await?;
+    if quiet {
         return Ok(Due::No);
     }
     let window = now - TimeDelta::days(WINDOW_DAYS);
-    let since = row
-        .try_get::<Option<NaiveDateTime>, _>("offered")?
-        .map_or(window, |offered| offered.max(window));
+    let since = offered.map_or(window, |offered| offered.max(window));
+    let changes = format!("{} AND NOT ({NOT_OWN})", about.changes);
     // A change dismissed or undone since then stops it.
     let refused: bool = sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-         WHERE r.workflow_id = $1 AND NOT a.left_off \
-         AND a.status IN ('rejected', 'undone') AND a.updated_at >= $2 AND NOT ({NOT_COUNTED}))"
+         WHERE {changes} AND NOT a.left_off \
+         AND a.status IN ('rejected', 'undone') AND a.updated_at >= $2)"
     ))
-    .bind(workflow)
+    .bind(about.id)
     .bind(since)
     .fetch_one(&mut *conn)
     .await?;
@@ -208,24 +274,17 @@ async fn due(conn: &mut PgConnection, workflow: Uuid, now: NaiveDateTime) -> Res
     // run on Ask sends it without the member's accept.
     let accepted: Vec<NaiveDateTime> = sqlx::query_scalar(&format!(
         "SELECT max(a.applied_at) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-         WHERE r.workflow_id = $1 AND NOT ({NOT_COUNTED}) AND NOT a.left_off \
+         WHERE {changes} AND NOT a.left_off \
          AND NOT (a.tool = $3 AND a.status IN ('applied', 'failed')) \
          GROUP BY r.id HAVING bool_and(a.status = 'applied') AND min(a.applied_at) >= $2 \
          ORDER BY 1"
     ))
-    .bind(workflow)
+    .bind(about.id)
     .bind(since)
     .bind(super::workspace::NOTIFY_ME)
     .fetch_all(&mut *conn)
     .await?;
-    let Some(when) = when_due(&accepted, now) else {
-        return Ok(Due::No);
-    };
-    let account: Uuid = row.try_get("account_id")?;
-    if reaches_others_or_deletes(conn, account, workflow).await? {
-        return Ok(Due::No);
-    }
-    Ok(when)
+    Ok(when_due(&accepted, now).unwrap_or(Due::No))
 }
 
 /// From the times each accepted set was last accepted, oldest first:
@@ -320,12 +379,39 @@ pub(crate) async fn offer(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let sets = match due(&mut tx, workflow, now).await? {
         Due::Now(sets) => sets,
         Due::At(at) => {
-            queue::enqueue(&mut tx, job(workflow, at)).await?;
+            enqueue(&mut tx, jobs::AUTO_OFFER, &about(&workflow.to_string()), at).await?;
             tx.commit().await?;
             return Ok(());
         }
         Due::No => return Ok(()),
     };
+    propose(
+        &mut tx,
+        (owner, account, Some(workflow)),
+        (TOOL, DESCRIPTION, input_schema()),
+        json!({
+            "workflow": workflow.to_string(),
+            "level": Level::Auto.name(),
+            "before": Level::Ask.name(),
+        }),
+        (&format!("Offer Auto to {name}"), &summary(&name, sets)),
+        now,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Makes an offer in a run of its own, filed under the workflow. `words`: the
+/// run's prompt and the question.
+pub(super) async fn propose(
+    conn: &mut PgConnection,
+    (owner, account, workflow): (Uuid, Uuid, Option<Uuid>),
+    (name, description, schema): (&str, &str, Value),
+    args: Value,
+    (prompt, question): (&str, &str),
+    now: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
     let run = Uuid::new_v4();
     // It reached no model, so the member may take it with AI off.
     sqlx::query(
@@ -336,27 +422,31 @@ pub(crate) async fn offer(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     .bind(run)
     .bind(owner)
     .bind(account)
-    .bind(format!("Offer Auto to {name}"))
+    .bind(prompt)
     .bind(json!({ RUN_KEY: true, "fixed": true }))
     .bind(workflow)
     .bind(now)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
+    let tool = Tool {
+        name: name.to_string(),
+        description: description.to_string(),
+        input_schema: json!({ "type": "object", "properties": schema }),
+        write: true,
+        server: None,
+        remote_name: None,
+        extension: None,
+    };
     agent::propose(
-        &mut tx,
+        conn,
         (run, owner, account),
-        &tool(),
-        json!({
-            "workflow": workflow.to_string(),
-            "level": Level::Auto.name(),
-            "before": Level::Ask.name(),
-        }),
-        &summary(&name, sets),
+        &tool,
+        args,
+        question,
         now,
         None,
     )
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 

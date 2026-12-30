@@ -3,7 +3,7 @@
 //! in "Save at once" the step runs tools an AI run would leave waiting.
 //! The tools listed for the form, the check when a workflow is saved and the
 //! run all resolve a tool here, so they agree on what may be chosen.
-use aquamarine_core::labels::Rule;
+use aquamarine_core::labels::{Kind, Rule};
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, PgPool, Row};
 use uuid::Uuid;
@@ -688,7 +688,12 @@ pub(super) async fn run(
                 held = why;
             }
             // A model calls a tool that needs no approval at once.
-            Rule::Allow if step.saves && tool.write && !agent::saves_at_once(&tool) => {
+            Rule::Allow
+                if step.saves
+                    && tool.write
+                    && !agent::saves_at_once(&tool)
+                    && !matches!(tool.kind(), Kind::Offered(_)) =>
+            {
                 saves = false;
                 held = tool.server.is_some().then(|| NOT_ALLOWED.to_string());
             }
@@ -892,6 +897,15 @@ async fn record_held(
         return Ok(Ok(format!("Waiting: {summary}. {why}")));
     }
     tx.commit().await?;
+    if saves && matches!(tool.kind(), Kind::Offered(_)) {
+        drop(conn);
+        return Ok(Ok(
+            match actions::reply::save_allowed(pool, action).await? {
+                true => format!("Done: {summary}."),
+                false => format!("Waiting for you: {summary}."),
+            },
+        ));
+    }
     if !saves || waits(&tool) {
         return Ok(Ok(format!("Waiting for you: {summary}.")));
     }

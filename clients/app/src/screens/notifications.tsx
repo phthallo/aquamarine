@@ -17,7 +17,7 @@ import { WorkList } from "~/ui/work-row";
 import { attempt, errorText, notice } from "../notify";
 import { setLevel } from "../workflow_levels";
 import { fetchActivity, named, type Receipt, statusWords, undoPlan, verbLine, type WriterKind, writerLabel } from "../activity";
-import type { BulkVerb } from "../ai_session";
+import { TOOL_OFFER, type BulkVerb } from "../ai_session";
 import { fmtRelative } from "../format";
 import { type ChangeLine, changeLines, type ExtensionUpdate, extensionUpdates, joined, newestFirst, type NoticeGroup, noticeGroups, offerWords, reviewDetail, withReceipt, type Words, wordsOf } from "../notification_rows";
 import { dayOf } from "../zone";
@@ -196,10 +196,13 @@ function Waiting(props: { store: Store; waiting: NoticeGroup[]; news: NoticeGrou
   );
 }
 
-// A workflow asks whether it may save without asking.
+// A question whether a workflow may save, or a tool may be used, without asking.
 function OfferRow(props: { store: Store; offer: AiAction }) {
   const store = useStore(props.store);
   const words = createMemo(() => offerWords(props.offer));
+  const tool = () => props.offer.tool === TOOL_OFFER;
+  const yes = () => (tool() ? "Always allow" : "Turn on Auto");
+  const no = () => (tool() ? "Keep asking" : "Dismiss");
   const key = (offer: AiAction) => `notif:${offer.id}`;
   const busy = () => !!store().ai.bulks.get(key(props.offer))?.running;
   // Whether it was done, for a notice in its own workspace. A press while an
@@ -216,19 +219,21 @@ function OfferRow(props: { store: Store; offer: AiAction }) {
   // The row leaves with the answer, so its words are read first.
   const turnOn = async () => {
     const { offer } = props;
-    const { name } = words();
-    if (await decide(offer, "apply")) notice({ text: `${name} saves without asking`, undo: { run: () => decide(offer, "undo") } });
+    const { name, title } = words();
+    const text = tool() ? `Accepted “${title}”` : `${name} saves without asking`;
+    if (await decide(offer, "apply")) notice({ text, undo: { run: () => decide(offer, "undo") } });
   };
   const dismiss = async () => {
     const { offer } = props;
-    if (await decide(offer, "reject")) notice({ text: "You can turn on Auto in Workflows", undo: { run: () => decide(offer, "reopen") } });
+    const text = tool() ? `Dismissed “${words().title}”` : "You can turn on Auto in Workflows";
+    if (await decide(offer, "reject")) notice({ text, undo: { run: () => decide(offer, "reopen") } });
   };
   return (
     <NoticeRow source="workflow" name={words().title} strong detail={words().detail} when={fmtRelative(props.offer.created_at)}
-      ref={(el) => ownMenu(el, (): Action[] => (busy() ? [] : [{ label: "Turn on Auto", run: turnOn }, { label: "Dismiss", run: dismiss }]))}
+      ref={(el) => ownMenu(el, (): Action[] => (busy() ? [] : [{ label: yes(), run: turnOn }, { label: no(), run: dismiss }]))}
       answers={<>
-        <Button size="sm" variant="outline" aria-disabled={busy() || undefined} onClick={turnOn}>Turn on Auto</Button>
-        <Button size="sm" variant="ghost" aria-disabled={busy() || undefined} onClick={dismiss}>Dismiss</Button>
+        <Button size="sm" variant="outline" aria-disabled={busy() || undefined} onClick={turnOn}>{yes()}</Button>
+        <Button size="sm" variant="ghost" aria-disabled={busy() || undefined} onClick={dismiss}>{no()}</Button>
       </>} />
   );
 }
