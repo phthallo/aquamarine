@@ -4,8 +4,8 @@
 //! `/suggestion_decisions/people` lists the people dismissed on any page, as
 //! the device hides a dismissed new person in every note, and what was refused
 //! of proposals that are on no note (`ai/corrections.rs`), which holds in all.
-//! Only a session with every scope sees what is about a change of the
-//! assistant's, as that can be about any record.
+//! What is about a change of the assistant's can be about any record: only a
+//! session with every scope sees one on a note, and only the app the others.
 //!
 //! The suggestion itself is `data`, plain like a page's body. While the
 //! workspace's pages are end-to-end encrypted the device seals it under the
@@ -275,7 +275,7 @@ async fn people(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Respo
     ))
     .bind(ctx.account.id)
     .bind(ctx.user.id)
-    .bind(ctx.session.full())
+    .bind(ctx.session.app())
     .fetch_all(&state.pool)
     .await?;
     let out = rows.iter().map(|row| row.json(ctx.zone)).collect();
