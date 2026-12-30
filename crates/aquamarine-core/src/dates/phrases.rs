@@ -6,6 +6,7 @@
 //! The patterns follow JavaScript's ASCII-only `\b`, so the client reads
 //! the same phrases it did before this moved here; `regex` has no
 //! lookahead, so a rule's `after` checks the text after a match instead.
+use std::cell::OnceCell;
 use std::sync::LazyLock;
 
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime};
@@ -108,6 +109,8 @@ struct Match<'t> {
     text: &'t str,
     today: NaiveDate,
     order: Option<DateOrder>,
+    /// Whether the text names a repeat or a list of days, once it is asked.
+    names_days: &'t OnceCell<bool>,
 }
 
 impl Match<'_> {
@@ -566,7 +569,9 @@ fn word_month(m: &Match) -> bool {
     static START: LazyLock<Regex> =
         LazyLock::new(|| re(r"(?i)\b(?:starting|starts|from|beginning)[\t ]+$"));
     let text = m.whole().as_str();
-    let starts = || START.is_match(m.before()) && recurrence::names_days(m.text);
+    let starts = || {
+        START.is_match(m.before()) && *m.names_days.get_or_init(|| recurrence::names_days(m.text))
+    };
     WORD.is_match(text)
         && !SURE.is_match(text)
         && !LEAD.is_match(m.before())
@@ -675,6 +680,7 @@ pub(super) fn moves(before: &str) -> bool {
 /// other ("Friday 3pm", "3pm on Friday") read as one.
 pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -> Vec<DatePhrase> {
     let mut found: Vec<DatePhrase> = Vec::new();
+    let names_days = OnceCell::new();
     for rule in RULES.iter() {
         let mut from = 0;
         while let Some(caps) = rule.pattern.captures_at(text, from) {
@@ -693,6 +699,7 @@ pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -
                 text,
                 today,
                 order,
+                names_days: &names_days,
             };
             if let Some(read) = (rule.read)(&m) {
                 found.push(DatePhrase {

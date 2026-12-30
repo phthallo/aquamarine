@@ -88,6 +88,17 @@ pub(crate) fn quoted(text: &str) -> Vec<Range<usize>> {
     QUOTED.find_iter(text).map(|m| m.range()).collect()
 }
 
+/// Where `text` has quotes, code, square brackets and web addresses, whose
+/// words are not the line's own.
+pub(crate) fn literal(text: &str) -> Vec<Range<usize>> {
+    static LITERAL: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"`[^`]+`|\[[^\[\]]*\](?:\([^()\s]*\))?|\b(?:[a-z][a-z0-9+.-]*://|www\.)\S*[^\s,;.:!?)]")
+    });
+    let mut found = quoted(text);
+    found.extend(LITERAL.find_iter(text).map(|m| m.range()));
+    found
+}
+
 /// The words of `text` outside quotes: a quoted day is a name ("watch
 /// "Yesterday" 7pm").
 fn words(text: &str) -> Vec<(Range<usize>, String)> {
@@ -431,16 +442,47 @@ pub(super) fn arranges(word: &str) -> bool {
         || word.ends_with('d') && LONG.iter().any(|long| near(word, long))
 }
 
+const TO_DO: &[&str] = &[
+    "ask", "bring", "buy", "call", "cancel", "change", "chase", "check", "clean", "collect",
+    "confirm", "email", "ensure", "find", "fix", "get", "give", "make", "message", "pack", "pay",
+    "pick", "prepare", "print", "remind", "ring", "see", "send", "show", "sort", "tell", "text",
+    "tidy", "verify", "write",
+];
+
+/// Whether a part of a line starts with something to do about an event:
+/// "revise for chem exam", "book dentist". "Book club dinner" is an event.
+pub(super) fn to_do(part: &str) -> bool {
+    const MORE: &[&str] = &[
+        "book",
+        "cook",
+        "finish",
+        "order",
+        "organise",
+        "organize",
+        "plan",
+        "practise",
+        "register",
+        "reschedule",
+        "revise",
+        "study",
+    ];
+    let words = words(part);
+    let Some(verb) = first_verb(&words) else {
+        return false;
+    };
+    let noun = words
+        .iter()
+        .skip_while(|(_, word)| word != verb)
+        .nth(1)
+        .is_some_and(|(_, next)| matches!(next.as_str(), "club" | "group" | "session"));
+    let misspelt = |known: &&str| known.len() >= 5 && near(verb, known);
+    !noun && (TO_DO.contains(&verb) || MORE.contains(&verb) || MORE.iter().any(misspelt))
+}
+
 /// Whether a line, given without its day and time, starts or ends with what
 /// was arranged: "booked plumber", "plumber booked for". A line that starts
 /// with something to do is a task about it: "check the hotel is booked".
 pub(super) fn arranged_plan(title: &str) -> bool {
-    const TO_DO: &[&str] = &[
-        "ask", "bring", "buy", "call", "cancel", "change", "chase", "check", "clean", "collect",
-        "confirm", "email", "ensure", "find", "fix", "get", "give", "make", "message", "pack",
-        "pay", "pick", "prepare", "print", "remind", "ring", "see", "send", "show", "sort", "tell",
-        "text", "tidy", "verify", "write",
-    ];
     let words = words(title);
     if first_verb(&words).is_some_and(|verb| TO_DO.contains(&verb)) {
         return false;

@@ -578,6 +578,41 @@ describe("today's tray photos and files", () => {
     store.stop();
   });
 
+  it("makes several events of one line while offline, and Undo all takes each one out", async () => {
+    const { store, server, box, body } = await tray();
+    server.state.down = true;
+    fireEvent.input(box, { target: { value: "physics exam 12 jan, chem exam 14 jan 3pm" } });
+    await screen.findByRole("radio", { name: "2 events", checked: true });
+    send(box);
+    await screen.findByText("2 events", { selector: ".landed-title" });
+    server.state.down = false;
+    await store.sync();
+    await store.flush();
+    expect(server.state.events.map((e: { title: string }) => e.title)).toEqual(["physics exam", "chem exam"]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo all" }));
+    await vi.waitFor(async () => { await store.flush(); expect(server.state.events).toEqual([]); });
+    expect(screen.queryByText("2 events", { selector: ".landed-title" })).toBeNull();
+    expect(body("p1")).toBe("## Journal\n");
+    store.stop();
+  });
+
+  it("keeps the events it made when one of the line can't be saved, and puts only that one's words back", async () => {
+    const { store, server, box } = await tray();
+    const create = store.createEvent.bind(store);
+    vi.spyOn(store, "createEvent").mockImplementation((attrs) => {
+      if (attrs.title === "chem exam") throw new Error("This device is full.");
+      return create(attrs);
+    });
+    fireEvent.input(box, { target: { value: "physics exam 12 jan, chem exam 14 jan" } });
+    await screen.findByRole("radio", { name: "2 events", checked: true });
+    send(box);
+    await vi.waitFor(() => expect(box.value).toBe("chem exam 14 jan"));
+    expect(within(document.getElementById("note")!).getByText("Couldn't add chem exam. This device is full.")).toBeTruthy();
+    await store.flush();
+    expect(server.state.events.map((e: { title: string }) => e.title)).toEqual(["physics exam"]);
+    store.stop();
+  });
+
   it("writes files to another day's note", async () => {
     const { store, server, box, body } = await tray({ date: "2026-11-02" });
     choose("Choose photo", png("ridge.png"));

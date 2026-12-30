@@ -589,12 +589,12 @@ async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[
 
 // Several changes as one: undone newest first, redone in order. One edited
 // since keeps that edit and drops out of `parts`, and `text` words the rest.
-export function together(parts: Pick<Change, "undo" | "redo">[], text: (left: number) => string): Step {
+export function together(parts: Pick<Change, "undo" | "redo">[], text: (left: number) => string, unit?: string): Step {
   const all = (verb: keyof Step) => async () => {
     const before = parts.length;
     const ran = await runAll(verb === "undo" ? [...parts].reverse() : [...parts], (p) => p[verb]?.());
     parts.splice(0, before, ...parts.filter((p) => ran.includes(p)));
-    return new Partly(before - ran.length, text(ran.length));
+    return new Partly(before - ran.length, text(ran.length), unit);
   };
   return { undo: all("undo"), redo: all("redo") };
 }
