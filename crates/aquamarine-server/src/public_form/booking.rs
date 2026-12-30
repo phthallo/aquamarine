@@ -519,6 +519,7 @@ mod tests {
             end: utc("2026-12-21 12:00"),
             window: 0,
             busy: vec![(utc("2026-12-21 09:40"), utc("2026-12-21 10:10"))],
+            best: None,
         };
         let waiting = [(utc("2026-12-21 11:00"), utc("2026-12-21 11:30"))];
         let now = time::local(zone, at("2026-12-20 09:00"));
@@ -548,6 +549,7 @@ mod tests {
             end: utc("2026-12-21 13:00"),
             window: 0,
             busy: vec![],
+            best: None,
         };
         let now = time::local(zone, at("2026-12-21 09:50"));
         let options = Options {

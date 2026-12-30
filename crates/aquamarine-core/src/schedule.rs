@@ -30,6 +30,9 @@ pub struct Day {
     pub window: i64,
     /// What is already on the day, as (start, end).
     pub busy: Vec<(i64, i64)>,
+    /// The member's best hours on the day, as (start, end), for a
+    /// `Task::long` one.
+    pub best: Option<(i64, i64)>,
 }
 
 /// An open task to place.
@@ -55,6 +58,8 @@ pub struct Task<Id> {
     pub blocked_by: Vec<Id>,
     /// A time to keep while it is still free, from an earlier preview.
     pub at: Option<i64>,
+    /// Goes into its day's best hours first (`Day::best`).
+    pub long: bool,
 }
 
 impl<Id> Task<Id> {
@@ -71,6 +76,7 @@ impl<Id> Task<Id> {
             before: None,
             blocked_by: Vec::new(),
             at: None,
+            long: false,
         }
     }
 }
@@ -134,6 +140,10 @@ impl Unplaced {
 /// The longest length an estimate may give a task.
 pub const MAX_ESTIMATE: i64 = 1440;
 
+/// A task this many minutes long or longer goes into the member's best hours
+/// first.
+pub const LONG_MINUTES: i64 = 60;
+
 /// The length a task is planned for: its own, else its estimate from
 /// similar done tasks (1 to `MAX_ESTIMATE`), else `default`.
 pub fn length(own: Option<i64>, estimate: Option<i64>, default: i64) -> i64 {
@@ -155,7 +165,8 @@ pub struct Plan<Id> {
 /// A dated task is never placed after its due day; an overdue one only on
 /// today. Tasks with a kept time (`Task::at`) are pinned first, each while
 /// its time is free; the others, and those whose time was taken, are
-/// placed after.
+/// placed after. Last, each day's best hours go to a long task already
+/// placed on that day (`use_best_hours`).
 pub fn schedule<Id: Copy + Ord + std::hash::Hash>(input: Input<Id>) -> Plan<Id> {
     let Input {
         today,
@@ -216,19 +227,15 @@ pub fn schedule<Id: Copy + Ord + std::hash::Hash>(input: Input<Id>) -> Plan<Id> 
             rest.push(task);
         }
     }
-    for task in in_order(rest, &mut plan) {
-        let Some(from) = earliest(&task, &ends, gap) else {
+    let kept = plan.placed.len();
+    let free = days.clone();
+    let rest = in_order(rest, &mut plan);
+    for task in &rest {
+        let Some(from) = earliest(task, &ends, gap) else {
             plan.unplaced.push((task.id, Unplaced::Blocked));
             continue;
         };
-        match place(
-            &mut days,
-            task.length,
-            latest(&task),
-            from,
-            task.before,
-            gap,
-        ) {
+        match place(&mut days, task.length, latest(task), from, task.before, gap) {
             Ok(slot) => {
                 ends.push((task.id, slot + task.length));
                 plan.placed.push((task.id, slot));
@@ -236,7 +243,95 @@ pub fn schedule<Id: Copy + Ord + std::hash::Hash>(input: Input<Id>) -> Plan<Id> 
             Err(reason) => plan.unplaced.push((task.id, reason)),
         }
     }
+    use_best_hours(&free, &rest, &ends[..kept], &mut plan.placed[kept..], gap);
     plan
+}
+
+/// Gives each day's best hours to the first long task `placed` on that day
+/// that can have them, and fits the day's other tasks around it in their
+/// order. No task changes day, and a day whose tasks don't all fit that way
+/// stays as it was. `days` hold only what was there before `placed`, and
+/// `kept` is where the tasks pinned to a time end.
+fn use_best_hours<Id: Copy + Eq>(
+    days: &[Day],
+    tasks: &[Task<Id>],
+    kept: &[(Id, i64)],
+    placed: &mut [(Id, i64)],
+    gap: i64,
+) {
+    for day in days {
+        let Some((from, until)) = day.best else {
+            continue;
+        };
+        let on_day: Vec<(usize, &Task<Id>)> = placed
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, at))| day.open <= *at && *at < day.end)
+            .filter_map(|(i, (id, _))| Some((i, tasks.iter().find(|t| t.id == *id)?)))
+            .collect();
+        for &(index, task) in on_day.iter().filter(|(_, task)| task.long) {
+            // A task longer than the best hours starts with them.
+            let until = until.max(from + task.length);
+            let at = placed[index].1;
+            if from <= at && at + task.length <= until {
+                break;
+            }
+            let mut ends = kept.to_vec();
+            ends.extend(
+                placed
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !on_day.iter().any(|(other, _)| other == i))
+                    .filter_map(|(_, (id, at))| {
+                        let length = tasks.iter().find(|t| t.id == *id)?.length;
+                        Some((*id, at + length))
+                    }),
+            );
+            let around: Vec<&Task<Id>> = on_day.iter().map(|(_, task)| *task).collect();
+            if let Some(times) = arrange(day, &around, task, (from, until), ends, gap) {
+                for ((index, _), at) in on_day.iter().zip(times) {
+                    placed[*index].1 = at;
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// When each of `tasks` starts on `day` with `first` between `within`, or
+/// None when one of them then has no room or starts before a task it waits
+/// for ends. `ends` has the tasks already placed elsewhere.
+fn arrange<Id: Copy + Eq>(
+    day: &Day,
+    tasks: &[&Task<Id>],
+    first: &Task<Id>,
+    within: (i64, i64),
+    mut ends: Vec<(Id, i64)>,
+    gap: i64,
+) -> Option<Vec<i64>> {
+    let from = day
+        .cursor
+        .max(within.0)
+        .max(first.wakes.max(first.after).unwrap_or(i64::MIN));
+    let until = day.end.min(within.1).min(first.before.unwrap_or(i64::MAX));
+    let start = free_slot(from, until, &day.busy, gap, first.length)?;
+    ends.push((first.id, start + first.length));
+    let mut days = [day.clone()];
+    // The gap before it is kept free too, for the tasks that end there.
+    days[0].busy.push((start - gap, start + first.length));
+    let mut times = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        if task.id == first.id {
+            times.push(start);
+            continue;
+        }
+        let from = earliest(task, &ends, gap)?;
+        let at = place(&mut days, task.length, None, from, task.before, gap).ok()?;
+        ends.push((task.id, at + task.length));
+        times.push(at);
+    }
+    let after_its_blockers = earliest(first, &ends, gap)?.is_none_or(|from| from <= start);
+    after_its_blockers.then_some(times)
 }
 
 /// `tasks` reordered so each comes after the tasks it is blocked by,
@@ -371,6 +466,7 @@ mod tests {
             end,
             window: end - start,
             busy: busy.to_vec(),
+            best: None,
         }
     }
 
@@ -592,6 +688,74 @@ mod tests {
             assert_eq!(plan.placed, case.placed, "{}", case.name);
             assert_eq!(plan.unplaced, case.unplaced, "{}", case.name);
         }
+    }
+
+    #[test]
+    fn best_hours_change_times_within_a_day_and_nothing_else() {
+        let best = |n| Some((hm(n, 13, 0), hm(n, 15, 0)));
+        // A small generator, so every run tries the same plans.
+        let mut seed: i64 = 7;
+        let mut pick = |n: i64| {
+            seed = (seed * 48_271) % 2_147_483_647;
+            seed % n
+        };
+        let mut used = 0;
+        for round in 0..3_000 {
+            let mut days: Vec<Day> = (0..3)
+                .map(|n| {
+                    let at = hm(n, 9 + pick(7), 0);
+                    day(n, &[(at, at + 15 * (1 + pick(8)))])
+                })
+                .collect();
+            let tasks: Vec<Task<u32>> = (1..=6)
+                .map(|id| {
+                    let length = 15 * (1 + pick(12));
+                    Task {
+                        priority: pick(3),
+                        due: (pick(2) == 0).then(|| pick(3)),
+                        wakes: (pick(5) == 0).then(|| hm(pick(3), 9 + pick(8), 0)),
+                        before: (pick(6) == 0).then(|| hm(pick(3), 10 + pick(7), 0)),
+                        blocked_by: if id > 1 && pick(3) == 0 {
+                            vec![id - 1]
+                        } else {
+                            vec![]
+                        },
+                        at: (pick(6) == 0).then(|| hm(pick(3), 9 + pick(7), 0)),
+                        long: length >= LONG_MINUTES,
+                        ..task(id, length)
+                    }
+                })
+                .collect();
+            let plain = schedule(input(days.clone(), tasks.clone()));
+            for (day, n) in days.iter_mut().zip(0..) {
+                day.best = best(n);
+            }
+            let with = schedule(input(days.clone(), tasks.clone()));
+            assert_eq!(with.unplaced, plain.unplaced, "round {round}");
+            assert_eq!(with.moved, plain.moved, "round {round}");
+            let of = |id: u32| tasks.iter().find(|t| t.id == id).unwrap();
+            for ((id, at), (same, was)) in with.placed.iter().zip(&plain.placed) {
+                assert_eq!((id, at / DAY), (same, was / DAY), "round {round}");
+                let (task, end) = (of(*id), at + of(*id).length);
+                let day = &days[(at / DAY) as usize];
+                assert!(day.open <= *at && end <= day.end, "round {round}");
+                assert!(day.busy.iter().all(|(s, e)| end <= *s || e <= at));
+                assert!(task.wakes.is_none_or(|w| w <= *at), "round {round}");
+                assert!(task.before.is_none_or(|b| end <= b), "round {round}");
+                if task.at.is_some() && !plain.moved.contains(id) {
+                    assert_eq!(at, was, "round {round}: a kept time moved");
+                }
+                for (other, start) in with.placed.iter().filter(|(other, _)| other != id) {
+                    let clear = end <= *start || start + of(*other).length <= *at;
+                    assert!(clear, "round {round}: {id} is over {other}");
+                    if task.blocked_by.contains(other) {
+                        assert!(start < at, "round {round}: {id} goes before {other}");
+                    }
+                }
+            }
+            used += usize::from(with.placed != plain.placed);
+        }
+        assert!(used > 300, "best hours changed {used} plans");
     }
 
     #[test]
