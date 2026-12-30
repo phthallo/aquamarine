@@ -78,9 +78,10 @@ function plainPage(row: Row) {
 
 // A change the app proposed, and a browser task it runs, whose text the
 // server has only as `sealed: { id, ciphertext, key_version }`, a `{data}`
-// under the pages key that holds the fields it stands for. An extension's own
-// encrypted settings have no id there, and stay as they are.
+// under the pages key that holds the fields it stands for.
 const nested = (row: Row): row is Row & { sealed: Row } => typeof row.sealed?.id === "string" && typeof row.sealed.ciphertext === "string" && typeof row.sealed.key_version === "number";
+// What a change, a task and a task's summary may say there.
+const SAID = ["arguments", "summary", "state", "sites", "steps", "waiting", "paused_by", "reply"];
 
 // The fields go in place. What the server says stays: the note that an
 // accepted change made, and that a task has ended.
@@ -89,18 +90,23 @@ function unfold(row: Row, data: Row | null) {
   delete row.sealed;
   if (data.arguments) data.arguments = { ...data.arguments, ...row.arguments };
   if (row.state === "ended") { delete data.state; delete data.waiting; }
-  Object.assign(row, data);
+  for (const field of SAID) if (field in data) row[field] = data[field];
 }
 
-function collect(value: unknown, out: Row[], plain: Row[], within: (Row & { sealed: Row })[]) {
+// `within` is null inside what an extension or a model wrote, where a field
+// that looks sealed is only data: opened, it would tell them what it says.
+function collect(value: unknown, out: Row[], plain: Row[], within: (Row & { sealed: Row })[] | null) {
   if (Array.isArray(value)) for (const v of value) collect(v, out, plain, within);
   else if (value && typeof value === "object") {
     const row = value as Row;
     if (collectionOf(row)) out.push(row);
     else if (plainPage(row)) plain.push(row);
     else {
-      if (nested(row)) within.push(row);
-      for (const v of Object.values(row)) collect(v, out, plain, within);
+      const task = row.runs_in_app === true;
+      if (within && (task || typeof row.tool === "string") && nested(row)) within.push(row);
+      if (within && task && row.reply && nested(row.reply)) within.push(row.reply);
+      const written = "collection" in row;
+      for (const key of Object.keys(row)) collect(row[key], out, plain, written || key === "arguments" || key === "data" ? null : within);
     }
   }
 }
