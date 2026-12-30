@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Aquamarine",
   "version": "0.1.11",
-  "description": "Send pages, links and notes to your Aquamarine inbox and see today's plan.",
+  "description": "Save pages to Aquamarine, add tasks and see today's plan.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",

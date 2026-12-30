@@ -118,7 +118,7 @@ A note in Saved has two buttons on its toolbar: "Mark as read", and "Cite" while
 - **AI:** the AI that files an entry gets the person's words only, never the title or the address. An entry that is only links runs no AI.
 - **Encryption:** where notes are encrypted, the items are encrypted too. The server reads a page only after the person allowed it ([above](#permission-to-read-where-notes-are-encrypted)).
 - **Tasks:** where notes are encrypted, an entry with links can't become a task, since a task isn't sealed.
-- **Browser extension:** "Send to Aquamarine" makes a task, and "Clip page" makes a note in the folder with no item in the tab ([capture from the browser](../browser-extension/capture-from-the-browser.md)).
+- **Browser extension:** "Save page", and "Send to Aquamarine" on a page or a link, keep an item with its note and a line in today's note. The server makes them, from the page as the member sees it. The item has no picture, and a recipe or a place stays in Saved ([capture from the browser](../browser-extension/capture-from-the-browser.md)).
 - **Graph:** notes in Saved are in a note's graph only when they are linked to it.
 
 ## Edge cases
