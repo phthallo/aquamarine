@@ -124,6 +124,10 @@ async fn wider(
     if let Some(scope) = other.beyond(own) {
         return Ok(Some(words(&scope)));
     }
+    // It reaches routes that no scope opens.
+    if other.full() && !own.full() {
+        return Ok(Some("do everything".into()));
+    }
     if other.account_id().is_none() && own.account_id().is_some() {
         return Ok(Some("reach other workspaces".into()));
     }
