@@ -935,36 +935,11 @@ pub(crate) async fn members(
     })
 }
 
-/// Lower case, without accents, so "José" and "jose" are one name.
-pub(crate) fn fold(text: &str) -> String {
-    use unicode_normalization::UnicodeNormalization;
-    use unicode_normalization::char::is_combining_mark;
-    text.nfd()
-        .filter(|c| !is_combining_mark(*c))
-        .flat_map(char::to_lowercase)
-        .collect()
-}
+pub(crate) use aquamarine_core::people::fold;
 
-/// The member `name` names: the one with that full name, or else the one
-/// with that first name. A name two members share names nobody.
+/// `people::member_named`, of `members`.
 pub(crate) fn member_named<'a>(members: &'a [Member], name: &str) -> Option<&'a Member> {
-    let name = fold(
-        name.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .as_str(),
-    );
-    if name.is_empty() {
-        return None;
-    }
-    let only = |found: Vec<&'a Member>| match found.as_slice() {
-        [one] => Some(*one),
-        _ => None,
-    };
-    let full = |m: &Member| fold(&m.name.split_whitespace().collect::<Vec<_>>().join(" "));
-    let first = |m: &Member| fold(m.name.split_whitespace().next().unwrap_or_default());
-    only(members.iter().filter(|m| full(m) == name).collect())
-        .or_else(|| only(members.iter().filter(|m| first(m) == name).collect()))
+    aquamarine_core::people::member_named(members, |m| &m.name, name)
 }
 
 /// Who a new task is for when its request names nobody: the member who made

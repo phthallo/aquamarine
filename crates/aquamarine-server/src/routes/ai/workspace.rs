@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::api::tasks::Status;
 use aquamarine_core::dates::DateOrder;
+use aquamarine_core::meetings::{self, Made};
 use aquamarine_core::note_search::Query;
 #[cfg(test)]
 use aquamarine_core::note_write::NoSection;
@@ -3168,9 +3169,8 @@ async fn action_tasks(
         return Err(refused(MEETING_SEALED));
     }
     let body = note.get("body").and_then(Value::as_str).unwrap_or_default();
-    let items = aquamarine_core::meetings::action_items(body, time::today(ws.zone), ws.date_order);
     let members = tasks::members(conn, ws.account_id).await?;
-    let mut known: HashSet<String> =
+    let known: HashSet<String> =
         sqlx::query_scalar("SELECT lower(title) FROM tasks WHERE account_id = $1 AND page_id = $2")
             .bind(ws.account_id)
             .bind(page)
@@ -3178,26 +3178,18 @@ async fn action_tasks(
             .await?
             .into_iter()
             .collect();
+    let member = |owner: &str| tasks::member_named(&members, owner).map(|m| m.user_id);
     let mut made = Vec::new();
     let mut skipped = Vec::new();
-    for item in items {
-        let member = item
-            .owner
-            .as_deref()
-            .and_then(|owner| tasks::member_named(&members, owner))
-            .map(|m| m.user_id);
-        let title = match member {
-            Some(_) => item.what.clone(),
-            None => item.title_with_owner(),
-        };
-        if known.insert(title.to_lowercase()) {
-            made.push(ActionTask {
-                title,
-                member,
-                due_on: item.due_on,
-            });
-        } else {
-            skipped.push(title);
+    for listed in meetings::open_items(body, time::today(ws.zone), ws.date_order, member, known) {
+        match listed.made {
+            Made::No => made.push(ActionTask {
+                title: listed.title,
+                member: listed.member,
+                due_on: listed.item.due_on,
+            }),
+            Made::Titled | Made::Repeated => skipped.push(listed.title),
+            Made::Linked(_) => {}
         }
     }
     Ok((made, skipped))
@@ -3226,7 +3218,7 @@ pub(super) async fn listed_action_tasks(
 }
 
 /// `meetings_tasks`: makes the [`action_tasks`] of the note.
-async fn meetings_tasks(
+pub(super) async fn meetings_tasks(
     conn: &mut PgConnection,
     ws: &Ws,
     keys: Option<&Keys>,
@@ -3234,6 +3226,8 @@ async fn meetings_tasks(
     page_id: &str,
 ) -> Result<Value, ApiError> {
     let page = find_id(conn, "pages", ws.account_id, page_id).await?;
+    // Another run or the event's button may make the same tasks at once.
+    lock(conn, ws.account_id, &page.to_string()).await?;
     let (items, skipped) = action_tasks(conn, ws, keys, page).await?;
     let mut created = Vec::new();
     for item in items {

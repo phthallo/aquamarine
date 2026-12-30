@@ -318,6 +318,7 @@ name = "aquamarine-wasm-runs"
 version = "0.1.11"
 dependencies = [
  "aquamarine-core",
+ "chrono",
  "getrandom 0.4.3",
  "serde_json",
  "uuid",

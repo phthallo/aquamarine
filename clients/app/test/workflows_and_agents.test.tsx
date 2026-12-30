@@ -92,7 +92,8 @@ describe("Workflows and agents", () => {
   it("adds a ready-made workflow with its agent, at Ask, and marks it added", async () => {
     const { el, tab, row, server } = await open("tab=ready-made", { agents: [agent({ slug: "daily-brief", name: "Daily brief" })] });
     await vi.waitFor(() => expect(row("Daily brief")?.textContent).toContain("Added"));
-    expect(tab().querySelectorAll("tbody tr")).toHaveLength(index.length);
+    // And the workflow of Meetings, which has no agent.
+    expect(tab().querySelectorAll("tbody tr")).toHaveLength(index.length + 1);
     el.querySelector<HTMLButtonElement>("[aria-label='Add Meeting prep']")!.click();
     await vi.waitFor(() => expect(row("Meeting prep").textContent).toContain("Added"));
     const made = server.state.workflows.filter((w: { agent_id?: string }) => w.agent_id === "agent-2");

@@ -3,6 +3,7 @@
 // stay as written: they are filled in when a note is made from the template.
 import type { Blueprint, Manifest } from "../extensions/manifest";
 import type { ExtensionHost } from "../extensions/host";
+import { builtIn } from "../extensions/hosts";
 import type { Store } from "../store";
 import { savedViews } from "../views/generic/saved";
 import { plannedViews } from "./blueprint_views";
@@ -22,7 +23,11 @@ export async function addBlueprint(store: Store, host: ExtensionHost, manifest: 
   return reviewChangeSet(store, {
     title: blueprint.name,
     plan,
-    ensure: async (extension, id) => (await store.api.ensureWorkflow(extension, id, host.scopesOf(extension))).id,
+    ensure: async (extension, id) => {
+      // One that is part of the app may not be on yet.
+      if (builtIn(extension)) await host.ensureOfficial(extension);
+      return (await store.api.ensureWorkflow(extension, id, host.scopesOf(extension))).id;
+    },
     pauseWorkflow: (id) => store.api.updateWorkflow(id, { enabled: false })
   });
 }

@@ -6,7 +6,8 @@ import { EmptyState } from "~/ui/empty-state";
 import type { Store } from "../store";
 import type { Nav } from "../screens/shell";
 import { attempt } from "../notify";
-import type { Blueprint, Manifest } from "../extensions/manifest";
+import meetings from "../../../../community/meetings/manifest.json";
+import { validateManifest, type Blueprint, type Manifest } from "../extensions/manifest";
 import { hostFor } from "../extensions/hosts";
 import { addBlueprint } from "./blueprint";
 import { devTemplates, type DevTemplate } from "./dev_templates";
@@ -27,9 +28,13 @@ const added = (store: Store, b: Blueprint) => {
 // offer (blueprints with a template note) that are not added yet, then the
 // Dev agents', which show once the member's agents are read.
 export async function pickTemplate(store: Store): Promise<Picked> {
-  const offered = (hostFor(store)?.states() ?? []).flatMap((s) => {
-    const blueprints = s.enabled ? (s.manifest.blueprints ?? []).filter((b) => b.notes.some((n) => n.template) && !added(store, b)) : [];
-    return blueprints.length ? [{ manifest: s.manifest, blueprints }] : [];
+  const enabled = (hostFor(store)?.states() ?? []).filter((s) => s.enabled).map((s) => s.manifest);
+  // Meetings is part of the app, so its template is offered before it is on.
+  // Adding it registers its workflow, which only a manager may do.
+  if (hostFor(store) && store.manager && !enabled.some((m) => m.id === meetings.id)) enabled.push(validateManifest(meetings));
+  const offered = enabled.flatMap((manifest) => {
+    const blueprints = (manifest.blueprints ?? []).filter((b) => b.notes.some((n) => n.template) && !added(store, b));
+    return blueprints.length ? [{ manifest, blueprints }] : [];
   });
   const [dev, setDev] = createSignal<DevTemplate[]>();
   void devTemplates(store).then(setDev);

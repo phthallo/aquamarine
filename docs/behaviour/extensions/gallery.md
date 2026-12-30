@@ -15,7 +15,7 @@ The page has the heading "Extensions", one line naming what extensions add ("Tab
 - an outlined "Install" button and a "Source" link to the extension's folder on GitHub;
 - the screenshot, when the index entry has a `screenshot`. It sits to the right of the text above 720 px and under it on narrower screens. An entry without one shows the text alone across the row, with no empty frame.
 
-An entry with `"built_in": true`, which is part of the app, is left out: Highlights. An index entry the app would refuse (a bad id, no name, a folder outside the community folder) is left out. A missing or unreadable index shows "This server's index lists no extensions." A `screenshot` is used only when it is a `.png` path inside the community folder, because the site's content policy loads images from the server itself.
+An entry with `"built_in": true`, which is part of the app, is left out: Highlights and Meetings. An index entry the app would refuse (a bad id, no name, a folder outside the community folder) is left out. A missing or unreadable index shows "This server's index lists no extensions." A `screenshot` is used only when it is a `.png` path inside the community folder, because the site's content policy loads images from the server itself.
 
 `/extensions.md` is the same list as Markdown, with full install, manifest and source addresses at the request's origin. `/llms.txt` ends with an "Extensions" section linking it. The docs index lists "Extension gallery" after the docs pages.
 
