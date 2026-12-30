@@ -13,8 +13,9 @@ import { createSignal, type Signal } from "solid-js";
 import { ApiError, type Api, type UploadWatch } from "./api";
 import { encode, decode, randomBytes } from "./collection_crypto";
 import { entryAnchor, entryAt, journalEntries, stampLength, withEntryReplaced, withJournalEntry, withoutFile } from "./journal";
-import { namesImage, noteWikilinks } from "./markdown";
-import type { Change, StoredAttachment } from "./types";
+import { namesImage, noteWikilinks, type AttachmentLookup } from "./markdown";
+import { namesMedia } from "./capture_kinds";
+import type { Change, MediaPreview, StoredAttachment } from "./types";
 import { claimFile, forgetFile, keepFile, keptFile, keptIds, keptWhole, moveFile, type KeptDetails } from "./upload_queue";
 
 const DROPPED = "files_dropped";
@@ -31,6 +32,7 @@ export interface Attachment {
   key?: string;
   // Of the bytes as added, hex; files sealed before it was kept have none.
   sha256?: string;
+  preview?: MediaPreview | undefined;
 }
 
 // Earlier bytes of an attachment, opened on this device.
@@ -222,9 +224,9 @@ export function uploadName(file: File, now = new Date()) {
   return `Pasted image ${stamp}.${ext}`;
 }
 
-// What goes into the note for a file: images are embedded.
+// What goes into the note for a file: images, videos and sounds are embedded.
 export function embedMarkdown(name: string) {
-  return namesImage(name) ? `![[${name}]]` : `[[${name}]]`;
+  return namesImage(name) || namesMedia(name) ? `![[${name}]]` : `[[${name}]]`;
 }
 
 const LINK_LINE = /^\s*(!?)\[\[([^\]|]+)\]\]\s*$/;
@@ -242,8 +244,12 @@ export function splitFiles(text: string, known: (name: string, embed: boolean) =
   return { files, words: lines.slice(files.length).join("\n") };
 }
 
-// The text with the link to a file renamed, or taken out when `next` is "".
-export const replaceLink = (text: string, markdown: string, next: string) => (next ? text.replace(markdown, () => next) : withoutFile(text, markdown));
+// The text with the link to a file renamed, or taken out when `next` is "". A
+// video or a sound added before 2026-12-31 has its link without "!".
+export function replaceLink(text: string, markdown: string, next: string) {
+  const link = text.includes(markdown) ? markdown : markdown.replace("!", "");
+  return next ? text.replace(link, () => next) : withoutFile(text, link);
+}
 
 // `entry`, with its stamp or without, and the file `link` as line `at` of its
 // words.
@@ -362,7 +368,7 @@ export class Attachments {
     const out: Attachment[] = [];
     for (const row of rows) {
       if (!row.sealed) {
-        if (row.name) out.push({ id: row.id, name: row.name, content_type: row.content_type, size: row.size, sealed: false, sha256: row.sha256 });
+        if (row.name) out.push({ id: row.id, name: row.name, content_type: row.content_type, size: row.size, sealed: false, sha256: row.sha256, preview: row.preview });
         continue;
       }
       const d = open.get(row.id);
@@ -370,7 +376,7 @@ export class Attachments {
         out.push({
           // Another device sealed the name; it becomes a path in the
           // workspace folder and in exports.
-          id: row.id, name: cleanName(d.name), content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", size: row.size, sealed: true, key: d.key,
+          id: row.id, name: cleanName(d.name), content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", size: row.size, sealed: true, key: d.key, preview: d.preview as MediaPreview | undefined,
           ...(typeof d.sha256 === "string" ? { sha256: d.sha256 } : {})
         });
       }
@@ -389,7 +395,7 @@ export class Attachments {
     const same = list.length === this.byId.size && list.every((a) => {
       const known = this.byId.get(a.id);
       // A new version keeps the id and name but not the bytes.
-      return known?.name === a.name && known.key === a.key && known.content_type === a.content_type && known.sha256 === a.sha256 && known.size === a.size;
+      return known?.name === a.name && known.key === a.key && known.content_type === a.content_type && known.sha256 === a.sha256 && known.size === a.size && known.preview?.picture === a.preview?.picture && known.preview?.seconds === a.preview?.seconds;
     });
     this.plainLeft = this.host.keys().sealing() ? rows.filter((r) => !r.sealed && r.name).length : 0;
     // An earlier run on any device that stopped part way is finished here.
@@ -492,11 +498,14 @@ export class Attachments {
     const raw = randomBytes(KEY_BYTES);
     const body = await encryptFile(raw, plain, aad(account, id));
     switched();
-    const sealed = await keys.seal(id, { name: row.name, content_type: row.content_type, key: encode(raw), sha256 });
+    const details = { name: row.name, content_type: row.content_type, key: encode(raw), sha256 };
+    const sealed = await keys.seal(id, details);
     switched();
     // `replaces`: the server leaves the plain copy's bytes out of the quota
     // check, so a full workspace can still be encrypted.
-    const made = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version), replaces: row.id }, body, "application/octet-stream");
+    let made = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version), replaces: row.id }, body, "application/octet-stream");
+    switched();
+    made = await withPreview(api, made, row.preview, { keys, details, body });
     switched();
     const [copy] = await this.opened([made], keys);
     switched();
@@ -558,17 +567,21 @@ export class Attachments {
     const account = this.host.account();
     const version = crypto.randomUUID();
     const type = file.type || attachment.content_type || "application/octet-stream";
+    const preview = await previewOf(file, attachment.name);
     let row: StoredAttachment;
     if (!attachment.sealed) {
       row = await api.replaceAttachment(attachment.id, version, {}, file, type);
+      row = await withPreview(api, row, preview);
     } else {
       if (!account) throw new Error("No workspace is open.");
       const raw = randomBytes(KEY_BYTES);
       const plain = new Uint8Array(await file.arrayBuffer());
       const sha256 = await digest(plain);
       const body = await encryptFile(raw, plain, aad(account, attachment.id));
-      const sealed = await keys.seal(attachment.id, { name: attachment.name, content_type: type, key: encode(raw), sha256 });
+      const details = { name: attachment.name, content_type: type, key: encode(raw), sha256 };
+      const sealed = await keys.seal(attachment.id, details);
       row = await api.replaceAttachment(attachment.id, version, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
+      row = await withPreview(api, row, preview, { keys, details, body });
     }
     const [made] = await this.opened([row], keys);
     if (!made) throw new Error("could not open the uploaded file's details");
@@ -626,12 +639,12 @@ export class Attachments {
 
   // For the Markdown renderer: the file `name` names, with its blob URL
   // once loaded. Asking starts the load; the store changes when it ends.
-  lookup = (name: string): { name: string; url: string | null; size: number } | null => {
+  lookup: AttachmentLookup = (name) => {
     const a = this.find(name);
     if (!a) return null;
     const url = this.urls.get(a.id);
     if (url == null && namesImage(a.name)) void this.url(a.name);
-    return { name: a.name, url: url ?? null, size: a.size };
+    return { name: a.name, url: url ?? null, size: a.size, type: a.content_type, preview: a.preview };
   };
 
   // A blob URL for the file, or null when there is no such file or it
@@ -1104,9 +1117,10 @@ export class Attachments {
       if (this.host.generation() !== generation) throw new Error("the workspace changed");
       return value;
     };
+    const preview = going(await previewOf(file, file.name));
     if (!going(await keys.encrypted())) {
       const row = going(await api.uploadAttachment(id, { name: upload.name }, file, type, watch));
-      return { id: row.id, name: row.name!, content_type: row.content_type, size: row.size, sealed: false, sha256: row.sha256 };
+      return (await this.opened([going(await withPreview(api, row, preview))]))[0]!;
     }
     if (!account) throw new Error("No workspace is open.");
     // The server cannot see sealed names, so this device keeps them unique.
@@ -1115,8 +1129,10 @@ export class Attachments {
     const plain = new Uint8Array(going(await file.arrayBuffer()));
     const sha256 = going(await digest(plain));
     const body = going(await encryptFile(raw, plain, aad(account, id)));
-    const sealed = going(await keys.seal(id, { name, content_type: type, key: encode(raw), sha256 }));
-    const row = going(await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream", watch));
+    const details = { name, content_type: type, key: encode(raw), sha256 };
+    const sealed = going(await keys.seal(id, details));
+    const sent = going(await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream", watch));
+    const row = going(await withPreview(api, sent, preview, { keys, details, body }));
     // A retry after a lost answer gets the row the first try made, sealed
     // with that try's file key.
     const [made] = going(await this.opened([row], keys));
@@ -1149,6 +1165,25 @@ export class Attachments {
     }
     this.changed();
     return { placed, added, failed };
+  }
+}
+
+// A video or a sound goes up without one when it can't be made.
+const previewOf = (file: Blob, name: string) => import("./media_preview").then((m) => m.mediaPreview(file, name)).catch(() => undefined);
+
+// `row` with its preview. A server from before previews refuses it, and the
+// file shows by name. `sealed`: the details sealed again with it inside, only
+// while the server has the bytes that their key opens.
+async function withPreview(api: Api, row: StoredAttachment, preview: MediaPreview | undefined, sealed?: { keys: AttachmentKeys; details: object; body: Uint8Array }) {
+  if (!preview) return row;
+  try {
+    if (!sealed) return await api.previewAttachment(row.id, { sha256: row.sha256, ...preview });
+    const sha256 = await digest(sealed.body);
+    if (row.sha256 !== sha256) return row;
+    const { ciphertext, key_version } = await sealed.keys.seal(row.id, { ...sealed.details, preview });
+    return await api.previewAttachment(row.id, { sha256, ciphertext, key_version });
+  } catch {
+    return row;
   }
 }
 

@@ -9,6 +9,7 @@ import { cn } from "~/lib/utils"
 import { fileSize } from "~/markdown"
 import { canFrame, createFileUrl, FileFrame, KindIcon, mediaLength, stopsLoading } from "./file_frame"
 import { IconButton } from "./icon-button"
+import { mediaSeconds } from "./media_seconds"
 
 import "../styles/composer_pieces.css"
 
@@ -167,6 +168,6 @@ function Sound(props: { file: File; name: string; onLength: (length: string) => 
       <Show when={playing()} fallback={<Play size={16} fill="currentColor" aria-hidden="true" />}><Pause size={16} fill="currentColor" aria-hidden="true" /></Show>
     </IconButton>
     <audio ref={(el) => { audio = el; stopsLoading(el) }} src={url} preload="metadata" onError={() => props.onBroken()} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-      onLoadedMetadata={() => { if (Number.isFinite(audio.duration)) props.onLength(mediaLength(audio.duration)) }} />
+      onLoadedMetadata={() => void mediaSeconds(audio).then((s) => { if (s != null) props.onLength(mediaLength(s)) })} />
   </>)
 }

@@ -220,6 +220,22 @@ export interface EmbedSource {
   uploadState?: ((name: string) => { error: string | null } | null) | undefined;
 }
 
+// "Uploading" beside the link while the file goes up, and the reason once the
+// server refused it.
+export function markUpload(dom: HTMLElement, state: { error: string | null } | null | undefined) {
+  const status = state ? (state.error == null ? "Uploading" : `Not uploaded: ${state.error}`) : null;
+  if (state) dom.dataset.upload = state.error == null ? "sending" : "failed";
+  else delete dom.dataset.upload;
+  let note = dom.querySelector<HTMLElement>(".embed-status");
+  if (!status) { note?.remove(); return; }
+  if (!note) {
+    note = document.createElement("span");
+    note.className = "embed-status";
+    dom.append(note);
+  }
+  note.textContent = status;
+}
+
 // `![[photo.png|300]]`: the link as text, and in its place the image once it
 // loads.
 export class EmbedImageView extends FramedImage {
@@ -242,7 +258,7 @@ export class EmbedImageView extends FramedImage {
   }
   private load() {
     if (this.gone || this.img) return;
-    this.markUpload();
+    markUpload(this.dom, this.source.uploadState?.(this.target));
     if (this.asking) { this.again = true; return; }
     this.asking = true;
     void this.source.imageUrl(this.target).then((url) => {
@@ -264,22 +280,6 @@ export class EmbedImageView extends FramedImage {
     const { width, alt } = embedSize(String(node.attrs.raw));
     img.alt = alt;
     if (width) img.width = width; else img.removeAttribute("width");
-  }
-  // "Uploading" beside the link while the file goes up, and the reason
-  // once the server refused it.
-  private markUpload() {
-    const state = this.source.uploadState?.(this.target);
-    const status = state ? (state.error == null ? "Uploading" : `Not uploaded: ${state.error}`) : null;
-    if (state) this.dom.dataset.upload = state.error == null ? "sending" : "failed";
-    else delete this.dom.dataset.upload;
-    let note = this.dom.querySelector<HTMLElement>(".embed-status");
-    if (!status) { note?.remove(); return; }
-    if (!note) {
-      note = document.createElement("span");
-      note.className = "embed-status";
-      this.dom.append(note);
-    }
-    note.textContent = status;
   }
   protected width(node: Node) { return embedSize(String(node.attrs.raw)).width; }
   protected withWidth(node: Node, width: number | null) { return { ...node.attrs, raw: embedWithWidth(String(node.attrs.raw), width) }; }

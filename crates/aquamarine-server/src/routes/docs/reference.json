@@ -1566,7 +1566,7 @@
           "scope": [
             "read:notes"
           ],
-          "description": "The workspace's files added to notes: `id`, `name`, `content_type`, `size`, `sha256`, `sealed`, and for a sealed file `ciphertext` and `key_version` in place of the name."
+          "description": "The workspace's files added to notes: `id`, `name`, `content_type`, `size`, `sha256`, `sealed`, and for a sealed file `ciphertext` and `key_version` in place of the name. A video or a sound can have a `preview`: its length as `seconds` and a small base64 JPEG as `picture`."
         },
         {
           "verbs": [
@@ -1597,6 +1597,16 @@
             "write:notes"
           ],
           "description": "Deletes a file."
+        },
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/attachments/:id/preview",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "The length and picture of a video or a sound. Body: `sha256`, of the bytes they were made from, with `seconds` and `picture`, a base64 JPEG of at most 8 KB. For an encrypted file, `ciphertext` and `key_version` instead: its details sealed again with them inside. A new version of the file has none until they are sent again. Answers 404 when the file holds other bytes."
         }
       ]
     },

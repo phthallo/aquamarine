@@ -392,6 +392,32 @@ fn attachments(env: &Env) -> Outcome {
         json!("photo.png"),
     )?;
 
+    // What a sealed video looks like is never stored in plain form, and only
+    // for the bytes it was made from, whose key its details hold.
+    let looks = format!("/attachments/{id}/preview");
+    let sha256 = made.body["sha256"].clone();
+    ws.put(
+        &looks,
+        json!({ "sha256": sha256, "seconds": 3, "picture": "AAAA" }),
+    )?
+    .status(403)?;
+    ws.put(
+        &looks,
+        json!({ "sha256": sha256, "ciphertext": meta, "key_version": 1, "picture": "AAAA" }),
+    )?
+    .status(422)?;
+    ws.put(
+        &looks,
+        json!({ "sha256": "0".repeat(64), "ciphertext": meta, "key_version": 1 }),
+    )?
+    .status(404)?;
+    let again = ws.put(
+        &looks,
+        json!({ "sha256": sha256, "ciphertext": meta, "key_version": 1 }),
+    )?;
+    again.status(200)?;
+    again.same("/preview", Value::Null)?;
+
     let file = ws.get(&format!("/attachments/{id}"))?;
     file.status(200)?;
     if file.bytes != bytes {

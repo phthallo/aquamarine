@@ -692,6 +692,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       imageUrl: props.attachments ? (name) => props.attachments!.imageUrl(name) : undefined,
       watchFiles: props.attachments ? (fn) => props.attachments!.watch(fn) : undefined,
       uploadState: props.attachments?.uploadState,
+      lookupFile: props.attachments?.lookup,
       scroller: props.scroller,
       onDraftDiscard: (hash) => props.onDraftDiscard?.(hash),
       onChange(doc) {

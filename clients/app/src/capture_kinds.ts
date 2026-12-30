@@ -22,6 +22,9 @@ export function kindOf(type: string, name: string): Kind {
   return KINDS.find((k) => k.extensions.includes(extension))?.kind ?? "file";
 }
 
+// Whether a name alone says that the file is a video or a sound.
+export const namesMedia = (name: string) => /^(video|sound)$/.test(kindOf("", name));
+
 // A file waiting in a capture box. Nothing of it is uploaded before Send.
 export interface Piece { id: string; file: File; name: string; kind: Kind }
 

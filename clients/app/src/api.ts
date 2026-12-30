@@ -1,5 +1,5 @@
 import type {
-  AccessEdit, AgentAccess, Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  AccessEdit, AgentAccess, Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, MediaPreview, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText, RunAgain } from "./types";
@@ -480,6 +480,10 @@ export class Api {
   async replaceAttachment(id: string, version: string, query: Query, body: Blob | Uint8Array, contentType: string): Promise<StoredAttachment> {
     const response = await this.request("PUT", `/attachments/${encodeURIComponent(id)}`, { query: { version, ...query }, body, contentType, timeout: 300000 });
     return response.json();
+  }
+  // What a video or a sound looks like: in the body, since proxies log addresses.
+  previewAttachment(id: string, body: MediaPreview & { sha256: string; ciphertext?: string; key_version?: number }) {
+    return this.put<StoredAttachment>(`/attachments/${encodeURIComponent(id)}/preview`, body);
   }
   attachmentVersions(id: string) {
     return this.get<{ versions: StoredAttachmentVersion[] }>(`/attachments/${encodeURIComponent(id)}/versions`).then((r) => r.versions);

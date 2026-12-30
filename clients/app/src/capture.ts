@@ -1358,7 +1358,7 @@ export class CaptureChat {
   private filesOf(message: CaptureMessage): readonly Upload[] {
     const known = this.files.get(message.id);
     if (known) return known;
-    const found = this.store.attachments.uploads.filter((u) => u.page === "" && message.text.includes(embedMarkdown(u.name)));
+    const found = this.store.attachments.uploads.filter((u) => u.page === "" && message.text.includes(`[[${u.name}]]`));
     if (found.length) this.files.set(message.id, found);
     return found;
   }

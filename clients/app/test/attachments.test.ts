@@ -63,6 +63,13 @@ function server() {
       const kept = versions.find((v) => v.of === of && v.row.id === version);
       return kept ? new Response(new Uint8Array(kept.bytes), { status: 200 }) : json(404, { error: "not found" });
     }
+    if (path.endsWith("/preview")) {
+      const row = rows.find((r) => r.id === path.split("/")[2])!;
+      const { sha256, ciphertext, key_version, ...preview } = JSON.parse(init.body as string);
+      if (row.sha256 !== sha256 || row.sealed !== (ciphertext != null)) return json(404, { error: "not found" });
+      Object.assign(row, ciphertext == null ? { preview } : { ciphertext, key_version });
+      return json(200, row);
+    }
     if (init.method === "PUT") {
       const id = path.split("/").pop()!;
       const row = rows.find((r) => r.id === id)!;
@@ -366,6 +373,23 @@ describe("attachments", () => {
     attachments.retry(upload.id);
     await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
     expect([...(await attachments.bytes(attachments.find("photo.png")!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("moves a video's picture into its sealed copy", async () => {
+    const { srv, attachments, held } = setUp();
+    attachments.add(new File([new Uint8Array([1, 2, 3])], "clip.mp4", { type: "video/mp4" }), note().edit);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    const preview = { seconds: 3, picture: "UElDVFVSRQ==" };
+    srv.rows[0]!.preview = preview;
+
+    held.keys = sealedKeys();
+    await attachments.sealPlain();
+    expect(srv.rows).toHaveLength(1);
+    expect(srv.rows[0]!.sealed).toBe(true);
+    expect(JSON.stringify(srv.rows)).not.toContain(preview.picture);
+    const clip = attachments.find("clip.mp4")!;
+    expect(clip.preview).toEqual(preview);
+    expect([...(await attachments.bytes(clip))]).toEqual([1, 2, 3]);
   });
 
   it("uploads files added before encryption again sealed, under the same name, and deletes the plain ones", async () => {
