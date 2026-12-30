@@ -67,7 +67,7 @@ What is kept depends on the token. One that may write Saved's records (`write:ex
 
 `POST /api/v1/web/clip/check` answers `{encrypted}`: whether notes or Saved's items are encrypted, so that only a device can keep a page. The extension asks it before it sends anything of a page. It needs the same two scopes.
 
-Any other token, and any token where notes or Saved's items are encrypted, gets the note only:
+Any other token, and any token where notes or Saved's items are encrypted, gets the note only. With `html` or `title`, a token that may write Saved's records is refused there (403):
 
 - **Where:** the top-level folder "Saved", made the first time. Two clips at once make one folder.
 - **Title:** the article's title, else the page's host, cut to 200 characters.

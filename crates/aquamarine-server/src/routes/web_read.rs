@@ -758,9 +758,16 @@ async fn clip(
     let ClipParams { html, title } = params.parse()?;
     let html = html.map(|html| cut_bytes(html, web_fetch::MAX_BYTES as usize));
     let id = client_ids::requested(&params)?;
-    let saves = ctx.session.allows(saved::SCOPE)
-        && !saved::encrypted(&mut *state.pool.acquire().await?, ctx.account.id).await?;
-    if saves {
+    let saves = ctx.session.allows(saved::SCOPE);
+    let encrypted =
+        saves && saved::encrypted(&mut *state.pool.acquire().await?, ctx.account.id).await?;
+    // Encrypted after the browser extension asked.
+    if encrypted && (html.is_some() || title.is_some()) {
+        return Err(pages::locked(
+            "saved pages are end-to-end encrypted; save it on a device that holds the key",
+        ));
+    }
+    if saves && !encrypted {
         return clip_to_saved(&ctx, &state, id, &url, title, html).await;
     }
     let account = ctx.account.id;

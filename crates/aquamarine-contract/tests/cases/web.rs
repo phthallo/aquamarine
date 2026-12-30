@@ -439,6 +439,11 @@ fn clip_to_saved(env: &Env) -> Outcome {
             .bind(ws.account_id),
         )?;
         call("/web/clip/check", json!({}))?.same("/encrypted", json!(true))?;
+        call(
+            "/web/clip",
+            json!({ "url": private, "id": new_id(), "html": html("Sealed") }),
+        )?
+        .status(403)?;
         env.exec(
             sqlx::query(
                 "INSERT INTO extension_installs (account_id, extension_id, name, version, declaration, \
