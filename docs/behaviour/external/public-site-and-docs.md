@@ -29,7 +29,7 @@ stateDiagram-v2
 
 Opening `/`, `/docs` or `/download`. Nothing is asked of the visitor. Every public page has the same header, footer, page width and type sizes. The header has "Docs", "GitHub", "Sign in" or "Open app", and a filled "Download" button. On `/download` that button is outlined and marked as the current page. On phones the links, Download and the theme picker sit in the menu button. The home page has no download button of its own beyond the header's; the Android APK is offered on `/download` only. The footer's Docs column links Using Aquamarine, Overview, REST API, MCP server and Extensions.
 
-`/download` shows the block for the visitor's system first. When the latest release has the Android APK, an Android visitor sees "Aquamarine for Android" with a filled "Download APK" button, an outlined "Open in browser" button and a "How to install" link, and the "All builds" table has an "Android, 64-bit ARM" row. A release without the APK shows that row as "Not built yet", and Android visitors get "No phone app yet." with "Open in browser", as iPhone and iPad visitors always do.
+`/download` shows the block for the visitor's system first. When the latest release has the Android APK, an Android visitor sees "Aquamarine for Android" with a filled "Download APK" button, an outlined "Open in browser" button and a "How to install" link, and the "All builds" table has an "Android, 64-bit ARM" row. A release without the APK shows that row as "Not built yet", and Android visitors get "No phone app yet." with "Open in browser", as iPhone and iPad visitors always do. The table of server files also has the `aq` command line for Linux and macOS, each only when the latest release has it.
 
 ### Ending at once
 

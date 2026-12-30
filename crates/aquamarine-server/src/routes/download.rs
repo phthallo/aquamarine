@@ -45,6 +45,10 @@ const RPM: &str = "aquamarine.x86_64.rpm";
 const EXTENSION: &str = "aquamarine-extension.zip";
 const APK: &str = "Aquamarine_arm64.apk";
 
+const AQ: &str = "aq-linux-x86_64";
+/// A release is published without it when its build fails.
+const AQ_MACOS: &str = "aq-macos-arm64";
+
 /// The table of app builds: system and fixed file name. `None` is not built.
 const BUILDS: &[(&str, Option<&str>)] = &[
     ("Linux, any distribution", Some(APPIMAGE)),
@@ -61,6 +65,8 @@ const SERVER: &[(&str, &str)] = &[
     ("Web app", "aquamarine-web.tar.gz"),
     ("Workflow runner", "aquamarine-runner-linux-x86_64"),
     ("Community extensions", "aquamarine-community.tar.gz"),
+    ("aq command line, Linux", AQ),
+    ("aq command line, macOS", AQ_MACOS),
     ("Checksums", "SHA256SUMS"),
 ];
 
@@ -382,7 +388,12 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
             .iter()
             .map(|&(s, f)| row(s, f.filter(|&f| f != APK || apk)))
             .collect();
-        let server_rows: String = SERVER.iter().map(|&(s, f)| row(s, Some(f))).collect();
+        // Releases made before aq was built have none.
+        let server_rows: String = SERVER
+            .iter()
+            .filter(|(_, f)| ![AQ, AQ_MACOS].contains(f) || r.sizes.contains_key(f))
+            .map(|&(s, f)| row(s, Some(f)))
+            .collect();
         // The release's text goes in last, so no placeholder can match it.
         for (placeholder, value) in [
             ("{appimage}", link(&r.tag, APPIMAGE)),
