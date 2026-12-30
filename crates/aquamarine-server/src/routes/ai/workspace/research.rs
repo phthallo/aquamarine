@@ -2,8 +2,9 @@
 //! answers (G28), the Page watchers' checks (G30) and the weekly reading
 //! digest (G32). Each one reads or writes plain notes only: where notes are
 //! end-to-end encrypted the server cannot, so they wait for a device.
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
+use aquamarine_core::note_search::telling;
 use aquamarine_core::untrusted;
 use chrono::{Datelike, Days, NaiveDateTime};
 use serde_json::{Map, Value, json};
@@ -11,6 +12,8 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::super::changes_since::{self, From};
+use super::super::toolbox::Toolbox;
 use super::{
     SEALED_CHANGE, Writes, cast, note_for_update, opened_page, refused, save_page, section, text,
 };
@@ -25,6 +28,9 @@ use crate::{ApiError, time};
 pub(super) const MAX_QUESTIONS: usize = 10;
 /// How far back the Question queue looks for new question lines.
 const QUESTION_DAYS: u64 = 7;
+const QUESTION_NOTES: i64 = 200;
+/// The place of a workflow's `notes_questions` among those of `changes_since`.
+const QUESTIONS: &str = "question";
 /// Watched pages one check reads, so that a run stays short.
 const WATCHES_PER_CHECK: i64 = 3;
 /// Lines of a page's change written to its note, each way.
@@ -102,21 +108,69 @@ pub(crate) fn questions_in(body: &str) -> Vec<String> {
 /// the notes changed in the last week, leaving out any answered, discarded
 /// or with an answer waiting for review.
 pub(super) async fn notes_questions(conn: &mut PgConnection, ws: &Ws) -> Result<Value, ApiError> {
+    Ok(questions(conn, ws, None).await?.0)
+}
+
+/// `notes_questions` for the run `run` of a workflow. Those that its last good
+/// run was given come again only when their note changed since, or something
+/// else did that has a telling word of theirs and so could answer them.
+pub(in crate::routes::ai) async fn new_questions(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: Uuid,
+    tools: &Toolbox,
+) -> Result<Value, ApiError> {
+    let since = match changes_since::from(conn, run, QUESTIONS).await? {
+        From::Change(id) => changes_since::words(conn, ws, tools, id)
+            .await?
+            .map(|words| (id, words)),
+        From::First | From::TooOld => None,
+    };
+    let (answer, all) = questions(conn, ws, since).await?;
+    if all {
+        changes_since::reached(conn, run, QUESTIONS, None).await?;
+    }
+    Ok(answer)
+}
+
+/// Whether a text with the `words` could answer `question`.
+fn could_answer(words: &BTreeSet<String>, question: &str) -> bool {
+    let asked = match question.strip_prefix('?') {
+        Some(asked) => asked,
+        // Past "look up".
+        None => question.get("look up ".len()..).unwrap_or(question),
+    };
+    let asked = telling(asked);
+    asked.is_empty() || !asked.is_disjoint(words)
+}
+
+/// The questions, and whether they are all there are, in the notes changed in
+/// the last week. `since`: a change and the words of what changed after it,
+/// which leave out those that nothing new could answer.
+async fn questions(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    since: Option<(i64, BTreeSet<String>)>,
+) -> Result<(Value, bool), ApiError> {
     let account = ws.account_id;
     if sealed::current_version(conn, account, "pages")
         .await?
         .is_some()
     {
-        return Ok(json!({ "questions": [], "waiting": SEALED_WAIT }));
+        return Ok((json!({ "questions": [], "waiting": SEALED_WAIT }), true));
     }
-    let since = time::now() - Days::new(QUESTION_DAYS);
-    let notes: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT id, title, body FROM pages WHERE account_id = $1 AND kind = 'page' \
+    let notes: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
+        "SELECT id, title, body, $3::bigint IS NULL OR id IN (SELECT record_id FROM changes \
+           WHERE account_id = $1 AND record_type = 'Page' AND id > $3) AS changed \
+         FROM pages WHERE account_id = $1 AND kind = 'page' \
          AND NOT template AND archived_at IS NULL AND ciphertext IS NULL AND updated_at >= $2 \
-         AND (body LIKE '%?%' OR body ILIKE '%look up%') ORDER BY updated_at DESC LIMIT 200",
+         AND (body LIKE '%?%' OR body ILIKE '%look up%') \
+         ORDER BY changed DESC, updated_at DESC LIMIT $4",
     )
     .bind(account)
-    .bind(since)
+    .bind(time::now() - Days::new(QUESTION_DAYS))
+    .bind(since.as_ref().map(|(id, _)| id))
+    .bind(QUESTION_NOTES)
     .fetch_all(&mut *conn)
     .await?;
     let done: HashSet<(Uuid, String)> = sqlx::query_as::<_, (Uuid, String)>(
@@ -131,8 +185,13 @@ pub(super) async fn notes_questions(conn: &mut PgConnection, ws: &Ws) -> Result<
     .into_iter()
     .collect();
     let mut questions = Vec::new();
-    'notes: for (id, title, body) in notes {
+    let mut all = (notes.len() as i64) < QUESTION_NOTES;
+    'notes: for (id, title, body, changed) in notes {
         for question in questions_in(&body) {
+            let news = since.as_ref().filter(|_| !changed);
+            if news.is_some_and(|(_, words)| !could_answer(words, &question)) {
+                continue;
+            }
             let hash = question_hash(&question);
             if done.contains(&(id, hash.clone())) {
                 continue;
@@ -144,11 +203,12 @@ pub(super) async fn notes_questions(conn: &mut PgConnection, ws: &Ws) -> Result<
                 "hash": hash,
             }));
             if questions.len() == MAX_QUESTIONS {
+                all = false;
                 break 'notes;
             }
         }
     }
-    Ok(json!({ "questions": questions }))
+    Ok((json!({ "questions": questions }), all))
 }
 
 /// Markdown that shows `text` as written: nothing in it links, tags,

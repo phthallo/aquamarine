@@ -1837,22 +1837,20 @@ pub(crate) async fn destroy_task(
                 .await?;
         for event in events {
             tags::remove_all(conn, "CalendarEvent", event).await?;
-            sqlx::query("DELETE FROM calendar_events WHERE id = $1")
-                .bind(event)
-                .execute(&mut *conn)
-                .await?;
-            changes.deleted("CalendarEvent", event);
+            super::calendar::erase(conn, changes, event).await?;
         }
         sqlx::query("UPDATE focus_sessions SET task_id = NULL WHERE task_id = $1")
             .bind(task)
             .execute(&mut *conn)
             .await?;
         reminders::withdraw_task(conn, changes, task).await?;
-        sqlx::query("DELETE FROM tasks WHERE id = $1")
-            .bind(task)
-            .execute(&mut *conn)
-            .await?;
+        let title: Option<String> =
+            sqlx::query_scalar("DELETE FROM tasks WHERE id = $1 RETURNING title")
+                .bind(task)
+                .fetch_optional(&mut *conn)
+                .await?;
         changes.deleted("Task", task);
+        changes.was_called("Task", task, title);
         let waiting: Vec<Uuid> = sqlx::query_scalar(
             "UPDATE tasks SET blocked_by = array_remove(blocked_by, $1), updated_at = $2 \
              WHERE $1 = ANY(blocked_by) RETURNING id",

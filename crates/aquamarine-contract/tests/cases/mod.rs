@@ -18,6 +18,7 @@ mod browser;
 mod calendar;
 mod capture_requests;
 mod capture_token;
+mod changes_since;
 mod channels;
 mod context;
 mod device;
@@ -148,6 +149,7 @@ pub fn all() -> Vec<Case> {
         near_tasks::CASES,
         capture_requests::CASES,
         capture_token::CASES,
+        changes_since::CASES,
         channels::CASES,
         journal::CASES,
         browser::CASES,

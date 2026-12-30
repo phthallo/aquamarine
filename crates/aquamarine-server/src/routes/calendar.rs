@@ -1446,12 +1446,26 @@ async fn delete(
     ids.push(id);
     for id in ids {
         tags::remove_all(conn, "CalendarEvent", id).await?;
-        sqlx::query("DELETE FROM calendar_events WHERE id = $1")
-            .bind(id)
-            .execute(&mut *conn)
-            .await?;
-        changes.deleted("CalendarEvent", id);
+        erase(conn, changes, id).await?;
     }
+    Ok(())
+}
+
+/// Deletes the one event `id`, whose tags are gone.
+pub(super) async fn erase(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let title: Option<Option<String>> = sqlx::query_scalar(
+        "DELETE FROM calendar_events WHERE id = $1 \
+         RETURNING CASE WHEN ciphertext IS NULL THEN title END",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    changes.deleted("CalendarEvent", id);
+    changes.was_called("CalendarEvent", id, title.flatten());
     Ok(())
 }
 

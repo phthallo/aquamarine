@@ -626,6 +626,16 @@ async fn update_once(
         .bind(crate::changes::EXTENSION_RECORD)
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "UPDATE changes SET title = NULL WHERE account_id = $1 AND title IS NOT NULL \
+             AND (extension_id = $2 AND collection = $3 OR record_type = $4)",
+        )
+        .bind(account)
+        .bind(extension_id)
+        .bind(collection)
+        .bind((install.core() && collection == "calendar_events").then_some("CalendarEvent"))
+        .execute(&mut *tx)
+        .await?;
         ai::member_questions::forget_text(&mut tx, account).await?;
         super::goal_keeper::collection_encrypted(&mut tx, account, (extension_id, collection))
             .await?;

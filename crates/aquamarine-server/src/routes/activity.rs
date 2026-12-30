@@ -587,7 +587,7 @@ async fn names<'a>(
 }
 
 /// An extension record's `title` or `name`, from its stored data.
-fn record_title(data: &str) -> Option<String> {
+pub(crate) fn record_title(data: &str) -> Option<String> {
     let value: Value = serde_json::from_str(data).ok()?;
     ["title", "name"]
         .iter()
