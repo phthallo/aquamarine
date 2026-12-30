@@ -7,7 +7,7 @@ import { Check } from "lucide-solid";
 import type { Nav } from "./shell";
 import type { Store } from "../store";
 import type { AiAction, AiRun, BrowserSite, BrowserTask, Page } from "../types";
-import { askText, followTask, remember, resultCards, resultsOf, sitesDone, startedFrom, startLink, startTask, stateLine, type Followed, type ResultCard, type SuggestedBlock } from "../browser_task";
+import { askText, followTask, remember, resultCards, resultsOf, sitesDone, startedFrom, startLink, startTask, stateLine, suggestionOf, type Followed, type ResultCard, type SuggestedBlock } from "../browser_task";
 import { useStore } from "../solid";
 import { attempt } from "../notify";
 import { noteTitle } from "../format";
@@ -127,7 +127,7 @@ function SiteRow(props: { site: BrowserSite }) {
 // The task's run: where it is and what waits for the member, the buttons,
 // and its sites, then its results. `title` is left out where a sheet's head
 // has it, and `again` where the task can't be started from.
-export function TaskView(props: { store: Store; nav: Go; followed: Followed; title?: string; again?: () => Promise<void> }) {
+export function TaskView(props: { store: Store; nav: Go; followed: Followed; title?: string; again?: (() => Promise<void>) | undefined }) {
   const [busy, setBusy] = createSignal(false);
   let view!: HTMLDivElement;
   const section = () => view.closest<HTMLElement>("section, [role=dialog]");
@@ -276,12 +276,23 @@ export function showBrowserTask(store: Store, nav: Go, id: string, title: string
   return openDialog((close) => {
     const current = useStore(store);
     createEffect(() => { if (current().stale(generation)) close(); });
-    const followed = followTask(store, () => id);
+    // Where this device has the answer that suggested the task, the sheet can
+    // start it again, and then shows the new one.
+    const key = suggestionOf(id);
+    const followed = followTask(store, () => (key && startedFrom(key)) || id);
+    const again = () => {
+      const [answer, at] = key?.split(":") ?? [];
+      const run = current().ai.threads.flatMap((t) => t.runs).find((r) => r.id === answer);
+      const block = run?.blocks?.[Number(at)];
+      if (!key || !run || block?.type !== "browser_task") return undefined;
+      const route = location.hash.replace(/^#\/|\?.*$/g, "");
+      return async () => { await attempt(() => startTask(store, key, block, canvasOf(store, route, run)?.id)); };
+    };
     const [open, setOpen] = createSignal(true);
     const leave = () => { setOpen(false); close(); };
     return (
       <Sheet open={open()} onClose={leave} title={followed.run()?.browser?.title || title} class="browser-task-sheet">
-        <TaskView store={store} nav={{ page: (page) => { nav.page(page); leave(); } }} followed={followed} />
+        <TaskView store={store} nav={{ page: (page) => { nav.page(page); leave(); } }} followed={followed} again={again()} />
       </Sheet>
     );
   });

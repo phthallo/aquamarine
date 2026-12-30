@@ -73,7 +73,7 @@ The card shows the reply, or the error of a failed task, then "Add to canvas" an
 
 ## Where else a task shows
 
-**Working now** lists a task from its start until it ends, with "finding sites", "ready to open", "2 of 4 sites", "needs you" or "paused", and the site at work with its last step. The title opens the task in a sheet beside the screen, with the same content as the card.
+**Working now** lists a task from its start until it ends, with "finding sites", "ready to open", "2 of 4 sites", "needs you" or "paused", and the site at work with its last step. The title opens the task in a sheet beside the screen, with the same content as the card. "Start again" is there only while the app still has the answer that suggested the task, on the device that started it. The sheet then shows the new task.
 
 **Needs you** has a card for a task that waits for an approval or an answer. "Open task" opens the same sheet. The results of an ended task wait there too until they are added or discarded, with the same two buttons above them.
 
