@@ -201,11 +201,10 @@ impl Hub {
         self.counts().readers.contains_key(&user)
     }
 
-    /// Starts the listener and the shutdown watch once per process.
+    /// Starts the listener once per process.
     fn start(&self, pool: &PgPool) {
         self.listening.get_or_init(|| {
             tokio::spawn(listen(pool.clone()));
-            tokio::spawn(watch_shutdown());
         });
     }
 }
@@ -265,22 +264,15 @@ impl News {
     }
 }
 
-/// Open streams would hold the graceful shutdown until they end, so they
-/// end on the same signals.
-async fn watch_shutdown() {
-    use tokio::signal::unix::{SignalKind, signal};
-    match signal(SignalKind::terminate()) {
-        Ok(mut terminate) => {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = terminate.recv() => {}
-            }
-        }
-        Err(_) => {
-            let _ = tokio::signal::ctrl_c().await;
-        }
-    }
+/// Ends the open streams when the server stops: they would hold the graceful
+/// shutdown until they end.
+pub fn close_streams() {
     HUB.closing.send_replace(true);
+}
+
+/// Whether the server is stopping.
+pub(crate) fn stopping() -> bool {
+    *HUB.closing.borrow()
 }
 
 async fn listen(pool: PgPool) {
@@ -451,6 +443,14 @@ async fn live(
 ) -> Result<Response, ApiError> {
     let member = ctx.session.full().then_some(ctx.user.id);
     let runs = member.filter(|_| ctx.user.ai_enabled);
+    // The app waits a moment and then finds the new server, where a stream
+    // that ends at once would have it ask again at once.
+    if stopping() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the server is stopping",
+        ));
+    }
     let slot = HUB.take(ctx.session.id, runs)?;
     HUB.start(&state.pool);
     let live = Live {

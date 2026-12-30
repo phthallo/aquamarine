@@ -43,8 +43,9 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 const STALE: TimeDelta = TimeDelta::minutes(5);
 const MAINTENANCE: Duration = Duration::from_secs(60);
 const SCHEDULER: Duration = Duration::from_secs(10);
-/// How long a graceful stop waits for running jobs.
-const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long a graceful stop waits for running jobs. Docker kills a container
+/// 10 seconds after it asked it to stop, and the claims are released before.
+pub const STOP_GRACE: Duration = Duration::from_secs(8);
 
 /// A future that is kept on the heap.
 pub(crate) type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
