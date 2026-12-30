@@ -15,7 +15,8 @@ pub const CASES: &[Case] = &[
 
 /// Kickoff's `tag {added: true}` condition starts a run when a note is made
 /// with the tag or the tag is added, and not on a later edit that adds no
-/// tag.
+/// tag. A project made in the app starts one too, once with its note's tag,
+/// and a project from an import starts none.
 fn kickoff_once(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let workflow = ws.create(
@@ -25,6 +26,7 @@ fn kickoff_once(env: &Env) -> Outcome {
             "starts": [
                 { "kind": "change", "on_record": "Page", "on_action": "created" },
                 { "kind": "change", "on_record": "Page", "on_action": "updated" },
+                { "kind": "change", "on_record": "Project", "on_action": "created" },
             ],
             "conditions": { "match": "all",
                 "items": [{ "kind": "tag", "tag": "project", "added": true }] } }),
@@ -67,7 +69,20 @@ fn kickoff_once(env: &Env) -> Outcome {
         json!({ "body": "Beds #project" }),
     )?
     .ok()?;
-    runs(2, "after the tag was added")
+    runs(2, "after the tag was added")?;
+    ws.create("/projects", json!({ "name": "Garden", "page_id": garden }))?;
+    runs(2, "after a project was made for the tagged note")?;
+    let trip = ws.create("/pages", json!({ "title": "Trip", "body": "Lisbon" }))?;
+    ws.create("/projects", json!({ "name": "Trip", "page_id": trip }))?;
+    runs(3, "after a project was made")?;
+    ws.patch(
+        &format!("/pages/{trip}"),
+        json!({ "body": "Lisbon #project" }),
+    )?
+    .ok()?;
+    runs(3, "after the project's note was tagged")?;
+    ws.create("/projects", json!({ "name": "Moved", "imported": true }))?;
+    runs(3, "after an import made a project")
 }
 
 /// A member watches https pages only, each once, read at most every 6

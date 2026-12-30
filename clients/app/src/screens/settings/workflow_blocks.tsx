@@ -119,7 +119,9 @@ const MAKERS = [["person", "A person or API client"], ["client", "An outside cli
 const SOURCES = [["google", "Google"], ["aquamarine", "Aquamarine"]] as const;
 
 const EXTENSION = "ExtensionRecord";
-const recordLabel = (record: string | null | undefined) => (record === EXTENSION ? "extension record" : RECORDS.find((r) => r.record === record)?.label ?? "record");
+// A start on a new project comes with the ready-made Kickoff; no menu offers it.
+const PROJECT = "Project";
+const recordLabel = (record: string | null | undefined) => (record === EXTENSION ? "extension record" : record === PROJECT ? "project" : RECORDS.find((r) => r.record === record)?.label ?? "record");
 const article = (noun: string) => `${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun}`;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 // A number box's value; null when it is empty.
@@ -562,7 +564,7 @@ export function WorkflowBlocksForm(props: Props) {
     setWriters({});
     let current = true;
     onCleanup(() => (current = false));
-    for (const record of changeRecords().filter((r) => r !== EXTENSION)) {
+    for (const record of changeRecords().filter((r) => r !== EXTENSION && r !== PROJECT)) {
       void props.store.api.workflowWriters(record).then((answer) => {
         if (current && answer?.mcp_writers?.length) setWriters({ ...writers(), [record]: answer.mcp_writers });
       }, () => {});

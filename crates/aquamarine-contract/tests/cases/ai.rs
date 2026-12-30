@@ -14329,10 +14329,10 @@ fn workflow_on_change(env: &Env) -> Outcome {
                 "starts": [{ "kind": "change", "on_record": record, "on_action": action, "days": null, "every_hours": null }],
             })
         };
-        ws.post("/workflows", on_change("Project", "created"))?
+        ws.post("/workflows", on_change("Routine", "created"))?
             .refused(
                 422,
-                "On record must be Task, CalendarEvent, Page or ExtensionRecord",
+                "On record must be Task, CalendarEvent, Page, Project or ExtensionRecord",
             )?;
         ws.post("/workflows", on_change("Task", "renamed"))?
             .refused(

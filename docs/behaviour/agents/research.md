@@ -9,7 +9,7 @@ Five standing agents in `community/agents/research/` look things up for the memb
 | Question queue | Daily at 02:00, and when the member goes away | Ask | Yes |
 | Pre-reading | 60 minutes before an event that has a link | Auto | Yes |
 | Page watchers | Every hour; each page is read at most every 6 hours, daily by default | Auto | No |
-| Kickoff | A note tagged `project` made or changed by a person | Ask | Yes |
+| Kickoff | A note tagged `project` made or changed by a person, or a project made in the app | Ask | Yes |
 | Reading digest | Sundays at 18:00 | Auto | No |
 
 ## Question queue
@@ -53,7 +53,13 @@ A failed read keeps the page as it was and counts towards `failures`; a good rea
 
 ## Kickoff
 
-When a person makes a note tagged `project`, or adds the tag to a note, the AI reads it (the `tag {tag: "project", added: true}` condition: a later edit that adds no tag starts nothing) and stops if it already has a "Kickoff" heading. Otherwise it appends a "Kickoff" section with an outline of at most 6 headings and links to up to 5 earlier notes on the subject, and proposes 3 to 5 starter tasks. It starts only from notes; projects made in the Projects screen do not start it. On Ask every change waits for the member.
+When a person makes a note tagged `project`, or adds the tag to a note, the AI reads it (the `tag {tag: "project", added: true}` condition: a later edit that adds no tag starts nothing) and stops if it already has a "Kickoff" heading. Otherwise it appends a "Kickoff" section with an outline of at most 6 headings and links to up to 5 earlier notes on the subject, and proposes 3 to 5 starter tasks. 
+
+A project that a member makes in the app starts it too (a change start on `Project`, `created`). The AI writes the same section into the project's own note and makes the tasks in the project. A project with no note gets only the tasks. A project made by an import, a sync, the AI, an extension or a client with a token starts nothing.
+
+Making a project and tagging its note starts one run, whichever comes first: the workflow is not started for a project whose note it ran for, or for the note of a project it ran for (`once_a_project` in `routes/workflows.rs`). The form shows this start as "A project" when Kickoff is edited; its menu doesn't offer it for other workflows.
+
+On Ask every change waits for the member. An installed Kickoff whose instructions its owner had not changed got the new start with the update; one with changed instructions stays as it was.
 
 ## Reading digest
 
