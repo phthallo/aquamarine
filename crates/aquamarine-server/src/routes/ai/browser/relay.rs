@@ -80,7 +80,11 @@ pub(super) async fn propose(
     .fetch_optional(&mut *conn)
     .await?;
     let by = (task.run, task.user, task.account);
-    sealed_changes::propose(conn, by, results::TOOL, canvas, &cards, now).await?;
+    let args = match canvas {
+        Some(canvas) => json!({ "id": canvas.to_string() }),
+        None => json!({}),
+    };
+    sealed_changes::propose(conn, by, results::TOOL, args, &cards, now).await?;
     Ok(true)
 }
 

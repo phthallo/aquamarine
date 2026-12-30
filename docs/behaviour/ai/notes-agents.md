@@ -2,7 +2,7 @@
 
 ## Summary
 
-Six standing agents look after notes without a model: the link gardener, the contradiction check, the distiller, template spotting, the merge finder, and homes and tags. Each is a workflow whose one tool is a rule pass, so it runs with "Use AI" off, and no note text reaches an AI provider. A pass reads the notes the server can read and proposes changes in its run's change set. What it proposes shows as a suggestion mark in the note's margin ([change marks](change-marks.md)) or as a card in [Needs you](../today/needs-you.md), depending on the kind of change and the workflow's level ([workflows](../workflows.md#what-moves-a-level)).
+Six standing agents look after notes without a model: the link gardener, the contradiction check, the distiller, template spotting, the merge finder, and homes and tags. Each is a workflow whose one tool is a rule pass, so it runs with "Use AI" off, and no note text reaches an AI provider. A pass reads the notes, on the server or for encrypted notes on a device, and proposes changes in its run's change set. What it proposes shows as a suggestion mark in the note's margin ([change marks](change-marks.md)) or as a card in [Needs you](../today/needs-you.md), depending on the kind of change and the workflow's level ([workflows](../workflows.md#what-moves-a-level)).
 
 The packs are in `community/agents/notes/` and listed in `community/agents/index.json`. Installing a pack as an agent is not part of this work.
 
@@ -75,7 +75,7 @@ The merge finder, and homes and tags, leave alone a note or task that another me
 
 ## The reply and Activity
 
-A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.". Where notes are end-to-end encrypted it adds "N encrypted notes skipped.". Every proposal is a change in the run's change set, with Undo in [Activity](../shell/activity.md).
+A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.". Where notes are end-to-end encrypted it reads "Nothing to change." until one of the member's devices has run the pass and found something, and the merge finder's adds "N encrypted notes skipped.". Every proposal is a change in the run's change set, with Undo in [Activity](../shell/activity.md).
 
 ## Modifiers
 
@@ -86,7 +86,7 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 | Tier Ask | Nothing is saved. Line suggestions show as marks. Distiller, template, merge, home and tag offers wait in Needs you. |
 | Tier Auto | Exact links, distiller entries, templates, merges, homes and tag merges are saved. Near links and line updates still wait as marks. |
 | AI off | No change. The passes use no model. |
-| Encrypted notes | Sealed notes are skipped and counted in the reply. Where notes are end-to-end encrypted, `notes_merge` and `tags_merge` are not offered at all, since the server can't rewrite the text. |
+| Encrypted notes | A device of the member runs the passes, but for merging notes and tags (see Encryption below). Where notes are end-to-end encrypted, `notes_merge` and `tags_merge` are not offered at all, since the server can't rewrite the text. |
 | Link style | Wikilinks or Markdown links, as the workspace writes them. |
 | Narrow note, phone | No margin, so the suggestions show only behind the Changes button. Its sheet lists each suggestion with its reason and its own "Link" or "Update line" and "Ignore" buttons. |
 
@@ -98,7 +98,11 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 
 **Needs you.** A change marked margin-only (near links and line updates) never shows there. The other proposals follow the workflow's level.
 
-**Encryption.** The server cannot read sealed notes, so it skips them. The same rules are in `aquamarine-core` and exported by the wasm build, so that a device can run them later. Running the passes on a device is not built yet.
+**Encryption.** The server cannot read sealed notes. It starts each pass at its time as anywhere else, and leaves it for the member's app, which runs the same rules on the notes it opened: at its next check, every minute in the desktop app and every 5 minutes in a browser, or when it is next open. Nothing is switched on for this. When the app was closed over several times, only the latest is run, over the notes changed since the last one that found something. The first device that found something sends it, sealed, and its changes then wait or are saved as described above, with Undo and marks. Any other device is refused and shows the same changes. A pass that finds nothing sends nothing.
+
+A device waits until all its notes are open, and until it can open what the agent proposed before, so that no link is proposed twice. A line that changed meanwhile is left as it is. The Reviewer does not look at these changes, as their run has ended by then.
+
+Merging two notes and merging two tags are not proposed: both rewrite the text of every other note that has the link or the tag, in one step that one Undo puts back, and only the server can do that. Two tasks are merged as anywhere, since tasks are not encrypted.
 
 **MCP.** The passes are not MCP tools. `notes_replace_line`, `notes_merge`, `tasks_merge` and `tags_merge` are tools of the app's own AI only.
 
@@ -113,7 +117,8 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 
 ## Open questions and verification
 
-- Not built: running the passes on a device for sealed notes, and linking people and projects.
+- Not built: merging notes and tags on a device for sealed notes, and linking people and projects.
+- Contract case for sealed notes: `notes-agents/encrypted-notes-are-read-by-one-device-that-seals-its-changes`. Client cases: `clients/app/test/device_passes.test.ts`. The rules over a set of notes: `crates/aquamarine-core/src/note_agents/passes.rs`.
 - Core variant tables: `crates/aquamarine-core/src/note_agents/` (links, stale, distil, templates, overlap, merge: titles, tags, moved lines, rewritten links, homes).
 - Contract cases for G17 and G20: `notes-agents/a-note-inside-another-merges-and-undo-restores-every-note`, `notes-agents/tasks-with-one-title-merge-and-undo-brings-the-deleted-task-back`, `notes-agents/a-note-another-member-just-edited-is-not-merged`, `notes-agents/a-homeless-note-gets-a-folder-and-links`, `notes-agents/near-duplicate-tags-merge-and-undo-splits-them-again`, `notes-agents/a-merged-task-keeps-the-other-ones-date-project-and-assignee`, `notes-agents/a-merge-in-a-capture-waits-and-tells-equal-titles-apart`, `ai/undo-merge-after-linked-tasks-are-gone`.
 - Server unit tests: `crates/aquamarine-server/src/routes/ai/rule_passes.rs`, including that every pack in `community/agents` is indexed and its workflows name real tools and starts.

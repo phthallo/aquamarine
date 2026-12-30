@@ -3,7 +3,7 @@
 //! proposed once.
 use std::collections::{HashMap, HashSet};
 
-use aquamarine_core::note_agents::{self, Homes, Neighbour, TagUse};
+use aquamarine_core::note_agents::{self, Neighbour, TagUse, passes};
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::json;
@@ -12,7 +12,6 @@ use uuid::Uuid;
 
 use super::super::merges::{NOTES_MERGE, TAGS_MERGE, TASKS_MERGE, depth_problem, task_differences};
 use super::{MINE, Proposal, Run};
-use aquamarine_core::markdown::note_link;
 
 use crate::ApiError;
 use crate::routes::identity::TAGGING_SHOWN;
@@ -21,16 +20,24 @@ use crate::routes::identity::TAGGING_SHOWN;
 const READ: i64 = 2000;
 /// The most merges one run proposes.
 pub(super) const MERGES_A_RUN: usize = 20;
-/// The most homes one run proposes.
-const HOMES_A_RUN: usize = 20;
 /// Share of one note's five-word runs another must have to hold it.
 const INSIDE: f64 = 0.8;
 /// A note needs this many words before it can be inside another.
 const INSIDE_WORDS: usize = 20;
 /// Days a note waits for a home before one is suggested.
-const HOMELESS_DAYS: i64 = 7;
+pub(in super::super) const HOMELESS_DAYS: i64 = 7;
 /// Hours another member's edit keeps a record out of a pass.
 const OTHERS_HOURS: i64 = 24;
+
+/// The notes among [`others_wrote`].
+pub(in super::super) async fn others_changed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    member: Uuid,
+    now: NaiveDateTime,
+) -> Result<HashSet<Uuid>, sqlx::Error> {
+    others_wrote(conn, account, member, "Page", now).await
+}
 
 /// Records of `record_type` that another member's session changed in the
 /// last day: a pass leaves them to that member.
@@ -379,13 +386,11 @@ pub(super) async fn find_homes(
     .fetch_all(&mut *conn)
     .await?;
     let paths = super::folder_paths(conn, account).await?;
-    let mut parents: HashMap<String, Option<Uuid>> = HashMap::new();
     let mut neighbours = Vec::with_capacity(rows.len());
     let mut homeless = Vec::new();
     for row in &rows {
         let id: Uuid = row.try_get("id")?;
         let parent: Option<Uuid> = row.try_get("parent_id")?;
-        parents.insert(id.to_string(), parent);
         neighbours.push(Neighbour {
             id: id.to_string(),
             title: row.try_get("title")?,
@@ -421,79 +426,15 @@ pub(super) async fn find_homes(
         .await?,
     )
     .collect();
-    let titles: HashMap<&str, &str> = neighbours
-        .iter()
-        .map(|n| (n.id.as_str(), n.title.as_str()))
-        .collect();
-    let mut out = Vec::new();
-    let mut homes = 0;
-    let index = Homes::new(&neighbours);
-    for &i in &homeless {
-        if homes >= HOMES_A_RUN {
-            break;
-        }
-        let note = &neighbours[i];
-        let id = Uuid::parse_str(&note.id).unwrap_or_default();
-        if busy.contains(&id) || asked.contains(&note.id) {
-            continue;
-        }
-        let home = index.suggest(&note.id, &note.title, &note.body);
-        if home.folder.is_none() && home.related.is_empty() {
-            continue;
-        }
-        homes += 1;
-        if let Some(folder) = &home.folder {
-            let name = Uuid::parse_str(folder)
-                .ok()
-                .and_then(|f| paths.get(&f))
-                .and_then(|path| path.last())
-                .map_or("", String::as_str);
-            out.push(Proposal {
-                tool: "notes_move",
-                summary: format!("Move “{}” into {}", note.title.trim(), name.trim()),
-                args: json!({ "id": note.id, "parent_id": folder }),
-                may_save: true,
-                margin_only: false,
-            });
-        }
-        if !home.related.is_empty() {
-            let links: Vec<String> = home
-                .related
-                .iter()
-                .filter_map(|r| {
-                    let title = titles.get(r.as_str())?.trim();
-                    if !markdown {
-                        return Some(format!("[[{title}]]"));
-                    }
-                    let path = parents
-                        .get(r)
-                        .copied()
-                        .flatten()
-                        .and_then(|p| paths.get(&p))
-                        .cloned()
-                        .unwrap_or_default();
-                    let path: Vec<&str> = path.iter().map(String::as_str).collect();
-                    Some(note_link(title, &path, title))
-                })
-                .collect();
-            out.push(Proposal {
-                tool: "notes_append",
-                summary: format!(
-                    "Link “{}” to {}",
-                    note.title.trim(),
-                    home.related
-                        .iter()
-                        .filter_map(|r| titles.get(r.as_str()))
-                        .map(|t| format!("“{}”", t.trim()))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                args: json!({ "id": note.id, "text": format!("Related: {}", links.join(", ")) }),
-                may_save: true,
-                margin_only: false,
-            });
-        }
-    }
+    let titles = passes::Titled {
+        markdown,
+        paths: paths
+            .iter()
+            .map(|(id, path)| (id.to_string(), path.clone()))
+            .collect(),
+    };
+    let skip = busy.iter().map(Uuid::to_string).chain(asked).collect();
+    let mut out = passes::homes(&neighbours, &homeless, &skip, &titles);
     out.extend(tag_merges(conn, by, run, now).await?);
     Ok(out)
 }

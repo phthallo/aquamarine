@@ -579,7 +579,7 @@ async fn apply_sealed_note(
     let written = Params(written);
     let mut attrs = Map::new();
     if creates {
-        for key in ["parent_id", "kind", super::agent::DRAFT] {
+        for key in ["parent_id", "kind", "template", super::agent::DRAFT] {
             if let Some(value) = args.get(key).filter(|v| params::present(v)) {
                 attrs.insert(key.into(), value.clone());
             }

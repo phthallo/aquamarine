@@ -1653,7 +1653,23 @@ export interface FollowUp {
 }
 
 // GET /workflows/due: a device workflow an open app may claim and run.
-export interface DueWorkflow { id: string; name: string; since: string | null }
+export interface DueWorkflow {
+  id: string;
+  name: string;
+  since: string | null;
+  // Set on a rule pass that the server left for a device, as notes are
+  // end-to-end encrypted (device_passes.ts). The rest is what the server
+  // knows of the notes: when each was written, and which are at the top level
+  // or were just changed by another member.
+  pass?: {
+    run_id: string;
+    tool: string;
+    earlier: { tool: string; waiting: boolean; at: string; arguments: Record<string, unknown>; locked?: boolean }[];
+    written?: Record<string, string>;
+    unsorted?: string[];
+    busy?: string[];
+  };
+}
 
 // A note a device decrypted for a device workflow's run.
 export interface DeviceNote { id: string; title: string; body: string; updated_at: string | null }

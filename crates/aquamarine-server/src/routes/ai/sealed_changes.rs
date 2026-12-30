@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::agent;
 use super::browser::results;
+use super::rule_passes::REPLACE_LINE;
 use super::toolbox::workspace_tool;
 use crate::routes::sealed;
 use crate::{ApiError, params};
@@ -21,7 +22,7 @@ use crate::{ApiError, params};
 const CIPHERTEXT_BYTES: usize = 128 * 1024;
 
 /// SQL for the sealed part of the action `a`, or null.
-pub(super) const SEALED: &str = "(SELECT jsonb_build_object('id', x.id, 'ciphertext', \
+pub(crate) const SEALED: &str = "(SELECT jsonb_build_object('id', x.id, 'ciphertext', \
      x.ciphertext, 'key_version', x.key_version) FROM sealed_changes x WHERE x.action_id = a.id)";
 
 /// Text that only the app reads, bound to `id`.
@@ -58,17 +59,22 @@ impl Sealed {
 fn summary(tool: &str) -> Option<&'static str> {
     Some(match tool {
         results::TOOL => "Add results to a canvas",
+        REPLACE_LINE => "Change a line of a note",
+        "notes_upsert" => "Add entries to a note",
+        "notes_append" => "Add to a note",
+        "notes_create" => "Add a note",
+        "notes_move" => "Move a note",
         _ => return None,
     })
 }
 
-/// Proposes a change by `tool` for the run `by` (its id, user and workspace),
-/// to the note `page` when there is one already. Answers the change's id.
+/// Proposes a change by `tool` for the run `by` (its id, user and workspace).
+/// `args` holds what of it is no text: the ids. Answers the change's id.
 pub(super) async fn propose(
     conn: &mut PgConnection,
     by: (Uuid, Uuid, Uuid),
     tool: &str,
-    page: Option<Uuid>,
+    args: Value,
     says: &Sealed,
     now: NaiveDateTime,
 ) -> Result<Uuid, ApiError> {
@@ -81,10 +87,6 @@ pub(super) async fn propose(
     let tool = workspace_tool(conn, account, tool, false, true)
         .await?
         .ok_or_else(refused)?;
-    let args = match page {
-        Some(page) => json!({ "id": page.to_string() }),
-        None => json!({}),
-    };
     let action = agent::propose(conn, by, &tool, args, summary, now, None).await?;
     sqlx::query(
         "INSERT INTO sealed_changes (id, account_id, action_id, ciphertext, key_version, \
