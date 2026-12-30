@@ -37,7 +37,7 @@ pub(crate) const TOO_DEEP: &str = "This work was already handed on twice. Finish
      yourself, or say in its notes what you need from the owner.";
 pub(crate) const BACK_AGAIN: &str = "That agent already had this work earlier in the handoff. \
      Finish the task yourself, or say in its notes what you need from the owner.";
-const NOT_AN_AGENT_RUN: &str = "Only an agent's run can hand a task on.";
+pub(crate) const NOT_AN_AGENT_RUN: &str = "Only an agent's run can hand a task on.";
 const TO_ITSELF: &str = "The task is already yours.";
 
 /// What a run that a handoff started keeps in `context.handoff`.
