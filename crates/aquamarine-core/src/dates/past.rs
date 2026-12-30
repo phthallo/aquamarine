@@ -359,7 +359,7 @@ pub(super) fn tells(word: &str) -> bool {
 /// day still ahead and a clock time, which make "booked the dentist" a plan.
 /// Left out are past forms that also start a plan ("read", "put", "cut",
 /// "left luggage", "got to call mum", "planned maintenance").
-pub(super) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool {
+pub(crate) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool {
     // What was said may be a plan: "told sam lunch friday 1pm".
     const SAID: &[&str] = &[
         "asked", "decided", "emailed", "messaged", "said", "texted", "told", "wrote",
