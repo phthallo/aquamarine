@@ -317,7 +317,7 @@ async function reviewPage(base, revealed) {
     html`<div class="ext-card flashcard-face" data-record="${CARDS}/${card.id}"><p>${front}</p>${shown && html`<p class="flashcard-answer">${answer}</p>`}</div>` +
     (shown
       ? html`<div class="flashcard-grades" role="group" aria-label="How well did you know it?">${grades}</div>`
-      : html`<div class="form-actions"><button type="button" class="btn-primary" data-go="${base}/${card.id}" data-key=" ">Show answer</button></div>`) +
+      : html`<div class="form-actions"><button type="button" class="btn-primary" data-go="${base}/${card.id}" data-key="Space">Show answer</button></div>`) +
     (deck || !card.data.deck ? "" : html`<p class="muted">${deckOf(card)}</p>`);
 }
 

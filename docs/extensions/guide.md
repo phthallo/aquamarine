@@ -264,7 +264,7 @@ How the HTML talks back to the extension:
 | `data-url="https://..."` | Asks the person, showing the whole address, then opens it in the system browser. Accepts `https:`, `http:`, `mailto:` and `tel:` links. `href` is removed. |
 | `data-command="<id>"` | Runs one of the extension's commands. |
 | `data-note="<page id>"` | Opens that page of the workspace. |
-| `data-key="n"` | Clicked when the person presses that key outside a text field. `Escape` works too. |
+| `data-key="n"` | Clicked when the person presses that key outside a text field. `Escape` and `Space` work too. |
 | `data-record="<collection>/<record id>"` | Marks the element as one of your records. With the pointer over it or focus in it, Ctrl+J asks the app's AI about that record. On a page with `ui.recordHeader` it asks about the header's `record` everywhere else. Only the record's id is sent. |
 | `data-ask` | On a button inside a `data-record` element: asks the app's AI about that record. The app removes the button while the AI is off. |
 

@@ -569,7 +569,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
     // The key a bare key press outside the frame stands for, if the frame
     // has an element marked with it.
     shortcut(e: KeyboardEvent) {
-      const hit = keys.some((k) => k === e.key || (e.key.length === 1 && k === e.key.toLowerCase() && !e.shiftKey));
+      const hit = keys.some((k) => k === (e.key === " " ? "Space" : e.key) || (e.key.length === 1 && k === e.key.toLowerCase() && !e.shiftKey));
       return hit ? { t: "key", key: e.key, shift: e.shiftKey } : null;
     }
   };
