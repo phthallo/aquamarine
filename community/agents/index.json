@@ -11,7 +11,7 @@
   { "slug": "page-watchers", "name": "Page watchers", "kind": "research", "path": "research/page-watchers.json", "description": "Changes on watched pages, noted in Watching" },
   { "slug": "kickoff", "name": "Kickoff", "kind": "research", "path": "research/kickoff.json", "description": "A plan, starter tasks and past notes for #project notes" },
   { "slug": "reading-digest", "name": "Reading digest", "kind": "research", "path": "research/reading-digest.json", "description": "The week's clips grouped by project, in one note" },
-  { "slug": "link-gardener", "name": "Link gardener", "kind": "notes", "path": "notes/link-gardener.json", "description": "Links mentions of other notes in changed notes" },
+  { "slug": "link-gardener", "name": "Link gardener", "kind": "notes", "path": "notes/link-gardener.json", "description": "Links mentions of other notes, people and projects in changed notes" },
   { "slug": "contradiction-check", "name": "Contradiction check", "kind": "notes", "path": "notes/contradiction-check.json", "description": "Lines whose day has passed or that a newer note settles" },
   { "slug": "distiller", "name": "Distiller", "kind": "notes", "path": "notes/distiller.json", "description": "Gathers daily-note lines into the notes they mention" },
   { "slug": "template-spotting", "name": "Template spotting", "kind": "notes", "path": "notes/template-spotting.json", "description": "Offers a template when three notes share headings" },

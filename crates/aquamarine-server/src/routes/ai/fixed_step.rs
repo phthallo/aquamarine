@@ -84,7 +84,10 @@ const LABELS: &[(&str, &str)] = &[
     ("notes_draft_answer", "Draft an answer to a question"),
     ("notes_check_watches", "Check watched pages"),
     ("notes_reading_digest", "Write the reading digest"),
-    (super::rule_passes::GARDEN_LINKS, "Link mentions of notes"),
+    (
+        super::rule_passes::GARDEN_LINKS,
+        "Link mentions of notes, people and projects",
+    ),
     (super::rule_passes::CHECK_LINES, "Find out-of-date lines"),
     (
         super::rule_passes::DISTIL,
