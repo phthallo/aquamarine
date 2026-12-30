@@ -60,7 +60,7 @@ export async function applyPlan(store: Store, plan: ChangeSetPlan, ticked: strin
   for (const r of rows) {
     const w = plan.writes.get(r.id);
     if (w?.kind !== "project") continue;
-    const project = await store.createProject({ name: w.project.name });
+    const project = await store.createProject({ name: w.project.name, imported: true });
     projects.set(r.id, project.id);
     done.projects.push(project.id);
   }

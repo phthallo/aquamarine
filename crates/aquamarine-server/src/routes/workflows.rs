@@ -3878,6 +3878,7 @@ pub(crate) async fn replayed(
     .await?;
     let mut rows = unhandled(conn, (workflow, account), &watched, cursor).await?;
     sift(conn, account, conditions.as_ref(), &mut rows, now, zone).await?;
+    once_a_project(conn, (workflow, account), &watched, &mut rows).await?;
     Ok(Some(batch(&rows).1.map(|b| b.records).unwrap_or_default()))
 }
 
@@ -4540,6 +4541,7 @@ async fn begin(
     let mut budget = Budget::Full;
     let mut allows = Allows::ALL;
     let mut by_run = false;
+    let mut changed_notes: Vec<Uuid> = Vec::new();
     // The runs a call or a change started in the last day, each with whether
     // it counts against the limited budget, which `limit_of` counts; a time
     // start and "Run now" have no limit. A run that found nothing new counts
@@ -4634,6 +4636,9 @@ async fn begin(
         .fetch_optional(&mut *conn)
         .await?;
         extra_prompt = Some(changed_prompt(&batch.records));
+        if watches_projects(watched) {
+            changed_notes = batch.records.iter().map(|(.., id)| *id).collect();
+        }
         let soon = soon_after(previous, batch.from, batch.until);
         allows = batch.allows;
         by_run = batch.started_by == "agent";
@@ -4895,6 +4900,9 @@ async fn begin(
         if matches!(trigger, Trigger::Due) {
             context["notes_through"] = json!(driven.through);
         }
+    }
+    if !changed_notes.is_empty() {
+        context[CHANGED_NOTES] = json!(changed_notes);
     }
     // A device runs the one tool as its run's only step, which the run's
     // tool endpoint checks its call against.
@@ -5610,6 +5618,7 @@ async fn next_batch(
         }
         let mut rows = unhandled(conn, (workflow, account), watched, cursor).await?;
         sift(conn, account, conditions, &mut rows, now, zone).await?;
+        once_a_project(conn, (workflow, account), watched, &mut rows).await?;
         let trusted = match trusted {
             Some(ref trusted) => trusted,
             None => trusted.insert(full_access(conn, workflow, user).await?),
@@ -5922,8 +5931,12 @@ enum Limiter<'a> {
 
 /// Whether the change row `c` is one the change start `s` (its `on_record`,
 /// `on_action`, `extension_id` and `collection`) watches for. A task's
-/// completion is logged as an update with `finished` set.
+/// completion is logged as an update with `finished` set. A project counts
+/// only when a member made it in the app: not an import, a sync, an agent, an
+/// extension or a token with scopes.
 const MATCHES: &str = "c.record_type = s.on_record \
+    AND (c.record_type <> 'Project' OR (c.origin IS NULL AND c.client IS NULL \
+    AND c.writer_id IS NOT NULL AND c.writer_scopes IS NULL AND c.imported IS NOT TRUE)) \
     AND c.action = CASE s.on_action WHEN 'completed' THEN 'updated' ELSE s.on_action END \
     AND (s.on_action <> 'completed' OR c.finished) \
     AND (s.extension_id IS NULL OR (c.extension_id = s.extension_id \
@@ -6018,6 +6031,11 @@ impl Allows {
 /// The key of a run's context that keeps the scopes it was held to, for a run
 /// that a tag it adds starts. Absent when it had its member's full reach.
 pub(crate) const HELD_SCOPES: &str = "held_scopes";
+
+/// The key of a run's context that lists the ids of the projects and notes
+/// it was started for, for a workflow that a new project starts
+/// ([`once_a_project`]).
+const CHANGED_NOTES: &str = "changed_notes";
 
 /// What a run that changes started may reach.
 #[derive(Clone, Debug, PartialEq)]
@@ -6279,6 +6297,69 @@ async fn sift(
         };
         let record = records.get(&(row.kind.clone(), row.record));
         row.passes = workflow_conditions::passes(conditions, &changed, record, now, zone);
+    }
+    Ok(())
+}
+
+fn watches_projects(watched: &BTreeSet<Watch>) -> bool {
+    watched
+        .iter()
+        .any(|(record, ..)| record == workflow_starts::PROJECT)
+}
+
+/// For a workflow that a new project starts: holds back a project whose note
+/// it ran for already, by its tag, and a note whose project it ran for
+/// already or is about to, so that making a project and tagging its note
+/// starts one run.
+async fn once_a_project(
+    conn: &mut PgConnection,
+    (workflow, account): (Uuid, Uuid),
+    watched: &BTreeSet<Watch>,
+    rows: &mut [Change],
+) -> Result<(), sqlx::Error> {
+    const PROJECT: &str = workflow_starts::PROJECT;
+    if !watches_projects(watched) {
+        return Ok(());
+    }
+    let asked =
+        |row: &Change| row.passes && (row.kind == PROJECT || row.kind == "Page" && row.tagged);
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| asked(row))
+        .map(|r| r.record)
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // Each project with its note, and whether a run was started for either.
+    // One that failed did nothing, so it holds nothing back.
+    let ran = |id: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM ai_runs r WHERE r.workflow_id = $3 \
+             AND r.status <> 'failed' AND r.context -> '{CHANGED_NOTES}' ? p.{id}::text)"
+        )
+    };
+    let pairs: Vec<(Uuid, Uuid, bool, bool)> = sqlx::query_as(&format!(
+        "SELECT p.id, p.page_id, {}, {} FROM projects p WHERE p.account_id = $1 \
+         AND p.page_id IS NOT NULL AND (p.id = ANY($2) OR p.page_id = ANY($2))",
+        ran("id"),
+        ran("page_id"),
+    ))
+    .bind(account)
+    .bind(&ids)
+    .bind(workflow)
+    .fetch_all(&mut *conn)
+    .await?;
+    for at in 0..rows.len() {
+        if !asked(&rows[at]) {
+            continue;
+        }
+        let record = rows[at].record;
+        let held = pairs.iter().any(|(project, page, made, tagged)| {
+            let new = |row: &Change| row.passes && row.kind == PROJECT && row.record == *project;
+            (record == *project && *tagged) || (record == *page && (*made || rows.iter().any(new)))
+        });
+        rows[at].passes &= !held;
     }
     Ok(())
 }
@@ -6832,6 +6913,7 @@ pub(crate) fn changed_record(prompt: &str) -> Option<String> {
         "Task" => Some(format!("aquamarine/task-{id}")),
         "CalendarEvent" => Some(format!("aquamarine/event-{id}")),
         "Page" => Some(format!("aquamarine/note-{id}")),
+        workflow_starts::PROJECT => Some(format!("aquamarine/project-{id}")),
         _ => {
             let source = record.strip_prefix(EXTENSION_RECORD)?.strip_prefix(':')?;
             Some(format!("{}/{id}", source.split_once('/')?.0))
