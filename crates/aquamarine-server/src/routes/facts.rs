@@ -1315,7 +1315,8 @@ pub(crate) async fn take_back(
 }
 
 /// Keeps what the model said of a fact and the newer one that casts doubt on
-/// it, while the notes still state the first.
+/// it, while the notes still state something about whom they are about: nothing
+/// about people once those are end-to-end encrypted.
 pub(crate) async fn rate(
     conn: &mut PgConnection,
     account: Uuid,
@@ -1326,8 +1327,9 @@ pub(crate) async fn rate(
         "INSERT INTO fact_pairs (account_id, older_key, newer_key, verdict, older_page_id, \
            newer_page_id, of_person) \
          SELECT $1, older, newer, $4, $5, $6, $7 FROM unnest($2::text[], $3::text[]) k (older, newer) \
-         WHERE EXISTS (SELECT 1 FROM facts WHERE page_id = $5) \
-         AND EXISTS (SELECT 1 FROM facts WHERE page_id = $6) ORDER BY 2, 3 \
+         WHERE EXISTS (SELECT 1 FROM facts WHERE page_id = $5 AND subject LIKE 'people/%' = $7) \
+         AND EXISTS (SELECT 1 FROM facts WHERE page_id = $6 AND subject LIKE 'people/%' = $7) \
+         ORDER BY 2, 3 \
          ON CONFLICT DO NOTHING",
     )
     .bind(account)
