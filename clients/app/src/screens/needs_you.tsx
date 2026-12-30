@@ -69,7 +69,7 @@ const GAP = 8, PAD = 4, NOTE_HEAD = 28, LEAST = 240;
 // set, is the dismiss itself, sent as the line goes. `link`: a place named
 // after the text, such as Settings, Agents. `undoes`: whether it can still be put back. `out`: the sent message on its
 // service.
-interface Line { of: string; text: string; link?: { label: string; go: () => void }; out?: { label: string; url: string }; undo?: () => Promise<unknown>; undoes?: (() => boolean) | undefined; send?: () => Promise<unknown>; off?: OffOffer | null }
+interface Line { of: string; text: string; link?: { label: string; go: () => void }; out?: { label: string; url: string }; undo?: () => Promise<unknown>; undoes?: (() => boolean) | undefined; send?: () => Promise<unknown>; kinds?: PolicyKind[]; off?: OffOffer | null }
 
 // What the cards share. A card is asked for by its key.
 interface Needs {
@@ -79,8 +79,9 @@ interface Needs {
   decided: (key: string) => Decided;
   accept: (bulkKey: string, actions: AiAction[]) => Promise<void>;
   dismissSet: (actions: AiAction[], title: string) => Promise<void>;
-  // `keys`: those that go with it, when it stands for several.
-  dismissLater: (key: string, text: string, send: () => Promise<unknown>, keys?: string[], off?: OffOffer | null) => void;
+  // `keys`: those that go with it, when it stands for several. `kinds`: what
+  // each of them was a suggestion of.
+  dismissLater: (key: string, text: string, send: () => Promise<unknown>, keys?: string[], kinds?: PolicyKind[]) => void;
   turnOff: (line: Line) => void;
   say: (line: Line) => void;
   // `keyboard`: the focus follows to the card that comes back.
@@ -364,11 +365,14 @@ function Waiting(props: NeedsProps) {
     }
     if (await bulk(key, actions, "reject")) done({ text, undo: () => bulk(`${key}:back`, actions, "reopen") });
   };
-  const dismissLater = (key: string, text: string, send: () => Promise<unknown>, keys = [key], off: OffOffer | null = null) => {
+  const dismissLater = (key: string, text: string, send: () => Promise<unknown>, keys = [key], kinds: PolicyKind[] = []) => {
+    // A dismissal is counted once its line goes: neither these nor the last.
+    const uncounted = [...kinds, ...untrack(last)?.kinds ?? []];
+    const off = offerOff(props.store, kinds, uncounted);
     // The line first: its Undo then takes the focus before the app's focus
     // watcher sees that the card is gone and moves it to the page's heading.
     // An item whose dismiss fails shows again beside the notice.
-    say({ of: key, text, undo: async () => hideUntilSent(keys, false), send: sendHidden(keys, send), off });
+    say({ of: key, text, undo: async () => hideUntilSent(keys, false), send: sendHidden(keys, send), kinds, off });
     hideUntilSent(keys, true);
   };
   const switchOff = (line: Line) => {
@@ -705,7 +709,7 @@ function Waiting(props: NeedsProps) {
       </section>
     );
   });
-  const small = <T,>(key: string, find: () => T | undefined, from: string, card: SmallCard<T>) => <Small store={props.store} card={key} find={() => (store(), find())} from={from} {...card} />;
+  const small = <T,>(key: string, find: () => T | undefined, from: string, card: SmallCard<T>) => <Small card={key} find={() => (store(), find())} from={from} {...card} />;
   // A card, built once for each key.
   const cardOf = (key: string): JSX.Element => untrack(() => {
     const id = key.slice(key.indexOf(":") + 1);
@@ -1329,7 +1333,7 @@ interface SmallCard<T> {
   // whether one was `made`.
   all?: { title: string; past: string; many: string; keyOf: (item: T) => string; items: () => T[]; made: (item: T) => boolean };
 }
-function Small<T>(props: { store: Store; card: string; find: () => T | undefined; from: string } & SmallCard<T>) {
+function Small<T>(props: { card: string; find: () => T | undefined; from: string } & SmallCard<T>) {
   const needs = useNeeds();
   const item = createMemo((was: T) => props.find() ?? was, untrack(props.find)!);
   const label = () => props.label(item()), detail = () => props.detail(item()), action = () => props.action ?? "Add";
@@ -1352,12 +1356,11 @@ function Small<T>(props: { store: Store; card: string; find: () => T | undefined
       return undone;
     }));
   };
-  // Counted once the line goes, so they are not among those counted yet.
-  const off = (items: T[]) => (props.kind ? offerOff(props.store, items.map(props.kind), items.length) : null);
+  const kinds = (items: T[]) => (props.kind ? items.map(props.kind) : []);
   const dismissAll = () => {
     const { many, keyOf } = props.all!, all = waiting();
     // Started together: a switch of workspace stops what hasn't started.
-    needs.dismissLater(props.card, `Dismissed ${all.length} ${many}`, () => Promise.all(all.map((one) => props.dismiss(one))), all.map(keyOf), off(all));
+    needs.dismissLater(props.card, `Dismissed ${all.length} ${many}`, () => Promise.all(all.map((one) => props.dismiss(one))), all.map(keyOf), kinds(all));
   };
   return (
     <section class="needs-card needs-small" data-need tabindex="-1" aria-label={label()} ref={keyed(props.card)}>
@@ -1371,7 +1374,7 @@ function Small<T>(props: { store: Store; card: string; find: () => T | undefined
         </Show>
       </span>
       <Button variant={needs.compact() ? "outline" : "default"} size="sm" data-key="a" aria-label={`${action()} ${label()}`} onClick={() => void add()}>{action()}</Button>
-      <Dismiss label={label()} onClick={() => { const now = item(); needs.dismissLater(props.card, `Dismissed ${quoteTitle(label())}`, () => props.dismiss(now), undefined, off([now])); }} />
+      <Dismiss label={label()} onClick={() => { const now = item(); needs.dismissLater(props.card, `Dismissed ${quoteTitle(label())}`, () => props.dismiss(now), undefined, kinds([now])); }} />
       <Show when={!needs.compact() && waiting().length > 1}>
         <MoreMenu label={props.all!.title} actions={[{ label: `Add all ${waiting().length}`, run: () => void addAll() }, { label: `Dismiss all ${waiting().length}`, run: dismissAll }]} />
       </Show>

@@ -18,14 +18,14 @@ const isOn = (store: Store, kind: SwitchedKind) => (kind === "check" ? mistakeCh
 export interface OffOffer { kind: SwitchedKind; label: string }
 
 // The offer for the first of `kinds` that is due, which counts as shown.
-// `waiting`: dismissals of these kinds that are not counted yet.
-export function offerOff(store: Store, kinds: SwitchedKind[], waiting = 0): OffOffer | null {
+// `uncounted`: the kinds of dismissals that are not counted yet.
+export function offerOff(store: Store, kinds: SwitchedKind[], uncounted: SwitchedKind[] = []): OffOffer | null {
   const now = Date.now();
   const offered = (store.preferences.suggest_off_offered ?? {}) as Partial<Record<SwitchedKind, string>>;
   const kind = [...new Set(kinds)].find((k) => {
     const counts = suggestionCounts(store)[k];
     const since = (at: string | null | undefined, days: number) => !!at && now - Date.parse(at) < days * DAY;
-    const recent = (counts?.dismissed_at ?? []).filter((at) => since(at, 14)).length + waiting;
+    const recent = (counts?.dismissed_at ?? []).filter((at) => since(at, 14)).length + uncounted.filter((u) => u === k).length;
     return recent >= DISMISSALS && !since(counts?.accepted_at, 14) && !since(offered[k], 60) && isOn(store, k);
   });
   if (!kind) return null;
