@@ -821,6 +821,7 @@ async fn delete_account(conn: &mut PgConnection, account: Uuid) -> Result<(), Ap
         "extension_records",
         "extension_files",
         "extension_installs",
+        "removed_collections",
         "invitations",
         "memberships",
         "calendar_events",
