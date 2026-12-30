@@ -10,6 +10,7 @@ import { MoreMenu, Row } from "./row";
 import { attempt, notice } from "../../notify";
 import { confirm } from "../confirm";
 import { confirmPause } from "./workflows";
+import { builtIn } from "../../extensions/hosts";
 import { hostFor, manifestChanges, type ExtensionHost, type ExtensionState } from "../../extensions/host";
 import { chosenOption, effectiveScopes, narrowScope, type IndexEntry, type Manifest } from "../../extensions/manifest";
 import { checkFields } from "../../ui/check_fields";
@@ -127,7 +128,7 @@ export async function installFromAddress(host: ExtensionHost, index: IndexEntry[
   if (host.installed.has(id)) return;
   if (!manager) return notice({ kind: "failed", text: MANAGERS_ONLY });
   if (!host.indexIsOfficial) return notice({ kind: "failed", text: `Not installed: this device installs extensions from ${indexHost(host.indexUrl)}` });
-  const entry = index.find((e) => e.id === id);
+  const entry = index.find((e) => e.id === id && !builtIn(id));
   if (!entry) return notice({ kind: "failed", text: "This server has no such extension" });
   await installAndEnable(host, entry, true);
 }
@@ -195,14 +196,15 @@ function reveal(el: HTMLElement) {
 export function Extensions(props: { store: Store; focus?: string | undefined }) {
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
-  const states = () => host()?.states() || [];
+  // A copy from the workspace folder is its developer's to manage.
+  const states = () => (host()?.states() || []).filter((s) => !builtIn(s.id) || s.source === "folder");
   // Fetched once the host is made, which can be after this section opens.
   const [index, { refetch }] = createResource(host, async (h) => {
     try { return await h.index(); } catch (e) { notice({ kind: "failed", text: (e as Error).message }); return [] as IndexEntry[]; }
   });
   const installed = (id: string) => states().some((s) => s.id === id);
   // Installed is the one place to manage an extension, so it leaves this list.
-  const available = () => (index() || []).filter((entry) => !installed(entry.id));
+  const available = () => (index() || []).filter((entry) => !installed(entry.id) && !builtIn(entry.id));
   const updateFor = (id: string) => host()?.updates(index() || []).find((entry) => entry.id === id);
   let revealed = false;
 

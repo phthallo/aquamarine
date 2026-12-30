@@ -2,7 +2,7 @@
 // sandboxed frame whose forms and buttons come back as the view's actions.
 // As with widgets, nothing that loads a remote resource survives the
 // cleaning.
-import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, lazy, on, onCleanup, onMount, Show, Suspense } from "solid-js";
 import DOMPurify from "dompurify";
 import { useStore, mountScreen } from "../solid";
 import type { Store } from "../store";
@@ -26,7 +26,7 @@ import { FRAME_POINTED } from "../point_context";
 import { setPlaced } from "./placed";
 import { slotsOf, suggestedRows, type FrameSlot, type Row } from "./suggest";
 import { tagRoute, viewRoute } from "../screens/routes";
-import { CollectionActions, collectionPanel, CollectionTabs, listedViews, listTabId, listTabs, underTabs } from "../screens/collection_tabs";
+import { CollectionActions, collectionPanel, CollectionTabs, hasHighlights, HIGHLIGHTS_TAB, listedViews, listTabId, listTabs, underTabs } from "../screens/collection_tabs";
 import { OpenView, openFromTab, stayHere, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { COLLECTIONS } from "../screens/nav";
 import { parseExtRoute } from "../ext_routes";
@@ -43,6 +43,8 @@ import { Eraser, PenTool, Undo2 } from "lucide-solid";
 import { Button } from "~/ui/button";
 import type { IndexEntry } from "./manifest";
 import "../styles/missing_extension.css";
+
+const HighlightsTab = lazy(() => import("../pdf/highlights_tab"));
 
 // How long the list of suggestions above a view waits to hear which of them
 // the view shows among its entries.
@@ -163,6 +165,11 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   let slot: HTMLDivElement | undefined;
   const size = useTileSize(() => body);
 
+  // On Highlights, which the app draws, the frame keeps the list behind it
+  // for its other tabs and their counts.
+  const highlights = () => hasHighlights(props.extensionId) && props.path === HIGHLIGHTS_TAB;
+  const framePath = () => (highlights() ? "" : props.path);
+
   // A render for the path still on screen shows even when a newer one has
   // started since: records that keep changing would otherwise hold back
   // every render, and the old path's content stays after a tab click.
@@ -171,9 +178,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     recordsMoved = false;
     const h = host();
     const n = ++generation;
-    const path = props.path;
+    const path = framePath();
     if (!h || !entry() || !h.viewCopy(props.extensionId, props.viewId)) return;
-    const current = () => n > shown && (n === generation || path === props.path);
+    const current = () => n > shown && (n === generation || path === framePath());
     if (path !== shownPath) {
       const kept = h.keptRender(props.extensionId, props.viewId, path);
       if (kept != null) setHtml(kept);
@@ -204,7 +211,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // Memos, as `on` reruns whenever an accessor's sources change, and these read store().
   const started = createMemo(() => (entry() ? host()?.viewCopy(props.extensionId, props.viewId) ?? null : null));
   const recordsVersion = createMemo(() => store().extensionRecordsVersion);
-  createEffect(on([started, size, () => props.path, recordsVersion], (now, before) => {
+  createEffect(on([started, size, framePath, recordsVersion], (now, before) => {
     const sameView = before?.slice(0, 3).every((v, i) => v === now[i]);
     if (sameView && (unsaved || (recordsMoved && inForm))) recordsMoved = true;
     // What an action wrote is part of its answer, which always shows.
@@ -227,13 +234,13 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const at = entry();
     return at ? listedViews(props.store).find((v) => v.extensionId === at.extensionId && v.id === at.id) ?? null : null;
   }, null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
-  let posted = { path: props.path, tabs: listTabs("", "") };
+  let posted = { path: framePath(), tabs: listTabs("", "") };
   const [drawn, setDrawn] = createSignal(posted);
   // The tabs of the list last drawn. A record, a form and an empty list have
   // none, and counts read before don't hold there.
   const ownTabs = createMemo<ReturnType<typeof listTabs>>((before) => (drawn().tabs.length || !drawn().path ? drawn().tabs : before.map((t) => ({ ...t, count: "" }))), [], { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
-  const pathShown = () => (error() ? props.path : drawn().path);
-  const isList = (path: string) => !path || ownTabs().some((t) => t.path === path);
+  const pathShown = () => (error() || highlights() ? props.path : drawn().path);
+  const isList = (path: string) => !path || highlights() || ownTabs().some((t) => t.path === path);
   const tabbed = () => (props.saved || isList(pathShown()) ? listed() : null);
   const tabsId = props.main ? "collection" : `collection-${createUniqueId()}`;
   const [rowSlot, setRowSlot] = createSignal<RowSlot>();
@@ -404,10 +411,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (markup === null || !h) return;
     owed = null;
     undrawn = false;
-    posted = { path: props.path, tabs: view ? listTabs(markup, props.path) : [] };
+    posted = { path: framePath(), tabs: view ? listTabs(markup, framePath()) : [] };
     const list = view && (posted.tabs.length || isList(posted.path));
     ensureFrame(h).post({ t: "render", html: list ? underTabs(markup, posted.path, view.listing.form?.path) : markup, path: posted.path });
-    setSlots({ path: props.path, list: slotsOf(markup) });
+    setSlots({ path: framePath(), list: slotsOf(markup) });
   }
   createEffect(on([html, listed], ([markup, view]) => post(markup, view)));
 
@@ -634,7 +641,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // Presses inside the frame never reach this window.
   function key(e: KeyboardEvent) {
     if (!frame || !link || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || inAi(e.target)) return;
-    if (frame.el.contains(e.target as Node)) return;
+    // `/` is for the search on Highlights, and the frame is out of sight.
+    if (highlights() || frame.el.contains(e.target as Node)) return;
     if (!body?.isConnected || (typeof body.checkVisibility === "function" && !body.checkVisibility())) return;
     if (document.querySelector("[role='dialog'], [role='alertdialog']")) return;
     const message = link.shortcut(e);
@@ -675,7 +683,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     <Show when={(tabbed() || listedOff()) && props.saved}>{(id) => <div {...collectionPanel(tabsId, id())}><OpenView store={props.store} nav={props.nav} id={id()} slot={rowSlot()} /></div>}</Show>
     {/* Hidden, not taken out: a frame that leaves the page loads again. */}
     <div ref={body} class="ext-view-body" hidden={!!(tabbed() || listedOff()) && !!props.saved} {...(props.saved ? {} : tabbed() ? collectionPanel(tabsId, chosenTab()) : listedOff() ? collectionPanel(tabsId) : {})} aria-busy={busy() ? "true" : undefined}>
-      <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
+      <Show when={error() && !highlights()}><div class="ext-error" role="alert">{error()}</div></Show>
       {/* Code is installed per device; turning it on is synced. */}
       <Show when={entry()} fallback={
         <Show when={!arriving()} fallback={<p class="empty ext-loading">Loading</p>}>
@@ -684,8 +692,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         </Show>
         </Show>
       }>
-        <ExtensionProposals store={props.store} extensionId={props.extensionId} inPage={inPage} />
-        <Show when={html() === null}><p class="empty ext-loading">Loading</p></Show>
+        <Show when={highlights()} fallback={<ExtensionProposals store={props.store} extensionId={props.extensionId} inPage={inPage} />}>
+          <Suspense><HighlightsTab store={props.store} nav={props.nav} onPainted={props.onPainted} /></Suspense>
+        </Show>
+        <Show when={html() === null && !highlights()}><p class="empty ext-loading">Loading</p></Show>
         <Show when={inkLink()}>{(link) => (
           <div class="ink-tools ext-ink-tools" role="toolbar" aria-label="Handwriting">
             <IconButton size="sm" label="Pen" pressed={inkTool() === "pen"} onClick={() => setInkTool(inkTool() === "pen" ? null : "pen")}><PenTool size={16} /></IconButton>
@@ -695,7 +705,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
             </Show>
           </div>
         )}</Show>
-        <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" />
+        <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" hidden={highlights()} />
       </Show>
     </div>
     </>

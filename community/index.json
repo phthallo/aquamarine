@@ -51,6 +51,7 @@
     "author": "Aquamarine",
     "version": "0.1.0",
     "url": "highlights/",
+    "built_in": true,
     "sha256": "4e5cca7dfb7cac24a74fc146a5b615bc42721da1f12866ba0818694827d2c337"
   },
   {
