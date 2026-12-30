@@ -44,7 +44,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go channels`, `go channels/general`, `go channels/<project id>`, with `/board` and `/thread/<message or task id>`
 - **Behaviour:** [channels](behaviour/ai/channels.md).
 - **Connect an agent:** a channel's ⋯ menu, or the button under "No messages yet".
-- **For agents:** the MCP tool `channel_wait` with `command: true`, then `aq wait` ([aq command line](behaviour/cli.md#waiting-for-an-agent)).
+- **For agents:** the MCP tool `channel_wait` with `command: true`, then `aq wait` ([aq command line](behaviour/cli.md#waiting-for-an-agent)), and `aq hook` for the hooks of Claude Code and Codex.
 - **Proof:** contract cases `channels/*`; `node script/drive.mjs demo go channels screenshot /tmp/x.png`
 
 ### Lists
