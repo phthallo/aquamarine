@@ -69,7 +69,7 @@ const LINKS_A_DAY: i64 = 10;
 /// The most notes one pass reads in full.
 const NOTES_READ: i64 = 200;
 /// The most titles the gardener links to.
-const TARGETS: i64 = 2000;
+const TARGETS: usize = 2000;
 /// How far back the line check reads notes.
 const CHECK_DAYS: i64 = 30;
 /// How far back the distiller reads daily notes.
@@ -387,7 +387,7 @@ async fn garden(
     }
     let rows = sqlx::query(&format!(
         "SELECT id, title, aliases, parent_id FROM pages WHERE {PLAIN_NOTES} \
-         AND note_date IS NULL AND btrim(title) <> '' ORDER BY updated_at DESC LIMIT {TARGETS}"
+         AND note_date IS NULL AND btrim(title) <> '' ORDER BY updated_at DESC"
     ))
     .bind(account)
     .fetch_all(&mut *conn)
@@ -398,10 +398,10 @@ async fn garden(
         HashMap::new()
     };
     let mut targets = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for (n, row) in rows.iter().enumerate() {
         let parent: Option<Uuid> = row.try_get("parent_id")?;
         targets.push(Target {
-            id: row.try_get::<Uuid, _>("id")?.to_string(),
+            id: target_id(n, row.try_get("id")?),
             title: row.try_get("title")?,
             aliases: row.try_get("aliases")?,
             folders: parent
@@ -414,18 +414,19 @@ async fn garden(
     // Each project with its own note, which doesn't link to it.
     let projects = sqlx::query(&format!(
         "SELECT id, name, other_names, page_id FROM projects WHERE account_id = $1 \
-         AND archived_at IS NULL AND {PROJECT_SHOWN} ORDER BY updated_at DESC LIMIT {TARGETS}"
+         AND archived_at IS NULL AND {PROJECT_SHOWN} ORDER BY updated_at DESC"
     ))
     .bind(account)
     .fetch_all(&mut *conn)
     .await?;
     let mut own_projects: Vec<(Uuid, String)> = Vec::new();
-    for row in &projects {
-        let id = row.try_get::<Uuid, _>("id")?.to_string();
+    for (n, row) in projects.iter().enumerate() {
+        let record: Uuid = row.try_get("id")?;
+        let id = target_id(n, record);
         let page: Option<Uuid> = row.try_get("page_id")?;
         own_projects.extend(page.map(|page| (page, id.clone())));
         targets.push(Target {
-            record: Some(format!("aquamarine/project-{id}")),
+            record: Some(format!("aquamarine/project-{record}")),
             id,
             title: row.try_get("name")?,
             aliases: row.try_get("other_names")?,
@@ -471,6 +472,7 @@ async fn garden(
                     .filter(|(page, _)| *page == note.id)
                     .map(|(_, id)| id.clone()),
             )
+            .chain([String::new()])
             .collect();
         let options = LinkOptions {
             own_title: note.title.clone(),
@@ -500,6 +502,16 @@ async fn garden(
     Ok(out)
 }
 
+/// The id of the `n`th target of its kind. One past `TARGETS` has none and is
+/// not linked: it is there so that its name counts as taken.
+fn target_id(n: usize, id: Uuid) -> String {
+    if n < TARGETS {
+        id.to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// The people a mention may link to. None while People is end-to-end
 /// encrypted, also for a record its device has yet to seal.
 async fn people_targets(conn: &mut PgConnection, account: Uuid) -> Result<Vec<Target>, ApiError> {
@@ -526,9 +538,9 @@ async fn people_targets(conn: &mut PgConnection, account: Uuid) -> Result<Vec<Ta
         .into_iter()
         .rev()
         .filter(|(_, data)| data["archived"] != json!(true) && !text(&data["name"]).is_empty())
-        .take(TARGETS as usize)
-        .map(|(id, data)| Target {
-            id: id.to_string(),
+        .enumerate()
+        .map(|(n, (id, data))| Target {
+            id: target_id(n, id),
             title: text(&data["name"]),
             aliases: std::iter::once(text(&data["nickname"]))
                 .chain(identity::other_names(&data).map(String::from))
