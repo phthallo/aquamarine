@@ -833,7 +833,7 @@ export class Api {
   // Settings data
   // The workspace as one JSON file, or the pages as an Obsidian vault zip.
   async exportWorkspace(format: "json" | "zip"): Promise<{ bytes: Uint8Array; filename: string; type: string }> {
-    const response = await this.request("GET", "/settings/export", { query: { format } });
+    const response = await this.request("GET", "/settings/export", { query: { format }, timeout: 20000 });
     const filename = response.headers.get("Content-Disposition")?.match(/filename="?([^";]+)"?/)?.[1] || `aquamarine-export.${format}`;
     const type = response.headers.get("Content-Type") || (format === "zip" ? "application/zip" : "application/json");
     return { bytes: new Uint8Array(await response.arrayBuffer()), filename, type };
