@@ -36,7 +36,7 @@ use crate::changes::Changes;
 use crate::json_schema::{self, ruby_eq, ruby_to_s};
 use crate::key_ring::Keys;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, at_rest, preferences, tags, time};
+use crate::{ApiError, AppState, at_rest, encryption, preferences, tags, time};
 
 pub struct ExtensionRecordsController;
 
@@ -1166,15 +1166,21 @@ pub(crate) async fn destroy(
     merges::forget(conn, changes.account(), RECORD, id, &group).await?;
     for id in group {
         tags::remove_all(conn, RECORD, id).await?;
-        let gone: Option<(String, String)> = sqlx::query_as(
-            "DELETE FROM extension_records WHERE id = $1 RETURNING extension_id, collection",
+        let gone: Option<(String, String, Option<String>)> = sqlx::query_as(
+            "DELETE FROM extension_records WHERE id = $1 RETURNING extension_id, collection, \
+             CASE WHEN ciphertext IS NULL THEN data END",
         )
         .bind(id)
         .fetch_optional(&mut *conn)
         .await?;
         match gone {
-            Some((extension_id, collection)) => {
+            Some((extension_id, collection, data)) => {
                 changes.deleted_extension_record(id, &extension_id, &collection);
+                let key = encryption::key()?;
+                let title = data
+                    .and_then(|data| key.decrypt(&data).ok())
+                    .and_then(|data| super::activity::record_title(&data));
+                changes.was_called(RECORD, id, title.map(|title| key.encrypt(&title)));
                 goal_keeper::saved(conn, (&extension_id, &collection), id, None).await?;
             }
             None => changes.deleted(RECORD, id),

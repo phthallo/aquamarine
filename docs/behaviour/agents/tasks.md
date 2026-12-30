@@ -57,7 +57,7 @@ Close-out starts on Ask, so the moves and the note wait as one set in Needs you.
 
 ## Commitment catcher
 
-`tasks_find_commitments` reads the notes the member edited in the last 25 hours, leaving out those edited in the last 2 minutes, which are still being written. A line that promises something to exactly one person in People becomes a task:
+`tasks_find_commitments` reads the notes the member edited since its last run that ended well, or in the last 25 hours for the first one, leaving out those edited in the last 2 minutes, which are still being written. A line that promises something to exactly one person in People becomes a task:
 
 | Line | Task |
 |---|---|

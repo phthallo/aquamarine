@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::super::changes_since::{self, From};
 use super::{
     SEALED_CHANGE, Writes, cast, note_for_update, opened_page, refused, save_page, section, text,
 };
@@ -25,6 +26,9 @@ use crate::{ApiError, time};
 pub(super) const MAX_QUESTIONS: usize = 10;
 /// How far back the Question queue looks for new question lines.
 const QUESTION_DAYS: u64 = 7;
+const QUESTION_NOTES: i64 = 200;
+/// The place of a workflow's `notes_questions` among those of `changes_since`.
+const QUESTIONS: &str = "question";
 /// Watched pages one check reads, so that a run stays short.
 const WATCHES_PER_CHECK: i64 = 3;
 /// Lines of a page's change written to its note, each way.
@@ -102,21 +106,52 @@ pub(crate) fn questions_in(body: &str) -> Vec<String> {
 /// the notes changed in the last week, leaving out any answered, discarded
 /// or with an answer waiting for review.
 pub(super) async fn notes_questions(conn: &mut PgConnection, ws: &Ws) -> Result<Value, ApiError> {
+    Ok(questions(conn, ws, None).await?.0)
+}
+
+/// `notes_questions` for the run `run` of a workflow: of the notes changed
+/// since its last good run, and of the last week for the first one.
+pub(in crate::routes::ai) async fn new_questions(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: Uuid,
+) -> Result<Value, ApiError> {
+    let since = match changes_since::from(conn, run, QUESTIONS).await? {
+        From::Change(id) => Some(id),
+        From::First | From::TooOld => None,
+    };
+    let (answer, all) = questions(conn, ws, since).await?;
+    if all {
+        changes_since::reached(conn, run, QUESTIONS, None).await?;
+    }
+    Ok(answer)
+}
+
+/// The questions, and whether they are all there are, in the notes changed
+/// after the change `since`, or else in the last week.
+async fn questions(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    since: Option<i64>,
+) -> Result<(Value, bool), ApiError> {
     let account = ws.account_id;
     if sealed::current_version(conn, account, "pages")
         .await?
         .is_some()
     {
-        return Ok(json!({ "questions": [], "waiting": SEALED_WAIT }));
+        return Ok((json!({ "questions": [], "waiting": SEALED_WAIT }), true));
     }
-    let since = time::now() - Days::new(QUESTION_DAYS);
     let notes: Vec<(Uuid, String, String)> = sqlx::query_as(
         "SELECT id, title, body FROM pages WHERE account_id = $1 AND kind = 'page' \
-         AND NOT template AND archived_at IS NULL AND ciphertext IS NULL AND updated_at >= $2 \
-         AND (body LIKE '%?%' OR body ILIKE '%look up%') ORDER BY updated_at DESC LIMIT 200",
+         AND NOT template AND archived_at IS NULL AND ciphertext IS NULL \
+         AND CASE WHEN $3::bigint IS NULL THEN updated_at >= $2 ELSE id IN (SELECT record_id \
+           FROM changes WHERE account_id = $1 AND record_type = 'Page' AND id > $3) END \
+         AND (body LIKE '%?%' OR body ILIKE '%look up%') ORDER BY updated_at DESC LIMIT $4",
     )
     .bind(account)
+    .bind(time::now() - Days::new(QUESTION_DAYS))
     .bind(since)
+    .bind(QUESTION_NOTES)
     .fetch_all(&mut *conn)
     .await?;
     let done: HashSet<(Uuid, String)> = sqlx::query_as::<_, (Uuid, String)>(
@@ -131,6 +166,7 @@ pub(super) async fn notes_questions(conn: &mut PgConnection, ws: &Ws) -> Result<
     .into_iter()
     .collect();
     let mut questions = Vec::new();
+    let mut all = (notes.len() as i64) < QUESTION_NOTES;
     'notes: for (id, title, body) in notes {
         for question in questions_in(&body) {
             let hash = question_hash(&question);
@@ -144,11 +180,12 @@ pub(super) async fn notes_questions(conn: &mut PgConnection, ws: &Ws) -> Result<
                 "hash": hash,
             }));
             if questions.len() == MAX_QUESTIONS {
+                all = false;
                 break 'notes;
             }
         }
     }
-    Ok(json!({ "questions": questions }))
+    Ok((json!({ "questions": questions }), all))
 }
 
 /// Markdown that shows `text` as written: nothing in it links, tags,
