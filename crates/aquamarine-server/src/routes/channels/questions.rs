@@ -762,7 +762,7 @@ pub(super) async fn task_now(
 
 /// The fields of a task that are not as they were, with their values but for
 /// the notes.
-fn changes(before: &Value, now: &Value) -> Vec<Value> {
+pub(super) fn changes(before: &Value, now: &Value) -> Vec<Value> {
     [
         "title",
         "due_on",
@@ -1141,6 +1141,24 @@ pub(super) async fn claim_ended(
 ) -> Result<(), sqlx::Error> {
     lock_own(conn, account, who).await?;
     end(conn, account, "q.claim_id = $2", claim, "withdrawn").await
+}
+
+/// A question or a plan's step of `claim` that still waits, in its words.
+pub(super) async fn waiting_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    claim: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT CASE WHEN q.kind = 'plan' THEN q.reason ELSE q.question END FROM {FROM} \
+         WHERE q.account_id = $1 AND q.claim_id = $2 AND {} = 'waiting' \
+         ORDER BY m.number LIMIT 1",
+        state()
+    ))
+    .bind(account)
+    .bind(claim)
+    .fetch_optional(conn)
+    .await
 }
 
 /// Ends what the agents of a member who leaves asked.

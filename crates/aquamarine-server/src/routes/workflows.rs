@@ -5288,6 +5288,9 @@ pub(crate) async fn run_due(pool: &PgPool, args: &Value) -> Result<(), Failure> 
     if let Err(error) = super::channels::orchestrator::pass_on_due(pool).await {
         tracing::error!(%error, "questions could not go on from an orchestrator to the member");
     }
+    if let Err(error) = super::channels::checks::hand_over_due(pool).await {
+        tracing::error!(%error, "finished work could not go on from its checker to the member");
+    }
     count_lost_retries(pool).await?;
     let now = time::now();
     // Only those the server would run: one waiting on a device would be
@@ -6287,6 +6290,7 @@ async fn unhandled(
                     id,
                     identity,
                     scopes: row.try_get("writer_scopes")?,
+                    app: false,
                     call: None,
                 }),
                 _ => None,
@@ -8105,6 +8109,7 @@ mod tests {
                 id: Uuid::from_u128(id),
                 identity,
                 scopes: scopes.map(|s| s.iter().map(|s| s.to_string()).collect()),
+                app: false,
                 call: None,
             }),
             ..change(1, 1, None, 0)

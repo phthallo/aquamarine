@@ -122,12 +122,13 @@ pub(super) async fn hold_default(
     Ok(())
 }
 
-/// The session that has the seat of the orchestrator `who`, unless it left the
+/// The session that has the seat of the orchestrator `client` of `user`, unless it left the
 /// channel unused for [`SEAT_LASTS`].
-async fn seated(
+pub(super) async fn seated(
     conn: &mut PgConnection,
     channel: &Channel,
-    who: &Who,
+    user: Uuid,
+    client: &str,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT r.seat_session FROM channel_orchestrators r LEFT JOIN channel_places p \
@@ -137,8 +138,8 @@ async fn seated(
          AND GREATEST(r.seat_at, p.used_at) > $4",
     )
     .bind(channel.id)
-    .bind(who.user)
-    .bind(&who.client)
+    .bind(user)
+    .bind(client)
     .bind(time::now() - SEAT_LASTS)
     .fetch_optional(conn)
     .await
@@ -154,7 +155,7 @@ pub(super) async fn leads(
     if !choice(conn, channel.id).await?.is(who.user, &who.client) {
         return Ok(false);
     }
-    let seated = seated(conn, channel, who).await?;
+    let seated = seated(conn, channel, who.user, &who.client).await?;
     Ok(seated.is_none_or(|session| session == who.session))
 }
 
@@ -171,7 +172,7 @@ pub(super) async fn act(
     if !choice(conn, channel.id).await?.is(who.user, &who.client) {
         return Err(refused(NOT_IT));
     }
-    if let Some(session) = seated(conn, channel, who).await?
+    if let Some(session) = seated(conn, channel, who.user, &who.client).await?
         && session != who.session
     {
         return Err(refused(format!(

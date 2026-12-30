@@ -1336,6 +1336,7 @@ async fn suggester(
         // The member makes the change, so it is no call of the agent's.
         Some(session) => auth::writer_of(conn, session).await?.map(|writer| Writer {
             call: None,
+            app: false,
             ..writer
         }),
         None => None,
@@ -1344,6 +1345,7 @@ async fn suggester(
         id: Uuid::nil(),
         identity,
         scopes: Some(Vec::new()),
+        app: false,
         call: None,
     }))
 }

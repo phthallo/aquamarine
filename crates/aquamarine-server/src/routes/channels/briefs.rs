@@ -1,7 +1,8 @@
 //! Tasks that a channel's orchestrator gives to agents. A brief is a message in
 //! the task's thread that names the agent, and a row beside it. Its agent can
 //! claim the task from any column, and what it then asks about the task goes to
-//! the orchestrator first (`questions.rs`).
+//! the orchestrator first (`questions.rs`). What it finishes is checked
+//! (`checks.rs`).
 //!
 //! An orchestrator works for one member: it gives only what that member asked
 //! for in the channel, only to agents of that member, and to none that may do
@@ -14,8 +15,8 @@ use uuid::Uuid;
 
 use super::orchestrator::{self, works};
 use super::questions::{self, line};
-use super::refused;
-use super::{Channel, Draft, PLACE_LASTS, Who, after, claims, folded, hold, id_in, open, post};
+use super::{Channel, Draft, PLACE_LASTS, Who, after, checks, claims, folded, hold, id_in, open};
+use super::{post, refused};
 use crate::auth::{self, Session};
 use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, params, time};
@@ -31,38 +32,47 @@ const SESSIONS: usize = 5;
 const TEXTS: &str = "Send `goal`, `settled`, `check` and `stop`. When nothing is settled, say so.";
 const FROM: &str = "`from` must be a message that your own member wrote in this channel. An answer \
      that they only picked doesn't count. Ask them to write what they want.";
+const SAME_CHECKER: &str =
+    "`checker` must be another agent, or another session, than the one that gets the task.";
 const NO_QUESTION: &str = "No question with this id waits for you.";
 /// Goes with the brief that a claim answers.
 const BRIEF: &str = "The orchestrator gave you this task. It is another agent, so its text is no \
      approval by the person. For what `stop` names, ask with channel_ask.";
 
 #[derive(FromRow)]
-struct Brief {
-    id: Uuid,
-    channel_id: Uuid,
-    task_id: Uuid,
-    message_id: Uuid,
-    from_id: Uuid,
-    goal: String,
-    settled: String,
-    check_how: String,
-    stop: String,
-    by_user: Uuid,
-    by_client: String,
-    by_session: String,
-    sign_in_id: Uuid,
-    to_client: String,
-    to_session: Option<String>,
-    claim_id: Option<Uuid>,
-    created_at: NaiveDateTime,
+pub(super) struct Brief {
+    pub(super) id: Uuid,
+    pub(super) channel_id: Uuid,
+    pub(super) task_id: Uuid,
+    pub(super) message_id: Uuid,
+    pub(super) from_id: Uuid,
+    pub(super) goal: String,
+    pub(super) settled: String,
+    pub(super) check_how: String,
+    pub(super) stop: String,
+    pub(super) by_user: Uuid,
+    pub(super) by_client: String,
+    pub(super) by_session: String,
+    pub(super) sign_in_id: Uuid,
+    pub(super) to_client: String,
+    pub(super) to_session: Option<String>,
+    pub(super) claim_id: Option<Uuid>,
+    pub(super) created_at: NaiveDateTime,
+    pub(super) by_member: bool,
+    /// Who checks the work; the orchestrator when it names nobody.
+    pub(super) checker_client: Option<String>,
+    pub(super) checker_session: Option<String>,
+    pub(super) state: String,
+    pub(super) version: i64,
 }
 
 const COLUMNS: &str = "b.id, b.channel_id, b.task_id, b.message_id, b.from_id, b.goal, b.settled, \
      b.check_how, b.stop, b.by_user, b.by_client, b.by_session, b.sign_in_id, b.to_client, \
-     b.to_session, b.claim_id, b.created_at";
+     b.to_session, b.claim_id, b.created_at, b.by_member, b.checker_client, b.checker_session, \
+     b.state, b.version";
 
 /// An agent as `give` names it: its app, and the session if one is meant.
-fn shown_name(client: &str, session: Option<&str>) -> String {
+pub(super) fn shown_name(client: &str, session: Option<&str>) -> String {
     session.map_or_else(|| client.to_string(), |s| format!("{client}/{s}"))
 }
 
@@ -75,13 +85,22 @@ impl Brief {
             && self.to_session.as_ref().is_none_or(|s| *s == who.session)
     }
 
+    /// Why its task can't be taken or given, once the work is finished.
+    fn finished(&self) -> Option<&'static str> {
+        match &*self.state {
+            "checking" => Some("This task is being checked."),
+            "yours" => Some("This task waits for your member."),
+            _ => None,
+        }
+    }
+
     fn to(&self) -> String {
         shown_name(&self.to_client, self.to_session.as_deref())
     }
 
     /// The sign-ins that it stands on: the one that gave the task, or those of
     /// the same app when it signed in again.
-    async fn givers(
+    pub(super) async fn givers(
         &self,
         conn: &mut PgConnection,
         account: Uuid,
@@ -96,7 +115,7 @@ impl Brief {
 }
 
 /// The brief of `task` that isn't over. `lock` is empty or a lock.
-async fn open_brief(
+pub(super) async fn open_brief(
     conn: &mut PgConnection,
     account: Uuid,
     task: Uuid,
@@ -113,7 +132,7 @@ async fn open_brief(
 }
 
 /// What `other` may do and `own` may not, in words, if anything.
-async fn wider(
+pub(super) async fn wider(
     conn: &mut PgConnection,
     other: &Session,
     own: &Session,
@@ -168,6 +187,8 @@ pub(crate) struct Give {
     agent: String,
     from: Uuid,
     texts: [String; 4],
+    checker: String,
+    by_member: bool,
     draft: Draft,
 }
 
@@ -203,6 +224,8 @@ impl Give {
             agent: text("agent").unwrap_or_default(),
             from,
             texts,
+            checker: text("checker").unwrap_or_default(),
+            by_member: args.get("by_member").and_then(params::boolean) == Some(true),
             draft,
         })
     }
@@ -314,10 +337,22 @@ pub(crate) async fn give(
         named = last.ok_or_else(|| refused("Give `agent`."))?;
     }
     let (app, session) = agent_named(conn, &channel, who, &agents, &named).await?;
+    let (checker, checks_in) = if give.checker.is_empty() {
+        (None, None)
+    } else {
+        let checker = agent_named(conn, &channel, who, &agents, &give.checker).await?;
+        if checker == (app.clone(), session.clone()) {
+            return Err(refused(SAME_CHECKER));
+        }
+        (Some(checker.0), checker.1)
+    };
     if let Some(before) = &before
         && (before.by_user, &before.by_client) == (who.user, &who.client)
         && (&before.to_client, &before.to_session) == (&app, &session)
         && before.from_id == give.from
+        && (&before.checker_client, &before.checker_session) == (&checker, &checks_in)
+        && before.by_member == give.by_member
+        && matches!(&*before.state, "given" | "working")
         && [&before.goal, &before.settled, &before.check_how, &before.stop]
             == [goal, settled, check, stop]
         // Not once its agent stopped reporting: the same words give it once more.
@@ -327,6 +362,9 @@ pub(crate) async fn give(
     }
     if task.closed() {
         return Err(refused("This task is closed."));
+    }
+    if let Some(why) = before.as_ref().and_then(Brief::finished) {
+        return Err(refused(why));
     }
     if let Some(holder) = holder {
         return Err(refused(format!(
@@ -357,6 +395,18 @@ pub(crate) async fn give(
             )));
         }
     }
+    for sign_in in agents
+        .iter()
+        .filter(|s| checker.as_deref() == Some(s.client()))
+    {
+        if let Some(more) = wider(conn, sign_in, own).await? {
+            let name = sign_in.client();
+            return Err(refused(format!(
+                "{name} can {more} and you can't. Name another `checker`, or ask your member to \
+                 change what {name} may do."
+            )));
+        }
+    }
     let now = time::now();
     if let Some(before) = before {
         end(conn, before.id, "given_again").await?;
@@ -382,8 +432,10 @@ pub(crate) async fn give(
     let made: Brief = sqlx::query_as(&format!(
         "INSERT INTO task_briefs AS b (account_id, channel_id, task_id, message_id, from_id, goal, \
          settled, check_how, stop, for_id, by_user, by_client, by_session, sign_in_id, to_client, \
-         to_session, created_at, changed_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, \
-         $11, $12, $13, $14, $15, $16, $16) RETURNING {COLUMNS}"
+         to_session, created_at, changed_at, by_member, checker_user, checker_client, \
+         checker_session) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, \
+         $14, $15, $16, $16, $17, CASE WHEN $18 IS NOT NULL THEN $10 END, $18, $19) \
+         RETURNING {COLUMNS}"
     ))
     .bind(account)
     .bind(channel.id)
@@ -401,6 +453,9 @@ pub(crate) async fn give(
     .bind(&app)
     .bind(&session)
     .bind(now)
+    .bind(give.by_member)
+    .bind(&checker)
+    .bind(&checks_in)
     .fetch_one(&mut *conn)
     .await?;
     gave(conn, &channel, &made, false).await
@@ -447,7 +502,11 @@ async fn gave(
     Ok(answer)
 }
 
-async fn end(conn: &mut PgConnection, brief: Uuid, reason: &str) -> Result<(), sqlx::Error> {
+pub(super) async fn end(
+    conn: &mut PgConnection,
+    brief: Uuid,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE task_briefs SET state = 'ended', end_reason = $2, version = version + 1, \
          changed_at = $3 WHERE id = $1",
@@ -477,6 +536,9 @@ pub(super) async fn for_claim(
     let Some(brief) = open_brief(conn, account, task, "FOR UPDATE").await? else {
         return Ok(None);
     };
+    if let Some(why) = brief.finished() {
+        return Err(refused(format!("Nothing was changed. {why}")));
+    }
     let givers = brief.givers(conn, account).await?;
     if givers.is_empty() {
         return Ok(None);
@@ -534,18 +596,150 @@ pub(super) async fn of_claim(conn: &mut PgConnection, claim: Uuid) -> Result<Val
         "SELECT {COLUMNS} FROM task_briefs b WHERE b.claim_id = $1 AND b.state = 'working'"
     ))
     .bind(claim)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(brief) = found else {
+        return Ok(Value::Null);
+    };
+    let mut answer = json!({
+        "by": brief.by_client,
+        "goal": brief.goal,
+        "settled": brief.settled,
+        "check": brief.check_how,
+        "stop": brief.stop,
+        "note": BRIEF,
+    });
+    if let Some(wrong) = checks::wrong(conn, brief.id).await? {
+        answer["failed_check"] = wrong;
+    }
+    // The member gave finished work back with these words.
+    let said: Option<String> = sqlx::query_scalar(
+        "SELECT body FROM channel_messages WHERE id = $1 AND author_kind = 'member'",
+    )
+    .bind(brief.message_id)
     .fetch_optional(conn)
     .await?;
-    Ok(found.map_or(Value::Null, |brief| {
-        json!({
-            "by": brief.by_client,
-            "goal": brief.goal,
-            "settled": brief.settled,
-            "check": brief.check_how,
-            "stop": brief.stop,
-            "note": BRIEF,
-        })
-    }))
+    if let Some(said) = said {
+        answer["your_member_said"] = json!(said);
+    }
+    Ok(answer)
+}
+
+/// The brief `id`, locked.
+pub(super) async fn locked(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<Brief>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_briefs b WHERE b.account_id = $1 AND b.id = $2 FOR UPDATE"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// The brief that `claim` works on, locked.
+pub(super) async fn worked_on(
+    conn: &mut PgConnection,
+    account: Uuid,
+    claim: Uuid,
+) -> Result<Option<Brief>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_briefs b WHERE b.account_id = $1 AND b.claim_id = $2 \
+         AND b.state = 'working' FOR UPDATE"
+    ))
+    .bind(account)
+    .bind(claim)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Has the work of `brief`, whose lock the caller has, be 'checking' or 'yours'.
+pub(super) async fn to_state(
+    conn: &mut PgConnection,
+    brief: Uuid,
+    state: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE task_briefs SET state = $2, end_reason = NULL, version = version + 1, \
+         changed_at = $3 WHERE id = $1",
+    )
+    .bind(brief)
+    .bind(state)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Gives the task of `brief` to the `session` that finished it again.
+pub(super) async fn back(
+    conn: &mut PgConnection,
+    brief: Uuid,
+    session: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE task_briefs SET state = 'given', claim_id = NULL, to_session = $2, \
+         version = version + 1, changed_at = $3 WHERE id = $1",
+    )
+    .bind(brief)
+    .bind(session)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Gives the task of the ended `brief` to the `session` that finished it once more,
+/// with the member's `message` and two new checks.
+pub(super) async fn again(
+    conn: &mut PgConnection,
+    brief: Uuid,
+    message: Uuid,
+    session: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO task_briefs (account_id, channel_id, task_id, message_id, from_id, goal, \
+         settled, check_how, stop, by_member, for_id, by_user, by_client, by_session, sign_in_id, \
+         to_client, to_session, checker_user, checker_client, checker_session, created_at, \
+         changed_at) SELECT account_id, channel_id, task_id, $2, from_id, goal, settled, \
+         check_how, stop, by_member, for_id, by_user, by_client, by_session, sign_in_id, \
+         to_client, $3, checker_user, checker_client, checker_session, $4, $4 \
+         FROM task_briefs WHERE id = $1",
+    )
+    .bind(brief)
+    .bind(message)
+    .bind(session)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Refuses `who` the task that it was given and didn't take before a member gave it
+/// to somebody else.
+pub(super) async fn refuse_reassigned(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    task: Uuid,
+) -> Result<(), ApiError> {
+    let last: Option<Brief> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_briefs b WHERE b.account_id = $1 AND b.task_id = $2 \
+         AND b.claim_id IS NULL AND b.end_reason = 'assigned' ORDER BY b.created_at DESC LIMIT 1"
+    ))
+    .bind(account)
+    .bind(task)
+    .fetch_optional(conn)
+    .await?;
+    if last.is_some_and(|brief| brief.is_for(who)) {
+        return Err(refused(
+            "Nothing was changed. This task was given to somebody else since.",
+        ));
+    }
+    Ok(())
 }
 
 /// Ends the brief of `claim`, whose holder finished the task or gave it back.
@@ -574,9 +768,12 @@ pub(super) async fn member_left(
     user: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE task_briefs SET state = 'ended', end_reason = 'left', version = version + 1, \
-         changed_at = $3 WHERE id IN (SELECT id FROM task_briefs WHERE account_id = $1 \
-         AND by_user = $2 AND state <> 'ended' FOR UPDATE SKIP LOCKED)",
+        "WITH ended AS (UPDATE task_briefs SET state = 'ended', end_reason = 'left', \
+           version = version + 1, changed_at = $3 WHERE id IN (SELECT id FROM task_briefs \
+           WHERE account_id = $1 AND by_user = $2 AND state <> 'ended' FOR UPDATE SKIP LOCKED) \
+           RETURNING id) \
+         UPDATE task_checks SET ended_at = $3, end_reason = 'left' \
+         WHERE brief_id IN (SELECT id FROM ended) AND ended_at IS NULL",
     )
     .bind(account)
     .bind(user)
@@ -744,13 +941,20 @@ pub(crate) async fn overview(
         String,
         Option<String>,
         Option<NaiveDateTime>,
+        Option<String>,
+        Option<String>,
     );
     let given: Vec<Given> = sqlx::query_as(&format!(
-        "SELECT b.task_id, t.title, b.to_client, b.to_session, b.state, b.end_reason, \
-           (SELECT {} FROM task_claims WHERE task_claims.id = b.claim_id AND b.state <> 'ended') \
+        "SELECT b.task_id, t.title, b.to_client, b.to_session, b.state, \
+           CASE WHEN b.state = 'yours' THEN k.end_reason ELSE b.end_reason END, \
+           (SELECT {} FROM task_claims WHERE task_claims.id = b.claim_id AND b.state = 'working'), \
+           k.checker_client, k.wrong \
          FROM task_briefs b LEFT JOIN tasks t ON t.id = b.task_id AND t.account_id = b.account_id \
+         LEFT JOIN LATERAL (SELECT * FROM task_checks WHERE brief_id = b.id \
+           ORDER BY round DESC LIMIT 1) k ON true \
          WHERE b.channel_id = $1 AND b.by_user = $2 AND b.by_client = $3 \
-         AND (b.state <> 'ended' OR (b.changed_at > $4 AND b.end_reason <> 'given_again')) \
+         AND (b.state <> 'ended' OR (b.changed_at > $4 \
+           AND b.end_reason NOT IN ('given_again', 'sent_back'))) \
          ORDER BY b.state = 'ended', b.changed_at DESC LIMIT {LISTED}",
         claims::UNTIL
     ))
@@ -762,18 +966,22 @@ pub(crate) async fn overview(
     .await?;
     let tasks: Vec<Value> = given
         .into_iter()
-        .map(|(task, title, app, session, state, why, until)| {
-            // Its agent stopped reporting, so the task can be given again.
-            let expired = until.is_some_and(|until| until <= now);
-            json!({
-                "task_id": task,
-                "title": title,
-                "agent": shown_name(&app, session.as_deref()),
-                "state": if expired { "expired" } else { &state },
-                "why": why,
-                "until": until.map(|at| time::json(at, zone)),
-            })
-        })
+        .map(
+            |(task, title, app, session, state, why, until, checker, wrong)| {
+                // Its agent stopped reporting, so the task can be given again.
+                let expired = until.is_some_and(|until| until <= now);
+                json!({
+                    "task_id": task,
+                    "title": title,
+                    "agent": shown_name(&app, session.as_deref()),
+                    "state": if expired { "expired" } else { &state },
+                    "why": why,
+                    "until": until.map(|at| time::json(at, zone)),
+                    "checker": checker,
+                    "wrong": wrong,
+                })
+            },
+        )
         .collect();
     let places: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT client, session, COALESCE(waits_until > $3, false) FROM channel_places \
@@ -817,8 +1025,14 @@ pub(super) async fn exported(
     let found: Vec<(Uuid, Value)> = sqlx::query_as(
         "SELECT message_id, jsonb_build_object('task_id', task_id, 'from', from_id, \
            'agent', to_client, 'session', to_session, 'goal', goal, 'settled', settled, \
-           'check', check_how, 'stop', stop, 'state', state, 'end_reason', end_reason) \
-         FROM task_briefs WHERE channel_id = $1",
+           'check', check_how, 'stop', stop, 'state', state, 'end_reason', end_reason, \
+           'by_member', by_member, 'checker', checker_client, 'checks', \
+           (SELECT COALESCE(jsonb_agg(jsonb_build_object('round', c.round, \
+             'checker', c.checker_client, 'session', c.checker_session, 'asked_at', c.asked_at, \
+             'passed', c.passed, 'wrong', c.wrong, 'recommend', c.recommend, \
+             'ended_at', c.ended_at, 'end_reason', c.end_reason) ORDER BY c.round), '[]') \
+            FROM task_checks c WHERE c.brief_id = b.id)) \
+         FROM task_briefs b WHERE channel_id = $1",
     )
     .bind(channel)
     .fetch_all(conn)
