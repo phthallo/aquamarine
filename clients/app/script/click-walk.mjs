@@ -143,8 +143,9 @@ async function seed(url) {
 }
 
 // The community/ extensions that add a tab, as the server's index lists them.
+// Settings doesn't list a part of another extension on its own.
 const INDEX = JSON.parse(readFileSync(join(root, "community/index.json"), "utf8"));
-const WITH_TABS = INDEX.filter((ext) => readFileSync(join(root, "community", ext.id, "main.js"), "utf8").includes("views.register"));
+const WITH_TABS = INDEX.filter((ext) => !ext.partOf && readFileSync(join(root, "community", ext.id, "main.js"), "utf8").includes("views.register"));
 
 // Installs an extension from the server's own index, which serves the
 // repository's community/ folder, through Settings as a person would. One
