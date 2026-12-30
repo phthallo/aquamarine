@@ -22,7 +22,8 @@ export interface MeetingNote {
 }
 
 // One id for one meeting on every device, so two that make its note at once
-// make the same one.
+// make the same one. The event's `updated_at` is among `parts`: the server never
+// takes the id of a deleted record again, and by then the event has changed.
 async function idOf(store: Store, ...parts: string[]): Promise<string> {
   const text = new TextEncoder().encode([store.accountId, ...parts].join("\n"));
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", text)).slice(0, 16);
@@ -54,13 +55,14 @@ export async function meetingNote(store: Store, event: CalendarEvent | undefined
   const named = !keys.encrypted(CORE, "calendar_events") || keys.encrypted(CORE, "pages");
   const saved = event && !isLocal(event.id) ? event : null;
   const day = saved?.recurrence ? occurrenceDate(saved, store.timezone) : "";
+  const parts = saved ? [saved.id, day, saved.updated_at ?? ""] : [crypto.randomUUID()];
   // An archived note keeps its id, so the next one for the event gets another.
-  const wanted = saved ? await idOf(store, "note", saved.id, day, ...refs) : crypto.randomUUID();
+  const wanted = await idOf(store, "note", ...parts, ...refs);
   const id = store.pages.get(wanted)?.archived_at ? crypto.randomUUID() : wanted;
-  const folderId = await idOf(store, "folder", TEMPLATE!.folder);
+  const folderId = await idOf(store, "folder", ...parts);
 
-  const title = (name: string, on: string) => {
-    const end = `, ${fmtDayLabel(localDay(on), store.today?.date)}`;
+  const title = (name: string, day: string) => {
+    const end = `, ${fmtDayLabel(localDay(day), store.today?.date)}`;
     return `${[...((named && name.trim()) || "Meeting")].slice(0, TITLE_MAX - end.length).join("")}${end}`;
   };
   const folder = () => live(store, template?.parent_id)
@@ -69,13 +71,13 @@ export async function meetingNote(store: Store, event: CalendarEvent | undefined
     ?? store.createPage(TEMPLATE!.folder, "", null, "folder", store.pages.has(folderId) ? crypto.randomUUID() : folderId);
   return {
     id,
-    event: saved ? await idOf(store, "event", saved.id, day) : crypto.randomUUID(),
+    event: await idOf(store, "event", ...parts),
     title,
-    make(name, on) {
+    make(name, day) {
       // Another device made it since.
       if (store.pages.has(id)) return;
-      const called = title(name, on);
-      store.createPage(called, renderTemplate(template?.body ?? TEMPLATE!.body, called, on), folder().id, "page", id);
+      const called = title(name, day);
+      store.createPage(called, renderTemplate(template?.body ?? TEMPLATE!.body, called, day), folder().id, "page", id);
       const tags = template?.tags ?? [];
       if (template?.icon || tags.length) store.updatePage(id, { ...(template?.icon && { icon: template.icon }), ...(tags.length && { tag_names: tags.join(",") }) });
     }

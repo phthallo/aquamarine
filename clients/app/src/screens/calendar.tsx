@@ -1695,6 +1695,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     : external() ? x.key === "record_refs" || x.key === "tags" : !plain || x.key !== "meeting_url")));
   async function addMeeting(chip: HTMLElement) {
     if (toMake()) setToMake(null);
+    // The one just taken out comes back.
+    const was = (existing?.record_refs ?? []).filter(linkedNote);
+    if (was.length === 1 && !refs().includes(was[0]!)) return setRefs([...refs(), was[0]!]);
     await attempt(async () => {
       const note = await (await import("../meeting_notes")).meetingNote(props.store, existing, refs());
       if (!open || moved() || notes().length) return;

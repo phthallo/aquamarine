@@ -877,6 +877,19 @@ describe("repeating events", () => {
     store.stop();
   });
 
+  it("gives meeting notes made again after a delete another id", async () => {
+    const { meetingNote } = await import("../src/meeting_notes");
+    const { store, closed } = await open(tenth);
+    const first = await meetingNote(store, tenth as CalendarEvent, []);
+    const again = await meetingNote(store, { ...tenth, updated_at: "2026-11-03T10:00:00.000Z" } as CalendarEvent, []);
+    expect((await meetingNote(store, tenth as CalendarEvent, [])).id).toBe(first.id);
+    expect(again.id).not.toBe(first.id);
+    expect(again.event).not.toBe(first.event);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await closed;
+    store.stop();
+  });
+
   it("skips both days of two classes changed offline in a row", async () => {
     const { server, store, closed } = await open(tenth);
     server.state.down = true;
