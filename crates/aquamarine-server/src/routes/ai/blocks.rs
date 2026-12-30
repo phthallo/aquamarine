@@ -57,7 +57,7 @@ pub(super) fn definitions() -> [Value; 2] {
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "title": { "type": "string", "maxLength": TITLE_LIMIT, "description": "The list's heading, such as \"Next week · Nov 23–29\"" },
+                    "title": { "type": "string", "maxLength": TITLE_LIMIT, "description": "The list's heading, such as \"Next week, Nov 23–29\"" },
                     "records": {
                         "type": "array",
                         "maxItems": RECORDS_LIMIT,

@@ -8,7 +8,7 @@ Doing a routine, one step at a time with a clock, is a routine run and belongs t
 
 ## The simple case
 
-The user opens Routines and clicks "New routine". A dialog titled "New routine" opens with three empty steps, the five weekdays ticked and the name field focused. They type "Morning", fill three step names and lengths, and click "Save". The dialog closes and the list shows "Morning" with "3 steps · 25 min · done around 07:42". They click "Start" on its row and the run begins ([routine runs](routine-runs.md)).
+The user opens Routines and clicks "New routine". A dialog titled "New routine" opens with three empty steps, the five weekdays ticked and the name field focused. They type "Morning", fill three step names and lengths, and click "Save". The dialog closes and the list shows "Morning" with "3 steps" and "25 min", "done around 07:42". They click "Start" on its row and the run begins ([routine runs](routine-runs.md)).
 
 ## The interaction, event by event
 
@@ -34,7 +34,7 @@ stateDiagram-v2
 - **Start.** The "Start" button on a row opens the routine and starts a run at once, without the Start view that other ways of opening a routine show ([routine runs](routine-runs.md#starting)). It is disabled when the routine has no steps. It does not open the editor.
 - **Restore.** Archived routines are listed under "Archived" with a count and a "Restore" button.
 
-The list is in the routines' saved order. Each row shows the icon (a default when none), the name, and "<n> steps" ("1 step" for one), then the predicted total time and "done around <time>" if the routine started now, such as "3 steps · 25 min · done around 07:42". Both are left out when the prediction is zero. The prediction is the sum of the steps' predicted times; see [routine runs](routine-runs.md#predicted-times). An empty list shows "No routines yet".
+The list is in the routines' saved order. Each row shows the icon (a default when none), the name, and "<n> steps" ("1 step" for one), then the predicted total time and "done around <time>" if the routine started now, such as "3 steps" and "25 min", done around 07:42". Both are left out when the prediction is zero. The prediction is the sum of the steps' predicted times; see [routine runs](routine-runs.md#predicted-times). An empty list shows "No routines yet".
 
 ### Ending at once
 

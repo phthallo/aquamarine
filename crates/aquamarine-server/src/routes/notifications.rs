@@ -1155,8 +1155,8 @@ struct Due {
 /// A digest's title and body: how many it bundles, and their titles.
 fn digest_text<'a>(titles: impl ExactSizeIterator<Item = &'a str>) -> (String, String) {
     let count = titles.len();
-    let body = titles.collect::<Vec<_>>().join(" · ");
-    (format!("Digest · {count} notifications"), body)
+    let body = titles.collect::<Vec<_>>().join(", ");
+    (format!("Digest, {count} notifications"), body)
 }
 
 #[cfg(test)]

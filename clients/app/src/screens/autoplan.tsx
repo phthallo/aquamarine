@@ -225,7 +225,7 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
     const due = (p: AutoplanPlacement) => {
       const on = store.tasks.get(p.id)?.due_on;
       const late = on && on !== dayOf(new Date(p.scheduled_at), tz) ? `due ${fmtDay(on, store.today?.date)}` : null;
-      return [lengths.givenLine(store, p), late].filter(Boolean).join(" · ") || null;
+      return [lengths.givenLine(store, p), late].filter(Boolean).join(", ") || null;
     };
     // The plan's part of the sheet, drawn again for each preview.
     const body = (plan: Autoplan) => {

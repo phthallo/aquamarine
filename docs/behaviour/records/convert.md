@@ -79,7 +79,7 @@ If the workspace cannot write sealed notes or events yet (keys not loaded), the 
 
 1. The new record is made on this device through the same calls as creating one by hand.
 2. For Convert, the original is removed (see "Removing the original").
-3. The note shows "Converted to <kind>" or "Copied as <kind>", followed by " · <item>" for each item that did not carry over, with Undo.
+3. The note shows "Converted to <kind>" or "Copied as <kind>", followed by a sentence for each item that did not carry over, with Undo.
 4. The new record opens in place: a task or event opens in its sheet, a note opens as a page. After a convert from a note, the notes list is shown behind the new sheet.
 
 If removing the original fails, the new record is removed again, the error shows, and nothing changes.

@@ -52,7 +52,7 @@ It proposes at most one interaction for a person each day, and at most 10 a run.
 
 Each proposal is one row under the agent's name:
 
-> Maya Chen · last talked about: budget, 18 Dec   **Add**   ✕
+> Maya Chen, last talked about: budget, 18 Dec   **Add**   ✕
 
 The same proposal also waits on the person's page, as a row in their Timeline with "Log talk" and "Dismiss" ([proposed actions](../ai/proposed-actions.md)). Deciding it in one place decides it in both. Add logs the interaction, and the person's page then shows it in "Last talked". ✕ dismisses it. A decided row leaves the list; Activity keeps the Undo. A and D act on the row in focus.
 

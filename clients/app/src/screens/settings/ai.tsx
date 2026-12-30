@@ -3,6 +3,7 @@ import type { Store } from "../../store";
 import { useStore } from "../../solid";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
 import { Button } from "~/ui/button";
+import { Facts } from "~/ui/facts";
 import { Chip } from "~/ui/chip";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { AddRow, derived } from "~/ui/add-row";
@@ -420,13 +421,13 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
     if (editing()?.id === p.id) reset();
     props.reload();
   }
-  const hint = (p: AiProvider) => [p.model, p.key_set || p.local ? p.endpoint : "no key", p.local && "local"].filter(Boolean).join(" · ");
+  const hint = (p: AiProvider) => [p.model, p.key_set || p.local ? p.endpoint : "no key", p.local && "local"];
 
   return (
     <div class="group">
       <h2>Models</h2>
       <For each={props.providers} fallback={<div class="row empty">No models added. AI features need one.</div>}>{(p) => (
-        <Row label={p.name} hint={hint(p)}>
+        <Row label={p.name} detail={<Facts of={hint(p)} />}>
           <div class="row">
             <Show when={p.selected} fallback={<Button size="sm" variant="outline" onClick={() => select(p)}>Use</Button>}>
               <Chip tone="ok">In use</Chip>
@@ -556,7 +557,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
   }
   const summary = () => {
     const f = DECISION_FORMATS[s().decision_format];
-    return [s().decision_model ?? f.model, s().decision_key_set ? s().decision_base_url ?? f.url : "no key"].join(" · ");
+    return [s().decision_model ?? f.model, s().decision_key_set ? s().decision_base_url ?? f.url : "no key"];
   };
 
   return (
@@ -593,7 +594,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
           </form>
         </Show>
       }>
-        <Row label={DECISION_FORMATS[s().decision_format].label} hint={summary()}>
+        <Row label={DECISION_FORMATS[s().decision_format].label} detail={<Facts of={summary()} />}>
           <div class="row">
             <Chip tone="ok">In use</Chip>
             <MoreMenu label="Decision model actions" actions={[{ label: "Edit", run: edit }, testAction(props.enabled, test), { label: "Remove", run: remove }]} />
@@ -637,7 +638,7 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
       setBaseUrl(""); setKey("");
     }
   }
-  const hint = (s: AiWebSearch) => [s.endpoint, s.key_set ? `key ending ${keyHint()}` : "no key"].join(" · ");
+  const hint = (s: AiWebSearch) => [s.endpoint, s.key_set ? `key ending ${keyHint()}` : "no key"];
 
   return (
     <div class="group">
@@ -664,7 +665,7 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
           </form>
         </AddForm>
       }>{(s) => (
-        <Row label={SEARCH_KINDS[s().kind].label} hint={hint(s())}>
+        <Row label={SEARCH_KINDS[s().kind].label} detail={<Facts of={hint(s())} />}>
           <div class="row">
             <Chip tone="ok">In use</Chip>
             <MoreMenu label="Web search actions" actions={[{ label: "Edit", run: edit }, testAction(props.enabled, test), { label: "Remove", run: remove }]} />
@@ -759,7 +760,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
     props.onChange(props.servers.filter((x) => x.id !== s.id));
     if (editing()?.id === s.id) reset();
   }
-  const hint = (s: AiServer) => [s.url, s.last_error || (s.tools.length ? `${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"}` : null)].filter(Boolean).join(" · ");
+  const hint = (s: AiServer) => [s.url, s.last_error || (s.tools.length ? `${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"}` : null)];
   const status = (s: AiServer) => (s.enabled ? SERVER_STATUS[s.status] : SERVER_STATUS.disabled);
 
   return (
@@ -769,7 +770,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
       {/* A listed service is connected under Integrations. */}
       <For each={props.servers.filter((s) => !s.preset)} fallback={<div class="row empty">No MCP servers</div>}>{(s) => (
         <>
-          <Row label={s.name} hint={hint(s)}>
+          <Row label={s.name} detail={<Facts of={hint(s)} />}>
             <div class="row">
               <span class={`chip ${status(s).tone}`}>{status(s).label}</span>
               <Show when={s.tools.length}>

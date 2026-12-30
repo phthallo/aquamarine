@@ -797,7 +797,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
         onClick={(e) => { if (folded() && !(e.target as Element).closest("button, .ai-others")) props.unfold(); }}
         title={folded() ? undefined : "Drag to move. Double-click to put it back beside what it is about."}>
         {/* Only what the card is about; its prompts already show below and behind it. */}
-        <span class="ctx">{(store(), t.kind && t.label ? `${t.kind} · ${t.label}` : t.label || (folded() ? title() : ""))}</span>
+        <span class="ctx">{(store(), t.kind && t.label ? `${t.kind} ${t.label}` : t.label || (folded() ? title() : ""))}</span>
         {/* The app has no tooltip component; this one shows on hover and on keyboard focus. */}
         <Show when={t.others?.length ? t.others : undefined}>{(others) => (
           <span class="ai-others" tabIndex={0} data-tip={others().join("\n")} aria-label={`${others().length} more: ${others().join(", ")}`}>+{others().length} more</span>

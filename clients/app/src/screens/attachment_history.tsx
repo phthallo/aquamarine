@@ -35,7 +35,7 @@ function versionLabels(versions: Pick<AttachmentVersion, "id" | "saved_at" | "si
   const byMinute = count(minutes);
   const labels = versions.map((v, i) => (byMinute.get(minutes[i]!)! > 1 ? label(v.saved_at, true) : minutes[i]!));
   const bySecond = count(labels);
-  return new Map(versions.map((v, i) => [v.id, bySecond.get(labels[i]!)! > 1 ? `${labels[i]} · ${fileSize(v.size)}` : labels[i]!]));
+  return new Map(versions.map((v, i) => [v.id, bySecond.get(labels[i]!)! > 1 ? `${labels[i]}, ${fileSize(v.size)}` : labels[i]!]));
 }
 
 export function openAttachmentHistory(store: Store, id: string) {

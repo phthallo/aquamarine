@@ -86,7 +86,7 @@ pub(crate) fn body(lines: &[Line]) -> String {
             parts.push(format!("{} waiting", w.waiting));
         }
         parts.push(tokens(w));
-        out.push_str(&format!("## {}\n\n{}\n\n", line.name, parts.join(" · ")));
+        out.push_str(&format!("## {}\n\n{}\n\n", line.name, lines_of(&parts)));
     }
     let low: Vec<&str> = lines
         .iter()
@@ -99,13 +99,19 @@ pub(crate) fn body(lines: &[Line]) -> String {
     out.trim_end().to_string() + "\n"
 }
 
+/// Two facts at most in a line; two spaces at a line's end break it.
+fn lines_of(facts: &[String]) -> String {
+    let lines: Vec<String> = facts.chunks(2).map(|two| two.join(", ")).collect();
+    lines.join("  \n")
+}
+
 /// The notification's one line.
 fn summary(lines: &[Line]) -> String {
     let done: i64 = lines.iter().map(|l| l.week.done).sum();
     let low = lines.iter().filter(|l| l.low()).count();
     let mut text = format!("{done} done by {} agents", lines.len());
     if low > 0 {
-        text.push_str(&format!(" · {low} kept under half"));
+        text.push_str(&format!(", {low} kept under half"));
     }
     text
 }
@@ -297,8 +303,8 @@ mod tests {
         ];
         assert_eq!(
             body(&lines),
-            "## Link gardener\n\n41 done · 98% kept · 1 undone · 12.4k tokens\n\n\
-             ## Distiller\n\n5 done · 50% kept · 1 undone · 950 tokens\n"
+            "## Link gardener\n\n41 done, 98% kept  \n1 undone, 12.4k tokens\n\n\
+             ## Distiller\n\n5 done, 50% kept  \n1 undone, 950 tokens\n"
         );
         for (tokens, told) in [
             (0, "tokens not reported"),
@@ -308,12 +314,12 @@ mod tests {
             local.week.unreported = true;
             assert_eq!(
                 body(&[local]),
-                format!("## Local\n\n1 done · 100% kept · {told}\n")
+                format!("## Local\n\n1 done, 100% kept  \n{told}\n")
             );
         }
         let lines = [line("Distiller", 4, 2, 2, 0)];
         assert!(body(&lines).ends_with("## Kept under half\n\nDistiller\n"));
-        assert_eq!(summary(&lines), "4 done by 1 agents · 1 kept under half");
+        assert_eq!(summary(&lines), "4 done by 1 agents, 1 kept under half");
     }
 
     #[test]

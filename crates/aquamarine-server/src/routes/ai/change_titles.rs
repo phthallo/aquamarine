@@ -148,7 +148,7 @@ fn regex(pattern: &str) -> Regex {
 
 fn words(change: &Change, before: Option<&Before>, look: &Look) -> String {
     static TUNED: LazyLock<Regex> =
-        LazyLock::new(|| regex(r"^(.+) · dismissed \d+ times in \d+ days$"));
+        LazyLock::new(|| regex(r"^(.+?)(?: ·|,) dismissed \d+ times in \d+ days$"));
     if let Some(moves) = change.moves.filter(|moves| moves.is_object()) {
         return move_title(moves, change.arguments, look);
     }
@@ -165,8 +165,7 @@ fn words(change: &Change, before: Option<&Before>, look: &Look) -> String {
         return format!("Change the instructions of “{}”", &found[1]);
     }
     // People pages writes the person and the topic, with no verb.
-    if change.tool == "people_log_interaction" && change.summary.contains(" · last talked about: ")
-    {
+    if change.tool == "people_log_interaction" && change.summary.contains(" last talked about: ") {
         return shown(change.summary, look);
     }
     if !workspace::tools().iter().any(|t| t.name == change.tool)

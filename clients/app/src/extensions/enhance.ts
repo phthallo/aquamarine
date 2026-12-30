@@ -172,7 +172,7 @@ export async function fillHostParts(html: string, store: Store | null, extension
     el.innerHTML = `<ul class="ext-mention-list">${shown.marks.map((mark) => {
       const at = timeText("time", mark.at, formats);
       const when = mark.kind === "change" ? "Saved" : "Waiting";
-      return `<li><strong>${escapeText(writerName(mark))}</strong> ${escapeText(markSummary(mark))}<span class="ext-link-kind">${when}${at ? ` · <time datetime="${escapeText(mark.at)}" title="${escapeText(at.full)}">${escapeText(at.text)}</time>` : ""}</span></li>`;
+      return `<li><strong>${escapeText(writerName(mark))}</strong> ${escapeText(markSummary(mark))}<span class="ext-link-kind">${when}${at ? ` <time datetime="${escapeText(mark.at)}" title="${escapeText(at.full)}">${escapeText(at.text)}</time>` : ""}</span></li>`;
     }).join("")}</ul>`;
   }));
   return root.innerHTML;

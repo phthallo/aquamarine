@@ -35,7 +35,7 @@ export function setTitle(store: Store, actions: AiAction[]): string {
 export const isTalk = (a: AiAction) => a.tool === "people_log_interaction" && !!a.workflow_name;
 
 // The summaries of these start with a name: "Linear: create issue “Bug”",
-// "Sprint planner · dismissed 5 times in 14 days", "Reading list: add “Dune”".
+// "Sprint planner, dismissed 5 times in 14 days", "Reading list: add “Dune”".
 function oneTitle(store: Store, action: AiAction): string {
   if (isTalk(action)) return summaryText(action);
   if (action.remote && action.server && action.summary.startsWith(`${action.server}: `)) {
@@ -48,7 +48,7 @@ function oneTitle(store: Store, action: AiAction): string {
 
 // The workflow a tuning proposal is for, and why it was made.
 export function tuning(action: AiAction): { name: string; reason: string } | null {
-  const [, name, reason] = (action.tool === "workflows_tune" && action.summary.match(/^(.+) · dismissed (\d+ times in \d+ days)$/)) || [];
+  const [, name, reason] = (action.tool === "workflows_tune" && action.summary.match(/^(.+?)(?: ·|,) dismissed (\d+ times in \d+ days)$/)) || [];
   return name ? { name, reason: `Dismissed ${reason}` } : null;
 }
 

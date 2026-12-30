@@ -26,7 +26,7 @@ Opening the subpage reads the member's models and the "Use AI" switch. Below the
 
 - With "Use AI" off: "Turn on Use AI under Behaviour to get answers." "Behaviour" links to `#/settings/behaviour`.
 - With "Use AI" on and no models: "Set up a model under Models to get answers." "Models" links to `#/settings/models-and-tools/models`.
-- Otherwise the row "Model that answers" with a select. The first option, with a blank value, reads "Same as Models (<name of the chosen model>)". It is followed by one option per model, reading "<name> · <model>".
+- Otherwise the row "Model that answers" with a select. The first option, with a blank value, reads "Same as Models (<name of the chosen model>)". It is followed by one option per model, reading "<name>, <model>".
 
 ### Ending at once
 

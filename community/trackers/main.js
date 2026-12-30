@@ -284,7 +284,7 @@ async function trackerPage(t) {
   return aquamarine.ui.recordHeader({
     back: { label: "Trackers", go: "" },
     title: t.data.name,
-    subtitle: [KINDS[t.data.kind], goalLine(t, days, now)].filter(Boolean).join(" · "),
+    subtitle: [KINDS[t.data.kind], goalLine(t, days, now)].filter(Boolean).join(", "),
     record: `${TRACKERS}/${t.id}`,
     actions: [
       { label: days.has(now) ? "Change today" : "Log today", go: `${t.id}/${now}`, key: "l", primary: true },

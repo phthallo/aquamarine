@@ -37,6 +37,7 @@ import { sourceChoices, sourceName, useSource, type Source } from "./sources";
 import { NAME_MAX, createView, deleteView, duplicateView, feedable, type ViewPatch, resumeFeed, roomForView, savedView, savedViews, startFeed, stopFeed, tagPatch, updateView, viewFeeds, viewTag, type ViewFeed } from "./saved";
 import { defaultPick } from "../../collections";
 import { sameSource, type Layout, type SavedView, type ViewKind, type ViewSource } from "./types";
+import { Facts } from "~/ui/facts";
 
 // A saved view's tab (`view/<id>`) and the list of them (`view`). The
 // heading holds one Display menu with the kind and its settings (option C
@@ -521,7 +522,7 @@ function SavedViewsIndex(props: { store: Store; nav: Nav }) {
                 <button type="button" onClick={() => props.nav.open(`view/${v.id}`)}>
                   <kind.icon size={16} aria-hidden="true" />
                   <span class="name">{v.name}</span>
-                  <span class="muted">{sourceName(props.store, v.source)} · {kind.name}</span>
+                  <span class="muted"><Facts of={[sourceName(props.store, v.source), kind.name]} /></span>
                 </button>
               </li>
             );

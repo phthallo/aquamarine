@@ -192,7 +192,7 @@ impl Found {
     }
 }
 
-/// The plan shown at the end of the line, such as "task · due ___".
+/// The plan shown at the end of the line, such as "task due ___".
 fn label(kind: &str, fields: &Map<String, Value>, blanks: &[String]) -> String {
     let (field, word) = match kind {
         "task" => ("due_on", "due"),
@@ -205,12 +205,12 @@ fn label(kind: &str, fields: &Map<String, Value>, blanks: &[String]) -> String {
         Some(value) if !blanks.iter().any(|b| b == field) => {
             let value = value.replace('T', " ");
             if matches!(kind, "person" | "note") {
-                format!("{kind} · {value}")
+                format!("{kind} {value}")
             } else {
-                format!("{kind} · {word} {value}")
+                format!("{kind} {word} {value}")
             }
         }
-        _ => format!("{kind} · {word} ___"),
+        _ => format!("{kind} {word} ___"),
     }
 }
 
@@ -2341,7 +2341,7 @@ mod tests {
         assert_eq!(found.blanks, vec!["due_on".to_string()]);
         assert_eq!(
             label(found.kind, &found.fields, &found.blanks),
-            "task · due ___"
+            "task due ___"
         );
 
         let mut listed = raw.clone();

@@ -255,7 +255,7 @@ try {{
 /// commit; a local `dev` build has nothing to link to.
 fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String {
     let commit = sha.map_or("dev", |sha| sha.get(..7).unwrap_or(sha));
-    let label = format!("v{} · {}", esc(version), esc(commit));
+    let label = format!("v{}&emsp;{}", esc(version), esc(commit));
     let chip = match (release_tag, sha) {
         (Some(tag), _) => format!(
             r#"<a class="site-foot-version" href="{REPO}/releases/tag/{}">{label}</a>"#,
@@ -516,7 +516,7 @@ fn buttons(signed_in: bool, host_outlined: bool) -> String {
 fn cta(release: Option<&str>, signed_in: bool, launch: Option<&Launch>) -> String {
     let release = match release {
         Some(tag) => format!(
-            r#"<a href="/download">Desktop app for Linux</a> · Version {}"#,
+            r#"<a href="/download">Desktop app for Linux</a>&emsp;Version {}"#,
             esc(tag.trim_start_matches('v'))
         ),
         None => "No desktop release yet".to_string(),
