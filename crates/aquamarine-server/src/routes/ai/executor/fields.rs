@@ -230,7 +230,9 @@ pub(super) async fn narrow(
     if spawned && set.contains_key("status") && !back.contains(&"status") {
         return Err(edited());
     }
-    if back.is_empty() && !spawned {
+    // Undo of a handoff also stops the run it started.
+    let stops = left == 0 && undo.get("run").is_some();
+    if back.is_empty() && !spawned && !stops {
         return Ok((None, left));
     }
     let mut out = undo.clone();
