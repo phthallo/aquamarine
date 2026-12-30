@@ -904,6 +904,18 @@ describe("repeating events", () => {
     store.stop();
   });
 
+  it("makes no meeting notes for a class that was deleted meanwhile", async () => {
+    const { server, store, closed } = await open(tenth);
+    await addNotes();
+    server.state.events.length = 0;
+    button(".event-editor", "Save").click();
+    await closed;
+    await store.flush();
+    expect(meetingNotes(server)).toEqual([]);
+    expect([...store.pages.values()].filter((p) => p.kind === "page" && p.title?.startsWith("CS101"))).toEqual([]);
+    store.stop();
+  });
+
   it("gives meeting notes made again after a delete another id", async () => {
     const { meetingNote } = await import("../src/meeting_notes");
     const { store, closed } = await open(tenth);

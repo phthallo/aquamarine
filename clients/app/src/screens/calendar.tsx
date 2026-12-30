@@ -1599,7 +1599,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     const a = plain && !external() ? changes() : attrs();
     const note = toMake() && refs().includes(coreRef("note", toMake()!.id)) ? toMake()! : null;
     const others = note ? { ...a, record_refs: refs().filter((ref) => ref !== coreRef("note", note.id)) } : a;
-    const makeNote = (_on: string, day = startDay()) => note?.make(savedTitle(), day);
+    const makeNote = (on: string, day = startDay()) => note?.make(savedTitle(), day, on);
     // The notes are for one occurrence of the repeating event `id`: the one on
     // the form's day, or else the next that its rule has.
     const noteOnOne = (id: string, event: Partial<CalendarEvent>) => {

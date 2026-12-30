@@ -18,7 +18,9 @@ export interface MeetingNote {
   event: string;
   // `day`: the event's, YYYY-MM-DD.
   title: (event: string, day: string) => string;
-  make: (event: string, day: string) => void;
+  // `on`: the event that links it. The note isn't made when the server refuses
+  // that link, so the event is written first.
+  make: (event: string, day: string, on: string) => void;
 }
 
 // One id for one meeting on every device, so two that make its note at once
@@ -73,11 +75,11 @@ export async function meetingNote(store: Store, event: CalendarEvent | undefined
     id,
     event: await idOf(store, "event", ...parts),
     title,
-    make(name, day) {
+    make(name, day, on) {
       // Another device made it since.
       if (store.pages.has(id)) return;
       const called = title(name, day);
-      store.createPage(called, renderTemplate(template?.body ?? TEMPLATE!.body, called, day), folder().id, "page", id);
+      store.createPage(called, renderTemplate(template?.body ?? TEMPLATE!.body, called, day), folder().id, "page", id, false, [on]);
       const tags = template?.tags ?? [];
       if (template?.icon || tags.length) store.updatePage(id, { ...(template?.icon && { icon: template.icon }), ...(tags.length && { tag_names: tags.join(",") }) });
     }
