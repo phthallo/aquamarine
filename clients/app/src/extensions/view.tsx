@@ -278,7 +278,11 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     step.mark = `${props.extensionId}/${props.viewId}#${++marks}`;
     history.replaceState({ ...(history.state ?? {}), extStep: step.mark }, "");
   };
-  onMount(() => markEntry(trail[0]));
+  onMount(() => {
+    markEntry(trail[0]);
+    const first = props.main && host()?.takeFirst(props.extensionId);
+    if (first && !props.path) goTo(`ext/${first}`, { replace: true });
+  });
   createEffect(on(() => props.path, (path) => {
     const top = trail[trail.length - 1];
     const before = trail[trail.length - 2];
@@ -290,7 +294,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const top = trail[trail.length - 1];
     const before = trail[trail.length - 2];
     if (before?.path === path && top.mark && history.state?.extStep === top.mark) { history.back(); return; }
-    const route = viewRoute(props.extensionId, props.viewId, path);
+    // One within another extension, or around it, is a whole route.
+    const route = path.startsWith("ext/") ? path : viewRoute(props.extensionId, props.viewId, path);
     if (replace) {
       trail[trail.length - 1] = { path, mark: null };
       // Not location.replace: where Back and Forward show, history_nav keeps
@@ -655,7 +660,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (!props.store.manager) return notice({ kind: "failed", text: settings.MANAGERS_ONLY });
     let index: IndexEntry[] = [];
     if (!await attempt(async () => { index = await h.index(); })) return;
-    const found = index.find((e) => e.id === props.extensionId);
+    const wanted = index.find((e) => e.id === props.extensionId);
+    const found = index.find((e) => e.id === wanted?.partOf) ?? wanted;
     if (!found) return notice({ kind: "failed", text: "Not installed: the extension index has no such extension" });
     await settings.installAndEnable(h, found);
   }

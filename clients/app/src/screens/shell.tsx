@@ -4,7 +4,6 @@ import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, Re
 import { hostFor, viewIdsOf, whenHost } from "../extensions/hosts";
 import { extensionViewsFrom, parseExtRoute, sameExtView } from "../ext_routes";
 import { needsWords } from "../needs_words";
-import { keptViews } from "../extensions/kept_views";
 import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
@@ -60,7 +59,7 @@ import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
 import { COLLECTIONS, NAV, viewIcon } from "./nav";
 import { setChannelPanel } from "../channel_panel";
-import { collectionPlace } from "../view_routes";
+import { collectionPlace, ownViews } from "../view_routes";
 import { todayDraft } from "../tray_draft";
 import { placesMoved } from "../one_place";
 import { draggable } from "../dnd";
@@ -1118,7 +1117,7 @@ export function Shell(props: { store: Store }) {
   const navItems = createMemo<NavItem[]>((prev) => {
     // A listed view is reached from its tab on Collections, whose name and
     // icon its link takes once the person shows it.
-    const views = (store(), hostFor(s)?.views() ?? keptViews(s)).map((v): NavItem => ({
+    const views = (store(), ownViews(s)).map((v): NavItem => ({
       route: viewRoute(v.extensionId, v.id), label: v.listing?.name ?? v.name, icon: viewIcon(v.listing?.icon ?? v.icon), extensionId: v.extensionId,
       ...(v.listing && { optional: true, under: COLLECTIONS.route })
     }));
@@ -1240,7 +1239,7 @@ export function Shell(props: { store: Store }) {
       })),
       { label: "New workspace", kind: "Workspace", glyph: Plus, run: () => setNewWorkspaceOpen(true) },
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
-      ...(hostFor(s)?.views() ?? keptViews(s)).map((v) => go(v.name, viewIcon(v.icon), viewRoute(v.extensionId, v.id))),
+      ...ownViews(s).map((v) => go(v.name, viewIcon(v.icon), viewRoute(v.extensionId, v.id))),
       ...extensionCommands(s),
       ...viewCommands(),
       ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id), of: { "data-ref": `page:${p.id}` } })),

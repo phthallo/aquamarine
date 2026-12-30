@@ -39,6 +39,14 @@ A folder with two files:
 - `scopes`: only what the extension needs. The person sees this list when
   enabling it, and the token the extension gets has exactly these scopes.
   Methods outside them fail with a scope error.
+- `parts` and `partOf` (optional): an extension made of two, each with its
+  own token, such as Study, whose part Flashcards reads notes. The whole
+  names the part with the scopes it may ask for
+  (`"parts": { "flashcards": ["read:notes"] }`), and the part names the whole
+  (`"partOf": "study"`), also in its index entry. They are on and off
+  together, and each may read the other's records as
+  `<extension>/<collection>`. In a view, a `data-go` that starts with `ext/`
+  opens the other's view.
 - `capture` (optional): one line of at most 300 characters saying which
   entries written in capture belong in the extension and which tool stores
   them. Leave it out when none do. See

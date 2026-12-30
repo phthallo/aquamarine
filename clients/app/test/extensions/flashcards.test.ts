@@ -10,6 +10,7 @@ import { Store } from "../../src/store";
 import { fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
+import { ownViews } from "../../src/view_routes";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
@@ -58,6 +59,102 @@ afterEach(async () => {
   // A view that read a note body renders again 50 ms later (BODIES_SETTLE in
   // host.ts); that timer must fire before jsdom is torn down.
   await new Promise((r) => setTimeout(r, 60));
+});
+
+// The versions from before Flashcards was a part of Study.
+function before(store: Store, id: string, version: string) {
+  const saved = JSON.parse(store.read(`ext:a1:${id}`)!);
+  const { parts: _parts, partOf: _partOf, ...manifest } = saved.manifest;
+  store.write(`ext:a1:${id}`, JSON.stringify({ ...saved, manifest: { ...manifest, version } }));
+  store.write(`ext_registered:a1:${id}`, version);
+}
+
+describe("flashcards as a part of Study", () => {
+  const scopesOf = (server: any, id: string) => server.state.devices.filter((d: any) => d.extension_id === id).map((d: any) => d.scopes).at(-1);
+
+  // `versions`: what an app from before parts has; it may have the new
+  // ones already, without the fields it doesn't know.
+  async function updated(on: string[], versions = { flashcards: "0.1.4", study: "0.1.9" }) {
+    const s = await cards("- Which enzyme unwinds DNA? :: Helicase");
+    const store = s.host.store;
+    await s.page("");
+    await s.act("grade", { value: `${s.cardId()}:3` });
+    if (!on.includes("flashcards")) await s.host.disable("flashcards");
+    before(store, "flashcards", versions.flashcards);
+    if (on.includes("study")) {
+      await s.host.install((await s.host.index()).find((e) => e.id === "study")!);
+      before(store, "study", versions.study);
+      const manifest = JSON.parse(store.read("ext:a1:study")!).manifest;
+      s.host.installed.get("study")!.manifest = { ...manifest, parts: {} };
+      await s.host.enable("study");
+    }
+    const kept = JSON.stringify(s.server.state.records);
+    await store.refresh();
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox, autoUpdate: true });
+    await again.load();
+    await vi.waitFor(() => expect(again.states().find((e) => e.id === "flashcards")!.manifest.partOf).toBe("study"));
+    await new Promise((r) => setTimeout(r, 50));
+    const state = (id: string) => { const e = again.states().find((e) => e.id === id); return e ? [e.manifest.version, e.enabled, e.running, e.error] : null; };
+    return { ...s, store, again, kept, state };
+  }
+
+  it("brings Study on for a member who had Flashcards, with the same cards, and opens Cards the first time only", async () => {
+    const { server, again, kept, state, store } = await updated(["flashcards"]);
+    expect([state("study"), state("flashcards")]).toEqual([["0.2.0", true, true, null], ["0.2.0", true, true, null]]);
+    expect(JSON.stringify(server.state.records)).toBe(kept);
+    // Study's own token never reads notes: with that scope it could not
+    // write tasks or events while notes are end-to-end encrypted.
+    expect(scopesOf(server, "study")).not.toContain("read:notes");
+    expect(ownViews(store).map((v) => v.extensionId)).toEqual(["study"]);
+    expect([again.takeFirst("study"), again.takeFirst("study")]).toEqual(["flashcards", null]);
+    // Off means both, and the next check brings neither back.
+    await again.disable("study");
+    await again.autoUpdate(true);
+    expect([state("study")![1], state("flashcards")![1]]).toEqual([false, false]);
+    expect(JSON.stringify(server.state.records)).toBe(kept);
+  });
+
+  it("updates Study without a question where both were on, and asks where it was on alone", async () => {
+    const both = await updated(["flashcards", "study"]);
+    expect([both.state("study"), both.state("flashcards")]).toEqual([["0.2.0", true, true, null], ["0.2.0", true, true, null]]);
+    const ahead = await updated(["flashcards", "study"], { flashcards: "0.2.0", study: "0.2.0" });
+    expect(Object.keys(ahead.again.installed.get("study")!.manifest.parts)).toEqual(["flashcards"]);
+    await vi.waitFor(() => expect(ownViews(ahead.store).map((v) => v.extensionId)).toEqual(["study"]));
+    const alone = await updated(["study"]);
+    expect(alone.state("study")).toEqual(["0.1.9", true, true, null]);
+    expect(alone.state("flashcards")![1]).toBe(false);
+    const entry = (await alone.again.index()).find((e) => e.id === "study")!;
+    await alone.again.install(entry);
+    expect(alone.again.missingScopes("study")).toEqual(["read:notes"]);
+    await alone.again.grantScopes("study");
+    expect(alone.state("flashcards")).toEqual(["0.2.0", true, true, null]);
+    expect(JSON.stringify(alone.server.state.records)).toBe(alone.kept);
+  });
+
+  it("keeps a deck's course when its note is renamed, and its cards when the course is deleted", async () => {
+    const { again, server, store, cardId } = await updated(["flashcards"]);
+    const study = async (name: string, data: Record<string, unknown>, path = "") => again.viewAction("study", "study", name, data, path);
+    const text = async (id: string, path: string) => {
+      const div = document.createElement("div");
+      div.innerHTML = await again.renderView(id, id, path);
+      return div;
+    };
+    const course = (await study("save", { "f.name": "Bio" }, "new")).path;
+    expect((await study("move_deck", { course }, `deck/${NOTE}`)).path).toBe("ext/flashcards");
+    await study("save", { "f.name": "Biology" }, `${course}/edit`);
+    await server.fetch(`https://s/api/v1/pages/${NOTE}`, { method: "PATCH", body: JSON.stringify({ title: "Enzymes" }) });
+    await store.refresh();
+    const headings = async () => [...(await text("flashcards", "")).querySelectorAll("h2, li strong")].map((el) => el.firstChild!.textContent!.trim());
+    expect(await headings()).toEqual(["Biology", "Enzymes"]);
+    expect((await text("study", course)).querySelector("h2")!.textContent).toContain("Cards");
+    const stability = () => server.state.records.find((r: any) => r.id === cardId())!.data.stability;
+    const card = stability();
+    await study("delete_course", { value: course }, course);
+    expect(await headings()).toEqual(["Enzymes"]);
+    expect(card).toBeGreaterThan(0);
+    expect(stability()).toBe(card);
+    await expect(again.call("word-count", "records.list", ["flashcards/cards"])).rejects.toThrow();
+  });
 });
 
 describe("flashcards extension", () => {

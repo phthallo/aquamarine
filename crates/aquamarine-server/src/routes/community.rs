@@ -115,13 +115,26 @@ fn folder_of(raw: &Value) -> Option<String> {
     safe_path(trimmed).then(|| format!("{trimmed}/"))
 }
 
+/// The names the manifest's AI tools have, such as `recipes_import`.
+fn tool_names(id: &str, manifest: &Value) -> Vec<String> {
+    let prefix = id.replace('-', "_");
+    let tools = manifest.get("tools").and_then(Value::as_array);
+    tools.map_or_else(Vec::new, |tools| {
+        let name = |t| format!("{prefix}_{}", text(t, "name"));
+        tools.iter().map(name).collect()
+    })
+}
+
 /// The entries of an index, each with its manifest when `manifest` finds
-/// one. Entries the app would refuse are left out.
+/// one. Entries the app would refuse are left out. A part of another entry
+/// (`partOf`) comes with that one, whose entry says what both reach and add.
 fn entries(index: &Value, manifest: impl Fn(&str) -> Option<Value>) -> Vec<Entry> {
     let Some(list) = index.as_array() else {
         return Vec::new();
     };
-    list.iter()
+    let (parts, list): (Vec<&Value>, Vec<&Value>) =
+        list.iter().partition(|raw| !text(raw, "partOf").is_empty());
+    list.into_iter()
         .filter_map(|raw| {
             let id = text(raw, "id");
             let name = text(raw, "name");
@@ -132,24 +145,26 @@ fn entries(index: &Value, manifest: impl Fn(&str) -> Option<Value>) -> Vec<Entry
             let screenshot = Some(text(raw, "screenshot"))
                 .filter(|s| safe_path(s) && s.to_ascii_lowercase().ends_with(".png"));
             let found = manifest(&folder).unwrap_or(Value::Null);
-            let tool_prefix = id.replace('-', "_");
+            let mut scopes = strings(&found, "scopes");
+            let mut tools = tool_names(&id, &found);
+            for part in parts.iter().filter(|part| text(part, "partOf") == id) {
+                let found = folder_of(part).and_then(|folder| manifest(&folder));
+                let found = found.unwrap_or(Value::Null);
+                for scope in strings(&found, "scopes") {
+                    if !scopes.contains(&scope) {
+                        scopes.push(scope);
+                    }
+                }
+                tools.extend(tool_names(&text(part, "id"), &found));
+            }
             Some(Entry {
-                scopes: strings(&found, "scopes"),
+                scopes,
+                tools,
                 capture: text(&found, "capture"),
                 choices: found
                     .pointer("/scopeChoices/options")
                     .and_then(Value::as_array)
                     .map(|options| options.iter().map(|o| text(o, "label")).collect())
-                    .unwrap_or_default(),
-                tools: found
-                    .get("tools")
-                    .and_then(Value::as_array)
-                    .map(|tools| {
-                        tools
-                            .iter()
-                            .map(|t| format!("{tool_prefix}_{}", text(t, "name")))
-                            .collect()
-                    })
                     .unwrap_or_default(),
                 id,
                 name,
