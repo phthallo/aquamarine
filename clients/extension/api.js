@@ -5,8 +5,10 @@
 const ext = globalThis.browser ?? globalThis.chrome;
 
 // Today, tasks, captures (which write:tasks covers), reading preferences,
-// clipped pages (write:notes) and the Task tab.
-const SCOPES = [ "read:workspace", "read:tasks", "write:tasks", "read:calendar", "read:routines", "write:notes", "browser:tasks" ];
+// pages, text and pictures from the browser (write:notes and Saved's records)
+// and the Task tab.
+const SCOPES = [ "read:workspace", "read:tasks", "write:tasks", "read:calendar", "read:routines", "write:notes", "write:extensions:saved", "browser:tasks" ];
+const NEWER_SCOPES = [ "write:extensions:saved", "browser:tasks" ];
 // The server that refused browser:tasks, being older than browser tasks.
 let olderServer = "";
 
@@ -76,7 +78,7 @@ const AquamarineApi = {
   githubDevice(server) { return this.unauthenticated(server, "POST", "/session/github/device", { device_name: "Browser extension" }); },
   async githubToken(server, deviceCode, account) {
     const ask = (scopes) => this.unauthenticated(server, "POST", "/session/github/token", { device_code: deviceCode, device_name: "Browser extension", scopes, account_id: account || undefined });
-    const older = SCOPES.filter((scope) => scope !== "browser:tasks");
+    const older = SCOPES.filter((scope) => !NEWER_SCOPES.includes(scope));
     if (olderServer === server) return ask(older);
     try {
       return await ask(SCOPES);
@@ -101,26 +103,72 @@ const AquamarineApi = {
   today() { return this.request("GET", "/today"); },
   capture(text, source = "extension") { return this.send("/captures", { text, source }); },
   createTask(attrs) { return this.send("/tasks", attrs); },
-  // The server reads the page (POST /web/clip) and saves its article as a
-  // note in the "Saved" folder, marked untrusted, with the address it came from.
-  clip(url) { return this.send("/web/clip", { url }); },
+  // Keeps a page in Saved: its text, a line in today's note and an item.
+  // Without `html` the server reads the page as a visitor.
+  savePage({ url, title, html }, task) { return this.send("/web/clip", { url, title, html }, task); },
+  addEntry(text, task) { return this.send("/journal", { text, written_at: new Date().toISOString() }, task); },
 
   // A capture made while the server is unreachable or failing, or while
   // signed out after a rejected token, waits in `outbox` and answers null. `flush` sends the waiting ones, oldest first.
   // Only the background worker flushes, so one entry is never sent twice at
   // once. The client id makes a resend of a capture the server already took
-  // answer the first one instead of making it again.
-  async send(path, attrs) {
-    const body = { ...attrs, id: crypto.randomUUID() };
+  // answer the first one instead of making it again. `task`: what an older
+  // server gets of a page or an entry.
+  async send(path, attrs, task) {
+    const entry = { path, body: { ...attrs, id: crypto.randomUUID() }, ...(task && { task }) };
     try {
-      return await this.request("POST", path, body);
+      return await this.deliver(entry);
     } catch (e) {
       if (!this.later(e)) throw e;
       const { server, account } = await this.settings();
       const { outbox = [] } = await ext.storage.local.get([ "outbox" ]);
-      await ext.storage.local.set({ outbox: [ ...outbox, { server, account, path, body } ] });
+      const keep = (body) => ext.storage.local.set({ outbox: [ ...outbox, { server, account, ...entry, body } ] });
+      const { html, ...rest } = entry.body;
+      // Without the page's text when the storage is full.
+      await keep(entry.body).catch((full) => { if (!html) throw full; return keep(rest); });
       return null;
     }
+  },
+
+  // The server says first whether notes are encrypted. Then it gets nothing,
+  // and an open Aquamarine tab takes the page or the entry.
+  async deliver({ path, body, task }) {
+    if (!task) return this.request("POST", path, body);
+    const { server, account } = await this.settings();
+    const here = `${server}|${account}`;
+    let encrypted;
+    try {
+      ({ encrypted } = await this.request("POST", "/web/clip/check"));
+    } catch (e) {
+      if (e.status === 404 || e.status === 405) {
+        await ext.storage.local.set({ encrypted: "" });
+        return this.deliverToOlder(path, body, task);
+      }
+      if (!this.later(e) || (await ext.storage.local.get([ "encrypted" ])).encrypted !== here) throw e;
+      encrypted = true;
+    }
+    await ext.storage.local.set({ encrypted: encrypted ? here : "" });
+    return encrypted ? this.handToTab(server, account, body) : this.request("POST", path, body);
+  },
+  async deliverToOlder(path, { id, url }, task) {
+    if (path === "/web/clip") {
+      try {
+        return await this.request("POST", path, { id, url });
+      } catch (e) {
+        if (e.status !== 404) throw e;
+      }
+    }
+    return this.request("POST", "/tasks", { ...task, id });
+  },
+  // from_browser.ts in the app listens.
+  async handToTab(server, account, { id, url, text }) {
+    const tabs = await ext.tabs.query({ url: `${new URL(server).protocol}//${new URL(server).hostname}/*`, discarded: false });
+    for (const tab of tabs) {
+      if (tab.url?.split(/[?#]/)[0].replace(/\/$/, "") !== `${server}/${account}/app`) continue;
+      const [ answer ] = await ext.scripting.executeScript({ target: { tabId: tab.id }, func: handOver, args: [ { id, account, url: url ?? null, text: text ?? null } ] }).catch(() => []);
+      if (answer?.result) return { id };
+    }
+    throw Object.assign(new Error("Notes are encrypted. Open Aquamarine in a tab, then try again."), { code: "no_tab" });
   },
   later(e) { return e.message === "unreachable" || e.message === "unauthorized" || e.status >= 500 || e.status === 429; },
   async waiting() {
@@ -130,17 +178,23 @@ const AquamarineApi = {
   // Sends only the entries made for the server and workspace now chosen, so
   // they never go to another one; the rest wait until it is chosen again.
   // Stops at the first entry that cannot be sent yet. An entry the server
-  // refuses is dropped, as sending it again would fail the same way.
+  // refuses is dropped, as sending it again would fail the same way, but one
+  // that waits for an open tab or for a new sign-in stays.
   async flush() {
     const { server, account } = await this.settings();
+    const waits = new Set();
     for (;;) {
       const { outbox = [] } = await ext.storage.local.get([ "outbox" ]);
-      const entry = outbox.find((e) => e.server === server && e.account === account);
+      const entry = outbox.find((e) => e.server === server && e.account === account && !waits.has(e.body.id));
       if (!entry) return;
       try {
-        await this.request("POST", entry.path, entry.body);
+        await this.deliver(entry);
       } catch (e) {
         if (this.later(e) || e.message === "not_connected") throw e;
+        if (e.code === "no_tab" || (entry.task && e.status === 403)) {
+          waits.add(entry.body.id);
+          continue;
+        }
       }
       const { outbox: now = [] } = await ext.storage.local.get([ "outbox" ]);
       await ext.storage.local.set({ outbox: now.filter((e) => e.body.id !== entry.body.id) });
@@ -187,6 +241,15 @@ const AquamarineApi = {
     await ext.action.setTitle({ title });
   }
 };
+
+// Runs in the Aquamarine tab.
+function handOver(sent) {
+  return new Promise((resolve) => {
+    addEventListener("message", (event) => { if (event.data?.aquamarineTook === sent.id) resolve(true); });
+    setTimeout(() => resolve(false), 3000);
+    postMessage({ aquamarineCapture: sent }, location.origin);
+  });
+}
 
 globalThis.AquamarineApi = AquamarineApi;
 globalThis.ext = ext;

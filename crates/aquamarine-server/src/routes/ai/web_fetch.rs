@@ -14,7 +14,7 @@ use crate::outbound::{self, Unusable};
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REDIRECTS: usize = 3;
 /// Bytes read from a page after decompression. The rest is left unread.
-const MAX_BYTES: u64 = 1_000_000;
+pub(crate) const MAX_BYTES: u64 = 1_000_000;
 /// For a page's picture, which the client waits for with the page.
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(5);
 const PICTURE_BYTES: u64 = 5_000_000;
