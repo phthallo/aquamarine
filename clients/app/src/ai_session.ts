@@ -971,7 +971,7 @@ export class AiSession {
   // the ones after it.
   async applyWaiting() {
     const { store } = this;
-    if (this.applying || !store.aiEnabled || !store.holdsNotesKey) return;
+    if (this.applying || !store.holdsNotesKey) return;
     this.applying = true;
     const generation = store.generation;
     const here = this.fromHere();
