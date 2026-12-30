@@ -140,7 +140,7 @@ Each row has a menu "<name> actions" with "Run now", "Edit", "Resume" (for a wor
 
 **What changed here.** A workflow's run has the tool `changes_since`, which gives the notes, tasks, events or extension records that changed since the workflow's last run that ended well, one kind a call (`ai/changes_since.rs`).
 
-- A note has its new and changed lines, each after its heading, and the number of lines that went. When the text from then isn't kept, it gives more than changed, never less. A deleted record has its id and title; a note deleted for good has its id only.
+- A note has its new and changed lines, each after its heading, and the number of lines that went. When the text from then isn't kept, it gives more than changed, never less. A deleted record has its id and title; a note deleted for good, and a record that a public form filled in, has its id only. What came from outside the workspace marks the run as having read outside text, also when it is deleted.
 - A record that the run may not read isn't named or counted. End-to-end encrypted ones are left out, and the answer says how many.
 - The server keeps the place for each workflow and kind. It is the run's start, and moves only as the run ends well, so a failed or stopped run reads the same again. An answer too long for one call has the rest under `next`; what a run didn't ask for comes in the next run.
 - The first run, and one whose place is older than the 90 days of changes kept, is told to read with the list tools.

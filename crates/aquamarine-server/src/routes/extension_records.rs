@@ -1168,7 +1168,7 @@ pub(crate) async fn destroy(
         tags::remove_all(conn, RECORD, id).await?;
         let gone: Option<(String, String, Option<String>)> = sqlx::query_as(
             "DELETE FROM extension_records WHERE id = $1 RETURNING extension_id, collection, \
-             CASE WHEN ciphertext IS NULL THEN data END",
+             CASE WHEN ciphertext IS NULL AND NOT untrusted THEN data END",
         )
         .bind(id)
         .fetch_optional(&mut *conn)

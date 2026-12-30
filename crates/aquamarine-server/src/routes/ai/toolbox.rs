@@ -776,7 +776,8 @@ impl Outside {
         read.services = sqlx::query_scalar(
             "SELECT DISTINCT o.outside_from FROM unnest($2::uuid[]) record \
              CROSS JOIN LATERAL outside_text_from($1, record) AS o (outside_from) \
-             WHERE o.outside_from IS NOT NULL",
+             WHERE o.outside_from IS NOT NULL \
+             UNION SELECT outside_from FROM deleted_outside WHERE account_id = $1 AND record_id = ANY($2)",
         )
         .bind(account)
         .bind(ids)

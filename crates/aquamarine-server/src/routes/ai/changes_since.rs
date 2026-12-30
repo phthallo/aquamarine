@@ -299,7 +299,10 @@ pub(super) async fn answer(
                 ids.push(record.id);
                 changes.push(value);
             }
-            Given::Deleted(value) => deleted.push(value),
+            Given::Deleted(value) => {
+                ids.push(record.id);
+                deleted.push(value);
+            }
             Given::Sealed => sealed += 1,
             Given::Hidden => {}
         }
@@ -506,7 +509,13 @@ async fn note(
     if archived {
         return Ok(match record.created {
             true => Given::Hidden,
-            false => Given::Deleted(gone(record.id, Some(title))),
+            false => {
+                let mut value = gone(record.id, Some(title));
+                if marked_untrusted(&body) {
+                    value["untrusted"] = json!(true);
+                }
+                Given::Deleted(value)
+            }
         });
     }
     let mut out = json!({
