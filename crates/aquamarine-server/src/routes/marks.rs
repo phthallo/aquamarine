@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::ai::etiquette::VIEW_LEASE;
 use super::ai::moved_dates::SHOWN;
+use super::ai::sealed_changes::SEALED;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
 use crate::{ApiError, AppState, preferences, time};
@@ -123,7 +124,7 @@ async fn index(
         "WITH marked AS (SELECT a.id, a.status, a.tool, a.summary, \
          CASE WHEN $10 OR a.status = 'proposed' THEN a.arguments ELSE '{{}}'::jsonb END AS arguments, \
          CASE WHEN $10 OR a.status = 'proposed' THEN a.undo END AS undo, \
-         a.depends_on, a.ai_run_id, a.applied_at, COALESCE(a.applied_at, a.created_at) AS at, \
+         {SEALED} AS sealed, a.depends_on, a.ai_run_id, a.applied_at, COALESCE(a.applied_at, a.created_at) AS at, \
          (a.status = 'applied' AND a.applied_at <= $5) IS TRUE AS seen, {WRITER} \
          FROM ai_actions a {WRITER_JOINS} \
          WHERE {BY_OTHERS} AND ((a.tool LIKE $3 AND {TARGET_ID} = $4) \
@@ -180,7 +181,7 @@ async fn index(
             .map(|u| u["attrs"]["body"].clone())
             .unwrap_or(Value::Null);
         let depends_on: Vec<Uuid> = row.try_get("depends_on")?;
-        marks.push(json!({
+        let mut mark = json!({
             "id": row.try_get::<Uuid, _>("id")?.to_string(),
             "run_id": row.try_get::<Option<Uuid>, _>("ai_run_id")?.map(|r| r.to_string()),
             "kind": if status == "proposed" { "suggestion" } else { "change" },
@@ -197,7 +198,12 @@ async fn index(
                 "kind": row.try_get::<String, _>("writer_kind")?,
                 "name": row.try_get::<Option<String>, _>("writer_name")?,
             },
-        }));
+        });
+        // What the change says, which the app opens in its place.
+        if let Some(sealed) = row.try_get::<Option<Value>, _>("sealed")? {
+            mark["sealed"] = sealed;
+        }
+        marks.push(mark);
     }
     Ok(Json(json!({
         "seen_at": since.map(|s| time::json(s, ctx.zone)),

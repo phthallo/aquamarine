@@ -3,6 +3,7 @@
 //! that no start of the app loads it. Values are JSON; input that can't be
 //! read finds nothing.
 use aquamarine_core::browser_task::{self, driver::Driver, results, turn};
+use aquamarine_core::note_agents::passes;
 use serde_json::{Value, json};
 use wasm_bindgen::JsError;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -53,4 +54,19 @@ pub fn browser_task_shorten(transcript: &str) -> String {
 pub fn browser_task_place(body: &str, title: &str, cards: &str) -> String {
     let cards: Vec<String> = serde_json::from_str(cards).unwrap_or_default();
     results::place(body, title, &cards).unwrap_or_default()
+}
+
+/// `passes::over`: what a notes agent's rule pass `tool` proposes over the
+/// notes this app opened (device_passes.ts), `opened` being a
+/// `passes::Opened`. Answers an array of `passes::Proposal`.
+#[wasm_bindgen]
+pub fn note_pass(tool: &str, opened: &str) -> String {
+    let opened = serde_json::from_str(opened).unwrap_or_default();
+    json!(passes::over(tool, opened)).to_string()
+}
+
+/// `passes::replace_line`: fails with why the line can't be changed.
+#[wasm_bindgen]
+pub fn note_replace_line(body: &str, line: &str, text: &str) -> Result<String, JsError> {
+    passes::replace_line(body, line, text).map_err(JsError::new)
 }

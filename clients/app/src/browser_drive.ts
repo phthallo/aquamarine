@@ -13,7 +13,7 @@ import { providerUsable } from "./device_workflows";
 import type { Store } from "./store";
 import { webLocks } from "./store/shared";
 import type { AiRun, BrowserTask, DeviceTool } from "./types";
-import { wasmRuns } from "./wasm_runs";
+import { runsJson, wasmRuns } from "./wasm_runs";
 
 interface Sealed { id: string; ciphertext: string; key_version: number }
 interface Event { name: string; id?: string; sealed?: string }
@@ -166,7 +166,7 @@ class Drive {
 
   private async stepOnce(happened: Happened) {
     if (!this.driver) return;
-    const step: Step = JSON.parse(this.driver.step(JSON.stringify({ ...happened, connected: this.connected }), Date.now()));
+    const step: Step = JSON.parse(this.driver.step(runsJson({ ...happened, connected: this.connected }), Date.now()));
     const { pending } = this;
     for (const { name, data } of step.events) {
       pending.events.push(name === "pause" ? { name } : { name, ...(data.id && { id: data.id }), sealed: await encrypt(this.key, JSON.stringify(data), toTab(this.run)) });
@@ -261,7 +261,7 @@ class Drive {
     this.transcript = this.transcript.flatMap((m) => ("results" in m ? toolResultMessages(key.kind, m.results as Step["results"]) : [m]));
     const { system, tools }: { system: string; tools: DeviceTool[] } = JSON.parse(browser_task_offer());
     for (let failed = 0; ; failed++) {
-      const sent: Message[] = JSON.parse(browser_task_shorten(JSON.stringify(this.transcript)));
+      const sent: Message[] = JSON.parse(browser_task_shorten(runsJson(this.transcript)));
       const before = JSON.stringify(sent).length;
       try {
         const { turn, transcript } = await ask(system, tools, sent);

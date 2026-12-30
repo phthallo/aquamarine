@@ -13,6 +13,9 @@ import { isNote } from "../page_kind";
 import { UNSENT_NOTE, DAILY_FOLDER, DAILY_TEMPLATE, WEEKLY_FOLDER, WEEKLY_TEMPLATE, SYSTEM_FOLDER, MEMORY_TITLE, isLocal, renderTemplate, NOTE_READ_STALE, sameInstant } from "./shared";
 import { StorePages } from "./pages";
 
+// Written by the rules of sealed_edits.ts.
+const LINE_EDITS = new Set(["notes_add_results", "notes_replace_line"]);
+
 export abstract class StoreDaily extends StorePages {
   // Today's daily note: the one already on this device, else the server's.
   // It is made here, under the same folder and from the same template the
@@ -48,6 +51,18 @@ export abstract class StoreDaily extends StorePages {
       this.fail(e);
       return this.makeDailyPage(date);
     }
+  }
+
+  // Whether every note that this device has the key for is open here, once
+  // the notes still loading are. A note read before the key was here is
+  // locked, so those are read again.
+  async everyNoteOpen(): Promise<boolean> {
+    const generation = this._generation;
+    await this.allNotes();
+    await this._encryptedLoad;
+    const unopened = () => [...this.pages.values()].some((p) => !p.locked && (p.title == null || this._unopened.has(p)));
+    if (!this.stale(generation) && (unopened() || [...this.pages.values()].some((p) => p.locked))) await this.loadEncryptedBodies(generation);
+    return !this.stale(generation) && this.holdsNotesKey && !unopened();
   }
 
   protected current(generation: number) {
@@ -260,7 +275,7 @@ export abstract class StoreDaily extends StorePages {
       const edited = withSection(page.body, arg("heading"), arg("text"));
       if (edited == null) throw new ApiError(422, "Not changed: the note no longer has that heading.", { final: true });
       body = edited;
-    } else if (action.tool === "notes_add_results") {
+    } else if (LINE_EDITS.has(action.tool)) {
       body = await (await import("../sealed_edits")).edited(action, page.body);
     } else {
       body = await this.added(action, page.body, title);

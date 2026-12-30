@@ -1,12 +1,10 @@
 // pdf.js (pdfjs-dist 6.5.438, pinned; Apache-2.0, which GPL-3.0 code may
 // include), loaded only when a PDF opens (script/bundle-size.mjs keeps it out
 // of startup). The legacy build runs on older WebViews, such as an e-ink
-// tablet's. Its worker is a hashed file of this build, never a CDN's:
-// the web app's policy allows a same-origin worker, while the desktop app's
-// (tauri.conf.json) allows only blob: workers, so there a blob module
-// imports the same file. The document is always given as bytes, already
+// tablet's. Its worker is a hashed file of this build, never a CDN's
+// (workers.ts). The document is always given as bytes, already
 // decrypted on this device, so pdf.js fetches nothing.
-import { inTauri } from "../platform";
+import { startWorker } from "../workers";
 // Static, so the address stays in this lazy chunk: as a dynamic import the
 // tiny module would be merged into a chunk loaded at startup.
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
@@ -16,17 +14,6 @@ export type PdfDocument = import("pdfjs-dist").PDFDocumentProxy;
 export type PdfPage = import("pdfjs-dist").PDFPageProxy;
 
 let loading: Promise<{ pdfjs: PdfJs; worker: Worker }> | null = null;
-
-function startWorker(url: string): Worker {
-  const absolute = new URL(url, document.baseURI).href;
-  if (!inTauri()) return new Worker(absolute, { type: "module" });
-  const blob = new Blob([`import ${JSON.stringify(absolute)};`], { type: "text/javascript" });
-  const blobUrl = URL.createObjectURL(blob);
-  const worker = new Worker(blobUrl, { type: "module" });
-  // The worker has read the blob by the time it runs its first message.
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-  return worker;
-}
 
 export function loadPdfJs() {
   loading ??= (import("pdfjs-dist/legacy/build/pdf.min.mjs") as Promise<PdfJs>).then((pdfjs) => {

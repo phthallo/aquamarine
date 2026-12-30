@@ -1,7 +1,7 @@
 //! The rule passes of the notes agents (G16-G21 in the agents plan): no
 //! model, only the note's own text. The server runs them for notes it can
-//! read (`routes/ai/rule_passes.rs`); the wasm build exports them so a
-//! device can run them on sealed notes.
+//! read (`routes/ai/rule_passes.rs`), and the member's app on sealed notes
+//! ([`passes::over`], in the wasm build).
 //!
 //! Every pass leaves code, quotes, headings and frontmatter alone, and
 //! never touches text inside a link.
@@ -12,6 +12,7 @@ pub(crate) mod inline;
 mod links;
 mod merge;
 mod overlap;
+pub mod passes;
 mod stale;
 mod task_link;
 mod templates;

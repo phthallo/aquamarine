@@ -1007,7 +1007,8 @@ export class Api {
   // Pauses the member's workflows of an extension they turned off.
   pauseExtensionWorkflows(extensionId: string) { return this.patch<void>(`/workflows/extensions/${encodeURIComponent(extensionId)}`, { enabled: false }); }
   // Device workflows whose time has come and that no device has claimed.
-  dueWorkflows() { return this.get<DueWorkflow[]>("/workflows/due"); }
+  // `had`: the runs of rule passes to leave out, where this device can run them.
+  dueWorkflows(had?: string[]) { return this.get<DueWorkflow[]>(`/workflows/due${had ? `?passes=1&had=${had.join(",")}` : ""}`); }
   // 409 when another device claimed it first or it is no longer due.
   // `run_id`: that of the run the member asked for, null for a due start.
   claimWorkflow(id: string) { return this.post<{ id: string; run_id?: string | null; since: string | null; device_context?: DeviceContextReach | null }>(`/workflows/${id}/claim`); }

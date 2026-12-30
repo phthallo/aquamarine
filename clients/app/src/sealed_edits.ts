@@ -7,8 +7,18 @@ import { wasmRuns } from "./wasm_runs";
 
 const text = (action: AiAction, key: string) => { const value = action.arguments[key]; return typeof value === "string" ? value : ""; };
 
+// The rule's own words say why a line can't be changed.
+function line(write: () => string): string {
+  try {
+    return write();
+  } catch (e) {
+    throw new ApiError(422, (e as Error).message, { final: true });
+  }
+}
+
 export async function edited(action: AiAction, body: string): Promise<string> {
-  const { browser_task_place } = await wasmRuns();
+  const { browser_task_place, note_replace_line } = await wasmRuns();
+  if (action.tool === "notes_replace_line") return line(() => note_replace_line(body, text(action, "line"), text(action, "text")));
   const placed = browser_task_place(body, text(action, "title"), JSON.stringify(action.arguments.cards ?? []));
   if (!placed) throw new ApiError(422, "Not added: the canvas could not be read.", { final: true });
   return placed;
