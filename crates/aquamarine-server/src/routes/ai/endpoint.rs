@@ -40,7 +40,7 @@ use super::actions::{self, ActionStatus};
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes, handoff};
-use super::{clock_words, context, existing_records, left_off, runs, toolbox};
+use super::{clock_words, context, corrections, existing_records, left_off, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
 use crate::changes::{self, Maker};
 use crate::key_ring::KeySource;
@@ -1648,6 +1648,9 @@ const SEALED_BURST: &str = "Nothing was changed. You made many changes in a shor
 const SEALED_SUGGESTION: &str = "Nothing was changed. This data is end-to-end encrypted, and a \
     change that waits for the person would be kept here as readable text. Ask the person to make \
     the change, or to let you change this data.";
+/// Names nothing, as the token may not reach what the refusal was about.
+const REFUSED_BEFORE: &str = "Nothing was changed. The person doesn't want this suggestion, so \
+    don't make it again.";
 const SUGGESTED_PASSWORD: &str = "Nothing was changed. A suggestion can't hold a password. \
     Suggest publishing without it, and ask the person to set the password.";
 const WAITING: &str = "Nothing has changed yet. This change waits for the person to accept it in \
@@ -1721,6 +1724,10 @@ async fn suggest(
         return workspace::reply(Err(error));
     }
     let args = Value::Object(fields.clone());
+    let by = (ws.account_id, caller.user.id);
+    if corrections::was_refused(&mut tx, by, (tool, &args, &summary)).await? {
+        return refused(REFUSED_BEFORE);
+    }
     let proposed = ActionStatus::Proposed;
     let id = record(&mut tx, caller, &tool.name, args, &summary, proposed).await?;
     sqlx::query("SAVEPOINT suggestion")

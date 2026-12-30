@@ -11,6 +11,7 @@
 mod export;
 
 use aquamarine_core::api::crash;
+use aquamarine_core::corrections;
 use aquamarine_core::dates::{
     DateOrder, DatePhrase, daily_title_matches, day_patterns, intent, phrases, run_line,
 };
@@ -340,6 +341,33 @@ pub fn daily_notes_on(query: &str, order: &str, titles: &str) -> Vec<u32> {
         .filter(|(title, _)| daily_title_matches(title, &patterns))
         .map(|(_, i)| i)
         .collect()
+}
+
+/// `corrections::refused` for suggest_subject.ts, all but the last as JSON:
+/// the refusals of the note and those elsewhere, the suggestion, and the
+/// texts of the note beside it. What can't be read was not refused.
+#[wasm_bindgen]
+pub fn correction_refused(rows: &str, elsewhere: &str, proposed: &str, others: &str) -> bool {
+    let list = |text: &str| -> Vec<corrections::Refused> {
+        serde_json::from_str(text).unwrap_or_default()
+    };
+    let Ok(proposed) = serde_json::from_str(proposed) else {
+        return false;
+    };
+    let others: Vec<String> = serde_json::from_str(others).unwrap_or_default();
+    corrections::refused(&list(rows), &list(elsewhere), &proposed, &others)
+}
+
+/// `corrections::asks_for` for sealed_corrections.ts, with the proposal as JSON.
+#[wasm_bindgen]
+pub fn correction_asked(typed: &str, proposed: &str) -> bool {
+    serde_json::from_str(proposed).is_ok_and(|p| corrections::asks_for(typed, &p))
+}
+
+/// `corrections::names_differ` for suggest_subject.ts.
+#[wasm_bindgen]
+pub fn names_differ(a: &str, b: &str) -> bool {
+    corrections::names_differ(a, b)
 }
 
 /// The places in `open`, the titles of open tasks, one per line, of those that

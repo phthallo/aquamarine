@@ -1187,8 +1187,8 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
   return (
     <section class="needs-card" data-need data-question={id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={(el) => { setCard(el); keyed(key)(el); }}>
       <p class="needs-from">{askerOf(q)} asks</p>
-      <p class="needs-question" id={questionId}><Show when={about} fallback={title}>{(about) => <Named text={title} name={about().title} open={() => openAbout(store, props.go, about())} />}</Show></p>
-      <Show when={about && !title.includes(about.title)}><p class="needs-why"><Button variant="link" onClick={() => openAbout(store, props.go, about!)}>About {about!.title}</Button></p></Show>
+      <p class="needs-question" id={questionId}><Show when={about?.title ? about : null} fallback={title}>{(about) => <Named text={title} name={about().title} open={() => openAbout(store, props.go, about())} />}</Show></p>
+      <Show when={about?.title && !title.includes(about.title)}><p class="needs-why"><Button variant="link" onClick={() => openAbout(store, props.go, about!)}>About {about!.title}</Button></p></Show>
       <Show when={about?.shared}><p class="needs-why">Everyone here can read your answer.</p></Show>
       <Show when={!said() && gone()}>{(why) => <p class="needs-why" role="alert">{why()}</p>}</Show>
       <Show when={!said() && !gone() && reply.unsaved()}>{(full) => <p class="needs-why" role="alert">Not saved. {full().why}<Show when={full().page}>{(page) => <>{" "}<Button variant="link" onClick={() => props.go.go(`page/${page()}`)}>Open it</Button></>}</Show></p>}</Show>

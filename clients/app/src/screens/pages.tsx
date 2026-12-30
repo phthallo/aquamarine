@@ -66,7 +66,7 @@ function withSums(body: string) {
 import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { dismissedPeople, noteDecisions } from "../suggest_decisions";
+import { dismissedElsewhere, noteDecisions } from "../suggest_decisions";
 import { forgetDecision } from "../suggest_subject";
 import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
@@ -1272,7 +1272,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
   const decisions = noteDecisions(props.store, props.pageId);
   // A person dismissed in another note is hidden here too, so listed when
   // this note names them.
-  const people = dismissedPeople(props.store);
+  const people = dismissedElsewhere(props.store);
   const fromOthers = () => {
     const here = new Set(decisions().map((d) => d.id));
     return people().filter((d) => !here.has(d.id) && d.data?.about?.names?.some((n) => namedIn(props.body, n)));

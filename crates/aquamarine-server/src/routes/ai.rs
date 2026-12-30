@@ -22,6 +22,7 @@ pub(crate) mod change_titles;
 mod checks;
 mod clock_words;
 mod context;
+pub(crate) mod corrections;
 mod decision;
 pub mod endpoint;
 pub(crate) mod etiquette;
@@ -99,6 +100,7 @@ pub fn router() -> Router<AppState> {
         .merge(actions::router())
         .merge(left_off::router())
         .merge(member_questions::router())
+        .merge(corrections::router())
         .merge(browser::router())
         .merge(ask::router())
         .merge(suggestions::router())

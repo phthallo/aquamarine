@@ -12,6 +12,7 @@ use aquamarine_core::agent::{
     Call, DECLINED, Turn, anthropic_turn, cache_through_openrouter, drop_thinking, is_openrouter,
     now_line, openai_turn, request_body, tool_result_messages, user_message, written_line,
 };
+use aquamarine_core::corrections::asks_for;
 use aquamarine_core::failure::{self, Failure as RunFailure};
 use aquamarine_core::labels::{self, Kind, Rule, Sink, Verdict};
 use aquamarine_core::markdown::{KnownImages, title_without_new_images, without_new_images};
@@ -53,8 +54,8 @@ use super::workspace::found::conversations;
 use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
-    actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
-    meeting_notes, member_memory, member_rules, near_tasks, relied, same_section, servers,
+    actions, ask, corrections, executor, existing_records, extension_tools, fixed_step, left_off,
+    mail, meeting_notes, member_memory, member_rules, near_tasks, relied, same_section, servers,
     sign_in_offer, step, whats_new, workspace,
 };
 use crate::ai_hours::Hours;
@@ -1212,6 +1213,19 @@ async fn end(
     };
     // One transaction, so a poll never sees the run finished with its prompt.
     let mut tx = pool.begin().await?;
+    let left_out: Option<i32> =
+        sqlx::query_scalar("SELECT jsonb_array_length(context -> $2) FROM ai_runs WHERE id = $1")
+            .bind(id)
+            .bind(LEFT_OUT)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+    let left_out = corrections::left_out(left_out.unwrap_or_default().unsigned_abs() as usize);
+    let reply = reply.map(|reply| match (left_out.as_str(), reply.trim_end()) {
+        ("", _) => reply,
+        (left_out, "") => left_out.to_string(),
+        (left_out, said) => format!("{said}\n\n{left_out}"),
+    });
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, \
@@ -5201,6 +5215,11 @@ async fn handle(
             false,
         ));
     }
+    if !seen.step
+        && let Some(told) = refused_before(conn, run, seen, tool, &args, &summary).await?
+    {
+        return Ok(result(&call.id, told, false));
+    }
     if effect != Effect::Unknown || off_hours {
         twins.extend(superseded(conn, run.id, &action_tool, &args).await?);
     }
@@ -5736,6 +5755,67 @@ async fn rule_to_weigh(
     .execute(&mut *conn)
     .await?;
     Ok(Some(answer))
+}
+
+/// The key in a run's context of the proposals it left out as the member had
+/// refused them, each as [`sources::hashed`] makes it.
+const LEFT_OUT: &str = "left_out";
+
+/// What a call is answered with when the member refused what it proposes, on
+/// whichever surface. What they ask for in this chat, in words that name it, is
+/// done. Where the words don't tell, the model says so by calling again.
+async fn refused_before(
+    conn: &mut PgConnection,
+    run: &Run,
+    seen: &mut Seen,
+    tool: &toolbox::Tool,
+    args: &Map<String, Value>,
+    summary: &str,
+) -> Result<Option<String>, ApiError> {
+    let by = (run.account_id, run.user_id);
+    let of = corrections::Of::tool(tool);
+    let Some(told) = corrections::told(conn, by, of, args, summary).await? else {
+        return Ok(None);
+    };
+    if !corrections::refused(conn, by, &told).await? {
+        return Ok(None);
+    }
+    let typed = run.workflow_id.is_none() && !unattended(&run.context);
+    let shared = Outside::of_context(&run.context).any() && capture(&run.context);
+    if typed && !shared && asks_for(&run.prompt, &told.of) {
+        return Ok(None);
+    }
+    let item = json!([told.of.key, told.of.about, told.of.fields]).to_string();
+    let item = sources::hashed(run.user_id, &sources::Key::new("", item));
+    let item = crate::auth::hex(&item);
+    let chat = typed && !capture(&run.context) && !seen.settling;
+    let again = chat && seen.left_out.contains(&item);
+    sqlx::query(
+        "UPDATE ai_runs SET context = jsonb_set(context, ARRAY[$2::text], \
+           (COALESCE(context -> $2, '[]') - $3) || CASE WHEN $4 THEN '[]' ELSE jsonb_build_array($3) END) \
+         WHERE id = $1 AND status = 'running'",
+    )
+    .bind(run.id)
+    .bind(LEFT_OUT)
+    .bind(&item)
+    .bind(again)
+    .execute(&mut *conn)
+    .await?;
+    if again {
+        return Ok(None);
+    }
+    seen.left_out.push(item);
+    let asked = match chat {
+        true => {
+            " Only if the person asks for exactly this in their last message, make the same call again."
+        }
+        false => "",
+    };
+    Ok(Some(format!(
+        "Left out: the person refused this before. Nothing changed. Don't propose it in other \
+         words. Another value or another thing is fine.{asked} The end of your answer says how \
+         many were left out, so don't mention it."
+    )))
 }
 
 /// How the result of a call starts when its change waits for the member.
@@ -6807,6 +6887,8 @@ struct Seen {
     settling: bool,
     /// The input of each `tasks_create` of the turn being answered.
     turn: Vec<Value>,
+    /// The proposals left out as [`refused_before`] has them.
+    left_out: Vec<String>,
     /// The member's rules, once a call needed them.
     rules: Option<member_rules::Rules>,
     /// The call is a step of a workflow, which no model made or can make again.

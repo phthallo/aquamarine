@@ -634,6 +634,7 @@ async fn update_once(
             super::facts::forget(&mut tx, account).await?;
         }
         super::facts::forget_collection(&mut tx, account, extension_id, collection).await?;
+        ai::corrections::forget_collection(&mut tx, account, (extension_id, collection)).await?;
     }
     rewrite_attached(
         &mut tx,
@@ -868,7 +869,10 @@ fn attached_sources(
 ) -> &'static [(&'static str, &'static str)] {
     match (extension_id, collection) {
         (CORE, "pages") => &[
-            ("suggestion_decisions", ""),
+            (
+                "suggestion_decisions",
+                " AND (page_id IS NOT NULL OR ciphertext IS NOT NULL)",
+            ),
             ("page_ai_comments", ""),
             ("ink", " AND target_kind IN ('page', 'task')"),
         ],

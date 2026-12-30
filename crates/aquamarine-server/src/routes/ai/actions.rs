@@ -23,8 +23,8 @@ use super::workspace::{
     self, SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions,
 };
 use super::{
-    agent, fact_doubts, fixed_step, line_changes, merges, old_instructions, require_ai_enabled,
-    toolbox, whats_new,
+    agent, corrections, fact_doubts, fixed_step, line_changes, merges, old_instructions,
+    require_ai_enabled, toolbox, whats_new,
 };
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
@@ -177,6 +177,10 @@ pub(super) struct Action {
 }
 
 impl Action {
+    pub(super) fn summary(&self) -> &str {
+        &self.summary
+    }
+
     /// The other half of a move.
     pub(super) fn other_half(&self) -> Option<Uuid> {
         self.moved_with
@@ -1261,6 +1265,8 @@ async fn decide_half<C: Controller>(
             if applied.is_ok() {
                 carry_siblings(conn, action, ctx.account.id, before).await?;
                 carry_suggestions(conn, action, ctx.account.id).await?;
+                let saved = reload(conn, action.id).await?;
+                corrections::accepted(conn, ctx.account.id, &saved).await?;
                 super::auto_offer::after_accept(conn, action.ai_run_id).await?;
             }
             applied
@@ -1271,9 +1277,19 @@ async fn decide_half<C: Controller>(
                 named_in(&summary, &ctx.account.preferences, time::today(ctx.zone))
             ))),
             None => {
+                // The member added a left-off item, and Undo has it wait again.
+                let added: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM left_off_items WHERE ai_action_id = $1)",
+                )
+                .bind(action.id)
+                .fetch_one(&mut *conn)
+                .await?;
                 let undone = executor::undo(conn, action, &ws).await;
                 if undone.is_ok() {
                     super::auto_offer::after_undo(conn, action.id).await?;
+                    if !added && says_plainly(conn, action, ctx.account.id).await? {
+                        corrections::keep(conn, ctx.account.id, action).await?;
+                    }
                 }
                 undone.map(|(events, kept)| {
                     left = kept;
@@ -2248,6 +2264,9 @@ async fn edit(
         Some(&ctx.session),
     )
     .await?;
+    if says_plainly(&mut tx, &action, ctx.account.id).await? {
+        corrections::edited(&mut tx, ctx.account.id, &action, &args).await?;
+    }
     let done = sqlx::query(&format!(
         "UPDATE ai_actions SET arguments = $2, summary = $3, updated_at = $4, depends_on = $5, \
          wait_reason = NULLIF(wait_reason, $6) \
@@ -2295,13 +2314,34 @@ async fn reject_action(
         let message = action.sends().map(|(_, s)| reply::IN_PROGRESS.of(s));
         return Err(Failure::Refused(message.unwrap_or(BEING_SAVED).into()));
     }
+    // First, as a skipped change can forget what it said.
+    let plain = says_plainly(conn, action, account).await?;
     skip(conn, action.id, account).await?;
+    if plain {
+        corrections::keep(conn, account, action).await?;
+    }
     old_instructions::keep(conn, action).await?;
     if !fact_doubts::keep(conn, account, action).await? {
         return Err(Failure::Refused(NOTE_READ_STALE.into()));
     }
     super::self_tuning::after_dismissal(conn, action.ai_run_id).await?;
     Ok(())
+}
+
+/// Whether the server may keep what `action` says: it writes to nothing that is
+/// end-to-end encrypted, and its run read nothing that is.
+async fn says_plainly(
+    conn: &mut PgConnection,
+    action: &Action,
+    account: Uuid,
+) -> Result<bool, ApiError> {
+    let sealed: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = $1 AND {READ_SEALED})"
+    ))
+    .bind(action.ai_run_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(!sealed && sealed_write(conn, action, account).await?.is_none())
 }
 
 /// Skips the waiting changes that call `server`, which is being
@@ -2431,6 +2471,7 @@ async fn reopen_action(
     if let Some(why) = line_changes::refused(conn, account, action).await? {
         return Err(Failure::Refused(why.into()));
     }
+    corrections::unkeep(conn, action.id).await?;
     old_instructions::unkeep(conn, action).await?;
     fact_doubts::unkeep(conn, account, action).await?;
     set_status(conn, action.id, ActionStatus::Proposed).await?;
