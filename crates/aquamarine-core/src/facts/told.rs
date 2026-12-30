@@ -11,7 +11,7 @@ use super::one_line;
 use super::period::{Period, Way, day, period};
 use super::read::{
     ACTIVITIES, DATED, Fact, Mention, OF_ACTIVITY, Reader, Subject, birthday, has, is_job, is_name,
-    key_of, plain, way, words,
+    is_school, key_of, plain, way, words,
 };
 use crate::memory::Line;
 
@@ -54,17 +54,83 @@ static I: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:I|[Mm]y)\b"));
 /// Someone who isn't named: "my brother", "Ana's boss".
 static SOMEONE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(?:my|his|her|their|our|\p{L}+['’]s)\s+(?:[\p{L}-]+\s+){0,2}?(?:brother|sister|sibling|mother|mum|mom|father|dad|parents?|son|daughter|kids?|child|children|wife|husband|partner|boyfriend|girlfriend|fianc[ée]e?|ex|friends?|flatmate|roommate|housemate|neighbou?rs?|colleagues?|cowork(?:er|ers)|boss|manager|team|client|teacher|uncle|aunt|cousin|nephew|niece|grand\p{L}+|\p{L}+-in-law|dog|cat|family|company)\b",
+        r"(?i)\b(?:my|his|her|their|our|\p{L}+['’]s)\s+(?:[\p{L}-]+\s+){0,2}?(?:brother|sister|sibling|mother|mum|mom|father|dad|parents?|son|daughter|baby|kids?|child|children|wife|husband|partner|boyfriend|girlfriend|fianc[ée]e?|ex|friends?|flatmate|roommate|housemate|neighbou?rs?|colleagues?|cowork(?:er|ers)|boss|manager|team|client|teacher|uncle|aunt|cousin|nephew|niece|grand\p{L}+|\p{L}+-in-law|dog|cat|family|company)\b",
+    )
+});
+/// "The brother of Ana".
+static OF_SOMEONE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:brother|sister|mother|father|parents?|son|daughter|baby|child|children|wife|husband|partner|friend|boss|colleague|cousin|aunt|uncle) of\b",
     )
 });
 /// What is over, or was so once.
 static OVER: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(?:left|leaving|leaves|quit|quitting|resigned|resigning|retired|stopped|stopping|ended|ending|finished|fired|laid off|let go|lost|sold|cancell?ed|dropped|gave up|ex|former|moved (?:out|away)|was (?:an?|at|in|on)|were)\b",
+        r"(?i)\b(?:left|leaving|leaves|quit|quitting|resigned|resigning|retired|stopped|stopping|ended|ending|finished|fired|laid off|let go|lost|sold|cancell?ed|dropped|gave up|ex|former|moved (?:out|away)|was (?:an?|at|in|on|the|due|made)|were|old|previous|earlier|childhood|grew up|raised|(?:is|are) over|expired|redundant|first job|sacked|last day|handed over|stepped down|fell through)\b",
     )
 });
-static PAST: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?i)\b(?:worked|lived|studied|commuted|went|played|trained)\b"));
+static PAST: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:worked|lived|studied|commuted|went|played|trained|had|spent|ran|took (?:an?|the|my)|missed|consulted|graduated)\b",
+    )
+});
+/// What isn't so yet, or was only for a visit or once.
+static NOT_SO: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:soon|next (?:week|month|year|spring|summer|autumn|fall|winter)|moving|decided|against|refused?|rejected|declined|turned down|appl(?:y|ied|ying)|interview|offer|looking (?:at|for)|favou?rite|hate|hates|avoid|avoids|skip|skips|instead of|visit(?:s|ed|ing)?|met|saw|toured|arrived|flight|hotel|holiday (?:house|home|flat)|trip|conference|customer|client|clients|guest|member of|hardly|train(?:s|ing) as|far from|half of|except|is off)\b",
+    )
+});
+/// What happens this once, and is no habit.
+static ONCE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:today|tonight|yesterday|once|this (?:morning|afternoon|evening|week|weekend))\b",
+    )
+});
+static ME: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:I|[Mm]y|me)\b"));
+/// Words of which a line has one when it says where someone lives, and so on.
+static HOME: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:home|house|flat|apartment|studio|address|place|live|lives|living|moved|relocated|settled|resid\w+)\b",
+    )
+});
+static WORK: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:work|works|working|job|hired|employ(?:s|ed|er)|joined|started (?:at|with|as|work|my)|start at|first day|contract|role|position|payroll|shifts?|desk|office)\b|(?i)(?:'m|\bam|'s|\bis) (?:now )?(?:an?|the) (?:[\p{L}-]+ ){1,3}(?:at|for|with)\b",
+    )
+});
+static STUDY: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:stud(?:y|ies|ying|ent)|enrol\w*|degree|course|class|classes|lectures?|semester|major|phd|masters?|bachelors?|freshman)\b",
+    )
+});
+static TEACHES: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)\b(?:teach\w*|lecturer|professor|give|gives)\b"));
+static GOES: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:my|go|goes|going|lifts?|trains?|training|swims?|swimming|climbs?|climbing|plays?|runs?|joined|signed up|work out|works out|membership|regular)\b",
+    )
+});
+static TO_WORK: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(?:work|office|job|commut\w+)\b"));
+/// What stands right before what someone works as.
+static AS: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?:\b(?:am|is|became|become|now)|'m|'s|\bas|\bpromoted to|\b(?:job|role|position|profession|title)(?: is)?:?)(?: (?:now|also|currently|still|an?|the|their|new|head|senior))* $",
+    )
+});
+static LEADS: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:leads?|leading|runs|running|led by|heads|heading|manages|managing|owns|in charge|responsible|took over|takes over|coordinates|coordinator)\b",
+    )
+});
+static DUE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:due|deadline|(?:ready|done|finished|complete|completed|delivered|handed in|in) by)\b",
+    )
+});
+/// What stands between a name and how it is: " is now", " went".
+const STAYS: &str = r"(?:'m|'s| am| is| are| has| have| been| gone| went| goes| got| stays| put| now| still| currently| finally| officially| just| also| already)+";
+const AWAY: &str = r"(?:away|leave|on leave|on holiday|on vacation|out of office|out of town|overseas|abroad|travelling|traveling)";
+
 static HAPPENED: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)\b(?:\p{L}{2,}ed|got|began|became|took|went|came|found|bought|made)\b")
 });
@@ -201,20 +267,33 @@ impl Told {
             _ => return None,
         };
         let before = &quote[..value_at];
-        if SOMEONE.is_match(before) || before.trim_end().ends_with(" from") {
+        // "Hobart is my brother's home", and not "I live in Hobart with him".
+        if SOMEONE.is_match(quote.split(" with ").next()?)
+            || SOMEONE.is_match(before)
+            || OF_SOMEONE.is_match(&quote)
+            || before.trim_end().ends_with(" from")
+        {
             return None;
         }
-        if !of_project
-            && relation != "birthday"
-            && (OVER.is_match(&self.text)
-                || PAST.is_match(&self.text) && !self.text.contains(" since "))
+        // Without the value, as a project can be "finished".
+        let rest = self.text.replacen(value, "", 1);
+        let over = || {
+            OVER.is_match(&rest.replace("finished by", "due"))
+                || NOT_SO.is_match(&rest)
+                || relation != "status" && PAST.is_match(&rest) && !rest.contains(" since ")
+        };
+        if relation != "birthday" && over()
+            || !self.says(relation, &rest, &quote, (value_at, value), &subject)
         {
             return None;
         }
         let mut key = None;
         let value = match relation {
             "lives_in" => is_name(bare(value), true).then(|| value.to_string())?,
-            "works_at" | "studies_at" => is_name(bare(value), false).then(|| value.to_string())?,
+            "works_at" => is_name(bare(value), false).then(|| value.to_string())?,
+            "studies_at" => {
+                (is_name(bare(value), false) && is_school(value)).then(|| value.to_string())?
+            }
             "job" => is_job(value).then(|| value.to_string())?,
             "goes_to" => {
                 let kind = KIND.find(&quote)?.as_str().to_lowercase();
@@ -298,6 +377,78 @@ impl Told {
             starts_on: period.start,
             ends_on: period.end,
         })
+    }
+
+    /// Whether the line has words for `relation`, about `subject` and not about
+    /// someone or something else in it. `rest` is the line without the value,
+    /// which is at `at` in the quote.
+    fn says(
+        &self,
+        relation: &str,
+        rest: &str,
+        quote: &str,
+        (at, value): (usize, &str),
+        subject: &Subject,
+    ) -> bool {
+        let before = &quote[..at];
+        let me = *subject == Subject::Writer;
+        let is = |pattern: String| Regex::new(&pattern).is_ok_and(|found| found.is_match(quote));
+        let name = |of: Option<&str>| of.map(|name| regex::escape(&plain(name)));
+        let who = match me {
+            true => Some("I".to_string()),
+            false => name(self.person()),
+        };
+        // Of "I" and a person, a line says it of whom it names last before the
+        // value, or first where the value comes before both.
+        let nearest = || {
+            let mine: Vec<usize> = ME.find_iter(quote).map(|found| found.start()).collect();
+            let named = self.person().map(plain).unwrap_or_default();
+            let theirs = quote.match_indices(&named).filter(|_| !named.is_empty());
+            let theirs: Vec<usize> = theirs.map(|(at, _)| at).collect();
+            let last = |all: &[usize]| all.iter().copied().filter(|one| *one < at).max();
+            let mine_is = match (last(&mine), last(&theirs)) {
+                (None, None) => theirs.is_empty() || !mine.is_empty() && mine[0] < theirs[0],
+                (mine, theirs) => mine > theirs,
+            };
+            mine_is == me
+        };
+        match relation {
+            "lives_in" => {
+                HOME.is_match(rest) && !rest.to_lowercase().contains("office") && nearest()
+            }
+            "works_at" => WORK.is_match(quote) && nearest(),
+            "job" => AS.is_match(before) && nearest(),
+            "studies_at" => STUDY.is_match(rest) && !TEACHES.is_match(rest) && nearest(),
+            "goes_to" => {
+                let joined = rest.contains("joined") || rest.contains("signed up");
+                GOES.is_match(rest) && (joined || !ONCE.is_match(rest)) && nearest()
+            }
+            "commutes_by" => TO_WORK.is_match(rest) && !ONCE.is_match(rest) && nearest(),
+            "habit_on" => !ONCE.is_match(rest) && nearest(),
+            "away" => who.is_some_and(|who| is(format!(r"\b{who}{STAYS} {AWAY}\b"))),
+            "birthday" => {
+                let of = match me {
+                    true => "[Mm]y".to_string(),
+                    false => format!("{}'s", who.unwrap_or_default()),
+                };
+                let who = if me { "I" } else { &of[..of.len() - 2] };
+                is(format!(
+                    r"\b{of} (?:\d+(?:st|nd|rd|th) |next )?birthday(?: is| on| falls|:|,|$)"
+                )) || is(format!(r"\b{who} was born\b"))
+                    || is(format!(r"\b{who} (?:has|celebrates) (?:his|her|their) birthday\b"))
+                    || !me && is(format!(r"\bbirthday of {who}\b"))
+            }
+            "led_by" => LEADS.is_match(rest) && !I.is_match(quote),
+            "due_on" => DUE.is_match(quote),
+            _ => name(self.project()).is_some_and(|project| {
+                let value = regex::escape(value) + "(?: now| again| today| for now)?(?:[.,;!]|$)";
+                is(format!(
+                    r"^(?:(?i:the|our|my|we|i|have|has|just|finally|put|and) )*{project}(?: project)?{STAYS} {value}"
+                )) || is(format!(
+                    r"^(?i:we|i)(?:'ve| have)?(?: just| finally)? put (?i:the |our |my )?{project}(?: project)? {value}"
+                ))
+            }),
+        }
     }
 
     /// `record`, where the quote names it and the value is something else.

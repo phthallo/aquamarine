@@ -451,7 +451,7 @@ pub(super) fn is_name(value: &str, place: bool) -> bool {
 const SCHOOL: &str = "university college school institute tafe academy uni polytechnic conservatorium \
     conservatory universiteit université universität hochschule";
 
-fn is_school(value: &str) -> bool {
+pub(super) fn is_school(value: &str) -> bool {
     let low = value.to_lowercase();
     let acronym = !value.contains(' ')
         && (2..=6).contains(&value.chars().count())
