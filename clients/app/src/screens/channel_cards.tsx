@@ -163,8 +163,9 @@ function CardRow(props: {
   const [replying, setReplying] = props.replying;
   let box: HTMLTextAreaElement | undefined, button: HTMLButtonElement | undefined;
   const send = async (text: string) => !long() && await props.reply(text.trim());
-  const title = () => (
-    <Show when={props.open} fallback={props.item.title}>{(open) => <Button variant="link" tone="quiet" onClick={() => open()()}>{props.item.title}</Button>}</Show>
+  // `lead` is in the link, as a button's words don't wrap with those before it.
+  const title = (lead = "") => (
+    <Show when={props.open} fallback={lead + props.item.title}>{(open) => <Button variant="link" tone="quiet" onClick={() => open()()}>{lead}{props.item.title}</Button>}</Show>
   );
   return (
     <li class="card-row" data-gone={props.gone ? "" : undefined}>
@@ -176,7 +177,7 @@ function CardRow(props: {
       <div class="card-text">
         <Show when={work()} fallback={<>
           <p class="card-main" id={id}>{props.item.plan!.text}</p>
-          <p>{props.many ? `${props.item.agent} in ` : ""}{title()}</p>
+          <p>{title(props.many ? `${props.item.agent} in ` : "")}</p>
           <p>Waits for: {props.item.plan!.reason}</p>
         </>}>{(work) => <>
           <p class="card-main" id={id} hidden={!props.many}>{title()}</p>
