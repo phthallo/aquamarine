@@ -1727,9 +1727,10 @@ The queue:
   running jobs, and releases the rest without spending an attempt, except
   `Ai::RunJob`, which it fails along with its run. When the database refuses
   that, the job keeps its claim and is failed like that of a dead server.
-  Meanwhile it goes on answering requests, for at least 3 seconds after
-  SIGTERM and for up to 8 while a request waits for its answer, since a proxy
-  sends to the old server for a moment during a deploy. Then it closes its
+  Meanwhile it goes on answering requests, for up to 8 seconds while a
+  request waits for its answer, and in production for at least 3 seconds
+  after SIGTERM, since a proxy sends to the old server for a moment during a
+  deploy. Then it closes its
   port and ends once the requests it has are answered.
 - Recurring slots are checked every 10 seconds. Each slot runs once across
   processes (`queue_recurring_runs`), and a slot missed while the server was

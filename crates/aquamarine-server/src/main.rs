@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use aquamarine_server::{
-    Config, app, check, close_streams, meaning, migrate, queue, sweep_files, warn_of_private_hosts,
-    warn_of_push_settings,
+    Config, app, check, close_streams, meaning, migrate, production, queue, sweep_files,
+    warn_of_private_hosts, warn_of_push_settings,
 };
 use axum::extract::Request;
 use axum::middleware::{Next, from_fn};
@@ -99,13 +99,14 @@ async fn run() -> Result<(), String> {
 const LINGER: Duration = Duration::from_secs(3);
 
 /// Waits for the signal to stop, and answers how long to linger after it:
-/// not after ctrl-c, which a person presses.
+/// not after ctrl-c, which a person presses, nor outside production, where
+/// no proxy is in front and a restart or a test waits for the end.
 async fn stop_signal() -> Duration {
     use tokio::signal::unix::{SignalKind, signal};
     if let Ok(mut terminate) = signal(SignalKind::terminate()) {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
-            _ = terminate.recv() => return LINGER,
+            _ = terminate.recv() => if production() { return LINGER },
         }
     } else {
         let _ = tokio::signal::ctrl_c().await;
