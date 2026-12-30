@@ -39,6 +39,7 @@ pub const CASES: &[Case] = &[
     case("sources/disconnected", disconnected),
     case("sources/section-again", section_again),
     case("sources/told-records-listed", told_listed),
+    case("sources/task-source", task_source),
 ];
 
 const PULL: &str = "https://github.com/mona/notes/pull/12";
@@ -1087,6 +1088,77 @@ fn slack_message_once(env: &Env) -> Outcome {
     run(search(), "Room for Priya", REPLY)?;
     waiting(&ws, "dismissed", 0)?;
     expect(&ws, "all runs", &[], &["Look at the login"])
+}
+
+/// A task says what it is from in the service's words, never the model's, and
+/// only about an item that the service told of. Disconnecting the service
+/// leaves the task as it is and forgets the rest.
+fn task_source(env: &Env) -> Outcome {
+    let (services, ws, servers, search) = searching(env)?;
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let told = |change: &Value, wanted: Value| match change["source"] == wanted {
+        true => Ok(()),
+        false => Err(format!("{change} is not from {wanted}")),
+    };
+    let lie = json!({
+        "title": "Help Sam", "about": [MESSAGE],
+        "source": { "service": "slack", "name": "Slack", "person": "Not Sam" },
+    });
+    services.run(
+        &ws,
+        &morning,
+        vec![search, vec![("tasks_create".to_string(), lie)]],
+    )?;
+    let slack = json!({
+        "service": "slack", "name": "Slack", "url": MESSAGE, "person": "Sam", "person_id": "U0SAM",
+        "person_unconfirmed": true, "place": "#studio", "date": "2025-12-21T20:46:40Z",
+        "date_kind": "sent", "channel_id": "C0STUDIO", "message_ts": "1766350000.000100",
+    });
+    let waits = waiting(&ws, "a message", 1)?;
+    told(&waits[0], slack.clone())?;
+    let id = waits[0]["id"].as_str().unwrap_or("");
+    let done = ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?.body;
+    let task = format!("/tasks/{}", done["result"]["id"].as_str().unwrap_or(""));
+    told(&ws.get(&task)?.body, slack.clone())?;
+
+    services.run(
+        &ws,
+        &morning,
+        vec![
+            servers.pulls(),
+            vec![adds("Review the login change", &[PULL])],
+        ],
+    )?;
+    let review = waiting(&ws, "a pull request", 1)?;
+    told(
+        &review[0],
+        json!({
+            "service": "github", "name": "GitHub", "url": PULL, "place": "mona/notes",
+            "kind": "pull_request", "number": 12,
+        }),
+    )?;
+    services.run(
+        &ws,
+        &morning,
+        vec![servers.pulls(), vec![adds("Look at ENG-5", &[ISSUE])]],
+    )?;
+    let two = waiting(&ws, "an issue nobody read", 2)?;
+    let unread = two.iter().find(|change| change["id"] != review[0]["id"]);
+    told(unread.unwrap_or(&Value::Null), Value::Null)?;
+
+    ws.delete(&format!("/ai/servers/{}", servers.slack))?.ok()?;
+    told(&ws.get(&task)?.body, slack)?;
+    let kept: Vec<String> = ws.env.scalar(
+        sqlx::query_scalar(
+            "SELECT array_agg(DISTINCT o.service::text) FROM ai_run_origins o \
+             JOIN ai_runs r ON r.id = o.ai_run_id WHERE r.account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    match kept == ["github"] {
+        true => Ok(()),
+        false => Err(format!("what was read of {kept:?} is kept")),
+    }
 }
 
 /// A workspace whose runs may search Slack, and the calls of such a search.

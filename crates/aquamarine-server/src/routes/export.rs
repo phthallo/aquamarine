@@ -188,6 +188,7 @@ enum Col {
     Clock,
     Texts,
     Ids,
+    Json,
 }
 
 fn columns(row: &PgRow, spec: &[(&str, Col)], zone: Tz) -> Result<Map<String, Value>, sqlx::Error> {
@@ -220,6 +221,7 @@ fn columns(row: &PgRow, spec: &[(&str, Col)], zone: Tz) -> Result<Map<String, Va
                     .map(Uuid::to_string)
                     .collect::<Vec<_>>()
             ),
+            Col::Json => json!(row.try_get::<Option<Value>, _>(name)?),
         };
         out.insert(name.to_string(), value);
     }
@@ -363,6 +365,7 @@ async fn export_json_value(
         ("assignee_id", Id),
         ("snoozed_until", At),
         ("blocked_by", Ids),
+        ("source", Json),
         ("completed_at", At),
         ("created_at", At),
     ];

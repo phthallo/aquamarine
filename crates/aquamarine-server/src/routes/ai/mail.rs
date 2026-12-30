@@ -340,6 +340,10 @@ pub(super) struct Newest {
     pub(super) subject: String,
     pub(super) body: String,
     pub(super) at: Option<NaiveDateTime>,
+    /// What the sender is called.
+    pub(super) name: Option<String>,
+    /// When Gmail got it, if the answer says.
+    pub(super) arrived: Option<NaiveDateTime>,
 }
 
 /// The newest message that the member did not write, or else their own.
@@ -355,6 +359,8 @@ pub(super) fn newest(thread: &Value) -> Option<Newest> {
         subject: text(sent, "subject"),
         body: text(sent, "plaintextBody"),
         at: message.at,
+        name: message.name,
+        arrived: arrived(sent),
     })
 }
 
@@ -371,12 +377,17 @@ pub(super) struct Sent {
     pub(super) arrived: Option<NaiveDateTime>,
 }
 
+/// The second in which Gmail got `message`.
+fn arrived(message: &Value) -> Option<NaiveDateTime> {
+    let at = &message["internalDate"];
+    let millis = at.as_i64().or_else(|| at.as_str()?.parse().ok())?;
+    DateTime::from_timestamp(millis.div_euclid(1_000), 0).map(|at| at.naive_utc())
+}
+
 /// `None` for a message without an id.
 pub(super) fn sent(message: &Value) -> Option<Sent> {
     let read = Message::of(message);
-    let arrived = &message["internalDate"];
-    let arrived = arrived.as_i64().or_else(|| arrived.as_str()?.parse().ok());
-    let arrived = arrived.and_then(|millis| DateTime::from_timestamp(millis.div_euclid(1_000), 0));
+    let arrived = arrived(message);
     Some(Sent {
         id: read.id?,
         address: read.address.unwrap_or("unknown".into()),
@@ -384,7 +395,7 @@ pub(super) fn sent(message: &Value) -> Option<Sent> {
         subject: read.subject,
         text: read.text,
         dated: read.at.filter(|_| arrived.is_none()),
-        arrived: arrived.map(|at| at.naive_utc()),
+        arrived,
     })
 }
 

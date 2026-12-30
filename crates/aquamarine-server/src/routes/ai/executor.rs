@@ -23,6 +23,7 @@ use super::browser::results::TOOL as RESULTS;
 use super::catalog::Service;
 use super::extension_tools;
 use super::line_changes::REMOVE;
+use super::origins;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
@@ -34,6 +35,7 @@ use crate::changes::Changes;
 use crate::key_ring::KeySource;
 use crate::meaning::Asked;
 use crate::params::{self, Params};
+use crate::queue::boxed;
 use crate::routes::goal_keeper;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{
@@ -859,6 +861,7 @@ async fn apply_logged(
     writes.by_run = action.saved_by_run;
     writes.changes.made_by_run(action.ai_run_id);
     writes.overwrite = overwrite;
+    writes.source = action.source.as_ref().map(|source| source.0.clone());
     let ran = run_workspace(conn, ws, session, &mut writes, tool, args, sealed).await;
     let (reply, undo) = match ran {
         Ok(Some(done)) => done,
@@ -894,6 +897,9 @@ async fn apply_logged(
         events.extend(announce(conn, account, page, &maker).await?);
     }
     finish(conn, action.id, reply.structured.clone(), undo, None).await?;
+    if let (Some(_), Some(run)) = (&action.source, action.ai_run_id) {
+        boxed(|| origins::link_replies(conn, run)).await?;
+    }
     Ok((events, Some(reply)))
 }
 
@@ -1465,6 +1471,7 @@ pub(super) async fn task_attrs(
         "paused_at": f.paused_at.map(at_text),
         "board_column": f.board_column,
         "record_refs": f.record_refs,
+        "source": f.source,
         "tag_names": tag_names(conn, "Task", task.id).await?,
     }))
 }
@@ -2429,6 +2436,10 @@ fn put_task_attrs(f: &mut tasks::Fields, attrs: &Map<String, Value>) {
         .flatten()
         .map(params::to_s)
         .collect();
+    // An undo saved before sources existed leaves it as it is.
+    if let Some(source) = attrs.get("source") {
+        f.source = serde_json::from_value(source.clone()).unwrap_or_default();
+    }
 }
 
 /// `recreate_event`: puts a deleted event back and re-points its sync links
