@@ -624,8 +624,8 @@ pub(in crate::routes::ai) struct ChatMessage {
 /// What an answer says about the conversation `id`.
 pub(in crate::routes::ai) struct ChatAnswer {
     pub(in crate::routes::ai) channel: Option<String>,
-    /// The host of a link to a message there.
-    pub(in crate::routes::ai) host: Option<String>,
+    /// The answer without the JSON around it.
+    pub(in crate::routes::ai) text: String,
     pub(in crate::routes::ai) messages: Vec<ChatMessage>,
 }
 
@@ -640,8 +640,8 @@ pub(in crate::routes::ai) fn chat(text: &str, id: &str) -> ChatAnswer {
     };
     ChatAnswer {
         channel: channel(&text, id),
-        host: link(&text, id).and_then(|link| Some(link.split('/').nth(2)?.to_string())),
         messages: messages(&text).into_iter().filter_map(named).collect(),
+        text,
     }
 }
 
