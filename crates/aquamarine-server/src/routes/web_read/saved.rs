@@ -13,7 +13,9 @@ use sqlx::{Connection, PgConnection};
 use url::Url;
 use uuid::Uuid;
 
-use super::{META_CHARS, SAVED_FOLDER, TITLE_CHARS, WebClipController, clip_body, cut, plain};
+use super::{
+    META_CHARS, SAVED_FOLDER, TITLE_CHARS, WebClipController, clip_body, cut, link_address, plain,
+};
 use crate::auth::Ctx;
 use crate::changes::Changes;
 use crate::routes::extension_records::{self, Narrow, Records};
@@ -227,13 +229,7 @@ fn line(words: &str, target: &str) -> String {
         }
     }
     out.push_str("](");
-    for c in target.chars() {
-        match c {
-            '(' => out.push_str("%28"),
-            ')' => out.push_str("%29"),
-            _ => out.push(c),
-        }
-    }
+    out.push_str(&link_address(target));
     out.push(')');
     out
 }
