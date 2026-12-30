@@ -2,6 +2,7 @@ import type { Calendar, CalendarDay, CalendarEvent, Page, Task, Today } from "..
 import { CORE, keysFor, loadedKeys, type Sealer } from "../collection_keys";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
 import type { BoxEntry } from "../box_entries";
+import type { TrayDraft } from "../tray_draft";
 import { sameWindow, type SilentWindow } from "../silent_windows";
 import { KEPT, KEPT_ID, TO_RUN } from "../capture";
 import { inTauri } from "../platform";
@@ -34,6 +35,9 @@ export function unsentIn(text: string | null): number | null {
   }
 }
 
+// The files in a write box, and the sounds being recorded for it.
+const waitingIn = (draft: TrayDraft) => [...draft.pieces[0]().map((piece) => piece.id), ...draft.recordings];
+
 export abstract class StoreSaved extends StoreViews {
   // Holds this tab's lock for as long as the page lives. A duplicated tab
   // starts with this one's session storage, id included, and takes another.
@@ -63,7 +67,7 @@ export abstract class StoreSaved extends StoreViews {
   private labelWindow() {
     this._unlabel?.();
     const open = new Promise<void>((resolve) => { this._unlabel = resolve; });
-    const drafts = [...this.trayDrafts].filter(([, draft]) => draft.pieces[0]().length).map(([key]) => key);
+    const drafts = [...this.trayDrafts].filter(([, draft]) => draft.pieces[0]().length + draft.recordings.size).map(([key]) => key);
     const holds = [...this._unkept.keys(), ...drafts].map((key) => key.split("|")).filter(([server]) => server === this.server).map(([, account]) => account);
     const workspaces = new Set([this.accountId ?? "", ...holds]);
     webLocks()?.request(`${WINDOW_LOCK}${this._tab}|${[...workspaces].join("|")}`, {}, () => open).catch(() => {});
@@ -593,8 +597,8 @@ export abstract class StoreSaved extends StoreViews {
   // boxes last until sign-out.
   heldFiles(signOut: boolean) { return this.heldIds(signOut).length; }
   private heldIds(signOut: boolean) {
-    const waiting = signOut ? [...this.trayDrafts.values()].flatMap((draft) => draft.pieces[0]()) : [];
-    return [...this.attachments.uploads.filter((u) => !u.kept && u.file), ...waiting].map(({ id }) => id);
+    const waiting = signOut ? [...this.trayDrafts.values()].flatMap(waitingIn) : [];
+    return [...this.attachments.uploads.filter((u) => !u.kept && u.file).map(({ id }) => id), ...waiting];
   }
   // The person whose files this device keeps, or null while that isn't known.
   // With no workspace open only `signed_in_user` names them.
@@ -748,7 +752,7 @@ export abstract class StoreSaved extends StoreViews {
     if (this.accountId && this.server === server && (this.person ?? person) === person) add(this.accountId, this.heldIds(false));
     for (const [key, draft] of this.trayDrafts) {
       const [s, account, user] = key.split("|");
-      if (s === server && user === person) add(account, draft.pieces[0]().map((piece) => piece.id));
+      if (s === server && user === person) add(account, waitingIn(draft));
     }
     return held;
   }

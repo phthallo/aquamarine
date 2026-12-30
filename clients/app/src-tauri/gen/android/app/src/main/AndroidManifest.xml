@@ -3,12 +3,18 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The Needs you widget asks the server only when there is a network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Speaking into the capture box (Speech.kt). -->
+    <!-- Speaking into the capture box (Speech.kt), and "Record sound" in the web view. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Wry asks for it with the microphone, and refuses the page when it isn't declared. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- "Record video": wry opens the camera only when it can see a camera app. -->
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
         </intent>
     </queries>
 

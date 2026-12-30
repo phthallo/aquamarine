@@ -23,3 +23,7 @@
 .today-timeline[data-low] > .today-tray:has(> .composer > .composer-box[data-pieces]) :is(.tray-log, .tray-preview) { display: none; }
 /* As in today.css, less the row. */
 @supports not (field-sizing: content) { .today-tray .composer-box[data-pieces] textarea { max-height: max(var(--send), min(40vh, 100cqh - var(--kb-inset) - 452px)); } }
+/* screens/file_tools.tsx loads this as its menu opens. */
+.record-stop { display: flex; align-items: center; min-height: var(--send); padding-right: 8px; font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.record-stop > button { height: var(--send); padding-inline: 8px; color: var(--ink); }
+@media (pointer: coarse) { .record-stop > button { height: 44px; } }

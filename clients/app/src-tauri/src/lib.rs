@@ -17,6 +17,8 @@ mod keys;
 mod launcher;
 mod memory;
 #[cfg(target_os = "linux")]
+mod microphone;
+#[cfg(target_os = "linux")]
 mod pinch;
 mod session_token;
 #[cfg(desktop)]
@@ -126,6 +128,8 @@ pub fn run() {
     let builder = launcher::plugins(builder);
     #[cfg(target_os = "linux")]
     let builder = builder
+        .on_permission_request(microphone::answer)
+        .plugin(microphone::plugin())
         .plugin(pinch::plugin())
         .plugin(history_buttons::plugin());
     #[cfg(mobile)]

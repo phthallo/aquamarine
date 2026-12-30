@@ -16,6 +16,8 @@ export interface TrayDraft {
   text: Signal<string>;
   // The photos and files sent with the words.
   pieces: Signal<Piece[]>;
+  // The sounds being recorded, which join the pieces when they stop.
+  recordings: Set<string>;
   // The web addresses pasted on their own, which are sent as links.
   links: Signal<LinkPiece[]>;
   // The reading and the task length the person picked for the words.
@@ -33,6 +35,7 @@ export interface TrayDraft {
 export const newTrayDraft = (): TrayDraft => ({
   text: createSignal(""),
   pieces: createSignal<Piece[]>([]),
+  recordings: new Set(),
   links: createSignal<LinkPiece[]>([]),
   picked: createSignal<ReadingId | null>(null),
   length: createSignal<number | null>(null),
