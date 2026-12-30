@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { forgetOfflinePages } from "../src/offline_shell";
 import { precacheList } from "../src/sw/precache";
-import { CACHE_PREFIX, asset, dropReplacedCaches, fillCache, kindOf, page, takeOver, type Deps } from "../src/sw/strategy";
+import { CACHE_PREFIX, asset, dropReplacedCaches, fillCache, keepPage, kindOf, page, takeOver, type Deps } from "../src/sw/strategy";
 
 const ORIGIN = "https://aq.test";
 const WS = "6f1c2a40-0000-4000-8000-000000000001";
@@ -115,6 +116,42 @@ describe("the app page", () => {
     const t = deps(async () => new Response("The client is not built.", { status: 200, headers: { "content-type": "text/plain" } }));
     await page(navigate(`/${WS}/app`), t.deps);
     expect(t.cache.entries.size).toBe(0);
+  });
+});
+
+describe("the page that was open before the first worker", () => {
+  it("is kept, and never a sign-in page or an error", async () => {
+    const t = deps(async () => html("fresh"));
+    await keepPage(`/${WS}/app/page/x`, ORIGIN, t.deps);
+    expect([...t.cache.entries.keys()]).toEqual([`${ORIGIN}/${WS}/app`]);
+    for (const answer of [new Response(null, { status: 302, headers: { location: "/session/new" } }), new Response("down", { status: 502, headers: { "content-type": "text/html" } })]) {
+      const other = deps(async () => answer);
+      await keepPage(`/${WS}/app`, ORIGIN, other.deps);
+      expect(other.cache.entries.size).toBe(0);
+    }
+  });
+
+  it("is not kept when the person signs out while it is being stored", async () => {
+    // At the fetch, and at each step of the store.
+    for (let late = 0; late < 6; late++) {
+      const storage = new FakeStorage();
+      const cache = await storage.open(`${CACHE_PREFIX}a`);
+      const request = (url: string) => new Request(url);
+      Object.assign(storage.caches.get(`${CACHE_PREFIX}a`)!, { keys: async () => [...cache.entries.keys()].map(request), delete: async (key: string | Request) => cache.entries.delete(typeof key === "string" ? key : key.url) });
+      vi.stubGlobal("caches", storage);
+      let signedOut: Promise<void> | undefined;
+      const fetch = async () => {
+        signedOut = (async () => {
+          for (let i = 0; i < late; i++) await Promise.resolve();
+          await forgetOfflinePages();
+        })();
+        return html("with a token");
+      };
+      await keepPage(`/${WS}/app`, ORIGIN, { cache: async () => cache as unknown as Cache, fetch });
+      await signedOut;
+      expect([...cache.entries.keys()], `${late}`).toEqual([]);
+    }
+    vi.unstubAllGlobals();
   });
 });
 
