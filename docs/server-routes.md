@@ -317,6 +317,7 @@ variant of the change feed is in unit 20.
 - [x] GET /api/v1/search
 - [x] GET /api/v1/about (`about/*`; also the tool `about`)
 - [x] GET /api/v1/facts (`about/a-hidden-fact-stays-hidden`)
+- [x] GET /api/v1/facts/estimate
 - [x] PUT /api/v1/facts/answers/:key (`about/a-hidden-fact-stays-hidden`)
 - [x] DELETE /api/v1/facts/answers/:key (`about/a-hidden-fact-stays-hidden`)
 - [x] GET /api/v1/report
@@ -335,7 +336,8 @@ It takes any `read:` scope, and each kind of record needs its own. A record
 that the caller may not read answers 404, as a deleted one does. `facts` has
 what the record's fields and the notes say about it, the latter only with
 `read:notes` and always as `unsure`, with `maybe_outdated` (`since`,
-`because`) where a newer line may have made one untrue. `ref=me` answers what the caller wrote about
+`because`) where a newer line may have made one untrue, and `disagrees_with`
+where a model found two that can't both be true. `ref=me` answers what the caller wrote about
 themselves, in a workspace that never had a second member. `linking=1`, which
 the app sends, answers only what links the record.
 
@@ -345,8 +347,11 @@ leaves out what only repeats the record's own fields or "About me". A record
 that isn't there, or is encrypted, has none. `PUT /facts/answers/:key` with the
 same `ref` hides that fact there and in `about`, and `DELETE` shows it again, with
 the answer to "Still true?" that it had.
-Both answer 204, also when there is nothing to do. Only the app's own session
-reaches these three.
+Both answer 204, also when there is nothing to do. `GET /facts/estimate` answers
+`{requests}`: how many requests to the model "Find facts in my notes" would make
+in the next 30 days, one a night at most, counted from the caller's notes of the
+last 30 days without a model, or null where it can't work. Only the app's own
+session reaches these four.
 
 `POST /journal` adds one entry (`id`, `text`, `written_at`, all required) to
 the Journal section of the daily note, in order of time, or at the end of that
@@ -1681,6 +1686,11 @@ Cases: `auth/session-code-mails-the-code`,
   One with the tool `facts_end` asks the same of a fact from a note
   (`fact-doubts/asked-once`): `apply` ends the fact, `reject` keeps it, and
   both are refused with 409 when it no longer fits
+- [x] `FactLookDueJob`, each hour (new in Rust), which queues a `FactLookJob` for
+  each member with "Find facts in my notes" on, in the same hours and counting
+  toward the same two at once. It makes one request at most, with lines that the
+  rules of `FactsJob` read nothing from and that were never sent before
+  (`fact-look/sends-a-line-once`), and saves facts, not changes
 - [x] `FactsJob`, each minute (new in Rust), which reads up to 200 edited notes
   by rules, and deletes the facts of archived ones (`routes/facts.rs`)
 

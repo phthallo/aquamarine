@@ -90,6 +90,7 @@ const MEMBER_KEYS: &[&str] = &[
     "questions_about_me",
     "memory_tidy",
     "note_conflicts",
+    "fact_look",
     ai_hours::START,
     ai_hours::END,
 ];
@@ -142,6 +143,7 @@ const BOOLEANS: &[&str] = &[
     "questions_about_me",
     "memory_tidy",
     "note_conflicts",
+    "fact_look",
 ];
 const INTEGERS: &[&str] = &[
     "focus_minutes",
@@ -208,7 +210,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 65] {
+fn defaults() -> [(&'static str, Value); 66] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -330,6 +332,9 @@ fn defaults() -> [(&'static str, Value); 65] {
         // Whether the AI proposes changes to lines that a newer note
         // contradicts.
         ("note_conflicts", json!(false)),
+        // Whether the AI looks for facts in lines that the rules read nothing
+        // from.
+        ("fact_look", json!(false)),
         // Between these AI schedules nothing (`ai_hours.rs`); off while one
         // is empty.
         (ai_hours::START, json!("")),
@@ -687,7 +692,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 65);
+        assert_eq!(prefs.len(), 66);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");
