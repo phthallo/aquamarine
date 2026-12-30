@@ -32,7 +32,8 @@ export function followTextLink(store: Store, nav: Nav, link: HTMLAnchorElement) 
     // shows the card's start again: nothing else would.
     const card = link.closest<HTMLElement>(".card-prose");
     glideTo(card && href.startsWith("#fnref-") ? card.firstElementChild! : to, "start", card);
-  } else if (attachment != null) void attempt(() => openFile(store, nav, attachment));
+  } else if (link.dataset.media) void attempt(async () => (await import("../ui/media_player")).playInPlace(store, link));
+  else if (attachment != null) void attempt(() => openFile(store, nav, attachment));
   else if (wiki != null) void attempt(() => openNote(store, nav, wiki));
   else if (ref != null) {
     const record = parseAnyRef(`aquamarine:${ref}`);

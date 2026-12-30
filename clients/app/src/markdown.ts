@@ -1,3 +1,4 @@
+import type { MediaPreview } from "./types";
 import { Lexer, marked, type Token, type Tokens, type TokenizerAndRendererExtension } from "marked";
 import { parseAnyRef } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
@@ -401,7 +402,7 @@ function withMarks(text: string, code: Range[]) {
 
 // A file stored in the workspace: `url` is where its bytes are on this
 // device, null until they are loaded.
-export type AttachmentLookup = (name: string) => { name: string; url: string | null; size?: number } | null;
+export type AttachmentLookup = (name: string) => { name: string; url: string | null; size?: number; type?: string; preview?: MediaPreview | undefined } | null;
 
 // "19 KB", as a file manager shows a size.
 export function fileSize(bytes: number) {
@@ -439,6 +440,7 @@ function attachmentNode(l: WikiMatch, found: { name: string; url: string | null;
   a.href = "#";
   a.className = "attachment-link";
   a.dataset.attachment = found.name;
+  if (l.embed) a.dataset.embed = "";
   a.title = `Download ${found.name}`;
   a.textContent = wikiText(l);
   if (found.size != null) {

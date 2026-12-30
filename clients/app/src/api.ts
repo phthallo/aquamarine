@@ -139,7 +139,7 @@ export class ApiError extends Error {
 // write itself: it stays queued.
 export const staysQueued = (e: ApiError) => e.unreachable || e.unauthenticated || e.retryable || [408, 425, 429].includes(e.status);
 
-type Query = Record<string, string>;
+type Query = Record<string, string | number>;
 // `progress` is called with the part of the body sent so far, from 0 to 1, where
 // the store sends through `uploadFetch`; `signal` stops the request.
 export interface UploadWatch { progress?: (part: number) => void; signal?: AbortSignal }
@@ -250,7 +250,7 @@ export class Api {
   // page closes meanwhile.
   async request(method: string, path: string, { query, body, contentType, timeout, keepalive, progress, signal }: { query?: Query | undefined; body?: unknown; contentType?: string; timeout?: number; keepalive?: boolean } & UploadWatch = {}): Promise<Response> {
     const url = new URL(`${this.server}/api/v1${path}`);
-    for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
+    for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value as string);
     const headers: Record<string, string> = { Accept: "application/json" };
     const multipart = body instanceof FormData;
     const raw = body instanceof Blob || body instanceof Uint8Array;

@@ -5,6 +5,7 @@ import DOMPurify from "dompurify";
 import { placeLinks, settle, splitFrontmatter, withoutFrontmatter, type AttachmentLookup } from "./markdown";
 import { linkText, proseDatesIn } from "./note_links";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
+import { mediaCard } from "./media_card";
 import { highlightCode } from "./editor/code_highlight";
 
 // What happens to an image from another server: "link" shows a link to it, so
@@ -45,6 +46,10 @@ export function render(source: string, { exists = () => true, remoteImages = "li
   // Markdown links to notes' files; wikilinks are marked as they are placed.
   for (const a of fragment.querySelectorAll<HTMLAnchorElement>("a.wikilink")) if (!exists(a.dataset.wiki!)) a.classList.add("missing");
   placeLinks(fragment, out.links, exists, attachment);
+  for (const a of fragment.querySelectorAll<HTMLElement>("a.attachment-link[data-embed]")) {
+    const card = mediaCard(attachment?.(a.dataset.attachment ?? "") ?? null);
+    if (card) a.replaceWith(card);
+  }
   highlightCode(fragment);
   // The task list checkbox is the only input a note has.
   for (const input of fragment.querySelectorAll("input")) {

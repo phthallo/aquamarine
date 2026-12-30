@@ -33,7 +33,7 @@ export function takeAppLinks(store: Store, nav: Nav) {
     const link = linkAt(e);
     if (!link || e.defaultPrevented) return;
     // The note editor opens its links itself, on the press.
-    if (link.closest("[contenteditable=true]")) {
+    if (!link.dataset.media && link.closest("[contenteditable=true]")) {
       if (e.type !== "contextmenu") e.preventDefault();
       return;
     }

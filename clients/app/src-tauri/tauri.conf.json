@@ -28,6 +28,7 @@
   "bundle": {
     "active": true,
     "targets": ["deb", "rpm", "appimage"],
+    "linux": { "appimage": { "bundleMediaFramework": true } },
     "icon": [
       "icons/256x256.png",
       "icons/16x16.png",
