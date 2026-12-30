@@ -3,7 +3,9 @@
 //! looks once for what concerns the agent and has it go on with that. When a
 //! subagent starts or ends, it reports those that run. An agent must never fail or hang because of it, so whatever goes wrong it ends with
 //! exit 0 and without a word, within [`IN_ALL`].
+use std::fs;
 use std::io::{self, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::process::ExitCode;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -103,7 +105,18 @@ async fn report(session: &str, change: Change, at: u64) -> Option<()> {
     Some(())
 }
 
+/// Whether what is printed goes nowhere. A standard output that was closed is
+/// /dev/null too, as Rust opens it at the start.
+fn unread() -> bool {
+    let device = |path: &str| fs::metadata(path).map(|meta| meta.rdev()).ok();
+    let null = device("/dev/null");
+    null.is_some() && device("/dev/fd/1") == null
+}
+
 async fn stop(session: &str, began: Instant) -> Option<()> {
+    if unread() {
+        return None;
+    }
     let until = began + LOOK;
     let mut looks = JoinSet::new();
     let ids = waits::of_session(session).ok()?;
