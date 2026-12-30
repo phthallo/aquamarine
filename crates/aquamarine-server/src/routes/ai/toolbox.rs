@@ -2140,6 +2140,18 @@ impl Toolbox {
         allowed.then_some(tool)
     }
 
+    /// The write `remote` of the member's own `service`, when the run may
+    /// propose it.
+    pub(super) fn may_write(&self, service: &str, remote: &str) -> Option<&Tool> {
+        self.remote.iter().find(|tool| {
+            tool.write
+                && tool.remote_name.as_deref() == Some(remote)
+                && (tool.server.as_ref().and_then(|s| s.reached()))
+                    .is_some_and(|s| s.key == service)
+                && self.verdict(tool, false).rule != Rule::Block
+        })
+    }
+
     /// Runs `tool` now if it reads mail: what the run gets of the answer, or
     /// why it gets nothing. `None` for any other tool, which `call` runs.
     pub(super) async fn read_mail(

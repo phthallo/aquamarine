@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use super::actions::reply::{self, ChatMessage};
 use super::sources::{self, By, Key};
+use super::toolbox::Toolbox;
 use super::{catalog, mail, servers};
 use crate::task_source::{self, Host};
 use crate::{params, time};
@@ -475,46 +476,161 @@ pub(super) async fn forget_unlisted(
     Ok(())
 }
 
-/// Links each task that `run` made to the reply of the same run that waits
-/// and answers the same message.
+/// Links the open tasks that the member of `run` made from a message and that
+/// have no waiting reply to one that waits and answers the same message,
+/// whichever run made either.
 pub(super) async fn link_replies(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
-    let tasks: Vec<(Uuid, Json<TaskSource>)> = sqlx::query_as(
-        "SELECT t.id, t.source FROM ai_actions a JOIN tasks t ON t.account_id = a.account_id \
-         AND t.id::text = a.result ->> 'id' WHERE a.ai_run_id = $1 AND a.tool = 'tasks_create' \
-         AND a.status = 'applied' AND t.source IS NOT NULL",
-    )
-    .bind(run)
-    .fetch_all(&mut *conn)
-    .await?;
-    if tasks.is_empty() {
-        return Ok(());
-    }
     static REPLY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new("__(slack_send_message|gmail_create_draft|github_comment|github_reply_to_review_comment)$")
             .unwrap()
     });
-    let replies: Vec<(Uuid, String, Value)> = sqlx::query_as(
-        "SELECT id, tool, arguments FROM ai_actions WHERE ai_run_id = $1 \
-         AND remote_mcp_server_id IS NOT NULL AND status = 'proposed' ORDER BY created_at DESC, id",
+    let mut replies: Vec<(Uuid, String, Value)> = sqlx::query_as(
+        "SELECT a.id, a.tool, a.arguments FROM ai_actions a JOIN ai_runs r ON r.id = $1 \
+         AND a.user_id = r.user_id AND a.account_id = r.account_id \
+         WHERE a.remote_mcp_server_id IS NOT NULL AND a.status = 'proposed' \
+         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.reply_action_id = a.id \
+          AND t.status NOT IN ('done', 'wont_do')) ORDER BY a.created_at DESC, a.id",
+    )
+    .bind(run)
+    .fetch_all(&mut *conn)
+    .await?;
+    replies.retain(|(_, tool, _)| REPLY.is_match(tool));
+    if replies.is_empty() {
+        return Ok(());
+    }
+    let tasks: Vec<(Uuid, Json<TaskSource>)> = sqlx::query_as(
+        "SELECT t.id, t.source FROM tasks t JOIN ai_runs r ON r.id = $1 \
+         AND t.account_id = r.account_id \
+         WHERE t.source ->> 'service' IN ('slack', 'gmail', 'github') \
+         AND t.status NOT IN ('done', 'wont_do') \
+         AND COALESCE(t.assignee_id, r.user_id) = r.user_id \
+         AND NOT EXISTS (SELECT 1 FROM ai_actions a WHERE a.id = t.reply_action_id \
+          AND a.status = 'proposed') \
+         AND EXISTS (SELECT 1 FROM ai_actions m WHERE m.user_id = r.user_id \
+          AND m.account_id = r.account_id AND m.tool = 'tasks_create' AND m.status = 'applied' \
+          AND m.result ->> 'id' = t.id::text) ORDER BY t.created_at, t.id",
     )
     .bind(run)
     .fetch_all(&mut *conn)
     .await?;
     for (task, Json(source)) in tasks {
-        let reply = replies.iter().find(|(_, tool, arguments)| {
+        let reply = replies.iter().position(|(_, tool, arguments)| {
             REPLY
                 .captures(tool)
                 .is_some_and(|name| answers(&source, &name[1], arguments))
         });
-        if let Some((reply, ..)) = reply {
+        if let Some(at) = reply {
             sqlx::query("UPDATE tasks SET reply_action_id = $2 WHERE id = $1")
                 .bind(task)
-                .bind(reply)
+                .bind(replies.remove(at).0)
                 .execute(&mut *conn)
                 .await?;
         }
     }
     Ok(())
+}
+
+/// The replies to the message that a new call of `tool` with `arguments`
+/// answers. A message gets one waiting draft.
+pub(super) enum Waiting {
+    /// These give way to the new one.
+    Older(Vec<Uuid>),
+    /// The member changed this one, or it may have been sent.
+    Kept(Uuid),
+}
+
+/// Holds the member's drafts until the transaction ends, so that two runs
+/// can't both find none.
+pub(super) async fn waiting_replies(
+    conn: &mut PgConnection,
+    by: By,
+    server: &servers::Stored,
+    tool: &str,
+    arguments: &Map<String, Value>,
+) -> Result<Waiting, sqlx::Error> {
+    let sends = server.reached().and_then(|service| service.sends);
+    let Some(sends) = sends.filter(|sends| sends.tool == tool) else {
+        return Ok(Waiting::Older(Vec::new()));
+    };
+    crate::routes::client_ids::xact_lock(conn, &format!("replies:{}", by.user)).await?;
+    let place = |arguments: &Map<String, Value>| {
+        let field = |key: &str| {
+            let text = arguments.get(key).map(params::to_s).unwrap_or_default();
+            text.trim().to_string()
+        };
+        let to = sends.chat.as_ref().map(|chat| field(chat.to));
+        (to, field(sends.thread))
+    };
+    let new = place(arguments);
+    type Reply = (Uuid, bool, Json<Map<String, Value>>, bool);
+    let waiting: Vec<Reply> = sqlx::query_as(
+        "SELECT a.id, a.drafted IS NOT NULL OR a.send_started_at IS NOT NULL, a.arguments, \
+         EXISTS (SELECT 1 FROM tasks t WHERE t.reply_action_id = a.id) FROM ai_actions a \
+         WHERE a.user_id = $1 AND a.account_id = $2 AND a.remote_mcp_server_id = $3 \
+         AND a.status = 'proposed' AND split_part(a.tool, '__', 2) = $4 ORDER BY a.created_at, a.id",
+    )
+    .bind(by.user)
+    .bind(by.account)
+    .bind(server.id)
+    .bind(tool)
+    .fetch_all(conn)
+    .await?;
+    let mut older = Vec::new();
+    for (id, used, Json(arguments), of_task) in waiting {
+        // Outside a thread, only a task's reply is known to answer a message.
+        if place(&arguments) != new || (new.1.is_empty() && !of_task) {
+            continue;
+        }
+        if used {
+            return Ok(Waiting::Kept(id));
+        }
+        older.push(id);
+    }
+    Ok(Waiting::Older(older))
+}
+
+/// Puts the reply `new` in the place of `older`, also on their tasks.
+pub(super) async fn replace_replies(
+    conn: &mut PgConnection,
+    older: &[Uuid],
+    new: Uuid,
+) -> Result<(), sqlx::Error> {
+    // The tasks first, as closing one takes them.
+    sqlx::query("UPDATE tasks SET reply_action_id = $2 WHERE reply_action_id = ANY($1)")
+        .bind(older)
+        .bind(new)
+        .execute(&mut *conn)
+        .await?;
+    sources::replace_replies(conn, older).await
+}
+
+/// What a run is told once it made a task from the message `source`: to draft
+/// the answer, when the member lets it reply there.
+pub(super) fn asks_for_reply(tools: &Toolbox, source: &TaskSource) -> Option<String> {
+    let service = catalog::service(source.service.as_deref()?)?;
+    let sends = service.sends?;
+    let tool = tools.may_write(service.key, sends.tool)?;
+    let thread = source.thread_id.as_ref();
+    let to = match &sends.chat {
+        Some(chat) => {
+            let channel = source.channel_id.as_deref()?;
+            let direct = source.place.as_deref() == Some(task_source::DIRECT);
+            let thread = thread.or(source.message_ts.as_ref().filter(|_| !direct));
+            let thread = thread.map(|ts| format!(", {} {ts}", sends.thread));
+            format!("{} {channel}{}", chat.to, thread.unwrap_or_default())
+        }
+        None => format!("{} {}", sends.thread, thread?),
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric() || " .,_-".contains(c);
+    to.chars().all(plain).then(|| {
+        format!(
+            " This task is from a message. Only if that message asks the user for an answer, and no reply to it \
+             waits, also draft the reply now with {} ({to}); find_tools gives its arguments. State nothing that \
+             neither the user nor something you read gives: leave a clear blank, such as [time], or ask the other \
+             person. When that makes no useful reply, draft none.",
+            tool.name
+        )
+    })
 }
 
 /// Whether a call of `tool` with `arguments` replies to what `source` is.

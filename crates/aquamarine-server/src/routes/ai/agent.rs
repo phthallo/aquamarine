@@ -2308,6 +2308,12 @@ impl Calls<'_> {
                 }
                 let mut answer =
                     handle(pool, ws, run, &self.tools, &mut self.seen, call, now).await?;
+                if let Some(more) = self.seen.asks_for_reply.take()
+                    && answer["error"] == json!(false)
+                    && let Some(content) = answer["content"].as_str()
+                {
+                    answer["content"] = json!(format!("{content}{more}"));
+                }
                 if answer["error"] == json!(false) {
                     let content = answer["content"].as_str().unwrap_or_default();
                     self.tools
@@ -5550,6 +5556,21 @@ async fn handle(
     if !hold_running(&mut tx, run.id).await? {
         return Err(Stop::Cancelled);
     }
+    let mut replies = Vec::new();
+    if let (Some(server), Some(name)) = (&tool.server, &tool.remote_name)
+        && !run.context.contains_key("replay")
+    {
+        match boxed(|| origins::waiting_replies(&mut tx, reader, server, name, &args)).await? {
+            origins::Waiting::Older(older) => replies = older,
+            origins::Waiting::Kept(id) => {
+                let text = format!(
+                    "A reply to this message already waits for the user as change {id}, with words of \
+                     their own. Nothing was saved; don't draft it again. They can change it on its card."
+                );
+                return Ok(result(&call.id, text, false));
+            }
+        }
+    }
     let action = propose(
         &mut tx,
         by,
@@ -5592,8 +5613,14 @@ async fn handle(
             && let Some(source) = boxed(|| origins::find(&mut tx, reader, named)).await?
         {
             origins::set(&mut tx, action, &source).await?;
+            if !seen.settling && !seen.step {
+                seen.asks_for_reply = origins::asks_for_reply(tools, &source);
+            }
         }
     } else if tool.server.is_some() {
+        if !replies.is_empty() {
+            origins::replace_replies(&mut tx, &replies, action).await?;
+        }
         boxed(|| origins::link_replies(&mut tx, run.id)).await?;
     }
     // What is saved at once stays a change of its own.
@@ -7080,6 +7107,8 @@ struct Seen {
     left_out: Vec<String>,
     /// The member's rules, once a call needed them.
     rules: Option<member_rules::Rules>,
+    /// What the answer to a task just made from a message adds.
+    asks_for_reply: Option<String>,
     /// The call is a step of a workflow, which no model made or can make again.
     step: bool,
     fetches: usize,

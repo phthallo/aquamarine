@@ -927,8 +927,8 @@ fn always_allow(env: &Env) -> Outcome {
 }
 
 /// Always allowed, a run saves one draft in a thread, also when the model makes
-/// it twice or Gmail's answer to the first was lost. After it read what a
-/// deleted task from outside was called, it asks.
+/// it twice or Gmail's answer to the first was lost, and never leaves two
+/// waiting. After it read what a deleted task from outside was called, it asks.
 fn allowed_saves_once(env: &Env) -> Outcome {
     let gmail = Gmail::start()?;
     let ws = enabled(env)?;
@@ -961,15 +961,15 @@ fn allowed_saves_once(env: &Env) -> Outcome {
         let id = started.at("/run_id").as_str().ok_or("no run_id")?;
         Ok(finished(&ws, id)?.pluck("/actions", "status"))
     };
-    let expect = |what: &str, expected: [&str; 2]| match statuses()? {
+    let expect = |what: &str, expected: &[&str]| match statuses()? {
         found if found == expected => Ok(()),
         found => Err(format!(
             "{what}, the drafts are {found:?}, not {expected:?}"
         )),
     };
-    expect("made twice", ["applied", "proposed"])?;
+    expect("made twice", &["applied", "proposed"])?;
     gmail.answers.lock().unwrap().drop_saves = true;
-    expect("without an answer", ["proposed", "proposed"])?;
+    expect("without an answer", &["proposed"])?;
     gmail.answers.lock().unwrap().drop_saves = false;
     env.exec(
         sqlx::query("UPDATE tasks SET outside_from = $2 WHERE id = $1::uuid")
@@ -977,7 +977,11 @@ fn allowed_saves_once(env: &Env) -> Outcome {
             .bind(Uuid::nil()),
     )?;
     ws.delete(&format!("/tasks/{task}"))?.status(204)?;
-    expect("after outside text", ["proposed", "proposed"])?;
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET status = 'rejected' WHERE account_id = $1")
+            .bind(ws.account_id),
+    )?;
+    expect("after outside text", &["replaced", "proposed"])?;
     gmail.wrote_exactly(&[draft(REPLY), draft(REPLY)])
 }
 

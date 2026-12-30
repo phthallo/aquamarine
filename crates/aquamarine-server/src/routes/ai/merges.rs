@@ -710,6 +710,15 @@ async fn merge_tasks(
         steps[0]["attrs"]["tag_names"].as_str().unwrap_or_default(),
         from_attrs["tag_names"].as_str().unwrap_or_default(),
     ));
+    // Its waiting reply answers the same message for the task that stays.
+    sqlx::query(
+        "UPDATE tasks t SET reply_action_id = f.reply_action_id FROM tasks f \
+         WHERE t.id = $1 AND f.id = $2 AND t.reply_action_id IS NULL",
+    )
+    .bind(into.id)
+    .bind(from.id)
+    .execute(&mut *conn)
+    .await?;
     tasks::destroy_task(conn, changes, from.id).await?;
     let saved = tasks::save(conn, changes, ws, &into, task, Some(names)).await?;
     let reminds = |f: &tasks::Fields| {
