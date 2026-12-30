@@ -183,7 +183,8 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
   );
   return (
     <div class="channel" onKeyDown={(e) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || !thread()) return;
+      // Not one in a menu or a panel that opened over the channel.
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || !thread() || !e.currentTarget.contains(e.target)) return;
       e.preventDefault();
       closeThread();
     }}>
