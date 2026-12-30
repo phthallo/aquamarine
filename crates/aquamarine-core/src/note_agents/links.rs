@@ -156,10 +156,13 @@ pub fn link_mentions(body: &str, targets: &[Target], options: &LinkOptions) -> V
             continue;
         }
         let kept = protected(line);
+        let tokens = words(line);
         let found = names
             .iter()
             .filter(|n| !done.contains(n.target.id.as_str()))
-            .find_map(|name| mention(line, name, &kept).map(|(range, exact)| (name, range, exact)));
+            .find_map(|name| {
+                mention(line, &tokens, name, &kept).map(|(range, exact)| (name, range, exact))
+            });
         let Some((name, range, exact)) = found else {
             continue;
         };
@@ -196,7 +199,13 @@ fn names_of(target: &Target) -> impl Iterator<Item = &str> {
 }
 
 /// Where `name` is mentioned in `line` outside `kept`, and whether exactly.
-fn mention(line: &str, name: &Name, kept: &[Range<usize>]) -> Option<(Range<usize>, bool)> {
+/// `tokens` are the words of `line`.
+fn mention(
+    line: &str,
+    tokens: &[(Range<usize>, &str)],
+    name: &Name,
+    kept: &[Range<usize>],
+) -> Option<(Range<usize>, bool)> {
     let clear = |r: &Range<usize>| whole_word(line, r) && !overlaps(r, kept);
     if !name.shared
         && let Some(range) = line
@@ -206,11 +215,16 @@ fn mention(line: &str, name: &Name, kept: &[Range<usize>]) -> Option<(Range<usiz
     {
         return Some((range, true));
     }
-    let tokens = words(line);
     if name.words == 0 || tokens.len() < name.words {
         return None;
     }
+    let first = name.lower.chars().next();
     for window in tokens.windows(name.words) {
+        // `close` never takes another first letter, and most words have one.
+        let letter = window[0].1.chars().next();
+        if letter.and_then(|c| c.to_lowercase().next()) != first {
+            continue;
+        }
         let range = window[0].0.start..window[name.words - 1].0.end;
         if !clear(&range) {
             continue;
