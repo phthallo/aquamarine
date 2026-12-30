@@ -52,6 +52,7 @@ pub const CASES: &[Case] = &[
     case("ai/runs-are-rate-limited", runs_rate_limited),
     case("ai/action-refusals", action_refusals),
     case("ai/extension-record-undo", extension_record_undo),
+    case("ai/undo-keeps-newer-edits", undo_keeps_newer_edits),
     case("ai/task-edit-meanwhile", task_edit_meanwhile),
     case("ai/undo-keeps-subtasks-added-since", undo_keeps_subtasks),
     case(
@@ -3331,6 +3332,116 @@ fn extension_record_undo(env: &Env) -> Outcome {
         .same("/status", json!("undone"))?;
     ws.get(&path)?
         .same("/data", json!({ "name": "Mo", "nickname": "M" }))
+}
+
+/// Undo leaves a field that was edited after the change, puts the others back
+/// and says how many it left. With nothing else to put back it is refused.
+fn undo_keeps_newer_edits(env: &Env) -> Outcome {
+    const PEOPLE: &str = "/extensions/people/records/people";
+    let ws = enabled(env)?;
+    super::extensions::install(&ws, "people")?;
+    let (_, run) = conversation(&ws)?;
+    let day = |hour: u8| format!("2030-05-06T{hour:02}:00:00Z");
+    let note = ws.create("/pages", json!({ "title": "Plan", "body": "Old" }))?;
+    let task = ws.create("/tasks", json!({ "title": "Water", "notes": "Old" }))?;
+    let event = ws.create(
+        "/calendar_events",
+        json!({ "title": "Fair", "starts_at": day(9), "ends_at": day(10), "timezone": "UTC" }),
+    )?;
+    let person = ws.create(PEOPLE, json!({ "data": { "name": "Mo", "nickname": "M" } }))?;
+    // The change, the member's later edit, and what stands after Undo.
+    let cases = [
+        (
+            "notes_update",
+            json!({ "id": note, "title": "Trip", "body": "New", "replace": true }),
+            format!("/pages/{note}"),
+            json!({ "body": "Mine" }),
+            vec![("/title", json!("Plan")), ("/body", json!("Mine"))],
+        ),
+        (
+            "tasks_update",
+            json!({ "id": task, "title": "Water the beds", "notes": "New", "due_on": "2030-05-06" }),
+            format!("/tasks/{task}"),
+            json!({ "title": "Water the beans" }),
+            vec![
+                ("/title", json!("Water the beans")),
+                ("/notes", json!("Old")),
+                ("/due_on", json!(null)),
+            ],
+        ),
+        (
+            "events_update",
+            json!({ "id": event, "title": "Market", "starts_at": day(12), "ends_at": day(13) }),
+            format!("/calendar_events/{event}"),
+            // Only the end, but a start alone would move the event past it.
+            json!({ "ends_at": day(15) }),
+            vec![
+                ("/title", json!("Fair")),
+                ("/starts_at", json!("2030-05-06T12:00:00.000Z")),
+                ("/ends_at", json!("2030-05-06T15:00:00.000Z")),
+            ],
+        ),
+        (
+            "people_update",
+            json!({ "id": person, "name": "Maureen", "nickname": "Mo", "job": "Baker" }),
+            format!("{PEOPLE}/{person}"),
+            json!({ "data": { "name": "Maureen", "nickname": "Reen", "job": "Baker" } }),
+            vec![("/data", json!({ "name": "Mo", "nickname": "Reen" }))],
+        ),
+    ];
+    for (tool, change, path, edit, stands) in cases {
+        let stands = (|| {
+            let id = proposed(&ws, run, tool, change)?;
+            let decide = |step: &str| ws.post(&format!("/ai/actions/{id}/{step}"), json!({}));
+            decide("apply")?.same("/status", json!("applied"))?;
+            ws.patch(&path, edit)?.ok()?;
+            let undone = decide("undo")?;
+            undone.ok()?;
+            undone.same("/status", json!("undone"))?;
+            undone.same("/left", json!(1))?;
+            let now = ws.get(&path)?;
+            stands
+                .into_iter()
+                .try_for_each(|(field, value)| now.same(field, value))
+        })();
+        stands.map_err(|e: String| format!("{tool}: {e}"))?;
+    }
+
+    // Of a merge too, each record on its own.
+    let kept = ws.create("/tasks", json!({ "title": "Buy oats" }))?;
+    let from = ws.create(
+        "/tasks",
+        json!({ "title": "Buy oats", "due_on": "2030-05-06" }),
+    )?;
+    let merge = proposed(&ws, run, "tasks_merge", json!({ "id": kept, "from": from }))?;
+    ws.post(&format!("/ai/actions/{merge}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    let path = format!("/tasks/{kept}");
+    ws.patch(
+        &path,
+        json!({ "due_on": "2030-05-07", "title": "Buy oats and milk" }),
+    )?
+    .ok()?;
+    ws.post(&format!("/ai/actions/{merge}/undo"), json!({}))?
+        .same("/left", json!(1))?;
+    let now = ws.get(&path)?;
+    now.same("/due_on", json!("2030-05-07"))?;
+    now.same("/title", json!("Buy oats and milk"))?;
+    ws.get(&format!("/tasks/{from}"))?
+        .same("/due_on", json!("2030-05-06"))?;
+
+    let only = proposed(
+        &ws,
+        run,
+        "tasks_update",
+        json!({ "id": from, "title": "A" }),
+    )?;
+    ws.post(&format!("/ai/actions/{only}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    ws.patch(&format!("/tasks/{from}"), json!({ "title": "B" }))?
+        .ok()?;
+    ws.post(&format!("/ai/actions/{only}/undo"), json!({}))?
+        .refused(409, EDITED_SINCE)
 }
 
 /// The assistant renames a task while another member ticks it: the tick

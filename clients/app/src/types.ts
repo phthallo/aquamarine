@@ -999,6 +999,8 @@ export interface AiAction {
   remote: boolean;
   server: string | null;
   undoable: boolean;
+  // In the answer to an undo: how many fields it left, as edited since.
+  left?: number;
   // The device token's name when an MCP client made the change.
   client: string | null;
   // The card that an MCP client's changes over its limit wait in together.

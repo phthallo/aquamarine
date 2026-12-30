@@ -42,7 +42,7 @@ A message that an open task covered also shows "Already a task: <title>". "Show"
 
 ### While extended
 
-The confirmation is a dialog with "Delete" and Cancel; Escape and clicking outside mean Cancel ([actions and input](../foundations/actions-and-input.md)). In an opened conversation, an applied change that can be undone has an "Undo" button. A press asks the server to undo it; the line then shows "Undone", and the app syncs so the changed records come back. A refused undo shows the server's message as an error note and the line stays as it was. A change from a remote server, or one whose record cannot be restored, has no "Undo".
+The confirmation is a dialog with "Delete" and Cancel; Escape and clicking outside mean Cancel ([actions and input](../foundations/actions-and-input.md)). In an opened conversation, an applied change that can be undone has an "Undo" button. A press asks the server to undo it; the line then shows "Undone", and the app syncs so the changed records come back. When a field was edited since, a note says "Undone, except 1 field edited since.". A refused undo shows the server's message as an error note and the line stays as it was. A change from a remote server, or one whose record cannot be restored, has no "Undo".
 
 ### Finishing
 
