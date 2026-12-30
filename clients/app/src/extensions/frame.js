@@ -11,6 +11,7 @@
 
 import { problemOf } from "./field_problem.js";
 import { axisEnds } from "./chart_scale.js";
+import { fitRows } from "../ui/cut_rows.js";
 import { cutLabel, tabForKey, watchTabs } from "../ui/tab_row.js";
 import { focusAddedRow, focusAfterRemove } from "../ui/repeat_rows.js";
 import { suggestionRows } from "./frame_suggest.js";
@@ -1045,9 +1046,17 @@ export function runFrame(root, port, keys, own) {
     waiting.set(id, resolve);
     port.post({ t: "suggest", id, kind, text, exclude, kinds });
   });
+  // An e-ink display shows whole rows only in a widget, which scrolls in here.
+  var pane = own && root.closest(".widget-body");
+  var fit = () => {
+    if (!pane) return;
+    if (doc.documentElement.dataset.eink === "on") fitRows(pane);
+    else pane.style.clipPath = "";
+  };
   var lastHeight = -1;
   var measure = () => {
     if (!own) return;
+    fit();
     // The body, not the root: the root is never shorter than the frame, so
     // a view that got shorter would keep its old height.
     var px = Math.ceil(doc.body.scrollHeight);
@@ -1862,6 +1871,7 @@ export function runFrame(root, port, keys, own) {
         items: menuItems.map((i) => ({ label: i.label, icon: i.icon, danger: i.danger })) });
     });
     doc.addEventListener("toggle", measure, true);
+    pane?.addEventListener("scroll", fit, { passive: true });
     if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(doc.body);
     new doc.defaultView.MutationObserver(measure).observe(root, { childList: true, subtree: true, attributes: true });
   }

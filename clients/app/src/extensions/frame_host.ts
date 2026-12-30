@@ -10,6 +10,7 @@ import frameSource from "./frame.js?raw";
 import fieldProblemSource from "./field_problem.js?raw";
 import chartScaleSource from "./chart_scale.js?raw";
 import tabRowSource from "../ui/tab_row.js?raw";
+import cutRowsSource from "../ui/cut_rows.js?raw";
 import repeatRowsSource from "../ui/repeat_rows.js?raw";
 import suggestSource from "./frame_suggest.js?raw";
 import suggestCss from "./frame_suggest.css?raw";
@@ -70,6 +71,7 @@ const SCRIPT = [
   fieldProblemSource.replace(/^export /gm, ""),
   chartScaleSource.replace(/^export /gm, ""),
   tabRowSource.replace(/^export /gm, ""),
+  cutRowsSource.replace(/^export /gm, ""),
   repeatRowsSource.replace(/^export /gm, ""),
   suggestSource.replace(/^export /gm, ""),
   frameSource.replace(/^import .*$/gm, "").replace(/^export /gm, ""),
