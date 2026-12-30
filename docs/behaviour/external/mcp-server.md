@@ -41,7 +41,7 @@ With more than one workspace, the client names the workspace in the `X-Aquamarin
 
 ### Becoming extended
 
-A tool call is one message and has no extended state. A write is accepted or refused as a whole. Publishing is the one case with a second step: `notes_publish` returns the list of links that will not work for visitors, and only publishes when the client calls again with `confirm`. Taking a page down needs `confirm_takedown` the same way ([publishing](../notes/publishing.md)). In an end-to-end encrypted workspace, where MCP changes have no Undo, `events_delete`, `notes_replace_section` and a `notes_update` with a body fail until the client calls again with `confirm: true`. The failure says "This workspace is end-to-end encrypted, so this change keeps no copy to undo it with. Show the person what will be lost, then call again with `confirm: true`."
+A tool call is one message and has no extended state. A write is accepted or refused as a whole. Publishing is the one case with a second step: `notes_publish` returns the list of links that will not work for visitors, and only publishes when the client calls again with `confirm`. Taking a page down needs `confirm_takedown` the same way ([publishing](../notes/publishing.md)). In an end-to-end encrypted workspace `events_delete`, `notes_replace_section` and a `notes_update` with a body fail until the client calls again with `confirm: true`. The failure says for an event that the change keeps no copy to undo it with, and for a note that the earlier text is kept for 24 hours and only the person can put it back.
 
 ### While extended
 
