@@ -877,6 +877,68 @@ describe("repeating events", () => {
     store.stop();
   });
 
+  // The notes in `server`, and the event that links each.
+  const meetingNotes = (server: ReturnType<typeof fakeServer>) => server.state.pages
+    .filter((p: { kind: string; title: string }) => p.kind === "page" && p.title.startsWith("CS101"))
+    .map((p: { id: string; title: string }) => [p.title, server.state.events.filter((e: CalendarEvent) => e.record_refs?.includes(`aquamarine/note-${p.id}`)).map((e: CalendarEvent) => e.original_date)]);
+  const addNotes = async () => {
+    button(".event-editor .te-add", "Meeting notes").click();
+    await vi.waitFor(() => expect(document.querySelector("#event-meeting")).not.toBeNull());
+  };
+
+  it.each([
+    ["has another day", "", "CS101 every friday", "2026-11-13"],
+    ["is new", null, "CS101 every tuesday", "2026-11-10"]
+  ])("puts the meeting notes on one class of a rule that %s", async (_, was, words, day) => {
+    const { server, store, closed } = await open(was === null ? { ...tenth, recurrence: null, series_starts_at: undefined, series_ends_at: undefined } : tenth);
+    await addNotes();
+    type("event-title", words);
+    await vi.waitFor(() => expect(document.querySelector(".event-editor")!.textContent).toContain("Saved as"));
+    button(".event-editor", "Save").click();
+    if (was !== null) await pick("All events");
+    await closed;
+    await store.flush();
+    expect(server.state.events[0].excluded_dates).toContain(day);
+    expect(server.state.events.slice(2).map((e: CalendarEvent) => e.original_date)).toEqual([day]);
+    expect(meetingNotes(server)).toEqual([[expect.any(String), [day]]]);
+    store.stop();
+  });
+
+  it.each([
+    ["makes no meeting notes", ""],
+    ["keeps meeting notes written offline", "Bring the lab sheet"]
+  ])("%s for a class that was deleted meanwhile", async (_, written) => {
+    const { server, store, closed } = await open(tenth);
+    await addNotes();
+    server.state.events.length = 0;
+    server.state.down = true;
+    button(".event-editor", "Save").click();
+    await closed;
+    await store.flush();
+    const note = [...store.pages.values()].find((p) => p.kind === "page" && p.title?.startsWith("CS101"))!;
+    if (written) await store.updatePage(note.id, { body: written });
+    await store.flush();
+    server.state.down = false;
+    await store.flush();
+    const bodies = server.state.pages.filter((p: { title: string }) => p.title.startsWith("CS101")).map((p: { body: string }) => p.body);
+    expect(bodies).toEqual(written ? [written] : []);
+    expect(store.pages.has(note.id)).toBe(!!written);
+    store.stop();
+  });
+
+  it("gives meeting notes made again after a delete another id", async () => {
+    const { meetingNote } = await import("../src/meeting_notes");
+    const { store, closed } = await open(tenth);
+    const first = await meetingNote(store, tenth as CalendarEvent, []);
+    const again = await meetingNote(store, { ...tenth, updated_at: "2026-11-03T10:00:00.000Z" } as CalendarEvent, []);
+    expect((await meetingNote(store, tenth as CalendarEvent, [])).id).toBe(first.id);
+    expect(again.id).not.toBe(first.id);
+    expect(again.event).not.toBe(first.event);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await closed;
+    store.stop();
+  });
+
   it("skips both days of two classes changed offline in a row", async () => {
     const { server, store, closed } = await open(tenth);
     server.state.down = true;

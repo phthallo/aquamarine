@@ -688,6 +688,10 @@ export class Api {
   }
   // Toggles the favorite flag.
   favoritePage(id: string) { return this.post<Page>(`/pages/${id}/favorite`); }
+  // The tasks `meetings_tasks` makes from the note's open action items, and
+  // what `undoActionItems` takes back; null when it made none.
+  makeActionItems(id: string) { return this.post<{ created: Task[]; skipped: string[]; undo: string | null }>(`/pages/${id}/action_items`); }
+  undoActionItems(id: string, undo: string) { return this.post<null>(`/pages/${id}/action_items/undo`, { undo }); }
   duplicatePage(id: string) { return this.post<Page>(`/pages/${id}/duplicate`); }
   pageVersions(id: string) { return this.get<PageVersion[]>(`/pages/${id}/versions`); }
   pageVersion(id: string, versionId: string) { return this.get<PageVersionText>(`/pages/${id}/versions/${versionId}`); }

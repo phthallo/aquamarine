@@ -1,12 +1,53 @@
 //! What the client (`clients/app/src/wasm_runs.ts`) needs for an AI run that
 //! it drives itself where notes are end-to-end encrypted. Its own module, so
-//! that no start of the app loads it. Values are JSON; input that can't be
-//! read finds nothing.
+//! that no start of the app loads it. It also reads the action items of an
+//! event's meeting notes (`clients/app/src/action_items.ts`). Values are JSON;
+//! input that can't be read finds nothing.
 use aquamarine_core::browser_task::{self, driver::Driver, results, turn};
+use aquamarine_core::dates::DateOrder;
+use aquamarine_core::meetings::{self, Made};
 use aquamarine_core::note_agents::{in_place, passes};
+use aquamarine_core::people;
+use chrono::NaiveDate;
 use serde_json::{Value, json};
 use wasm_bindgen::JsError;
 use wasm_bindgen::prelude::wasm_bindgen;
+
+/// The open action items of a note as `meetings_tasks` reads them
+/// (action_items.ts): `members` is a JSON array of `{user_id, name}`, and
+/// `titles` one of the titles of the note's tasks. `task` is the id of the
+/// task the item's line links, and `make` whether a task would be made for it.
+#[wasm_bindgen]
+pub fn action_items(body: &str, today: &str, order: &str, members: &str, titles: &str) -> String {
+    let Ok(today) = NaiveDate::parse_from_str(today, "%Y-%m-%d") else {
+        return "[]".into();
+    };
+    let members: Vec<Value> = serde_json::from_str(members).unwrap_or_default();
+    let titles: Vec<String> = serde_json::from_str(titles).unwrap_or_default();
+    let name = |m: &Value| m["name"].as_str().unwrap_or_default().to_string();
+    let members: Vec<(String, &Value)> = members.iter().map(|m| (name(m), &m["user_id"])).collect();
+    let member =
+        |owner: &str| people::member_named(&members, |(name, _)| name, owner).map(|(_, id)| *id);
+    let known = titles.iter().map(|t| t.to_lowercase()).collect();
+    let found = meetings::open_items(body, today, DateOrder::of_format(order), member, known);
+    let items: Vec<Value> = found
+        .into_iter()
+        .map(|listed| {
+            json!({
+                "title": listed.title,
+                "what": listed.item.what,
+                "owner": listed.item.owner,
+                "due_on": listed.item.due_on.map(|d| d.to_string()),
+                "make": listed.made == Made::No,
+                "task": match listed.made {
+                    Made::Linked(id) => Some(id),
+                    _ => None,
+                },
+            })
+        })
+        .collect();
+    Value::Array(items).to_string()
+}
 
 /// A browser task that this app runs.
 #[wasm_bindgen]

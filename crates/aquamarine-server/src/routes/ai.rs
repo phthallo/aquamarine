@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::{ApiError, AppState, encryption, outbound, params};
 
+mod action_items;
 pub mod actions;
 pub(crate) mod agent;
 pub mod ask;
@@ -114,6 +115,7 @@ pub fn router() -> Router<AppState> {
         .merge(suggestions::router())
         .merge(people::router())
         .merge(near_tasks::made::router())
+        .merge(action_items::router())
         .merge(onboarding::router())
 }
 

@@ -28,7 +28,7 @@ import { isClosed, isWontDo } from "../task_status";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
 import { RepeatField } from "./repeat_field";
-import { firstMeeting, formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, startingOn, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
+import { firstMeeting, formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, shiftDay, startingOn, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { focusOnOpen, grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
@@ -36,7 +36,7 @@ import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan, sharedReason } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Download, Ellipsis, Eraser, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Undo2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Download, Ellipsis, Eraser, FileText, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Undo2, Video } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import { handwritingOn } from "../ink/setting";
 import type { MouseTool } from "../ink/surface";
@@ -59,10 +59,12 @@ import { ConvertItems } from "./convert_menu";
 import { ALL, FOLLOWING, ONE, changedOccurrences, deleteEvent, sentToGoogle } from "./event_series";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { parseLine } from "../quick_parse";
+import type { MeetingNote } from "../meeting_notes";
 
 // Only an e-ink display pages the hours.
 const PageBar = lazy(() => import("./note_gallery").then((m) => ({ default: m.PageBar })));
 const InkBoxes = lazy(() => import("../ink/boxes"));
+const MeetingRow = lazy(() => import("./meeting_row"));
 const InkSurface = lazy(() => import("../ink/surface"));
 
 // An event's change with its times as instants, for code that reads them
@@ -1283,16 +1285,19 @@ export interface EventEditorOptions {
 }
 
 // Answers the id of the event the writes made, if any.
-function applySeries(store: Store, id: string, writes: SeriesWrites) {
+// `as`: the id for that event.
+function applySeries(store: Store, id: string, writes: SeriesWrites, as?: string) {
   if (writes.skip) store.skipDay(id, writes.skip, true);
   if (writes.update) store.updateEvent(id, writes.update);
   if (writes.remove) store.deleteEvent(id);
-  return writes.create ? store.createEvent(writes.create, undefined, [id]) : undefined;
+  return writes.create ? store.createEvent(writes.create, as, [id]) : undefined;
 }
 
-type EventExtra = "location" | "record_refs" | "meeting_url" | "description" | "tags";
+const NOTE_REF = coreRef("note", "");
+type EventExtra = "location" | "meeting" | "record_refs" | "meeting_url" | "description" | "tags";
 const EVENT_EXTRAS: { key: EventExtra; label: string; icon: typeof Tag; focus: string }[] = [
   { key: "location", label: "Location", icon: MapPin, focus: "event-location" },
+  { key: "meeting", label: "Meeting notes", icon: FileText, focus: "event-meeting" },
   { key: "record_refs", label: "Links", icon: Link2, focus: "event-record_refs" },
   { key: "meeting_url", label: "Meeting link", icon: Video, focus: "event-meeting_url" },
   { key: "description", label: "Description", icon: TextAlignStart, focus: "event-description" },
@@ -1388,6 +1393,17 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     />
   );
   const [refs, setRefs] = createSignal<string[]>(existing?.record_refs || props.options.recordRefs || []);
+  // The meeting notes are the one note the event links, or the one that Save
+  // makes. Of several linked notes none is.
+  const [toMake, setToMake] = createSignal<MeetingNote | null>(null);
+  const linkedNote = (ref: string) => {
+    const id = ref.startsWith(NOTE_REF) ? props.store.serverId(ref.slice(NOTE_REF.length)) : "";
+    const page = id && props.store.pages.get(id);
+    return id !== "" && (id === toMake()?.id || (page ? !page.archived_at : !props.store.syncedAt));
+  };
+  const notes = createMemo(() => refs().filter(linkedNote));
+  const meetingRef = () => (notes().length === 1 ? notes()[0] : undefined);
+  const otherRefs = () => refs().filter((ref) => ref !== meetingRef());
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
   const [blocked, setBlocked] = createSignal("");
@@ -1581,10 +1597,25 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (moved()) { setStatus(""); return false; }
     if (showMove()) return false;
     const a = plain && !external() ? changes() : attrs();
+    const note = toMake() && refs().includes(coreRef("note", toMake()!.id)) ? toMake()! : null;
+    const others = note ? { ...a, record_refs: refs().filter((ref) => ref !== coreRef("note", note.id)) } : a;
+    const makeNote = (on: string, day = startDay()) => note?.make(savedTitle(), day, on);
+    // The notes are for one occurrence of the repeating event `id`: the one on
+    // the form's day, or else the next that its rule has.
+    const noteOnOne = (id: string, event: Partial<CalendarEvent>) => {
+      const series = { ...event, id, series_starts_at: event.starts_at, series_ends_at: event.ends_at } as CalendarEvent;
+      const day = (one: CalendarEvent) => occurrenceDate(one, props.store.timezone);
+      const next = (days: number) => occurrencesIn(series, startDay(), shiftDay(startDay(), days), props.store.timezone).find((one) => day(one) >= startDay());
+      const one = next(14) ?? next(400);
+      if (one) applySeries(props.store, id, seriesChange(one, { record_refs: refs() }, "one", props.store.timezone), note!.event);
+      else props.store.updateEvent(id, { record_refs: refs() });
+      makeNote(one ? note!.event : id, one && day(one));
+    };
     if (existing && wasRepeating) {
       // A changed rule cannot apply to one occurrence.
       const changedRule = ruleText() !== formatRule(parseRule(existing.recurrence)!);
-      const scope = await choose("Save repeating event", [...(changedRule ? [] : [ONE]), FOLLOWING, ALL], { action: "Save" });
+      // New meeting notes are for this occurrence, so they alone ask nothing.
+      const scope = note && JSON.stringify([others, ruleText()]) === openedAs ? "one" : await choose("Save repeating event", [...(changedRule ? [] : [ONE]), FOLLOWING, ALL], { action: "Save" });
       if (!scope) { setStatus(""); return false; }
       // The events changed on their own from this day on go with the event
       // that takes over from here.
@@ -1592,15 +1623,22 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         ? (await changedOccurrences(props.store, existing.id)).filter((e) => (e.original_date || "") >= occurrenceDate(existing, props.store.timezone))
         : [];
       if (moved()) { setStatus(""); return false; }
-      const made = applySeries(props.store, existing.id, seriesChange(existing, changedRule ? { ...a, recurrence: ruleText() } : a, scope, props.store.timezone));
+      const whole = note && (scope === "one" || !ruleText()) ? a : others;
+      const writes = seriesChange(existing, changedRule ? { ...whole, recurrence: ruleText() } : whole, scope, props.store.timezone);
+      const made = applySeries(props.store, existing.id, writes, scope === "one" ? note?.event : undefined);
       if (made) for (const one of later) props.store.updateEvent(one.id, { series_id: made });
+      if (whole === a) makeNote(made ?? existing.id);
+      else noteOnOne(made ?? existing.id, { ...existing, ...(writes.create ?? writes.update) });
     } else if (plain) {
       if (Object.keys(a).length) props.store.updateEvent(existing!.id, a, existing);
-    } else if (existing) props.store.updateEvent(existing.id, withRule(a, repeat()));
-    else {
-      // Outside the optional call, whose arguments are skipped without a callback.
-      const id = props.store.createEvent(withRule(a, repeat()));
-      props.options.onCreated?.("event", id);
+      makeNote(existing!.id);
+    } else {
+      const whole = withRule(note && repeat() ? others : a, repeat());
+      if (existing) props.store.updateEvent(existing.id, whole);
+      const id = existing?.id ?? props.store.createEvent(whole);
+      if (note && repeat()) noteOnOne(id, { ...existing, ...whole });
+      else makeNote(id);
+      if (!existing) props.options.onCreated?.("event", id);
     }
     props.options.onSaved?.(a);
     props.onClose(true);
@@ -1646,19 +1684,36 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   // change; its meeting link is always that calendar's.
   const has: Record<EventExtra, () => boolean> = {
     location: () => !!location().trim(),
-    record_refs: () => refs().length > 0,
+    meeting: () => !!meetingRef(),
+    record_refs: () => otherRefs().length > 0,
     meeting_url: () => !!meetingUrl().trim(),
     description: () => !!description().trim(),
     tags: () => splitTags(tags()).length > 0
   };
   const [opened, setOpened] = createSignal<EventExtra[]>([]);
   createEffect(() => {
-    const set = EVENT_EXTRAS.filter((x) => has[x.key]() && !opened().includes(x.key)).map((x) => x.key);
+    const set = EVENT_EXTRAS.filter((x) => x.key !== "meeting" && has[x.key]() && !opened().includes(x.key)).map((x) => x.key);
     if (set.length) setOpened((list) => [...list, ...set]);
   });
   const shows = (key: EventExtra) => opened().includes(key) || has[key]();
-  const offered = () => (readOnly ? [] : EVENT_EXTRAS.filter((x) => (external() ? x.key === "record_refs" || x.key === "tags" : !plain || x.key !== "meeting_url")));
-  function reveal(extra: (typeof EVENT_EXTRAS)[number]) {
+  const offered = () => (readOnly ? [] : EVENT_EXTRAS.filter((x) => (x.key === "meeting" ? !existing?.locked && notes().length < 2
+    : external() ? x.key === "record_refs" || x.key === "tags" : !plain || x.key !== "meeting_url")));
+  async function addMeeting(chip: HTMLElement) {
+    if (toMake()) setToMake(null);
+    // The one just taken out comes back.
+    const was = (existing?.record_refs ?? []).filter(linkedNote);
+    if (was.length === 1 && !refs().includes(was[0]!)) return setRefs([...refs(), was[0]!]);
+    await attempt(async () => {
+      const note = await (await import("../meeting_notes")).meetingNote(props.store, existing, refs());
+      if (!open || moved() || notes().length) return;
+      // The form has a change to ask about.
+      chip.dispatchEvent(new Event("change", { bubbles: true }));
+      setToMake(note);
+      setRefs([...refs(), coreRef("note", note.id)]);
+    });
+  }
+  function reveal(extra: (typeof EVENT_EXTRAS)[number], chip: HTMLElement) {
+    if (extra.key === "meeting") return void addMeeting(chip);
     setOpened((list) => [...list, extra.key]);
     document.getElementById(extra.focus)?.focus();
   }
@@ -1703,10 +1758,16 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         </EditorRow>
       </Show>
       </fieldset>
+      <Show when={meetingRef()}>{(ref) => (
+        <Suspense>
+          <MeetingRow store={props.store} id={props.store.serverId(ref().slice(NOTE_REF.length))} pending={toMake() && ref() === coreRef("note", toMake()!.id) ? toMake()!.title(savedTitle(), startDay()) : undefined}
+            onOpen={openRef} onRemove={readOnly ? undefined : () => setRefs(otherRefs())} />
+        </Suspense>
+      )}</Show>
       <Show when={shows("record_refs")}>
         <EditorRow icon={<Link2 />}>
           <Field id="event-record_refs" label="Linked">
-            <RecordLinksField store={props.store} id="event-record_refs" self={existing && coreRef("event", existing.id)} value={refs()} onChange={setRefs} onOpen={openRef} />
+            <RecordLinksField store={props.store} id="event-record_refs" self={existing && coreRef("event", existing.id)} value={otherRefs()} onChange={(next) => setRefs([...new Set([...(meetingRef() ? [meetingRef()!] : []), ...next])])} onOpen={openRef} />
           </Field>
         </EditorRow>
       </Show>
@@ -1741,7 +1802,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         <div class="te-add" role="group" aria-label="Add">
           <For each={offered()}>{(x) => (
             <Show when={!shows(x.key)}>
-              <button type="button" onClick={() => reveal(x)}><Dynamic component={x.icon} aria-hidden="true" />{x.label}</button>
+              <button type="button" onClick={(e) => reveal(x, e.currentTarget)}><Dynamic component={x.icon} aria-hidden="true" />{x.label}</button>
             </Show>
           )}</For>
         </div>

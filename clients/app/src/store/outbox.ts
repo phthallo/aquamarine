@@ -307,6 +307,7 @@ export abstract class StoreOutbox extends StoreSync {
         if (e.status === 410 && isCreate(entry)) {
           const deleted = this.outbox.some((o) => o.kind === "task.delete" && o.id === entry.id);
           this.dropCreate(entry, deleted ? undefined : []);
+          this.dropNoteOf(entry);
           await this.revert(entry, generation);
           continue;
         }
@@ -383,12 +384,14 @@ export abstract class StoreOutbox extends StoreSync {
         if ("id" in entry) this._refusals.set(entry.id, refusal.message);
         if (isCreate(entry)) this.dropCreate(entry);
         else this.dequeue(entry);
+        this.dropNoteOf(entry);
         this._whenRefused.get(entry)?.(refusal);
         // The day still shows, so the event made in its place would be a second one.
         const skipped = entry.kind === "event.update" && entry.skip?.on ? entry.skip.day : null;
         const inPlace = skipped && this.outbox.find((o): o is Extract<Entry, { kind: "event.create" }> => o.kind === "event.create" && "id" in entry && o.attrs.series_id === entry.id && o.attrs.original_date === skipped);
         if (inPlace) {
           this.dropCreate(inPlace);
+          this.dropNoteOf(inPlace);
           await this.revert(inPlace, generation);
           if (this.stale(generation)) return;
         }
@@ -555,6 +558,18 @@ export abstract class StoreOutbox extends StoreSync {
     const ids = [...madeIds(create), ...subtasks];
     this.outbox = this.outbox.filter((e) => e !== create && !("id" in e && ids.includes(e.id)));
     for (const entry of this.outbox) if ("ids" in entry) entry.ids = entry.ids.filter((i) => !ids.includes(i));
+  }
+
+  // The note made for the event whose write `refused` is, with no other write
+  // of the event left, isn't made either, unless the member wrote in it.
+  private dropNoteOf(refused: Entry) {
+    if (!("id" in refused) || this.outbox.some((e) => e.kind !== "page.create" && "id" in e && e.id === refused.id)) return;
+    // The text of a sealed write can't be told from its other changes.
+    const written = (id: string) => this.outbox.some((e) => e.kind === "page.update" && e.id === id && (!!e.sealed || e.attrs.title != null || e.attrs.body != null));
+    for (const e of this.outbox) if (e.kind === "page.create" && e.unless?.includes(refused.id) && !written(e.id)) {
+      this.dropCreate(e);
+      this.pages.delete(e.id);
+    }
   }
 
   // Whether a refused create keeps its record as a draft: one of a kind the

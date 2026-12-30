@@ -6,24 +6,31 @@ import { attempt, notice } from "../../notify";
 import { installPack, PACKS, packWorkflows, type AgentPack } from "../../agent_packs";
 import { AGENT_LIMIT, type AgentList } from "../../agents";
 import { levelName } from "../../workflow_levels";
-import { inDemo } from "../../extensions/hosts";
+import { hostFor, inDemo } from "../../extensions/hosts";
+import type { Workflow } from "../../types";
+import meetings from "../../../../../community/meetings/manifest.json";
 import { Button } from "~/ui/button";
 import { NothingMatches } from "~/ui/empty-state";
 import { capital, FilterMenu, SearchBox, Table, usesModel, type Loaded } from "./shared";
 
-const KINDS = [...new Set(PACKS.map((p) => p.kind))].sort();
+// The workflow of Meetings, which is part of the app, runs with no agent.
+const [ACTION_ITEMS] = meetings.workflows;
+const MEETING_TASKS: AgentPack = { slug: ACTION_ITEMS!.id, name: ACTION_ITEMS!.name, kind: "tasks", description: "A task for each new action item in a meeting note", tier: "ask", workflows: [] };
+const ALL = [...PACKS, MEETING_TASKS];
+
+const KINDS = [...new Set(ALL.map((p) => p.kind))].sort();
 const WITH = [["model", "Default model"], ["none", "No AI"]] as const;
 
-export function PacksTab(props: { store: Store; list: Loaded<AgentList>; onChanged: () => Promise<unknown> }) {
+export function PacksTab(props: { store: Store; list: Loaded<AgentList>; workflows: Loaded<Workflow[]>; onChanged: () => Promise<unknown> }) {
   const [q, setQ] = createSignal("");
   const [kind, setKind] = createSignal("");
   const [runsWith, setRunsWith] = createSignal("");
   const [busy, setBusy] = createSignal<string | null>(null);
 
-  const added = (pack: AgentPack) => !!props.list.value()?.agents.some((a) => a.slug === pack.slug);
+  const added = (pack: AgentPack) => pack === MEETING_TASKS ? !!props.workflows.value()?.some((w) => w.extension?.id === meetings.id && w.extension.key === pack.slug) : !!props.list.value()?.agents.some((a) => a.slug === pack.slug);
   const full = () => (props.list.value()?.workspaceCount ?? 0) >= AGENT_LIMIT;
-  const modelOf = createMemo(() => new Map(PACKS.map((p) => [p.slug, packWorkflows(p).some(usesModel) ? "model" : "none"])));
-  const shown = () => PACKS.filter((p) =>
+  const modelOf = createMemo(() => new Map(ALL.map((p) => [p.slug, p === MEETING_TASKS || packWorkflows(p).some(usesModel) ? "model" : "none"])));
+  const shown = () => ALL.filter((p) =>
     (!q().trim() || `${p.name} ${p.description}`.toLowerCase().includes(q().trim().toLowerCase()))
     && (!kind() || p.kind === kind())
     && (!runsWith() || modelOf().get(p.slug) === runsWith()));
@@ -32,7 +39,11 @@ export function PacksTab(props: { store: Store; list: Loaded<AgentList>; onChang
     setBusy(pack.slug);
     try {
       await attempt(async () => {
-        await installPack(props.store.api, pack);
+        if (pack === MEETING_TASKS) {
+          const host = hostFor(props.store);
+          await host?.ensureOfficial(meetings.id);
+          await props.store.api.ensureWorkflow(meetings.id, pack.slug, host?.scopesOf(meetings.id) ?? []);
+        } else await installPack(props.store.api, pack);
         await props.onChanged();
         notice({ text: `${pack.name} added, set to ${levelName(pack.tier)}` });
       });
@@ -64,8 +75,8 @@ export function PacksTab(props: { store: Store; list: Loaded<AgentList>; onChang
                     <Show when={!inDemo(props.store)}>
                       <td class="workflows-act">
                         <Show when={!added(pack)} fallback={<span class="hint">Added</span>}>
-                          <Button variant="outline" size="sm" disabled={!props.list.value() || busy() !== null || full()} onClick={() => void add(pack)}
-                            aria-label={`Add ${pack.name}`} aria-describedby={full() ? "packs-full" : undefined}>Add</Button>
+                          <Button variant="outline" size="sm" disabled={!props.list.value() || !props.workflows.value() || busy() !== null || (full() && pack !== MEETING_TASKS)} onClick={() => void add(pack)}
+                            aria-label={`Add ${pack.name}`} aria-describedby={full() && pack !== MEETING_TASKS ? "packs-full" : undefined}>Add</Button>
                         </Show>
                       </td>
                     </Show>

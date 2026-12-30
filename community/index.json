@@ -124,6 +124,7 @@
     "author": "Aquamarine",
     "version": "0.1.0",
     "url": "meetings/",
+    "built_in": true,
     "sha256": "422e2c6ea2153bb48b2f4d4a75456a14be3cd7eb71945b0766efbbdb1f07f4d6"
   },
   {

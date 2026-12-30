@@ -12,6 +12,7 @@ use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("meetings/tasks-from-action-items", tasks_from_action_items),
+    case("meetings/tasks-from-the-event", tasks_from_the_event),
     case("meetings/tasks-sealed-refused", sealed_refused),
     case("meetings/suggests-and-keeps-newer-text", keeps_newer_text),
     case("meetings/suggests-nothing-twice", nothing_twice),
@@ -140,6 +141,66 @@ fn tasks_from_action_items(env: &Env) -> Outcome {
     let text = after.at("/body").as_str().unwrap_or_default().to_string();
     if !text.contains("- [ ] Kim: book the room, by 2027-03-12\n- [ ] Ana: send the slides\n") {
         return Err(format!("after undo the note reads {text:?}"));
+    }
+    Ok(())
+}
+
+/// "Make tasks" on a calendar event and the tool make one task for an item
+/// between them, and Undo takes back the button's tasks and links together.
+fn tasks_from_the_event(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = "- [ ] Kim: book the room\n- [ ] Ana: send the slides\n";
+    let page = ws.create("/pages", json!({ "title": "Planning", "body": body }))?;
+    let path = format!("/pages/{page}/action_items");
+    let made = ws.post(&path, json!({}))?;
+    made.status(201)?;
+    made.same("/created/0/title", json!("book the room"))?;
+    made.same("/created/1/title", json!("Ana: send the slides"))?;
+    call(&ws, &page)?.same("/result/structuredContent/created", json!([]))?;
+
+    // Undo deletes nothing but what the button made, and only while it is
+    // as it was made.
+    let undo = |note: &str, sent: Value| {
+        ws.post(
+            &format!("/pages/{note}/action_items/undo"),
+            json!({ "undo": sent }),
+        )
+    };
+    let sent = made.at("/undo").clone();
+    let other = ws.create("/tasks", json!({ "title": "Water the fern" }))?;
+    let named = json!({ "ids": [other], "lines": [] });
+    ws.post(&format!("{path}/undo"), named.clone())?
+        .status(400)?;
+    undo(&page, json!(format!("{named}.00")))?.status(400)?;
+    let second = ws.create(
+        "/pages",
+        json!({ "title": "Other", "body": "- [ ] rest\n" }),
+    )?;
+    undo(&second, sent.clone())?.status(400)?;
+    let done = ws.post(&format!("/pages/{second}/action_items"), json!({}))?;
+    let task = done
+        .at("/created/0/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    ws.post(&format!("/tasks/{task}/complete"), json!({}))?
+        .status(200)?;
+    undo(&second, done.at("/undo").clone())?.status(409)?;
+    ws.get(&format!("/tasks/{task}"))?.status(200)?;
+
+    undo(&page, sent)?.status(204)?;
+    let after = ws.get(&format!("/pages/{page}"))?;
+    after.same("/body", json!(body))?;
+
+    call(&ws, &page)?.same("/result/isError", json!(false))?;
+    let again = ws.post(&path, json!({}))?;
+    again.same("/created", json!([]))?;
+    again.same("/undo", Value::Null)?;
+    let count: i64 = env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM tasks WHERE account_id = $1").bind(ws.account_id),
+    )?;
+    if count != 4 {
+        return Err(format!("there are {count} tasks"));
     }
     Ok(())
 }
