@@ -1,5 +1,6 @@
 import { isoDate } from "./format";
 import { instant, wallClock } from "./zone";
+import type { CalendarEvent, Project, Task } from "./types";
 
 // Placement of timed blocks in a day column. Rows are hours of the wall
 // clock in `tz`, the device's own when it is unset.
@@ -42,7 +43,7 @@ export function reuse<T>(before: T[] | undefined, next: T[]): T[] {
 }
 
 export const HOUR_HEIGHT = 48;
-const MIN_BLOCK_HEIGHT = 18;
+export const MIN_BLOCK_HEIGHT = 18;
 // Below this a block has room for one line, so title and time sit side by side.
 const TWO_LINE_HEIGHT = 32;
 
@@ -152,6 +153,36 @@ export function visibleHours(hours: number[], blocks: Timed<unknown>[], tz?: str
   const out: number[] = [];
   for (let h = first; h <= last; h++) out.push(h);
   return out;
+}
+
+// The rows drawn for `hours`: one per hour, or longer intervals when an hour
+// is too short for its label. The last interval stops at the last hour.
+const MIN_ROW = 24;
+const ROW_SPANS = [1, 2, 3, 4, 6];
+export function hourRows(hours: number[], hourHeight: number): { hour: number; height: number }[] {
+  const span = ROW_SPANS.find((s) => s * hourHeight >= MIN_ROW) ?? 6;
+  const out: { hour: number; height: number }[] = [];
+  for (let i = 0; i < hours.length; i += span) out.push({ hour: hours[i], height: Math.min(span, hours.length - i) * hourHeight });
+  return out;
+}
+
+export const hourName = (h: number, timeFormat: string) =>
+  timeFormat === "12h" ? `${h % 12 || 12}${h < 12 ? "am" : "pm"}` : String(h).padStart(2, "0");
+
+// An event block is filled and a task block outlined with a tick, both in
+// their colour.
+function tagClass(tags: string[] | undefined, colors: Record<string, string>) {
+  const color = (tags || []).map((t) => colors[t]).find(Boolean);
+  return color ? ` tagged c-${color}` : "";
+}
+// An event from a calendar feed takes the feed's colour.
+export function eventClass(event: CalendarEvent, colors: Record<string, string>) {
+  return event.feed ? ` tagged c-${event.feed.colour} from-feed` : tagClass(event.tags, colors);
+}
+// A task takes its project's colour, else its first coloured tag's.
+export function taskClass(task: Task, colors: Record<string, string>, projects: Map<string, Project>) {
+  const color = task.project_id ? projects.get(task.project_id)?.color : null;
+  return color ? ` tagged c-${color}` : tagClass(task.tags, colors);
 }
 
 // The slot a click at `offsetY` pixels into a column means, rounded down

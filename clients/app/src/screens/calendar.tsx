@@ -49,7 +49,7 @@ import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { COARSE, NARROW, atMost, useMedia, useTileSize } from "~/ui/responsive";
 import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
-import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, reuse, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
+import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, eventClass, fitLanes, hourName, hourRows, isShort, lanesThatFit, offsetOf, parsedEventTimes, reuse, slotAt, slotRange, taskClass, visibleHours, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, spanFrom, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
@@ -98,24 +98,10 @@ const STEP_LABEL: Record<Mode, string> = { day: "day", three: "3 days", week: "w
 // `action` is one the AI proposes.
 type Item = { kind: "event"; event: CalendarEvent; action?: AiAction | undefined } | { kind: "task"; task: Task } | { kind: "proposed"; placement: AutoplanPlacement };
 
-// An event block is filled and a task block outlined with a tick, both in
-// their colour. Right-clicking one opens its first coloured tag's menu (or
-// the first tag's, when none is coloured).
-function tagClass(tags: string[] | undefined, colors: Record<string, string>) {
-  const color = (tags || []).map((t) => colors[t]).find(Boolean);
-  return color ? ` tagged c-${color}` : "";
-}
 const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : item.kind === "task" ? item.task.tags : undefined);
-// An event from a calendar feed takes the feed's colour.
-function eventClass(event: CalendarEvent, colors: Record<string, string>) {
-  return event.feed ? ` tagged c-${event.feed.colour} from-feed` : tagClass(event.tags, colors);
-}
-// A task takes its project's colour, else its first coloured tag's.
-function taskClass(task: Task, colors: Record<string, string>, projects: Map<string, Project>) {
-  const color = task.project_id ? projects.get(task.project_id)?.color : null;
-  return color ? ` tagged c-${color}` : tagClass(task.tags, colors);
-}
 const feedTitle = (event: CalendarEvent) => (event.feed ? ` (from ${event.feed.name})` : "");
+// Right-clicking a block opens its first coloured tag's menu, or the first
+// tag's when none is coloured.
 function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
   return (tags || []).find((t) => colors[t]) || tags?.[0];
 }
@@ -145,12 +131,9 @@ function fittingMode(mode: Mode, width: number): Mode {
 
 // "Fit day" shares the pane's height between the hours instead of scrolling.
 // It is kept per device, as what fits depends on the screen. Below
-// MIN_FIT_HOUR the hours scroll again. Rows shorter than MIN_ROW cannot hold
-// their label, so hours merge into the shortest interval in ROW_SPANS that can.
+// MIN_FIT_HOUR the hours scroll again.
 const FIT_KEY = "calendar_fit_day";
 const MIN_FIT_HOUR = 8;
-const MIN_ROW = 24;
-const ROW_SPANS = [1, 2, 3, 4, 6];
 function storedFit() {
   try { return localStorage.getItem(FIT_KEY) !== "0"; } catch { return true; }
 }
@@ -570,15 +553,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   // How far the hours run past the grid when even the least height is too
   // much for a short pane. The bar of proposed events goes below them.
   const hoursOver = () => aboveOver() + Math.max(0, Math.ceil(shownHours().length * hourHeight() - hoursSpace()));
-  // The rows drawn: one per hour, or longer intervals when an hour is too
-  // short to label. The last interval stops at the last hour.
-  const rows = createMemo(() => {
-    const hs = shownHours();
-    const span = ROW_SPANS.find((s) => s * hourHeight() >= MIN_ROW) ?? ROW_SPANS[ROW_SPANS.length - 1];
-    const out: { hour: number; height: number }[] = [];
-    for (let i = 0; i < hs.length; i += span) out.push({ hour: hs[i], height: Math.min(span, hs.length - i) * hourHeight() });
-    return out;
-  });
+  const rows = createMemo(() => hourRows(shownHours(), hourHeight()));
   // The columns are keyed by date, so a reload or a new hour height (Fit
   // day) keeps their elements: a drag in progress holds on to one.
   const dates = createMemo(() => items().map(({ day }) => day.date));
@@ -956,10 +931,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     editEvent({ start, end: new Date(start.getTime() + 3600000) });
   };
 
-  const hourLabel = (h: number) => {
-    if (store().timeFormat !== "12h") return String(h).padStart(2, "0");
-    return `${h % 12 || 12}${h < 12 ? "am" : "pm"}`;
-  };
+  const hourLabel = (h: number) => hourName(h, store().timeFormat);
 
   // The changes with buttons on a block, in an open list or on the bar are
   // decided here unless another place on the screen has them (one_place.ts).
