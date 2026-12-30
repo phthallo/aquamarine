@@ -147,6 +147,29 @@ fn nothing_is_missed(env: &Env) -> Outcome {
         return Err(format!("the run after was told {after:?}"));
     }
 
+    // A line that was gone when the run read, and one of a note then archived.
+    let write = |body: &str| {
+        ws.patch(&format!("/pages/{late}"), json!({ "body": body }))?
+            .ok()
+    };
+    write("One\nThe line")?;
+    env.exec(
+        sqlx::query("UPDATE page_versions SET created_at = created_at - interval '1 hour' WHERE page_id = $1::uuid")
+            .bind(&late),
+    )?;
+    write("One\nThe line\nTwo")?;
+    write("One\nTwo")?;
+    ws.post(&format!("/pages/{fair}/archive"), json!({}))?
+        .ok()?;
+    read(&ws, &reader, &["note"], false)?;
+    write("One\nThe line\nTwo")?;
+    ws.post(&format!("/pages/{fair}/restore"), json!({}))?
+        .ok()?;
+    let back = read(&ws, &reader, &["note"], false)?;
+    if !back[0].to_string().contains("The line") || !back[0].to_string().contains("Food 90") {
+        return Err(format!("of what came back, the run was told {back:?}"));
+    }
+
     // Older than the changes kept.
     env.exec(sqlx::query("DELETE FROM changes WHERE account_id = $1").bind(ws.account_id))?;
     let long_ago = read(&ws, &reader, &["note"], false)?;

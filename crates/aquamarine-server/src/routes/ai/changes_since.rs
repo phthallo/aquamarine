@@ -532,22 +532,23 @@ async fn note(
     if !record.created && !other.is_empty() {
         out["changed_fields"] = json!(other);
     }
-    if !record.created && !record.wrote {
+    // Nobody was told the text of a note while it was archived.
+    let back = record.fields.iter().any(|f| f == "archived_at");
+    if !record.created && !record.wrote && !back {
         return Ok(Given::Changed(out));
     }
     // None for a new note, and for one that was blank or whose text then isn't
     // kept: all of it is given.
-    let earlier = match record.created {
-        true => Vec::new(),
+    let earlier = match record.created || back {
+        true => None,
         false => earlier(conn, ws.account_id, from, record).await?,
     };
-    let new = paragraphs(&body, &earlier);
+    let new = paragraphs(&body, earlier.as_deref());
     let kept: HashSet<&str> = body.lines().map(str::trim).collect();
-    let removed = earlier.iter().map(|text| {
-        let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-        lines.filter(|line| !kept.contains(line)).count()
-    });
-    let removed = removed.max().unwrap_or(0);
+    let before = earlier.iter().flat_map(|text| text.lines().map(str::trim));
+    let removed = before
+        .filter(|l| !l.is_empty() && !kept.contains(l))
+        .count();
     if !new.is_empty() {
         out["paragraphs"] = json!(new);
     }
@@ -567,15 +568,15 @@ fn cut(mut note: Value) -> Value {
     note
 }
 
-/// What the note's text can have been at the place: the text that its first
-/// write since then replaced, or, when that one isn't kept as a version, the
-/// version before it and each one since. None when nothing of it is kept.
+/// The note's text at the place: the one that its first write since then
+/// replaced. None when that one isn't kept as a version: an older version can
+/// have a line that was gone at the place and came back since.
 async fn earlier(
     conn: &mut PgConnection,
     account: Uuid,
     from: i64,
     record: &Changed,
-) -> Result<Vec<String>, sqlx::Error> {
+) -> Result<Option<String>, sqlx::Error> {
     // A write keeps the text it replaces and is logged a moment later, so that
     // version is from after the last write before the place.
     let before: Option<NaiveDateTime> = sqlx::query_scalar(&format!(
@@ -596,29 +597,19 @@ async fn earlier(
     .fetch_all(conn)
     .await?;
     let after = versions.partition_point(|(_, replaced)| before.is_some_and(|at| *replaced <= at));
-    if let Some((text, replaced)) = versions.get(after)
-        && *replaced <= record.at
-    {
-        return Ok(vec![text.clone()]);
-    }
-    if after == 0 {
-        return Ok(Vec::new());
-    }
-    let since = versions[after - 1..].iter();
-    Ok(since.map(|(body, _)| body.clone()).collect())
+    let kept = versions.into_iter().nth(after);
+    Ok(kept
+        .filter(|(_, replaced)| *replaced <= record.at)
+        .map(|(text, _)| text))
 }
 
-/// The lines of `body` that one of `earlier` doesn't have as often, each after
-/// the heading it is under. Without `earlier`, all of them.
-fn paragraphs(body: &str, earlier: &[String]) -> String {
-    let count = |text: &str| {
-        let mut lines: HashMap<String, usize> = HashMap::new();
-        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            *lines.entry(line.to_string()).or_default() += 1;
-        }
-        lines
-    };
-    let mut left: Vec<HashMap<String, usize>> = earlier.iter().map(|t| count(t)).collect();
+/// The lines of `body` that `earlier` doesn't have as often, each after the
+/// heading it is under. Without `earlier`, all of them.
+fn paragraphs(body: &str, earlier: Option<&str>) -> String {
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for line in earlier.unwrap_or_default().lines().map(str::trim) {
+        *left.entry(line).or_default() += 1;
+    }
     let mut out: Vec<&str> = Vec::new();
     let mut heading: Option<&str> = None;
     let mut fenced = false;
@@ -630,13 +621,8 @@ fn paragraphs(body: &str, earlier: &[String]) -> String {
         if text.starts_with("```") || text.starts_with("~~~") {
             fenced = !fenced;
         }
-        let mut new = earlier.is_empty();
-        for lines in &mut left {
-            match lines.get_mut(text).filter(|n| **n > 0) {
-                Some(n) => *n -= 1,
-                None => new = true,
-            }
-        }
+        let had = left.get_mut(text).filter(|n| **n > 0);
+        let new = had.map(|n| *n -= 1).is_none();
         let marks = text.bytes().take_while(|b| *b == b'#').count();
         let is_heading = !fenced && (1..=6).contains(&marks) && text[marks..].starts_with(' ');
         if new {
@@ -655,21 +641,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_changed_note_gives_each_line_that_any_earlier_text_lacks() {
+    fn a_changed_note_gives_each_line_that_the_earlier_text_lacks() {
         let body = "# Fair\n\nHall B\n\n## Costs\n- Tent 40\n- Tent 40\n- Food 90\n\n## Who\nSam";
-        let text = |earlier: &[&str]| {
-            let earlier: Vec<String> = earlier.iter().map(ToString::to_string).collect();
-            paragraphs(body, &earlier)
-        };
-        // The second of two same lines is new, and so is one that an earlier
-        // text had but a later one no longer did.
+        // The second of two same lines is new.
         let once = body.replacen("- Tent 40\n", "", 1);
-        assert_eq!(text(&[&once]), "## Costs\n- Tent 40");
-        let gone = body.replace("Sam", "");
-        assert_eq!(text(&[body, &gone]), "## Who\nSam");
-        assert_eq!(text(&[body]), "");
+        assert_eq!(paragraphs(body, Some(&once)), "## Costs\n- Tent 40");
+        assert_eq!(paragraphs(body, Some(body)), "");
         assert_eq!(
-            text(&[]).lines().count(),
+            paragraphs(body, None).lines().count(),
             body.split('\n').filter(|l| !l.is_empty()).count()
         );
     }
