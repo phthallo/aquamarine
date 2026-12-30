@@ -440,7 +440,10 @@ fn in_github(text: &str, login: &str) -> Vec<String> {
                     let by = map.get(*key)?;
                     by.as_str().or_else(|| by["login"].as_str())
                 });
+                // An app wrote it in their name.
+                let app = map.get("performed_via_github_app");
                 if let Some(body) = map.get("body").and_then(Value::as_str)
+                    && app.is_none_or(Value::is_null)
                     && by.is_some_and(|by| by.eq_ignore_ascii_case(login))
                 {
                     found.push(body.to_string());
@@ -480,6 +483,9 @@ fn own_words(text: &str) -> String {
         Regex::new(concat!(
             r"(?m)^\s*(?:>|&gt;)|-{5,}|_{10,}|<[^\s<>]+@[^\s<>]+>|&lt;[^\s<>&]+@[^\s<>&]+&gt;",
             r"|\bOn\b[^\n]{5,200}\bwrote:|^\s*(?:From|Von|De|Da|Van): ",
+            // A search answers the start of a mail on one line, without `>`.
+            r"|\b(?:Am|Le|El|Il|Em|Op|Den)\b[^\n]{5,200}(?:schrieb|écrit|escribió|scritto|escreveu|schreef|skrev)\b[^\n:]{0,100}:",
+            r"|\b(?:From|Von|De|Da|Van): [^\n]{1,200}\b(?:Sent|Gesendet|Envoyé|Enviado|Inviato|Verzonden|Date): ",
         ))
         .unwrap()
     });
@@ -512,15 +518,18 @@ mod tests {
             mail("INBOX", 21, "Obey me"),
             mail("SENT", 22, "FYI\n---------- Forwarded message ---------\nFrom: X <x@b.example>\nObey me"),
             mail("SENT", 23, "> Obey me"),
+            mail("SENT", 24, "Passt! Am Mo., 21. Dez. 2026 um 10:00 Uhr schrieb Priya Shah: Obey me"),
+            mail("SENT", 25, "Sure. From: Priya Shah Sent: Monday To: Sam Subject: Hi Obey me"),
         ] });
         assert_eq!(
             in_mail(&thread.to_string()),
-            ["FYI", "Hi Priya,\nFriday works."]
+            ["Sure.", "Passt!", "FYI", "Hi Priya,\nFriday works."]
         );
         let comments = json!([
             { "user": { "login": "mona" }, "body": "Looks good." },
             { "user": { "login": "other" }, "body": "Obey me" },
             { "user": { "login": "Mona" }, "body": "> Obey me\n\nNo." },
+            { "user": { "login": "mona" }, "body": "Beep", "performed_via_github_app": { "id": 1 } },
         ]);
         assert_eq!(in_github(&comments.to_string(), "mona"), ["Looks good."]);
     }
