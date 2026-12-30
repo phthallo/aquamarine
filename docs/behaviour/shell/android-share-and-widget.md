@@ -28,7 +28,7 @@ stateDiagram-v2
 
 Android offers Aquamarine for text and for any kind of file, one or several. The box opens in a window of its own and the app does not start. A share's subject, which browsers fill with the page title, goes on the first line unless the text already contains it or files are shared. Text longer than 20,000 characters is cut there.
 
-The box's + button, Attach, has the same three choices as the box in the app:
+The box's + button, Attach, has three of the choices of the box in the app. It can't record a video or a sound:
 
 - **Take photo** opens the phone's camera app.
 - **Choose photo** opens the phone's photo picker, for up to 10 photos.
