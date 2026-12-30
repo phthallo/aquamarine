@@ -16,6 +16,7 @@ use crate::waits::{self, Saved};
 /// The server's limit.
 const MOST: usize = 20;
 const APART: u64 = 1_000;
+const REPORT: Duration = Duration::from_secs(5);
 /// A session that said nothing for this long may have ended without a word.
 const KEPT: u64 = 30 * 60 * 1_000;
 /// How long the end of a subagent is known, for a start that comes after it.
@@ -139,30 +140,49 @@ pub async fn tell(client: Client, saved: Saved, change: &Change, at: u64) -> Opt
     if before.sent >= mine {
         return None;
     }
-    let since = now().saturating_sub(before.sent_at);
+    let api = Api::new(client, &saved.server, &saved.key);
+    send(&api, &saved, &path, before.sent_at).await
+}
+
+/// Sends what an `aq hook` that had to end could not. `aq wait` does this before
+/// each look, as no event may come after the last end of a subagent.
+pub async fn catch_up(api: &Api, saved: &Saved) -> Option<()> {
+    let _sending = waits::hold_reports(&saved.id).ok()??;
+    let path = waits::subagents(&saved.id);
+    let noted = read(&path);
+    if noted.sent >= noted.changes {
+        return None;
+    }
+    send(api, saved, &path, noted.sent_at).await
+}
+
+/// Sends what runs now, once the last report was long enough ago.
+async fn send(api: &Api, saved: &Saved, path: &Path, sent_at: u64) -> Option<()> {
+    let since = now().saturating_sub(sent_at);
     sleep(Duration::from_millis(APART.saturating_sub(since))).await;
     // With what came in the meantime.
-    let noted = read(&path);
+    let noted = read(path);
     let running = noted.all.iter().filter(|one| !one.ended).take(MOST);
     let running: Vec<_> = running
         .map(|one| json!({ "id": one.id, "kind": one.kind }))
         .collect();
-    let api = Api::new(client, &saved.server, &saved.key);
     let body = json!({ "subagents": running });
+    let route = "/channel_waits/subagents";
     let sent = api
-        .send(Method::POST, "/channel_waits/subagents", Some(&body))
+        .send_within(REPORT, Method::POST, route, Some(&body))
         .await;
-    if let Err(error) = &sent
-        && error.status.is_some_and(|s| s.as_u16() == 401)
-    {
-        let _ = waits::forget(&saved);
+    let refused = sent.as_ref().err().and_then(|e| e.status);
+    let refused = refused.map(|s| s.as_u16());
+    if refused == Some(401) {
+        let _ = waits::forget(saved);
         return None;
     }
     let _alone = waits::alone().ok()?;
-    let mut now_noted = read(&path);
+    let mut now_noted = read(path);
     now_noted.sent_at = now();
-    if sent.is_ok() {
+    // An agent that may not report, or an older server, is not asked again and again.
+    if sent.is_ok() || matches!(refused, Some(403 | 404)) {
         now_noted.sent = noted.changes;
     }
-    write(&path, &now_noted)
+    write(path, &now_noted)
 }
