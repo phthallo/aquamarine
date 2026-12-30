@@ -5295,7 +5295,7 @@ describe("extension tabs", () => {
         <form data-action="save">\${notePicker("page", "")}\${tagPicker("tags", ["<b>"])}\${choicesPicker("with", people, ["r3"], { label: "With" })}</form>
         \${sortable([{ id: "a", t: "A" }, { id: "b", t: "B" }, { id: "c", t: "C" }], { action: "reorder", label: (i) => i.t })}
         \${chart({ type: "bar", label: "Books", data: [{ label: "Sep", value: 3 }, { label: "Oct", value: 5 }] })}
-        <button data-go="new" data-key="n">New</button>\` });
+        <button data-go="new" data-key="n">New</button><button data-go="answer" data-key="Space">Show answer</button>\` });
     `, []);
     const frame = inlineFrame("view");
     document.body.append(frame.el);
@@ -5340,6 +5340,12 @@ describe("extension tabs", () => {
     root.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
     await settle();
     expect(sent.slice(1)).toEqual([["go", "new"]]);
+    // On a button the space bar presses that one, which the browser does.
+    const space = () => new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    expect(root.querySelector("[data-go=new]")!.dispatchEvent(space())).toBe(true);
+    root.dispatchEvent(space());
+    await settle();
+    expect(sent.splice(2)).toEqual([["go", "answer"]]);
 
     // Script in the frame that clicks for itself, with no press by the person.
     (navigator as any).userActivation.isActive = false;

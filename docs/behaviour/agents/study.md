@@ -37,7 +37,7 @@ The term and definition can also be joined by an em dash, an en dash, `=` or "me
 - a term that is a question, starts with a digit ("10:30 - start"), or labels the note's details, such as Date, Room, Reading, Due or Agenda;
 - a term the note already has a card for.
 
-Each note gets at most 10 cards a run. They are proposed with `notes_upsert` as items of the note's "Flashcards" section, which is added when missing. The Flashcards extension reads them as cards once the change is accepted. The reply counts the cards and notes, then "N encrypted notes skipped." for sealed notes changed in the same 7 days. The server can't read sealed notes, so it can't tell which of them are lectures.
+Each note gets at most 10 cards a run. They are proposed with `notes_upsert` as items of the note's "Flashcards" section, which is added when missing. Study's Cards tab reads them as cards once the change is accepted. The reply counts the cards and notes, then "N encrypted notes skipped." for sealed notes changed in the same 7 days. The server can't read sealed notes, so it can't tell which of them are lectures.
 
 ## Exam practice
 

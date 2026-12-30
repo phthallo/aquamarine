@@ -233,8 +233,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `extensions.test.tsx`, `ext_routes.test.ts`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`, `extensions/studio.test.ts`, `extensions/word_count.test.ts`; `node script/drive.mjs go ext/people screenshot /tmp/x.png`
 
 ### Study pack: Study, Flashcards, References
-- **Reach:** sidebar items "Study" and "Flashcards" and "References" in the menu of Collections once installed from Settings, Extensions; `^`/`course:`, `~`/`cite:` in a note; the "Coming up" and "Flashcards due" widgets; the "Review flashcards" command.
-- **Route:** `go ext/study`, `go ext/flashcards/review`, `go ext/citations/new`
+- **Reach:** sidebar item "Study", with the tabs Courses and Cards, and "References" in the menu of Collections once installed from Settings, Extensions; `^`/`course:`, `~`/`cite:` in a note; the "Coming up" and "Flashcards due" widgets; the "Review flashcards" command.
+- **Route:** `go ext/study`, `go ext/flashcards` (Cards), `go ext/flashcards/review`, `go ext/citations/new`
 - **Behaviour:** [study](behaviour/extensions/study.md), [flashcards](behaviour/extensions/flashcards.md), [references](behaviour/extensions/citations.md); options drawn in `docs/design/study-pack/`.
 - **Proof:** `extensions/study.test.ts`, `extensions/flashcards.test.ts`, `extensions/citations.test.ts`; contract case `extensions/study-pack`.
 

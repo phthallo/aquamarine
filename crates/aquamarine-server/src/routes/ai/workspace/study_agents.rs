@@ -469,7 +469,7 @@ fn fronts(body: &str) -> HashSet<String> {
 
 /// G39 Study: drafts flashcards from the lecture notes changed in the last
 /// week, as `term :: definition` items in each note's Flashcards section,
-/// which the Flashcards extension reads as cards.
+/// which Study's Cards tab reads as cards.
 async fn lecture_cards(
     pool: &PgPool,
     by: (Uuid, Uuid, Uuid),

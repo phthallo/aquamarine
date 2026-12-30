@@ -1,8 +1,13 @@
 // Study: courses, their assessments, the grade so far and study sessions.
 // Paths: "" (courses and what is coming up), "new", "<course>",
 // "<course>/edit", "<course>/new" (an assessment), "<course>/outline",
-// "<course>/<assessment>", "<course>/<assessment>/edit" and
-// "<course>/<assessment>/sessions".
+// "<course>/<assessment>", "<course>/<assessment>/edit",
+// "<course>/<assessment>/sessions" and "deck/<deck>" (its course).
+//
+// Flashcards are a part of Study with a token of its own (community/flashcards),
+// since only that part may read notes. Its deck list is the Cards tab. Study
+// reads the cards, and each course keeps in `decks` which decks are its own:
+// the id of the note a deck is from, or of one card for a deck without a note.
 //
 // An assessment with a due date and a time is one calendar event; one with
 // a due date and no time is one task due that day, done once it has a
@@ -14,6 +19,9 @@
 const COURSES = "courses";
 const ASSESSMENTS = "assessments";
 const SYLLABI = "syllabi";
+const CARDS = "flashcards/cards";
+const CARDS_TAB = "ext/flashcards";
+const NEW_PER_DAY = 20;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const PAGE = 500;
@@ -150,6 +158,36 @@ function gradeBlock(g) {
   }
   return html`<div class="ext-figures">${main}${aim && html`<p class="muted">${aim}</p>`}</div>`;
 }
+
+// Cards ----------------------------------------------------------------------
+
+// The cards, or null in an app from before Flashcards was a part of Study.
+// The page shows without them when they can't be read, such as without a key.
+const readCards = () => listAll(CARDS).catch((e) => (/declares no collection/.test(e.message) ? null : []));
+
+// How many of the cards a review now would show, as `queue` in
+// community/flashcards/main.js counts them.
+function dueCards(cards, now = Date.now()) {
+  const fresh = cards.filter((r) => !r.data.state).length;
+  const started = cards.filter((r) => r.data.introduced === localDay(new Date(now))).length;
+  return cards.filter((r) => r.data.state && (Date.parse(r.data.due || "") || 0) <= now).length + Math.min(fresh, Math.max(0, NEW_PER_DAY - started));
+}
+
+const deckKey = (r) => r.data.note_id || r.id;
+const deckName = (r) => r.data.deck || "Cards";
+
+// The cards by deck: those of one note, or without a note those of one name.
+function decksOf(cards) {
+  const decks = new Map();
+  for (const r of cards) {
+    const key = r.data.note_id || `name ${deckName(r)}`;
+    if (!decks.has(key)) decks.set(key, { name: deckName(r), note: r.data.note_id, cards: [] });
+    decks.get(key).cards.push(r);
+  }
+  return [...decks.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const inCourse = (course, deck) => deck.cards.some((r) => (course.data.decks || []).includes(deckKey(r)));
 
 // Tasks and events -------------------------------------------------------------
 
@@ -404,9 +442,16 @@ function assessmentRow(a, course, { withCourse = false } = {}) {
 const byDue = (a, b) => (a.data.due || "9999").localeCompare(b.data.due || "9999") || (a.data.at || "").localeCompare(b.data.at || "") || a.data.title.localeCompare(b.data.title);
 
 async function homePage() {
-  const [courses, assessments, { zone }] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo()]);
+  const [courses, assessments, { zone }, cards] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo(), readCards()]);
   const header = html`<header><h1>Study</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New course", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
-  if (!courses.length) return header + shownNotice() + aquamarine.ui.empty("No courses yet");
+  const page = courses.length ? coursesList(courses, assessments, zone) : aquamarine.ui.empty("No courses yet");
+  if (!cards) return header + shownNotice() + page;
+  return header +
+    aquamarine.ui.tabs([{ label: "Courses", go: "" }, { label: "Cards", go: CARDS_TAB, count: dueCards(cards) }], "", { label: "Study", panel: "study-courses" }) +
+    html`<div id="study-courses">${shownNotice()}${page}</div>`;
+}
+
+function coursesList(courses, assessments, zone) {
   const today = dayIn(new Date(), zone);
   const until = addDays(today, SOON_DAYS - 1);
   const byId = new Map(courses.map((c) => [c.id, c]));
@@ -416,16 +461,68 @@ async function homePage() {
     const g = grade(c, assessments.filter((a) => a.data.course_id === c.id));
     return html`<li data-record="${COURSES}/${c.id}"><button type="button" class="ext-item" data-go="${c.id}"><span class="ext-item-text"><strong>${c.data.name}</strong>${(c.data.code || c.data.term) && html`<span class="muted">${[c.data.code, c.data.term].filter(Boolean).join(", ")}</span>`}</span>${g.current != null && html`<span class="ext-aside">${percent(g.current)}</span>`}</button></li>`;
   };
-  return header +
-    shownNotice() +
-    (soon.length ? aquamarine.ui.section("Next two weeks", html`<ul class="ext-rows">${soon.map((a) => assessmentRow(a, byId.get(a.data.course_id), { withCourse: true }))}</ul>`, { count: soon.length }) : "") +
-    aquamarine.ui.section("Courses", html`<ul class="ext-rows">${sorted.map(courseRow)}</ul>`);
+  return html`${soon.length > 0 && aquamarine.ui.section("Next two weeks", html`<ul class="ext-rows">${soon.map((a) => assessmentRow(a, byId.get(a.data.course_id), { withCourse: true }))}</ul>`, { count: soon.length })}${aquamarine.ui.section("Courses", html`<ul class="ext-rows">${sorted.map(courseRow)}</ul>`)}`;
+}
+
+function cardsSection(course, cards) {
+  const decks = decksOf(cards).filter((d) => inCourse(course, d));
+  if (!decks.length) return "";
+  const due = dueCards(decks.flatMap((d) => d.cards));
+  const row = (d) => {
+    const n = dueCards(d.cards);
+    const id = deckKey(d.cards[0]);
+    const menu = aquamarine.ui.rowMenu([
+      d.note && { label: "Open note", action: "open_note", value: d.note },
+      { label: "Move to a course", icon: "graduation-cap", go: `deck/${id}/${course.id}` }
+    ]);
+    return html`<li><button type="button" class="ext-item" data-go="${CARDS_TAB}/deck/${id}"><span class="ext-item-text"><strong>${d.name}</strong></span><span class="ext-aside">${n > 0 && `${n} due, `}${d.cards.length} ${d.cards.length === 1 ? "card" : "cards"}</span></button>${menu}</li>`;
+  };
+  return aquamarine.ui.section("Cards", html`<ul class="ext-rows">${decks.map(row)}</ul>`, {
+    count: decks.length,
+    ...(due && { action: { label: `Review ${due}`, go: `${CARDS_TAB}/course/${course.id}` } })
+  });
+}
+
+// `from`: the course whose page the deck was on, or "" for the Cards tab.
+async function deckPage(id, from) {
+  const [cards, courses] = await Promise.all([listAll(CARDS), listAll(COURSES)]);
+  const deck = decksOf(cards).find((d) => d.cards.some((r) => deckKey(r) === id));
+  const at = courses.find((c) => c.id === from);
+  const back = at ? { label: at.data.name, go: at.id } : { label: "Study", go: CARDS_TAB };
+  if (!deck || !courses.length) return html`${aquamarine.ui.back(back)}${aquamarine.ui.empty(deck ? "No courses yet" : "This deck was deleted")}`;
+  const current = courses.find((c) => inCourse(c, deck));
+  const options = [["", "No course"], ...[...courses].sort((a, b) => courseName(a).localeCompare(courseName(b))).map((c) => [c.id, courseName(c)])]
+    .map(([value, label]) => html`<option value="${value}"${aquamarine.ui.raw(value === (current?.id ?? "") ? " selected" : "")}>${label}</option>`);
+  return aquamarine.ui.formPage({
+    back,
+    title: deck.name,
+    action: "move_deck",
+    fields: [{ html: aquamarine.ui.field("Course", html`<select name="course">${options}</select>`) }]
+  });
+}
+
+// Puts the deck in the course, or in none, and takes it out of any other.
+async function moveDeck(id, to) {
+  const [cards, courses] = await Promise.all([listAll(CARDS), listAll(COURSES)]);
+  const deck = decksOf(cards).find((d) => d.cards.some((r) => deckKey(r) === id));
+  if (!deck) throw new Error("This deck was deleted");
+  const keys = new Set(deck.cards.map(deckKey));
+  const target = courses.find((c) => c.id === to);
+  if (to && !target) throw new Error("This course was deleted");
+  // Its new course first, so the deck is never left in none by a failure.
+  for (const c of [target, ...courses.filter((c) => c !== target)].filter(Boolean)) {
+    const before = c.data.decks || [];
+    const rest = before.filter((k) => !keys.has(k));
+    if (c === target ? rest.length < before.length : rest.length === before.length) continue;
+    const decks = c === target ? [...rest, id] : rest;
+    await aquamarine.records.update(COURSES, c.id, { decks: decks.length ? decks : null });
+  }
 }
 
 async function coursePage(course) {
   // Filtered here, not by the server, which refuses a filter on an
   // encrypted collection.
-  const [assessments, { aiOff }] = await Promise.all([listAll(ASSESSMENTS), workspaceInfo()]);
+  const [assessments, { aiOff }, cards] = await Promise.all([listAll(ASSESSMENTS), workspaceInfo(), readCards()]);
   const mine = assessments.filter((a) => a.data.course_id === course.id).sort(byDue);
   const upcoming = mine.filter((a) => open(a.data));
   const done = mine.filter((a) => !marked(a.data) && a.data.done);
@@ -446,6 +543,7 @@ async function coursePage(course) {
   }) +
     shownNotice() +
     gradeBlock(grade(course, mine)) +
+    cardsSection(course, cards || []) +
     (mine.length ? "" : aquamarine.ui.empty("No assessments yet")) +
     (upcoming.length ? aquamarine.ui.section("Upcoming", list(upcoming), { count: upcoming.length }) : "") +
     (done.length ? aquamarine.ui.section("Done", list(done), { count: done.length }) : "") +
@@ -536,6 +634,7 @@ aquamarine.views.register({
       return page;
     };
     if (!cid) return visit(homePage());
+    if (cid === "deck") return deckPage(second, third);
     if (cid === "new") return formFor(COURSES, path, null, { title: "New course", back: { label: "Study", go: "" } });
     const course = await getOrNull(COURSES, cid);
     if (!course) return html`${aquamarine.ui.back({ label: "Study", go: "" })}${aquamarine.ui.empty("This course was deleted")}`;
@@ -576,6 +675,14 @@ aquamarine.views.register({
       await aquamarine.records.update(ASSESSMENTS, second, values);
       reconcile().catch(() => {});
       return { go: `${cid}/${second}` };
+    }
+    if (name === "open_note") {
+      await aquamarine.workspace.open(`page/${String(data.value)}`);
+      return;
+    }
+    if (name === "move_deck") {
+      await moveDeck(second, String(data.course ?? ""));
+      return { go: third || CARDS_TAB };
     }
     if (name === "plan_sessions") {
       const a = await aquamarine.records.get(ASSESSMENTS, second);

@@ -61,6 +61,13 @@ export interface Manifest {
   // Sets of notes, projects, tasks, routines, workflows and saved views the member can
   // add in one go and undo as one (importers/blueprint.ts).
   blueprints: Blueprint[];
+  // Extensions that are on and off with this one and show inside it, by id,
+  // with the scopes each may ask for. A part keeps its own token, records
+  // and tools; the two may read each other's records.
+  parts: Record<string, string[]>;
+  // The extension this one is a part of. It then has no place of its own in
+  // the sidebar, Settings or the gallery.
+  partOf: string | null;
 }
 
 // A note goes in `folder` ("Meetings/2026"), made when missing; `template`
@@ -240,8 +247,13 @@ export function chosenOption(manifest: Manifest, choice: string | null | undefin
 }
 
 // The scopes an extension's token gets: its manifest's, with the chosen option's.
-export function effectiveScopes(manifest: Manifest, choice: string | null | undefined) {
+export function tokenScopes(manifest: Manifest, choice: string | null | undefined) {
   return [...new Set([...manifest.scopes, ...(chosenOption(manifest, choice)?.scopes ?? [])])];
+}
+
+// What the person is asked to allow: those, and what its parts' tokens get.
+export function effectiveScopes(manifest: Manifest, choice: string | null | undefined) {
+  return [...new Set([...tokenScopes(manifest, choice), ...Object.values(manifest.parts).flat()])];
 }
 
 function validateScopeChoices(raw: unknown): ScopeChoices | null {
@@ -461,7 +473,11 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   const description = oneLine("description");
   const capture = oneLine("capture");
   const blueprints = validateBlueprints(m.blueprints, workflows);
-  return { id, name, version, minAppVersion, description, capture, author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, readings, scopeChoices, blueprints };
+  const parts = (m.parts ?? {}) as Manifest["parts"];
+  for (const [part, asked] of Object.entries(parts)) {
+    if (!ID.test(part) || !Array.isArray(asked) || !asked.every((s) => typeof s === "string" && knownScope(s))) throw new Error(`manifest.json part ${JSON.stringify(part)} needs a list of known scopes`);
+  }
+  return { id, name, version, minAppVersion, description, capture, author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, readings, scopeChoices, blueprints, parts, partOf: text("partOf", 64, false) || null };
 }
 
 export interface IndexEntry {
@@ -476,6 +492,8 @@ export interface IndexEntry {
   // The SHA-256 of the entry file, in lowercase hex. Install refuses other
   // code, and only an entry with one is installed on a device by itself.
   sha256: string | null;
+  // As in the manifest: the gallery lists no part.
+  partOf?: string | null;
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -490,6 +508,6 @@ export function validateIndex(raw: unknown): IndexEntry[] {
     if (!ID.test(e.id as string)) throw new Error(`index entry ${i} has a bad id`);
     if (e.version !== undefined && (typeof e.version !== "string" || !SEMVER.test(e.version))) throw new Error(`index entry ${i} has a bad version`);
     if (e.sha256 !== undefined && (typeof e.sha256 !== "string" || !SHA256.test(e.sha256))) throw new Error(`index entry ${i} has a bad sha256`);
-    return { id: e.id as string, name: e.name as string, url: e.url as string, description: typeof e.description === "string" ? e.description : "", author: typeof e.author === "string" ? e.author : "", version: (e.version as string | undefined) ?? null, sha256: (e.sha256 as string | undefined) ?? null };
+    return { id: e.id as string, name: e.name as string, url: e.url as string, description: typeof e.description === "string" ? e.description : "", author: typeof e.author === "string" ? e.author : "", version: (e.version as string | undefined) ?? null, sha256: (e.sha256 as string | undefined) ?? null, partOf: typeof e.partOf === "string" ? e.partOf : null };
   });
 }

@@ -481,7 +481,7 @@ fn extension_gallery(env: &Env) -> Outcome {
         .as_array()
         .ok_or("the index is not a list")?
         .iter()
-        .partition(|e| e["built_in"] == json!(true));
+        .partition(|e| e["built_in"] == json!(true) || e["partOf"].is_string());
     let ids = |list: Vec<&Value>| -> Vec<String> {
         let id = |e: &Value| e["id"].as_str().map(str::to_string);
         list.into_iter().filter_map(id).collect()
@@ -494,10 +494,10 @@ fn extension_gallery(env: &Env) -> Outcome {
         contains(&resp, &format!(r#"<li class="gallery-item" id="{id}">"#))?;
         contains(&resp, &format!(r#"href="/app/start?install={id}""#))?;
     }
-    // Those that are part of the app are not for anyone to install.
+    // Those that are part of the app or of another are not for anyone to install.
     for id in &parts {
         if body(&resp).contains(&format!("install={id}\"")) {
-            return Err(format!("/extensions offers {id}, which is part of the app"));
+            return Err(format!("/extensions offers {id}, which is a part"));
         }
     }
     contains(&visitor.get("/extensions/")?, "<h1>Extensions</h1>")?;
