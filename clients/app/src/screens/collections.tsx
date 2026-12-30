@@ -83,7 +83,7 @@ function kept(before: Found[], rows: Found[]) {
 }
 
 // One filter: a button that names what is chosen, over a menu of choices.
-function Pick(props: { label: string; words?: string | undefined; value: string; options: { value: string; label: string }[]; onPick: (value: string) => void }) {
+export function Pick(props: { label: string; words?: string | undefined; value: string; options: { value: string; label: string }[]; onPick: (value: string) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as={Button} variant="ghost" size="sm" class="collections-pick" aria-pressed={props.words != null} aria-label={props.words != null && props.words !== props.label ? `${props.label}: ${props.words}` : undefined}>

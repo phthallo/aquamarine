@@ -1,5 +1,6 @@
 import { notice } from "../notify";
 import type { AutoEnable, ExtensionHost } from "./host";
+import { builtIn } from "./hosts";
 
 // Lists the extensions that turned on by themselves as one notification,
 // with a way to turn them off, or else notes one that waits for the enable
@@ -9,7 +10,9 @@ export function watchAutoEnable(host: ExtensionHost) {
   let waiting: AutoEnable[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   host.addEventListener("auto-enable", (e) => {
-    waiting.push((e as CustomEvent<AutoEnable>).detail);
+    const { detail } = e as CustomEvent<AutoEnable>;
+    if (builtIn(detail.id)) return;
+    waiting.push(detail);
     clearTimeout(timer);
     timer = setTimeout(() => {
       const shown = waiting;

@@ -95,7 +95,20 @@ Two items of one page become one after a sync. This happens when the page was sa
 
 ### The Saved tab
 
-The tabs are All, Unread, Read and Archived. Unread has a count. The list can be searched by title, site, author, tag and the text of the page, sorted by "Recently saved" or by title, and filtered by kind and tag. A row's second line is the site, or what happened when the page has no text here, such as "Not read yet", or "Adding…" for a file. A row opens the note, or the item's own page when it has none. The row's menu has "Open page", "Mark as read", "Archive", "Edit", "Try again" or "Allow reading" for an item that can be read and has no note, and "Delete saved item". "New saved item" takes an address with tags.
+The tabs are All, Unread, Read, Archived and [Highlights](#the-highlights-tab). Unread has a count. The list can be searched by title, site, author, tag and the text of the page, sorted by "Recently saved" or by title, and filtered by kind and tag. A row's second line is the site, or what happened when the page has no text here, such as "Not read yet", or "Adding…" for a file. A row opens the note, or the item's own page when it has none. The row's menu has "Open page", "Mark as read", "Archive", "Edit", "Try again" or "Allow reading" for an item that can be read and has no note, and "Delete saved item". "New saved item" takes an address with tags.
+
+### The Highlights tab
+
+"Highlights" comes after the list's own tabs, also while nothing is saved. The app draws it (`clients/app/src/pdf/highlights_tab.tsx`), so the extension never sees a highlight. It lists every [highlight](../notes/files.md#highlights) of the workspace, also those of other members, under the name of its file:
+
+- The file with the newest highlight comes first. Its highlights are in the order of their pages. Each has its text and its note, cut after four lines, and the page it was made on. The first 100 show, and more as the list scrolls.
+- The search looks in the text, the note and the name of the file. "Tag" keeps highlights that have a tag, or whose file has it in Saved.
+- A row opens the PDF at the highlight. Its menu has "Remove highlight", with Undo.
+- A file that isn't in Saved has "Add to Saved" beside its name.
+- A file that was deleted, or that this device can't decrypt, reads "File not available". Its highlights stay in the list and open nothing.
+- With no highlights the tab says "No highlights". When they can't be read it says "Couldn't load highlights." with the reason and "Try again".
+
+Highlights are kept by the Highlights extension, in its own collection, so turning Saved off keeps them.
 
 ### Offline
 

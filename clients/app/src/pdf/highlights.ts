@@ -5,8 +5,8 @@
 // sealed on this device. While notes are encrypted the collection is
 // encrypted before the first highlight is written, and a highlight is
 // never sent when that fails: its passage is text of a sealed file.
-import { CORE, keysFor } from "../collection_keys";
-import { hostFor } from "../extensions/hosts";
+import { CORE, keysFor, type StoredRecord } from "../collection_keys";
+import { ARRIVING_MS, hostFor } from "../extensions/hosts";
 import type { ExtensionHost } from "../extensions/host";
 import type { Store } from "../store";
 import type { TextAnchor } from "./anchor";
@@ -30,6 +30,7 @@ export interface Highlight extends HighlightData { id: string }
 export const MAX_RECTS = 200;
 const MAX_QUOTE = 4000;
 const LIST_LIMIT = 500;
+const COLLECTION_LIMIT = 5000;
 
 const round = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 10000) / 10000;
 
@@ -63,15 +64,36 @@ function read(id: string, data: unknown): Highlight | null {
 
 export class HighlightError extends Error {}
 
-// The host with the extension running, turning it on first when `start`.
+// The host with the extension running. It is turned on first when `start`, and
+// for a read once the workspace has highlights: the person may have turned it
+// off, or signed its token out, back when it was listed in Settings.
 async function running(store: Store, start: boolean): Promise<ExtensionHost | null> {
   const host = hostFor(store);
-  if (!host) return null;
+  if (!host || host.running.has(EXTENSION)) return host;
+  for (let waited = 0; host.arriving(EXTENSION) && waited < ARRIVING_MS; waited += 250) await new Promise((done) => { setTimeout(done, 250); });
   if (host.running.has(EXTENSION)) return host;
-  if (!start) return null;
-  await host.ensureOfficial(EXTENSION);
+  if (!start) {
+    const keys = keysFor(store);
+    await keys.ready();
+    if (!keys.registered(EXTENSION)) return null;
+  }
+  if (host.canReconnect(EXTENSION)) await host.reconnect(EXTENSION);
+  else await host.ensureOfficial(EXTENSION);
   if (!host.running.has(EXTENSION)) throw new HighlightError("Highlights couldn't be turned on. Check your connection and try again.");
   return host;
+}
+
+// `work` with the extension, once more when its token was signed out since:
+// the refused call stops it, and running() then reconnects it.
+async function using<T>(store: Store, start: boolean, work: (host: ExtensionHost) => Promise<T>): Promise<T | null> {
+  const host = await running(store, start);
+  if (!host) return null;
+  try {
+    return await work(host);
+  } catch (e) {
+    if (host.running.has(EXTENSION)) throw e;
+    return work((await running(store, true))!);
+  }
 }
 
 // Encrypts the collection while notes are encrypted and it is not yet.
@@ -84,22 +106,49 @@ async function sealIfNeeded(store: Store) {
 }
 
 export async function listHighlights(store: Store, file: string): Promise<Highlight[]> {
-  const host = await running(store, false);
-  if (!host) return [];
-  const rows = await host.collectionRecords(EXTENSION, HIGHLIGHTS, { filter: { file }, limit: LIST_LIMIT });
+  const rows = await using(store, false, (host) => host.collectionRecords(EXTENSION, HIGHLIGHTS, { filter: { file }, limit: LIST_LIMIT })) ?? [];
   return rows.map((r) => read(r.id, r.data)).filter((h): h is Highlight => h != null && h.file === file);
 }
 
+export interface ListedHighlight extends Highlight { tags: string[]; at: string }
+
+// Every highlight of the workspace.
+export async function allHighlights(store: Store): Promise<ListedHighlight[]> {
+  const rows = await using(store, true, async (host) => {
+    // An encrypted collection is read whole for each page asked for.
+    const size = keysFor(store).encrypted(EXTENSION, HIGHLIGHTS) ? COLLECTION_LIMIT : LIST_LIMIT;
+    const out: StoredRecord[] = [];
+    for (;;) {
+      const page = await host.collectionRecords(EXTENSION, HIGHLIGHTS, { limit: size, offset: out.length });
+      out.push(...page);
+      if (page.length < size) return out;
+    }
+  }) ?? [];
+  return rows.flatMap((r) => {
+    const h = read(r.id, r.data);
+    return h ? [{ ...h, tags: r.tags ?? [], at: r.created_at }] : [];
+  });
+}
+
+async function save(store: Store, clean: HighlightData, id?: string, tags?: string[]): Promise<string> {
+  const made = await using(store, true, async (host) => {
+    await sealIfNeeded(store);
+    return host.createRecord(EXTENSION, HIGHLIGHTS, clean as unknown as Record<string, unknown>, id, tags);
+  });
+  if (!made) throw new HighlightError("Highlights couldn't be turned on. Check your connection and try again.");
+  return made;
+}
+
 export async function addHighlight(store: Store, data: HighlightData): Promise<Highlight> {
-  const host = await running(store, true);
-  await sealIfNeeded(store);
   const clean = highlightData(data);
-  const id = await host!.createRecord(EXTENSION, HIGHLIGHTS, clean as unknown as Record<string, unknown>);
-  if (!id) throw new HighlightError("Highlights couldn't be turned on. Check your connection and try again.");
-  return { id, ...clean };
+  return { id: await save(store, clean), ...clean };
 }
 
 export async function removeHighlight(store: Store, id: string) {
-  const host = await running(store, false);
-  if (host) await host.deleteRecord(EXTENSION, HIGHLIGHTS, id);
+  await using(store, false, (host) => host.deleteRecord(EXTENSION, HIGHLIGHTS, id));
+}
+
+// Puts a removed highlight back under its own id.
+export async function restoreHighlight(store: Store, h: ListedHighlight) {
+  await save(store, highlightData(h), h.id, h.tags);
 }

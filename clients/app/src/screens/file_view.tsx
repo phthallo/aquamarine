@@ -32,15 +32,16 @@ export interface FileViewNav { page: (id: string) => void }
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 // Opens the file `name` names: in the viewer when it is a PDF, an image, a
-// video or a sound, else as a download.
-export function openFile(store: Store, name: string, nav: FileViewNav) {
+// video or a sound, else as a download. `highlight`: the id of the one a PDF
+// opens at.
+export function openFile(store: Store, name: string, nav: FileViewNav, highlight?: string) {
   const a = store.attachments.find(name);
   if (!a) return;
   if (!isPdf(a) && !isImage(a) && !mediaOf(a)) return void store.attachments.download(name);
-  return openDialog<void>((close) => <FileView store={store} id={a.id} nav={nav} close={close} />);
+  return openDialog<void>((close) => <FileView store={store} id={a.id} nav={nav} close={close} highlight={highlight} />);
 }
 
-function FileView(props: { store: Store; id: string; nav: FileViewNav; close: () => void }) {
+function FileView(props: { store: Store; id: string; nav: FileViewNav; close: () => void; highlight?: string | undefined }) {
   const attachments = props.store.attachments;
   const [file, setFile] = createSignal<Attachment | null>(attachments.get(props.id));
   onCleanup(attachments.watch(() => setFile(attachments.get(props.id))));
@@ -122,7 +123,7 @@ function FileView(props: { store: Store; id: string; nav: FileViewNav; close: ()
               )}</Show>}>
                 <Show when={Reader()} fallback={<p class="file-view-loading" role="status">Opening {file()?.name}</p>}>{(R) => {
                   const Component = R();
-                  return <Component store={props.store} bytes={b()} file={file()!} listOpen={listOpen()} zoom={zoom()} />;
+                  return <Component store={props.store} bytes={b()} file={file()!} listOpen={listOpen()} zoom={zoom()} openAt={props.highlight} />;
                 }}</Show>
               </Show>
             )}</Show>

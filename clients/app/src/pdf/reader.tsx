@@ -31,6 +31,8 @@ export interface PdfReaderProps {
   // The highlights list beside the pages.
   listOpen: boolean;
   zoom: number;
+  // The id of the highlight to show first.
+  openAt?: string | undefined;
   ref?: (api: { goTo: (page: number) => void }) => void;
 }
 
@@ -104,6 +106,18 @@ export function PdfReader(props: PdfReaderProps) {
   }));
 
   const sorted = createMemo(() => [...props.highlights].sort((a, b) => (placed().get(a.id) ?? 1e9) - (placed().get(b.id) ?? 1e9) || (a.rects[0]?.[1] ?? 0) - (b.rects[0]?.[1] ?? 0)));
+
+  // Once, when its page is known and every page has its height. One that isn't
+  // in this version opens the page it was made on.
+  let opened = !props.openAt;
+  createEffect(() => {
+    const id = props.openAt;
+    if (opened || !id || !width() || sizes().length < count || !placed().has(id)) return;
+    opened = true;
+    const page = placed().get(id) ?? Math.min(count, props.highlights.find((h) => h.id === id)?.page ?? 1);
+    setPicked(id);
+    requestAnimationFrame(() => goTo(page));
+  });
 
   function goTo(n: number) {
     const page = scroller.querySelector<HTMLElement>(`[data-page="${n}"]`);
