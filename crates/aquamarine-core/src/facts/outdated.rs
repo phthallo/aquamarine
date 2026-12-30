@@ -48,6 +48,25 @@ impl Dated<'_> {
         (self.relation, self.key) == (other.relation, other.key)
     }
 
+    /// Whether the line says that it began some weeks, months or years ago,
+    /// without a day.
+    fn long_ago(&self) -> bool {
+        let low = self.quote.to_lowercase();
+        let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).collect();
+        let span = |word: &str| {
+            [
+                "weeks", "month", "months", "year", "years", "spring", "summer", "autumn", "fall",
+                "winter",
+            ]
+            .contains(&word)
+        };
+        self.starts_on.is_none()
+            && words.windows(2).any(|two| {
+                span(two[0]) && two[1] == "ago"
+                    || ["last", "this"].contains(&two[0]) && span(two[1])
+            })
+    }
+
     /// The words for what happened, where the line says that something did.
     fn change(&self) -> Option<&'static str> {
         let words: Vec<&str> = self
@@ -155,7 +174,12 @@ pub fn outdated_by(facts: &[Dated], at: usize, fine: impl Fn(usize) -> bool) -> 
     let found: Vec<usize> = (0..facts.len())
         .filter(|n| {
             let fact = &facts[*n];
-            !fact.ends && upsets(fact) && newer(fact) && news(fact) && !fine(*n)
+            !fact.ends
+                && !fact.long_ago()
+                && upsets(fact)
+                && newer(fact)
+                && news(fact)
+                && !fine(*n)
         })
         .collect();
     let last = found.iter().copied().max_by_key(order)?;
