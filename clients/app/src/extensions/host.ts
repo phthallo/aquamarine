@@ -830,7 +830,13 @@ export class ExtensionHost extends EventTarget {
   // Both come from the same place, so no other copy can claim to be a part.
   private wholeOf(id: string): Manifest | null {
     const whole = this.installed.get(this.installed.get(id)?.manifest.partOf ?? "")?.manifest;
-    return whole && id in whole.parts && this.sourceOf(id) === this.sourceOf(whole.id) && this.list(this.enabledKey).includes(whole.id) ? whole : null;
+    return whole && this.partsOf(whole.id).includes(id) && this.list(this.enabledKey).includes(whole.id) ? whole : null;
+  }
+
+  // The installed extensions that `id` names as its parts, name it too and
+  // come from the same place.
+  private partsOf(id: string): string[] {
+    return Object.keys(this.installed.get(id)?.manifest.parts ?? {}).filter((part) => this.installed.get(part)?.manifest.partOf === id && this.sourceOf(part) === this.sourceOf(id));
   }
 
   // An extension that was on by itself before it became a part of another
@@ -843,7 +849,7 @@ export class ExtensionHost extends EventTarget {
       const on = (which: string) => this.list(this.enabledKey).includes(which);
       try {
         if (on(whole.id)) await this.enableParts(whole.id);
-        else if (on(id) && this.installed.get(id)?.official && this.approvals()?.[id] && !this.arriving(whole.id)) {
+        else if (on(id) && this.installed.get(id)?.official && this.approvals()?.[id] && !this.arriving(whole.id) && this.installed.get(whole.id)?.official !== false) {
           await this.install(whole);
           await this.enable(whole.id);
           this.store.write(this.key("ext_first", whole.id), id);
@@ -859,7 +865,9 @@ export class ExtensionHost extends EventTarget {
   private async enableParts(id: string) {
     for (const [part, allowed] of Object.entries(this.installed.get(id)?.manifest.parts ?? {})) {
       if (this.list(this.enabledKey).includes(part) || this.arriving(part)) continue;
-      if (this.installed.get(part)?.manifest.partOf !== id) {
+      const copy = this.installed.get(part);
+      if (copy && this.sourceOf(part) !== this.sourceOf(id)) throw new Error(`Uninstall the other copy of ${copy.manifest.name} first`);
+      if (copy?.manifest.partOf !== id) {
         const entry = this.fromThisIndex(id) && (await this.index()).find((e) => e.id === part);
         if (!entry) throw new Error(`The extension index has no ${part}`);
         await this.install(entry);
@@ -972,7 +980,7 @@ export class ExtensionHost extends EventTarget {
   states(): ExtensionState[] {
     const enabled = this.list(this.enabledKey);
     return [...this.installed.values()]
-      .map(({ manifest, source, official }) => ({ id: manifest.id, manifest, source, official, origin: source === "index" && !official ? this.originOf(manifest.id) : null, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: [manifest.id, ...Object.keys(manifest.parts)].map((id) => this.errors.get(id)).find(Boolean) || null }))
+      .map(({ manifest, source, official }) => ({ id: manifest.id, manifest, source, official, origin: source === "index" && !official ? this.originOf(manifest.id) : null, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: [manifest.id, ...this.partsOf(manifest.id)].map((id) => this.errors.get(id)).find(Boolean) || null }))
       .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
   }
 
@@ -1140,7 +1148,7 @@ export class ExtensionHost extends EventTarget {
     const ext = this.installed.get(id);
     if (!ext) return;
     if (ext.source === "folder") throw new Error("Remove its folder from the extensions folder to uninstall it");
-    for (const part of Object.keys(ext.manifest.parts)) if (this.installed.get(part)?.source === "index") await this.uninstall(part);
+    for (const part of this.partsOf(id)) await this.uninstall(part);
     // Only this device's copy goes: the approval stays, so the person's
     // other devices keep it on, and so does its registration while they do.
     this.busy.add(id);
@@ -1279,7 +1287,7 @@ export class ExtensionHost extends EventTarget {
   async disable(id: string): Promise<void> {
     this.busy.add(id);
     // Its parts first: one left on alone would bring it back (joinParts).
-    const parts = Object.keys(this.installed.get(id)?.manifest.parts ?? {}).filter((part) => this.installed.has(part)).map((part) => this.disable(part));
+    const parts = this.partsOf(id).map((part) => this.disable(part));
     try {
       this.approve(id, null);
       await this.turnOffHere(id);
