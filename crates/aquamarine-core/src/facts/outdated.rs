@@ -67,6 +67,16 @@ impl Dated<'_> {
             })
     }
 
+    /// Whether one value only adds words to the other: "Sydney, Australia".
+    fn alike(&self, other: &Self) -> bool {
+        let longer = |one: &str, other: &str| {
+            let rest = one.strip_prefix(other);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        };
+        self.relation == other.relation
+            && (longer(self.key, other.key) || longer(other.key, self.key))
+    }
+
     /// The words for what happened, where the line says that something did.
     fn change(&self) -> Option<&'static str> {
         let words: Vec<&str> = self
@@ -159,13 +169,19 @@ pub fn outdated_by(facts: &[Dated], at: usize, fine: impl Fn(usize) -> bool) -> 
     // written before.
     let news = |fact: &Dated| {
         let another = |other: &Dated| {
-            other.relation == fact.relation && other.key != fact.key && other.since() < fact.since()
+            other.relation == fact.relation && !other.alike(fact) && other.since() < fact.since()
         };
-        fact.change().is_some()
+        // Nor is "I moved to Hobart" without a day, when that was home already.
+        let before = facts.iter().filter(|other| {
+            other.relation == fact.relation && !other.ends && other.since() < fact.since()
+        });
+        let last = before.max_by_key(|other| other.since());
+        let known = fact.starts_on.is_none() && last.is_some_and(|last| last.alike(fact));
+        fact.change().is_some() && !known
             || facts.iter().any(another)
                 && !facts
                     .iter()
-                    .any(|other| other.same(fact) && other.said_on <= said)
+                    .any(|other| other.alike(fact) && other.said_on <= said)
     };
     let newer = |fact: &Dated| {
         fact.since() > said && old.starts_on.is_none_or(|start| fact.since() > start)
