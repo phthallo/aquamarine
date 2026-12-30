@@ -343,6 +343,7 @@ export class Channels {
       const { question: now, changes, task_version } = (e instanceof ApiError && e.data) || {};
       batch(() => {
         if (now) this.hear(now);
+        if (now && now.state !== "waiting" && untrack(this.replying[0])?.id === question.id) this.replying[1](null);
         refuse(changes ? { reply, changes, seen: task_version } : { reply, why: errorText(e) });
       });
       return false;

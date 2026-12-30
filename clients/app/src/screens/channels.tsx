@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { ArrowDown, ArrowLeft, ChevronDown, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plug, Plus, PowerOff, Reply, X } from "lucide-solid";
 import { Button } from "~/ui/button";
@@ -594,12 +594,17 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
     e.preventDefault();
     e.stopImmediatePropagation();
   };
-  // The question that the box answers, for as long as it waits.
+  // The question that the box answers. Words typed for one that ended stay its
+  // answer, which the server refuses, and don't become an ordinary reply.
   const answering = () => {
     const id = props.channels.replying[0]()?.id;
     const question = id ? props.channels.question(id) : undefined;
-    return question?.state === "waiting" && question.channel === props.channel.id && (question.thread ?? question.id) === props.thread ? question : undefined;
+    return question?.channel === props.channel.id && (question.thread ?? question.id) === props.thread ? question : undefined;
   };
+  createEffect(() => {
+    const question = answering();
+    if (question && question.state !== "waiting" && !untrack(draft[0]).trim()) props.channels.replying[1](null);
+  });
   // Answers false for a text that wasn't sent, which then stays in the box.
   const send = (text: string) => {
     text = text.trim();
