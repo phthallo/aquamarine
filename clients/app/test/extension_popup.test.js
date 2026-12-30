@@ -155,8 +155,30 @@ describe("browser extension badge", () => {
     await listeners.menu({ menuItemId: "aquamarine-capture", selectionText: "Private words" }, { id: 7, title: "An article", url: "https://example.com/a" });
     expect(handed.at(-1)[1].text).toContain("Private words");
     expect([[clips.length, journal.length, tasks.length], stored.outbox ?? []]).toEqual([before, []]);
+    // Another workspace's answer doesn't make this one forgotten.
     check = () => Response.json({ encrypted: false });
+    stored.account = "a2";
+    document.getElementById("save-page").click();
+    await wait();
+    before[0] += 1;
+    stored.account = "a1";
     appTabs = [];
+    for (const answer of [() => { throw new TypeError("Failed to fetch"); }, () => Response.json({}, { status: 404 }), () => new Response("<html>")]) {
+      check = answer;
+      document.getElementById("save-page").click();
+      await wait();
+      expect(status.textContent).toBe("Notes are encrypted. Open Aquamarine in a tab, then try again.");
+    }
+    // Encrypted while the page waited: its text goes, its address stays.
+    stored.outbox = [{ server: "https://s", account: "a1", path: "/web/clip", body: { id: "w1", url: "https://example.com/w", html: "Private" }, task: { title: "W" } }];
+    check = () => Response.json({ encrypted: true });
+    await globalThis.AquamarineApi.flush();
+    expect(stored.outbox).toMatchObject([{ body: { id: "w1", url: "https://example.com/w" } }]);
+    expect(JSON.stringify(stored.outbox)).not.toContain("Private");
+    stored.outbox = [];
+    expect([clips.length, journal.length, tasks.length]).toEqual(before);
+    check = () => Response.json({ encrypted: false });
+    await globalThis.AquamarineApi.addEntry("x", { title: "x" });
   });
 
   it("clips the address, or makes a task, on a server from before Saved pages", async () => {

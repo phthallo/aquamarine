@@ -131,23 +131,29 @@ const AquamarineApi = {
   },
 
   // The server says first whether notes are encrypted. Then it gets nothing,
-  // and an open Aquamarine tab takes the page or the entry.
+  // and an open Aquamarine tab takes the page or the entry. `encrypted` holds
+  // each workspace that was at its last answer.
   async deliver({ path, body, task }) {
     if (!task) return this.request("POST", path, body);
     const { server, account } = await this.settings();
     const here = `${server}|${account}`;
+    const { encrypted: stored } = await ext.storage.local.get([ "encrypted" ]);
+    const known = [ stored ?? [] ].flat();
     let encrypted;
     try {
       ({ encrypted } = await this.request("POST", "/web/clip/check"));
+      // Something other than the server answered.
+      if (typeof encrypted !== "boolean") throw new Error("unreachable");
     } catch (e) {
-      if (e.status === 404 || e.status === 405) {
-        await ext.storage.local.set({ encrypted: "" });
-        return this.deliverToOlder(path, body, task);
+      const older = e.status === 404 || e.status === 405;
+      if (!known.includes(here)) {
+        if (older) return this.deliverToOlder(path, body, task);
+        throw e;
       }
-      if (!this.later(e) || (await ext.storage.local.get([ "encrypted" ])).encrypted !== here) throw e;
+      if (!older && !this.later(e)) throw e;
       encrypted = true;
     }
-    await ext.storage.local.set({ encrypted: encrypted ? here : "" });
+    if (encrypted !== known.includes(here)) await ext.storage.local.set({ encrypted: encrypted ? [ ...known, here ] : known.filter((one) => one !== here) });
     return encrypted ? this.handToTab(server, account, body) : this.request("POST", path, body);
   },
   async deliverToOlder(path, { id, url }, task) {
@@ -180,7 +186,7 @@ const AquamarineApi = {
   // Stops while the server can't be reached. An entry that the server fails on
   // lets the others go first. One it refuses is dropped, as sending it again
   // would fail the same way, but one that waits for an open tab or for a new
-  // sign-in stays.
+  // sign-in stays, without the page's text where notes are encrypted.
   async flush() {
     const { server, account } = await this.settings();
     const waits = new Set();
@@ -198,6 +204,7 @@ const AquamarineApi = {
         if (e.code === "no_tab" || e.status >= 500 || (entry.task && e.status === 403)) {
           waits.add(entry.body.id);
           if (e.status >= 500) failed ??= e;
+          if (e.code === "no_tab" && entry.body.html) await this.withoutText(entry.body.id);
           continue;
         }
         // Not the server's word on the entry.
@@ -206,6 +213,10 @@ const AquamarineApi = {
       const { outbox: now = [] } = await ext.storage.local.get([ "outbox" ]);
       await ext.storage.local.set({ outbox: now.filter((e) => e.body.id !== entry.body.id) });
     }
+  },
+  async withoutText(id) {
+    const { outbox = [] } = await ext.storage.local.get([ "outbox" ]);
+    await ext.storage.local.set({ outbox: outbox.map((e) => (e.body.id === id ? { ...e, body: { ...e.body, html: undefined } } : e)) });
   },
   complete(id) { return this.request("POST", `/tasks/${id}/complete`); },
   reopen(id) { return this.request("POST", `/tasks/${id}/reopen`); },
