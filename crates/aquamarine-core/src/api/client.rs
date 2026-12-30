@@ -3,8 +3,7 @@
 //! the server itself.
 use std::time::Duration;
 
-use reqwest::Client;
-pub use reqwest::{Method, StatusCode};
+pub use reqwest::{Client, Method, StatusCode};
 use serde_json::Value;
 
 /// A refusal or failure, with the server's own message when it sent one.
@@ -44,10 +43,15 @@ impl Drop for Api {
 /// One client for the server and the provider: TLS with ring, no
 /// redirects, so a token or key goes to no other host.
 pub fn client() -> Client {
+    client_within(Duration::from_secs(30))
+}
+
+/// [`client`], which gives up a connection that isn't there after `connect`.
+pub fn client_within(connect: Duration) -> Client {
     let _ = rustls::crypto::ring::default_provider().install_default();
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(30))
+        .connect_timeout(connect)
         .build()
         .expect("the TLS backend is built in")
 }
