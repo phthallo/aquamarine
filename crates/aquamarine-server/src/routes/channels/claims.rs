@@ -17,7 +17,8 @@ use uuid::Uuid;
 use sqlx::Connection as _;
 
 use super::{ChannelsCtx, Draft, Who, app_only, key, open, place, post, project_of, refused, tell};
-use super::{questions, refuse_encrypted, shown, used};
+use super::{briefs, questions, refuse_encrypted, shown, used};
+use crate::auth::Session;
 use crate::changes::Changes;
 use crate::routes::tasks::{self, Stored, Ws};
 use crate::time;
@@ -64,7 +65,7 @@ macro_rules! until {
            AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id)))"
     };
 }
-const UNTIL: &str = until!();
+pub(super) const UNTIL: &str = until!();
 
 /// `end_reason` also says why a claim counts as over that no one could end yet,
 /// because someone else had it locked (`end_project_claims`, `member_left`).
@@ -97,6 +98,37 @@ pub(super) async fn held(
     .await?;
     let claim = claim.filter(|claim| claim.of(who) && claim.over().is_none());
     Ok(claim.map(|claim| claim.id))
+}
+
+/// Who has a task now.
+pub(super) struct Holder {
+    pub(super) claim: Uuid,
+    pub(super) name: String,
+    pub(super) until: NaiveDateTime,
+}
+
+/// The holder of `task`, whose claim is locked, also one that is over.
+pub(super) async fn holder_of(
+    conn: &mut PgConnection,
+    task: Uuid,
+) -> Result<Option<Holder>, sqlx::Error> {
+    let claim = open_claim(conn, task).await?;
+    let claim = claim.filter(|claim| claim.over().is_none());
+    Ok(claim.map(|claim| Holder {
+        claim: claim.id,
+        name: claim.holder(),
+        until: claim.expires_at,
+    }))
+}
+
+/// The claim on `task` that nobody ended yet, locked.
+async fn open_claim(conn: &mut PgConnection, task: Uuid) -> Result<Option<Claim>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_claims WHERE task_id = $1 AND ended_at IS NULL FOR UPDATE"
+    ))
+    .bind(task)
+    .fetch_optional(conn)
+    .await
 }
 
 impl Claim {
@@ -172,24 +204,21 @@ async fn refuse_blocked(
 }
 
 /// Gives `task` to `who`, after `lock`, and moves it to Doing. The same
-/// session asking again gets the claim it has, for two hours more.
+/// session asking again gets the claim it has, for two hours more. `sign_in` is
+/// the token's session.
 pub(crate) async fn claim(
     conn: &mut PgConnection,
     changes: &mut Changes,
     ws: &Ws,
     who: &Who,
+    sign_in: &Session,
     task: &str,
 ) -> Result<Value, ApiError> {
     let account = ws.account_id;
     // Two claims at the same moment follow each other here.
     let before = tasks::find_for_update(conn, ws, task).await?;
     let channel = open(conn, account, &key(before.f.project_id), true).await?;
-    let held: Option<Claim> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM task_claims WHERE task_id = $1 AND ended_at IS NULL FOR UPDATE"
-    ))
-    .bind(before.id)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let held = open_claim(conn, before.id).await?;
     let until = time::now() + LASTS;
     let mut lapsed = false;
     if let Some(held) = held {
@@ -205,6 +234,7 @@ pub(crate) async fn claim(
         } else if held.of(who) {
             let mut answer = extend(conn, held.id, ws.zone).await?;
             answer["already_yours"] = json!(true);
+            with_brief(conn, &mut answer, held.id).await?;
             return Ok(answer);
         } else {
             return Err(refused(format!(
@@ -215,7 +245,8 @@ pub(crate) async fn claim(
             )));
         }
     }
-    let given = who.kind == "agent" && before.f.assignee_id == Some(who.user);
+    let brief = briefs::for_claim(conn, account, who, sign_in, before.id).await?;
+    let given = brief.is_some() || who.kind == "agent" && before.f.assignee_id == Some(who.user);
     let next = before.f.board_column == Some(NEXT);
     if before.closed() || !(next || given || lapsed) {
         return Err(refused(NOT_NEXT));
@@ -246,10 +277,26 @@ pub(crate) async fn claim(
     .bind(seen.unwrap_or(0))
     .fetch_one(&mut *conn)
     .await?;
+    briefs::taken(conn, before.id, brief, made.id).await?;
     place(conn, &channel, who).await?;
     // Open apps show who has the task.
     tell(conn, account, channel.project).await?;
-    Ok(made.json(ws.zone))
+    let mut answer = made.json(ws.zone);
+    with_brief(conn, &mut answer, made.id).await?;
+    Ok(answer)
+}
+
+/// Adds what the orchestrator wrote with the task, if one gave it.
+async fn with_brief(
+    conn: &mut PgConnection,
+    answer: &mut Value,
+    claim: Uuid,
+) -> Result<(), sqlx::Error> {
+    let brief = briefs::of_claim(conn, claim).await?;
+    if !brief.is_null() {
+        answer["brief"] = brief;
+    }
+    Ok(())
 }
 
 async fn to_column(
@@ -369,6 +416,7 @@ pub(crate) async fn step(
             .bind(reason)
             .execute(&mut *conn)
             .await?;
+            briefs::claim_ended(conn, id, reason).await?;
             if step == Step::Finish {
                 tasks::complete_task(conn, changes, ws, &before).await?;
             } else {
@@ -392,6 +440,40 @@ pub(crate) async fn step(
     if ends.is_some() {
         questions::claim_ended(conn, account, who, id).await?;
     }
+    Ok(answer)
+}
+
+/// Posts `plan` for the task of claim `id`, after `lock`, and keeps the claim as a
+/// report does. The agent goes on: only the step that its member has to approve
+/// waits. `sign_in` is the token's session.
+pub(crate) async fn plan(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    who: &Who,
+    sign_in: Uuid,
+    id: Uuid,
+    plan: questions::Plan,
+) -> Result<Value, ApiError> {
+    let account = ws.account_id;
+    let claim = own(conn, account, who, id, "").await?;
+    if let Some(why) = claim.over() {
+        return Err(over(why));
+    }
+    let task = questions::task_now(conn, account, claim.task_id).await?;
+    let task = task.ok_or_else(|| over("the task was deleted"))?;
+    let channel = open(conn, account, &key(claim.project_id), true).await?;
+    // A member may have ended it while this waited.
+    let claim = own(conn, account, who, id, "FOR UPDATE").await?;
+    if let Some(why) = claim.over() {
+        return Err(over(why));
+    }
+    let about = (id, claim.task_id);
+    let zone = ws.zone;
+    let answer = questions::plan(
+        conn, account, &channel, who, sign_in, about, task, plan, zone,
+    )
+    .await?;
+    extend(conn, id, zone).await?;
     Ok(answer)
 }
 

@@ -10,16 +10,23 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
+use chrono::{NaiveDateTime, TimeDelta};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::{ChannelsCtx, Who, app_only, lock, open, refuse_encrypted, refused, tell};
+use super::{Channel, ChannelsCtx, Who, app_only, hold, lock, open, questions};
+use super::{refuse_encrypted, refused, tell};
 use crate::auth::{self, Session};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
 const NOT_OWN: &str = "You can choose only your own agents.";
+/// How long the session that acts as the orchestrator can leave the channel
+/// unused before another of the same app takes its seat.
+const SEAT_LASTS: TimeDelta = TimeDelta::hours(2);
+
+const NOT_IT: &str = "You are not this channel's orchestrator. A member chooses it in the channel.";
 const NOT_HERE: &str = "This agent isn't signed in for you with access to change tasks.";
 
 pub(super) fn router() -> Router<AppState> {
@@ -99,6 +106,143 @@ pub(super) fn works(session: &Session) -> bool {
     session.allows("read:tasks") && session.allows("write:tasks")
 }
 
+/// Has a change of the default that `channel` follows wait until the transaction
+/// ends. While the channel's row is locked, and before a question is.
+pub(super) async fn hold_default(
+    conn: &mut PgConnection,
+    channel: &Channel,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT 1 FROM memberships m JOIN channels c ON c.account_id = m.account_id \
+         AND c.turned_on_by = m.user_id WHERE c.id = $1 FOR SHARE OF m",
+    )
+    .bind(channel.id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The session that has the seat of the orchestrator `who`, unless it left the
+/// channel unused for [`SEAT_LASTS`].
+async fn seated(
+    conn: &mut PgConnection,
+    channel: &Channel,
+    who: &Who,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT r.seat_session FROM channel_orchestrators r LEFT JOIN channel_places p \
+           ON p.channel_id = r.channel_id AND p.reader_id = r.seat_user \
+           AND p.client = r.seat_client AND p.session = r.seat_session \
+         WHERE r.channel_id = $1 AND r.seat_user = $2 AND r.seat_client = $3 \
+         AND GREATEST(r.seat_at, p.used_at) > $4",
+    )
+    .bind(channel.id)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(time::now() - SEAT_LASTS)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Whether `who` is the orchestrator of `channel`, and no other session of it
+/// has the seat.
+pub(super) async fn leads(
+    conn: &mut PgConnection,
+    channel: &Channel,
+    who: &Who,
+) -> Result<bool, sqlx::Error> {
+    if !choice(conn, channel.id).await?.is(who.user, &who.client) {
+        return Ok(false);
+    }
+    let seated = seated(conn, channel, who).await?;
+    Ok(seated.is_none_or(|session| session == who.session))
+}
+
+/// Refuses all but the orchestrator of `channel`, whose row the caller has
+/// locked, and gives its session the seat when that is free. The choice can't
+/// change until the transaction ends.
+pub(super) async fn act(
+    conn: &mut PgConnection,
+    account: Uuid,
+    channel: &Channel,
+    who: &Who,
+) -> Result<(), ApiError> {
+    hold_default(conn, channel).await?;
+    if !choice(conn, channel.id).await?.is(who.user, &who.client) {
+        return Err(refused(NOT_IT));
+    }
+    if let Some(session) = seated(conn, channel, who).await?
+        && session != who.session
+    {
+        return Err(refused(format!(
+            "Your session “{session}” is the orchestrator here, until it hasn't used the channel \
+             for 2 hours."
+        )));
+    }
+    sqlx::query(
+        "INSERT INTO channel_orchestrators (channel_id, account_id, picked, seat_user, \
+         seat_client, seat_session, seat_at, changed_at) VALUES ($1, $2, false, $3, $4, $5, $6, $6) \
+         ON CONFLICT (channel_id) DO UPDATE SET seat_user = $3, seat_client = $4, \
+         seat_session = $5, seat_at = $6",
+    )
+    .bind(channel.id)
+    .bind(account)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The orchestrator of `channel` changed, so the questions that the one before
+/// got first go to their member.
+async fn changed(conn: &mut PgConnection, channel: Uuid) -> Result<(), sqlx::Error> {
+    let first: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT q.message_id FROM channel_questions q JOIN channel_messages m \
+         ON m.id = q.message_id WHERE m.channel_id = $1 AND q.for_client <> '' \
+         AND q.answer_id IS NULL AND q.ended_at IS NULL",
+    )
+    .bind(channel)
+    .fetch_all(&mut *conn)
+    .await?;
+    questions::hand_over(conn, &first, None).await
+}
+
+/// Once a minute: has the questions go to their members that an orchestrator
+/// left for 10 minutes, or can't answer because it is signed out or no longer
+/// chosen.
+pub(crate) async fn pass_on_due(pool: &PgPool) -> Result<(), sqlx::Error> {
+    type First = (Uuid, Uuid, Uuid, Option<Uuid>, String, NaiveDateTime);
+    let mut tx = pool.begin().await?;
+    let first: Vec<First> = sqlx::query_as(
+        "SELECT q.message_id, q.account_id, m.channel_id, q.first_user, q.for_client, q.asked_at \
+         FROM channel_questions q JOIN channel_messages m ON m.id = q.message_id \
+         WHERE q.for_client <> '' AND q.answer_id IS NULL AND q.ended_at IS NULL \
+         ORDER BY q.asked_at LIMIT 1000",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let late = time::now() - questions::FIRST_FOR;
+    let mut due = Vec::new();
+    for (id, account, channel, user, client, asked) in first {
+        let gone = match user {
+            _ if asked <= late => true,
+            Some(user) => {
+                !choice(&mut tx, channel).await?.is(user, &client)
+                    || !signed_in(&mut tx, account, user, &client).await?
+            }
+            None => true,
+        };
+        if gone {
+            due.push(id);
+        }
+    }
+    questions::hand_over(&mut tx, &due, None).await?;
+    tx.commit().await
+}
+
 async fn signed_in(
     conn: &mut PgConnection,
     account: Uuid,
@@ -136,23 +280,24 @@ async fn check(
     }
 }
 
-/// Tells open apps and waiting agents of the channels on that follow the
-/// default of `user`.
-async fn tell_followers(
+/// The default of `user` changed, and with it the orchestrator of the channels
+/// that follow it.
+async fn followers_changed(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
 ) -> Result<(), sqlx::Error> {
-    let following: Vec<Option<Uuid>> = sqlx::query_scalar(
-        "SELECT c.project_id FROM channels c WHERE c.account_id = $1 AND c.turned_on_by = $2 \
+    let following: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT c.id, c.project_id FROM channels c WHERE c.account_id = $1 AND c.turned_on_by = $2 \
          AND c.enabled AND NOT EXISTS (SELECT 1 FROM channel_orchestrators r \
-           WHERE r.channel_id = c.id AND r.picked)",
+           WHERE r.channel_id = c.id AND r.picked) ORDER BY c.id",
     )
     .bind(account)
     .bind(user)
     .fetch_all(&mut *conn)
     .await?;
-    for project in following {
+    for (channel, project) in following {
+        changed(conn, channel).await?;
         tell(conn, account, project).await?;
     }
     Ok(())
@@ -165,7 +310,7 @@ pub(super) async fn member_left(
     account: Uuid,
     user: Uuid,
 ) -> Result<(), sqlx::Error> {
-    tell_followers(conn, account, user).await?;
+    followers_changed(conn, account, user).await?;
     let picked: Vec<Option<Uuid>> = sqlx::query_scalar(
         "UPDATE channel_orchestrators r SET user_id = NULL, client = NULL, name = NULL, \
          version = r.version + 1, changed_at = $3 FROM channels c \
@@ -266,7 +411,7 @@ async fn choose_default(
     .execute(&mut *tx)
     .await?;
     if changed.rows_affected() > 0 {
-        tell_followers(&mut tx, account, user).await?;
+        followers_changed(&mut tx, account, user).await?;
     }
     let answer = defaults(&mut tx, account, user, &ctx.user.name).await?;
     tx.commit().await?;
@@ -291,10 +436,7 @@ async fn choose(
     let mut tx = state.pool.begin().await?;
     lock(&mut tx, account, &Who::member(&ctx)).await?;
     let channel = open(&mut tx, account, &id, true).await?;
-    sqlx::query("SELECT 1 FROM channels WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(channel.id)
-        .execute(&mut *tx)
-        .await?;
+    hold(&mut tx, &channel).await?;
     let now = choice(&mut tx, channel.id).await?;
     let same = match &wanted {
         Some(client) => now.is(user, client),
@@ -325,6 +467,7 @@ async fn choose(
     .bind(time::now())
     .execute(&mut *tx)
     .await?;
+    changed(&mut tx, channel.id).await?;
     tell(&mut tx, account, channel.project).await?;
     let chosen = choice(&mut tx, channel.id).await?;
     let chosen = chosen.json(&mut tx, account).await?;

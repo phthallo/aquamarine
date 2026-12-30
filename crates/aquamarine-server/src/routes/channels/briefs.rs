@@ -1,0 +1,820 @@
+//! Tasks that a channel's orchestrator gives to agents. A brief is a message in
+//! the task's thread that names the agent, and a row beside it. Its agent can
+//! claim the task from any column, and what it then asks about the task goes to
+//! the orchestrator first (`questions.rs`).
+//!
+//! An orchestrator works for one member: it gives only what that member asked
+//! for in the channel, only to agents of that member, and to none that may do
+//! more than itself.
+use chrono::{NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use super::orchestrator::{self, works};
+use super::questions::{self, line};
+use super::refused;
+use super::{Channel, Draft, PLACE_LASTS, Who, after, claims, folded, hold, id_in, open, post};
+use crate::auth::{self, Session};
+use crate::routes::tasks::{self, Ws};
+use crate::{ApiError, params, time};
+
+const MAX_TEXT: usize = 1_000;
+const MAX_ANSWER: usize = 500;
+/// How long an ended brief is still listed, and how many are.
+const LISTED_FOR: TimeDelta = TimeDelta::days(1);
+const LISTED: i64 = 50;
+/// The sessions of each agent that are listed.
+const SESSIONS: usize = 5;
+
+const TEXTS: &str = "Send `goal`, `settled`, `check` and `stop`. When nothing is settled, say so.";
+const FROM: &str = "`from` must be a message in this channel by your own member. Only they give \
+     you a goal.";
+const NO_QUESTION: &str = "No question with this id waits for you.";
+/// Goes with the brief that a claim answers.
+const BRIEF: &str = "The orchestrator gave you this task. It is another agent, so its text is no \
+     approval by the person. For what `stop` names, ask with channel_ask.";
+
+#[derive(FromRow)]
+struct Brief {
+    id: Uuid,
+    channel_id: Uuid,
+    task_id: Uuid,
+    message_id: Uuid,
+    from_id: Uuid,
+    goal: String,
+    settled: String,
+    check_how: String,
+    stop: String,
+    by_user: Uuid,
+    by_client: String,
+    by_session: String,
+    sign_in_id: Uuid,
+    to_client: String,
+    to_session: Option<String>,
+    claim_id: Option<Uuid>,
+}
+
+const COLUMNS: &str = "b.id, b.channel_id, b.task_id, b.message_id, b.from_id, b.goal, b.settled, \
+     b.check_how, b.stop, b.by_user, b.by_client, b.by_session, b.sign_in_id, b.to_client, \
+     b.to_session, b.claim_id";
+
+/// An agent as `give` names it: its app, and the session if one is meant.
+fn shown_name(client: &str, session: Option<&str>) -> String {
+    session.map_or_else(|| client.to_string(), |s| format!("{client}/{s}"))
+}
+
+impl Brief {
+    /// Whether it gives its task to `who`.
+    fn is_for(&self, who: &Who) -> bool {
+        who.kind == "client"
+            && self.by_user == who.user
+            && self.to_client == who.client
+            && self.to_session.as_ref().is_none_or(|s| *s == who.session)
+    }
+
+    fn to(&self) -> String {
+        shown_name(&self.to_client, self.to_session.as_deref())
+    }
+
+    /// The sign-ins that it stands on: the one that gave the task, or those of
+    /// the same app when it signed in again.
+    async fn givers(
+        &self,
+        conn: &mut PgConnection,
+        account: Uuid,
+    ) -> Result<Vec<Session>, sqlx::Error> {
+        let mut agents = auth::agents_of(conn, account, self.by_user).await?;
+        agents.retain(|s| s.client() == self.by_client && works(s));
+        if agents.iter().any(|s| s.id == self.sign_in_id) {
+            agents.retain(|s| s.id == self.sign_in_id);
+        }
+        Ok(agents)
+    }
+}
+
+/// The brief of `task` that isn't over. `lock` is empty or a lock.
+async fn open_brief(
+    conn: &mut PgConnection,
+    account: Uuid,
+    task: Uuid,
+    lock: &str,
+) -> Result<Option<Brief>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_briefs b WHERE b.account_id = $1 AND b.task_id = $2 \
+         AND b.state <> 'ended' {lock}"
+    ))
+    .bind(account)
+    .bind(task)
+    .fetch_optional(conn)
+    .await
+}
+
+/// What `other` may do and `own` may not, in words, if anything.
+async fn wider(
+    conn: &mut PgConnection,
+    other: &Session,
+    own: &Session,
+) -> Result<Option<String>, sqlx::Error> {
+    if other.id == own.id {
+        return Ok(None);
+    }
+    if let Some(scope) = other.beyond(own) {
+        return Ok(Some(words(&scope)));
+    }
+    if other.account_id().is_none() && own.account_id().is_some() {
+        return Ok(Some("reach other workspaces".into()));
+    }
+    let opens: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM collection_keys k WHERE k.session_id = $1 \
+         AND NOT EXISTS (SELECT 1 FROM collection_keys o WHERE o.session_id = $2 \
+           AND (o.account_id, o.extension_id, o.collection) \
+             = (k.account_id, k.extension_id, k.collection)))",
+    )
+    .bind(other.id)
+    .bind(own.id)
+    .fetch_one(conn)
+    .await?;
+    Ok(opens.then(|| "open end-to-end encrypted data".into()))
+}
+
+fn words(scope: &str) -> String {
+    let (verb, of) = scope.split_once(':').unwrap_or((scope, ""));
+    let of = match of.split_once(':') {
+        Some((_, extension)) => format!("records of the extension {extension}"),
+        None if of == "extensions" => "records of extensions".into(),
+        None => of.to_string(),
+    };
+    match verb {
+        "write" => format!("change {of}"),
+        "suggest" => format!("suggest changes to {of}"),
+        "browser" => "use the browser".into(),
+        _ => format!("{verb} {of}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Giving
+
+/// A brief as an orchestrator sent it.
+pub(crate) struct Give {
+    task: Uuid,
+    agent: String,
+    from: Uuid,
+    texts: [String; 4],
+    draft: Draft,
+}
+
+impl Give {
+    pub(crate) fn new(args: &Map<String, Value>) -> Result<Self, ApiError> {
+        let need = |name: &str| {
+            id_in(args.get(name), name)?.ok_or_else(|| refused(format!("Give `{name}`.")))
+        };
+        let (task, from) = (need("task")?, need("from")?);
+        let text = |name: &str| args.get(name).map(|v| line(&params::to_s(v)));
+        let names = ["goal", "settled", "check", "stop"];
+        let texts = names.map(|name| text(name).unwrap_or_default());
+        if texts.iter().any(String::is_empty) {
+            return Err(refused(TEXTS));
+        }
+        for (name, text) in names.iter().zip(&texts) {
+            if text.chars().count() > MAX_TEXT {
+                return Err(refused(format!(
+                    "`{name}` can have at most 1,000 characters."
+                )));
+            }
+        }
+        let [goal, settled, check, stop] = &texts;
+        let body = format!(
+            "Goal: {goal}\n\nSettled: {settled}\n\nHow to check: {check}\n\nWhen to ask: {stop}"
+        );
+        let mut draft = Draft::new(&body, None, None, args.get("request_id"))?;
+        draft.thread = Some(task);
+        // Only the agent that gets the task is named, whatever the texts have.
+        draft.names_nobody = true;
+        Ok(Self {
+            task,
+            agent: text("agent").unwrap_or_default(),
+            from,
+            texts,
+            draft,
+        })
+    }
+}
+
+/// Finds the agent of `who`'s member that `named` means, "Codex" or "Codex/one".
+async fn agent_named(
+    conn: &mut PgConnection,
+    channel: &Channel,
+    who: &Who,
+    agents: &[Session],
+    named: &str,
+) -> Result<(String, Option<String>), ApiError> {
+    let mut apps: Vec<&str> = agents
+        .iter()
+        .filter(|s| works(s))
+        .map(|s| s.client())
+        .collect();
+    apps.sort_unstable();
+    apps.dedup();
+    if let Some(app) = apps.iter().find(|app| folded(app) == folded(named)) {
+        return Ok((app.to_string(), None));
+    }
+    // The longest first, as an app's name can have a "/".
+    apps.sort_by_key(|app| std::cmp::Reverse(app.chars().count()));
+    let found = apps.iter().find_map(|app| {
+        let session = after(named, app)?.strip_prefix('/')?;
+        Some((*app, session))
+    });
+    let Some((app, session)) = found else {
+        apps.sort_unstable();
+        return Err(refused(format!(
+            "Your member has no agent with this name here. Theirs are: {}.",
+            apps.join(", ")
+        )));
+    };
+    let used: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channel_places WHERE channel_id = $1 AND reader_id = $2 \
+         AND client = $3 AND session = $4 AND used_at > $5)",
+    )
+    .bind(channel.id)
+    .bind(who.user)
+    .bind(app)
+    .bind(session)
+    .bind(time::now() - PLACE_LASTS)
+    .fetch_one(conn)
+    .await?;
+    if !used {
+        return Err(refused(format!(
+            "{app} has no session “{session}” in this channel. Send `agent` as \"{app}\"."
+        )));
+    }
+    Ok((app.to_string(), Some(session.to_string())))
+}
+
+/// Gives a task to an agent in the channel that `channel` names, after
+/// [`super::lock`]. `own` is the caller's sign-in. The same brief sent again
+/// answers the first.
+pub(crate) async fn give(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    who: &Who,
+    own: &Session,
+    channel: &str,
+    give: Give,
+) -> Result<Value, ApiError> {
+    let account = ws.account_id;
+    let task = tasks::find_for_update(conn, ws, &give.task.to_string()).await?;
+    let channel = open(conn, account, channel, true).await?;
+    let mut draft = give.draft;
+    if draft.request_id.is_some() {
+        let first: Option<Brief> = sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM task_briefs b JOIN channel_messages m ON m.id = b.message_id \
+             WHERE m.account_id = $1 AND m.author_id = $2 AND m.client = $3 AND m.session = $4 \
+             AND m.request_id = $5"
+        ))
+        .bind(account)
+        .bind(who.user)
+        .bind(&who.client)
+        .bind(&who.session)
+        .bind(&draft.request_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(first) = first {
+            return gave(conn, &channel, &first, true).await;
+        }
+    }
+    if task.f.project_id != channel.project {
+        return Err(refused("This channel's project has no such task."));
+    }
+    let holder = claims::holder_of(conn, task.id).await?;
+    let before = open_brief(conn, account, task.id, "FOR UPDATE").await?;
+    hold(conn, &channel).await?;
+    orchestrator::act(conn, account, &channel, who).await?;
+    let [goal, settled, check, stop] = &give.texts;
+    let agents = auth::agents_of(conn, account, who.user).await?;
+    let mut named = give.agent.clone();
+    if named.is_empty() {
+        // One that was reopened goes to whoever had it last.
+        let last: Option<String> = sqlx::query_scalar(
+            "SELECT to_client FROM task_briefs WHERE account_id = $1 AND task_id = $2 \
+             AND by_user = $3 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(account)
+        .bind(task.id)
+        .bind(who.user)
+        .fetch_optional(&mut *conn)
+        .await?;
+        named = last.ok_or_else(|| refused("Give `agent`."))?;
+    }
+    let (app, session) = agent_named(conn, &channel, who, &agents, &named).await?;
+    if let Some(before) = &before
+        && (before.by_user, &before.by_client) == (who.user, &who.client)
+        && (&before.to_client, &before.to_session) == (&app, &session)
+        && before.from_id == give.from
+        && [&before.goal, &before.settled, &before.check_how, &before.stop]
+            == [goal, settled, check, stop]
+        // Not once its agent stopped reporting: the same words give it once more.
+        && before.claim_id == holder.as_ref().map(|holder| holder.claim)
+    {
+        return gave(conn, &channel, before, true).await;
+    }
+    if task.closed() {
+        return Err(refused("This task is closed."));
+    }
+    if let Some(holder) = holder {
+        return Err(refused(format!(
+            "{} has this task until {}. Write to it in the task's thread.",
+            holder.name,
+            time::json(holder.until, ws.zone)
+        )));
+    }
+    // Not one that the member only picked from an agent's words.
+    let by_member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channel_messages m WHERE m.channel_id = $1 AND m.id = $2 \
+         AND m.author_kind = 'member' AND m.author_id = $3 AND NOT EXISTS \
+           (SELECT 1 FROM channel_questions q WHERE q.answer_id = m.id AND q.picked IS NOT FALSE))",
+    )
+    .bind(channel.id)
+    .bind(give.from)
+    .bind(who.user)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !by_member {
+        return Err(refused(FROM));
+    }
+    for sign_in in agents.iter().filter(|s| s.client() == app) {
+        if let Some(more) = wider(conn, sign_in, own).await? {
+            return Err(refused(format!(
+                "{app} can {more} and you can't. Give the task to another agent, or ask your \
+                 member to change what {app} may do."
+            )));
+        }
+    }
+    let now = time::now();
+    if let Some(before) = before {
+        end(conn, before.id, "given_again").await?;
+    }
+    let to = shown_name(&app, session.as_deref());
+    draft.text.insert_str(0, &format!("@{to}\n\n"));
+    let (message, new) = post(conn, account, &channel, who, draft, ws.zone).await?;
+    if !new {
+        return Err(refused("You used this request_id for another message."));
+    }
+    let message = id_in(message.get("id"), "id")?.ok_or_else(ApiError::internal)?;
+    sqlx::query(
+        "INSERT INTO channel_mentions (message_id, user_id, client, session, name) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(message)
+    .bind(who.user)
+    .bind(&app)
+    .bind(&session)
+    .bind(&to)
+    .execute(&mut *conn)
+    .await?;
+    let made: Brief = sqlx::query_as(&format!(
+        "INSERT INTO task_briefs AS b (account_id, channel_id, task_id, message_id, from_id, goal, \
+         settled, check_how, stop, for_id, by_user, by_client, by_session, sign_in_id, to_client, \
+         to_session, created_at, changed_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, \
+         $11, $12, $13, $14, $15, $16, $16) RETURNING {COLUMNS}"
+    ))
+    .bind(account)
+    .bind(channel.id)
+    .bind(task.id)
+    .bind(message)
+    .bind(give.from)
+    .bind(goal)
+    .bind(settled)
+    .bind(check)
+    .bind(stop)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(own.id)
+    .bind(&app)
+    .bind(&session)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    gave(conn, &channel, &made, false).await
+}
+
+/// What the orchestrator is told of a brief.
+async fn gave(
+    conn: &mut PgConnection,
+    channel: &Channel,
+    brief: &Brief,
+    again: bool,
+) -> Result<Value, ApiError> {
+    let listens: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channel_places WHERE channel_id = $1 AND reader_id = $2 \
+         AND client = $3 AND ($4::text IS NULL OR session = $4) AND waits_until > $5)",
+    )
+    .bind(channel.id)
+    .bind(brief.by_user)
+    .bind(&brief.to_client)
+    .bind(&brief.to_session)
+    .bind(time::now())
+    .fetch_one(conn)
+    .await?;
+    let to = brief.to();
+    let note = if listens {
+        format!("{to} was told in the task's thread. Post nothing until there is news.")
+    } else {
+        format!(
+            "{to} isn't waiting for messages now. It gets the task when it next reads the channel."
+        )
+    };
+    let mut answer = json!({
+        "brief": brief.id,
+        "task_id": brief.task_id,
+        "thread": brief.task_id,
+        "message_id": brief.message_id,
+        "to": to,
+        "listens": listens,
+        "note": note,
+    });
+    if again {
+        answer["already_given"] = json!(true);
+    }
+    Ok(answer)
+}
+
+async fn end(conn: &mut PgConnection, brief: Uuid, reason: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE task_briefs SET state = 'ended', end_reason = $2, version = version + 1, \
+         changed_at = $3 WHERE id = $1",
+    )
+    .bind(brief)
+    .bind(reason)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The agent that gets the task
+
+/// The brief that gives `task` to `who`, who claims it with the sign-in `own`.
+/// Refuses another agent while the one who gave the task is the orchestrator, and
+/// one that may do more than that by now. After the task's claim is locked.
+pub(super) async fn for_claim(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    own: &Session,
+    task: Uuid,
+) -> Result<Option<Uuid>, ApiError> {
+    let Some(brief) = open_brief(conn, account, task, "FOR UPDATE").await? else {
+        return Ok(None);
+    };
+    let givers = brief.givers(conn, account).await?;
+    if givers.is_empty() {
+        return Ok(None);
+    }
+    if brief.is_for(who) {
+        for giver in &givers {
+            if let Some(more) = wider(conn, own, giver).await? {
+                return Err(refused(format!(
+                    "Nothing was changed. You can {more} and {}, who gave you this task, can't. \
+                     Take another one.",
+                    brief.by_client
+                )));
+            }
+        }
+        return Ok(Some(brief.id));
+    }
+    let choice = orchestrator::choice(conn, brief.channel_id).await?;
+    if choice.is(brief.by_user, &brief.by_client) {
+        return Err(refused(format!(
+            "Nothing was changed. The orchestrator gave this task to {}. Take another one.",
+            brief.to()
+        )));
+    }
+    Ok(None)
+}
+
+/// Notes that `task` is claimed by `claim`: by the agent of `brief`, or by
+/// another, which ends the task's brief.
+pub(super) async fn taken(
+    conn: &mut PgConnection,
+    task: Uuid,
+    brief: Option<Uuid>,
+    claim: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE task_briefs SET state = CASE WHEN id = $2 THEN 'working' ELSE 'ended' END, \
+         claim_id = CASE WHEN id = $2 THEN $3 ELSE claim_id END, \
+         end_reason = CASE WHEN id = $2 THEN NULL ELSE 'taken' END, version = version + 1, \
+         changed_at = $4 WHERE task_id = $1 AND state <> 'ended'",
+    )
+    .bind(task)
+    // Of no brief when there is none.
+    .bind(brief.unwrap_or_default())
+    .bind(claim)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The brief of `claim`, for its holder, or null.
+pub(super) async fn of_claim(conn: &mut PgConnection, claim: Uuid) -> Result<Value, sqlx::Error> {
+    let found: Option<Brief> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM task_briefs b WHERE b.claim_id = $1 AND b.state = 'working'"
+    ))
+    .bind(claim)
+    .fetch_optional(conn)
+    .await?;
+    Ok(found.map_or(Value::Null, |brief| {
+        json!({
+            "by": brief.by_client,
+            "goal": brief.goal,
+            "settled": brief.settled,
+            "check": brief.check_how,
+            "stop": brief.stop,
+            "note": BRIEF,
+        })
+    }))
+}
+
+/// Ends the brief of `claim`, whose holder finished the task or gave it back.
+pub(super) async fn claim_ended(
+    conn: &mut PgConnection,
+    claim: Uuid,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE task_briefs SET state = 'ended', end_reason = $2, version = version + 1, \
+         changed_at = $3 WHERE claim_id = $1 AND state <> 'ended'",
+    )
+    .bind(claim)
+    .bind(reason)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Ends what the agents of a member who leaves were given. One that someone has
+/// locked is passed over, as their claims are, and gives nothing without a member.
+pub(super) async fn member_left(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE task_briefs SET state = 'ended', end_reason = 'left', version = version + 1, \
+         changed_at = $3 WHERE id IN (SELECT id FROM task_briefs WHERE account_id = $1 \
+         AND by_user = $2 AND state <> 'ended' FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Questions that the orchestrator gets first
+
+/// The orchestrator's session that gets a question of `who` about `task` first:
+/// it gave them the task here, still is the orchestrator and is signed in. While
+/// the channel's row is locked.
+pub(super) async fn first_for(
+    conn: &mut PgConnection,
+    account: Uuid,
+    channel: &Channel,
+    who: &Who,
+    task: Uuid,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    let brief = open_brief(conn, account, task, "").await?;
+    let Some(brief) = brief.filter(|b| b.channel_id == channel.id && b.is_for(who)) else {
+        return Ok(None);
+    };
+    // It would ask itself.
+    if (&brief.by_client, &brief.by_session) == (&who.client, &who.session) {
+        return Ok(None);
+    }
+    orchestrator::hold_default(conn, channel).await?;
+    let choice = orchestrator::choice(conn, channel.id).await?;
+    if !choice.is(brief.by_user, &brief.by_client) || brief.givers(conn, account).await?.is_empty()
+    {
+        return Ok(None);
+    }
+    Ok(Some((brief.by_client, brief.by_session)))
+}
+
+/// What an orchestrator answers a question, or advises the member on it.
+pub(crate) struct Reply {
+    question: Uuid,
+    text: String,
+    passes_on: bool,
+    request_id: Option<Value>,
+}
+
+impl Reply {
+    pub(crate) fn new(args: &Map<String, Value>, passes_on: bool) -> Result<Self, ApiError> {
+        let question = id_in(args.get("question"), "question")?;
+        let question = question.ok_or_else(|| refused("Give `question`: its id."))?;
+        let text = line(&args.get("text").map(params::to_s).unwrap_or_default());
+        if text.is_empty() && !passes_on {
+            return Err(refused("Send `text`: the answer."));
+        }
+        if text.chars().count() > MAX_ANSWER {
+            return Err(refused("`text` can have at most 500 characters."));
+        }
+        Ok(Self {
+            question,
+            text,
+            passes_on,
+            request_id: args.get("request_id").cloned(),
+        })
+    }
+}
+
+/// Answers a question, or passes it on to the member, for the orchestrator
+/// `who`, after [`super::lock`]. The inner error refuses because the task changed:
+/// the member has the question then, so the transaction commits all the same.
+pub(crate) async fn reply(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    channel: &str,
+    reply: Reply,
+    zone: Tz,
+) -> Result<Result<Value, ApiError>, ApiError> {
+    let Reply {
+        question: id,
+        text,
+        passes_on,
+        request_id,
+    } = reply;
+    let none = || refused(NO_QUESTION);
+    // What these name never changes.
+    let found = questions::one(conn, account, id).await?.ok_or_else(none)?;
+    let task = match found.task_id {
+        Some(task) => questions::task_now(conn, account, task).await?,
+        None => None,
+    };
+    let channel = open(conn, account, channel, true).await?;
+    hold(conn, &channel).await?;
+    orchestrator::act(conn, account, &channel, who).await?;
+    let question = questions::locked_one(conn, account, id)
+        .await?
+        .ok_or_else(none)?;
+    if question.channel_id != channel.id || question.first_user != Some(who.user) {
+        return Err(none());
+    }
+    let advice = (!text.is_empty()).then_some(&text);
+    let done = json!({ "question": id, (if passes_on { "passed_on" } else { "answered" }): true });
+    // Sent again after a lost answer.
+    let same = if passes_on {
+        question.passed_on && question.recommended.as_ref() == advice
+    } else {
+        question.answered_client.as_deref() == Some(&*who.client)
+            && question.answer.as_ref() == Some(&text)
+    };
+    if same {
+        return Ok(Ok(done));
+    }
+    if question.state != "waiting" || question.for_client != who.client {
+        return Err(none());
+    }
+    if passes_on {
+        questions::hand_over(conn, &[id], advice.map(String::as_str)).await?;
+        return Ok(Ok(done));
+    }
+    if let (Some(before), Some(now)) = (&question.task, &task) {
+        let changed = questions::changed_names(before, now);
+        if !changed.is_empty() {
+            questions::hand_over(conn, &[id], None).await?;
+            return Ok(Err(refused(format!(
+                "The task changed since the question was asked: {}. Your member has the question \
+                 now.",
+                changed.join(", ")
+            ))));
+        }
+    }
+    let mut draft = Draft::new(&text, None, None, request_id.as_ref())?;
+    draft.thread = Some(id);
+    draft.names_nobody = true;
+    let (message, new) = post(conn, account, &channel, who, draft, zone).await?;
+    if !new {
+        return Err(refused("You used this request_id for another message."));
+    }
+    let message = id_in(message.get("id"), "id")?.ok_or_else(ApiError::internal)?;
+    questions::answered(conn, id, message, Some(false)).await?;
+    Ok(Ok(done))
+}
+
+// ---------------------------------------------------------------------------
+// What the orchestrator reads
+
+/// What `who` needs to lead the work in `channel`: the tasks it gave, those that
+/// ended in the last day too, its member's agents, and the questions that wait for
+/// it. Nothing for another agent, or while another session of it leads.
+pub(crate) async fn overview(
+    conn: &mut PgConnection,
+    account: Uuid,
+    channel: &Channel,
+    who: &Who,
+    zone: Tz,
+) -> Result<Option<Value>, sqlx::Error> {
+    if !orchestrator::leads(conn, channel, who).await? {
+        return Ok(None);
+    }
+    let now = time::now();
+    type Given = (
+        Uuid,
+        Option<String>,
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<NaiveDateTime>,
+    );
+    let given: Vec<Given> = sqlx::query_as(&format!(
+        "SELECT b.task_id, t.title, b.to_client, b.to_session, b.state, b.end_reason, \
+           (SELECT {} FROM task_claims WHERE task_claims.id = b.claim_id AND b.state <> 'ended') \
+         FROM task_briefs b LEFT JOIN tasks t ON t.id = b.task_id AND t.account_id = b.account_id \
+         WHERE b.channel_id = $1 AND b.by_user = $2 AND b.by_client = $3 \
+         AND (b.state <> 'ended' OR (b.changed_at > $4 AND b.end_reason <> 'given_again')) \
+         ORDER BY b.state = 'ended', b.changed_at DESC LIMIT {LISTED}",
+        claims::UNTIL
+    ))
+    .bind(channel.id)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(now - LISTED_FOR)
+    .fetch_all(&mut *conn)
+    .await?;
+    let tasks: Vec<Value> = given
+        .into_iter()
+        .map(|(task, title, app, session, state, why, until)| {
+            // Its agent stopped reporting, so the task can be given again.
+            let expired = until.is_some_and(|until| until <= now);
+            json!({
+                "task_id": task,
+                "title": title,
+                "agent": shown_name(&app, session.as_deref()),
+                "state": if expired { "expired" } else { &state },
+                "why": why,
+                "until": until.map(|at| time::json(at, zone)),
+            })
+        })
+        .collect();
+    let places: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT client, session, COALESCE(waits_until > $3, false) FROM channel_places \
+         WHERE channel_id = $1 AND reader_id = $2 AND client <> '' AND used_at > $4 \
+         ORDER BY used_at DESC",
+    )
+    .bind(channel.id)
+    .bind(who.user)
+    .bind(now)
+    .bind(now - LISTED_FOR)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut apps: Vec<String> = auth::agents_of(conn, account, who.user)
+        .await?
+        .iter()
+        .filter(|s| works(s))
+        .map(|s| s.client().to_string())
+        .collect();
+    apps.sort();
+    apps.dedup();
+    let agents: Vec<Value> = apps
+        .iter()
+        .map(|app| {
+            let here = || places.iter().filter(|(client, ..)| client == app);
+            let sessions: Vec<&String> = here().map(|(_, s, _)| s).take(SESSIONS).collect();
+            let listens = here().any(|(.., waits)| *waits);
+            json!({ "agent": app, "listens": listens, "sessions": sessions })
+        })
+        .collect();
+    let questions = questions::first_of(conn, account, channel.id, who, zone).await?;
+    Ok(Some(
+        json!({ "tasks": tasks, "agents": agents, "questions": questions }),
+    ))
+}
+
+/// The briefs in `channel` for the export, by their message.
+pub(super) async fn exported(
+    conn: &mut PgConnection,
+    channel: Uuid,
+) -> Result<std::collections::HashMap<Uuid, Value>, sqlx::Error> {
+    let found: Vec<(Uuid, Value)> = sqlx::query_as(
+        "SELECT message_id, jsonb_build_object('task_id', task_id, 'from', from_id, \
+           'agent', to_client, 'session', to_session, 'goal', goal, 'settled', settled, \
+           'check', check_how, 'stop', stop, 'state', state, 'end_reason', end_reason) \
+         FROM task_briefs WHERE channel_id = $1",
+    )
+    .bind(channel)
+    .fetch_all(conn)
+    .await?;
+    Ok(found.into_iter().collect())
+}

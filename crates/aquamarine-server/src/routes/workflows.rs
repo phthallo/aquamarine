@@ -5259,6 +5259,9 @@ pub(crate) async fn run_due(pool: &PgPool, args: &Value) -> Result<(), Failure> 
         upkeep(&mut tx).await?;
     }
     tx.commit().await?;
+    if let Err(error) = super::channels::orchestrator::pass_on_due(pool).await {
+        tracing::error!(%error, "questions could not go on from an orchestrator to the member");
+    }
     count_lost_retries(pool).await?;
     let now = time::now();
     // Only those the server would run: one waiting on a device would be

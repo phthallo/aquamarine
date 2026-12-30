@@ -173,6 +173,7 @@ pub(super) const MCP_TOOLS: &[&str] = &[
     channel_tools::ASK,
     channel_tools::WAIT,
     channel_tools::CLAIM,
+    channel_tools::ORCHESTRATE,
 ];
 /// Tools only the app's own AI is given; MCP clients never see them.
 pub(super) const AI_TOOLS: &[&str] = &[

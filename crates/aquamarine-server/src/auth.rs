@@ -687,6 +687,28 @@ impl Session {
             .is_none_or(|scopes| holds(scopes, scope))
     }
 
+    /// A scope that this token holds and `other` doesn't, if there is one.
+    pub(crate) fn beyond(&self, other: &Session) -> Option<String> {
+        // Each extension that either names, and one that neither does.
+        let mut extensions = vec!["another"];
+        for scope in [self, other]
+            .iter()
+            .filter_map(|s| s.scopes.as_ref())
+            .flatten()
+        {
+            let named = scope.strip_prefix(EXCEPT_EXTENSION);
+            let narrow = || scope.strip_prefix(narrowed(scope)?)?.strip_prefix(':');
+            extensions.extend(named.or_else(narrow));
+        }
+        let narrow = extensions.iter().flat_map(|id| {
+            let of = |broad: &&str| extension_scope(broad, id);
+            EXTENSION_SCOPES.iter().map(of).collect::<Vec<_>>()
+        });
+        let all = ALL_SCOPES.iter().map(|scope| scope.to_string());
+        all.chain(narrow)
+            .find(|scope| self.allows(scope) && !other.allows(scope))
+    }
+
     /// What this token may do with a tool that needs `scope`. Of the scopes
     /// with a suggest form, `run:workflows` is left out: a workflow's
     /// proposal has a tool of its own.
