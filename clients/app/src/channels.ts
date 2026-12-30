@@ -29,9 +29,11 @@ export type MessageTask = { id: string; title: string | null } & Partial<Pick<Ta
 // `answers`: the question that it answers, `picked` with one of its choices.
 export interface Message {
   id: string; number: number; author: Author; text: string; thread: string | null; task_id: string | null; mentions: string[]; at: string;
-  question?: Question; answers?: string; picked?: boolean;
+  question?: Question; answers?: string; picked?: boolean; brief?: Brief;
   replies?: number; last_reply_at?: string | null; task?: MessageTask | null;
 }
+// The message gives its task to `agent`. All of it is an agent's words.
+export interface Brief { agent: string; goal: string; settled: string; check: string; stop: string }
 // Where an agent's work stands, by what it said with a question.
 export interface Standing { text: string; done: string[]; left: string[] }
 export interface Answer { id: string; name: string; user_id: string | null; text: string; picked: boolean; dismissed: boolean; at: string }

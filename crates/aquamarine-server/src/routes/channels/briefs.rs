@@ -6,6 +6,8 @@
 //! An orchestrator works for one member: it gives only what that member asked
 //! for in the channel, only to agents of that member, and to none that may do
 //! more than itself.
+use std::collections::HashMap;
+
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
@@ -809,11 +811,52 @@ pub(crate) async fn overview(
     ))
 }
 
+// ---------------------------------------------------------------------------
+// What the app shows
+
+/// The briefs that the messages `ids` are, by their message, also those that
+/// ended.
+pub(super) async fn among(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Value>, sqlx::Error> {
+    let found: Vec<(Uuid, Value)> = sqlx::query_as(
+        "SELECT message_id, jsonb_build_object('agent', to_client, 'goal', goal, \
+           'settled', settled, 'check', check_how, 'stop', stop) \
+         FROM task_briefs WHERE message_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(found.into_iter().collect())
+}
+
+/// The tasks that were given and that nobody works on: they wait for their agent,
+/// for the check or for the member. Without a checker the orchestrator checks.
+pub(super) async fn resting(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<Vec<(Uuid, Value)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT b.task_id, jsonb_build_object('task_id', b.task_id, 'state', b.state, \
+           'agent', b.to_client, 'member', u.name, 'user_id', b.by_user, \
+           'checker', COALESCE(b.checker_client, b.by_client)) \
+         FROM task_briefs b JOIN users u ON u.id = b.by_user \
+         JOIN memberships m ON m.account_id = b.account_id AND m.user_id = b.by_user \
+         JOIN channels c ON c.id = b.channel_id LEFT JOIN projects p ON p.id = c.project_id \
+         WHERE b.account_id = $1 AND b.state IN ('given', 'checking', 'yours') \
+         AND p.archived_at IS NULL ORDER BY b.created_at, b.id",
+    )
+    .bind(account)
+    .fetch_all(conn)
+    .await
+}
+
 /// The briefs in `channel` for the export, by their message.
 pub(super) async fn exported(
     conn: &mut PgConnection,
     channel: Uuid,
-) -> Result<std::collections::HashMap<Uuid, Value>, sqlx::Error> {
+) -> Result<HashMap<Uuid, Value>, sqlx::Error> {
     let found: Vec<(Uuid, Value)> = sqlx::query_as(
         "SELECT message_id, jsonb_build_object('task_id', task_id, 'from', from_id, \
            'agent', to_client, 'session', to_session, 'goal', goal, 'settled', settled, \
