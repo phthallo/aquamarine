@@ -24,12 +24,14 @@ use uuid::Uuid;
 
 use super::{Action, ActionStatus, ActionsController, FROM, columns, require_ai};
 use crate::auth::Ctx;
+use crate::changes::{Changes, as_writer, current_writer};
 use crate::params::{self, Params};
 use crate::routes::ai::catalog::{self, Chat, Sends, Service};
 use crate::routes::ai::mail::{self, Conversation, Problem};
 use crate::routes::ai::toolbox::Outside;
 use crate::routes::ai::{servers, slack_names, tool_offer};
-use crate::{ApiError, AppState, time};
+use crate::routes::tasks::{self, Ws};
+use crate::{ApiError, AppState, preferences, time};
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()
@@ -143,6 +145,7 @@ impl Action {
             // Saved to the mailbox, not sent.
             "draft": sends.chat.is_none(),
             "field": sends.text,
+            "original": self.drafted.as_ref().unwrap_or(&target.text),
             "text": target.text,
             "limit": sends.limit,
             "direct": target.direct(),
@@ -152,6 +155,7 @@ impl Action {
                 Claim::Unconfirmed => "unconfirmed",
             },
             "started_at": self.send_started_at.map(|at| time::json(at, zone)),
+            "task_id": self.task_id.map(|id| id.to_string()),
         }))
     }
 }
@@ -269,6 +273,8 @@ struct Read {
     json: Value,
     /// Changes when a message is added: what the card was drawn from.
     seen: String,
+    /// When the member last wrote there.
+    own: Option<NaiveDateTime>,
     /// What sending or saving the reply calls the service with.
     arguments: Value,
 }
@@ -302,6 +308,7 @@ async fn read_mail(
     Ok(Ok(Read {
         json: conversation.json(thread, SHOWN),
         seen: conversation.seen(),
+        own: conversation.own(),
         arguments: conversation.draft(&target.text),
     }))
 }
@@ -366,6 +373,8 @@ async fn read(
     };
     name_people(&mut messages, &known, me.as_deref());
     let shown = &messages[from..];
+    let own = |m: &&Message| me.is_some() && m.user == me;
+    let own = messages.iter().filter(own).filter_map(Message::at).max();
     let seen = if post { String::new() } else { seen(&text) };
     Ok(Ok(Read {
         json: json!({
@@ -380,6 +389,7 @@ async fn read(
             "seen": seen,
         }),
         seen,
+        own,
         arguments: target.arguments(sends, chat),
     }))
 }
@@ -514,14 +524,14 @@ struct Message {
 }
 
 impl Message {
+    fn at(&self) -> Option<NaiveDateTime> {
+        let seconds = self.id.as_deref()?.split('.').next()?.parse().ok()?;
+        DateTime::from_timestamp(seconds, 0).map(|at| at.naive_utc())
+    }
+
     fn json(&self, me: Option<&str>) -> Value {
         let mine = me.is_some() && self.user.as_deref() == me;
-        let at = self
-            .id
-            .as_deref()
-            .and_then(|id| id.split('.').next()?.parse().ok())
-            .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
-            .map(|at| time::json(at.naive_utc(), Tz::UTC));
+        let at = self.at().map(|at| time::json(at, Tz::UTC));
         json!({ "id": self.id, "name": self.name, "mine": mine, "at": at, "text": self.text })
     }
 }
@@ -739,6 +749,23 @@ async fn thread(
         Err(why) => Err(why),
     };
     Ok(match answer {
+        // Its task was closed and is open again, and the member wrote there
+        // since the draft was made.
+        Ok(read)
+            if action.closed_at.is_some()
+                && action.send_started_at.is_none()
+                && read.own > Some(action.created_at) =>
+        {
+            sqlx::query(
+                "UPDATE ai_actions SET status = 'replaced', closed_at = NULL, updated_at = $2 \
+                 WHERE id = $1 AND status = 'proposed' AND send_started_at IS NULL",
+            )
+            .bind(action.id)
+            .bind(time::now())
+            .execute(&state.pool)
+            .await?;
+            conflict(unread("answered", "You already answered this message.").json())
+        }
         Ok(read) => Json(read.json).into_response(),
         Err(why) => conflict(why.json()),
     })
@@ -885,6 +912,7 @@ async fn call_once(
     // Its own task: a client that goes away does not stop the outcome from
     // being written.
     let (pool, action_id, before) = (pool.clone(), action.id, action.before());
+    let writer = current_writer();
     tokio::spawn(async move {
         let called = match servers::call(&pool, &server, sends.tool, arguments).await {
             Ok(called) => called,
@@ -909,8 +937,30 @@ async fn call_once(
             Err(error) => Outcome::NotSent(error),
         };
         let unsent = matches!(outcome, Outcome::NotSent(_));
-        let mut conn = pool.acquire().await?;
         let claim = (claimed, before.mark);
+        if sends.chat.is_some()
+            && let Outcome::Sent(link) = &outcome
+        {
+            let by = (service, sends);
+            let sent = async {
+                let mut tries = 1;
+                loop {
+                    match finish_task(&pool, action_id, claim, by, link.clone()).await {
+                        Err(error) if error.deadlock() && tries < super::TRIES => tries += 1,
+                        done => break done,
+                    }
+                }
+            };
+            let sent = match writer {
+                Some(writer) => as_writer(writer, sent).await,
+                None => sent.await,
+            };
+            // The message is out, so that is written below at least.
+            if let Err(error) = sent {
+                tracing::error!(action = %action_id, error = %error.body(), "the task of a sent reply was not finished");
+            }
+        }
+        let mut conn = pool.acquire().await?;
         settle(&mut conn, action_id, claim, (service, sends), outcome).await?;
         if unasked {
             sqlx::query(
@@ -1000,7 +1050,7 @@ async fn settle(
     (claimed, earlier): (NaiveDateTime, Option<NaiveDateTime>),
     (service, sends): (&Service, &Sends),
     outcome: Outcome,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let now = time::now();
     let query = match outcome {
         Outcome::Sent(link) => sqlx::query(
@@ -1031,7 +1081,53 @@ async fn settle(
         .bind(now)
         .bind(NOT_CONFIRMED.of(sends)),
     };
-    query.execute(&mut *conn).await?;
+    Ok(query.execute(&mut *conn).await?.rows_affected() > 0)
+}
+
+/// Writes that the message was sent and finishes the task it belongs to, as
+/// Done does, in one transaction: neither a closed tab nor a second device
+/// leaves the task open or finishes it twice.
+async fn finish_task(
+    pool: &PgPool,
+    id: Uuid,
+    claim: (NaiveDateTime, Option<NaiveDateTime>),
+    by: (&Service, &Sends),
+    link: Option<String>,
+) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    let task: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT t.id, t.account_id FROM ai_actions a JOIN tasks t ON t.reply_action_id = a.id \
+         WHERE a.id = $1 AND COALESCE(t.assignee_id, a.user_id) = a.user_id \
+         AND t.status NOT IN ('done', 'wont_do') ORDER BY t.created_at, t.id LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((task, account)) = task else {
+        return Ok(());
+    };
+    let preferences = preferences::of_account(&mut tx, account).await?;
+    let ws = Ws::of_account(account, &preferences);
+    // The task before its reply, as closing it takes them.
+    let name = task.to_string();
+    tasks::lock_for_move(&mut tx, &ws, &name, None, true).await?;
+    let before = tasks::find_for_update(&mut tx, &ws, &name).await?;
+    if !settle(&mut tx, id, claim, by, Outcome::Sent(link)).await? || before.closed() {
+        tx.commit().await?;
+        return Ok(());
+    }
+    let mut changes = Changes::new(account);
+    tasks::complete_task(&mut tx, &mut changes, &ws, &before).await?;
+    sqlx::query(
+        "UPDATE ai_actions SET result = result || jsonb_build_object('task', $2::text) WHERE id = $1",
+    )
+    .bind(id)
+    .bind(name)
+    .execute(&mut *tx)
+    .await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(pool);
     Ok(())
 }
 

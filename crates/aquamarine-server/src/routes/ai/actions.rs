@@ -78,7 +78,10 @@ fn columns() -> String {
         "{} AS sealed, a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
          a.page_updated_at, a.suggested, a.burst_id, a.read_on_device, a.wait_reason, a.depends_on, \
-         a.send_started_at, a.moved_with, a.goal, a.memory, a.source, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
+         a.send_started_at, a.moved_with, a.goal, a.memory, a.source, a.drafted, a.closed_at, \
+         (SELECT t.id FROM tasks t WHERE t.reply_action_id = a.id \
+          AND COALESCE(t.assignee_id, a.user_id) = a.user_id \
+          ORDER BY t.status IN ('done', 'wont_do'), t.created_at, t.id LIMIT 1) AS task_id, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
@@ -181,6 +184,12 @@ pub(super) struct Action {
     sealed: Option<Value>,
     /// What the task it makes is from (`origins.rs`).
     pub(super) source: Option<sqlx::types::Json<Box<TaskSource>>>,
+    /// The AI's words of a reply that the member changed.
+    drafted: Option<String>,
+    /// When a reply was closed with its task, which may be open again.
+    closed_at: Option<NaiveDateTime>,
+    /// The member's task that a reply belongs to.
+    task_id: Option<Uuid>,
 }
 
 impl Action {
@@ -239,6 +248,9 @@ impl Action {
 
     /// Why a change that was already decided cannot be decided again.
     pub(super) fn decided(&self) -> Option<String> {
+        if self.status == ActionStatus::Replaced && self.closed_at.is_some() {
+            return Some("The task of this reply is already closed.".into());
+        }
         (self.status != ActionStatus::Proposed)
             .then(|| format!("This change was already {}.", self.status.as_str()))
     }
@@ -2190,12 +2202,14 @@ async fn edit(
         }
         let args = reply::edited(sends, &action.arguments, arguments).map_err(unprocessable)?;
         sqlx::query(
-            "UPDATE ai_actions SET arguments = $2, summary = $3, updated_at = $4 WHERE id = $1",
+            "UPDATE ai_actions SET drafted = COALESCE(drafted, arguments ->> $5), arguments = $2, \
+             summary = $3, updated_at = $4 WHERE id = $1",
         )
         .bind(action.id)
         .bind(args)
         .bind(reply::summary(service, sends))
         .bind(time::now())
+        .bind(sends.text)
         .execute(&mut *tx)
         .await?;
         let body = reload(&mut tx, action.id).await?.json(ctx.zone);
@@ -2613,7 +2627,7 @@ pub(super) async fn forget_keyed(
                    ELSE false END) \
          ELSE '{{}}'::jsonb END, \
          summary = upper(left(replace(a.tool, '_', ' '), 1)) || substr(replace(a.tool, '_', ' '), 2), \
-         result = NULL, error = NULL, undo = NULL, source = NULL, updated_at = $2 \
+         result = NULL, error = NULL, undo = NULL, source = NULL, drafted = NULL, updated_at = $2 \
          WHERE a.id = ANY($1) AND a.status IN ('rejected', 'replaced', 'failed', 'undone') \
          AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id AND {READ_SEALED})"
     ))
