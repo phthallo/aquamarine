@@ -18,8 +18,8 @@ fn offered(request: &Value) -> bool {
 /// A chat answer drafts a workflow as a button, with a draft that the form
 /// would refuse sent back to the model, and nothing is saved: no workflow, no
 /// change, no tag that a start names, no switch of the service. The next
-/// answer has only its own draft. A capture and a workflow's run are not
-/// offered the tool.
+/// answer has only its own draft. A capture, a workflow's run and a chat with
+/// a local model are not offered the tool.
 fn drafted(env: &Env) -> Outcome {
     let services = Services::start()?;
     let ws = enabled(env)?;
@@ -110,8 +110,21 @@ fn drafted(env: &Env) -> Outcome {
     }
     let workflow = sources::workflow(&ws, &servers, "Morning", "ask")?;
     services.run(&ws, &workflow, vec![])?;
-    match offered(&services.last_asked()) {
-        true => Err("a workflow's run is offered the tool".into()),
+    if offered(&services.last_asked()) {
+        return Err("a workflow's run is offered the tool".into());
+    }
+
+    // The app calls a local model itself, and that run keeps no buttons.
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Ollama", "kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3.1", "local": true, "selected": true }),
+    )?;
+    let local = ws.post("/ai/runs", json!({ "prompt": "Do that every morning" }))?;
+    local.status(202)?;
+    let tools = local.at("/device_loop/tools").as_array().cloned();
+    let tools = tools.ok_or("the app is not given the run")?;
+    match tools.iter().any(|t| t["name"] == "draft_workflow") {
+        true => Err("a run with a local model is offered the tool".into()),
         false => Ok(()),
     }
 }

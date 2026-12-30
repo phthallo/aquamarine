@@ -2008,7 +2008,10 @@ async fn prepare(
         && !tools.for_caller_only()
     {
         tools.searching_conversations();
-        tools.drafting_workflows();
+        // A run that a device drives keeps no buttons to open the draft with.
+        if !on_device {
+            tools.drafting_workflows();
+        }
     }
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
