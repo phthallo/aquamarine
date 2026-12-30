@@ -39,9 +39,9 @@ const NOT_ALLOWED: &str =
     "Waits for you because this tool isn't allowed without asking (Settings › Integrations).";
 
 /// Whether a fixed step's change waits for the member although its
-/// workflow saves at once. Another service's tool does only when it may
-/// message people: the server cannot tell what the others change, and the
-/// member chose it by name.
+/// workflow saves at once. Another service's tool does only when the service
+/// has listed reads and it is none of them: the server cannot tell what the
+/// others change, and the member chose it by name.
 fn waits(tool: &Tool) -> bool {
     match &tool.server {
         Some(server) => server.always_asks(tool.remote_name.as_deref().unwrap_or("")),
