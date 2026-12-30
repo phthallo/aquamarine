@@ -64,6 +64,14 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
   state.claims = [took(form, CLAUDE, 56), took(mail, CODEX, 25), took(sponsors, GEMINI, 38)];
 }
 
+// What of it `GET /needs` lists.
+export function waitingQuestions(s: State) {
+  const { questions } = answerChannels(s, "GET", "/channels/questions", new URLSearchParams(), null).body as { questions: Question[] };
+  return questions.filter((q) => q.state === "waiting" && s.channels[q.channel]!.on && !s.projects.find((p) => p.id === q.channel)?.archived_at).map((q) => ({
+    kind: "channel_question", id: q.id, at: s.channels[q.channel]!.messages.find((m) => m.id === q.id)!.at, workflow_name: q.agent, question: { text: q.text, options: q.choices }, channel_question: q
+  }));
+}
+
 export function answerChannels(s: State, method: string, path: string, q: URLSearchParams, body: any): { status: number; body: unknown } {
   const ok = (answer: unknown, status = 200) => ({ status, body: answer });
   const refuse = (status: number, error: string) => ({ status, body: { error } });
@@ -85,7 +93,8 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
   }
   const question = (key: string, m: Kept): Question => {
     const { due: _, given, answer = null, ...asks } = m.asked!;
-    return { ...asks, id: m.id, channel: key, thread: m.thread, agent: m.author.name, for_you: true, answer, undo: !!answer && !given };
+    const task = s.tasks.find((t) => t.id === m.task_id);
+    return { ...asks, id: m.id, channel: key, thread: m.thread, task: task ? { id: task.id, title: task.title } : null, agent: m.author.name, for_you: true, answer, undo: !!answer && !given };
   };
   if (key === "questions") {
     const all = Object.entries(s.channels).flatMap(([key, c]) => c.messages.filter((m) => m.asked).map((m) => ({ key, m })));
