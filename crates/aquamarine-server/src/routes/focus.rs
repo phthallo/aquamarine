@@ -363,6 +363,7 @@ struct CreateParams {
 struct UpdateParams {
     if_planned_minutes: Option<Value>,
     delta: Option<Value>,
+    stretch_id: Option<Uuid>,
     /// Cast like a boolean column, so "1" and "false" count.
     auto_extend: Patch<Value>,
 }
@@ -471,10 +472,32 @@ async fn create(
     Ok((StatusCode::CREATED, Json(body)))
 }
 
+/// Records `stretch` for the session, and answers whether it is new. One
+/// without an id always is.
+async fn first_time(
+    conn: &mut PgConnection,
+    focus: Uuid,
+    stretch: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    let Some(stretch) = stretch else {
+        return Ok(true);
+    };
+    let saved = sqlx::query(
+        "UPDATE focus_sessions SET stretch_ids = stretch_ids || $2 \
+         WHERE id = $1 AND $2 <> ALL (stretch_ids)",
+    )
+    .bind(focus)
+    .bind(stretch)
+    .execute(conn)
+    .await?;
+    Ok(saved.rows_affected() > 0)
+}
+
 /// `PATCH` and `PUT /focus_sessions/:id`: extend or shorten the session by
 /// `delta` minutes, and turn auto-extend on or off. With `if_planned_minutes`
 /// the delta applies only while the session still plans that many minutes,
-/// so two devices auto-extending the same session add the time once.
+/// so two devices auto-extending the same session add the time once. A
+/// `stretch_id` that the session has already had adds nothing.
 async fn update(
     ctx: FocusCtx,
     State(state): State<AppState>,
@@ -493,6 +516,7 @@ async fn update(
         .transpose()?;
     if let Some(delta) = p.delta.filter(params::present)
         && expected.is_none_or(|minutes| minutes == focus.planned_minutes)
+        && first_time(&mut tx, focus.id, p.stretch_id).await?
     {
         let delta = to_i(&delta, "Delta")?;
         stretch(&mut tx, &mut changes, &ws, &mut focus, delta).await?;

@@ -225,6 +225,8 @@ export abstract class StoreOutbox extends StoreSync {
     }
     if (this.outbox.some((e) => e.refused === KEY_WAIT)) await this.releaseKeyWaits();
     const asked = new Set<Entry>();
+    const firstSent = new Map<Entry, number>();
+    const held = new Set<Entry>();
     while (!this.stale(generation) && !this._flushHalted) {
       const stray = this.strays().find((e) => !asked.has(e));
       if (stray) {
@@ -256,13 +258,15 @@ export abstract class StoreOutbox extends StoreSync {
         continue;
       }
       if (entry.sealed) return;
-      if (isCreate(entry) && !entry.tried) {
+      const again = !!entry.tried;
+      if ((isCreate(entry) || entry.kind === "page.favorite") && !again) {
         entry.tried = true;
         this.snapshot();
       }
       try {
         this._sending = entry;
-        await this.send(entry, generation);
+        if (!firstSent.has(entry)) firstSent.set(entry, Date.now());
+        await this.send(entry, generation, again);
         this._sending = null;
         if (this.stale(generation)) return;
         this.offline = false;
@@ -271,6 +275,16 @@ export abstract class StoreOutbox extends StoreSync {
         if (this.stale(generation)) return;
         if (e instanceof ExtensionNotReady) continue;
         if (!(e instanceof ApiError)) throw e;
+        // A deploy replaces the server: sent again, with no error yet.
+        if (this.api.inGap(e, firstSent.get(entry)!)) {
+          await this.api.pause();
+          continue;
+        }
+        if (e.status === 0 && !held.has(entry) && Api.gap) {
+          held.add(entry);
+          if (await this.api.answers()) continue;
+          if (this.stale(generation)) return;
+        }
         // Another device turned on end-to-end encryption since this one
         // last looked: read the keys again and seal the write this time.
         if (e.status === 403 && e.data?.locked && !this._resealed.has(entry)) {
@@ -720,7 +734,8 @@ export abstract class StoreOutbox extends StoreSync {
     return this.subtasks.get(parentId) ?? (isLocal(parentId) ? [] : null);
   }
 
-  protected async send(entry: Entry, generation: number) {
+  // `again`: it was sent before, so the server may have made the change.
+  protected async send(entry: Entry, generation: number, again = false) {
     const api = this.liveApi(generation);
     // The server's answer to an event write is placed by its rule.
     if (entry.kind.startsWith("event.") && !wasmLoaded()) await wasmReady;
@@ -803,7 +818,7 @@ export abstract class StoreOutbox extends StoreSync {
       case "page.archive":
       case "page.restore":
       case "page.favorite": {
-        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id, entry.publish) : api.favoritePage(entry.id));
+        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id, entry.publish) : this.starPage(api, entry, again));
         this.rebase(page.id, page.updated_at, page.body);
         this.accept(this.pages, page);
         // A draft that is discarded or brought back changes its run's row.
@@ -859,7 +874,7 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
       case "focus.stretch": {
-        const session = await api.stretchFocus(entry.id, entry.delta, entry.if_planned);
+        const session = await api.stretchFocus(entry.id, entry.delta, entry.if_planned, entry.stretch_id);
         this.accept(this.focusSessions, session);
         break;
       }
@@ -921,6 +936,12 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
     }
+  }
+
+  // The server flips the star, so a second request would take it back.
+  private async starPage(api: Api, entry: Extract<Entry, { kind: "page.favorite" }>, again: boolean) {
+    const page = again && entry.on != null ? await api.page(entry.id) : null;
+    return page && !!page.favorite === entry.on ? page : api.favoritePage(entry.id);
   }
 
   // Changes one skipped day in the list the server has, and once more when

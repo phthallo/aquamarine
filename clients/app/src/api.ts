@@ -86,6 +86,8 @@ function localHost(host: string) {
 export const UNREACHABLE = "Can't reach the server. Check your connection and try again.";
 // The server answers once another service has, sometimes after two calls.
 const SERVICE_TIMEOUT = 120000;
+// See `again`.
+const SILENT_MS = 8000;
 export const SERVER_FAULT = "The server had a problem. Try again in a minute.";
 
 // For a failed answer without a message of its own, such as a proxy's page.
@@ -143,6 +145,7 @@ type Query = Record<string, string>;
 // `progress` is called with the part of the body sent so far, from 0 to 1, where
 // the store sends through `uploadFetch`; `signal` stops the request.
 export interface UploadWatch { progress?: (part: number) => void; signal?: AbortSignal }
+interface RequestOptions extends UploadWatch { query?: Query | undefined; body?: unknown; contentType?: string; timeout?: number; keepalive?: boolean }
 type Fetch = typeof globalThis.fetch;
 
 // AbortSignal.any, which Chrome 109 on the e-ink tablets doesn't have.
@@ -244,11 +247,51 @@ export class Api {
     return Object.assign(Object.create(Object.getPrototypeOf(this) as object) as Api, this, { madeFor: extensionId });
   }
 
+  // Since when the server has not answered any request, 0 while it does.
+  private static downSince = 0;
+  // How long the server may be gone while a deploy replaces it. The tests
+  // set it to 0.
+  static gap = 10_000;
+
+  // Whether `e` is a failure that a deploy can cause and the server has not
+  // been gone for longer than one takes. The same request then goes again
+  // after `pause`. `since`: when it was first sent, as others can be answered
+  // while this one never is.
+  inGap(e: unknown, since: number) {
+    return e instanceof ApiError && !e.data && [0, 502, 503, 504].includes(e.status)
+      && Date.now() - Math.min(since, Api.downSince || since) < Api.gap && globalThis.navigator?.onLine !== false;
+  }
+  // Whether a server answers now, for a request that got no answer: a proxy
+  // can hold it for the server that a deploy replaced.
+  answers() { return this.send("GET", "/server", { timeout: 3000 }).then(() => true, () => false); }
+  pause() { return new Promise<void>((resolve) => setTimeout(resolve, 1000 + Math.random() * 500)); }
+
+  // Sends a read again while a deploy replaces the server. The first try gives
+  // up early when no answer starts, as a proxy can hold it for a server that
+  // is gone; the next one has the whole time. A read with a `timeout` of its
+  // own is slow by nature and is sent once.
+  private async again<T>(method: string, { timeout, signal }: RequestOptions, run: (silent?: number) => Promise<T>): Promise<T> {
+    if (method !== "GET" || timeout) return run();
+    const since = Date.now();
+    for (let silent = Api.downSince || !Api.gap ? undefined : SILENT_MS; ; silent = undefined) {
+      try {
+        return await run(silent);
+      } catch (e) {
+        if (!signal?.aborted && this.inGap(e, since)) await this.pause();
+        else throw e;
+      }
+    }
+  }
+
   // The response, with network failures and 4xx/5xx turned into ApiErrors.
   // A FormData body goes as multipart, a Blob or bytes as they are with
   // `contentType`; anything else as JSON. `keepalive`: sent even if the
   // page closes meanwhile.
-  async request(method: string, path: string, { query, body, contentType, timeout, keepalive, progress, signal }: { query?: Query | undefined; body?: unknown; contentType?: string; timeout?: number; keepalive?: boolean } & UploadWatch = {}): Promise<Response> {
+  request(method: string, path: string, options: RequestOptions = {}): Promise<Response> {
+    return this.again(method, options, (silent) => this.once(method, path, options, silent));
+  }
+
+  private async once(method: string, path: string, { query, body, contentType, timeout, keepalive, progress, signal }: RequestOptions, silent?: number): Promise<Response> {
     const url = new URL(`${this.server}/api/v1${path}`);
     for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -263,21 +306,33 @@ export class Api {
 
     let response: Response;
     const started = performance.now();
+    const sentAt = Date.now();
     const limit = AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000));
+    const quiet = silent ? new AbortController() : null;
+    const quietTimer = quiet && setTimeout(() => quiet.abort(), silent);
+    const stop = quiet ? eitherSignal(limit, quiet.signal) : limit;
     try {
       const init: UploadInit = {
         method,
         headers,
         ...(body !== undefined && { body: multipart || raw ? (body as BodyInit) : JSON.stringify(body) }),
-        signal: signal ? eitherSignal(limit, signal) : limit,
+        signal: signal ? eitherSignal(stop, signal) : stop,
         ...(keepalive && { keepalive }),
         ...(progress && { progress })
       };
       response = await this.fetch(url.toString(), init);
     } catch {
-      if (!signal?.aborted) recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
+      if (!signal?.aborted) {
+        // An answer that is only slow doesn't mean that the server is gone.
+        if (!quiet?.signal.aborted) Api.downSince ||= sentAt;
+        recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
+      }
       throw new ApiError(0, UNREACHABLE);
+    } finally {
+      if (quietTimer) clearTimeout(quietTimer);
     }
+    if (![502, 503, 504].includes(response.status)) Api.downSince = 0;
+    else Api.downSince ||= sentAt;
     if (response.status >= 400) {
       recordRequestFailure(method, url.pathname, response.status, response.headers?.get("x-request-id") ?? null, performance.now() - started);
       let data: any = null;
@@ -291,10 +346,18 @@ export class Api {
     return response;
   }
 
-  async send<T = any>(method: string, path: string, options: { query?: Query | undefined; body?: unknown; timeout?: number; keepalive?: boolean } = {}): Promise<T> {
-    const response = await this.request(method, path, options);
+  async send<T = any>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+    const [response, text] = await this.again(method, options, async (silent) => {
+      const sentAt = Date.now();
+      const answer = await this.once(method, path, options, silent);
+      // The server can stop halfway through its answer.
+      const cut = () => {
+        Api.downSince ||= sentAt;
+        throw new ApiError(0, UNREACHABLE);
+      };
+      return [answer, answer.status === 204 ? "" : await answer.text().catch(cut)] as const;
+    });
     if (response.status === 204) return null as T;
-    const text = await response.text();
     let json: T;
     try {
       json = (text ? JSON.parse(text) : null) as T;
@@ -313,7 +376,8 @@ export class Api {
   delete<T = any>(path: string, keepalive = false) { return this.send<T>("DELETE", path, { keepalive }); }
 
   // Sign-in
-  serverInfo() { return this.get("/server"); }
+  // Sent once: the address may be a wrong one.
+  serverInfo() { return this.send("GET", "/server", { timeout: 20000 }); }
   // Outside /api/v1 and without a token.
   async serverVersion(): Promise<ServerVersion> {
     const response = await this.fetch(`${this.server}/version`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
@@ -710,9 +774,10 @@ export class Api {
   // the server; the server never takes a time in the future.
   startFocus(attrs: { task_id?: string | null; planned_minutes?: number; started_at?: string }) { return this.post<FocusSession>("/focus_sessions", attrs); }
   // With `ifPlanned`, the server adds the time only while the session still
-  // plans that many minutes, and otherwise answers it unchanged.
-  stretchFocus(id: string, deltaMinutes: number, ifPlanned?: number) {
-    return this.patch<FocusSession>(`/focus_sessions/${id}`, { delta: deltaMinutes, ...(ifPlanned != null ? { if_planned_minutes: ifPlanned } : {}) });
+  // plans that many minutes, and otherwise answers it unchanged. It adds the
+  // time of one `stretchId` once.
+  stretchFocus(id: string, deltaMinutes: number, ifPlanned?: number, stretchId?: string) {
+    return this.patch<FocusSession>(`/focus_sessions/${id}`, { delta: deltaMinutes, if_planned_minutes: ifPlanned, stretch_id: stretchId });
   }
   autoExtendFocus(id: string, on: boolean) { return this.patch<FocusSession>(`/focus_sessions/${id}`, { auto_extend: on }); }
   // `then` is "done" or "pause" to also complete or pause the task;
@@ -772,7 +837,7 @@ export class Api {
   // Settings data
   // The workspace as one JSON file, or the pages as an Obsidian vault zip.
   async exportWorkspace(format: "json" | "zip"): Promise<{ bytes: Uint8Array; filename: string; type: string }> {
-    const response = await this.request("GET", "/settings/export", { query: { format } });
+    const response = await this.request("GET", "/settings/export", { query: { format }, timeout: 20000 });
     const filename = response.headers.get("Content-Disposition")?.match(/filename="?([^";]+)"?/)?.[1] || `aquamarine-export.${format}`;
     const type = response.headers.get("Content-Type") || (format === "zip" ? "application/zip" : "application/json");
     return { bytes: new Uint8Array(await response.arrayBuffer()), filename, type };

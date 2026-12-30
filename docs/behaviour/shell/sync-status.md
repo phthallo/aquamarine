@@ -55,7 +55,7 @@ So offline wins over failed, and failed wins over syncing. "N changes waiting" i
 
 ### Finishing
 
-When a sync finishes, the line shows "Synced just now". If the server could not be reached, it shows "Offline". If the server refused a write, the write is dropped, an error note shows the server's message for 6 seconds, and the line shows "Sync failed" ([records and sync](../foundations/records-and-sync.md#finishing)).
+When a sync finishes, the line shows "Synced just now". If the server could not be reached, it shows "Offline"; a gap of a few seconds, as during a deploy, is waited out as "Syncing" ([records and sync](../foundations/records-and-sync.md#finishing)). If the server refused a write, the write is dropped, an error note shows the server's message for 6 seconds, and the line shows "Sync failed" ([records and sync](../foundations/records-and-sync.md#finishing)).
 
 "Sync failed" stays until a later sync completes without error. It does not clear when the next write is accepted. Not confirmed whether the next full refresh also clears it; see Open questions.
 

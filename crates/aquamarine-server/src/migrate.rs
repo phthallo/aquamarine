@@ -745,6 +745,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261231130000_add_fact_look.sql"),
     ),
     (
+        "20261231140000",
+        include_str!("../migrations/20261231140000_add_stretches_to_focus_sessions.sql"),
+    ),
+    (
         "20261231210000",
         include_str!("../migrations/20261231210000_add_preview_to_attachments.sql"),
     ),

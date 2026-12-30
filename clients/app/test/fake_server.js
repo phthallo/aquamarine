@@ -166,6 +166,7 @@ export function fakeServer(options = {}) {
     routines: options.routines || [],
     projects: options.projects || [],
     focusSessions: options.focusSessions || [],
+    stretches: new Set(),
     // GET /reports/time answers timeReport({ from, to }) and keeps each asked range.
     timeReport: /** @type {((range: { from: string | null, to: string | null }) => any) | null} */ (null),
     timeReportAsks: /** @type {{ from: string | null, to: string | null }[]} */ ([]),
@@ -1080,7 +1081,9 @@ export function fakeServer(options = {}) {
         if (task && body.then === "done") task.status = "done";
       } else if (method === "PATCH") {
         if (body.auto_extend !== undefined) session.auto_extend = !!body.auto_extend;
-        if (body.delta !== undefined) session.planned_minutes = Math.min(240, Math.max(1, session.planned_minutes + body.delta));
+        const again = body.stretch_id && state.stretches.has(body.stretch_id);
+        if (body.stretch_id) state.stretches.add(body.stretch_id);
+        if (body.delta !== undefined && !again) session.planned_minutes = Math.min(240, Math.max(1, session.planned_minutes + body.delta));
       }
       return json(session);
     }

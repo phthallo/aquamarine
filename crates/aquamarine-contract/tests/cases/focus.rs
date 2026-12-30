@@ -10,6 +10,7 @@ pub const CASES: &[Case] = &[
     case("focus/one-running-and-clamped", focus_running),
     case("focus/block-under-way", focus_block),
     case("focus/auto-extend-applies-once", focus_extend_once),
+    case("focus/stretch-sent-again", stretch_again),
     case("focus/auto-extend-while-closed", focus_extend_closed),
     case("focus/offline-times", focus_offline),
     case("focus/notifications", notifications),
@@ -299,6 +300,22 @@ fn focus_extend_once(env: &Env) -> Outcome {
         .same("/planned_minutes", json!(planned + 15))?;
     ws.get(&format!("/tasks/{task}"))?
         .same("/duration_minutes", json!(75))
+}
+
+/// A stretch whose answer was lost is sent again, after another device
+/// stretched the session as well: each adds its time once.
+fn stretch_again(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let created = ws.post("/focus_sessions", json!({ "planned_minutes": 25 }))?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let path = format!("/focus_sessions/{id}");
+    let lost = json!({ "delta": 15, "stretch_id": "0b5a3f0e-55a5-4a53-9a5c-0a4b1f0c7d11" });
+    let other = json!({ "delta": 15, "stretch_id": "7c1d2e3f-8b9a-4c5d-8e6f-1a2b3c4d5e6f" });
+    ws.patch(&path, lost.clone())?
+        .same("/planned_minutes", json!(40))?;
+    ws.patch(&path, other)?
+        .same("/planned_minutes", json!(55))?;
+    ws.patch(&path, lost)?.same("/planned_minutes", json!(55))
 }
 
 /// With no app open, the server adds 15 minutes at a time to a session
