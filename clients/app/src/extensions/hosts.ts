@@ -27,7 +27,7 @@ export const neverRunsSaved = (store: object) => NEVER.has(store) || inDemo(stor
 
 // Extensions that are parts of the app: it turns them on by itself, and no
 // list of extensions has them. The index says so too, as `built_in`.
-const BUILT_IN = ["highlights"];
+const BUILT_IN = ["highlights", "meetings"];
 export const builtIn = (id: string) => BUILT_IN.includes(id);
 
 export function hostFor(store: object): ExtensionHost | null {

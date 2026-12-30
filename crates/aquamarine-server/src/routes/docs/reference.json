@@ -610,6 +610,30 @@
         },
         {
           "verbs": [
+            "POST"
+          ],
+          "path": "/pages/:id/action_items",
+          "scope": [
+            "read:notes",
+            "write:notes",
+            "write:tasks"
+          ],
+          "description": "Makes the tasks that the MCP tool `meetings_tasks` makes from the note's open action items, for the signed-in member. Answers `created`, `skipped` and `undo`, which is null when it made none. Refused for an end-to-end encrypted note."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/pages/:id/action_items/undo",
+          "scope": [
+            "read:notes",
+            "write:notes",
+            "write:tasks"
+          ],
+          "description": "Deletes the tasks and takes out the links that `undo` of `/pages/:id/action_items` names as `ids` and `lines`. 409 when one of the tasks has a subtask since."
+        },
+        {
+          "verbs": [
             "GET"
           ],
           "path": "/pages/:id/versions",

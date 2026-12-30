@@ -41,7 +41,7 @@ import { linkIndexFor, refsIn } from "../link_index";
 import { changeRows, noteWords } from "../note_words";
 import { keepText, openText, unstored } from "../stored_text";
 import * as cc from "../collection_crypto";
-import { hostFor, registerHost } from "./hosts";
+import { builtIn, hostFor, registerHost } from "./hosts";
 import { parseExtRoute } from "../ext_routes";
 import { leaves, normalizeLayout } from "../layout";
 import { keptView, keptViews, keptViewsKey } from "./kept_views";
@@ -2019,8 +2019,9 @@ export class ExtensionHost extends EventTarget {
     return !!this.store.read(this.key("ext_removed", id)) || (this.installed.has(id) && !this.list(this.enabledKey).includes(id));
   }
 
-  // Installs and starts an official extension that asks for no scopes, for
-  // a core feature that keeps its data there (PDF highlights in "highlights").
+  // Installs and starts an official extension that asks for no scopes or is
+  // part of the app, for a core feature that keeps its data there (PDF
+  // highlights in "highlights") or its workflow ("meetings").
   // The person's action that needs it is the consent; there is no prompt.
   async ensureOfficial(id: string) {
     if (this.running.has(id)) return;
@@ -2029,7 +2030,7 @@ export class ExtensionHost extends EventTarget {
       const entry = (await this.index()).find((e) => e.id === id);
       if (!entry) throw new Error(`The extension index has no ${id}`);
       const manifest = await this.install(entry);
-      if (manifest.scopes.length) throw new Error(`${manifest.name} asks for access, so it must be turned on in Settings`);
+      if (manifest.scopes.length && !builtIn(id)) throw new Error(`${manifest.name} asks for access, so it must be turned on in Settings`);
     }
     if (!this.running.has(id)) await this.enable(id);
   }

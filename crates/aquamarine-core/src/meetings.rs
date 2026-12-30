@@ -50,16 +50,97 @@ pub(crate) const TASK_LINK: &str = "](aquamarine:aquamarine/task-";
 /// The example line meeting templates ship with.
 const PLACEHOLDER: &str = "name: what, by when";
 
-/// The open action items of `markdown`, in order. A line that already holds
-/// a task link is left out: it was made into a task before.
-pub fn action_items(markdown: &str, today: NaiveDate, order: Option<DateOrder>) -> Vec<ActionItem> {
+/// The words of each unchecked checklist line but the template's example.
+fn open_lines(markdown: &str) -> impl Iterator<Item = &str> {
     markdown
         .lines()
-        .filter_map(|line| ITEM.captures(line))
-        .map(|c| c[1].to_string())
-        .filter(|text| !text.contains(TASK_LINK) && !text.eq_ignore_ascii_case(PLACEHOLDER))
-        .filter_map(|text| item(&text, today, order))
-        .collect()
+        .filter_map(|line| ITEM.captures(line)?.get(1))
+        .map(|words| words.as_str())
+        .filter(|text| !text.eq_ignore_ascii_case(PLACEHOLDER))
+}
+
+/// A link the app wrote for a task, with its words and the task's id.
+static LINKED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[((?:\\.|[^\[\]\\])*)\]\(aquamarine:aquamarine/task-([\w-]+)\)")
+        .expect("a valid pattern")
+});
+static ESCAPED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\\([[:punct:]])").expect("a valid pattern"));
+
+/// Whether an open action item has its task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Made {
+    /// It has none, so one is made for it.
+    No,
+    /// A task of the note has its title.
+    Titled,
+    /// Its line links the task with this id.
+    Linked(String),
+    /// An item before it has the same title and gets the task.
+    Repeated,
+}
+
+/// An open action item with the task it stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenItem<M> {
+    pub item: ActionItem,
+    /// The member its owner names.
+    pub member: Option<M>,
+    /// The task's title: with the owner's name when that is no member's.
+    pub title: String,
+    pub made: Made,
+}
+
+/// The open action items of `markdown` in order, those made into tasks
+/// before too. `member` finds the member a name is for, and `known` has the
+/// titles, in lower case, of the note's tasks, open or done.
+pub fn open_items<M>(
+    markdown: &str,
+    today: NaiveDate,
+    order: Option<DateOrder>,
+    member: impl Fn(&str) -> Option<M>,
+    mut known: HashSet<String>,
+) -> Vec<OpenItem<M>> {
+    let mut before = HashSet::new();
+    let mut out = Vec::new();
+    for text in open_lines(markdown) {
+        let link = LINKED.captures(text);
+        let words = match &link {
+            Some(link) => {
+                let label = ESCAPED.replace_all(&link[1], "$1").into_owned();
+                LINKED.replace(text, regex::NoExpand(&label)).into_owned()
+            }
+            None => text.to_string(),
+        };
+        let Some(item) = item(&words, today, order) else {
+            continue;
+        };
+        let member = item.owner.as_deref().and_then(&member);
+        let title = match member {
+            Some(_) => item.what.clone(),
+            None => item.title_with_owner(),
+        };
+        let key = title.to_lowercase();
+        let made = if let Some(link) = link {
+            Made::Linked(link[2].to_string())
+        } else if before.contains(&key) {
+            Made::Repeated
+        } else if known.insert(key.clone()) {
+            Made::No
+        } else {
+            Made::Titled
+        };
+        if made == Made::No {
+            before.insert(key);
+        }
+        out.push(OpenItem {
+            item,
+            member,
+            title,
+            made,
+        });
+    }
+    out
 }
 
 fn item(text: &str, today: NaiveDate, order: Option<DateOrder>) -> Option<ActionItem> {
@@ -150,7 +231,7 @@ pub fn written(body: &str, prepared: &[String], cx: &Context) -> bool {
 /// Where words of a note are.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Place {
-    /// On an open action item, which `action_items` reads.
+    /// On an open action item, which `open_items` reads.
     pub action_item: bool,
     /// On a line that links a task.
     pub linked: bool,
@@ -470,16 +551,44 @@ mod tests {
     const TODAY: &str = "2027-03-10";
 
     fn one(line: &str) -> Option<(Option<String>, String, Option<NaiveDate>)> {
-        let items = action_items(line, day(TODAY), None);
+        let mut items = open_items(line, day(TODAY), None, |_| None::<()>, HashSet::new());
+        items.retain(|i| i.made == Made::No);
         assert!(items.len() <= 1, "{items:?}");
         items
             .into_iter()
             .next()
-            .map(|i| (i.owner, i.what, i.due_on))
+            .map(|i| (i.item.owner, i.item.what, i.item.due_on))
     }
 
     /// Owner, words and due date, as written in a case.
     type Wanted<'a> = Option<(Option<&'a str>, &'a str, Option<&'a str>)>;
+
+    #[test]
+    fn an_item_with_a_task_is_told_by_its_link_or_its_title() {
+        let note = "- [ ] Kim: [book the \\[big\\] room](aquamarine:aquamarine/task-7f), by 2027-03-12\n\
+            - [ ] Kim: Send slides\n- [ ] Ana: order lunch\n- [ ] Ana: Order lunch\n";
+        let known = HashSet::from(["send slides".to_string()]);
+        let member = |name: &str| (name == "Kim").then_some(1);
+        let found: Vec<_> = open_items(note, day(TODAY), None, member, known)
+            .into_iter()
+            .map(|i| (i.title, i.member, i.item.due_on, i.made))
+            .collect();
+        let row = |title: &str, member, due, made| (title.to_string(), member, due, made);
+        assert_eq!(
+            found,
+            [
+                row(
+                    "book the [big] room",
+                    Some(1),
+                    Some(day("2027-03-12")),
+                    Made::Linked("7f".into())
+                ),
+                row("Send slides", Some(1), None, Made::Titled),
+                row("Ana: order lunch", None, None, Made::No),
+                row("Ana: Order lunch", None, None, Made::Repeated),
+            ]
+        );
+    }
 
     #[test]
     fn reads_the_owner_the_words_and_the_day_of_each_open_item() {
