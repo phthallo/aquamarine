@@ -2,7 +2,7 @@
 // keeps the app's files so the page opens with no network; the data comes
 // from what the app keeps in the browser. The desktop and Android apps ship
 // their files and never register it.
-import { CACHE_PREFIX, asset, dropReplacedCaches, fillCache, kindOf, page, takeOver, type Deps } from "./strategy";
+import { CACHE_PREFIX, asset, dropReplacedCaches, fillCache, keepPage, kindOf, page, takeOver, type Deps } from "./strategy";
 import { openClicked, shownFor, type Windows } from "./notify";
 
 declare const __APP_COMMIT__: string;
@@ -43,8 +43,9 @@ sw.addEventListener("activate", (e) => {
 });
 
 sw.addEventListener("message", (e) => {
-  const type = (e.data as { type?: string } | null)?.type;
+  const { type, path } = (e.data ?? {}) as { type?: unknown; path?: unknown };
   if (type === "skip-waiting") void sw.skipWaiting();
+  else if (type === "keep-page" && typeof path === "string") e.waitUntil(keepPage(path, sw.location.origin, deps).catch(() => {}));
   else if (type === "drop-replaced") e.waitUntil(dropReplacedCaches(sw.caches, CACHE, sw.registration));
 });
 

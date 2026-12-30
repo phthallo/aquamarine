@@ -31,6 +31,8 @@ export interface Deps {
   fetch: (request: Request) => Promise<Response>;
 }
 
+const isPage = (response: Response) => response.status === 200 && (response.headers.get("content-type") ?? "").includes("text/html");
+
 // Network first, so an online load always gets a fresh device token and
 // the current build. The cached copy answers when the network fails or the
 // server errors. A redirect or a refusal means the session ended or the
@@ -46,7 +48,7 @@ export async function page(request: Request, deps: Deps): Promise<Response> {
     if (cached) return cached;
     throw e;
   }
-  if (response.status === 200 && (response.headers.get("content-type") ?? "").includes("text/html")) {
+  if (isPage(response)) {
     // Awaited, unlike a file's: signing out deletes the kept pages, and a
     // store that finished after that would bring the token back.
     await cache.put(key, response.clone()).catch(() => {});
@@ -55,6 +57,27 @@ export async function page(request: Request, deps: Deps): Promise<Response> {
   if (response.status >= 500) return (await cache.match(key)) ?? response;
   await cache.delete(key);
   return response;
+}
+
+// Keeps the page at `path`, which was loaded before this worker answered for
+// it. The mark is under the page's address, so that signing out meanwhile
+// (offline_shell.ts `forgetOfflinePages`) removes it, and then the page isn't
+// kept.
+export async function keepPage(path: string, origin: string, deps: Deps) {
+  if (!PAGE.test(path)) return;
+  const key = pageKey(origin + path);
+  const cache = await deps.cache();
+  if (await cache.match(key)) return;
+  const mark = `${key}/keeping-${crypto.randomUUID()}`;
+  await cache.put(mark, new Response());
+  try {
+    const response = await deps.fetch(new Request(key, { redirect: "manual" }));
+    if (!isPage(response)) return;
+    await cache.put(key, response);
+    if (!(await cache.match(mark))) await cache.delete(key);
+  } finally {
+    await cache.delete(mark);
+  }
 }
 
 // Files under assets/ are named by their content hash, so a kept copy is
