@@ -45,4 +45,14 @@ describe("a card in the chat", () => {
     expect(card.ticks()).toEqual([true, true, false]);
     expect(card.button(/^Approve/).textContent).toBe("Approve 2");
   });
+
+  it("doesn't send the last row that is left without a tick", async () => {
+    const card = await open("check", [work("1"), work("2", "failed")]);
+    card.button(/^Move 1/).click();
+    await soon();
+    card.setItems([work("2", "failed")]);
+    expect(card.ticks()).toEqual([false]);
+    expect(card.button(/^Move/).disabled).toBe(true);
+    expect(card.sent.map((one) => one.id)).toEqual(["1"]);
+  });
 });

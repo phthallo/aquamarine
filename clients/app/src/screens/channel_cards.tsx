@@ -50,7 +50,9 @@ export function WaitingCard(props: Props) {
   const live = createMemo(() => rows().filter((r) => !r.gone).map((r) => r.item));
   const markOf = (row: Row) => untrack(() => deck.shows(row.item, row.late, props.inThread));
   createMemo(() => { for (const row of rows()) if (!row.gone) markOf(row); });
-  const many = () => rows().length > 1;
+  // Also for the last that is left, so that one without a tick doesn't get a button
+  // that sends it where the others' was.
+  const many = createMemo((was: boolean) => rows().length > (was ? 0 : 1), false);
   const refusedOf = (item: Item) => (rows(), deck.mark(item).refused[0]());
   const ticked = createMemo(() => (many() ? live().filter((item) => !refusedOf(item)?.changes && deck.mark(item).ticked[0]()) : live()));
   const changed = () => (many() ? null : live().map(refusedOf).find((r) => r?.changes));
