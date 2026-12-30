@@ -22,10 +22,11 @@ use super::actions::{self, ActionStatus, ActionsController};
 use super::executor::{self, Failure};
 use super::sources::{self, By, Checked, Key, Kind, Made};
 use super::toolbox::{self, Outside, Tool};
-use super::{agent, blocks, catalog, require_ai_enabled, workspace};
+use super::{agent, blocks, catalog, origins, require_ai_enabled, workspace};
 use crate::auth::Ctx;
 use crate::changes::{Changes, Maker};
 use crate::params::{self, Params};
+use crate::queue::boxed;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
@@ -757,6 +758,9 @@ async fn add(
         let named = Map::from_iter([(sources::ABOUT.to_string(), json!([named]))]);
         let about = sources::about(&mut tx, by, None, &named).await?;
         sources::made(&mut tx, by, Kind::Task, &about, action).await;
+        if let Some(source) = boxed(|| origins::find(&mut tx, by, &named, None)).await? {
+            origins::set(&mut tx, action, &source).await?;
+        }
     }
     let publisher = Publisher {
         account_id: ctx.account.id,

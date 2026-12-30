@@ -344,6 +344,9 @@ async fn fill_task(
     if into.priority.unwrap_or(0) == 0 {
         into.priority = from.priority;
     }
+    if into.source.is_none() {
+        into.source.clone_from(&from.source);
+    }
     for link in &from.record_refs {
         if into.record_refs.len() < tasks::REF_LIMIT && !into.record_refs.contains(link) {
             into.record_refs.push(link.clone());
@@ -931,6 +934,16 @@ async fn recreate_task(
     let mut blocked_by = ids(&row["blocked_by"]);
     blocked_by.retain(|id| left.contains(id));
     row["blocked_by"] = json!(blocked_by);
+    let reply: Option<Uuid> = match uuid(&row["reply_action_id"]) {
+        Ok(reply) => {
+            sqlx::query_scalar("SELECT id FROM ai_actions WHERE id = $1")
+                .bind(reply)
+                .fetch_optional(&mut *conn)
+                .await?
+        }
+        Err(_) => None,
+    };
+    row["reply_action_id"] = json!(reply);
     // A row stored before `tasks` had `reminded_for` lacks it, and the column
     // takes no NULL.
     sqlx::query(

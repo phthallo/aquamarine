@@ -23,8 +23,8 @@ use uuid::Uuid;
 use super::catalog::{self, Service};
 use super::mcp::{self, Client, Failure};
 use super::{
-    decrypt, github, http_config, internal, left_off, mail, oauth, require_ai_enabled, set_secret,
-    settings, sources, text_param,
+    decrypt, github, http_config, internal, left_off, mail, oauth, origins, require_ai_enabled,
+    set_secret, settings, sources, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
@@ -150,6 +150,10 @@ impl Stored {
 
     pub(super) fn name(&self) -> &str {
         self.name.as_deref().unwrap_or("")
+    }
+
+    pub(super) fn url(&self) -> &str {
+        &self.url
     }
 
     /// Whether `error`, from `call_tool`, says that no call was made because
@@ -762,6 +766,8 @@ async fn destroy(
     left_off::forget_service(&mut tx, server.id, of).await?;
     if let Some(service) = server.reached() {
         sources::forget(&mut tx, service.key, of).await?;
+    } else {
+        origins::forget_unlisted(&mut tx, ctx.user.id, server.name()).await?;
     }
     tx.commit().await?;
     // Only for the member's own app: the operator's Slack app may also hold

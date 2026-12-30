@@ -55,6 +55,7 @@ pub(crate) mod note_conflicts;
 pub(crate) mod oauth;
 mod old_instructions;
 pub mod onboarding;
+mod origins;
 pub mod people;
 pub mod providers;
 mod record_changes;
@@ -92,6 +93,11 @@ pub(crate) use toolbox::device::{
     Context as DeviceContext, is_memory, people_sealed, reach as device_reach,
 };
 pub(crate) use workspace::found::conversations::forget_quotes;
+
+/// What the listed service `key` is called.
+pub(crate) fn service_name(key: &str) -> Option<&'static str> {
+    catalog::service(key).map(|service| service.name)
+}
 
 /// `McpWorkspace::AGENT_TOOLS`' names, AI-only tools included.
 pub(crate) fn agent_tool_names() -> Vec<&'static str> {

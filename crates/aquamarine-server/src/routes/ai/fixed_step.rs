@@ -3,6 +3,7 @@
 //! in "Save at once" the step runs tools an AI run would leave waiting.
 //! The tools listed for the form, the check when a workflow is saved and the
 //! run all resolve a tool here, so they agree on what may be chosen.
+use aquamarine_core::api::tasks::TaskSource;
 use aquamarine_core::labels::{Kind, Rule};
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, PgPool, Row};
@@ -11,7 +12,7 @@ use uuid::Uuid;
 use super::executor::{self, Failure};
 use super::toolbox::{self, Tool, Toolbox, Wrong};
 use super::workspace::versions;
-use super::{actions, agent, clock_words, servers, whats_new};
+use super::{actions, agent, clock_words, origins, servers, whats_new};
 use crate::queue::boxed;
 use crate::routes::tasks::Ws;
 use crate::webhooks::Events;
@@ -756,8 +757,12 @@ pub(super) async fn run(
     } else {
         Vec::new()
     };
-    let done =
-        boxed(|| record_held(pool, conn, by, &tool, args, saves, &ws, None, held, true)).await?;
+    let done = boxed(|| {
+        record_held(
+            pool, conn, by, &tool, args, saves, &ws, None, held, true, None,
+        )
+    })
+    .await?;
     // Only now, so that the older change still waits when this one fails.
     if done.is_ok() && !older.is_empty() {
         replace(pool, account, name, &older).await?;
@@ -818,7 +823,10 @@ pub(super) async fn record_as(
     if let Some(refused) = clock_words::refused(&mut conn, ws, by.1, tool, &args).await? {
         return Ok(Err(refused));
     }
-    record_held(pool, conn, by, tool, args, saves, ws, summary, None, true).await
+    record_held(
+        pool, conn, by, tool, args, saves, ws, summary, None, true, None,
+    )
+    .await
 }
 
 /// [`record`], for a run that is made as done, with its changes to follow:
@@ -831,7 +839,28 @@ pub(super) async fn record_of_done(
     args: Map<String, Value>,
     ws: &Ws,
 ) -> Result<Result<String, String>, ApiError> {
-    record_held(pool, conn, by, tool, args, false, ws, None, None, false).await
+    record_held(
+        pool, conn, by, tool, args, false, ws, None, None, false, None,
+    )
+    .await
+}
+
+/// [`record`], for a task made from `source`.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn record_from(
+    pool: &PgPool,
+    conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    by: (Uuid, Uuid, Uuid),
+    tool: &Tool,
+    args: Map<String, Value>,
+    saves: bool,
+    ws: &Ws,
+    source: Option<Box<TaskSource>>,
+) -> Result<Result<String, String>, ApiError> {
+    record_held(
+        pool, conn, by, tool, args, saves, ws, None, None, true, source,
+    )
+    .await
 }
 
 /// [`record_as`], for a change that waits because of `held`, if anything.
@@ -849,6 +878,7 @@ async fn record_held(
     summary: Option<String>,
     held: Option<String>,
     running: bool,
+    source: Option<Box<TaskSource>>,
 ) -> Result<Result<String, String>, ApiError> {
     let account = by.2;
     let tool = tool.clone();
@@ -887,6 +917,9 @@ async fn record_held(
         return Err(agent::run_ended());
     }
     let action = agent::propose(&mut tx, by, &tool, args, &summary, time::now(), None).await?;
+    if let Some(source) = source {
+        origins::set(&mut tx, action, &source).await?;
+    }
     if let Some(why) = held {
         sqlx::query("UPDATE ai_actions SET wait_reason = $2 WHERE id = $1")
             .bind(action)

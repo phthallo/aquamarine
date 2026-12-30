@@ -48,6 +48,63 @@ impl Status {
     }
 }
 
+/// What a task was made from: a message, mail, issue or pull request of a
+/// service, or an extension's record. Every part but the service's or the
+/// extension's name may be missing.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct TaskSource {
+    /// The key of a service Aquamarine lists, such as `slack`. Left out for
+    /// any other service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// The id of the extension whose record it is, in place of a service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+    /// What the service or extension is called.
+    pub name: String,
+    /// The `https` page outside Aquamarine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The sender's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person_id: Option<String>,
+    /// `person` is a full name, and nobody looked up the one they show.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub person_unconfirmed: bool,
+    /// `#channel`, `Direct message`, `owner/repository`, a project or course.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// `pull_request` or `issue`, with its `number`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u64>,
+    /// A mail's subject.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    /// A time in UTC, or a day as `YYYY-MM-DD`; `date_kind` says of what.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// `sent`, `received`, `review_requested`, `assigned`, `opened`, `added`,
+    /// `set`, `renews` or `last_spoke`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date_kind: Option<String>,
+    /// A chat message's channel and timestamp.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_ts: Option<String>,
+    /// The thread of a mail, or the one a chat message is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// The extension's record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_id: Option<String>,
+}
+
 /// A task as the server sends it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Task {
@@ -103,6 +160,9 @@ pub struct Task {
     /// delete it. Left out for every other task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension_id: Option<String>,
+    /// Left out for a task that a person made. Boxed, as a task is copied often.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Box<TaskSource>>,
     /// How many of the task's subtasks are done, and how many it has.
     #[serde(default)]
     pub subtasks_done: i64,

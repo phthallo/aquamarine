@@ -4,6 +4,7 @@
 //! its changes, and only in the workspace it ran in.
 use std::collections::HashMap;
 
+use aquamarine_core::api::tasks::TaskSource;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -77,7 +78,7 @@ fn columns() -> String {
         "{} AS sealed, a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
          a.page_updated_at, a.suggested, a.burst_id, a.read_on_device, a.wait_reason, a.depends_on, \
-         a.send_started_at, a.moved_with, a.goal, a.memory, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
+         a.send_started_at, a.moved_with, a.goal, a.memory, a.source, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
@@ -178,6 +179,8 @@ pub(super) struct Action {
     pub(super) memory: Option<Value>,
     /// The change's arguments and summary, as the app sealed them.
     sealed: Option<Value>,
+    /// What the task it makes is from (`origins.rs`).
+    pub(super) source: Option<sqlx::types::Json<Box<TaskSource>>>,
 }
 
 impl Action {
@@ -278,6 +281,9 @@ impl Action {
         }
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
+        }
+        if let Some(source) = &self.source {
+            out["source"] = json!(source.0);
         }
         if let Some(card) = &self.burst_id {
             out["burst_id"] = json!(card.to_string());
@@ -2607,7 +2613,7 @@ pub(super) async fn forget_keyed(
                    ELSE false END) \
          ELSE '{{}}'::jsonb END, \
          summary = upper(left(replace(a.tool, '_', ' '), 1)) || substr(replace(a.tool, '_', ' '), 2), \
-         result = NULL, error = NULL, undo = NULL, updated_at = $2 \
+         result = NULL, error = NULL, undo = NULL, source = NULL, updated_at = $2 \
          WHERE a.id = ANY($1) AND a.status IN ('rejected', 'replaced', 'failed', 'undone') \
          AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id AND {READ_SEALED})"
     ))
