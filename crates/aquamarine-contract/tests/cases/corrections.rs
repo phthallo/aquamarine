@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::agent_access::{SUGGESTS, call, suggest};
 use super::asked_twice::{ask, calls, says};
+use super::extensions::install;
 use super::meetings::{Model, expect};
 use super::{Case, case, member_questions, run_job};
 
@@ -14,6 +15,7 @@ pub const CASES: &[Case] = &[
     case("corrections/an-edit-refuses-the-value-it-replaced", edits),
     case("corrections/three-alike-ask-once-for-a-rule", rule),
     case("corrections/are-the-members-own", own),
+    case("corrections/another-one-of-the-same-name", others),
 ];
 
 /// What a run of its own that proposes `args` left, and its answer.
@@ -311,5 +313,30 @@ fn own(env: &Env) -> Outcome {
     ] {
         read(&path, &token)?.same("", json!([]))?;
     }
+    Ok(())
+}
+
+/// A gift with the same name is another gift for another person, and a routine
+/// is started again on another day.
+fn others(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    install(&ws, "people")?;
+    let [ana, leo] = [Uuid::new_v4(), Uuid::new_v4()].map(|id| id.to_string());
+    let gift = |to: &str| json!({ "title": "Book", "person_id": to, "status": "idea" });
+    decide(
+        &ws,
+        &proposed(&ws, "people_add_gift", &gift(&ana))?,
+        "reject",
+    )?;
+    left_out(&ws, "people_add_gift", &gift(&ana))?;
+    proposed(&ws, "people_add_gift", &gift(&leo))?;
+
+    let routine = ws.create(
+        "/routines",
+        json!({ "name": "Morning", "steps": [{ "title": "Stretch", "minutes": 5 }] }),
+    )?;
+    let start = json!({ "id": routine });
+    decide(&ws, &proposed(&ws, "routines_start", &start)?, "reject")?;
+    proposed(&ws, "routines_start", &start)?;
     Ok(())
 }

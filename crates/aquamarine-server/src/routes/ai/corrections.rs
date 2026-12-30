@@ -282,6 +282,10 @@ pub(super) async fn told(
     if own && (!records.contains(&family) || elsewhere.contains(&tool.action.as_str())) {
         return Ok(None);
     }
+    // A step of a routine is of that run only, which the change doesn't name.
+    if own && family == "routines" && verb != "create" {
+        return Ok(None);
+    }
     let home = zone(conn, by).await?;
     // A new event's times are in its own zone.
     let named = args.get("timezone").and_then(Value::as_str);
