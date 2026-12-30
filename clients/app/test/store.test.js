@@ -505,13 +505,15 @@ describe("sync", () => {
       lose = true;
       await write();
       await store.flush();
+      // Another device stretches the session before this one sends again.
+      if (held === planned) server.state.focusSessions.find((s) => s.id === id).planned_minutes += 15;
       const once = held();
       lose = false;
       await store.sync();
       expect(store.pending).toBe(0);
       expect(held()).toBe(once);
     }
-    expect([server.state.pages[0].favorite, planned()]).toEqual([true, 40]);
+    expect([server.state.pages[0].favorite, planned()]).toEqual([true, 55]);
     store.stop();
   });
 

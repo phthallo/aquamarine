@@ -258,7 +258,7 @@ export abstract class StoreOutbox extends StoreSync {
       }
       if (entry.sealed) return;
       const again = !!entry.tried;
-      if ((isCreate(entry) || entry.kind === "page.favorite" || entry.kind === "focus.stretch") && !again) {
+      if ((isCreate(entry) || entry.kind === "page.favorite") && !again) {
         entry.tried = true;
         this.snapshot();
       }
@@ -868,8 +868,7 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
       case "focus.stretch": {
-        const made = again && entry.planned != null ? await api.focusSession(entry.id) : null;
-        const session = made && made.planned_minutes === entry.planned ? made : await api.stretchFocus(entry.id, entry.delta, entry.if_planned);
+        const session = await api.stretchFocus(entry.id, entry.delta, entry.if_planned, entry.stretch_id);
         this.accept(this.focusSessions, session);
         break;
       }

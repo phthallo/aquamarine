@@ -257,8 +257,8 @@ export const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 // the server's id once its create flushes. `sealed`: the entry's text, as
 // restored from the snapshot and not yet opened on this device. `uid`: the
 // id a create sends on every attempt, so a retry makes no duplicate.
-// `tried`: a create, a change of a task's notes, a star or a stretch that was
-// sent at least once, so the server may have it. `refused`: why
+// `tried`: a create, a change of a task's notes or a star that was sent at
+// least once, so the server may have it. `refused`: why
 // the server refused a create; its record stays on this device as a draft,
 // and the create waits until the person tries again or discards it.
 // `at`: when it was queued, which orders the outboxes of several tabs.
@@ -297,8 +297,8 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "routine.update"; id: string; attrs: RoutineAttrs }
   | { kind: "routine.archive" | "routine.restore" | "routine.delete"; id: string }
   | { kind: "focus.start"; id: string; task_id: string | null; planned_minutes: number; started_at: string }
-  // `planned`: the minutes planned after this.
-  | { kind: "focus.stretch"; id: string; delta: number; if_planned?: number; planned?: number }
+  // `stretch_id`: sent on every attempt, so that the server adds the time once.
+  | { kind: "focus.stretch"; id: string; delta: number; if_planned?: number; stretch_id?: string }
   | { kind: "focus.auto_extend"; id: string; on: boolean }
   | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen | undefined; ended_at: string }
   | { kind: "notification.read"; id: string; read: boolean }
