@@ -3,7 +3,7 @@
 import { createEffect, createMemo, createSignal, on, Show, untrack } from "solid-js";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
-import type { Channels, Question, Reply } from "../channels";
+import { askedIn, forYou, type Channels, type Question, type Reply } from "../channels";
 import { quoteTitle } from "../needs";
 import { notice, undoNote } from "../notify";
 import { ABOVE, createPlace, flash, holderOf, questionKey } from "../one_place";
@@ -14,14 +14,11 @@ import { QuestionCard, refusedWords } from "./channel_question";
 export function AskedAbove(props: { store: Store; channels: Channels; channel: string; onThread: (id: string, reply?: boolean) => void }) {
   const [card, setCard] = createSignal<HTMLElement>();
   // Not one whose buttons are in Needs you, in the open thread or in this place of
-  // another pane. Those that an agent can't go on without are first, then the
-  // longest waiting.
-  const all = createMemo(() => props.channels.asks[0]().flatMap((id): Question[] => {
-    const q = props.channels.question(id);
-    if (!q || q.channel !== props.channel || q.state !== "waiting" || !(q.waits_for_you ?? q.for_you)) return [];
-    const holder = holderOf(questionKey(id));
-    return holder && holder.el !== card() && holder.rank <= ABOVE ? [] : [q];
-  }).sort((a, b) => Number(b.blocked) - Number(a.blocked) || Date.parse(a.at) - Date.parse(b.at)));
+  // another pane.
+  const all = createMemo(() => askedIn(props.channels, props.channel).filter((q) => {
+    const holder = holderOf(questionKey(q.id));
+    return forYou(q) && !(holder && holder.el !== card() && holder.rank <= ABOVE);
+  }));
   const [picked, setPicked] = createSignal<string>();
   // The one that shows stays while it waits, whatever comes.
   const id = createMemo<string | undefined>((was) => {

@@ -1,21 +1,26 @@
 // The agents of a channel, behind one button in its head: what each does now,
-// and which one is the orchestrator.
+// the subagents it runs, and which one is the orchestrator.
 import { Bot } from "lucide-solid";
-import { createMemo, createResource, createSignal, For, onMount, Show } from "solid-js";
+import { createComputed, createEffect, createMemo, createResource, createSignal, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { Sheet } from "~/ui/sheet";
 import { WhoPicture, WhoStack } from "~/ui/who";
-import type { Channel, Channels, OwnOrchestrators, People } from "../channels";
+import { WorkList } from "~/ui/work-row";
+import { askedIn, forYou, type Channel, type Channels, type OwnOrchestrators, type People, type Question, type Subagent } from "../channels";
 import { allClaims, timeOf } from "../claims";
 import { attempt } from "../notify";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import { agentKey, OrchestratorPicker, signedOut } from "./orchestrator_picker";
 
-interface Props { store: Store; channels: Channels; channel: Channel; people: People; onConnect: () => void }
+// The most subagents under an agent before "Show all".
+const FEW = 5;
+
+interface About { store: Store; channels: Channels; channel: Channel; people: People }
+interface Props extends About { onConnect: () => void; onQuestion: (question: Question) => void }
 // `member`: whom an outside agent works for. One of the workspace has none.
 interface Row { key: string; name: string; user_id: string | null; member: string | undefined; at: string | undefined }
 
@@ -28,7 +33,30 @@ function rowsOf(people: People): Row[] {
   return rows;
 }
 
+// What an agent does, by what matters most. `asks`: its question to this member.
+interface Doing { is: "asks" | "asks-other" | "works" | "waits" | "here"; text: string | null; asks?: Question }
+
+function useDoing(props: About) {
+  const store = useStore(props.store);
+  const now = useNow();
+  return (row: Row): Doing => {
+    const same = (agent: { name: string; user_id?: string | undefined }) => agent.name === row.name && agent.user_id === row.user_id;
+    const asked = askedIn(props.channels, props.channel.id).filter((q) => same({ name: q.agent, user_id: q.user_id }));
+    const mine = asked.find(forYou);
+    if (mine) return { is: "asks", text: `Waits for you: ${mine.text}`, asks: mine };
+    if (asked[0]) return { is: "asks-other", text: `Waits for ${asked[0].first ?? asked[0].member}` };
+    const task = allClaims().filter((c) => same({ name: c.agent, user_id: c.user_id }) && Date.parse(c.until) > now())
+      .sort((a, b) => Date.parse(b.reported_at) - Date.parse(a.reported_at))
+      .map((c) => store().knownTask(c.task_id)).find((t) => t && (t.project_id ?? null) === props.channel.project_id);
+    if (task) return { is: "works", text: task.title };
+    if (!store().offline && props.people.waiting?.some(same)) return { is: "waits", text: "Waiting" };
+    return { is: "here", text: row.at ? `Last here ${timeOf(row.at, store(), now())}` : null };
+  };
+}
+
 export function AgentsButton(props: Props) {
+  // The board has no chat, which asks for the questions.
+  props.channels.watchCards();
   const [open, setOpen] = createSignal(false);
   const narrow = useMedia(NARROW);
   const rows = createMemo(() => rowsOf(props.people));
@@ -48,7 +76,11 @@ export function AgentsButton(props: Props) {
     setOpen(false);
     button.focus();
   };
-  const panel = () => <Agents {...props} rows={rows()} onConnect={connect} />;
+  const question = (asked: Question) => {
+    close();
+    props.onQuestion(asked);
+  };
+  const panel = () => <Agents {...props} rows={rows()} onConnect={connect} onQuestion={question} />;
   return (
     <Show when={narrow()} fallback={
       <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
@@ -62,49 +94,92 @@ export function AgentsButton(props: Props) {
   );
 }
 
+const RANK: Partial<Record<Doing["is"], number>> = { asks: 0, works: 1 };
+
+// An agent, or a subagent under it.
+function AgentRow(props: { name: string; sub?: boolean; about?: JSX.Element; children: JSX.Element }) {
+  return (
+    <div class="channel-agent">
+      <WhoPicture name={props.name} agent {...(props.sub && { size: "sm" })} />
+      <div>
+        <div class="channel-agent-name"><b>{props.name}</b>{props.about}</div>
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
+// The descriptions are the agent's words, so they are text in quotes.
+function Subagents(props: { of: string; all: Subagent[] }) {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <>
+      <ul aria-label={`Subagents of ${props.of}`}>
+        <Index each={open() ? props.all : props.all.slice(0, FEW)}>{(one) => (
+          <li><AgentRow name={one().kind || "Subagent"} sub><Show when={one().description}><div class="channel-agent-line">“{one().description}”</div></Show></AgentRow></li>
+        )}</Index>
+      </ul>
+      <Show when={!open() && props.all.length > FEW}><Button variant="link" tone="quiet" size="sm" class="channel-agents-more" ref={keepFocus} onClick={() => setOpen(true)}>Show all {props.all.length}</Button></Show>
+    </>
+  );
+}
+
+// A button that goes while it has the focus gives it to the panel around it.
+function keepFocus(button: HTMLElement) {
+  onCleanup(() => {
+    const panel = document.activeElement === button && button.closest<HTMLElement>(".channel-agents");
+    if (panel) queueMicrotask(() => { if (document.activeElement === document.body) panel.focus({ preventScroll: true }); });
+  });
+}
+
 function Agents(props: Props & { rows: Row[] }) {
   const store = useStore(props.store);
-  const now = useNow();
-  const keys = createMemo(() => props.rows.map((r) => r.key), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
+  const doing = useDoing(props);
+  // Those that wait for this member first, then those that work. Else the last
+  // one here is first.
+  const items = createMemo(() => props.rows.map((row) => ({
+    id: row.key, row, doing: doing(row),
+    subagents: (!store().offline && props.people.running?.find((r) => r.name === row.name && r.user_id === row.user_id)?.subagents) || []
+  })).sort((a, b) => (RANK[a.doing.is] ?? 2) - (RANK[b.doing.is] ?? 2)));
   const lead = () => props.people.orchestrator;
   const leadKey = () => { const agent = lead()?.agent; return agent && agentKey(agent.user_id, agent.client); };
   // Only the member's own agents can be chosen, and none in an archived project.
   const [own] = createResource(() => !!lead() && !props.channel.read_only, () => props.store.api.get<OwnOrchestrators>("/channels/orchestrator").then((found) => found.agents, () => []));
-  const line = (row: Row) => {
-    const same = (agent: { name: string; user_id: string }) => agent.name === row.name && agent.user_id === row.user_id;
-    const task = allClaims().filter((c) => same({ name: c.agent, user_id: c.user_id }) && Date.parse(c.until) > now())
-      .sort((a, b) => Date.parse(b.reported_at) - Date.parse(a.reported_at))
-      .map((c) => store().knownTask(c.task_id)).find((t) => t && (t.project_id ?? null) === props.channel.project_id);
-    if (task) return task.title;
-    if (!store().offline && props.people.waiting?.some(same)) return "Waiting";
-    return row.at ? `Last here ${timeOf(row.at, store(), now())}` : null;
-  };
   let el!: HTMLDivElement;
+  let list: HTMLDivElement | undefined;
   onMount(() => queueMicrotask(() => el.focus({ preventScroll: true })));
+  // Rows that come and go above what is read leave it where it is. Not every
+  // browser does that itself. The middle one, as a row can also move up the list.
+  const topOf = (row: Element) => row.getBoundingClientRect().top;
+  let seen: [Element, number][] = [];
+  createComputed(on(items, () => {
+    const box = list?.scrollTop ? list.getBoundingClientRect() : undefined;
+    seen = box ? [...list!.querySelectorAll("li")].map((row): [Element, number] => [row, topOf(row)]).filter(([, top]) => top >= box.top && top < box.bottom) : [];
+  }));
+  createEffect(on(items, () => {
+    const moved = seen.filter(([row]) => row.isConnected).map(([row, top]) => topOf(row) - top).sort((a, b) => a - b);
+    if (moved.length) list!.scrollTop += moved[moved.length >> 1]!;
+  }));
   return (
     <div class="channel-agents" ref={el} tabIndex={-1}>
       <Show when={props.rows.length} fallback={
         <EmptyState size="line" title="No agents yet" action={!props.channel.read_only && <Button variant="link" tone="quiet" size="sm" onClick={() => props.onConnect()}>Connect an agent</Button>} />
       }>
-        <ul aria-label="Agents" tabIndex={0}>
-          <For each={keys()}>{(key) => {
-            let last: Row;
-            const row = () => (last = props.rows.find((r) => r.key === key) ?? last);
-            return (
-              <li>
-                <WhoPicture name={row().name} agent />
-                <div>
-                  <div class="channel-agent-name">
-                    <b>{row().name}</b>
-                    <Show when={leadKey() === key}><span class="channel-agent-leads">Orchestrator</span></Show>
-                    <Show when={row().member && row().user_id !== store().me?.user.id}><span>for {row().member}</span></Show>
-                  </div>
-                  <Show when={line(row())}>{(text) => <div class="channel-agent-line">{text()}</div>}</Show>
-                </div>
-              </li>
-            );
-          }}</For>
-        </ul>
+        <div class="channel-agents-list" ref={list} role="group" aria-label="Agents" tabIndex={0}>
+          <WorkList items={items()} class="" after={() => el}>{(item) => (
+            <li>
+              <AgentRow name={item().row.name} about={<>
+                <Show when={leadKey() === item().id}><span class="channel-agent-leads">Orchestrator</span></Show>
+                <Show when={item().row.member && item().row.user_id !== store().me?.user.id}><span>for {item().row.member}</span></Show>
+              </>}>
+                <Show when={item().doing.asks} fallback={<Show when={item().doing.text}>{(text) => <div class="channel-agent-line">{text()}</div>}</Show>}>
+                  <Button variant="link" size="sm" class="channel-agent-asks" ref={keepFocus} onClick={() => props.onQuestion(item().doing.asks!)}><span class="channel-agent-line">{item().doing.text}</span></Button>
+                </Show>
+              </AgentRow>
+              <Show when={item().subagents.length}><Subagents of={item().row.name} all={item().subagents} /></Show>
+            </li>
+          )}</WorkList>
+        </div>
       </Show>
       <Show when={props.rows.length || own()?.length ? lead() : undefined}>{(lead) => (
         <fieldset class="channel-lead" disabled={store().offline}>

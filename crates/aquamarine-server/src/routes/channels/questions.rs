@@ -205,12 +205,9 @@ impl Question {
     fn json(&self, viewer: Uuid, zone: Tz) -> Value {
         let mut question = self.fields(zone);
         question["for_you"] = json!(self.for_id == viewer);
-        // As in Needs you ([`needs_sql`]): not while the orchestrator has it.
-        question["waits_for_you"] = json!(
-            self.for_id == viewer
-                && self.state == "waiting"
-                && (self.for_client.is_empty() || self.asked_at + FIRST_FOR <= time::now())
-        );
+        // Who has it before the member, for as long as [`needs_sql`] says.
+        let first = !self.for_client.is_empty() && self.asked_at + FIRST_FOR > time::now();
+        question["first"] = json!(first.then_some(&self.for_client));
         question["undo"] =
             json!(self.answer_id.is_some() && self.answered_by == Some(viewer) && !self.given);
         question

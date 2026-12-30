@@ -204,7 +204,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
             <Show when={project()}>
               <Button variant="outline" size="sm" class="channel-to" aria-label="Open in Lists" title="Open in Lists" onClick={() => props.nav.open("tasks/list", { filter: { project_id: props.id } })}><ListChecks aria-hidden="true" /><span>Open in Lists</span></Button>
             </Show>
-            <Show when={people()}>{(people) => <AgentsButton store={props.store} channels={props.channels} channel={props.channel} people={people()} onConnect={connect} />}</Show>
+            <Show when={people()}>{(people) => <AgentsButton store={props.store} channels={props.channels} channel={props.channel} people={people()} onConnect={connect} onQuestion={(q) => openThread(q.thread ?? q.id)} />}</Show>
             <Show when={props.channel.on && !props.channel.read_only}>
               <DropdownMenu>
                 <DropdownMenuTrigger as={IconButton} label="Channel options"><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
