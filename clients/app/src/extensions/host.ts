@@ -833,8 +833,14 @@ export class ExtensionHost extends EventTarget {
   // The extension `id` is a part of, when that one is on here and names it.
   // Both come from the same place, so no other copy can claim to be a part.
   private wholeOf(id: string): Manifest | null {
+    const whole = this.wholeNaming(id);
+    return whole && this.list(this.enabledKey).includes(whole.id) ? whole : null;
+  }
+
+  // The same whether that one is on or off.
+  wholeNaming(id: string): Manifest | null {
     const whole = this.installed.get(this.installed.get(id)?.manifest.partOf ?? "")?.manifest;
-    return whole && this.partsOf(whole.id).includes(id) && this.list(this.enabledKey).includes(whole.id) ? whole : null;
+    return whole && this.partsOf(whole.id).includes(id) ? whole : null;
   }
 
   // The installed extensions that `id` names as its parts, name it too and

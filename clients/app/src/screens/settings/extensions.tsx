@@ -101,9 +101,9 @@ async function approve(host: ExtensionHost, manifest: Manifest, title: string, a
 // What the member already approved, such as on another device, isn't asked again.
 // A part comes on with the extension it is in.
 export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
-  if (manifest.partOf) {
-    const whole = host.installed.get(manifest.partOf)?.manifest;
-    if (whole) return confirmEnable(host, whole);
+  const whole = host.wholeNaming(manifest.id);
+  if (whole) return confirmEnable(host, whole);
+  if (manifest.partOf && host.installed.get(manifest.id)?.official) {
     let entry: IndexEntry | undefined;
     if (!await attempt(async () => { entry = (await host.index()).find((e) => e.id === manifest.partOf); })) return;
     if (entry) return installAndEnable(host, entry);
@@ -208,11 +208,15 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
   const host = () => (store(), hostFor(props.store));
   // A copy from the workspace folder is its developer's to manage.
   // A part has the row of the extension it is in. It has its own only while
-  // it is on without that one, as before both have updated.
+  // it is on without that one, as before both have updated, or when that
+  // one doesn't name it.
   const states = () => {
     const all = host()?.states() || [];
-    return all.filter((s) => (!builtIn(s.id) || s.source === "folder")
-      && (!s.manifest.partOf || (s.enabled && !all.some((o) => o.enabled && o.id === s.manifest.partOf))));
+    const inOther = (s: ExtensionState) => {
+      const whole = host()!.wholeNaming(s.id);
+      return whole ? !s.enabled || all.some((o) => o.enabled && o.id === whole.id) : !!s.manifest.partOf && s.official && !s.enabled;
+    };
+    return all.filter((s) => (!builtIn(s.id) || s.source === "folder") && !inOther(s));
   };
   const withParts = (state: ExtensionState) => [state.id, ...Object.keys(state.manifest.parts)];
   // Fetched once the host is made, which can be after this section opens.
