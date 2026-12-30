@@ -1,6 +1,7 @@
 //! `/ai/servers` (`Api::V1::Ai::ServersController`): a user's own
 //! third-party MCP servers. Secrets (the header value, an OAuth client
 //! secret, tokens) are write-only: the answer says whether they are set.
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use aquamarine_core::api::ai::{self as api, McpServer, RefreshFailed, SignIn};
@@ -838,7 +839,14 @@ pub(super) async fn refresh_tools(
             let names: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
             service.own_tools(&names)
         }
-        None => listed.iter().take(TOOL_LIMIT).map(cached).collect(),
+        None => {
+            // A run is given only the first tool of a name, so a second one
+            // must not keep a permission that was given for it.
+            let mut names = HashSet::new();
+            let first = |tool: &&Value| names.insert(tool["name"].to_string());
+            let own = listed.iter().filter(first);
+            own.take(TOOL_LIMIT).map(cached).collect()
+        }
     };
     let may_stay: Vec<&Value> = tools
         .iter()
