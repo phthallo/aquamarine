@@ -864,6 +864,8 @@ export abstract class StoreSession extends StoreSaved {
     } catch {
       // Unreachable: the session ends when it expires.
     }
+    // A page asked for before the session ended can have been kept since.
+    await forgetOfflinePages().catch(() => {});
   }
 
   // Forgets the token and every workspace's copy on this device. The

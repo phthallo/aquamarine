@@ -21,6 +21,13 @@ export function registerOfflineShell() {
     const { type, path } = (e.data ?? {}) as { type?: unknown; path?: unknown };
     if (type === "open-notification" && typeof path === "string") window.dispatchEvent(new CustomEvent(OPEN_NOTIFICATION, { detail: path }));
   });
+  // The page that is open came before the first worker, which therefore has
+  // not kept it.
+  if (!navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      navigator.serviceWorker.controller?.postMessage({ type: "keep-page", path: location.pathname });
+    }, { once: true });
+  }
   const register = () => { navigator.serviceWorker.register(SCRIPT, { scope: "/" }).then(dropReplacedCaches).catch(() => {}); };
   const whenIdle = () => {
     if (typeof requestIdleCallback === "function") requestIdleCallback(register, { timeout: 10_000 });
@@ -71,12 +78,15 @@ export async function takeOverWaitingWorker(waitMs = 3000) {
   });
 }
 
-// Signing out ends the session whose token the kept pages carry.
+// Signing out ends the session whose token the kept pages carry. Looks again
+// until none is left, as the worker may be storing one (sw/strategy.ts
+// `keepPage`).
 export async function forgetOfflinePages() {
   if (typeof caches === "undefined") return;
   for (const name of await caches.keys()) {
     if (!name.startsWith(CACHE_PREFIX)) continue;
     const cache = await caches.open(name);
-    for (const request of await cache.keys()) if (pathAccount(new URL(request.url).pathname)) await cache.delete(request);
+    const pages = async () => (await cache.keys()).filter((request) => pathAccount(new URL(request.url).pathname));
+    for (let kept = await pages(); kept.length; kept = await pages()) for (const request of kept) await cache.delete(request);
   }
 }
