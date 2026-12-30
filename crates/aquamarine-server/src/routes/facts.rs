@@ -1,7 +1,8 @@
 //! Facts from the members' notes: the job that reads notes by rules
 //! (`aquamarine_core::facts`), and what `about` gives of a record. No model is
 //! asked, and none of these facts is sure. `/facts` lists them in the app, and
-//! takes a member's answer that one isn't right.
+//! takes a member's answer that one isn't right. `ai/fact_doubts.rs` asks about
+//! one that a newer fact may have made untrue.
 //!
 //! A note is read as a whole once it was left alone for a while, and what was
 //! kept of it is replaced. `pages.facts_edited_at` is the `edited_at` of the
@@ -23,12 +24,14 @@ use axum::routing::{get, put};
 use axum::{Json, Router};
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::about::{self, Noted};
+use super::ai::fact_doubts;
 use super::ai::line_changes::{self, Note, Version};
 use super::ai::member_questions::{NO_AGENTS_MEMORY, OWN, secret_lines, sensitive};
 use super::ai::workspace::study_agents::near;
@@ -61,6 +64,12 @@ const AN_ANSWER: i64 = 200;
 const PEOPLE: &str = "people";
 /// The answer that a fact isn't right.
 const HIDDEN: &str = "hidden";
+/// "Still true?" was asked, and the answers "Keep" and "Not any more".
+pub(crate) const ASKED: &str = "asked";
+pub(crate) const KEPT: &str = "kept";
+pub(crate) const ENDED: &str = "ended";
+/// What the model said of a fact and a newer one, in `fact_pairs`.
+pub(crate) const FINE: &str = "fine";
 
 pub struct FactsController;
 
@@ -99,12 +108,10 @@ async fn noted(
         preferences: &ctx.account.preferences,
         allows: &allows,
     };
-    about::noted(conn, &Ws::of(ctx), &reader, reference).await
+    about::noted(conn, &Ws::of(ctx), &reader, reference, false).await
 }
 
-/// `GET /facts?ref=`: what the notes say about a record or `me`, each fact once,
-/// without those that only repeat what is typed on the same page. A record that
-/// isn't there has none.
+/// `GET /facts?ref=`: what [`listed`] has of a record or `me`, each fact once.
 async fn index(
     ctx: Ctx<FactsController>,
     State(state): State<AppState>,
@@ -114,7 +121,34 @@ async fn index(
     let reference = params.text("ref");
     let _turn = about::turn().await;
     let mut conn = state.pool.acquire().await?;
-    let Noted { own, stated, .. } = noted(&mut conn, &ctx, &reference).await?;
+    let noted = noted(&mut conn, &ctx, &reference).await?;
+    let zone = Ws::of(&ctx).zone;
+    let listed = listed(&mut conn, noted, &reference, ctx.user.id, zone).await?;
+    let mut seen = HashSet::new();
+    let shown = listed
+        .into_iter()
+        .filter(|fact| seen.insert((fact.keys[0].clone(), fact.earlier)));
+    let facts: Vec<Value> = shown
+        .map(|mut fact| {
+            fact.json["key"] = json!(fact.keys[0]);
+            fact.json
+        })
+        .collect();
+    Ok(Json(json!({ "facts": facts })))
+}
+
+/// What the notes say about `reference`, a record or `me`, without what only
+/// repeats what is typed on the same page. A record that isn't there has none.
+pub(crate) async fn listed(
+    conn: &mut PgConnection,
+    noted: Noted,
+    reference: &str,
+    user: Uuid,
+    zone: Tz,
+) -> Result<Vec<Stated>, sqlx::Error> {
+    let Noted {
+        own, mut stated, ..
+    } = noted;
     let mut typed: Vec<(String, String)> = own
         .iter()
         .map(|own| (own.relation.to_string(), key_of(&own.value)))
@@ -122,36 +156,26 @@ async fn index(
     if reference == about::ME && !stated.is_empty() {
         let text: Option<String> =
             sqlx::query_scalar("SELECT ai_about_me FROM users WHERE id = $1")
-                .bind(ctx.user.id)
-                .fetch_one(&mut *conn)
+                .bind(user)
+                .fetch_one(conn)
                 .await?;
         let text = text.unwrap_or_default();
         let (lines, merges) = (memory::said(&text), Merges::default());
         let reader = Reader::new(&[], &[], &merges);
-        let today = time::today(Ws::of(&ctx).zone);
+        let today = time::today(zone);
         let facts = (0..lines.len()).flat_map(|at| reader.read("", &lines, at, today, None));
         typed.extend(facts.map(|fact| (fact.relation.to_string(), fact.key)));
     }
-    let repeats = |fact: &Stated| {
-        !fact.earlier
-            && typed.iter().any(|(relation, value)| {
+    stated.retain(|fact| {
+        fact.earlier
+            || !typed.iter().any(|(relation, value)| {
                 *relation == fact.relation
                     && (*value == fact.value_key
                         // The year of a birthday is typed and not said.
                         || relation == "birthday" && value.ends_with(&fact.value_key))
             })
-    };
-    let mut seen = HashSet::new();
-    let shown = stated
-        .into_iter()
-        .filter(|fact| !repeats(fact) && seen.insert((fact.key.clone(), fact.earlier)));
-    let facts: Vec<Value> = shown
-        .map(|mut fact| {
-            fact.json["key"] = json!(fact.key);
-            fact.json
-        })
-        .collect();
-    Ok(Json(json!({ "facts": facts })))
+    });
+    Ok(stated)
 }
 
 /// `PUT /facts/answers/:key` with `ref`, the record it was shown for: the fact
@@ -194,10 +218,16 @@ async fn hide(
         });
     if let Some((keys, page, person)) = found {
         sqlx::query(
-            "INSERT INTO fact_answers (account_id, fact_key, answer, page_id, of_person, answered_at) \
+            "INSERT INTO fact_answers AS a \
+               (account_id, fact_key, answer, page_id, of_person, answered_at) \
              SELECT $1, key, $3, p.id, $5, $6 \
              FROM (SELECT id FROM pages WHERE id = $4 FOR KEY SHARE) p, unnest($2::text[]) key \
-             ON CONFLICT DO NOTHING",
+             ORDER BY key \
+             ON CONFLICT (account_id, fact_key) DO UPDATE SET answer = EXCLUDED.answer, \
+               page_id = EXCLUDED.page_id, answered_at = EXCLUDED.answered_at, through = NULL, \
+               before = jsonb_build_object('answer', a.answer, 'page_id', a.page_id, \
+                 'answered_at', a.answered_at, 'through', a.through) \
+             WHERE a.answer <> EXCLUDED.answer",
         )
         .bind(account)
         .bind(keys)
@@ -213,7 +243,7 @@ async fn hide(
 }
 
 /// `DELETE /facts/answers/:key`: Undo of [`hide`], whatever became of the note
-/// or of a merge since.
+/// or of a merge since. What was answered before that holds again.
 async fn show_again(
     ctx: Ctx<FactsController>,
     State(state): State<AppState>,
@@ -225,25 +255,96 @@ async fn show_again(
         .bind(ctx.account.id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query(
-        "DELETE FROM fact_answers a USING fact_answers one \
-         WHERE one.account_id = $1 AND one.fact_key = $2 AND a.account_id = $1 \
-         AND a.page_id = one.page_id AND a.answered_at = one.answered_at",
+    // The keys of the same press.
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT a.fact_key FROM fact_answers a JOIN fact_answers one \
+           ON a.page_id = one.page_id AND a.answered_at = one.answered_at \
+         WHERE one.account_id = $1 AND one.fact_key = $2 AND one.answer = $3 \
+         AND a.account_id = $1 AND a.answer = $3",
     )
     .bind(ctx.account.id)
     .bind(key)
-    .execute(&mut *tx)
+    .bind(HIDDEN)
+    .fetch_all(&mut *tx)
     .await?;
+    for sql in [
+        "UPDATE fact_answers a SET answer = before ->> 'answer', page_id = COALESCE( \
+             (SELECT id FROM pages WHERE id = (a.before ->> 'page_id')::uuid), a.page_id), \
+           answered_at = (before ->> 'answered_at')::timestamp, \
+           through = (before ->> 'through')::date, before = NULL \
+         WHERE a.account_id = $1 AND a.fact_key = ANY($2) AND a.answer = $3 \
+         AND a.before IS NOT NULL",
+        "DELETE FROM fact_answers WHERE account_id = $1 AND fact_key = ANY($2) AND answer = $3",
+    ] {
+        sqlx::query(sql)
+            .bind(ctx.account.id)
+            .bind(&keys)
+            .bind(HIDDEN)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Forgets what all notes of the workspace state, with the answers, as they are
-/// end-to-end encrypted.
+/// Before the note `page` is deleted: what was asked and answered about a fact
+/// that another note states too stays with that one, so that it isn't asked
+/// again. "Not right" goes with its note.
+pub(crate) async fn page_goes(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: Uuid,
+) -> Result<(), sqlx::Error> {
+    // As in `hide`.
+    sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    let mut keys: Vec<String> = sqlx::query_scalar(
+        "SELECT fact_key FROM fact_answers \
+         WHERE account_id = $1 AND page_id = $2 AND answer <> $3",
+    )
+    .bind(account)
+    .bind(page)
+    .bind(HIDDEN)
+    .fetch_all(&mut *conn)
+    .await?;
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let stated: Vec<(String, String, String, Uuid)> = sqlx::query_as(
+        "SELECT subject, relation, value_key, page_id FROM facts \
+         WHERE account_id = $1 AND page_id <> $2",
+    )
+    .bind(account)
+    .bind(page)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (subject, relation, value, other) in stated {
+        let key = fact_key(account, &subject, &relation, &value);
+        if let Some(at) = keys.iter().position(|one| *one == key) {
+            keys.swap_remove(at);
+            sqlx::query(
+                "UPDATE fact_answers SET page_id = $3 WHERE account_id = $1 AND fact_key = $2",
+            )
+            .bind(account)
+            .bind(key)
+            .bind(other)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Forgets what all notes of the workspace state, with the answers and the
+/// questions, as they are end-to-end encrypted.
 pub(crate) async fn forget(conn: &mut PgConnection, account: Uuid) -> Result<(), sqlx::Error> {
+    fact_doubts::forget(conn, account, false).await?;
     for sql in [
         "DELETE FROM facts WHERE account_id = $1",
         "DELETE FROM fact_answers WHERE account_id = $1",
+        "DELETE FROM fact_pairs WHERE account_id = $1",
     ] {
         sqlx::query(sql).bind(account).execute(&mut *conn).await?;
     }
@@ -261,10 +362,12 @@ pub(crate) async fn forget_collection(
     if (extension, collection) != (PEOPLE, PEOPLE) {
         return Ok(());
     }
+    fact_doubts::forget(conn, account, true).await?;
     for sql in [
         "DELETE FROM facts WHERE account_id = $1 \
          AND (subject LIKE 'people/%' OR value_key LIKE 'people/%')",
         "DELETE FROM fact_answers WHERE account_id = $1 AND of_person",
+        "DELETE FROM fact_pairs WHERE account_id = $1 AND of_person",
     ] {
         sqlx::query(sql).bind(account).execute(&mut *conn).await?;
     }
@@ -381,7 +484,9 @@ async fn forget_unreadable(pool: &PgPool) -> Result<(), sqlx::Error> {
              FOR UPDATE SKIP LOCKED) \
            RETURNING id, ciphertext), \
          answers AS (DELETE FROM fact_answers a USING gone \
-           WHERE a.page_id = gone.id AND gone.ciphertext IS NOT NULL) \
+           WHERE a.page_id = gone.id AND gone.ciphertext IS NOT NULL), \
+         pairs AS (DELETE FROM fact_pairs f USING gone \
+           WHERE gone.id IN (f.older_page_id, f.newer_page_id) AND gone.ciphertext IS NOT NULL) \
          DELETE FROM facts USING gone WHERE page_id = gone.id",
     )
     .execute(pool)
@@ -771,7 +876,7 @@ async fn save(
     tx.commit().await
 }
 
-#[derive(FromRow)]
+#[derive(FromRow, Clone)]
 struct Row {
     relation: String,
     value: String,
@@ -785,14 +890,14 @@ struct Row {
 }
 
 impl Row {
-    fn dated(&self) -> Dated<'_> {
+    fn dated(&self, over: bool) -> Dated<'_> {
         Dated {
             relation: &self.relation,
             key: &self.value_key,
             value: &self.value,
             starts_on: self.starts_on,
             said_on: self.said_on,
-            ends: self.ends_on.is_some(),
+            ends: over || self.ends_on.is_some(),
             quote: &self.quote,
         }
     }
@@ -800,13 +905,56 @@ impl Row {
 
 /// A fact from a note, for an answer.
 pub(crate) struct Stated {
-    /// [`fact_key`].
-    key: String,
+    /// Its [`fact_keys`].
+    pub(crate) keys: Vec<String>,
     relation: String,
     value_key: String,
     pub(crate) json: Value,
     /// It held before.
     pub(crate) earlier: bool,
+    pub(crate) page: Uuid,
+    pub(crate) quote: String,
+    said_on: NaiveDate,
+    /// [`ASKED`], [`KEPT`] or [`ENDED`], once it was asked about.
+    pub(crate) answer: Option<String>,
+    pub(crate) doubt: Option<Doubt>,
+}
+
+/// The newer fact that may have made one untrue.
+pub(crate) struct Doubt {
+    by: Row,
+    pub(crate) keys: Vec<String>,
+    /// What the model said of the two.
+    pub(crate) verdict: Option<String>,
+}
+
+impl Doubt {
+    pub(crate) fn page(&self) -> Uuid {
+        self.by.page_id
+    }
+
+    pub(crate) fn quote(&self) -> &str {
+        &self.by.quote
+    }
+
+    pub(crate) fn since(&self) -> NaiveDate {
+        self.by.dated(false).since()
+    }
+
+    /// What the newer line says, to the member. `name` is the person's.
+    pub(crate) fn sentence(&self, name: Option<&str>, today: NaiveDate) -> String {
+        self.by.dated(false).sentence(name, today)
+    }
+}
+
+impl Stated {
+    /// What `about` says of the doubt, unless the member kept the fact.
+    pub(crate) fn maybe_outdated(&self) -> Option<Value> {
+        let doubt = self.doubt.as_ref()?;
+        let words = doubt.by.dated(false).words();
+        (self.answer.as_deref() != Some(KEPT))
+            .then(|| json!({ "since": doubt.since(), "because": words }))
+    }
 }
 
 /// What stands for a fact in `fact_answers`: whom it is about and what it says.
@@ -833,54 +981,118 @@ fn fact_keys(
     each.collect()
 }
 
+/// What was answered about some facts, by their keys.
+#[derive(Default)]
+struct Answers {
+    given: HashMap<String, (String, Option<NaiveDate>)>,
+    /// What the model said, by the keys of a fact and a newer one.
+    pairs: HashMap<(String, String), String>,
+}
+
+impl Answers {
+    async fn of(
+        conn: &mut PgConnection,
+        account: Uuid,
+        keys: &[String],
+    ) -> Result<Self, sqlx::Error> {
+        let rows: Vec<(String, Option<String>, String, Option<NaiveDate>)> = sqlx::query_as(
+            "SELECT fact_key, NULL, answer, through FROM fact_answers \
+               WHERE account_id = $1 AND fact_key = ANY($2) \
+             UNION ALL SELECT older_key, newer_key, verdict, NULL FROM fact_pairs \
+               WHERE account_id = $1 AND older_key = ANY($2)",
+        )
+        .bind(account)
+        .bind(keys)
+        .fetch_all(conn)
+        .await?;
+        let mut found = Self::default();
+        for (key, newer, answer, through) in rows {
+            match newer {
+                Some(newer) => found.pairs.insert((key, newer), answer).map(|_| ()),
+                None => found.given.insert(key, (answer, through)).map(|_| ()),
+            };
+        }
+        Ok(found)
+    }
+
+    fn has(&self, keys: &[String], answer: &str) -> bool {
+        let mut given = keys.iter().filter_map(|key| self.given.get(key));
+        given.any(|(given, _)| given == answer)
+    }
+
+    /// The answer that counts, of records that were merged after different ones.
+    fn given(&self, keys: &[String]) -> Option<String> {
+        let first = [HIDDEN, ENDED, KEPT, ASKED]
+            .into_iter()
+            .find(|answer| self.has(keys, answer));
+        first.map(str::to_string)
+    }
+
+    /// Whether a member said that what a line of `said_on` states is over.
+    fn over(&self, keys: &[String], said_on: NaiveDate) -> bool {
+        let given = keys.iter().filter_map(|key| self.given.get(key));
+        given
+            .filter(|(answer, _)| answer == ENDED)
+            .any(|(_, through)| through.is_none_or(|through| said_on <= through))
+    }
+
+    fn verdict(&self, older: &[String], newer: &[String]) -> Option<&String> {
+        let mut pairs = older
+            .iter()
+            .flat_map(|older| newer.iter().map(|newer| (older.clone(), newer.clone())));
+        pairs.find_map(|pair| self.pairs.get(&pair))
+    }
+}
+
 /// What the notes say about `subjects`, the references that stand for one
 /// record, the newest line first. Lines that disagree are all given, and what a
 /// member said isn't right is not. What a member wrote about themselves is given
-/// only in a workspace that never had a second member.
+/// only in a workspace that never had a second member. `unread`: also what notes
+/// said that were edited and not read again yet.
 pub(crate) async fn of(
     conn: &mut PgConnection,
     account: Uuid,
     subjects: &[String],
     merges: &Merges,
     today: NaiveDate,
+    unread: bool,
 ) -> Result<Vec<Stated>, sqlx::Error> {
-    let rows: Vec<Row> = sqlx::query_as(&format!(
+    let mut rows: Vec<Row> = sqlx::query_as(&format!(
         "SELECT f.relation, f.value, f.value_key, f.starts_on, f.ends_on, f.said_on, \
            f.quote, f.page_id, p.title \
          FROM facts f JOIN pages p ON p.id = f.page_id \
          WHERE f.account_id = $1 AND f.subject = ANY($2) AND {READABLE} \
-         AND p.facts_edited_at = p.edited_at \
+         AND ($3 OR p.facts_edited_at = p.edited_at) \
          AND (f.subject NOT LIKE 'user/%' \
            OR NOT (SELECT had_second_member FROM accounts WHERE id = $1)) \
          ORDER BY f.said_on DESC, p.edited_at DESC, f.place DESC, f.id LIMIT {AN_ANSWER}"
     ))
     .bind(account)
     .bind(subjects)
+    .bind(unread)
     .fetch_all(&mut *conn)
     .await?;
-    let keys = |row: &Row| fact_keys(account, subjects, &row.relation, &row.value_key, merges);
-    let keys: Vec<Vec<String>> = rows.iter().map(keys).collect();
-    let hidden: Vec<String> = sqlx::query_scalar(
-        "SELECT fact_key FROM fact_answers \
-         WHERE account_id = $1 AND answer = $2 AND fact_key = ANY($3)",
-    )
-    .bind(account)
-    .bind(HIDDEN)
-    .bind(keys.concat())
-    .fetch_all(conn)
-    .await?;
-    let hidden: HashSet<String> = hidden.into_iter().collect();
-    let shown = rows.into_iter().zip(keys);
-    let shown: Vec<(Row, Vec<String>)> = shown
-        .filter(|(_, keys)| !keys.iter().any(|key| hidden.contains(key)))
+    let keys_of = |row: &Row| fact_keys(account, subjects, &row.relation, &row.value_key, merges);
+    let all: Vec<String> = rows.iter().flat_map(keys_of).collect();
+    let answers = Answers::of(conn, account, &all).await?;
+    rows.retain(|row| !answers.has(&keys_of(row), HIDDEN));
+    let keys: Vec<Vec<String>> = rows.iter().map(keys_of).collect();
+    let over: Vec<bool> = rows
+        .iter()
+        .zip(&keys)
+        .map(|(row, keys)| answers.over(keys, row.said_on))
         .collect();
-    let dated: Vec<Dated> = shown.iter().map(|(row, _)| row.dated()).collect();
+    let dated: Vec<Dated> = rows
+        .iter()
+        .zip(&over)
+        .map(|(row, over)| row.dated(*over))
+        .collect();
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    for (at, (row, keys)) in shown.iter().enumerate() {
-        let key = keys.first().cloned().unwrap_or_default();
+    for (at, row) in rows.iter().enumerate() {
+        let (keys_here, over) = (&keys[at], over[at]);
         // Of lines that say the same, the newest.
-        if !seen.insert((key.clone(), row.starts_on, row.ends_on)) {
+        if !seen.insert((&keys_here[0], row.starts_on, row.ends_on, over)) {
             continue;
         }
         let mut json = json!({
@@ -896,25 +1108,249 @@ pub(crate) async fn of(
                 json[key] = json!(day);
             }
         }
-        let earlier = row.ends_on.is_some_and(|end| end < today);
-        let coming = row.starts_on.is_some_and(|start| start > today);
+        let earlier = over || row.ends_on.is_some_and(|end| end < today);
+        let coming = !over && row.starts_on.is_some_and(|start| start > today);
         for (key, is) in [("earlier", earlier), ("coming", coming)] {
             if is {
                 json[key] = json!(true);
             }
         }
-        // For the assistant: the app doesn't show it.
-        if !earlier && let Some(by) = outdated_by(&dated, at, |_| false) {
-            json["maybe_outdated"] =
-                json!({ "since": dated[by].since(), "because": dated[by].words() });
-        }
+        let verdict = |newer: usize| answers.verdict(keys_here, &keys[newer]);
+        let by = (!earlier).then(|| {
+            outdated_by(&dated, at, |newer| {
+                verdict(newer).is_some_and(|v| v == FINE)
+            })
+        });
+        let doubt = by.flatten().map(|by| Doubt {
+            by: rows[by].clone(),
+            keys: keys[by].clone(),
+            verdict: verdict(by).cloned(),
+        });
         found.push(Stated {
-            key,
+            keys: keys_here.clone(),
             relation: row.relation.clone(),
             value_key: row.value_key.clone(),
             json,
             earlier,
+            page: row.page_id,
+            quote: row.quote.clone(),
+            said_on: row.said_on,
+            answer: answers.given(keys_here),
+            doubt,
         });
     }
     Ok(found)
+}
+
+/// A line of any note of a workspace that states a fact.
+#[derive(FromRow)]
+pub(crate) struct Any {
+    /// The one kept of merged ones.
+    pub(crate) subject: String,
+    pub(crate) relation: String,
+    value_key: String,
+    pub(crate) page_id: Uuid,
+    pub(crate) quote: String,
+    pub(crate) said_on: NaiveDate,
+    starts_on: Option<NaiveDate>,
+    /// The member was asked whether it is still true.
+    #[sqlx(skip)]
+    pub(crate) asked: bool,
+    /// A member said that it isn't right.
+    #[sqlx(skip)]
+    pub(crate) hidden: bool,
+}
+
+impl Any {
+    pub(crate) fn since(&self) -> NaiveDate {
+        self.starts_on.unwrap_or(self.said_on)
+    }
+}
+
+/// Every line that states a fact, and the keys of the facts that members were
+/// asked about.
+pub(crate) async fn all(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<(Vec<Any>, HashSet<String>), sqlx::Error> {
+    let mut rows: Vec<Any> = sqlx::query_as(&format!(
+        "SELECT f.subject, f.relation, f.value_key, f.page_id, f.quote, f.said_on, f.starts_on \
+         FROM facts f JOIN pages p ON p.id = f.page_id WHERE f.account_id = $1 AND {READABLE}"
+    ))
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    // A fact that was asked about and then taken out was asked about too.
+    let given: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT fact_key, answer, before IS NOT NULL FROM fact_answers WHERE account_id = $1",
+    )
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    let keys = |is: &dyn Fn(bool, bool) -> bool| -> HashSet<String> {
+        let found = given
+            .iter()
+            .filter(|(_, answer, before)| is(answer == HIDDEN, *before));
+        found.map(|(key, ..)| key.clone()).collect()
+    };
+    let asked = keys(&|hidden, before| !hidden || before);
+    let hidden = keys(&|hidden, _| hidden);
+    let merges = identity::standing(conn, account).await?;
+    for row in &mut rows {
+        let subjects = merges.links(&row.subject);
+        let keys = fact_keys(account, &subjects, &row.relation, &row.value_key, &merges);
+        row.asked = keys.iter().any(|key| asked.contains(key));
+        row.hidden = keys.iter().any(|key| hidden.contains(key));
+        row.subject = merges.link(&row.subject).into_owned();
+    }
+    Ok((rows, asked))
+}
+
+/// The keys of what each of `lines` states, which `user` wrote.
+pub(crate) async fn keys_in(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    lines: &[String],
+) -> Result<Vec<Vec<String>>, ApiError> {
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let named = named(conn, account).await?;
+    let reader = Reader::new(&named.people, &named.projects, &named.merges);
+    let today = time::now().date();
+    let keys = |line: &String| {
+        let lines = memory::said(line.trim());
+        let facts = (0..lines.len()).flat_map(|at| reader.read("", &lines, at, today, None));
+        let keys = facts.flat_map(|fact| {
+            let subject = match fact.subject {
+                Subject::Writer => of_member(user),
+                Subject::Record(reference) => reference,
+            };
+            let subjects = named.merges.links(&subject);
+            fact_keys(account, &subjects, fact.relation, &fact.key, &named.merges)
+        });
+        keys.collect()
+    };
+    Ok(lines.iter().map(keys).collect())
+}
+
+/// Notes that a member is asked about `fact`. `false` when it was asked about or
+/// taken out meanwhile.
+pub(crate) async fn ask(
+    conn: &mut PgConnection,
+    account: Uuid,
+    fact: &Stated,
+    of_person: bool,
+    at: NaiveDateTime,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "INSERT INTO fact_answers (account_id, fact_key, answer, page_id, of_person, answered_at) \
+         SELECT $1, key, $3, $4, $5, $6 FROM unnest($2::text[]) key ORDER BY key \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(account)
+    .bind(&fact.keys)
+    .bind(ASKED)
+    .bind(fact.page)
+    .bind(of_person)
+    .bind(at)
+    .execute(conn)
+    .await?;
+    Ok(usize::try_from(done.rows_affected()) == Ok(fact.keys.len()))
+}
+
+/// The member's answer about `fact`, [`KEPT`] or [`ENDED`], for each record
+/// that is merged by now. [`ENDED`] holds for the lines there are, so one that
+/// is written from `today` on counts anew. `false` when it no longer waits.
+pub(crate) async fn answer(
+    conn: &mut PgConnection,
+    account: Uuid,
+    fact: &Stated,
+    (answer, of_person): (&str, bool),
+    at: NaiveDateTime,
+    today: NaiveDate,
+) -> Result<bool, sqlx::Error> {
+    let through = today.pred_opt().unwrap_or(today).max(fact.said_on);
+    let done = sqlx::query(
+        "INSERT INTO fact_answers AS a \
+           (account_id, fact_key, answer, page_id, of_person, answered_at, through) \
+         SELECT $1, key, $3, $4, $5, $6, $7 FROM unnest($2::text[]) key ORDER BY key \
+         ON CONFLICT (account_id, fact_key) DO UPDATE SET answer = EXCLUDED.answer, \
+           answered_at = EXCLUDED.answered_at, through = EXCLUDED.through \
+         WHERE a.answer = $8",
+    )
+    .bind(account)
+    .bind(&fact.keys)
+    .bind(answer)
+    .bind(fact.page)
+    .bind(of_person)
+    .bind(at)
+    .bind((answer == ENDED).then_some(through))
+    .bind(ASKED)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Takes the answer `from` about the fact with `keys` back, which stays asked
+/// about. `false` when another one holds by now.
+pub(crate) async fn take_back(
+    conn: &mut PgConnection,
+    account: Uuid,
+    keys: &[String],
+    from: &str,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE fact_answers SET answer = $4, through = NULL \
+         WHERE account_id = $1 AND fact_key = ANY($2) AND answer = $3",
+    )
+    .bind(account)
+    .bind(keys)
+    .bind(from)
+    .bind(ASKED)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Keeps what the model said of a fact and the newer one that casts doubt on
+/// it, while the notes still state something about whom they are about: nothing
+/// about people once those are end-to-end encrypted.
+pub(crate) async fn rate(
+    conn: &mut PgConnection,
+    account: Uuid,
+    pair: &Pair,
+    verdict: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO fact_pairs (account_id, older_key, newer_key, verdict, older_page_id, \
+           newer_page_id, of_person) \
+         SELECT $1, older, newer, $4, $5, $6, $7 FROM unnest($2::text[], $3::text[]) k (older, newer) \
+         WHERE EXISTS (SELECT 1 FROM facts WHERE page_id = $5 AND subject LIKE 'people/%' = $7) \
+         AND EXISTS (SELECT 1 FROM facts WHERE page_id = $6 AND subject LIKE 'people/%' = $7) \
+         ORDER BY 2, 3 \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(account)
+    .bind(&pair.older)
+    .bind(&pair.newer)
+    .bind(verdict)
+    .bind(pair.older_page)
+    .bind(pair.newer_page)
+    .bind(pair.of_person)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The keys and notes of a fact and a newer one, both under the same records in
+/// the same order.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Pair {
+    pub(crate) older: Vec<String>,
+    pub(crate) newer: Vec<String>,
+    pub(crate) older_page: Uuid,
+    pub(crate) newer_page: Uuid,
+    pub(crate) of_person: bool,
 }

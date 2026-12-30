@@ -36,7 +36,7 @@ const text = (value: unknown) => (typeof value === "string" ? value.replace(/\s+
 // (working.ts), which `arguments` left out says.
 export function doneWords(action: Pick<AiAction, "tool" | "remote" | "summary" | "moves"> & { arguments?: AiAction["arguments"] }): DoneWords | null {
   const { tool, arguments: args } = action;
-  if (action.remote || tool === "instructions_remove_line" || !(action.moves || CORE[tool]) || (args && !Object.keys(args).length)) return null;
+  if (action.remote || tool === "instructions_remove_line" || !(action.moves || CORE[tool] || tool === "facts_end") || (args && !Object.keys(args).length)) return null;
   const found = quoted(summaryText(action));
   const [verb = "", ...others] = found?.before.split(" ") ?? [];
   const past = PAST[verb];

@@ -2,7 +2,7 @@
 
 ## Summary
 
-The AI compares what the member wrote lately with older lines of their other notes at night, and suggests a change when two of them contradict each other. The suggestion changes one line of the older note. Each is a [proposed change](proposed-actions.md) in [Needs you](../today/needs-you.md), with a reason and Undo. No note ever changes by itself. The same look asks whether an [old instruction](#old-instructions) is still true. It is off by default; the switch "Contradicting notes" is in Settings, Behaviour, under "Memory tidy-ups". Its hint reads "Once a night at most.", or "Once a night at most, about 0.02 each time." with the most a night can cost once the member set a price per million tokens. Its tooltip says what is sent: "Sends lines of your notes that may contradict each other to your model, and suggests what to change. Also asks about old instructions that a newer note contradicts."
+The AI compares what the member wrote lately with older lines of their other notes at night, and suggests a change when two of them contradict each other. The suggestion changes one line of the older note. Each is a [proposed change](proposed-actions.md) in [Needs you](../today/needs-you.md), with a reason and Undo. No note ever changes by itself. The same look asks whether an [old instruction](#old-instructions) or [what a note says about someone](#facts) is still true. It is off by default; the switch "Contradicting notes" is in Settings, Behaviour, under "Memory tidy-ups". Its hint reads "Once a night at most.", or "Once a night at most, about 0.02 each time." with the most a night can cost once the member set a price per million tokens. Its tooltip says what is sent: "Sends lines of your notes that may contradict each other to your model, and suggests what to change. Also asks about old instructions that a newer note contradicts."
 
 The note "Memory" is not part of this, as [memory tidy-ups](memory-tidy-ups.md) cover it.
 
@@ -16,7 +16,7 @@ The note "Car" has the line "- The insurance renews in March". On Monday the mem
 
 **When.** Once a night at most, between 02:00 and 08:00 on the workspace's clock. Nothing starts, and no model is asked, when no note that may be read changed since the last look, while three suggestions wait, while "Pause all" is on, or once an AI limit is used up.
 
-**Pairs.** The server picks them without a model. It takes up to 500 lines that the member wrote since the last look, or in the last 30 days for the first one, from the 200 newest notes that changed. It holds them against the lines of their 1,000 newest notes. Two lines of different notes are a pair when they share at least two telling words, one of them in the lines themselves and the others also in the titles, headings and text they stand under. A word is telling when few notes have it. Without a pair no model is asked.
+**Pairs.** The server picks them without a model. It takes up to 500 lines that the member wrote since the last look, or in the last 30 days for the first one, from the 200 newest notes that changed. It holds them against the lines of their 1,000 newest notes. Two lines of different notes are a pair when they share at least two telling words, one of them in the lines themselves and the others also in the titles, headings and text they stand under. A word is telling when few notes have it. Without a pair no model is asked, unless there is an [old instruction](#old-instructions) or [a fact](#facts) to ask about.
 
 **The call** goes to the member's model, once. The switch, "Use AI", encryption and the number of members are looked at again right before. Each older line goes with its note's title, what it stands under and a day it was there, and with at most two newer passages of up to 300 characters, each with its note's title, date and what it stands under.
 
@@ -59,7 +59,7 @@ It is the card of [memory tidy-ups](memory-tidy-ups.md#the-card). A single one i
 
 **Which lines.** A line whose words were saved or kept at least 90 days ago. Lines that were there when this came count from that day. Moving a line, or changing its case, spaces or list mark, keeps its date. Only what was written lately is held against it: since the last look, or in the week before it for a line that just turned 90 days old. The default instructions and those of an [agent](../settings/members.md) are not looked at.
 
-**One at a time.** Instructions belong to the person and apply in all their workspaces, so one question waits at most, in any of them. It is only in the workspace whose note it cites, and an answer there settles it in all.
+**One at a time.** Instructions belong to the person and apply in all their workspaces, so one question waits at most, in any of them, about an instruction or [a fact](#facts). It is only in the workspace whose note it cites, and an answer there settles it in all.
 
 **Never sent and never asked about.** The server recognises these lines by their words, mostly English ones, with a few in German, French, Spanish, Dutch and Italian. So a line in unusual words can still be sent and asked about. The model is also told never to pick one of them, and to pick nothing when it isn't sure. Nothing is removed unless the member presses "Remove".
 
@@ -71,6 +71,21 @@ It is the card of [memory tidy-ups](memory-tidy-ups.md#the-card). A single one i
 - A line there twice, one of fewer than three words or over 300 characters, and part of a longer text. Lines right below each other count as one text unless each starts with a capital letter and the one before it ends what it says.
 
 It goes with the one call of the night, after the pairs of notes, and only where they leave room. While three suggestions for notes wait there is no look, so no question either.
+
+### Facts
+
+The note "Week" from May has the line "My gym is the one in Newtown". In December the member writes "I moved to Hobart on 20 December" in the note "Moving house". The gym is then [possibly out of date](facts.md#possibly-out-of-date), though the two lines share no word. The next morning Needs you has a card "Still true? “My gym is the one in Newtown”", with "You moved to Hobart on 20 December.", a link to "Moving house", which opens that note at the sentence, and the buttons "Keep" and "Not any more", in that order and neither of them filled. The title has the whole line.
+
+- **Keep** settles it. The fact is no longer marked as possibly out of date, and is never asked about again. A line then says "Kept “My gym is the one in Newtown”" with "Undo", which brings the question back.
+- **Not any more** ends the fact. It moves under "Earlier" in ["From your notes"](facts.md#the-list), and `about` gives it as earlier. No note is changed. A line then says "Not any more: “My gym is the one in Newtown”" with "Undo", after which the fact is as before, and isn't asked about again. When a later line says the same, that line counts anew.
+- **No answer.** The card goes after seven days and never comes back. The fact keeps its mark for the assistant.
+- **Changed since.** The card goes once either line, or the newer note's title, was changed, either note was archived, deleted, or got something that is [never sent](#starting), the fact was taken out with "Not right", or a newer line says it again. An edit elsewhere in the notes leaves it. A button pressed in a window that still showed it changes nothing: "This note changed after the update read it." One that went isn't asked about again either.
+
+**The text** says what the newer line does. With a date it is "You moved to Hobart on 20 December.", "Ana Ruiz started at Acme in March." or "You started studying at Leeds University on 1 December.". Without one, or when the line only says how things are, it names the day it was written: "You live in Hobart, says your note from 20 December."
+
+**Which facts.** Those about the member and about people that have the mark, the newest change first, where both lines may be sent. At most three go with the call of the night, after the pairs of notes and before the instructions, each as its line and the newer one, with the titles and dates of their notes. The model only says which are likely no longer true, with a quote that has to be in the newer line. One that it leaves out loses its mark, and one with another quote keeps it and is not asked about. The older line can be in a daily note too. Each fact is sent once for each change. When several are doubtful, the next one is asked about on a later night, without another call.
+
+**Never asked twice.** Not when the member was asked about the fact before, in any note that states it, also when the run was deleted in AI history, or the note it was asked about was deleted and another one states the fact. A line that a suggested change of a note was about, waiting or decided, isn't asked about as a fact, and one that was asked about as a fact gets no suggested change until its text changes. The same goes for an instruction that states the same fact. When a line fits both on one night, as two lines about one person mostly do because they share the name, it goes as a pair of notes, and as a fact at the next look.
 
 ## Modifiers
 
@@ -101,13 +116,13 @@ It goes with the one call of the night, after the pairs of notes, and only where
 
 **Permissions.** Each member's own choice, with their own model and key. Tokens with scopes and MCP clients don't see the suggestions. A full access token can do what the member can: read the questions and suggestions, answer them and undo that.
 
-**Encryption.** When notes become encrypted, waiting suggestions go, and the server clears what they were made from ([privacy model](../../privacy-model.md)).
+**Encryption.** When notes become encrypted, waiting suggestions and questions go, and the server clears what they were made from ([privacy model](../../privacy-model.md)).
 
 **Offline and sync.** The server does the looking. Deciding needs the server.
 
 **Other devices and members.** The card goes on every device once it is decided.
 
-**History and undo.** A night that asked the model is a row "Contradicting notes" in [AI history](ai-history.md). A question about an instruction is a row of its own with that name. It is not in [Working now](../today/working-now.md).
+**History and undo.** A night that asked the model is a row "Contradicting notes" in [AI history](ai-history.md). A question about an instruction or a fact is a row of its own with that name. It is not in [Working now](../today/working-now.md).
 
 **Containers.** A note counts wherever it is filed.
 
@@ -130,6 +145,7 @@ It goes with the one call of the night, after the pairs of notes, and only where
 - When the model fails, it is asked again on the third night after, or on the next one when the member changes the provider, and reads the same notes again. A first look that failed reads the last 30 days before the new one.
 - An instruction needs only one telling word in common with the new line. A night on which nothing else would be asked can so ask the model about an instruction alone.
 - What was written while an instruction was younger than 90 days, more than a week before the look at which it turned that old, is not held against it. Nor is what was written while another question waited.
+- An app from before the questions about facts titles their card "Mark “My gym is the one in Newtown” as no longer true", with the buttons "Accept" and "Dismiss". The Android widget has that title too.
 - An app from before this feature titles the card "Remove “Keep Fridays free” from your instructions", with the reason and the buttons "Accept" and "Dismiss".
 - Pairs that don't fit in one message are not read on a later night unless one of their texts changes again.
 - A line that turns a week old is compared with what was written since, at the next look.
@@ -141,4 +157,4 @@ It goes with the one call of the night, after the pairs of notes, and only where
 ## Open questions and verification
 
 - How often a real model is right was not checked.
-- Contract cases: `crates/aquamarine-contract/tests/cases/note_conflicts.rs` and `old_instructions.rs`.
+- Contract cases: `crates/aquamarine-contract/tests/cases/note_conflicts.rs`, `old_instructions.rs` and `fact_doubts.rs`.

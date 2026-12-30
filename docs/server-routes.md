@@ -334,7 +334,8 @@ Each task a capture makes sends `task.created` through `webhooks.rs`.
 It takes any `read:` scope, and each kind of record needs its own. A record
 that the caller may not read answers 404, as a deleted one does. `facts` has
 what the record's fields and the notes say about it, the latter only with
-`read:notes` and always as `unsure`. `ref=me` answers what the caller wrote about
+`read:notes` and always as `unsure`, with `maybe_outdated` (`since`,
+`because`) where a newer line may have made one untrue. `ref=me` answers what the caller wrote about
 themselves, in a workspace that never had a second member. `linking=1`, which
 the app sends, answers only what links the record.
 
@@ -342,7 +343,8 @@ the app sends, answers only what links the record.
 `facts` in `about` with a `key`, for the app's lists (`routes/facts.rs`). It
 leaves out what only repeats the record's own fields or "About me". A record
 that isn't there, or is encrypted, has none. `PUT /facts/answers/:key` with the
-same `ref` hides that fact there and in `about`, and `DELETE` shows it again.
+same `ref` hides that fact there and in `about`, and `DELETE` shows it again, with
+the answer to "Still true?" that it had.
 Both answer 204, also when there is nothing to do. Only the app's own session
 reaches these three.
 
@@ -1675,7 +1677,10 @@ Cases: `auth/session-code-mails-the-code`,
   hours and counting toward the same two at once. Its changes have the same
   `memory: {note}`, always with a note, and are refused the same way. One with
   the tool `instructions_remove_line` asks whether an instruction is still
-  true: `apply` takes the line out of `ai_instructions`, and `reject` keeps it
+  true: `apply` takes the line out of `ai_instructions`, and `reject` keeps it.
+  One with the tool `facts_end` asks the same of a fact from a note
+  (`fact-doubts/asked-once`): `apply` ends the fact, `reject` keeps it, and
+  both are refused with 409 when it no longer fits
 - [x] `FactsJob`, each minute (new in Rust), which reads up to 200 edited notes
   by rules, and deletes the facts of archived ones (`routes/facts.rs`)
 

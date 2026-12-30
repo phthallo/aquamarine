@@ -48,6 +48,35 @@ impl Dated<'_> {
         (self.relation, self.key) == (other.relation, other.key)
     }
 
+    /// Whether the line says that it began some weeks, months or years ago,
+    /// without a day.
+    fn long_ago(&self) -> bool {
+        let low = self.quote.to_lowercase();
+        let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).collect();
+        let span = |word: &str| {
+            [
+                "weeks", "month", "months", "year", "years", "spring", "summer", "autumn", "fall",
+                "winter",
+            ]
+            .contains(&word)
+        };
+        self.starts_on.is_none()
+            && words.windows(2).any(|two| {
+                span(two[0]) && two[1] == "ago"
+                    || ["last", "this"].contains(&two[0]) && span(two[1])
+            })
+    }
+
+    /// Whether one value only adds words to the other: "Sydney, Australia".
+    fn alike(&self, other: &Self) -> bool {
+        let longer = |one: &str, other: &str| {
+            let rest = one.strip_prefix(other);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        };
+        self.relation == other.relation
+            && (longer(self.key, other.key) || longer(other.key, self.key))
+    }
+
     /// The words for what happened, where the line says that something did.
     fn change(&self) -> Option<&'static str> {
         let words: Vec<&str> = self
@@ -93,7 +122,12 @@ impl Dated<'_> {
     /// The start `day` as exactly as the line has it: "in 2024" starts on
     /// 1 January.
     fn when(&self, day: NaiveDate, today: NaiveDate) -> String {
-        let low = self.quote.to_lowercase();
+        // Another statement of the line can have a date too, and "Jane Street"
+        // has none.
+        let (low, value) = (self.quote.to_lowercase(), self.value.to_lowercase());
+        let mut parts = low.split(" and ").flat_map(|part| part.split(". "));
+        let part = parts.find(|part| part.contains(&value)).unwrap_or(&low);
+        let low = part.replacen(&value, "", 1);
         let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).collect();
         let has = |word: &str| words.contains(&word);
         let month = day.format("%b").to_string().to_lowercase();
@@ -140,22 +174,41 @@ pub fn outdated_by(facts: &[Dated], at: usize, fine: impl Fn(usize) -> bool) -> 
     // written before.
     let news = |fact: &Dated| {
         let another = |other: &Dated| {
-            other.relation == fact.relation && other.key != fact.key && other.since() < fact.since()
+            other.relation == fact.relation && !other.alike(fact) && other.since() < fact.since()
         };
-        fact.change().is_some()
+        // Nor is "I moved to Hobart" without a day, when that was home already.
+        let before = facts.iter().filter(|other| {
+            other.relation == fact.relation && !other.ends && other.since() < fact.since()
+        });
+        let last = before.max_by_key(|other| other.since());
+        let known = fact.starts_on.is_none() && last.is_some_and(|last| last.alike(fact));
+        fact.change().is_some() && !known
             || facts.iter().any(another)
                 && !facts
                     .iter()
-                    .any(|other| other.same(fact) && other.said_on <= said)
+                    .any(|other| other.alike(fact) && other.said_on <= said)
     };
     let newer = |fact: &Dated| {
         fact.since() > said && old.starts_on.is_none_or(|start| fact.since() > start)
     };
     let order = |n: &usize| (facts[*n].since(), facts[*n].said_on);
+    // A change before one that leaves the fact as it is no longer counts.
+    let settled: Vec<usize> = (0..facts.len())
+        .filter(|n| upsets(&facts[*n]) && newer(&facts[*n]) && fine(*n))
+        .collect();
+    let replaced = |n: usize| {
+        let mut later = settled.iter().filter(|later| order(later) >= order(&n));
+        later.any(|later| facts[*later].relation == facts[n].relation)
+    };
     let found: Vec<usize> = (0..facts.len())
         .filter(|n| {
             let fact = &facts[*n];
-            !fact.ends && upsets(fact) && newer(fact) && news(fact) && !fine(*n)
+            !fact.ends
+                && !fact.long_ago()
+                && upsets(fact)
+                && newer(fact)
+                && news(fact)
+                && !replaced(*n)
         })
         .collect();
     let last = found.iter().copied().max_by_key(order)?;

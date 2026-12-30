@@ -49,7 +49,7 @@ import { timePassed } from "../event_times";
 import { heldReason, TimePassed } from "~/ui/proposal-row";
 import { CARD, createPlace, flash, holderOf, isDrawn, placesMoved, questionKey, TALK, talkCards } from "../one_place";
 import { Leads } from "../one_place_links";
-import { ActionArgs, hasDetails, oldInstruction } from "./ai_args";
+import { ActionArgs, askedLine, hasDetails } from "./ai_args";
 import { MoreMenu } from "./settings/row";
 
 import "../styles/needs_you.css";
@@ -309,9 +309,9 @@ function Waiting(props: NeedsProps) {
     const made = actions.map((a) => props.store.ai.latest(a)).filter((a) => a.status === "applied");
     if (!made.length || props.store.stale(generation)) return;
     const undoable = made.filter((a) => a.undoable);
-    const asked = oldInstruction(made[0]);
+    const asked = askedLine(made[0]);
     const title = setTitle(props.store, made);
-    const text = asked ? `Removed ${asked}` : title === kindSummary(made, false, ", ") ? kindSummary(made, true, ", ") : acceptedText(title);
+    const text = asked ? `${made[0].tool === "facts_end" ? "Not any more:" : "Removed"} ${asked}` : title === kindSummary(made, false, ", ") ? kindSummary(made, true, ", ") : acceptedText(title);
     said(text, undoable.length ? () => bulk(`${key}:undo`, undoable, "undo") : undefined);
   };
   // A dismiss that waits, sent when its line goes. A switch of workspace
@@ -334,7 +334,7 @@ function Waiting(props: NeedsProps) {
       }
       return;
     }
-    const text = oldInstruction(actions[0]) ? `Kept ${oldInstruction(actions[0])}` : `${isResults(actions) ? "Discarded" : "Dismissed"} ${quoteTitle(title)}`;
+    const text = askedLine(actions[0]) ? `Kept ${askedLine(actions[0])}` : `${isResults(actions) ? "Discarded" : "Dismissed"} ${quoteTitle(title)}`;
     // The server can't put back what a dismiss strips: changes of runs
     // that read encrypted records (`read_updated_at` marks a device's) or
     // that write an encrypted note.
@@ -971,7 +971,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   const first = () => props.actions[0];
   const title = () => setTitle(props.store, actions());
   const burst = () => !!first().burst_id;
-  const asks = () => oldInstruction(first());
+  const asks = () => askedLine(first());
   // An offer of Auto says why in its title.
   const [card, setCard] = createSignal<HTMLElement>();
   const place = createPlace(CARD, card, () => actions().filter((a) => a.status === "proposed").map((a) => a.id), () => focusCard(card()!));
@@ -1028,7 +1028,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
     <section class="needs-card needs-set" data-need data-asks={asks() ? "" : undefined} tabindex="-1" aria-busy={busy()} ref={(el) => { keyed(key)(el); setCard(el); }}>
       <Show when={!burst()}><p class="needs-from">{first().booking ?? sourceOf(first())}</p></Show>
       <ChangeSet label={setLabel(props.store, actions())} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={!needs.compact()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
-        verbs={asks() ? { accept: "Remove", dismiss: "Keep", dismissFirst: true } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
+        verbs={asks() ? { accept: first().tool === "facts_end" ? "Not any more" : "Remove", dismiss: "Keep", dismissFirst: true } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}
