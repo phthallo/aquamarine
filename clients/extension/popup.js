@@ -34,28 +34,17 @@ async function init() {
     refresh();
   });
 
+  // The background script does the work, which goes on when the popup closes.
   $("save-page").addEventListener("click", async () => {
+    // Firefox asks only straight after a click.
+    const asked = ext.permissions.request({ permissions: [ "scripting" ] }).catch(() => false);
     const [ tab ] = await ext.tabs.query({ active: true, currentWindow: true });
     if (!tab?.url) return;
     await withStatus("Saving", async () => {
-      return (await AquamarineApi.createTask({ title: (tab.title || tab.url).slice(0, 300), notes: tab.url })) ? "Saved" : queued();
-    });
-    refresh();
-  });
-
-  // The server reads the page and saves its article as a note in "Saved".
-  $("clip-page").addEventListener("click", async () => {
-    const [ tab ] = await ext.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.url) return;
-    await withStatus("Clipping", async () => {
-      try {
-        const clipped = await AquamarineApi.clip(tab.url);
-        return clipped ? "Clipped" : queued();
-      } catch (e) {
-        // A token from before clipping has no write:notes.
-        if (e.status !== 403) throw e;
-        throw Object.assign(new Error("This sign-in can't clip pages."), { signIn: true });
-      }
+      await asked;
+      const { saved, error, signIn } = await ext.runtime.sendMessage({ type: "save-page", tab: { id: tab.id, url: tab.url, title: tab.title } });
+      if (error) throw Object.assign(new Error(error), { signIn });
+      return saved ? "Saved" : queued();
     });
   });
 }

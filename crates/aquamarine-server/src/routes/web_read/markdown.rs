@@ -308,6 +308,24 @@ impl<'a> Md<'a> {
         md.blocks.join(" ")
     }
 
+    /// Adds `next` to the line, where the end of an element must not make a
+    /// mark of two characters that `escaped` saw one at a time.
+    fn join(&mut self, next: &str) {
+        let first = next.chars().next().unwrap_or_default();
+        let mark = match self.line.chars().last() {
+            Some('#') if first.is_alphanumeric() || first == '_' => "&#35;",
+            Some('%') if first == '%' || next.starts_with("&#37;") => "&#37;",
+            Some('=') if first == '=' || next.starts_with("&#61;") => "&#61;",
+            Some('!') if first == '[' => "\\!",
+            _ => "",
+        };
+        if !mark.is_empty() {
+            self.line.pop();
+            self.line.push_str(mark);
+        }
+        self.line.push_str(next);
+    }
+
     fn text(&mut self, raw: &str) {
         let text = decoded(raw);
         let mut words = text.split_whitespace().peekable();
@@ -320,8 +338,7 @@ impl<'a> Md<'a> {
         if text.starts_with(char::is_whitespace) && !self.line.ends_with(' ') {
             self.line.push(' ');
         }
-        self.line
-            .push_str(&escaped(&words.collect::<Vec<_>>().join(" ")));
+        self.join(&escaped(&words.collect::<Vec<_>>().join(" ")));
         if text.ends_with(char::is_whitespace) {
             self.line.push(' ');
         }
@@ -450,10 +467,9 @@ impl<'a> Md<'a> {
                 }
                 match attr(tag, "href").and_then(|href| absolute(self.base, &href)) {
                     Some(url) => {
-                        self.line
-                            .push_str(&format!("[{label}]({})", link_address(&url)));
+                        self.join(&format!("[{label}]({})", link_address(&url)));
                     }
-                    None => self.line.push_str(&label),
+                    None => self.join(&label),
                 }
             }
             "td" | "th" => {
@@ -724,6 +740,15 @@ Run `tide` first. &#35;walks \\[\\[Secret\\]\\] &#61;=loud&#61;= &#37;%hidden&#3
         for (text, want) in cases {
             assert_eq!(escaped(text), want, "{text}");
         }
+    }
+
+    #[test]
+    fn elements_inside_a_mark_cannot_add_it() {
+        let html = "<i>#</i>tag <b>%</b>%gone%<b>%</b> <b>=</b>=hot=<b>=</b> Hi!<a href=\"/p.png\">x</a> <u>#</u>two";
+        assert_eq!(
+            markdown(html, "https://e.org/", None, 1000, "CUT"),
+            "&#35;tag &#37;%gone&#37;% &#61;=hot&#61;= Hi\\![x](https://e.org/p.png) &#35;two"
+        );
     }
 
     #[test]

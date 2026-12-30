@@ -2,8 +2,8 @@
 //! another site's page:
 //! - `POST /web/read` answers it `as` its article text, its metadata, its
 //!   JSON-LD, its JSON or what the app saves of a link;
-//! - `POST /web/clip` saves its article as a note in "Saved", for the
-//!   browser extension's "Clip page".
+//! - `POST /web/clip` keeps its article in "Saved", for the browser
+//!   extension's "Save page", which may send the page as the member sees it.
 //!
 //! Every page is fetched by `web_fetch::fetch`, so each request, redirects
 //! included, goes through `outbound::chosen`: https only, no private or
@@ -24,16 +24,20 @@ use axum::{Json, Router};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use url::Url;
+use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::params::Params;
 use crate::routes::ai::web_fetch::{self, Kind, Page, html_text};
+use crate::routes::extension_records::require_extension_data_scope;
 use crate::routes::{client_ids, pages};
 use crate::{ApiError, AppState, time};
 
 mod markdown;
 mod picture;
+mod saved;
 pub(crate) use markdown::link_address;
 pub(crate) use picture::decoded;
 
@@ -64,6 +68,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/web/read", post(read))
         .route("/web/clip", post(clip))
+        .route("/web/clip/check", post(check))
 }
 
 /// Pages a workspace may read in `WINDOW`, by both routes together.
@@ -189,7 +194,13 @@ async fn fetched<T: Send + 'static>(
     url: String,
     read: impl FnOnce(Page) -> Result<T, String> + Send + 'static,
 ) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(move || read(web_fetch::fetch(&url)?))
+    blocking(move || read(web_fetch::fetch(&url)?)).await
+}
+
+async fn blocking<T: Send + 'static>(
+    read: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(read)
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(ApiError::unprocessable)
@@ -710,18 +721,55 @@ fn ld_json(html: &str) -> Vec<Value> {
     found
 }
 
-/// `POST /web/clip`: `{url, id}` saved as a note in the top-level
-/// "Saved" folder, made when missing. The note's frontmatter holds the
-/// page's address after redirects, the day it was clipped and
+/// `POST /web/clip/check`: `{encrypted}`, whether only a device can keep a
+/// page here. The browser extension asks before it sends anything of a page.
+async fn check(
+    ctx: Ctx<WebClipController>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    require_extension_data_scope(&ctx, saved::EXTENSION, false)?;
+    let mut conn = state.pool.acquire().await?;
+    let encrypted = saved::encrypted(&mut conn, ctx.account.id).await?;
+    Ok(Json(json!({ "encrypted": encrypted })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ClipParams {
+    /// The page as the member's browser has it, read in place of a fetch.
+    html: Option<String>,
+    /// The tab's title.
+    title: Option<String>,
+}
+
+/// `POST /web/clip`: `{url, id, title, html}`. A token that may write the
+/// Saved extension's records keeps the page as the app keeps a link: an item,
+/// its text as a note and a line in today's note. Any other token gets the
+/// note only. The note is in the top-level "Saved" folder, made when missing.
+/// Its frontmatter holds the page's address, the day it was clipped and
 /// `untrusted: true`; its text is the page's article. A repeat with the same
-/// `id` answers the note it made with 200.
+/// `id` adds nothing and answers 200.
 async fn clip(
     ctx: Ctx<WebClipController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
     let (url, _) = address(&params, "Paste the address of a page.")?;
+    let ClipParams { html, title } = params.parse()?;
+    let html = html.map(|html| cut_bytes(html, web_fetch::MAX_BYTES as usize));
     let id = client_ids::requested(&params)?;
+    let saves = ctx.session.allows(saved::SCOPE);
+    let encrypted =
+        saves && saved::encrypted(&mut *state.pool.acquire().await?, ctx.account.id).await?;
+    // Encrypted after the browser extension asked.
+    if encrypted && (html.is_some() || title.is_some()) {
+        return Err(pages::locked(
+            "saved pages are end-to-end encrypted; save it on a device that holds the key",
+        ));
+    }
+    if saves && !encrypted {
+        return clip_to_saved(&ctx, &state, id, &url, title, html).await;
+    }
     let account = ctx.account.id;
     let repeat = |id: uuid::Uuid| pages::json_response(StatusCode::OK, json!({ "id": id }));
     if let Some(id) = id {
@@ -731,7 +779,11 @@ async fn clip(
         }
     }
     limit(&state, account)?;
-    let (source_url, title, text) = fetched(url, clipping).await?;
+    let page = move || match html {
+        Some(body) => sent(&url, body),
+        None => web_fetch::fetch(&url),
+    };
+    let (source_url, title, text) = blocking(move || clipping(page()?)).await?;
     let title = cut(title, TITLE_CHARS);
     let body = clip_body(&source_url, time::today(ctx.zone), &text);
 
@@ -769,6 +821,90 @@ async fn clip(
             "untrusted": true,
         }),
     ))
+}
+
+async fn clip_to_saved(
+    ctx: &Ctx<WebClipController>,
+    state: &AppState,
+    id: Option<Uuid>,
+    url: &str,
+    title: Option<String>,
+    html: Option<String>,
+) -> Result<Response, ApiError> {
+    let url = Url::parse(url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+        .ok_or_else(|| ApiError::unprocessable("Only a web page can be saved."))?;
+    if url.as_str().chars().count() > saved::URL_CHARS {
+        return Err(ApiError::unprocessable("The URL is too long."));
+    }
+    let id = id.unwrap_or_else(Uuid::new_v4);
+    let repeat = || pages::json_response(StatusCode::OK, json!({ "id": id }));
+    {
+        let mut tx = state.pool.begin().await?;
+        if saved::kept(&mut tx, ctx, id).await? {
+            return Ok(repeat());
+        }
+    }
+    limit(state, ctx.account.id)?;
+    let asked = url.clone();
+    let read = blocking(move || {
+        let page = match html {
+            Some(body) => sent(asked.as_str(), body),
+            None if !saved::may_read(&asked) => return Ok(saved::Read::failed("not sent")),
+            None => {
+                let mut bare = asked.clone();
+                bare.set_fragment(None);
+                web_fetch::fetch(bare.as_str())
+            }
+        };
+        Ok(match page {
+            Ok(page) => saved::Read::of(save(&page), &asked, &page.url),
+            Err(refused) => saved::Read::failed(saved::problem_of(&refused)),
+        })
+    })
+    .await?;
+    let once = async || {
+        let mut tx = state.pool.begin().await?;
+        if saved::kept(&mut tx, ctx, id).await? {
+            return Ok::<_, ApiError>(None);
+        }
+        // Encrypted while the page was read.
+        pages::refuse_sealed(&mut tx, ctx.account.id).await?;
+        let kept = saved::keep(&mut tx, ctx, state, id, &url, title.as_deref(), &read).await?;
+        tx.commit().await?;
+        Ok(Some(kept))
+    };
+    let kept = match once().await {
+        Err(error) if error.deadlock() => once().await,
+        done => done,
+    }?;
+    let Some((answer, events)) = kept else {
+        return Ok(repeat());
+    };
+    for events in events {
+        events.send(&state.pool);
+    }
+    Ok(pages::json_response(StatusCode::CREATED, answer))
+}
+
+/// A page that the member's browser sent.
+fn sent(url: &str, body: String) -> Result<Page, String> {
+    let url = Url::parse(url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .ok_or("Only a web page can be saved.")?;
+    Ok(Page {
+        url: url.to_string(),
+        kind: Kind::Html,
+        body,
+    })
+}
+
+/// The first `limit` bytes of `text`, as `web_fetch` reads of a page.
+fn cut_bytes(mut text: String, limit: usize) -> String {
+    text.truncate(text.floor_char_boundary(limit));
+    text
 }
 
 /// The page's address, its title, else its host, and its article as

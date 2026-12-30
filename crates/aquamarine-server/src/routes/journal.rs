@@ -283,29 +283,15 @@ async fn add(
         return Ok((false, CameOf::Reading));
     }
     pages::refuse_sealed(&mut tx, account).await?;
-    let at = time::wall(entry.written_at, ctx.zone);
     let mut changes = Changes::new(account);
-    let meeting = if at.date() == time::today(ctx.zone) {
-        meeting_note(&mut tx, account, entry.written_at, ctx.zone).await?
-    } else {
-        None
-    };
-    let page = match meeting {
-        Some(page) => page,
-        None => daily_note(&mut tx, account, at.date(), &mut changes).await?,
-    };
-    let author = author(&mut tx, account, user).await?;
-    let mut anchor = String::new();
-    pages::change_body(&mut tx, account, &mut changes, page, |body| {
-        let line = journal::entry(clock(at), &entry.text, body, author.as_deref());
-        anchor = journal::anchor(&line).unwrap_or_default().to_string();
-        // A repeating meeting has one note, and stamps have no date.
-        if meeting.is_some() {
-            journal::with_entry(body, &line)
-        } else {
-            journal::with_entry_by_stamp(body, &line, &at.date().to_string())
-        }
-    })
+    let (page, anchor) = write(
+        &mut tx,
+        (account, user),
+        ctx.zone,
+        &mut changes,
+        entry.written_at,
+        &entry.text,
+    )
     .await?;
     let line = Some((page, anchor.as_str()));
     let run = if entry.read {
@@ -318,6 +304,42 @@ async fn add(
     tx.commit().await?;
     events.send(&state.pool);
     Ok((false, CameOf::Written))
+}
+
+/// Adds `text`, written at `written_at`, to the note of the meeting that is on
+/// or to the daily note, and answers that note and the line's stamp.
+pub(super) async fn write(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    zone: Tz,
+    changes: &mut Changes,
+    written_at: NaiveDateTime,
+    text: &str,
+) -> Result<(Uuid, String), ApiError> {
+    let at = time::wall(written_at, zone);
+    let meeting = if at.date() == time::today(zone) {
+        meeting_note(conn, account, written_at, zone).await?
+    } else {
+        None
+    };
+    let page = match meeting {
+        Some(page) => page,
+        None => daily_note(conn, account, at.date(), changes).await?,
+    };
+    let author = author(conn, account, user).await?;
+    let mut anchor = String::new();
+    pages::change_body(conn, account, changes, page, |body| {
+        let line = journal::entry(clock(at), text, body, author.as_deref());
+        anchor = journal::anchor(&line).unwrap_or_default().to_string();
+        // A repeating meeting has one note, and stamps have no date.
+        if meeting.is_some() {
+            journal::with_entry(body, &line)
+        } else {
+            journal::with_entry_by_stamp(body, &line, &at.date().to_string())
+        }
+    })
+    .await?;
+    Ok((page, anchor))
 }
 
 pub(crate) fn clock(at: NaiveDateTime) -> journal::Clock {

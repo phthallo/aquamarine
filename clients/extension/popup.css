@@ -80,7 +80,6 @@ textarea { resize: vertical; }
 :is(textarea, input:not([type="checkbox"]), select):focus-visible { background: var(--field-fill-on); }
 :is(textarea, input:not([type="checkbox"])):focus-visible { outline: none; }
 .capture-actions { display: flex; justify-content: space-between; gap: 8px; }
-.capture-page { display: flex; gap: 8px; }
 
 /* Flat buttons, as in the app: an outline button and the accent button. */
 .btn {

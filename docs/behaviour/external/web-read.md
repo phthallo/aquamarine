@@ -2,7 +2,7 @@
 
 ## Summary
 
-The server reads one public web page for a client that cannot fetch another site itself. `POST /api/v1/web/read` takes `url` and `as` and answers the page read one of five ways. Extensions reach it as `web.read`, and Recipes' import reads a page's JSON-LD through it. The browser extension's "Clip page" (`POST /web/clip`) uses the same reader. What a page says is outside text: it is cleaned, labelled, and never treated as instructions.
+The server reads one public web page for a client that cannot fetch another site itself. `POST /api/v1/web/read` takes `url` and `as` and answers the page read one of five ways. Extensions reach it as `web.read`, and Recipes' import reads a page's JSON-LD through it. The browser extension's "Save page" (`POST /web/clip`) uses the same reader. What a page says is outside text: it is cleaned, labelled, and never treated as instructions.
 
 ## The simple case
 
@@ -27,7 +27,7 @@ A client sends `{"url": "https://example.com/tides", "as": "metadata"}`. The ser
 | `json` | `data`: the document | a JSON page |
 | `save` | What `metadata` answers, with `doi`, `schema_type`, `schema` and `markdown` | HTML or a text page |
 
-- **`save`** is what the app needs to save a link, in one read. `schema` is the JSON-LD item the page is about: its recipe, else its article or post, else the first item that does not describe the page, its site or its publisher. It is without `articleBody`. `schema_type` is that item's type and `doi` the page's DOI from its citation tags. `markdown` is the article as a [clip](#clip-page) writes it, and is empty when the page has no text a reader sees. A text page has only `markdown`. Only `markdown` is safe to put into a note as it is; every other string is the page's own words and must be escaped first. The AI's `web_fetch` and an extension's `web.read` don't offer it. With `"picture": true` it also answers `picture`: the page's `image` as a `data:` URL of a JPEG at most 400 pixels wide or high, drawn again by the server, which keeps no copy. The picture's address goes through the same checks as the page's, on every redirect. `picture` is null, and the rest is answered, when the picture has a refused address, is over 5 MB or 16 million pixels, takes over 5 seconds, or is not a PNG, JPEG or WebP.
+- **`save`** is what the app needs to save a link, in one read. `schema` is the JSON-LD item the page is about: its recipe, else its article or post, else the first item that does not describe the page, its site or its publisher. It is without `articleBody`. `schema_type` is that item's type and `doi` the page's DOI from its citation tags. `markdown` is the article as a [clip](#save-page) writes it, and is empty when the page has no text a reader sees. A text page has only `markdown`. Only `markdown` is safe to put into a note as it is; every other string is the page's own words and must be escaped first. The AI's `web_fetch` and an extension's `web.read` don't offer it. With `"picture": true` it also answers `picture`: the page's `image` as a `data:` URL of a JPEG at most 400 pixels wide or high, drawn again by the server, which keeps no copy. The picture's address goes through the same checks as the page's, on every redirect. `picture` is null, and the rest is answered, when the picture has a refused address, is over 5 MB or 16 million pixels, takes over 5 seconds, or is not a PNG, JPEG or WebP.
 - **Article text** is what a reader sees in the page's first `<article>`, else its first `<main>`, else its `<body>` without the site header. Navigation, asides, footers, forms, buttons, dialogs and SVG are left out, and so is anything hidden: `hidden`, `aria-hidden="true"`, a style that does not display it or puts it off screen, comments, scripts and styles. Each block of text is a paragraph, separated by a blank line. Text over 200,000 characters is cut, ending with "[The page is longer. This is the first part.]".
 - **Title** prefers `og:title`, then `twitter:title`, then `<title>`. `excerpt` is the page's description, else its first paragraph cut to 300 characters.
 - **Addresses** in `image` and `canonical` are made absolute against the page and kept only when they are http or https.
@@ -53,9 +53,21 @@ Each is a 422 with the sentence as `error`, unless noted.
 
 The fetch takes at most 10 seconds and reads at most 1 MB, redirects included ([`web_fetch`](../workflows.md)). `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not open private addresses here.
 
-## Clip page
+## Save page
 
-`POST /api/v1/web/clip` with `{url, id}` reads the page as `article` and saves it as a note:
+`POST /api/v1/web/clip` with `{url, id, title, html}` keeps a page. `html` is the page as the member's browser has it, of which the first 1 MB is read by the same reader and with the same limits; without it the server fetches the page. `title` is used when the page gives none.
+
+What is kept depends on the token. One that may write Saved's records (`write:extensions:saved`, or a full token) keeps the page as the app keeps a link ([Saved](../extensions/saved.md)): an item, the note, and a line in today's note or the note of the meeting that is on. Such a request:
+
+- finds the item a page already has by its address, makes it unread again and takes it and its note out of the archive. A note that is there keeps its text; an item without one gets it.
+- keeps an item without a note when there is no text, with the reason in `problem`: `sign-in`, `not found`, `no text`, `not sent` or `error`. An address that may be private by itself is not fetched (`not sent`).
+- makes no item in a workspace without Saved. The line then links the address.
+- writes no line when today's note is archived.
+- answers `id` (the note or null), `item` (or null), `title`, `source_url` and `untrusted: true`.
+
+`POST /api/v1/web/clip/check` answers `{encrypted}`: whether notes or Saved's items are encrypted, so that only a device can keep a page. The extension asks it before it sends anything of a page. It needs the same two scopes.
+
+Any other token, and any token where notes or Saved's items are encrypted, gets the note only. With `html` or `title`, a token that may write Saved's records is refused there (403):
 
 - **Where:** the top-level folder "Saved", made the first time. Two clips at once make one folder.
 - **Title:** the article's title, else the page's host, cut to 200 characters.
@@ -95,7 +107,7 @@ The fetch takes at most 10 seconds and reads at most 1 MB, redirects included ([
 - **Publishing:** a note marked this way can't be [published](../notes/publishing.md). In a published note, a link to it or an embed of it goes to the original page.
 - **Refused:** a page with no text: "This page has no text the app can read."; a token without `write:notes`: 403. Where notes are end-to-end encrypted, the note is sealed with the token's key copy, and a token without one is refused as `POST /pages` refuses it.
 
-The extension's side, the "Clip page" button, is in [capture from the browser](../browser-extension/capture-from-the-browser.md).
+The extension's side, the "Save page" button, is in [capture from the browser](../browser-extension/capture-from-the-browser.md).
 
 ## Interactions with other systems
 
@@ -113,11 +125,11 @@ The extension's side, the "Clip page" button, is in [capture from the browser](.
 
 ## Design choices
 
-- **One server call for a clip**, not "read, then make a folder, then make a note" in the extension. The server holds a lock while it finds or makes "Saved", so two clips never make two folders, and the extension's outbox can resend a clip by its `id`.
+- **One server call for a page**, not "read, then make a folder, then make a note" in the extension. The server holds a lock while it finds or makes "Saved", so two clips never make two folders, and the extension's outbox can resend a clip by its `id`.
 - **A frontmatter property for the mark**, not a new column: it travels with the note into the workspace folder and Obsidian, needs no migration, and the AI tools see it in the note they read.
-- **"Clip page" beside "Save this page"** in the popup, as a second plain button. Pocket, Raindrop and the Obsidian Web Clipper put the clip action first in their popups, but here "Add" stays the one filled button and capture stays the popup's main job. The two page buttons sit together on the left because both act on the open tab.
+- **One plain button, "Save page"**, in the popup. "Add" stays the one filled button.
 
 ## Open questions and verification
 
-- The server, not the browser, fetches a clipped page, so a page behind the person's own sign-in is clipped as a visitor sees it. Reading the open tab's DOM in the extension would fix that but would need the `scripting` permission.
-- Kept tests: `crates/aquamarine-server/src/routes/web_read.rs` (attributes, metadata, article text, readings, the item a saved page is about, DOIs, clip body), `routes/web_read/markdown.rs` (structure, escaping, unseen elements, cut), `clients/app/test/pages.test.tsx` "shows a clipped page's site as a link…", `routes/ai/workspace.rs` `a_read_of_a_clip_is_known_whole_cut_or_by_heading`; contract cases `web/read`, `web/read-refused`, `web/clip`, `published/saved-page`, `ai/workflows-read-clip-is-outside-text`; `extensions.test.tsx` "fills the new recipe form from a web page…" (the recipe in each JSON-LD shape) and "keeps an extension that reads encrypted notes from writing plain tasks or sending a web address out".
+- A page saved this way has no picture, and a recipe or a place stays in Saved. The app does both for a link from its capture box.
+- Kept tests: `crates/aquamarine-server/src/routes/web_read.rs` (attributes, metadata, article text, readings, the item a saved page is about, DOIs, clip body), `routes/web_read/markdown.rs` (structure, escaping, unseen elements, cut), `clients/app/test/pages.test.tsx` "shows a clipped page's site as a link…", `routes/ai/workspace.rs` `a_read_of_a_clip_is_known_whole_cut_or_by_heading`; contract cases `web/read`, `web/read-refused`, `web/clip`, `web/clip-to-saved`, `published/saved-page`, `ai/workflows-read-clip-is-outside-text`; `extensions.test.tsx` "fills the new recipe form from a web page…" (the recipe in each JSON-LD shape) and "keeps an extension that reads encrypted notes from writing plain tasks or sending a web address out".
