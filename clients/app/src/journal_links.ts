@@ -94,3 +94,17 @@ export function linkWords(text: string) {
   return text.replace(WIKI, (_, title: string, alias?: string) => (alias?.trim() ? alias : title))
     .replace(RECORD_OR_NOTE, words).replace(WEB_LINE, words);
 }
+
+// Code, a mark that is escaped, and the entities that keep a page's words from
+// adding tags, highlights and comments (web_read/markdown.rs `escaped`).
+const WRITTEN = /(`+)(?!`)[^]*?[^`]\1(?!`)|\\([!-/:-@[-`{-~])|&(?:#(35|37|61)|amp);/g;
+const PICTURE = /!\[([^\]\n]*)\]\((https?:[^()\s]*)\)/;
+const HELD = 0xe000;
+
+// Text as Today shows it: its words without Markdown's escapes, and between
+// them the alt text and the address of each picture from the web.
+export function shownWords(text: string): string[] {
+  const held = linkWords(text.replace(WRITTEN, (all: string, _: string, mark?: string, code?: string) =>
+    (mark ?? (code ? String.fromCharCode(+code) : all === "&amp;" ? "&" : all)).replace(/[!-~]/g, (c) => String.fromCharCode(HELD + c.charCodeAt(0)))));
+  return held.split(PICTURE).map((part) => part.replace(/[\ue021-\ue07e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - HELD)));
+}
