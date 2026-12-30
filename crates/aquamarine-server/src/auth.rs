@@ -1180,6 +1180,35 @@ pub(crate) async fn session_of(
     Ok(session.filter(|session| !session.expired(now)))
 }
 
+/// The sign-ins of the outside agents of `user` that reach workspace `account`,
+/// oldest first; none once `user` is no member there.
+pub(crate) async fn agents_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<Vec<Session>, sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "{} ORDER BY s.created_at, s.id",
+        session_query(
+            "u.id = $1 AND (s.account_id IS NULL OR s.account_id = $2) AND EXISTS \
+             (SELECT 1 FROM memberships m WHERE m.user_id = $1 AND m.account_id = $2)"
+        )
+    ))
+    .bind(user)
+    .bind(account)
+    .fetch_all(conn)
+    .await?;
+    let now = Utc::now().naive_utc();
+    let mut agents = Vec::new();
+    for row in &rows {
+        let session = session_from(row)?;
+        if session.outside() && session.extension_id.is_none() && !session.expired(now) {
+            agents.push(session);
+        }
+    }
+    Ok(agents)
+}
+
 /// [`Session::writer`] of the session `id`; `None` once it is signed out.
 pub(crate) async fn writer_of(
     conn: &mut PgConnection,
