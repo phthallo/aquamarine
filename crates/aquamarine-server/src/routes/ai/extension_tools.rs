@@ -664,6 +664,19 @@ pub(super) async fn snapshot(
     }))
 }
 
+/// The data and tags of a record as they are now, for its undo.
+pub(super) async fn present(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    id: &str,
+) -> Result<(Value, Vec<String>), ApiError> {
+    let (_, extension_id, collection) = located(conn, account, id).await?;
+    let records = declared_records(conn, account, zone, &extension_id, collection).await?;
+    let record = extension_records::find(conn, &records, Some(id)).await?;
+    Ok((record.payload(&records)?, record.tags))
+}
+
 /// A `tags` argument, a list or comma-separated text, as tag names.
 fn tag_names(value: &Value) -> Vec<String> {
     match value {

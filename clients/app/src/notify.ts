@@ -1,6 +1,6 @@
 // A short status line at the bottom of the window, for saves and failures.
 import type { Store } from "./store";
-import type { CalendarEvent, Task } from "./types";
+import type { AiAction, CalendarEvent, Task } from "./types";
 import { ApiError, Superseded } from "./api";
 import { columnOf, isClosed } from "./task_status";
 import { NARROW } from "./ui/responsive";
@@ -553,6 +553,15 @@ export class Partly {
 export const NOTHING = Symbol("nothing undone");
 
 export const exceptText = (done: "Undone" | "Redone", kept: number, unit = "task") => `${done}, except ${kept === 1 ? `1 ${unit}` : `${kept} ${unit}s`} edited since.`;
+
+// What the undo of AI changes, given as the server answered it, left alone.
+// A field that several of them set counts once.
+export const partly = (actions: AiAction[], text = "") => new Partly(new Set(actions.flatMap((a) => a.left ?? [])).size, text, "field");
+export function noticePartly(actions: AiAction[]) {
+  const { kept, unit } = partly(actions);
+  if (kept) notice({ text: exceptText("Undone", kept, unit) });
+  return kept;
+}
 
 // `attempt` for an undo or redo, which answers what to say, or null when it
 // did nothing. A change that failed goes back on `list` to be tried again.

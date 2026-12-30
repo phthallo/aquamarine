@@ -10,7 +10,6 @@ use axum::http::StatusCode;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
@@ -46,6 +45,8 @@ use crate::routes::tasks::{self, Ws};
 use crate::routes::{calendar, projects};
 use crate::webhooks::Events;
 use crate::{ApiError, tags, time};
+
+mod fields;
 
 pub(super) enum Failure {
     /// `Ai::Executor::Refused`: answered 409 with the action unchanged.
@@ -898,6 +899,9 @@ async fn run_workspace(
     if let Some(Value::Object(fields)) = undo.as_mut() {
         let digest = stamp(conn, ws, &Value::Object(fields.clone())).await?;
         fields.insert("stamp".into(), json!(digest));
+        if let Some(undo) = undo.as_mut().filter(|_| digest.is_some()) {
+            fields::mark(conn, ws, undo).await?;
+        }
     }
     // Undo gives the task back and stops the run the handoff started if it
     // has not begun; one that has begun goes on.
@@ -1664,8 +1668,7 @@ async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<
             None => return Ok(None),
         }
     };
-    let text = serde_json::to_string(&records).unwrap_or_default();
-    Ok(Some(format!("{:x}", Sha256::digest(text.as_bytes()))))
+    Ok(Some(fields::digest(&json!(records))))
 }
 
 /// Whether [`stamp_records`] stamps an undo of this kind.
@@ -1895,33 +1898,47 @@ pub(super) async fn lock_undone(
 }
 
 /// `undo!`. A refusal or failure leaves the whole transaction to roll back.
+/// Also answers the fields it left alone, as they were edited since
+/// ([`fields::narrow`]).
 pub(super) async fn undo(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
-) -> Result<Events, Failure> {
+) -> Result<(Events, Vec<String>), Failure> {
     if !action.undoable() {
         return Err(refused("This change cannot be undone."));
     }
-    let undo = action.undo.clone().unwrap_or_default();
+    let mut undo = action.undo.clone().unwrap_or_default();
     let kept_ciphertext = undo["kind"] == SEALED_PAGE_UNDO;
     // The job that deletes the kept ciphertext runs once a minute.
     if kept_ciphertext && action.undo_expired() {
         return Err(refused("This change cannot be undone."));
     }
     lock_undone(conn, ws, std::slice::from_ref(&undo)).await?;
+    let mut left = Vec::new();
+    let mut reverts = true;
     if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
         let Some(current) = stamp(conn, ws, &undo).await? else {
             return Err(gone());
         };
         if expected.as_str() != Some(current.as_str()) {
-            return Err(refused(tasks::EDITED_SINCE));
+            let (narrowed, kept) = fields::narrow(conn, ws, &undo).await?;
+            if narrowed.is_none() && !kept.is_empty() {
+                return Err(refused(tasks::EDITED_SINCE));
+            }
+            left = kept;
+            reverts = narrowed.is_some();
+            undo = narrowed.unwrap_or(undo);
         }
     }
     let mut changes = Changes::new(ws.account_id);
     changes.by_agent();
     let mut announced = Vec::new();
-    match revert(conn, ws, &mut changes, &mut announced, &undo).await {
+    let reverted = match reverts {
+        true => revert(conn, ws, &mut changes, &mut announced, &undo).await,
+        false => Ok(()),
+    };
+    match reverted {
         Ok(()) => {}
         Err(Failure::Api(error)) if error.status() == StatusCode::NOT_FOUND => return Err(gone()),
         Err(Failure::Api(error)) if error.status() == StatusCode::UNPROCESSABLE_ENTITY => {
@@ -1955,7 +1972,7 @@ pub(super) async fn undo(
     for page in announced {
         events.extend(announce(conn, ws.account_id, page, &maker).await?);
     }
-    Ok(events)
+    Ok((events, left))
 }
 
 fn gone() -> Failure {

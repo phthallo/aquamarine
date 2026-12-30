@@ -1123,16 +1123,23 @@ async fn decide_in<C: Controller>(
         halves.reverse();
     }
     let mut events = crate::webhooks::Events::new(ctx.account.id);
+    let mut left = Vec::new();
     for (half, step) in halves {
         match decide_half(conn, ctx, half, step).await? {
             Outcome::Done(body, _) if accepts && body["status"] != "applied" => {
                 return Ok(Outcome::Refused(params::to_s(&body["error"])));
             }
-            Outcome::Done(_, sent) => events.extend(sent),
+            Outcome::Done(body, sent) => {
+                left.extend(body["left"].as_array().into_iter().flatten().cloned());
+                events.extend(sent);
+            }
             refused => return Ok(refused),
         }
     }
-    let body = reload(conn, action.id).await?.json(ctx.zone);
+    let mut body = reload(conn, action.id).await?.json(ctx.zone);
+    if !left.is_empty() {
+        body["left"] = json!(left);
+    }
     Ok(Outcome::Done(body, events))
 }
 
@@ -1197,6 +1204,7 @@ async fn decide_half<C: Controller>(
         let body = reload(conn, action.id).await?.json(ctx.zone);
         return Ok(Outcome::Kept(STALE.into(), body));
     }
+    let mut left = Vec::new();
     let outcome = match step {
         Step::Apply { sealed, again } => {
             if proposed
@@ -1254,7 +1262,10 @@ async fn decide_half<C: Controller>(
                 if undone.is_ok() {
                     super::auto_offer::after_undo(conn, action.id).await?;
                 }
-                undone
+                undone.map(|(events, kept)| {
+                    left = kept;
+                    events
+                })
             }
         },
         Step::Reject => reject_action(conn, action, ctx.account.id)
@@ -1265,10 +1276,14 @@ async fn decide_half<C: Controller>(
             .map(|()| crate::webhooks::Events::new(ctx.account.id)),
     };
     match outcome {
-        Ok(events) => Ok(Outcome::Done(
-            reload(conn, action.id).await?.json(ctx.zone),
-            events,
-        )),
+        Ok(events) => {
+            let mut body = reload(conn, action.id).await?.json(ctx.zone);
+            // The fields that Undo left as they were edited since.
+            if !left.is_empty() {
+                body["left"] = json!(left);
+            }
+            Ok(Outcome::Done(body, events))
+        }
         Err(Failure::Api(error)) => Err(error),
         Err(Failure::Refused(message)) => Ok(Outcome::Refused(message)),
     }

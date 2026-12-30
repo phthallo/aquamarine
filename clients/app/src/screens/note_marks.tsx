@@ -6,7 +6,8 @@ import { Button } from "~/ui/button";
 import { safeEdges } from "~/ui/safe_edges";
 import { Sheet } from "~/ui/sheet";
 import type { Store } from "../store";
-import { notice } from "../notify";
+import { notice, noticePartly } from "../notify";
+import type { AiAction } from "../types";
 import { dayLabel, fmtTime } from "../format";
 import { dayOf } from "../zone";
 import { listShortcut, noteShortcut, withKeys } from "../shortcuts";
@@ -371,12 +372,14 @@ export default function NoteMarks(props: {
     const popover = inMarks(document.activeElement), listed = inSheet(document.activeElement);
     setBusy(true);
     let done = 0, answered = false, error: string | null = null;
+    const now: AiAction[] = [];
     try {
       for (let i = 0; i < marks.length; i += BATCH) {
-        const { results } = await props.store.api.post<{ results: { id: string; status: number; error?: string }[] }>("/ai/actions/batch", {
+        const { results } = await props.store.api.post<{ results: { id: string; status: number; error?: string; action?: AiAction }[] }>("/ai/actions/batch", {
           ids: marks.slice(i, i + BATCH).map((m) => m.id), decision, together: decision === "undo"
         });
         answered = true;
+        now.push(...results.flatMap((r) => r.action ?? []));
         const failed = results.filter((r) => r.status >= 400);
         done += results.length - failed.length;
         if (decision === "accept") for (const r of results) if (r.status < 400) accepted.add(r.id);
@@ -386,7 +389,7 @@ export default function NoteMarks(props: {
       error = (e as Error).message || FAILED;
     }
     if (error != null) notice({ kind: "failed", text: marks.length > 1 && done ? `${done} of ${marks.length} changes undone. ${error}` : error });
-    else notice({ text: decision === "undo" ? (marks.length === 1 ? "Undone" : `Undid ${marks.length} changes`) : decision === "accept" ? suggestionActions(marks[0]).accepted : suggestionActions(marks[0]).skipped });
+    else if (!noticePartly(now)) notice({ text: decision === "undo" ? (marks.length === 1 ? "Undone" : `Undid ${marks.length} changes`) : decision === "accept" ? suggestionActions(marks[0]).accepted : suggestionActions(marks[0]).skipped });
     if (answered) void props.store.sync();
     if (!live) return;
     setBusy(false);

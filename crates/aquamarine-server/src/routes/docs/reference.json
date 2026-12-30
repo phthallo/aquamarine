@@ -1996,7 +1996,7 @@
           ],
           "path": "/ai/actions/:id/undo",
           "scope": "full",
-          "description": "Undoes an applied action. Answers 409 when the record has changed since."
+          "description": "Undoes an applied action. A field that was edited since stays, and `left` counts those. Answers 409 when nothing else can be undone."
         },
         {
           "verbs": [

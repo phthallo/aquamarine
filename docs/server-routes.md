@@ -970,7 +970,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] PATCH /api/v1/ai/actions/:id (Rust only)
 - [x] POST /api/v1/ai/actions/:id/apply (Rust only: `again`, a change's `unconfirmed_at`, calls again a service that didn't confirm the change; without it that is refused with 409; case `ai/unconfirmed-service-change`)
 - [x] POST /api/v1/ai/actions/:id/reject
-- [x] POST /api/v1/ai/actions/:id/undo
+- [x] POST /api/v1/ai/actions/:id/undo (Rust only: `left`, here and in the batch's results, lists the fields that were edited since and stay, each as its record's id and its name; 409 when no field is left to put back; case `ai/undo-keeps-newer-edits`)
 - [x] POST /api/v1/ai/actions/:id/reopen (Rust only: puts a dismissed change back to waiting within 24 hours; refused with 409 for a keyed or device run's change and a write to an end-to-end encrypted collection, whose dismiss stripped it, and, with the reason, for a Goal keeper suggestion that a run could not make now; cases `ai/reopen-dismissed-change`, `goal-keeper/undo-of-a-dismiss`)
 - [x] GET /api/v1/ai/actions/:id/thread (Rust only: the conversation that a held message to another person answers, read from its service now and not stored; 409 with a `code` when it can't be read; case `slack/reply-sent-once`)
 - [x] POST /api/v1/ai/actions/:id/send (Rust only: `{ text, seen, again }` sends that message, or saves that mail draft, once; 409 with `code: "newer"` and the conversation when a message came since `seen`; cases `slack/reply-sent-once`, `slack/reply-newer-message`, `slack/reply-not-confirmed`, `mail/draft-saved-once`, `mail/draft-not-confirmed`)
