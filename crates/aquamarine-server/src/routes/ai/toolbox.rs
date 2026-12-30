@@ -36,6 +36,7 @@ use super::{
 use crate::auth::{self, Session};
 use crate::changes::Maker;
 use crate::json_schema::TOO_MANY_STEPS;
+pub(super) use crate::json_schema::{Wrong, argument_problem, arguments_wrong};
 use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::tasks::Ws;
@@ -119,6 +120,8 @@ pub(super) const SEALED_NOTE_WRITES: &[&str] = &[
     "notes_upsert",
     "notes_replace_section",
     "notes_update",
+    // Only the app proposes these there (`sealed_changes`).
+    super::browser::results::TOOL,
 ];
 
 pub(super) const SEALED_WRITE_NOTE: &str = "Notes here are end-to-end encrypted: you cannot read or \
@@ -295,44 +298,6 @@ impl Tool {
             untrusted::wrap(&self.name, &problems)
         ))
     }
-}
-
-/// What is wrong with a tool call's arguments under the tool's input schema.
-pub(super) enum Wrong {
-    /// The required fields left out.
-    Missing(Vec<String>),
-    /// What the schema refuses, as `json_schema::problems` words it.
-    Invalid(Vec<String>),
-}
-
-/// Missing required fields first, then any other problem.
-pub(super) fn arguments_wrong(schema: &Value, args: &Map<String, Value>) -> Option<Wrong> {
-    let missing: Vec<String> = schema
-        .get("required")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|key| !args.contains_key(*key))
-        .map(str::to_string)
-        .collect();
-    if !missing.is_empty() {
-        return Some(Wrong::Missing(missing));
-    }
-    let mut schema = schema.clone();
-    if schema.get("type").is_none() {
-        schema["type"] = json!("object");
-    }
-    let problems = crate::json_schema::problems(&schema, &Value::Object(args.clone()));
-    (!problems.is_empty()).then_some(Wrong::Invalid(problems))
-}
-
-/// [`arguments_wrong`] as one line.
-pub(super) fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Option<String> {
-    Some(match arguments_wrong(schema, args)? {
-        Wrong::Missing(names) => format!("Missing required arguments: {}", names.join(", ")),
-        Wrong::Invalid(problems) => format!("Invalid arguments: {}", problems.join(", ")),
-    })
 }
 
 /// `ASK_TOOL`.

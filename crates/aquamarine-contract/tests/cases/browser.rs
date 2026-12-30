@@ -19,6 +19,10 @@ pub const CASES: &[Case] = &[
     case("browser/payment-without-approval", payment_without_approval),
     case("browser/limits", limits),
     case("browser/encrypted-notes", encrypted_notes),
+    case(
+        "browser/a-sealed-task-takes-no-plain-text",
+        sealed_takes_no_text,
+    ),
     case("browser/suggested-by-an-ask", suggested),
     case("browser/sites-and-working-row", sites_and_working_row),
     case("browser/refused-thinking", refused_thinking),
@@ -738,6 +742,107 @@ fn encrypted_notes(env: &Env) -> Outcome {
         )?;
         refused.status(422)?;
         refused.same("/code", json!("notes_encrypted"))
+    })
+}
+
+/// Where notes are end-to-end encrypted the app runs a task and the server
+/// passes on what it encrypted. A Task tab or an app that sends text as it is
+/// gets refused, and nothing of it is kept.
+fn sealed_takes_no_text(env: &Env) -> Outcome {
+    with_model(env, vec![sites()], |ws, _| {
+        super::keys::encrypt_pages(env, ws)?;
+        let made = ws.post(
+            "/browser/tasks",
+            json!({ "prompt": "What does the lamp cost?", "runs_in_app": true }),
+        )?;
+        made.status(202)?;
+        let task = id_of(&made.body)?;
+        until(ws, &task, "ready", |task| task["state"] == "ready")?;
+
+        let token = ws.scoped(SCOPES)?;
+        let older = start(env, &token, &ws.account(), &task)?;
+        older.status(422)?;
+        older.same("/code", json!("sealed_task"))?;
+        let started = env.call(
+            "POST",
+            &format!("/browser/tasks/{task}/start"),
+            Some(&token),
+            Some(&ws.account()),
+            Body::Json(
+                &json!({ "version": 1, "extension": "1.2.0", "browser": "firefox", "seals": true }),
+            ),
+        )?;
+        started.status(200)?;
+        let tab = Tab {
+            env,
+            token,
+            account: ws.account(),
+            task: task.clone(),
+            key: started.body["key"].as_str().unwrap_or_default().into(),
+        };
+        let mut events = tab.events("0")?;
+
+        const SECRET: &str = "Marmalade";
+        let plain = json!({ "type": "result", "action": "a", "ok": true, "value": read(SECRET) });
+        tab.say(plain.clone())?.status(422)?;
+        let sealed = super::keys::blob()?;
+        let mut both = plain;
+        both["sealed"] = json!(sealed);
+        tab.say(both)?.status(422)?;
+        tab.say(json!({ "sealed": SECRET }))?.status(422)?;
+        tab.say(json!({ "sealed": sealed }))?.status(204)?;
+
+        let drive = |body: Value| ws.post(&format!("/browser/tasks/{task}/drive"), body);
+        let heard = drive(json!({ "after": 0 }))?;
+        heard.status(200)?;
+        heard.same("/messages/0/sealed", json!(sealed))?;
+        heard.same("/messages/1", Value::Null)?;
+        let after = heard.at("/messages/0/seq").clone();
+        for text in [
+            json!({ "after": 0, "text": SECRET }),
+            json!({ "after": 0, "events": [{ "name": "action", "id": "a", "sealed": SECRET }] }),
+            json!({ "after": 0, "events": [{ "name": "action", "id": "a", "arguments": { "text": SECRET } }] }),
+            json!({ "after": 0, "events": [{ "name": SECRET, "sealed": sealed }] }),
+            json!({ "after": 0, "cards": { "id": Uuid::new_v4(), "ciphertext": SECRET, "key_version": 1 } }),
+            json!({ "after": 0, "panel": { "id": Uuid::new_v4(), "ciphertext": sealed, "key_version": 1, "title": SECRET } }),
+        ] {
+            drive(text)?.status(422)?;
+        }
+        let kept = json!({ "id": Uuid::new_v4(), "ciphertext": sealed, "key_version": 1 });
+        drive(
+            json!({ "after": after, "waiting": 1, "panel": kept, "cards": kept,
+            "events": [{ "name": "action", "id": "a", "sealed": sealed }] }),
+        )?
+        .status(200)?;
+        let action = events.next_named("action")?;
+        if action != json!({ "id": "a", "sealed": sealed }) {
+            return Err(format!("the Task tab got {action}"));
+        }
+        drive(json!({ "after": after, "end": { "reason": "finished", "reply": kept } }))?
+            .status(200)?;
+        ends(&mut events, "finished")?;
+
+        let shown = ws.get(&format!("/ai/runs/{task}"))?;
+        shown.same("/status", json!("done"))?;
+        shown.same("/reply", Value::Null)?;
+        shown.same("/browser/reply/sealed", kept.clone())?;
+        shown.same("/actions/0/sealed", kept)?;
+        shown.same("/actions/0/arguments", json!({}))?;
+        shown.same("/actions/0/summary", json!("Add results to a canvas"))?;
+        let left: bool = env.scalar(
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = $1::uuid AND r::text LIKE $2) \
+                 OR EXISTS (SELECT 1 FROM browser_tasks t WHERE t.run_id = $1::uuid AND t::text LIKE $2) \
+                 OR EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = $1::uuid AND a::text LIKE $2) \
+                 OR EXISTS (SELECT 1 FROM browser_task_messages m WHERE m.run_id = $1::uuid)",
+            )
+            .bind(task.clone())
+            .bind(format!("%{SECRET}%")),
+        )?;
+        if left {
+            return Err("text or a message of the task was kept".into());
+        }
+        Ok(())
     })
 }
 

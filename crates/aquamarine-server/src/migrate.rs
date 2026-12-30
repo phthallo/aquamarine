@@ -760,6 +760,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261231231000",
         include_str!("../migrations/20261231231000_run_pull_requests_without_a_model.sql"),
     ),
+    (
+        "20261231235000",
+        include_str!("../migrations/20261231235000_create_sealed_changes.sql"),
+    ),
 ];
 
 /// Any key for `pg_advisory_xact_lock`, so two processes starting together

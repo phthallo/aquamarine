@@ -36,20 +36,43 @@ const AquamarineTasks = {
     }
   },
 
+  // A sealed task's messages (transport.sealed in actions.json), as
+  // clients/app/src/collection_crypto.ts writes them.
+  async crypt(secret, usage) {
+    const raw = Uint8Array.from(atob(secret.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    return crypto.subtle.importKey("raw", raw, "AES-GCM", false, [ usage ]);
+  },
+  async seal(id, secret, message) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const text = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const additionalData = new TextEncoder().encode(`browser-task|${id}|app`);
+    const body = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, await this.crypt(secret, "encrypt"), new TextEncoder().encode(JSON.stringify(message)));
+    return [ "v1", text(iv), text(new Uint8Array(body)) ].join(".");
+  },
+  async open(id, secret, sealed) {
+    const [ version, iv, body ] = sealed.split(".");
+    if (version !== "v1") throw new Error("unknown encryption format");
+    const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    const additionalData = new TextEncoder().encode(`browser-task|${id}|tab`);
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(iv), additionalData }, await this.crypt(secret, "decrypt"), bytes(body))));
+  },
+
   look(id) { return AquamarineApi.request("GET", `/browser/tasks/${id}`); },
-  start(id) {
-    return AquamarineApi.request("POST", `/browser/tasks/${id}/start`, { version: 1, extension: ext.runtime.getManifest().version, browser: ext.runtime.getURL("").startsWith("moz") ? "firefox" : "chrome" });
+  start(id, secret) {
+    return AquamarineApi.request("POST", `/browser/tasks/${id}/start`, { version: 1, extension: ext.runtime.getManifest().version, browser: ext.runtime.getURL("").startsWith("moz") ? "firefox" : "chrome", ...(secret ? { seals: true } : {}) });
   },
   resume(id, key) { return AquamarineApi.request("GET", `/browser/tasks/${id}/resume`, undefined, { "X-Aquamarine-Task-Key": key }); },
 
   // Sends messages in order and reads events until `close` or the end of the
   // task. on.event(name, data, id), on.online(true or false), on.over(reason)
-  connect(id, key, lastEvent, on) {
+  // `secret`: a sealed task's key.
+  connect(id, key, lastEvent, on, secret) {
     const headers = { "X-Aquamarine-Task-Key": key };
     const waiting = [];
     let last = lastEvent;
     let closed = false;
     let sending = null;
+    let taking = Promise.resolve();
     let abort;
 
     const pause = (tries) => new Promise((resolve) => setTimeout(resolve, Math.min(30, 2 ** tries) * 1000));
@@ -67,7 +90,7 @@ const AquamarineTasks = {
     async function flush() {
       for (let tries = 0; waiting.length;) {
         try {
-          await AquamarineApi.request("POST", `/browser/tasks/${id}/messages`, waiting[0], headers);
+          await AquamarineApi.request("POST", `/browser/tasks/${id}/messages`, await waiting[0], headers);
           waiting.shift();
           tries = 0;
         } catch (e) {
@@ -86,7 +109,7 @@ const AquamarineTasks = {
     function send(type, data = {}) {
       const message = { id: crypto.randomUUID(), type, ...data };
       for (const name of [ "value", "label", "total" ]) if (name in message) message[name] = AquamarineLogins.scrub(message[name]);
-      waiting.push(message);
+      waiting.push(secret ? AquamarineTasks.seal(id, secret, message).then((sealed) => ({ id: message.id, sealed })) : message);
       sending ??= flush();
     }
 
@@ -102,7 +125,13 @@ const AquamarineTasks = {
       if (!data.length) return;
       let parsed;
       try { parsed = JSON.parse(data.join("\n")); } catch { return; }
-      on.event(name, parsed, last);
+      if (!secret) { on.event(name, parsed, last); return; }
+      // In order, and nothing that isn't sealed but what says nothing.
+      const at = last;
+      taking = taking.then(async () => {
+        const data = [ "pause", "end" ].includes(name) ? parsed : await AquamarineTasks.open(id, secret, parsed.sealed);
+        if (!closed && (name !== "action" || data.id === parsed.id)) on.event(name, data, at);
+      }).catch(() => over(new Error("failed")));
     }
 
     async function listen() {

@@ -14,13 +14,19 @@ use crate::{ApiError, site};
 pub(in crate::routes::ai) const SUGGEST_BROWSER_TASK: &str = "suggest_browser_task";
 pub(in crate::routes::ai) const BLOCK: &str = "browser_task";
 
-/// Whether the member could start a task in this workspace now.
+/// The context key of an ask from an app that runs a task itself where notes
+/// are encrypted.
+pub(in crate::routes::ai) const RUNS_IN_APP: &str = "runs_browser_tasks";
+
+/// Whether the member could start a task in this workspace now, from an app
+/// that `runs_in_app` where notes are encrypted.
 pub(in crate::routes::ai) async fn can_start(
     conn: &mut PgConnection,
     user: Uuid,
     account: Uuid,
+    runs_in_app: bool,
 ) -> Result<bool, ApiError> {
-    Ok(setup(conn, user, account).await?.is_ok())
+    Ok(setup(conn, user, account, runs_in_app).await?.is_ok())
 }
 
 pub(in crate::routes::ai) fn definition() -> Value {

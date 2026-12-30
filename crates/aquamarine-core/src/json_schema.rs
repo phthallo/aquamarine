@@ -5,9 +5,9 @@
 //! `unevaluatedItems`/`unevaluatedProperties` are not applied.
 use std::cell::Cell;
 
-use aquamarine_core::markdown::percent_decode;
+use crate::markdown::percent_decode;
 use regex::Regex;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// `json_schemer`'s keyword order (its 2020-12 vocabularies, in order).
 const ORDER: &[&str] = &[
@@ -697,7 +697,7 @@ pub fn ruby_inspect(value: &Value) -> String {
 }
 
 /// Ruby's `Float#to_s`.
-pub(crate) fn float_to_s(f: f64) -> String {
+pub fn float_to_s(f: f64) -> String {
     if f.is_nan() {
         return "NaN".into();
     }
@@ -879,6 +879,44 @@ fn valid_at(schema: &Value, depth: usize) -> bool {
         | "unevaluatedProperties" => sub(value),
         "prefixItems" | "allOf" | "anyOf" | "oneOf" => schema_list(value),
         _ => true,
+    })
+}
+
+/// What is wrong with a tool call's arguments under the tool's input schema.
+pub enum Wrong {
+    /// The required fields left out.
+    Missing(Vec<String>),
+    /// What the schema refuses, as [`problems`] words it.
+    Invalid(Vec<String>),
+}
+
+/// Missing required fields first, then any other problem.
+pub fn arguments_wrong(schema: &Value, args: &Map<String, Value>) -> Option<Wrong> {
+    let missing: Vec<String> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|key| !args.contains_key(*key))
+        .map(str::to_string)
+        .collect();
+    if !missing.is_empty() {
+        return Some(Wrong::Missing(missing));
+    }
+    let mut schema = schema.clone();
+    if schema.get("type").is_none() {
+        schema["type"] = json!("object");
+    }
+    let found = problems(&schema, &Value::Object(args.clone()));
+    (!found.is_empty()).then_some(Wrong::Invalid(found))
+}
+
+/// [`arguments_wrong`] as one line.
+pub fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Option<String> {
+    Some(match arguments_wrong(schema, args)? {
+        Wrong::Missing(names) => format!("Missing required arguments: {}", names.join(", ")),
+        Wrong::Invalid(problems) => format!("Invalid arguments: {}", problems.join(", ")),
     })
 }
 

@@ -34,7 +34,7 @@ stateDiagram-v2
 
 ### Starting
 
-The AI can suggest a task only when the member could start one: AI is on, the chosen model is one that the server can reach, and notes in the workspace are not encrypted. A suggestion starts nothing.
+The AI can suggest a task only when the member could start one: AI is on, and the chosen model is one that the server can reach. A suggestion starts nothing.
 
 "Saves to" names the canvas that the conversation started on, or else the canvas on screen, or else "A new canvas".
 
@@ -84,7 +84,7 @@ The card shows the reply, or the error of a failed task, then "Add to canvas" an
 | Touch screen | Buttons are 44 px high, and a site's row 56 px. "Pause" and "Stop" share the width. | No effect. |
 | Phone or Android tablet | A suggestion says "Start it from a computer" and has no "Start", "Start again" or "Open browser". A task started on a computer can be watched, paused and stopped, and its results added. When no Task tab is connected, a paused one reads "Paused. Open it from a computer". | No effect. |
 | E-ink | The card has a border. Its buttons are 48 px high. | No effect. |
-| Encrypted notes | The AI does not suggest a task, and the server refuses to start one. | No effect. |
+| Encrypted notes | The app that starts the task runs it: that app asks the model, and the server can read nothing of the pages. "Open browser" shows in that window only. "Start" fails with a notice when this device has no key for the notes, or when the app can't call the model, as a web page can call only Anthropic and OpenAI. | The task ends 15 minutes after that window was closed or reloaded, with "The task stopped because the app that ran it was closed.". The results it had saved are still offered. |
 
 ## Cancel and interrupt
 
@@ -93,11 +93,11 @@ The card shows the reply, or the error of a failed task, then "Add to canvas" an
 | Escape | Closes the sheet. | Closes the sheet. The task goes on. |
 | Click outside | No effect. | No effect. |
 | Navigate away | The suggestion stays in the conversation. | The task goes on. |
-| Switch workspace | Same. | The sheet closes. The task goes on. |
+| Switch workspace | Same. | The sheet closes. The task goes on. With encrypted notes, its steps and results are kept once its workspace is open again in that window. |
 | Window hidden or closed | No effect. | The task goes on as long as the Task tab is open. |
 | Server unreachable | "Start" fails with a notice. | After two failed requests in a row the status reads "Can't reach the server". The last state stays under it and is asked for again every 5 seconds. |
 | Signed out | Returns to sign-in. | Same. |
-| Key unavailable | No interaction. | No interaction. |
+| Key unavailable | With encrypted notes, "Start" fails with a notice. | A device without the key shows the task without its steps and results. |
 | Changed elsewhere | A task started on another device does not change the suggestion here. | Shows with the next refresh. |
 | Deleted elsewhere | No effect. | The card reads only "This task was deleted". |
 | Input changes | No effect. | No effect. |
@@ -106,7 +106,7 @@ The card shows the reply, or the error of a failed task, then "Add to canvas" an
 
 **Permissions.** Starting, pausing and showing a task need a full session. The Task tab signs in with the scope `browser:tasks`, and one task's key.
 
-**Encryption.** See Modifiers.
+**Encryption.** See Modifiers. The Task tab of an older extension says "This task takes only encrypted messages. Update the Aquamarine extension.". A Task tab opened without the app's link says "Open this task from the Aquamarine app that started it".
 
 **Offline and sync.** A task needs the server. The app is told of each step over the live stream, and asks every 5 seconds while no stream is open.
 
@@ -131,6 +131,6 @@ The card shows the reply, or the error of a failed task, then "Add to canvas" an
 ## Open questions and verification
 
 - Contract cases: `browser/`, `working/`.
-- Client cases: `clients/app/test/browser_task.test.tsx`.
+- Client cases: `clients/app/test/browser_task.test.tsx`; `clients/app/test/browser_drive.test.ts` "sends page text to the model only, and what it kept of it sealed".
 
 Verified against Aquamarine commit: Not yet verified against a running build.

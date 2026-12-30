@@ -43,7 +43,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: clients/app/dist
-          key: client-dist-${{ hashFiles('clients/app/**', '!clients/app/src-tauri/**', '!clients/app/node_modules/**', '!clients/app/dist/**', '!clients/app/src/wasm/**', 'crates/aquamarine-core/**', 'crates/aquamarine-wasm/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+          key: client-dist-${{ hashFiles('clients/app/**', '!clients/app/src-tauri/**', '!clients/app/node_modules/**', '!clients/app/dist/**', '!clients/app/src/wasm*/**', 'crates/aquamarine-core/**', 'crates/aquamarine-wasm*/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
 
       - name: Set up pnpm
         if: steps.dist.outputs.cache-hit != 'true'
@@ -64,8 +64,10 @@ jobs:
         if: steps.dist.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: clients/app/src/wasm
-          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
+          path: |
+            clients/app/src/wasm
+            clients/app/src/wasm_runs
+          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm*/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
 
       - name: Set up Rust
         if: steps.dist.outputs.cache-hit != 'true' && steps.wasm.outputs.cache-hit != 'true'

@@ -54,6 +54,7 @@ use crate::routes::{
 };
 use crate::webhooks::Events;
 use crate::{ApiError, recurrence, time};
+use aquamarine_core::browser_task::results::{CARD_GAP, text_card};
 
 /// A tool's answer: the text the model reads, the JSON an action keeps as
 /// its result, and whether it failed.
@@ -1677,8 +1678,6 @@ const SEALED_READ: &str =
     "this note is end-to-end encrypted; read it whole on a device that holds the key";
 const SEALED_CHANGE: &str =
     "this note is end-to-end encrypted; change it on a device that holds the key";
-/// The gap the app keeps between a placed card and the cards around it.
-pub(super) const CARD_GAP: i64 = 24;
 
 /// A new card for `canvas_body` at the free spot nearest its cards, as
 /// the app's `freeSpot` finds one: rings of card-sized steps around the
@@ -1755,22 +1754,6 @@ fn with_results(canvas_body: &str, args: &Map<String, Value>) -> Result<String, 
     let cards = array(args.get("cards"));
     let cards: Vec<String> = cards.iter().map(params::to_s).collect();
     results::place(canvas_body, &text(args, "title"), &cards).ok_or_else(|| refused(BAD_CANVAS))
-}
-
-/// A text card sized as the app sizes an answer it places: 360 wide, a
-/// line per 44 characters.
-pub(super) fn text_card(text: &str) -> Map<String, Value> {
-    let lines: i64 = text
-        .split('\n')
-        .map(|l| (l.chars().count().div_ceil(44).max(1)) as i64)
-        .sum();
-    let height = (24 + lines * 22).clamp(80, 480);
-    let mut card = Map::new();
-    card.insert("type".into(), json!("text"));
-    card.insert("text".into(), json!(text));
-    card.insert("width".into(), json!(360));
-    card.insert("height".into(), json!(height));
-    card
 }
 
 /// The card a `notes_add_card` call adds: a text card for `text`, a card

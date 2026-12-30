@@ -4,6 +4,7 @@ import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-
 import { ApiError } from "./api";
 import { refreshNeeds } from "./needs";
 import type { Store } from "./store";
+import { notesSealed } from "./suggest_setting";
 import type { AiAction, AiBlock, AiRun, BrowserTask } from "./types";
 
 export type SuggestedBlock = Extract<AiBlock, { type: "browser_task" }>;
@@ -25,8 +26,25 @@ export function remember(key: string, run: string) {
   try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage unavailable */ }
 }
 
+// The start links' fragments of the tasks that this window runs, by run:
+// the key that their Task tab needs, which the server never gets.
+const [fragments, setFragments] = createSignal<Record<string, string>>({});
+
+// The address that opens a task's tab, or null where only the window that
+// runs the task has it.
+export const startLink = (run: string, task: BrowserTask): string | null =>
+  task.start_path && !(task.runs_in_app && !fragments()[run]) ? task.start_path + (fragments()[run] ?? "") : null;
+
 export async function startTask(store: Store, key: string, block: SuggestedBlock, canvasId?: string) {
-  const run = await store.api.startBrowserTask({ prompt: block.prompt, sites: block.sites, ...(canvasId && { canvas_id: canvasId }) });
+  const attrs = { prompt: block.prompt, sites: block.sites, ...(canvasId && { canvas_id: canvasId }) };
+  let run: AiRun;
+  if (await notesSealed(store)) {
+    const started = await (await import("./browser_drive")).startSealedTask(store, attrs);
+    run = started.run;
+    setFragments((all) => ({ ...all, [run.id]: started.fragment }));
+  } else {
+    run = await store.api.startBrowserTask(attrs);
+  }
   remember(key, run.id);
 }
 
@@ -161,7 +179,7 @@ export interface ResultCard { name: string; total: string; parts: string[]; link
 
 const unescape = (text: string) => text.replace(/\\([\\`*_[\]<>#|~$@&])/g, "$1");
 
-// One result card's Markdown (routes/ai/browser/results.rs) as its facts,
+// One result card's Markdown (aquamarine-core's browser_task/results.rs) as its facts,
 // without the words they were read from.
 export function resultCard(markdown: string): ResultCard {
   const card: ResultCard = { name: "", total: "", parts: [], link: null };

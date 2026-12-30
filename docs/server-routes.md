@@ -959,6 +959,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs/:id/finish (Rust only: `{ reply, failed, error }` from the device that drove the run; case `ai/workflows-device-loop`)
 - [x] POST /api/v1/browser/tasks (full session; `{ prompt, sites?, canvas_id?, page_id? }`, answered 202 with the run, whose `browser` lists each site's state and last step; cases `browser/`. An ask's answer can suggest a task in a `browser_task` block, which starts nothing)
 - [x] POST /api/v1/browser/tasks/:id/pause (full session)
+- [x] POST /api/v1/browser/tasks/:id/drive (the app's session; only a task made with `runs_in_app: true` where notes are end-to-end encrypted: the app sends the Task tab's next encrypted events and what it sealed, and is answered the Task tab's encrypted messages, waiting up to 20 seconds with `wait: true`; 422 to anything not encrypted; case `browser/a-sealed-task-takes-no-plain-text`)
 - [x] GET /api/v1/browser/tasks/:id (this and the four below need `browser:tasks`; the last three also need the header `X-Aquamarine-Task-Key`)
 - [x] POST /api/v1/browser/tasks/:id/start (once; answers the key)
 - [x] GET /api/v1/browser/tasks/:id/resume

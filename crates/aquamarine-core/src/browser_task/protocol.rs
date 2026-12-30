@@ -14,7 +14,7 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
 });
 
 /// What stands in place of a card number.
-pub(super) const HIDDEN: &str = "(hidden)";
+pub const HIDDEN: &str = "(hidden)";
 
 /// Whether `value` fits `schema`, a part of `actions.json`.
 fn fits(schema: &Value, value: &Value) -> bool {
@@ -23,12 +23,12 @@ fn fits(schema: &Value, value: &Value) -> bool {
     json_schema::problems(&schema, value).is_empty()
 }
 
-pub(super) fn start_fits(body: &Value) -> bool {
+pub fn start_fits(body: &Value) -> bool {
     fits(&SCHEMA["transport"]["requests"]["start"]["body"], body)
 }
 
 /// Whether `body` is a message the Task tab may send.
-pub(super) fn message_fits(body: &Value) -> bool {
+pub fn message_fits(body: &Value) -> bool {
     let messages = &SCHEMA["messages"];
     body.is_object()
         && fits(&messages["envelope"], body)
@@ -42,17 +42,17 @@ fn action(name: &str) -> Option<&'static Value> {
     SCHEMA["actions"].get(name)
 }
 
-pub(super) fn is_action(name: &str) -> bool {
+pub fn is_action(name: &str) -> bool {
     action(name).is_some()
 }
 
-pub(super) fn arguments_fit(name: &str, arguments: &Value) -> bool {
+pub fn arguments_fit(name: &str, arguments: &Value) -> bool {
     action(name).is_some_and(|action| fits(&action["arguments"], arguments))
 }
 
 /// The fields of `value` that an action's result may hold, or `None` when
 /// it is not such a result.
-pub(super) fn result_fields(name: &str, value: &Value) -> Option<Map<String, Value>> {
+pub fn result_fields(name: &str, value: &Value) -> Option<Map<String, Value>> {
     let schema = resolved(&action(name)?["result"]);
     let known = schema["properties"].as_object()?;
     if !fits(&schema, value) {
@@ -68,7 +68,7 @@ pub(super) fn result_fields(name: &str, value: &Value) -> Option<Map<String, Val
 }
 
 /// The code of an error `name` may answer with; `failed` for any other.
-pub(super) fn error_code(name: &str, code: &str) -> &'static str {
+pub fn error_code(name: &str, code: &str) -> &'static str {
     let listed = |list: &'static Value| {
         list.as_array()?
             .iter()
@@ -81,7 +81,7 @@ pub(super) fn error_code(name: &str, code: &str) -> &'static str {
 }
 
 /// An error as the model reads it.
-pub(super) fn error_text(code: &str) -> String {
+pub fn error_text(code: &str) -> String {
     let said = SCHEMA["errors"][code].as_str().unwrap_or_default();
     format!("{code}: {said}")
 }
@@ -109,7 +109,7 @@ fn resolved(schema: &Value) -> Value {
 
 /// The browser actions as tools for the model. `note` is the step's name in
 /// the Task tab, and is taken out of the arguments again.
-pub(super) fn tools() -> Vec<Value> {
+pub fn tools() -> Vec<Value> {
     let actions = SCHEMA["actions"].as_object().into_iter().flatten();
     actions
         .map(|(name, action)| {
@@ -127,7 +127,7 @@ pub(super) fn tools() -> Vec<Value> {
 }
 
 /// An http or https address without a username or password.
-pub(super) fn address(url: &str) -> Option<Url> {
+pub fn address(url: &str) -> Option<Url> {
     let url = Url::parse(url).ok()?;
     let plain = matches!(url.scheme(), "http" | "https")
         && url.username().is_empty()
@@ -137,7 +137,7 @@ pub(super) fn address(url: &str) -> Option<Url> {
 
 /// The site an address is on: its host name without a leading `www.`, or ""
 /// for a host that ends in a dot, which would pass as another site.
-pub(super) fn site(url: &Url) -> String {
+pub fn site(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default();
     if host.ends_with('.') {
         return String::new();
@@ -146,7 +146,7 @@ pub(super) fn site(url: &Url) -> String {
 }
 
 /// A site the Task tab names, when it is only a host name.
-pub(super) fn named_site(host: &str) -> Option<String> {
+pub fn named_site(host: &str) -> Option<String> {
     let host = host.to_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host);
     address(&format!("http://{host}/")).filter(|url| site(url) == host && url.port().is_none())?;
@@ -154,7 +154,7 @@ pub(super) fn named_site(host: &str) -> Option<String> {
 }
 
 /// An address's host and port, to compare with this server's own.
-pub(super) fn authority(url: &Url) -> String {
+pub fn authority(url: &Url) -> String {
     match url.port() {
         Some(port) => format!("{}:{port}", site(url)),
         None => site(url),
@@ -163,7 +163,7 @@ pub(super) fn authority(url: &Url) -> String {
 
 /// A host on the member's own computer or network, which "any site" leaves
 /// out.
-pub(super) fn is_private(host: &str) -> bool {
+pub fn is_private(host: &str) -> bool {
     static NAMES: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\.(local|localhost|internal|lan|home|arpa|test)$").expect("a valid pattern")
     });
@@ -231,12 +231,12 @@ fn cards(text: &str) -> Vec<(usize, usize)> {
     found
 }
 
-pub(super) fn has_card(text: &str) -> bool {
+pub fn has_card(text: &str) -> bool {
     !cards(text).is_empty()
 }
 
 /// `text` with payment card numbers taken out.
-pub(super) fn hide_cards(text: &str) -> String {
+pub fn hide_cards(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     let mut from = 0;
     for (start, end) in cards(text) {
@@ -249,7 +249,7 @@ pub(super) fn hide_cards(text: &str) -> String {
 }
 
 /// [`hide_cards`] on every text inside `value`.
-pub(super) fn hide_cards_in(value: &mut Value) {
+pub fn hide_cards_in(value: &mut Value) {
     match value {
         Value::String(text) => *text = hide_cards(text),
         Value::Array(items) => items.iter_mut().for_each(hide_cards_in),
@@ -260,7 +260,7 @@ pub(super) fn hide_cards_in(value: &mut Value) {
 
 /// Takes NUL characters out of every text inside `value`: Postgres refuses
 /// them.
-pub(super) fn drop_nul(value: &mut Value) {
+pub fn drop_nul(value: &mut Value) {
     match value {
         Value::String(text) => text.retain(|c| c != '\0'),
         Value::Array(items) => items.iter_mut().for_each(drop_nul),
@@ -274,7 +274,7 @@ pub(super) fn drop_nul(value: &mut Value) {
 
 /// Whether a question asks the member to type a password, a card number or
 /// a code into the answer.
-pub(super) fn asks_for_secret(text: &str) -> bool {
+pub fn asks_for_secret(text: &str) -> bool {
     static SECRET: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?i)\b(pass(word|code|phrase|wort)s?|pin( code| number)?|cvv|cvc|otp|2fa|iban|card (number|details)|expiry date|security (code|answer|number)|one[- ]time|(verification|confirmation|authentication|login|sign-?in|sms|6[- ]digit|six[- ]digit) code)\b",
