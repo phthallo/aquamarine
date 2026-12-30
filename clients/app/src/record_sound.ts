@@ -24,8 +24,9 @@ export function createRecorder() {
   const [seconds, setSeconds] = createSignal<number | null>(null);
   let stopNow: (() => void) | null = null;
 
-  // `save` gets what was recorded, whatever ended it.
-  async function start(save: (file: File) => void) {
+  // `save` gets what was recorded, whatever ended it. `recordings` lists it
+  // until then.
+  async function start(save: (file: File) => void, recordings: Set<string>) {
     if (stopNow) return;
     let left = false;
     stopNow = () => { left = true; };
@@ -53,6 +54,8 @@ export function createRecorder() {
       release();
       return notice({ kind: "failed", text: "Couldn't record. Try again." });
     }
+    const id = crypto.randomUUID();
+    recordings.add(id);
     const parts: Blob[] = [];
     let size = 0;
     const now = new Date();
@@ -76,6 +79,7 @@ export function createRecorder() {
       stopNow = null;
       const stamp = `${now.getFullYear()}${[now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join("")}`;
       if (parts.length) save(new File(parts, `Recording ${stamp}.${ending}`, { type: type.split(";")[0]! }));
+      recordings.delete(id);
     };
     stopNow = stop;
     setSeconds(0);

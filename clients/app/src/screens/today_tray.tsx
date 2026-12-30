@@ -806,7 +806,7 @@ export function DayTray(props: {
           </>)}
           tools={<>
             <Show when={!answering()}><Suspense fallback={<IconButton label="Attach" class="composer-tool" disabled><Plus size={16} aria-hidden="true" /></IconButton>}>
-              <FileTools keep={box().pieces[1]} focusBox={() => input.focus()} />
+              <FileTools box={box()} focusBox={() => input.focus()} />
             </Suspense></Show>
             {/* The ask entry, in place of the round button that floated over the box. */}
             <Show when={aiOn() && !answering() && !hasPieces()}>

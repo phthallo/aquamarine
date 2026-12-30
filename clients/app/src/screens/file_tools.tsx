@@ -1,10 +1,11 @@
 // The menu at the start of the write box that adds a file to it. The file
 // pickers stay outside the menu, which unmounts when it closes.
-import { createEffect, For, on, onCleanup, onMount, Show, type Setter } from "solid-js";
+import { createEffect, For, on, onCleanup, onMount, Show } from "solid-js";
 import { AudioLines, Camera, ImagePlus, Paperclip, Plus, Square, Video } from "lucide-solid";
 import { setAskMode } from "../ask_mode";
-import { newPiece, type Piece } from "../capture_kinds";
+import { newPiece } from "../capture_kinds";
 import { canRecordSound, createRecorder } from "../record_sound";
+import type { TrayDraft } from "../tray_draft";
 import { Button } from "../ui/button";
 import { loadPieces } from "../ui/composer";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -13,9 +14,8 @@ import { IconButton } from "../ui/icon-button";
 
 const RECORD_SOUND = "Record sound";
 
-// `keep` adds to the files of the box now open. A recording goes to the box it
-// was started in.
-export default function FileTools(props: { keep: Setter<Piece[]>; focusBox: () => void }) {
+// `box` is the box now open. A recording goes to the box it was started in.
+export default function FileTools(props: { box: TrayDraft; focusBox: () => void }) {
   const tools = [
     { label: "Take photo", icon: Camera, accept: "image/*", capture: "environment" as const },
     // Only phones have `capture`. Elsewhere this would open a list of files.
@@ -26,16 +26,16 @@ export default function FileTools(props: { keep: Setter<Piece[]>; focusBox: () =
   ];
   const pickers = new Map<string, HTMLInputElement>();
   const { seconds, start, stop } = createRecorder();
-  const add = (keep: Setter<Piece[]>, files: File[]) => {
+  const add = (box: TrayDraft, files: File[]) => {
     setAskMode(false);
-    keep((list) => [...list, ...files.map(newPiece)]);
+    box.pieces[1]((list) => [...list, ...files.map(newPiece)]);
   };
   const record = () => {
-    const { keep } = props;
-    void start((file) => add(keep, [file]));
+    const { box } = props;
+    void start((file) => add(box, [file]), box.recordings);
   };
   // The person left the box: nothing may listen any more.
-  createEffect(on(() => props.keep, stop, { defer: true }));
+  createEffect(on(() => props.box, stop, { defer: true }));
   const hidden = () => { if (document.hidden) stop(); };
   document.addEventListener("visibilitychange", hidden);
   onCleanup(() => {
@@ -58,7 +58,7 @@ export default function FileTools(props: { keep: Setter<Piece[]>; focusBox: () =
     <span class="sr-only" role="status">{seconds() != null ? "Recording" : ""}</span>
     <For each={tools.filter((t) => t.label !== RECORD_SOUND)}>{(t) => (
       <input ref={(el) => pickers.set(t.label, el)} type="file" hidden accept={t.accept} capture={t.capture} multiple={!t.capture} aria-label={t.label}
-        onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; if (files.length) add(props.keep, files); props.focusBox(); }} />
+        onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; if (files.length) add(props.box, files); props.focusBox(); }} />
     )}</For>
   </>);
 }
