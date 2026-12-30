@@ -1583,7 +1583,9 @@ function propDate(value: string) {
 function Reader(props: { store: Store; body: string; proseRef: (el: HTMLElement | null) => void; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; openFile: (name: string) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body)).filter(([k, v]) => v.trim() && k !== "untrusted");
-  const html = () => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
+  // A memo, so that a change elsewhere doesn't draw the note again and stop a
+  // video that plays in it.
+  const html = createMemo(() => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); });
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
   const drawn = (el: HTMLDivElement) => { prose = el; fitTables(el); props.proseRef(el); };
@@ -1593,8 +1595,8 @@ function Reader(props: { store: Store; body: string; proseRef: (el: HTMLElement 
     const image = (e.target as HTMLElement).closest<HTMLElement>("img[data-attachment]");
     if (image && !image.closest("a")) return props.openFile(image.dataset.attachment!);
     const link = (e.target as HTMLElement).closest("a");
-    // Footnotes and their back links go on to the shell's handler (app_links.ts).
-    if (!link || /^#fn(ref)?-/.test(link.getAttribute("href") || "")) return;
+    // Videos, sounds, footnotes and their back links go on to the shell's handler (app_links.ts).
+    if (!link || link.dataset.media || /^#fn(ref)?-/.test(link.getAttribute("href") || "")) return;
     // So does a link the browser is to open in a new tab or window. A missing
     // note has no address yet, so it opens here.
     if ((e.ctrlKey || e.metaKey || e.shiftKey) && !inTauri() && link.dataset.wiki != null && props.store.linkTarget(link.dataset.wiki)) return;
@@ -1606,11 +1608,10 @@ function Reader(props: { store: Store; body: string; proseRef: (el: HTMLElement 
   }
   // The label saved in the note is what other apps show; here a reference
   // shows its record's current name, or that the record cannot be read.
-  createEffect(on(html, () => {
+  createEffect(on(() => (store(), html()), () => {
     for (const link of prose?.querySelectorAll<HTMLAnchorElement>("a.ref") || []) {
       const ref = parseAnyRef(`aquamarine:${link.dataset.ref}`);
-      const saved = link.textContent || "";
-      link.dataset.label = saved;
+      const saved = link.dataset.label ??= link.textContent || "";
       if (ref) fillPill(link, savedPill(props.store, ref.extensionId, ref.recordId, saved), saved);
       const shown = ref ? referencePill(props.store, ref.extensionId, ref.recordId, saved) : Promise.resolve(null);
       shown.then((pill) => {

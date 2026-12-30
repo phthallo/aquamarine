@@ -20,7 +20,9 @@ import { keptPosition } from "./kept_position";
 import { fillPill } from "../ui/record_card";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
-import { namesFile, namesImage } from "../markdown";
+import { namesFile, namesImage, type AttachmentLookup } from "../markdown";
+import { namesMedia } from "../capture_kinds";
+import { EmbedMediaView } from "./media_view";
 import { linkText, pathLinkName } from "../note_links";
 import { calloutType, draftHash } from "../callout";
 import { noteShortcut } from "../shortcuts";
@@ -408,6 +410,8 @@ export interface RichOptions {
   watchFiles?: ((fn: () => void) => () => void) | undefined;
   // The file's upload from this device, while it goes up or after it failed.
   uploadState?: ((name: string) => { error: string | null } | null) | undefined;
+  // For the length and picture of an embedded video or sound.
+  lookupFile?: AttachmentLookup | undefined;
   // The box the editor scrolls in, as a canvas card's: the caret is kept in
   // its view and the page around it is not scrolled.
   scroller?: (() => HTMLElement | null | undefined) | undefined;
@@ -917,7 +921,9 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
         wikilink: (node: Node, v: EditorView, getPos: () => number | undefined) => {
           const raw = String(node.attrs.raw);
           const source = { imageUrl: options.imageUrl!, watch: options.watchFiles, uploadState: options.uploadState };
-          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedImageView(node, v, getPos, source) : (undefined as unknown as NodeView);
+          if (raw.startsWith("!") && namesImage(wikiTarget(raw))) return new EmbedImageView(node, v, getPos, source);
+          if (raw.startsWith("!") && options.lookupFile && namesMedia(wikiTarget(raw))) return new EmbedMediaView(node, options.lookupFile, source);
+          return undefined as unknown as NodeView;
         }
       } : {})
     },

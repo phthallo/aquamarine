@@ -10,7 +10,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde::Deserialize;
@@ -55,6 +55,7 @@ pub fn router() -> Router<AppState> {
                 .delete(destroy)
                 .layer(DefaultBodyLimit::disable()),
         )
+        .route("/attachments/{id}/preview", put(set_preview))
         .route("/attachments/{id}/versions", get(versions))
         .route("/attachments/{id}/versions/{version_id}", get(show_version))
         .route(
@@ -64,7 +65,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub(crate) const COLUMNS: &str = "id, name, content_type, size, sha256, sealed, key_version, \
-                                  ciphertext, created_by, created_at, replaced_at";
+                                  ciphertext, preview, created_by, created_at, replaced_at";
 
 /// Earlier versions kept per attachment; the oldest goes when a new one
 /// would pass it.
@@ -74,6 +75,8 @@ const VERSION_COLUMNS: &str = "id, content_type, size, sha256, sealed, key_versi
                                created_by, saved_at, created_at";
 
 const MAX_NAME_CHARS: usize = 200;
+/// In base64.
+const MAX_PICTURE_BYTES: usize = 8 * 1024;
 const OCTET_STREAM: &str = "application/octet-stream";
 
 /// Raster images a browser shows without running anything in them. SVG is
@@ -150,7 +153,7 @@ pub(crate) async fn public_image(
     }
     sqlx::query(
         "SELECT a.id, a.name, v.content_type, v.size, v.sha256, v.sealed, v.key_version, \
-         v.ciphertext, v.created_by, v.created_at, NULL::timestamp AS replaced_at \
+         v.ciphertext, v.preview, v.created_by, v.created_at, NULL::timestamp AS replaced_at \
          FROM attachment_versions v JOIN attachments a ON a.id = v.attachment_id \
          WHERE a.account_id = $1 AND a.id = $2 AND NOT a.sealed AND NOT v.sealed \
          AND v.content_type = ANY($3) AND v.saved_at <= $4 AND v.created_at > $4 \
@@ -196,6 +199,9 @@ pub(crate) fn json(row: &PgRow, zone: Tz) -> Result<Value, sqlx::Error> {
     if sealed {
         out["ciphertext"] = json!(row.try_get::<Option<String>, _>("ciphertext")?);
         out["key_version"] = json!(row.try_get::<Option<i32>, _>("key_version")?);
+    }
+    if let Some(preview) = row.try_get::<Option<Value>, _>("preview")? {
+        out["preview"] = preview;
     }
     Ok(out)
 }
@@ -492,6 +498,96 @@ struct NewVersion {
     key_version: Option<i32>,
 }
 
+/// `seconds` and `picture`, a base64 JPEG: the length and look of a video or a
+/// sound, made on the device. A sealed file's stay in its ciphertext, so any
+/// sent beside it are refused.
+fn preview(
+    seconds: Option<f64>,
+    picture: Option<&str>,
+    sealed: bool,
+) -> Result<Option<Value>, ApiError> {
+    if seconds.is_none() && picture.is_none() {
+        return Ok(None);
+    }
+    let base64 = |b: u8| b.is_ascii_alphanumeric() || b"+/=".contains(&b);
+    if sealed
+        || seconds.is_some_and(|s| !s.is_finite() || s < 0.0)
+        || picture.is_some_and(|p| p.len() > MAX_PICTURE_BYTES || !p.bytes().all(base64))
+    {
+        return Err(params::invalid(&["Seconds or picture is not valid".into()]));
+    }
+    let mut kept = json!({});
+    if let Some(seconds) = seconds {
+        kept["seconds"] = json!(seconds);
+    }
+    if let Some(picture) = picture {
+        kept["picture"] = json!(picture);
+    }
+    Ok(Some(kept))
+}
+
+#[derive(Deserialize)]
+struct NewPreview {
+    sha256: String,
+    seconds: Option<f64>,
+    picture: Option<String>,
+    ciphertext: Option<String>,
+    key_version: Option<i32>,
+}
+
+/// `PUT /attachments/:id/preview`: the length and look of the bytes with this
+/// `sha256`, sent in the body, as proxies log addresses. For a sealed file,
+/// `ciphertext` and `key_version`: its details sealed again with them inside.
+/// 404 when the file holds other bytes by now, whose key would be another.
+async fn set_preview(
+    ctx: AttachmentCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    axum::Json(new): axum::Json<NewPreview>,
+) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let id = path_id(&id)?;
+    let ciphertext = new.ciphertext.as_deref();
+    let kept = preview(new.seconds, new.picture.as_deref(), ciphertext.is_some())?;
+    let mut tx = state.pool.begin().await?;
+    if let Some(ciphertext) = ciphertext {
+        let version = new.key_version.ok_or_else(params::bad_request)?;
+        let current = sealed::current_version(&mut tx, account, "pages").await?;
+        if let Some(problem) = sealed::ciphertext_problem("pages", current, ciphertext, version)? {
+            return Err(params::invalid(&[problem]));
+        }
+    }
+    sealed::match_current_key(
+        &mut tx,
+        account,
+        "pages",
+        ciphertext,
+        new.key_version,
+        false,
+    )
+    .await?;
+    let row = sqlx::query(&format!(
+        "UPDATE attachments SET preview = $4, ciphertext = $5, key_version = $6 \
+         WHERE account_id = $1 AND id = $2 AND sha256 = $3 AND sealed = ($5 IS NOT NULL) \
+         RETURNING {COLUMNS}"
+    ))
+    .bind(account)
+    .bind(id)
+    .bind(&new.sha256)
+    .bind(kept)
+    .bind(ciphertext)
+    .bind(ciphertext.and(new.key_version))
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let mut changes = Changes::new(account);
+    changes.updated("Attachment", id);
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(axum::Json(json(&row, ctx.zone)?).into_response())
+}
+
 /// The `version=<uuid>` the device names, so a retry after a lost answer
 /// finds the version it already made.
 fn version_param(upload: &NewVersion) -> Result<Uuid, ApiError> {
@@ -686,7 +782,7 @@ async fn save_version(
     keep_version(&mut tx, id, version, now).await?;
     let row = sqlx::query(&format!(
         "UPDATE attachments SET content_type = $2, size = $3, sha256 = $4, ciphertext = $5, \
-         key_version = $6, created_by = $7, replaced_at = $8 WHERE id = $1 RETURNING {COLUMNS}"
+         key_version = $6, created_by = $7, replaced_at = $8, preview = NULL WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(id)
     .bind(content_type)
@@ -717,8 +813,8 @@ async fn keep_version(
 ) -> Result<(), ApiError> {
     let kept = sqlx::query(
         "INSERT INTO attachment_versions (id, account_id, attachment_id, content_type, size, \
-         sha256, sealed, key_version, ciphertext, created_by, saved_at, created_at) \
-         SELECT $2, account_id, id, content_type, size, sha256, sealed, key_version, ciphertext, \
+         sha256, sealed, key_version, ciphertext, preview, created_by, saved_at, created_at) \
+         SELECT $2, account_id, id, content_type, size, sha256, sealed, key_version, ciphertext, preview, \
          created_by, COALESCE(replaced_at, created_at), $3 FROM attachments WHERE id = $1 \
          ON CONFLICT (id) DO NOTHING",
     )
@@ -873,7 +969,7 @@ async fn restore(
     keep_version(&mut tx, id, version, now).await?;
     let row = sqlx::query(&format!(
         "UPDATE attachments a SET content_type = v.content_type, size = v.size, \
-         sha256 = v.sha256, ciphertext = v.ciphertext, key_version = v.key_version, \
+         sha256 = v.sha256, ciphertext = v.ciphertext, key_version = v.key_version, preview = v.preview, \
          created_by = v.created_by, replaced_at = $3 FROM attachment_versions v \
          WHERE a.id = $1 AND v.id = $2 RETURNING {}",
         COLUMNS

@@ -1,6 +1,6 @@
 import type { Node } from "prosemirror-model";
 import { Plugin } from "prosemirror-state";
-import { Decoration, DecorationSet, type NodeView } from "prosemirror-view";
+import { Decoration, DecorationSet, type NodeView, type NodeViewConstructor } from "prosemirror-view";
 import { schema } from "./markdown_doc";
 
 // Footnotes numbered as read mode and published pages number them: a label
@@ -102,6 +102,13 @@ class DefView implements NodeView {
   }
 }
 
+// The same for every state: with others, a new state draws the whole note
+// again, which stops a video that plays in it.
+const nodeViews: Record<string, NodeViewConstructor> = {
+  footnote_ref: (node, _view, _getPos, decorations) => new RefView(node, decorations),
+  footnote_def: (node, _view, _getPos, decorations) => new DefView(node, decorations)
+};
+
 export function footnotes() {
   return new Plugin<DecorationSet>({
     state: {
@@ -110,10 +117,7 @@ export function footnotes() {
     },
     props: {
       decorations(state) { return this.getState(state); },
-      nodeViews: {
-        footnote_ref: (node, _view, _getPos, decorations) => new RefView(node, decorations),
-        footnote_def: (node, _view, _getPos, decorations) => new DefView(node, decorations)
-      }
+      nodeViews
     }
   });
 }

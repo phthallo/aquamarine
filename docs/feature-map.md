@@ -208,8 +208,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [handwriting](behaviour/notes/handwriting.md).
 - **Proof:** `cargo test -p aquamarine-core ink::`; contract cases `ink/groups`, `ink/invalid`, `ink/scopes`, `ink/changes`, `ink/follows-its-target`, `ink/sealed`, `ink/boxes`, `ink/box-fields`, `ink/box-scopes`, `ink/calendar-sealed`; `ink.test.ts`, `ink_boxes.test.ts`.
 
-### File viewer, PDF highlights, file history, image annotation
-- **Reach:** a PDF or image link or embed in a note (click in read mode, Ctrl+click in the editor), or a file card on a canvas. The viewer's header has New version, History, and Highlights (PDF) or Annotate (image).
+### File viewer, PDF highlights, video and sound, file history, image annotation
+- **Reach:** a PDF, image, video or sound link or embed in a note (click in read mode, Ctrl+click in the editor), or a file card on a canvas. The viewer's header has New version, History, and Highlights (PDF) or Annotate (image).
 - **Route:** none; a dialog over the note or canvas (`screens/file_view.tsx`, `screens/attachment_history.tsx`, `pdf/`, `canvas/annotate.ts`). Highlights are records of the Highlights extension (`community/highlights`).
 - **Behaviour:** [files](behaviour/notes/files.md).
 - **Proof:** contract cases `attachments/versions-keep-earlier-bytes`, `sealed/pdf-versions-and-highlights-stay-sealed`; `attachments.test.ts` "seals a new version of a sealed file …"; `pdf_highlights.test.ts`.

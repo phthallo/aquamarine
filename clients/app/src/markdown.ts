@@ -1,5 +1,6 @@
 import { Lexer, marked, type Token } from "marked";
 import { linkText, pathLinkName } from "./note_links";
+import type { MediaPreview } from "./types";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
 // %%comments%%, footnotes, #tags and > [!type] callouts on top of GitHub
@@ -397,7 +398,7 @@ function withMarks(text: string, code: Range[]) {
 
 // A file stored in the workspace: `url` is where its bytes are on this
 // device, null until they are loaded.
-export type AttachmentLookup = (name: string) => { name: string; url: string | null; size?: number } | null;
+export type AttachmentLookup = (name: string) => { name: string; url: string | null; size?: number; type?: string; preview?: MediaPreview | undefined } | null;
 
 // "19 KB", as a file manager shows a size.
 export function fileSize(bytes: number) {

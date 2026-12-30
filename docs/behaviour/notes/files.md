@@ -1,10 +1,10 @@
-# Files: PDFs, images, versions and annotation
+# Files: PDFs, images, videos, sounds, versions and annotation
 
 ## Summary
 
 A PDF or an image attached to a note or a canvas opens in the file viewer, a dialog over the app. A PDF shows its pages, and text selected on a page can be highlighted; each highlight keeps the passage it marks, so it still finds that passage in a new version of the file. Any file can get a new version under the same name, and its earlier versions stay in "History", where one can be compared with the current file and restored. An image can be annotated: "Annotate" makes a canvas drawn over the image, to write on with the pen and put cards on.
 
-Other files download as before.
+A video or a sound plays in the note that embeds it, and in the viewer. Other files download.
 
 ## The simple case
 
@@ -17,10 +17,18 @@ A week later the author sends a corrected paper. The user opens `paper.pdf`, cho
 - In read mode, a click on a link to a stored file, or on an embedded image, opens it (`clients/app/src/screens/pages.tsx`, `Reader`, `click`).
 - In the editor, Ctrl+click (Cmd+click on macOS) on a file link or an embedded file opens it (`clients/app/src/editor/rich.ts`, `handleClickOn`). An embedded file that is not stored does nothing, and is never made into a note.
 - On a canvas, the name on a file card, or Enter or a double-click on the card, opens it (`clients/app/src/canvas/cards/index.tsx`, `FileCard`; `clients/app/src/canvas/canvas_page.tsx`, `open`).
-- A PDF (by type `application/pdf` or a `.pdf` name) or an image opens in the viewer; any other file downloads (`clients/app/src/screens/file_view.tsx`, `openFile`).
+- A PDF (by type `application/pdf` or a `.pdf` name), an image, a video or a sound opens in the viewer; any other file downloads (`clients/app/src/screens/file_view.tsx`, `openFile`).
 - The viewer and pdf.js load only when a file opens, so they add nothing to the app's start.
 
-The header holds the file name and the actions. For a PDF: "Zoom out" and "Zoom in" as icon buttons around the zoom level (such as "100%"), then "Highlights" (shows or hides the list) and "History". For an image: "Annotate" and "History". "New version", "Download" and "Add to Saved" ([Saved](../extensions/saved.md)) are in the "More file actions" menu; the last is left out where the person turned Saved off. In a narrow window, "History" moves into that menu when it stops fitting. Escape, a click outside or the close button shuts the viewer.
+The header holds the file name and the actions. For a PDF: "Zoom out" and "Zoom in" as icon buttons around the zoom level (such as "100%"), then "Highlights" (shows or hides the list) and "History". For an image: "Annotate" and "History". For a video or a sound: "History". "New version", "Download" and "Add to Saved" ([Saved](../extensions/saved.md)) are in the "More file actions" menu; the last is left out where the person turned Saved off. In a narrow window, "History" moves into that menu when it stops fitting. Escape, a click outside or the close button shuts the viewer.
+
+## Videos and sounds
+
+- `![[clip.mp4]]` shows as a card: a video's picture with its length, or a name and a length (`clients/app/src/media_card.ts`). A press loads the whole file, opens it on this device and plays it in the card's place with the browser's own controls (`clients/app/src/ui/media_player.tsx`). Nothing is loaded before that. A file that can't be loaded says "Couldn't open <name>. Try again."
+- The picture, at most 160 px and 4,000 base64 characters, and the length are made on the device that adds the file, before the upload (`clients/app/src/media_preview.ts`). They go up after the file, in the body of a request of their own. Where notes are encrypted they are sealed with the file's name. A file added before 31 December 2026, by another program from a format that the browser can't read or on a server from before that date has none, and shows by name.
+- A file that this browser can't play, such as an HEVC video in some browsers, reads "This file can't be played here" with "Download".
+- `<video>` and `<audio>` written in a note's HTML are removed, and a published note reads "File not available" in place of one.
+- The Android app has no full-screen button.
 
 ## Reading a PDF
 
