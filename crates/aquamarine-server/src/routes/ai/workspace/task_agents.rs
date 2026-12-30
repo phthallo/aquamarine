@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use super::super::changes_since::{self, From};
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
 use crate::routes::identity::{RECORD_SHOWN, standing};
@@ -66,8 +67,13 @@ const FOLLOW_UPS_MAX: i64 = 20;
 /// Notes edited this recently are still being written: Commitment catcher
 /// waits for them.
 const SETTLE_MINUTES: i64 = 2;
-/// How far back Commitment catcher reads, a little over its hourly start.
+/// How far back Commitment catcher always reads, as the person whom a line
+/// promises something to can be added to People after it. It reads no less than
+/// the notes changed since its last good run.
 const COMMITMENT_HOURS: i64 = 25;
+const COMMITMENT_NOTES: i64 = 200;
+/// Its place among those of `changes_since`.
+const COMMITMENTS: &str = "commitment";
 /// The most tasks one Commitment catcher run drafts.
 const COMMITMENTS_MAX: usize = 10;
 
@@ -93,7 +99,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
         ),
         (
             FIND_COMMITMENTS,
-            "Find lines in notes you edited in the last day that promise something to someone in People (\"I'll send Maya the budget by Friday\"), and add a task for each, linked to the person.",
+            "Find lines in notes you edited since the last run that promise something to someone in People (\"I'll send Maya the budget by Friday\"), and add a task for each, linked to the person.",
         ),
         (
             FOLLOW_UPS,
@@ -504,7 +510,7 @@ fn line_hash(page: Uuid, line: &str) -> String {
 }
 
 /// G23: drafts a task for each line of the member's notes, edited in the
-/// last day and not in the last 2 minutes, that promises something to one
+/// last day, or since the last good run, and not in the last 2 minutes, that promises something to one
 /// person in People. The task quotes the promise (`source_text`), so it shows
 /// as a suggestion on that line, and links the person. A line is read once.
 async fn find_commitments(
@@ -513,7 +519,7 @@ async fn find_commitments(
     saves: bool,
     ws: &Ws,
 ) -> Result<Result<String, String>, ApiError> {
-    let (_, user, account) = by;
+    let (run, user, account) = by;
     let now = time::now();
     let mut conn = pool.acquire().await?;
     if sealed::current_version(&mut conn, account, "pages")
@@ -530,17 +536,34 @@ async fn find_commitments(
     }
     // pages.rs leaves `edited_by` empty in a workspace of one: there, every
     // note is the member's.
+    let since = match changes_since::from(&mut conn, run, COMMITMENTS).await? {
+        From::Change(id) => Some(id),
+        From::First | From::TooOld => None,
+    };
+    // A note still being written is read once it has settled.
+    let settled = now - TimeDelta::minutes(SETTLE_MINUTES);
+    let until: Option<i64> = sqlx::query_scalar(
+        "SELECT max(id) FROM changes WHERE account_id = $1 AND created_at <= $2",
+    )
+    .bind(account)
+    .bind(settled)
+    .fetch_one(&mut *conn)
+    .await?;
     let notes: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, body FROM pages WHERE account_id = $1 \
          AND (edited_by = $2 OR (edited_by IS NULL \
            AND (SELECT count(*) FROM memberships WHERE account_id = $1) = 1)) AND kind = 'page' \
          AND NOT template AND archived_at IS NULL AND ciphertext IS NULL \
-         AND updated_at >= $3 AND updated_at <= $4 ORDER BY updated_at DESC LIMIT 200",
+         AND (updated_at >= $3 OR id IN (SELECT record_id FROM changes \
+           WHERE account_id = $1 AND record_type = 'Page' AND id > $5)) \
+         AND updated_at <= $4 ORDER BY updated_at DESC LIMIT $6",
     )
     .bind(account)
     .bind(user)
     .bind(now - TimeDelta::hours(COMMITMENT_HOURS))
-    .bind(now - TimeDelta::minutes(SETTLE_MINUTES))
+    .bind(settled)
+    .bind(since)
+    .bind(COMMITMENT_NOTES)
     .fetch_all(&mut *conn)
     .await?;
     let Some(create) = own_tool(&mut conn, account, "tasks_create").await? else {
@@ -548,6 +571,7 @@ async fn find_commitments(
     };
     let today = time::today(ws.zone);
     let mut drafted = 0;
+    let mut all = (notes.len() as i64) < COMMITMENT_NOTES;
     'notes: for (page, body) in &notes {
         for line in commitments::lines(body) {
             let Some(found) = commitments::find(line, &people, today, ws.date_order) else {
@@ -597,9 +621,13 @@ async fn find_commitments(
                 drafted += 1;
             }
             if drafted == COMMITMENTS_MAX {
+                all = false;
                 break 'notes;
             }
         }
+    }
+    if let Some(until) = until.filter(|_| all) {
+        changes_since::reached(&mut conn, run, COMMITMENTS, Some(until)).await?;
     }
     Ok(Ok(match drafted {
         0 => "No new promises.".to_string(),

@@ -53,8 +53,8 @@ use super::workspace::found::conversations;
 use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
-    actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
-    meeting_notes, member_memory, member_rules, near_tasks, relied, same_section, servers,
+    actions, ask, changes_since, executor, existing_records, extension_tools, fixed_step, left_off,
+    mail, meeting_notes, member_memory, member_rules, near_tasks, relied, same_section, servers,
     sign_in_offer, step, whats_new, workspace,
 };
 use crate::ai_hours::Hours;
@@ -1240,6 +1240,7 @@ async fn end(
         }
         workflows::ended(&mut tx, id).await?;
         whats_new::ended(&mut tx, id).await?;
+        changes_since::ended(&mut tx, id).await?;
     }
     let followed = if finished && status == RunStatus::Done {
         journal_runs::ended(&mut tx, id).await?
@@ -1990,6 +1991,10 @@ async fn prepare(
     }
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
+    }
+    let repeats = unattended && run.workflow_id.is_some() && !run.context.contains_key("replay");
+    if repeats && !from_meeting && !for_goals {
+        tools.reading_changes();
     }
     if !from_meeting
         && !for_goals
@@ -4700,6 +4705,20 @@ async fn handle(
     }
     if let Some(refused) = tool.input_refused(&input) {
         return Ok(result(&call.id, refused, true));
+    }
+    if tool.server.is_none() && tool.name == changes_since::TOOL {
+        let (text, error) = changes_since::answer(conn, ws, run.id, tools, &input).await?;
+        if workspace::reads_clip(&text) {
+            tools.read_outside(Outside::elsewhere());
+        }
+        return Ok(result(&call.id, text, error));
+    }
+    if tool.server.is_none()
+        && tool.name == "notes_questions"
+        && tools.find(changes_since::TOOL).is_some()
+    {
+        let answer = workspace::research::new_questions(conn, ws, run.id, tools).await?;
+        return Ok(result(&call.id, answer.to_string(), false));
     }
     if !tool.write && !asks_first {
         if tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
