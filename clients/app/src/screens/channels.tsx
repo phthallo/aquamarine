@@ -12,7 +12,7 @@ import { COARSE, useMedia } from "~/ui/responsive";
 import { Tabs } from "~/ui/tabs";
 import { WhoPicture, WhoStack } from "~/ui/who";
 import { channelPanel } from "../channel_panel";
-import { channelsOf, GENERAL, MAX_CHARS, type Author, type Channel, type Channels, type Mentionable, type Message, type MessageTask, type Question, type Row, type Unsent, type Waiting, type WaitingAgent } from "../channels";
+import { channelsOf, GENERAL, MAX_CHARS, type Author, type Brief, type Channel, type Channels, type Mentionable, type Message, type MessageTask, type Question, type Row, type Unsent, type Waiting, type WaitingAgent } from "../channels";
 import { claimOf, timeOf, watchClaims } from "../claims";
 import { followBottom } from "../follow_bottom";
 import { dayLabel } from "../format";
@@ -29,7 +29,7 @@ import { CaretMenu, stepIndex } from "./caret_menu";
 import { askWord, QuestionCard, standingFrom, WhereItStands } from "./channel_question";
 import { LoadState } from "./load_state";
 import type { Nav } from "./shell";
-import { moveWithUndo, TaskViews } from "./views";
+import { GivenLine, moveWithUndo, TaskViews } from "./views";
 import "../styles/channels.css";
 
 const ARCHIVED = "This project is archived, so its channel is read only.";
@@ -314,6 +314,7 @@ function TaskHead(props: { store: Store; nav: Nav; task: MessageTask; known: Tas
           </div>
         </>
       )}</Show>
+      <GivenLine store={props.store} task={props.task.id} />
     </div>
   );
 }
@@ -421,7 +422,7 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
     const added = last && now[0] ? now.filter((r) => r.number > last.number).map((r) => r.message[0]()) : [];
     const others = added.filter((m) => !own(store(), m));
     if (others.length) {
-      setSaid(others.length > 1 ? `${others.length} new messages` : `${nameWithKind(others[0]!.author)}: ${others[0]!.text}`);
+      setSaid(others.length > 1 ? `${others.length} new messages` : `${nameWithKind(others[0]!.author)}: ${others[0]!.brief?.goal ?? others[0]!.text}`);
       if (!follow.atBottom()) setUnseen(true);
     }
     follow.reveal(!before?.length);
@@ -499,8 +500,10 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
           </Show>
         </header>
         <Show when={question()} fallback={
-          // A choice is the asking agent's words, so it is only text.
-          <Show when={props.message.picked} fallback={<Text text={props.message.text} names={props.message.mentions} />}><p class="message-text prose">{props.message.text}</p></Show>
+          <Show when={props.message.brief} fallback={
+            // A choice is the asking agent's words, so it is only text.
+            <Show when={props.message.picked} fallback={<Text text={props.message.text} names={props.message.mentions} />}><p class="message-text prose">{props.message.text}</p></Show>
+          }>{(brief) => <BriefView brief={brief()} short={!!props.onThread} />}</Show>
         }>{(question) => <QuestionCard store={props.store} channels={props.channels} question={question()} inThread={!props.onThread} onReply={() => props.onReply(question())} />}</Show>
         <Show when={props.onThread && props.message.task}>{(task) => (
           <Chip size="md" class="message-task" onClick={() => props.onThread!(task().id)}>
@@ -514,6 +517,21 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
         )}</Show>
       </div>
     </article>
+  );
+}
+
+// What an orchestrator gave an agent to do, as plain text: the chat has the goal,
+// the task's thread all of it.
+function BriefView(props: { brief: Brief; short: boolean }) {
+  return (
+    <Show when={!props.short} fallback={<p class="message-text prose as-text">{props.brief.goal}</p>}>
+      <div class="message-text prose message-brief">
+        <p>Given to {props.brief.agent}</p>
+        <dl>
+          <For each={[["Goal", props.brief.goal], ["Settled", props.brief.settled], ["How to check", props.brief.check], ["When to ask", props.brief.stop]] as const}>{([label, text]) => <><dt>{label}</dt><dd class="as-text">{text}</dd></>}</For>
+        </dl>
+      </div>
+    </Show>
   );
 }
 

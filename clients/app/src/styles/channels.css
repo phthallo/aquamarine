@@ -53,6 +53,12 @@
 .message-text pre { overflow-wrap: normal; }
 .message-text td, .message-text th { overflow-wrap: normal; }
 .message-text .as-written { white-space: pre-wrap; }
+.message-text.as-text, .message-text .as-text { white-space: pre-wrap; }
+.message-brief > p { font-weight: 600; }
+.message-brief > dl { margin: 0; }
+.message-brief dt { font-size: var(--text-sm); color: var(--ink-3); }
+.message-brief dd { margin: 0 0 8px; }
+.message-brief dd:last-child { margin-bottom: 0; }
 .message-text .mention { font-weight: 600; }
 .chip.message-task { display: flex; width: fit-content; min-height: 28px; margin-top: 8px; gap: 8px; border-radius: var(--radius); font-size: var(--text-base); }
 .message-column { flex: none; color: var(--ink-3); }
@@ -89,6 +95,7 @@
 .thread-task .open-task:hover { text-decoration: underline; }
 .thread-fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .thread-fields > .member-picker { max-width: 100%; }
+.thread-task > .claim { margin-top: 8px; font-size: var(--text-sm); }
 
 /* With no room for both, the thread covers the chat. */
 @media (max-width: 999.98px) {

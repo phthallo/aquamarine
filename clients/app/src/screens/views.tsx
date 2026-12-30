@@ -8,7 +8,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
 import { attempt, finishTask, saveWithUndo } from "../notify";
-import { claimOf, silentSince, watchClaims } from "../claims";
+import { claimOf, givenOf, silentSince, watchClaims } from "../claims";
 import { plainText } from "../markdown";
 import { WhoPicture } from "~/ui/who";
 import { openJournalEntry } from "../journal_link";
@@ -78,11 +78,12 @@ export interface TaskViewsApi {
 export const moveWithUndo = (store: Store, task: Task, patch: Patch) =>
   saveWithUndo(store, task, patch, (fields) => applyMove(store, store.tasks.get(store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`);
 
-// The agent that has a task, under what it last reported.
+// The agent that has a task, under what it last reported, or whom the task was
+// given to.
 function ClaimLine(props: { store: Store; task: Task }) {
   const now = useNow();
   return (
-    <Show when={claimOf(props.task.id)}>{(claim) => {
+    <Show when={claimOf(props.task.id)} fallback={<GivenLine store={props.store} task={props.task.id} />}>{(claim) => {
       const said = () => silentSince(claim(), props.store, now()) ?? (claim().report ?? "").split("\n").filter((l) => !/^\s*(\||```)/.test(l)).map(plainText).filter(Boolean).join(" ");
       return (
         <div class="claim">
@@ -91,6 +92,15 @@ function ClaimLine(props: { store: Store; task: Task }) {
         </div>
       );
     }}</Show>
+  );
+}
+
+export function GivenLine(props: { store: Store; task: string }) {
+  const store = useStore(props.store);
+  return (
+    <Show when={givenOf(props.task, store())}>{(given) => (
+      <div class="claim"><span class="claim-agent"><WhoPicture name={given().agent} agent size="sm" /><span>{given().text}</span></span></div>
+    )}</Show>
   );
 }
 
@@ -357,7 +367,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         onAdd={(patch) => props.nav.newTask(patch)}
         onNavigate={setAnchor}
         cardExtra={(task) => <><Show when={shownView() === "kanban"}><ClaimLine store={props.store} task={task} /></Show><TaskChanges store={props.store} task={task} /></>}
-        agentOf={(task) => claimOf(task.id)?.agent}
+        agentOf={(task) => claimOf(task.id)?.agent ?? givenOf(task.id, store())?.text}
         opened={props.opened}
         cardNotice={(task) => <DraftNotice store={props.store} id={task.id} />}
         pageTitle={(id) => store().pages.get(id)?.title}
