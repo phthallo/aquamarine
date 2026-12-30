@@ -160,10 +160,10 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: 
   return (
     <Show when={rows().length} fallback={<Show when={filterActive(props.filter)} fallback={<WidgetEmpty text="No open tasks" />}><NothingMatches words={normalizeFilter(props.filter).text} filters={filterActive({ ...normalizeFilter(props.filter), text: "" })} /></Show>}>
       <div class="simple-tasks" classList={{ grouped: props.grouped }}>
-        <Show when={props.grouped} fallback={<For each={rows()}>{(r) => <Row row={r} when={dateCell(r.day)} />}</For>}>
+        <Show when={props.grouped} fallback={<><WidgetHeading>Tasks <span class="count">{rows().length}</span></WidgetHeading><For each={rows()}>{(r) => <Row row={r} when={dateCell(r.day)} />}</For></>}>
           <For each={groups()}>{(g) => (
             <section>
-              <WidgetHeading>{g.name}</WidgetHeading>
+              <WidgetHeading>{g.name} <span class="count">{g.rows.length}</span></WidgetHeading>
               <For each={g.rows}>{(r) => <Row row={r} when={g.name === "Overdue" ? dateCell(r.day) : time(r.task)} />}</For>
             </section>
           )}</For>
