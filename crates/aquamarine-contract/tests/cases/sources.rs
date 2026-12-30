@@ -26,6 +26,7 @@ pub const CASES: &[Case] = &[
     case("sources/slack-message-once", slack_message_once),
     case("sources/slack-thread", slack_thread),
     case("sources/slack-reply-after-reading", slack_reply_after),
+    case("sources/slack-same-title", slack_same_title),
     case("sources/one-thread", one_thread),
     case("sources/apart", apart),
     case("sources/three-services", three_services),
@@ -1153,6 +1154,28 @@ fn slack_reply_after(env: &Env) -> Outcome {
     ];
     services.run(&ws, &morning, turns)?;
     waiting(&ws, "a reply after Slack was read", 1).map(drop)
+}
+
+/// A dismissed task says nothing about another message whose task has the
+/// same title, but still stands for its own message and for a task that no
+/// message asks for.
+fn slack_same_title(env: &Env) -> Outcome {
+    let (services, ws, servers, search) = searching(env)?;
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let run = |links: &[&str]| {
+        let turns = vec![search.clone(), vec![adds("Reply to Sam", links)]];
+        services.run(&ws, &morning, turns)
+    };
+    run(&[MESSAGE])?;
+    let first = waiting(&ws, "the first message", 1)?;
+    let id = first[0]["id"].as_str().unwrap_or("");
+    ws.post(&format!("/ai/actions/{id}/reject"), json!({}))?
+        .ok()?;
+    run(&[MESSAGE])?;
+    run(&[])?;
+    waiting(&ws, "dismissed", 0)?;
+    run(&["https://studio.slack.com/archives/C0STUDIO/p1766436400000300"])?;
+    waiting(&ws, "another message", 1).map(drop)
 }
 
 /// A task about a pull request, a Slack message that links it and Linear's

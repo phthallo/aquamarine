@@ -675,6 +675,8 @@ pub(super) struct About {
     items: Vec<Vec<Named>>,
     /// What it also names although no read gave it.
     unread: Vec<Unread>,
+    /// Whether [`check`] found something new about an item.
+    pub(super) news: bool,
 }
 
 struct Unread {
@@ -1228,7 +1230,7 @@ async fn checked(
     let none = Map::new();
     let args = input.as_object().unwrap_or(&none);
     let service = tool.server.as_ref().and_then(|s| s.reached());
-    let about = about(conn, by, service.map(|s| s.key), args).await?;
+    let mut about = about(conn, by, service.map(|s| s.key), args).await?;
     let keys: Vec<&[u8]> = about.keys().collect();
     let mut apart = apart(conn, (by.account, by.user), kind, &keys).await?;
     let go = |about, older, apart| {
@@ -1262,6 +1264,8 @@ async fn checked(
     }
     let found = before(conn, by, kind, &about).await?;
     apart.changes.extend(found.kept);
+    let news = matches!(found.before, Before::Nothing | Before::Older(_));
+    about.news = news && !about.items.is_empty();
     let copied = matches!(found.before, Before::Synced(_));
     let record = match found.before {
         Before::Synced(id) | Before::Open(id) => Some(id),

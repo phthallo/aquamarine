@@ -5321,7 +5321,10 @@ async fn handle(
         ));
     }
     if !seen.step
-        && let Some(told) = refused_before(conn, run, seen, tool, &args, &summary).await?
+        && let Some(told) = {
+            let news = about.as_ref().is_some_and(|(_, about)| about.news);
+            refused_before(conn, run, seen, tool, (&args, &summary), news).await?
+        }
     {
         return Ok(result(&call.id, told, false));
     }
@@ -5889,15 +5892,15 @@ async fn refused_before(
     run: &Run,
     seen: &mut Seen,
     tool: &toolbox::Tool,
-    args: &Map<String, Value>,
-    summary: &str,
+    (args, summary): (&Map<String, Value>, &str),
+    news: bool,
 ) -> Result<Option<String>, ApiError> {
     let by = (run.account_id, run.user_id);
     let of = corrections::Of::tool(tool);
     let Some(told) = corrections::told(conn, by, of, args, summary).await? else {
         return Ok(None);
     };
-    if !corrections::refused(conn, by, &told).await? {
+    if !corrections::refused(conn, by, &told, news).await? {
         return Ok(None);
     }
     let typed = run.workflow_id.is_none() && !unattended(&run.context);
