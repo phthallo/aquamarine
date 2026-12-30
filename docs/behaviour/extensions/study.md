@@ -2,7 +2,7 @@
 
 ## Summary
 
-Study is a community extension (`community/study`) with a "Study" tab for courses and their assessments. Each assessment with a due date becomes one task or one calendar event. The course page shows the grade so far and the score the rest needs to reach the course's target. "Plan study sessions" adds session tasks that Autoplan places. With Use AI on, "Read an outline" turns a pasted course outline into proposed assessments, class times and a notes page. Two blueprints add a semester set-up and a group project set-up.
+Study is a community extension (`community/study`) with a "Study" tab for courses and their assessments, and for [flashcards](flashcards.md). Its page has two tabs, "Courses" and "Cards", which shows how many cards are due. Each assessment with a due date becomes one task or one calendar event. The course page shows the grade so far and the score the rest needs to reach the course's target. "Plan study sessions" adds session tasks that Autoplan places. With Use AI on, "Read an outline" turns a pasted course outline into proposed assessments, class times and a notes page. Two blueprints add a semester set-up and a group project set-up.
 
 | | |
 |---|---|
@@ -13,8 +13,9 @@ Study is a community extension (`community/study`) with a "Study" tab for course
 | Workflow | "Read a course outline" (manual, server, asks first) |
 | Blueprints | Semester; Group project |
 | Widget | Coming up |
+| Part | `community/flashcards`, which may `read:notes` and `write:notes` ([parts](manage-extensions.md#parts)) |
 
-Study has no `read:notes`. An extension that holds it loses tasks and calendar writes while notes are end-to-end encrypted, and Study needs both.
+Study's own token has no `read:notes`. An extension that holds it loses tasks and calendar writes while notes are end-to-end encrypted, and Study needs both. Its part reads the notes, with a token of its own. While notes or cards are end-to-end encrypted, Study gets no text of the cards ([extension records](extension-records.md#summary)). The member is asked for both together, so Settings, the install prompt and the gallery list "read notes" with Study's access.
 
 ## The simple case
 
@@ -28,10 +29,11 @@ The person opens Study, presses "New course" and saves "Cell biology" with code 
 |---|---|
 | `""` | "Next two weeks" (assessments neither done nor marked, due in the next 14 days, across courses), then "Courses" with each course's grade so far |
 | `new` | The course form |
-| `<course>` | The course page: grade lines, "Upcoming", "Done", "Marked", "Linked from" |
+| `<course>` | The course page: grade lines, "Cards" (its decks, with "Review N" for them; nothing when it has none), "Upcoming", "Done", "Marked", "Linked from" |
 | `<course>/edit`, `<course>/new` | The course form; a new assessment's form |
 | `<course>/<assessment>` | The assessment page, with its study sessions |
 | `<course>/<assessment>/edit`, `/sessions` | The assessment form; "Plan study sessions" |
+| `deck/<note or card>` | "Move to a course" for that deck; with `/<course>` after it, Back and Save return to that course |
 | `<course>/outline` | "Read an outline" (only while Use AI is on) |
 
 ### Tasks and events

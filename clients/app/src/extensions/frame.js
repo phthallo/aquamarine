@@ -840,8 +840,13 @@ function typing(el) {
   return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
 
+// What the space bar presses by itself while it has focus, as in view.tsx.
+var SPACE_PRESSES = "button, summary, [role=button]";
+
 // The element a bare key press should click: one marked data-key="<key>".
+// The space bar is "Space": the app's cleaning trims a value that is a space.
 function shortcutTarget(root, key, shift) {
+  if (key === " ") key = "Space";
   for (var el of root.querySelectorAll("[data-key]")) {
     if (el.dataset.key === key || (key.length === 1 && el.dataset.key === key.toLowerCase() && !shift)) return el;
   }
@@ -1850,7 +1855,7 @@ export function runFrame(root, port, keys, own) {
       }
       return;
     }
-    if (typing(e.target)) return;
+    if (typing(e.target) || (e.key === " " && e.target.closest?.(SPACE_PRESSES))) return;
     var el = shortcutTarget(root, e.key, e.shiftKey);
     if (!el) return;
     e.preventDefault();

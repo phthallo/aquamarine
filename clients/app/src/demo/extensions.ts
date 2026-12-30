@@ -14,7 +14,9 @@ import runPeople from "../../../../community/people/main.js?extension";
 import runRecipes from "../../../../community/recipes/main.js?extension";
 import runStudy from "../../../../community/study/main.js?extension";
 
-const EXTENSIONS = [{ manifest: people, run: runPeople }, { manifest: recipes, run: runRecipes }, { manifest: study, run: runStudy }];
+const EXTENSIONS = [{ manifest: people, run: runPeople }, { manifest: recipes, run: runRecipes },
+  // Without its cards, which read notes.
+  { manifest: { ...study, parts: {} }, run: runStudy }];
 
 // An extension's own style sheet, which a sandboxed frame gets from its host.
 const frame: FrameFactory = (kind, ownCss) => {

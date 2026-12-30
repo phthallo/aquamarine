@@ -104,7 +104,7 @@ function backlinkItem(store: Store, link: Backlink, noteAction: { action: string
 // that mention a record. The extension never sees what goes in.
 export async function fillHostParts(html: string, store: Store | null, extensionId: string) {
   const host = store && hostFor(store);
-  if (!host || !/data-mentions|data-history|data-marks|data-image|data-ref|data-picker="records"/.test(html)) return html;
+  if (!host || !/data-mentions|data-history|data-marks|data-image|data-ref|data-picker="records"|\uE000/.test(html)) return html;
   const root = document.createElement("div");
   root.innerHTML = html;
   // Another extension's record is named here and in the picker's chips, never
@@ -115,7 +115,13 @@ export async function fillHostParts(html: string, store: Store | null, extension
     return pills.get(ref)!;
   };
   // A form field's text comes back to the extension with its next action.
-  const parts = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].filter((el) => !el.closest("textarea, select, option, datalist"));
+  const FIELD = "textarea, select, option, datalist";
+  const parts = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].filter((el) => !el.closest(FIELD));
+  const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const text = texts.currentNode as Text;
+    if (text.data.includes("\uE000") && !text.parentElement?.closest(FIELD)) text.data = host.withNames(text.data);
+  }
   await Promise.all(parts("[data-ref]").map(async (el) => {
     const pill = await pillOf(el.dataset.ref || "");
     const icon = pill && iconElement(pill.icon);
