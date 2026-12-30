@@ -1274,6 +1274,7 @@ async fn decide_half<C: Controller>(
                 let undone = executor::undo(conn, action, &ws).await;
                 if undone.is_ok() {
                     super::auto_offer::after_undo(conn, action.id).await?;
+                    super::tool_offer::after_refusal(conn, action).await?;
                 }
                 undone.map(|(events, kept)| {
                     left = kept;
@@ -1281,9 +1282,13 @@ async fn decide_half<C: Controller>(
                 })
             }
         },
-        Step::Reject => reject_action(conn, action, ctx.account.id)
-            .await
-            .map(|()| crate::webhooks::Events::new(ctx.account.id)),
+        Step::Reject => {
+            let rejected = reject_action(conn, action, ctx.account.id).await;
+            if rejected.is_ok() {
+                super::tool_offer::after_refusal(conn, action).await?;
+            }
+            rejected.map(|()| crate::webhooks::Events::new(ctx.account.id))
+        }
         Step::Reopen => reopen_action(conn, action, ctx.account.id, ctx.zone)
             .await
             .map(|()| crate::webhooks::Events::new(ctx.account.id)),

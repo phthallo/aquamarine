@@ -197,6 +197,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     handoff::TOOL,
     super::self_tuning::TOOL,
     super::auto_offer::TOOL,
+    super::tool_offer::TOOL,
     super::old_instructions::TOOL,
     super::fact_doubts::TOOL,
     results::TOOL,
@@ -994,6 +995,13 @@ pub(super) fn tools() -> Vec<Tool> {
             super::auto_offer::DESCRIPTION,
             super::auto_offer::input_schema(),
             &["workflow", "level", "before"],
+        ),
+        tool(
+            super::tool_offer::TOOL,
+            "write:settings",
+            super::tool_offer::DESCRIPTION,
+            super::tool_offer::input_schema(),
+            &["tool"],
         ),
         tool(
             super::old_instructions::TOOL,
@@ -2611,6 +2619,11 @@ async fn result(
         }
         super::auto_offer::TOOL => {
             let (reply, undo) = super::auto_offer::apply(conn, ws, writes.user, args).await?;
+            writes.undo = Some(undo);
+            reply
+        }
+        super::tool_offer::TOOL => {
+            let (reply, undo) = super::tool_offer::apply(conn, writes.user, args).await?;
             writes.undo = Some(undo);
             reply
         }

@@ -1380,7 +1380,7 @@ export const CORE: Record<string, [string, string]> = {
   routines_abandon: ["Stop", "routine"], routines_create: ["Add", "routine"], workflows_create: ["Add", "workflow"],
   views_create: ["Add", "saved view"],
   notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"],
-  workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], instructions_remove_line: ["Remove", "instruction"], notify_me: ["Send", "notification"],
+  workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], services_allow_tool: ["Always allow", "tool"], instructions_remove_line: ["Remove", "instruction"], notify_me: ["Send", "notification"],
   tasks_hand_off: ["Hand off", "task"], notes_add_card: ["Add", "card"], notes_edit_canvas: ["Change", "canvas"],
   notes_add_results: ["Add", "result list"], notes_draft_answer: ["Draft", "answer"], notes_check_watches: ["Check", "watch list"],
   notes_reading_digest: ["Write", "reading digest"], meetings_tasks: ["Add", "meeting task list"]
@@ -1411,7 +1411,10 @@ export const busyLine = (run: AiRun | undefined) => `${(run?.status === "running
 export const isSentNotification = (action: AiAction) => action.tool === "notify_me" && action.status === "applied";
 // A workflow's question whether it may save without asking
 // (routes/ai/auto_offer.rs). The server keeps it among the proposed changes.
-export const AUTO_OFFER = "workflows_set_level";
+const AUTO_OFFER = "workflows_set_level";
+// The question whether to always allow one tool (routes/ai/tool_offer.rs).
+export const TOOL_OFFER = "services_allow_tool";
+export const isOffer = (action: AiAction) => action.tool === AUTO_OFFER || action.tool === TOOL_OFFER;
 
 // Changes dismissed on this device whose dismiss is not sent yet: in a
 // workspace with an encrypted collection the server strips a dismissed

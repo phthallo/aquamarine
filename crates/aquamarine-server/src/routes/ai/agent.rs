@@ -5437,6 +5437,21 @@ async fn handle(
             false,
         ));
     }
+    // By the rules as they are now, since `verdict` leaves out the refusals of
+    // limited and keyed runs.
+    if matches!(tool.kind(), Kind::Offered(_)) && tools.verdict(tool, false).rule == Rule::Allow {
+        drop(acquired);
+        if actions::reply::save_allowed(pool, action).await? {
+            let text = format!("Saved as change {action}: {summary}. Don't make it again.");
+            return Ok(result(&call.id, text, false));
+        }
+        let why = "It could not be saved, so it waits for the person.";
+        return Ok(result(
+            &call.id,
+            waiting_text(action, &summary, why, ""),
+            false,
+        ));
+    }
     // A later change names what this one makes as `new:<id>`.
     let use_it = if tool.server.is_none() && tool.action_tool().ends_with("_create") {
         format!(

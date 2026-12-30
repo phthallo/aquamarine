@@ -87,6 +87,9 @@ pub(super) async fn apply(
         return apply_publication(conn, action, by).await;
     }
     // As `PATCH /workflows/:id`, which answers only a full session.
+    if action.tool == super::tool_offer::TOOL && !by.full_session {
+        return Err(refused("Allow a tool from the app, signed in."));
+    }
     if action.tool == super::auto_offer::TOOL && !by.full_session {
         return Err(Failure::Refused(
             "Change a workflow's level from the app, signed in.".into(),
@@ -2182,6 +2185,9 @@ async fn revert(
         }
         Some(super::auto_offer::UNDO) => {
             super::auto_offer::revert(conn, ws, undo).await?;
+        }
+        Some(super::tool_offer::UNDO) => {
+            super::tool_offer::revert(conn, undo).await?;
         }
         Some(super::old_instructions::UNDO) => {
             if !super::old_instructions::revert(conn, undo).await? {

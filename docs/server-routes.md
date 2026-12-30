@@ -895,7 +895,8 @@ at the listener on 127.0.0.1:3989.
 `routes/ai/catalog.rs` lists the services a member can connect by `preset`:
 each one's address, the permissions a sign-in asks for, and the tools that only
 read. A sign-in to one asks for the listed permissions and ignores those the
-service advertises. Only a listed reading tool can go in `allowed_tools`.
+service advertises. Only a listed reading tool can go in `allowed_tools`, and by an accepted
+offer one marked in `offered` (`tool_offer.rs`).
 
 `routes/ai/oauth.rs` is the mcp gem's `MCP::Client::OAuth::Flow` (`run!` and
 `finish!`) with `Integrations::McpController` around it. Start checks the

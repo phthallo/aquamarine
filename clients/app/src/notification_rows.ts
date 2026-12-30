@@ -1,6 +1,6 @@
 // What the notifications panel's rows say, and which of them share a row.
 import { type Receipt, type ReceiptItem } from "./activity";
-import { AUTO_OFFER, isSentNotification, itemLabel } from "./ai_session";
+import { isOffer, isSentNotification, itemLabel, TOOL_OFFER } from "./ai_session";
 import { isRoutineNotification, notificationRow } from "./store";
 import type { AiAction, Notification } from "./types";
 import type { NoticeSource } from "~/ui/notice-row";
@@ -76,7 +76,10 @@ export function extensionUpdates(list: Notification[]): ExtensionUpdate[] {
   return [...latest.values()];
 }
 
+export const acceptedLast = (offer: AiAction) => `You accepted the last ${offer.arguments.accepted}.`;
+
 export function offerWords(offer: AiAction) {
+  if (offer.tool === TOOL_OFFER) return { name: "", title: offer.summary, detail: acceptedLast(offer) };
   const m = offer.summary.match(/^You accepted all of (.+)'s changes (\d+) times in 2 weeks\./);
   const name = m?.[1] ?? offer.workflow_name;
   if (!name) return { name: "This workflow", title: offer.summary, detail: undefined };
@@ -95,7 +98,7 @@ export function changeLines(receipts: Receipt[], dayOf: (at: string) => string):
   // By line id, what a call shares with those it folds with.
   const kinds = new Map<string, string>();
   for (const r of receipts) {
-    const actions = r.actions.filter((a) => !isSentNotification(a) && a.tool !== AUTO_OFFER);
+    const actions = r.actions.filter((a) => !isSentNotification(a) && !isOffer(a));
     if (r.actions.length && !actions.length) continue;
     const run = r.actions.length > 0 && ["workflow", "agent", "ai"].includes(r.writer.kind);
     const call = !run && actions.some((a) => a.undoable || a.status === "undone");
