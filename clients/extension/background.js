@@ -110,16 +110,15 @@ const ENTRY_CHARS = 19000;
 // The words of a page add no links, tags or formatting to the note. The
 // workspace reads tags, highlights and comments before Markdown's escapes, so
 // those are written as entities (web_read/markdown.rs `escaped`).
-const ENTITIES = { "#": "&#35;", "=": "&#61;", "%": "&#37;" };
-const withEntities = (text) => text.replace(/#(?=[\p{L}\p{N}_/-]*[\p{L}_])|=(?==)|%(?=%)/gu, (c) => ENTITIES[c]);
+const ENTITIES = { "#": "&#35;", "=": "&#61;", "%": "&#37;", "&": "&amp;" };
+const withEntities = (text) => text.replace(/&(?=#?\w+;)|#(?=[\p{L}\p{N}_/-]*[\p{L}_])|=(?==)|%(?=%)/gu, (c) => ENTITIES[c]);
 const asLabel = (text) => withEntities(text).replace(/[\\`*_[\]<>|~!]/g, "\\$&");
-// Today shows an entry's words as they are written in the note, so only marks
-// that would format something are escaped.
 const shownAsWritten = (line) => withEntities(line)
   .replace(/[\\`*[\]]|~(?=~)|<(?=[a-z/!])|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/giu, "\\$&")
-  .replace(/^(?=#{1,6}(\s|$)|>|\||-[-\s]*$|~)/, "\\");
-// As in the app (editor/paste_apply.ts).
-const linkTarget = (url) => url.replace(/[()<>\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+  .replace(/^(?=#{1,6}(\s|$)|>|\||[-+](\s|$)|-[-\s]*$|~)/, "\\")
+  .replace(/^(\d{1,9})(?=[.)](\s|$))/, "$1\\");
+// As the server writes one (web_read/markdown.rs `link_address`).
+const linkTarget = (url) => url.replace(/[()<>\s|\\[]|%(?=%)/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
 const pageLink = (tab) => (/^https?:/.test(tab?.url ?? "") ? `[${asLabel(titleOf(tab).replace(/\s+/g, " ").slice(0, 120))}](${linkTarget(tab.url)})` : "");
 
 // What the server reads of a page (web_fetch.rs MAX_BYTES).
