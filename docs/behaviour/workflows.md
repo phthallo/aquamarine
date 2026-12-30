@@ -836,8 +836,7 @@ The "before extended" column covers the open form and the menu. "While extended"
 
 ## Open questions and verification
 
-- Not built: running a workflow of more than one step on a device or on a runner. It is a prerequisite of the agents work (phase 7); until then the server refuses it.
-
+- A workflow of one tool or of several steps runs on a device or a runner as on the server ([above](#runs-on-a-device)). Kept tests: the contract cases `runner/runs-a-steps-workflow` and `audience-agents/pull-requests`.
 - Not confirmed: that unlinking a Todoist task logs no change (from the plan, not checked in the source).
 - Not confirmed: whether Ctrl+Z also undoes a delete inside the Undo window.
 - Not confirmed: how the native key dialog looks on each operating system, and which of its buttons is the default.
