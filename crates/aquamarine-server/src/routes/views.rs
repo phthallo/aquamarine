@@ -96,7 +96,9 @@ pub(crate) fn family(record_type: &str) -> Option<&'static str> {
         "Routine" | "RoutineStep" | "RoutineRun" => "routines",
         "Tag" => "tags",
         "Notification" => "notifications",
-        crate::changes::EXTENSION_RECORD | super::ink::RECORD_INK => "extensions",
+        crate::changes::EXTENSION_RECORD | crate::changes::COLLECTION | super::ink::RECORD_INK => {
+            "extensions"
+        }
         _ => return None,
     })
 }

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use aquamarine_core::api::ai::{WorkflowCondition, WorkflowConditionField, WorkflowRecordField};
 use aquamarine_core::api::tasks::Status;
 use aquamarine_core::identity::Merges;
+use aquamarine_core::own_collections::own;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
@@ -17,7 +18,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::workflow_starts::{self, RECORDS, Start, parse_clock};
-use super::{identity, sealed};
+use super::{extensions, identity, sealed};
 use crate::changes::EXTENSION_RECORD;
 use crate::{ApiError, encryption, params, recurrence, tags, time};
 
@@ -1558,11 +1559,19 @@ async fn load_extension_records(
     account: Uuid,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, Record>, ApiError> {
-    /// Its id, `data`, `ciphertext` and tag names.
-    type Row = (Uuid, Option<String>, Option<String>, Vec<String>);
+    /// Its id, `data`, `ciphertext`, tag names, extension and collection.
+    type Row = (
+        Uuid,
+        Option<String>,
+        Option<String>,
+        Vec<String>,
+        String,
+        String,
+    );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT r.id, r.data, r.ciphertext, ARRAY(SELECT t.name FROM taggings g \
-         JOIN tags t ON t.id = g.tag_id WHERE g.taggable_type = $3 AND g.taggable_id = r.id) \
+         JOIN tags t ON t.id = g.tag_id WHERE g.taggable_type = $3 AND g.taggable_id = r.id), \
+         r.extension_id, r.collection \
          FROM extension_records r WHERE r.account_id = $1 AND r.id = ANY($2)",
     )
     .bind(account)
@@ -1571,14 +1580,23 @@ async fn load_extension_records(
     .fetch_all(&mut *conn)
     .await?;
     let merges = Arc::new(identity::standing(conn, account).await?);
+    let installs = match rows.iter().any(|row| own(&row.4)) {
+        true => extensions::all(conn, account).await?,
+        false => Vec::new(),
+    };
     let mut out = HashMap::new();
-    for (id, data, ciphertext, tags) in rows {
+    for (id, data, ciphertext, tags, extension, collection) in rows {
+        let install = installs.iter().find(|i| i.extension_id == extension);
         let sealed = ciphertext.is_some_and(|c| !c.is_empty());
         let data = data
             .filter(|stored| !sealed && !stored.is_empty())
             .and_then(|stored| encryption::decrypt(&stored).ok())
             .and_then(|clear| serde_json::from_str::<Value>(&clear).ok())
+            .filter(|_| install.is_some() || !own(&extension))
             .and_then(|mut value| {
+                if let Some(install) = install {
+                    install.hide_removed(&collection, &mut value);
+                }
                 merges.follow(&id.to_string(), &mut value);
                 match value {
                     Value::Object(map) => Some(map),
