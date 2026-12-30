@@ -36,7 +36,8 @@ export async function answerInChannel(store: Store, q: RemoteQuestion, reply: Ch
   dropRemoteQuestion(id);
   return {
     text: `${"dismiss" in reply ? "Dismissed" : "Answered"} ${quoteTitle(answered.text)}`,
-    undoes: () => channels.question(id)?.undo !== false,
+    // Not an answer that came after this one was undone elsewhere.
+    undoes: () => { const now = channels.question(id); return !now || (now.undo && now.answer?.id === answered.answer?.id); },
     undo: () => channels.undoAnswer(answered, (now, words) => {
       if (now.state !== "waiting") return;
       const again = { ...q, channel_question: now };
