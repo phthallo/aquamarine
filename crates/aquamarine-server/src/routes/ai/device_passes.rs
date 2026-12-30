@@ -22,6 +22,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::actions::{self, ActionsController};
+use super::left_off::lock_accounts;
 use super::rule_passes::{
     CHECK_LINES, DISTIL, FIND_HOMES, GARDEN_LINKS, REPLACE_LINE, SPOT_TEMPLATES, reply,
 };
@@ -261,6 +262,8 @@ async fn take(
     let (user, account) = (ctx.user.id, ctx.account.id);
     let now = time::now();
     let mut tx = state.pool.begin().await?;
+    // Removing a member locks the workspace before its workflows and runs.
+    lock_accounts(&mut tx, &[account]).await?;
     // Two devices at once: the second waits here for the first.
     let run = sqlx::query(
         "SELECT w.id, w.agent_id, w.tool, r.context @> '{\"saves\": true}'::jsonb AS saves FROM workflows w JOIN ai_runs r \

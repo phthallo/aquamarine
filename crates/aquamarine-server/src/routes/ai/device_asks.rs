@@ -17,7 +17,7 @@ use super::actions::ActionsController;
 use super::rule_passes::REPLACE_LINE;
 use super::sealed_changes::{self, Sealed};
 use super::workspace::{self, in_place};
-use super::{agent, runs};
+use super::{agent, left_off, runs};
 use crate::auth::Ctx;
 use crate::params;
 use crate::routes::agents::AgentsController;
@@ -69,6 +69,7 @@ async fn start(
     runs::rate_limited(&state, ctx.user.id)?;
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
+    left_off::lock_accounts(&mut tx, &[account]).await?;
     if sealed::current_version(&mut tx, account, "pages")
         .await?
         .is_none()
@@ -145,6 +146,8 @@ async fn propose(
     }
     let now = time::now();
     let mut tx = state.pool.begin().await?;
+    // Removing a member locks the workspace before its runs.
+    left_off::lock_accounts(&mut tx, &[ctx.account.id]).await?;
     // Also keeps the run from being taken for one whose app was closed.
     let context: Option<Value> = sqlx::query_scalar(
         "UPDATE ai_runs SET updated_at = $4 WHERE id = $1 AND account_id = $2 AND user_id = $3 \
