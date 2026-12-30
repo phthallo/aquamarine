@@ -17,7 +17,7 @@ import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { openTwin } from "./task_twin";
 import { recordDecision, removeDecisions } from "./suggest_decisions";
-import { agreedSave, captureAiAgreed, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, uncountSkip, type AiEndpoint } from "./suggest_setting";
+import { agreedSave, captureAiAgreed, countDismissal, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, uncountSkip, type AiEndpoint } from "./suggest_setting";
 import { destinations, fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
 import type { Filing } from "./saved";
 
@@ -863,6 +863,7 @@ export class CaptureChat {
       }
     }
     decided = recordDecision(this.store, item.pageId, "task", "dismissed", { key: item.key, text: item.quote.slice(0, 500) });
+    if (!item.added) countDismissal(this.store, "task");
     this.found = this.found.filter((f) => f.key !== key);
     this.store.changed();
     await this.settleFound();
@@ -905,6 +906,7 @@ export class CaptureChat {
       this.keepToFile(key);
     }))) return false;
     countSuggestion(this.store, "file", false);
+    if (!item.filed) countDismissal(this.store, "file");
     decided = recordDecision(this.store, item.entry.dailyId, "file", item.filed ? "undone" : "dismissed", { key, text: item.entry.text.slice(0, 500) });
     this.toFile = this.toFile.filter((f) => f.key !== key);
     this.toFileGone.add(key);

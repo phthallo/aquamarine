@@ -1832,24 +1832,46 @@ fn suggestion_decisions(env: &Env) -> Outcome {
     )?;
     // Neither that nor the auto row still waiting to be kept or undone counts.
     // The streak counts what was taken since the last skip.
-    let counts = ws.get("/suggestion_decisions/counts")?;
-    counts.status(200)?;
-    if counts.body
+    // Without the times, which the offer to turn a kind off goes by.
+    let counts = || -> Result<Value, String> {
+        let mut counts = ws.get("/suggestion_decisions/counts")?.body;
+        for count in counts
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|c| c.values_mut())
+        {
+            let count = count.as_object_mut().ok_or("a count is no object")?;
+            let times = count.remove("dismissed_at");
+            let times = times.as_ref().and_then(Value::as_array).map(Vec::len);
+            if count.remove("accepted_at").is_none() || times.is_none() {
+                return Err(format!("a count has no times: {count:?}"));
+            }
+        }
+        Ok(counts)
+    };
+    let first = ws.get("/suggestion_decisions/counts")?;
+    first.status(200)?;
+    let dismissed_at = first.at("/task/dismissed_at").as_array().map(Vec::len);
+    if dismissed_at != Some(1) || first.at("/link/dismissed_at") != &json!([]) {
+        return Err(format!("the times of the dismissals: {}", first.body));
+    }
+    if counts()?
         != json!({ "task": { "accepted": 1, "skipped": 1, "streak": 1, "last": [false, true] },
                    "link": { "accepted": 1, "skipped": 0, "streak": 1, "last": [true] } })
     {
-        return Err(format!("counts: {}", counts.body));
+        return Err(format!("counts: {}", counts()?));
     }
+    let expect = |expected: Value| match counts()?["task"] == expected {
+        true => Ok(()),
+        false => Err(format!("counts: {}, not {expected}", counts()?["task"])),
+    };
 
     ws.delete(&format!("{path}/{dismissed}"))?.status(204)?;
     let ids = ws.get(&path)?.pluck("", "id");
     if ids.contains(&json!(dismissed)) || ids.len() != 5 {
         return Err(format!("after the delete the page lists {ids:?}"));
     }
-    ws.get("/suggestion_decisions/counts")?.same(
-        "/task",
-        json!({ "accepted": 1, "skipped": 0, "streak": 1, "last": [true] }),
-    )?;
+    expect(json!({ "accepted": 1, "skipped": 0, "streak": 1, "last": [true] }))?;
 
     // An Undo ends the streak; the next accept starts a new one.
     ws.patch(&format!("{path}/{chosen}"), json!({ "decision": "undone" }))?
@@ -1858,10 +1880,7 @@ fn suggestion_decisions(env: &Env) -> Outcome {
         &path,
         json!({ "kind": "task", "decision": "accepted", "data": { "text": "Sow peas" } }),
     )?;
-    ws.get("/suggestion_decisions/counts")?.same(
-        "/task",
-        json!({ "accepted": 1, "skipped": 1, "streak": 1, "last": [false, true] }),
-    )?;
+    expect(json!({ "accepted": 1, "skipped": 1, "streak": 1, "last": [false, true] }))?;
 
     // Only the last 30 of a kind count, but the streak goes on past them.
     for n in 0..30 {
@@ -1870,10 +1889,7 @@ fn suggestion_decisions(env: &Env) -> Outcome {
             json!({ "kind": "task", "decision": "accepted", "data": { "text": format!("Bed {n}") } }),
         )?;
     }
-    ws.get("/suggestion_decisions/counts")?.same(
-        "/task",
-        json!({ "accepted": 30, "skipped": 0, "streak": 31, "last": vec![true; 30] }),
-    )?;
+    expect(json!({ "accepted": 30, "skipped": 0, "streak": 31, "last": vec![true; 30] }))?;
 
     // People dismissed on any page, for hiding them in every note.
     let other = ws.create("/pages", json!({ "title": "Band", "body": "" }))?;

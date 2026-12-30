@@ -19,6 +19,8 @@ import { causeOf, fixOf } from "../run_result";
 import { hideUntilSent, isOffer, kindSummary, summaryText, TOOL_OFFER, type BulkVerb } from "../ai_session";
 import { noteTitle } from "../format";
 import { pageOf } from "../filing";
+import { offerOff, turnOff, type OffOffer } from "../suggest_off";
+import type { PolicyKind } from "../suggest_policy";
 import { askDetail, askTitle, dismissAskLater } from "../ask_later";
 import { isTyping, overlayOpen } from "../keys";
 import { nextTask } from "../next_task";
@@ -67,7 +69,7 @@ const GAP = 8, PAD = 4, NOTE_HEAD = 28, LEAST = 240;
 // set, is the dismiss itself, sent as the line goes. `link`: a place named
 // after the text, such as Settings, Agents. `undoes`: whether it can still be put back. `out`: the sent message on its
 // service.
-interface Line { of: string; text: string; link?: { label: string; go: () => void }; out?: { label: string; url: string }; undo?: () => Promise<unknown>; undoes?: (() => boolean) | undefined; send?: () => Promise<unknown> }
+interface Line { of: string; text: string; link?: { label: string; go: () => void }; out?: { label: string; url: string }; undo?: () => Promise<unknown>; undoes?: (() => boolean) | undefined; send?: () => Promise<unknown>; off?: OffOffer | null }
 
 // What the cards share. A card is asked for by its key.
 interface Needs {
@@ -78,7 +80,8 @@ interface Needs {
   accept: (bulkKey: string, actions: AiAction[]) => Promise<void>;
   dismissSet: (actions: AiAction[], title: string) => Promise<void>;
   // `keys`: those that go with it, when it stands for several.
-  dismissLater: (key: string, text: string, send: () => Promise<unknown>, keys?: string[]) => void;
+  dismissLater: (key: string, text: string, send: () => Promise<unknown>, keys?: string[], off?: OffOffer | null) => void;
+  turnOff: (line: Line) => void;
   say: (line: Line) => void;
   // `keyboard`: the focus follows to the card that comes back.
   undo: (line: Line, keyboard?: boolean) => Promise<void>;
@@ -361,12 +364,16 @@ function Waiting(props: NeedsProps) {
     }
     if (await bulk(key, actions, "reject")) done({ text, undo: () => bulk(`${key}:back`, actions, "reopen") });
   };
-  const dismissLater = (key: string, text: string, send: () => Promise<unknown>, keys = [key]) => {
+  const dismissLater = (key: string, text: string, send: () => Promise<unknown>, keys = [key], off: OffOffer | null = null) => {
     // The line first: its Undo then takes the focus before the app's focus
     // watcher sees that the card is gone and moves it to the page's heading.
     // An item whose dismiss fails shows again beside the notice.
-    say({ of: key, text, undo: async () => hideUntilSent(keys, false), send: sendHidden(keys, send) });
+    say({ of: key, text, undo: async () => hideUntilSent(keys, false), send: sendHidden(keys, send), off });
     hideUntilSent(keys, true);
+  };
+  const switchOff = (line: Line) => {
+    const { text, undo } = turnOff(props.store, line.off!.kind);
+    say({ of: line.of, text, undo: async () => undo() });
   };
   const undo = async (line: Line, keyboard = false) => {
     setLast(null);
@@ -674,7 +681,7 @@ function Waiting(props: NeedsProps) {
   createEffect(on([() => props.compact, () => props.hidden], () => fit()));
   const ticks = new Map<string, Ticks>();
   const needs: Needs = {
-    compact, hidden: () => !!props.hidden || (!compact() && !cardShown()), decided, accept, dismissSet, dismissLater, say, undo, focusBox,
+    compact, hidden: () => !!props.hidden || (!compact() && !cardShown()), decided, accept, dismissSet, dismissLater, turnOff: switchOff, say, undo, focusBox,
     ticks: (key) => ticks.get(key) ?? ticks.set(key, createTicks()).get(key)!
   };
 
@@ -698,7 +705,7 @@ function Waiting(props: NeedsProps) {
       </section>
     );
   });
-  const small = <T,>(key: string, find: () => T | undefined, from: string, card: SmallCard<T>) => <Small card={key} find={() => (store(), find())} from={from} {...card} />;
+  const small = <T,>(key: string, find: () => T | undefined, from: string, card: SmallCard<T>) => <Small store={props.store} card={key} find={() => (store(), find())} from={from} {...card} />;
   // A card, built once for each key.
   const cardOf = (key: string): JSX.Element => untrack(() => {
     const id = key.slice(key.indexOf(":") + 1);
@@ -720,19 +727,19 @@ function Waiting(props: NeedsProps) {
         add: runAsked, dismiss: dismissStart
       });
       case "found": return small(key, () => props.store.captureChat.found.find((f) => laterKey.found(f) === key), "From your journal", {
-        label: (f) => f.title, detail: (f) => f.quote, done: (f) => `Added “${f.title}”`,
+        kind: () => "task", label: (f) => f.title, detail: (f) => f.quote, done: (f) => `Added “${f.title}”`,
         add: (f) => props.store.captureChat.addFound(f.key), dismiss: (f) => props.store.captureChat.dismissFound(f.key),
         undo: (f) => props.store.captureChat.dismissFound(f.key),
         all: { title: "Tasks from your journal", past: "Added", many: "tasks", keyOf: laterKey.found, items: () => (store(), props.store.captureChat.found.filter((f) => !f.added)), made: (f) => props.store.captureChat.found.some((now) => now.key === f.key && now.added) }
       });
       case "file": return small(key, () => props.store.captureChat.toFile.find((f) => laterKey.file(f) === key), "From your journal", {
-        label: (f) => `${f.block.title} in ${filingPlace(props.store, f)}`, detail: (f) => f.entry.text, done: (f) => `Filed “${f.block.title}” in ${filingPlace(props.store, f)}`,
+        kind: () => "file", label: (f) => `${f.block.title} in ${filingPlace(props.store, f)}`, detail: (f) => f.entry.text, done: (f) => `Filed “${f.block.title}” in ${filingPlace(props.store, f)}`,
         add: (f) => props.store.captureChat.addFiling(f.key), dismiss: (f) => props.store.captureChat.dismissFiling(f.key),
         undo: (f) => props.store.captureChat.dismissFiling(f.key, (id) => props.nav.page(id)),
         all: { title: "Entries to file", past: "Filed", many: "entries", keyOf: laterKey.file, items: () => (store(), props.store.captureChat.toFile.filter((f) => !f.filed)), made: (f) => props.store.captureChat.toFile.some((now) => now.key === f.key && now.filed) }
       });
       case "ask": return small(key, () => asksToAnswer(props.store).find((a) => laterKey.ask(a) === key), "Suggestion to answer", {
-        action: "Open", label: (a) => askTitle(a, noteName(props.store, a.pageId)), detail: askDetail,
+        kind: (a) => a.kind, action: "Open", label: (a) => askTitle(a, noteName(props.store, a.pageId)), detail: askDetail,
         add: async (a) => props.nav.page(a.pageId), dismiss: async (a) => dismissAskLater(props.store, a)
       });
       default: return peopleCard();
@@ -942,6 +949,7 @@ function DecidedLine(props: { line: Line }) {
       </span>
       <Show when={props.line.out}>{(out) => <Button as="a" ref={take} variant="link" size="sm" tone="quiet" href={out().url} target="_blank" rel="noopener noreferrer">{out().label}</Button>}</Show>
       <Show when={props.line.undo && props.line.undoes?.() !== false}><Button ref={take} variant="link" size="sm" tone="quiet" aria-describedby={id} onClick={(e: MouseEvent) => void needs.undo(props.line, e.detail === 0)}>Undo</Button></Show>
+      <Show when={props.line.off}>{(off) => <Button variant="link" size="sm" tone="quiet" onClick={() => needs.turnOff(props.line)}>{off().label}</Button>}</Show>
     </p>
   );
 }
@@ -1315,11 +1323,13 @@ interface SmallCard<T> {
   undo?: (item: T) => Promise<unknown>;
   // The button when it is not Add.
   action?: string;
+  // The kind that dismissals of it count for.
+  kind?: (item: T) => PolicyKind;
   // The menu to add or dismiss every one of its kind: `items` that wait, and
   // whether one was `made`.
   all?: { title: string; past: string; many: string; keyOf: (item: T) => string; items: () => T[]; made: (item: T) => boolean };
 }
-function Small<T>(props: { card: string; find: () => T | undefined; from: string } & SmallCard<T>) {
+function Small<T>(props: { store: Store; card: string; find: () => T | undefined; from: string } & SmallCard<T>) {
   const needs = useNeeds();
   const item = createMemo((was: T) => props.find() ?? was, untrack(props.find)!);
   const label = () => props.label(item()), detail = () => props.detail(item()), action = () => props.action ?? "Add";
@@ -1342,10 +1352,12 @@ function Small<T>(props: { card: string; find: () => T | undefined; from: string
       return undone;
     }));
   };
+  // Counted once the line goes, so they are not among those counted yet.
+  const off = (items: T[]) => (props.kind ? offerOff(props.store, items.map(props.kind), items.length) : null);
   const dismissAll = () => {
     const { many, keyOf } = props.all!, all = waiting();
     // Started together: a switch of workspace stops what hasn't started.
-    needs.dismissLater(props.card, `Dismissed ${all.length} ${many}`, () => Promise.all(all.map((one) => props.dismiss(one))), all.map(keyOf));
+    needs.dismissLater(props.card, `Dismissed ${all.length} ${many}`, () => Promise.all(all.map((one) => props.dismiss(one))), all.map(keyOf), off(all));
   };
   return (
     <section class="needs-card needs-small" data-need tabindex="-1" aria-label={label()} ref={keyed(props.card)}>
@@ -1359,7 +1371,7 @@ function Small<T>(props: { card: string; find: () => T | undefined; from: string
         </Show>
       </span>
       <Button variant={needs.compact() ? "outline" : "default"} size="sm" data-key="a" aria-label={`${action()} ${label()}`} onClick={() => void add()}>{action()}</Button>
-      <Dismiss label={label()} onClick={() => { const now = item(); needs.dismissLater(props.card, `Dismissed ${quoteTitle(label())}`, () => props.dismiss(now)); }} />
+      <Dismiss label={label()} onClick={() => { const now = item(); needs.dismissLater(props.card, `Dismissed ${quoteTitle(label())}`, () => props.dismiss(now), undefined, off([now])); }} />
       <Show when={!needs.compact() && waiting().length > 1}>
         <MoreMenu label={props.all!.title} actions={[{ label: `Add all ${waiting().length}`, run: () => void addAll() }, { label: `Dismiss all ${waiting().length}`, run: dismissAll }]} />
       </Show>

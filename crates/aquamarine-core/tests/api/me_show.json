@@ -81,6 +81,7 @@
         "interruption_budget": 3,
         "ai_price_input": "",
         "ai_price_output": "",
+        "suggest_off_offered": {},
         "suggest_tiers": {
           "link": "suggest",
           "task": "auto",
