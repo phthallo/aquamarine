@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { linkEntry, linkWords } from "../src/journal_links";
+import { linkEntry, linkWords, shownWords } from "../src/journal_links";
 import { noteLinkOver, setLinkStyle } from "../src/note_links";
 import { referenceMarkdown } from "../src/references";
 
@@ -52,5 +52,15 @@ describe("linkWords", () => {
     ["[tides.example/moon \\*new\\*](https://tides.example/moon)\nread [site](https://example.com/a)", "tides.example/moon *new*\nread [site](https://example.com/a)"]
   ])("%s", (text, want) => {
     expect(linkWords(text)).toBe(want);
+  });
+});
+
+describe("shownWords", () => {
+  it.each([
+    ["&#35;tag, \\[ \\] and 50&#37;% &amp;nbsp; C:\\new", ["#tag, [ ] and 50%% &nbsp; C:\\new"]],
+    ["`\\[x\\]` \\[[Sam]]", ["`\\[x\\]` [[Sam]]"]],
+    ["[T \\[a\\] &#35;b](aquamarine:saved/1)\n![](https://e.org/a.png) end", ["T [a] #b\n", "", "https://e.org/a.png", " end"]]
+  ])("%s", (text, want) => {
+    expect(shownWords(text)).toEqual(want);
   });
 });
