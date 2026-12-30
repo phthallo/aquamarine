@@ -60,6 +60,28 @@ describe("browser extension offline captures", () => {
   });
 });
 
+describe("browser extension waiting pages", () => {
+  it("sends the others past one that the server fails on, and keeps one that this device failed on", async () => {
+    const api = globalThis.AquamarineApi;
+    const real = api.deliver;
+    const entry = (id) => ({ server: "https://s", account: "a1", path: "/captures", body: { id } });
+    const went = [];
+    stored.outbox = ["fails", "full", "goes"].map(entry);
+    api.deliver = async ({ body }) => {
+      if (body.id === "fails") throw Object.assign(new Error("http_500"), { status: 500 });
+      if (body.id === "full" && !went.length) { went.push("full"); throw new Error("Quota exceeded"); }
+      went.push(body.id);
+    };
+    await expect(api.flush()).rejects.toThrow("Quota exceeded");
+    expect(stored.outbox.map((e) => e.body.id)).toEqual(["fails", "full", "goes"]);
+    await expect(api.flush()).rejects.toThrow("http_500");
+    expect(went).toEqual(["full", "full", "goes"]);
+    expect(stored.outbox.map((e) => e.body.id)).toEqual(["fails"]);
+    api.deliver = real;
+    stored.outbox = [];
+  });
+});
+
 describe("browser extension GitHub sign-in", () => {
   it("signs in on a server from before browser tasks without their scope", async () => {
     server = "up";

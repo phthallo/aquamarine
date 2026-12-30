@@ -177,24 +177,31 @@ const AquamarineApi = {
   },
   // Sends only the entries made for the server and workspace now chosen, so
   // they never go to another one; the rest wait until it is chosen again.
-  // Stops at the first entry that cannot be sent yet. An entry the server
-  // refuses is dropped, as sending it again would fail the same way, but one
-  // that waits for an open tab or for a new sign-in stays.
+  // Stops while the server can't be reached. An entry that the server fails on
+  // lets the others go first. One it refuses is dropped, as sending it again
+  // would fail the same way, but one that waits for an open tab or for a new
+  // sign-in stays.
   async flush() {
     const { server, account } = await this.settings();
     const waits = new Set();
+    let failed;
     for (;;) {
       const { outbox = [] } = await ext.storage.local.get([ "outbox" ]);
       const entry = outbox.find((e) => e.server === server && e.account === account && !waits.has(e.body.id));
-      if (!entry) return;
+      if (!entry) {
+        if (failed) throw failed;
+        return;
+      }
       try {
         await this.deliver(entry);
       } catch (e) {
-        if (this.later(e) || e.message === "not_connected") throw e;
-        if (e.code === "no_tab" || (entry.task && e.status === 403)) {
+        if (e.code === "no_tab" || e.status >= 500 || (entry.task && e.status === 403)) {
           waits.add(entry.body.id);
+          if (e.status >= 500) failed ??= e;
           continue;
         }
+        // Not the server's word on the entry.
+        if (!e.status || this.later(e)) throw e;
       }
       const { outbox: now = [] } = await ext.storage.local.get([ "outbox" ]);
       await ext.storage.local.set({ outbox: now.filter((e) => e.body.id !== entry.body.id) });
