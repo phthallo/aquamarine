@@ -434,6 +434,9 @@ export class CollectionKeys {
     return versionIn(this.installs, this.pins, extensionId, collection);
   }
 
+  // Whether the workspace has the extension, as of the last load.
+  registered(extensionId: string) { return !!this.installs?.has(extensionId); }
+
   encrypted(extensionId: string, collection: string) { return this.version(extensionId, collection) != null; }
 
   // Takes the encrypted collections another window recorded since this one's

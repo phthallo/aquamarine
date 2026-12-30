@@ -45,8 +45,9 @@ The header holds the file name and the actions. For a PDF: "Zoom out" and "Zoom 
 - The list beside the pages shows each highlight's passage and page, in page order. A click goes to the page. On a narrow screen the list covers the pages from the side until "Highlights" is pressed again; on a screen 900 px wide or more it starts open.
 - A tap on a highlight in the pages shows "Remove highlight" above it; the list has a remove button on each row. Removing says "Removed a highlight" with Undo.
 - Adding says "Highlighted" with Undo.
+- The highlights of all files are listed in the [Highlights tab of Saved](../extensions/saved.md#the-highlights-tab). A click there opens the file at that highlight. One that isn't in this version opens the page it was made on.
 
-Highlights are records of the Highlights extension (`community/highlights`, collection `highlights`). The first highlight installs and turns on the extension by itself, with no prompt, because it asks for no access (`clients/app/src/extensions/host.ts`, `ensureOfficial`). It then shows in Settings › Extensions like any other extension. A server whose extension index is not its own can't turn it on, and the highlight is not saved.
+Highlights are records of the Highlights extension (`community/highlights`, collection `highlights`). The first highlight installs and turns on the extension by itself, with no prompt, because it asks for no access (`clients/app/src/extensions/host.ts`, `ensureOfficial`). It is part of the app, so Settings › Extensions, the gallery and the "turned on from your other devices" note leave it out. A person who turned it off or signed out its token when it was listed gets it back when a PDF opens and the workspace has highlights. Its collection is still listed under Settings › Encryption. A server whose extension index is not its own can't turn it on, and the highlight is not saved.
 
 ## Files from extensions
 
