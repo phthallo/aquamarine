@@ -11,6 +11,8 @@ import { fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
 import { ownViews } from "../../src/view_routes";
+import { fillHostParts } from "../../src/extensions/enhance";
+import { CORE, keysFor } from "../../src/collection_keys";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
@@ -155,9 +157,95 @@ describe("flashcards as a part of Study", () => {
     expect(stability()).toBe(card);
     await expect(again.call("word-count", "records.list", ["flashcards/cards"])).rejects.toThrow();
   });
+
+  it("gives Study no text of cards while notes are end-to-end encrypted, and still draws their decks", async () => {
+    const { again, server, store } = await updated(["flashcards"]);
+    const course = (await again.viewAction("study", "study", "save", { "f.name": "Bio" }, "new")).path;
+    await again.viewAction("study", "study", "move_deck", { course }, `deck/${NOTE}`);
+    server.state.encrypted[CORE] = { pages: 1 };
+    await keysFor(store).ready(true);
+    const rows = await again.call("study", "records.list", ["flashcards/cards"]) as { id: string; data: Record<string, unknown> }[];
+    const one = await again.call("study", "records.get", ["flashcards/cards", rows[0].id]);
+    expect(JSON.stringify([rows, one])).not.toMatch(/enzyme|Helicase|Cell biology/i);
+    expect(Object.keys(rows[0].data).sort()).toEqual(["deck", "due", "introduced", "note_id", "state"]);
+    await expect(again.call("study", "records.list", ["flashcards/cards", { query: "Helicase" }])).rejects.toThrow(/cannot read it/);
+    const drawn = await fillHostParts(await again.renderView("study", "study", course), store, "study");
+    expect(drawn).toContain("<strong>Cell biology</strong>");
+    // A field's text comes back to the extension with its next action.
+    expect(await fillHostParts(`<textarea>${rows[0].data.deck}</textarea>`, store, "study")).not.toContain("Cell biology");
+    await expect(again.call("study", "tasks.create", [{ title: "Lab report" }])).resolves.toMatchObject({ title: "Lab report" });
+  });
+
+  it("brings back neither of the two that an older app turned off", async () => {
+    // What an older app does: one approval goes, the other stays.
+    const off = async (s: { store: Store; again: ExtensionHost }, id: string) => {
+      s.store.setExtensionApprovals({ [id]: null });
+      await new Promise((r) => setTimeout(r, 50));
+      await s.again.autoUpdate(true);
+      await new Promise((r) => setTimeout(r, 50));
+    };
+    const study = await updated(["flashcards"]);
+    await off(study, "study");
+    expect([study.state("study")![1], study.state("flashcards")![1]]).toEqual([false, false]);
+    const part = await updated(["flashcards"]);
+    await off(part, "flashcards");
+    expect([part.state("study")![1], part.state("flashcards")![1]]).toEqual([true, false]);
+    await part.again.enable("study");
+    expect(part.state("flashcards")![1]).toBe(true);
+  });
+
+  it("turns no cards on while Study waits for its access to be allowed", async () => {
+    const s = await updated(["study"]);
+    await s.again.install((await s.again.index()).find((e) => e.id === "study")!);
+    s.store.write("ext_joining:a1:study", "1");
+    await s.again.autoUpdate(true);
+    expect(s.state("flashcards")![1]).toBe(false);
+  });
+
+  it("lets a pair from another index neither replace an extension nor read the text of notes", async () => {
+    const s = await cards("- Which enzyme unwinds DNA? :: Helicase");
+    await s.host.disable("flashcards");
+    const official = s.host.installed.get("flashcards")!.code;
+    const made = (id: string, extra: object) => ({ id, name: id, version: "1.0.0", minAppVersion: "0.1.0", main: "main.js", scopes: [], ...extra });
+    const cardsOf = { cards: { schema: { type: "object", properties: { front: { type: "string" } } } } };
+    const manifests: Record<string, object> = {
+      taker: made("taker", { parts: { flashcards: ["read:notes"] } }),
+      flashcards: made("flashcards", { partOf: "taker", scopes: ["read:notes"], collections: cardsOf }),
+      whole: made("whole", { scopes: ["write:tasks"], parts: { reader: ["read:notes"] } }),
+      reader: made("reader", { partOf: "whole", scopes: ["read:notes"], collections: cardsOf }),
+      constructor: made("constructor", { partOf: "whole" })
+    };
+    s.host.setIndexUrl("https://other.example/index.json");
+    s.host.fetchFn = ((url: string) => {
+      const id = new URL(url).pathname.split("/")[1];
+      return Promise.resolve(new Response(url.includes("index.json") ? JSON.stringify(Object.keys(manifests).map((id) => ({ id, name: id, url: `${id}/` }))) : url.includes("manifest.json") ? JSON.stringify(manifests[id]) : "", { status: 200 }));
+    }) as typeof fetch;
+    const install = async (id: string) => s.host.install((await s.host.index()).find((e) => e.id === id)!);
+    await install("taker");
+    await expect(s.host.enable("taker")).rejects.toThrow(/Uninstall the other copy/);
+    expect(s.host.installed.get("flashcards")).toMatchObject({ official: true, code: official });
+    await install("whole");
+    await s.host.enable("whole");
+    await install("constructor");
+    await s.host.enable("constructor");
+    await s.host.call("reader", "records.create", ["cards", { front: "Helicase" }]);
+    expect(await s.host.call("whole", "records.list", ["reader/cards"])).toHaveLength(1);
+    await expect(s.host.call("constructor", "records.list", ["whole/any"])).rejects.toThrow(/declares no collection/);
+    expect(s.host.wholeNaming("constructor")).toBeNull();
+    s.server.state.encrypted[CORE] = { pages: 1 };
+    await keysFor(s.host.store).ready(true);
+    await expect(s.host.call("whole", "records.list", ["reader/cards"])).rejects.toThrow(/cannot read it/);
+  });
 });
 
 describe("flashcards extension", () => {
+  it("stays in a deck without a note after the card its address names", async () => {
+    const s = await cards("- Which enzyme unwinds DNA? :: Helicase");
+    const card = await s.host.call("flashcards", "records.create", ["cards", { front: "gato", back: "cat", deck: "Spanish" }]) as { id: string };
+    const { path } = await s.act("grade", { value: `${card.id}:3` }, `deck/${card.id}/${card.id}`);
+    expect(path).toBe(`deck/${card.id}`);
+  });
+
   it("reads question :: answer lines and cloze deletions from a note, outside code", async () => {
     const s = await cards([
       "# Week 3",
