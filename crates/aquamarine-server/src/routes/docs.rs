@@ -273,7 +273,7 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
         r#"<div class="docs">
     <div class="docs-phone">
       <details class="docs-pick">
-        <summary>Docs · {current}</summary>
+        <summary>Docs&emsp;{current}</summary>
         <nav aria-label="Docs">
           <a{overview} href="/docs">Overview</a>{links}
         </nav>
@@ -678,7 +678,7 @@ fn tools_html() -> String {
                     let description = arg
                         .get("description")
                         .and_then(Value::as_str)
-                        .map(|d| format!(" · {}", inline_code(d)))
+                        .map(|d| format!("&emsp;{}", inline_code(d)))
                         .unwrap_or_default();
                     format!(
                         r#"

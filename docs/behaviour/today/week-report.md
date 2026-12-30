@@ -56,7 +56,7 @@ When the answer arrives, the widget shows a list of figures, each with its label
 Below the list, only when the widget's tile is full size (the widest tile size). In compact and medium tiles these parts are not shown and only the figure list remains:
 
 - **By day.** One bar per day of the week, scaled to the day with the most focus time. The title of a bar reads "<focus> focused, <n> done". The peak day (most focus time, above zero) is highlighted. Each bar shows its minutes and the weekday.
-- **By project.** Shown when tasks were done: project name, minutes (the tasks' lengths), and "<n> task" or "<n> tasks". Tasks without a project are listed as "No project". Each project gets its own row, so two projects with the same name give two rows; the last column also shows the project's keyword ("#thesis") and "Archived" for an archived project, as in "#thesis · 2 tasks". Sorted by minutes, largest first, then by name.
+- **By project.** Shown when tasks were done: project name, minutes (the tasks' lengths), and "<n> task" or "<n> tasks". Tasks without a project are listed as "No project". Each project gets its own row, so two projects with the same name give two rows; the last column also shows the project's keyword ("#thesis") and "Archived" for an archived project, as in "#thesis" and "2 tasks". Sorted by minutes, largest first, then by name.
 - **Routines.** Shown when routines were finished: icon and name, the day finished, and how long the run took.
 
 A failed request shows the server's message in place of "Loading" until the next successful read.

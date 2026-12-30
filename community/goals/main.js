@@ -120,8 +120,8 @@ function dueText(due, now) {
   return `Due ${shortDay(due)}`;
 }
 
-// "4 of 9 tasks · 2h of 5h this week · Due in 3 days"
-function progressLine(g, tasks, report, now) {
+// "4 of 9 tasks", "2h of 5h this week", "Due in 3 days"
+function progress(g, tasks, report, now) {
   const mine = tasksOf(g, tasks);
   const parts = [];
   if (mine.length) parts.push(`${mine.filter((t) => t.status === "done").length} of ${mine.length} tasks`);
@@ -132,8 +132,11 @@ function progressLine(g, tasks, report, now) {
     if (m) parts.push(`${hours(m)} this week`);
   }
   if (g.data.due_on && !g.data.status) parts.push(dueText(g.data.due_on, now));
-  return parts.join(" · ");
+  return parts;
 }
+
+// Two facts at most in a line.
+const factLines = (facts) => facts.flatMap((_, i) => (i % 2 ? [] : [html`<span class="muted">${facts.slice(i, i + 2).join(", ")}</span>`]));
 
 // The report needs the server; offline, goals show their tasks alone.
 const thisWeek = (now) => aquamarine.reports.time({ from: weekStart(now), to: now }).catch(() => null);
@@ -142,8 +145,8 @@ const thisWeek = (now) => aquamarine.reports.time({ from: weekStart(now), to: no
 
 function goalRow(g, tasks, report, now) {
   const status = g.data.status === "done" ? "Done" : g.data.status === "dropped" ? "Dropped" : "";
-  const line = [status, progressLine(g, tasks, report, now)].filter(Boolean).join(" · ") || "Nothing to count yet";
-  return html`<li data-record="${GOALS}/${g.id}"><button type="button" class="ext-item" data-go="${g.id}"><span class="ext-item-text"><strong>${g.data.title}</strong><span class="muted">${line}</span></span></button></li>`;
+  const facts = [status, ...progress(g, tasks, report, now)].filter(Boolean);
+  return html`<li data-record="${GOALS}/${g.id}"><button type="button" class="ext-item" data-go="${g.id}"><span class="ext-item-text"><strong>${g.data.title}</strong>${factLines(facts.length ? facts : ["Nothing to count yet"])}</span></button></li>`;
 }
 
 async function goalsPage() {
@@ -158,7 +161,7 @@ async function goalsPage() {
   const review = reviews.find((r) => r.data.week === week);
   const last = reviews.filter((r) => r.data.week !== week).sort((a, b) => b.data.week.localeCompare(a.data.week))[0];
   const weekly = workflow?.set_up && workflow.enabled;
-  const reviewBody = html`<p class="muted">${review ? aquamarine.ui.raw(aquamarine.ui.note(review.data.page_id, `Week of ${longDay(week)}`)) : "Not written for this week yet"}${!review && last ? html` · last: ${aquamarine.ui.raw(aquamarine.ui.note(last.data.page_id, `week of ${longDay(last.data.week)}`))}` : ""}</p>${workflow && !workflow.ai_off ? html`<label class="ext-check"><input type="checkbox" data-action="weekly"${weekly ? aquamarine.ui.raw(" checked") : ""}> Add a "Next week" section with AI on Sundays</label>` : ""}`;
+  const reviewBody = html`<p class="muted">${review ? aquamarine.ui.raw(aquamarine.ui.note(review.data.page_id, `Week of ${longDay(week)}`)) : "Not written for this week yet"}${!review && last ? html` Last: ${aquamarine.ui.raw(aquamarine.ui.note(last.data.page_id, `week of ${longDay(last.data.week)}`))}` : ""}</p>${workflow && !workflow.ai_off ? html`<label class="ext-check"><input type="checkbox" data-action="weekly"${weekly ? aquamarine.ui.raw(" checked") : ""}> Add a "Next week" section with AI on Sundays</label>` : ""}`;
   return html`<header><h1>Goals</h1><div class="actions">${actions}</div></header>` +
     (active.length ? rows(active) : aquamarine.ui.empty("Every goal is finished")) +
     aquamarine.ui.section("Weekly review", reviewBody, review ? {} : { action: { label: "Write", icon: "pencil", action: "review" } }) +
@@ -250,7 +253,7 @@ async function reviewText(now) {
   for (const g of goals.filter((x) => !x.data.status).sort(byPosition)) {
     const mine = tasksOf(g, tasks);
     lines.push(`## ${g.data.title}`, "");
-    const line = progressLine(g, tasks, report, now);
+    const line = progress(g, tasks, report, now).join(", ");
     if (line) lines.push(line, "");
     const done = mine.filter(doneThisWeek);
     for (const t of done) lines.push(`- [x] ${t.title}`);
@@ -358,7 +361,7 @@ function projectMarks(p) {
 }
 
 function minutesRows(items, label, aside) {
-  return html`<ul class="ext-rows">${items.map((item) => html`<li><span class="ext-item-text"><strong>${label(item)}</strong>${aside(item) ? html`<span class="muted">${aside(item)}</span>` : ""}</span><span class="ext-aside">${hours(item.minutes)}</span></li>`)}</ul>`;
+  return html`<ul class="ext-rows">${items.map((item) => html`<li><span class="ext-item-text"><strong>${label(item)}</strong>${factLines(aside(item))}</span><span class="ext-aside">${hours(item.minutes)}</span></li>`)}</ul>`;
 }
 
 async function renderTime({ path }) {
@@ -378,8 +381,8 @@ async function renderTime({ path }) {
       { label: "Tasks", value: String(report.by_project.reduce((n, p) => n + p.tasks, 0)) }
     ]) +
     aquamarine.ui.chart({ type: "bar", data: points(report.by_day), label: `${current.label}, ${report.by_day.length > 31 ? "by week" : "by day"}`, format: hours }) +
-    aquamarine.ui.section("By project", minutesRows(report.by_project, (p) => p.name, (p) => [...projectMarks(p), `${p.tasks} ${p.tasks === 1 ? "task" : "tasks"}`].join(" · ")), { count: report.by_project.length }) +
-    (report.by_tag.length ? aquamarine.ui.section("By tag", minutesRows(report.by_tag, (t) => `#${t.tag}`, () => ""), { count: report.by_tag.length }) : "");
+    aquamarine.ui.section("By project", minutesRows(report.by_project, (p) => p.name, (p) => [...projectMarks(p), `${p.tasks} ${p.tasks === 1 ? "task" : "tasks"}`]), { count: report.by_project.length }) +
+    (report.by_tag.length ? aquamarine.ui.section("By tag", minutesRows(report.by_tag, (t) => `#${t.tag}`, () => []), { count: report.by_tag.length }) : "");
 }
 
 // Widgets ------------------------------------------------------------------
@@ -390,7 +393,7 @@ async function goalsWidget() {
   const [goals, tasks, report] = await Promise.all([listAll(GOALS), aquamarine.tasks.list(), thisWeek(now)]);
   const active = goals.filter((g) => !g.data.status).sort(byPosition).slice(0, 6);
   if (!active.length) return html`<p class="muted">No goals yet</p>`;
-  return html`<ul class="ext-rows">${active.map((g) => html`<li><span class="ext-item-text"><strong>${g.data.title}</strong><span class="muted">${progressLine(g, tasks, report, now) || "Nothing to count yet"}</span></span></li>`)}</ul>`;
+  return html`<ul class="ext-rows">${active.map((g) => html`<li><span class="ext-item-text"><strong>${g.data.title}</strong>${factLines(progress(g, tasks, report, now).length ? progress(g, tasks, report, now) : ["Nothing to count yet"])}</span></li>`)}</ul>`;
 }
 
 async function timeWidget() {
@@ -402,7 +405,7 @@ async function timeWidget() {
   const top = report.by_project.slice(0, 3);
   return html`<p class="goal-total"><strong>${hours(report.minutes)}</strong> <span class="muted">this week</span></p>` +
     aquamarine.ui.chart({ type: "spark", data: points(report.by_day), label: "This week by day", format: hours }) +
-    minutesRows(top, (p) => p.name, (p) => projectMarks(p).join(" · "));
+    minutesRows(top, (p) => p.name, projectMarks);
 }
 
 aquamarine.ui.style(`

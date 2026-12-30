@@ -594,7 +594,7 @@ describe("settings", () => {
     type(el.querySelector<HTMLInputElement>('input[aria-label="Theme name"]')!, "Night");
     button("Save current").click();
     expect(Object.keys(store.preferences.themes as object)).toEqual(["Night"]);
-    expect(rowOf("Night").querySelector(".hint")!.textContent).toBe("dark · orange");
+    expect(rowOf("Night").querySelector(".hint")!.textContent).toBe("dark, orange");
 
     button("Appearance").click();
     button("System").click();

@@ -941,12 +941,12 @@ describe("today tray readings", () => {
 
   // Typed the way people type: boxes, typos, slang, prose, questions.
   it.each([
-    ["- [ ] call mum tomorrow 3pm #family", "Task · Tomorrow 15:00", ["Adds a task: call mum", "tomorrow 15:00 · #family"]],
+    ["- [ ] call mum tomorrow 3pm #family", "Task Tomorrow 15:00", ["Adds a task: call mum", "tomorrow 15:00 #family"]],
     ["[ ] buy milk !high", "Task", ["Adds a task: buy milk", "High priority"]],
     ["-[] water plants @ the shed", "Task", ["Adds a task: water plants", "@ the shed"]],
-    ["call mum tomorow 5pm", "Task · Tomorrow 17:00", ["Adds a task: call mum", "tomorrow 17:00"]],
-    ["gotta ring the landlord fri", "Task · Fri 6", ["Adds a task: gotta ring the landlord", "Fri 6"]],
-    ["lunch with sam friday 12:30", "Event · Fri 6 12:30–13:30", ["Adds an event: lunch with sam", "Fri 6 12:30–13:30"]],
+    ["call mum tomorow 5pm", "Task Tomorrow 17:00", ["Adds a task: call mum", "tomorrow 17:00"]],
+    ["gotta ring the landlord fri", "Task Fri 6", ["Adds a task: gotta ring the landlord", "Fri 6"]],
+    ["lunch with sam friday 12:30", "Event Fri 6 12:30–13:30", ["Adds an event: lunch with sam", "Fri 6 12:30–13:30"]],
     ["buy milk", "Journal", null],
     ["slept badly, coffee helped", "Journal", null],
     ["went for a run\n- [ ] book physio tomorrow", "Journal", null],
@@ -1015,7 +1015,7 @@ describe("today tray readings", () => {
     const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), ai: vi.fn() } as unknown as Nav);
     document.body.append(screen.el);
     type(screen.el, typed);
-    await vi.waitFor(() => expect((reading(screen.el)[0] as string | null)?.split(" · ")[0]).toBe(checked));
+    await vi.waitFor(() => expect((reading(screen.el)[0] as string | null)?.startsWith(checked)).toBe(true));
     expect([...screen.el.querySelectorAll(".reading-chips [role=radio]")].map((c) => c.textContent).at(-1)).toBe("Workflow");
     screen.dispose!();
     store.stop();
@@ -1037,7 +1037,7 @@ describe("today tray readings", () => {
   it.each([
     ["run my weekly review", "Run Weekly review", ["Run Weekly review"]],
     ["finished my weekly review, felt good", "Journal", []],
-    ["run inbox triage", "Journal", ["Run Inbox triage · Mon", "Run Inbox triage · Every 6 hours"]],
+    ["run inbox triage", "Journal", ["Run Inbox triage, Mon", "Run Inbox triage, Every 6 hours"]],
     ["run the expense report", "Journal", []],
     ["run my travel plan", "Journal", []],
     ["- [ ] run my weekly review", "Task", []]
@@ -1052,7 +1052,7 @@ describe("today tray readings", () => {
     await vi.waitFor(() => expect(server.state.requests.some((r: { path: string }) => r.path === "/workflows")).toBe(true));
     await wait();
     type(screen.el, typed);
-    await vi.waitFor(() => expect((reading(screen.el)[0] as string | null)?.split(" · ")[0]).toBe(checked));
+    await vi.waitFor(() => expect((reading(screen.el)[0] as string | null)?.startsWith(checked)).toBe(true));
     expect(runChips(screen.el)).toEqual(offered);
     screen.dispose!();
     store.stop();
@@ -1140,7 +1140,7 @@ describe("today tray readings", () => {
   it("makes the task a line reads as, says it once in a line above the box with Undo, and writes nothing to the journal", async () => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, projects: [{ id: "pr1", name: "Spring hackathon", keyword: "hackathon" }] });
     type(screen.el, "venue walkthrough fri 3pm #hackathon");
-    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Task · Fri 6 15:00"));
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Task Fri 6 15:00"));
     box(screen.el).focus();
     key(screen.el, "Enter");
 
@@ -1221,7 +1221,7 @@ describe("today tray readings", () => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [] });
     type(screen.el, "essay friday, quiz monday");
     await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("2 tasks"));
-    expect([...screen.el.querySelectorAll(".tray-preview > span")].map((line) => line.textContent)).toEqual(["essay · Fri 6", "quiz · Mon 9"]);
+    expect([...screen.el.querySelectorAll(".tray-preview > span")].map((line) => line.textContent)).toEqual(["essay, Fri 6", "quiz, Mon 9"]);
     box(screen.el).focus();
     key(screen.el, "Tab");
     await vi.waitFor(() => expect(reading(screen.el)).toEqual(["1 task", ["Adds a task: essay, quiz monday", "Fri 6"]]));
@@ -1289,7 +1289,7 @@ describe("today tray readings", () => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [done("d1"), done("d2")] });
     type(screen.el, "- [ ] tidy the garage");
     const chip = () => screen.el.querySelector<HTMLButtonElement>(".tray-length");
-    await vi.waitFor(() => expect(chip()?.textContent?.trim()).toBe("Tasks like this took about 2 h · Use 2 h"));
+    await vi.waitFor(() => expect(chip()?.textContent?.trim()).toBe("Tasks like this took about 2 h Use 2 h"));
     expect(chip()!.getAttribute("aria-pressed")).toBe("false");
     chip()!.click();
     await vi.waitFor(() => expect(chip()!.getAttribute("aria-pressed")).toBe("true"));
@@ -1306,7 +1306,7 @@ describe("today tray readings", () => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [done("d1"), done("d2")] });
     type(screen.el, "tidy the garage friday");
     const chip = () => screen.el.querySelector<HTMLButtonElement>(".tray-length");
-    await vi.waitFor(() => expect(chip()?.textContent?.trim()).toBe("Tasks like this took about 2 h · Use 2 h"));
+    await vi.waitFor(() => expect(chip()?.textContent?.trim()).toBe("Tasks like this took about 2 h Use 2 h"));
     chip()!.click();
     await vi.waitFor(() => expect(chip()!.getAttribute("aria-pressed")).toBe("true"));
     type(screen.el, "tidy the garage friday, quiz monday");
@@ -1322,10 +1322,10 @@ describe("today tray readings", () => {
   it("steps through the readings with Tab and Shift+Tab, lets the key leave the box past either end, and writes a line picked as Journal to the note", async () => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" } });
     type(screen.el, "dentist at 9");
-    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Event · Today 09:00–10:00"));
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Event Today 09:00–10:00"));
     // dispatchEvent answers false when the key was used by the box.
     expect(key(screen.el, "Tab", true)).toBe(false);
-    expect(reading(screen.el)[0]).toBe("Task · Today 09:00");
+    expect(reading(screen.el)[0]).toBe("Task Today 09:00");
     expect(key(screen.el, "Tab", true)).toBe(true);
     expect(key(screen.el, "Tab")).toBe(false);
     expect(key(screen.el, "Tab")).toBe(false);
@@ -1347,7 +1347,7 @@ describe("today tray readings", () => {
     await vi.waitFor(() => expect(store.shared).toBe(true));
     const cases: [string, [string, string]][] = [
       ["- [ ] fix the gate @ben", ["Adds a task: fix the gate", "For Ben Okafor"]],
-      ["- [ ] fix the gate @BEN okafor tomorrow", ["Adds a task: fix the gate", "tomorrow · For Ben Okafor"]],
+      ["- [ ] fix the gate @BEN okafor tomorrow", ["Adds a task: fix the gate", "tomorrow For Ben Okafor"]],
       ["- [ ] pay rent @jose", ["Adds a task: pay rent", "For José Ruiz"]],
       ["- [ ] pay rent @José", ["Adds a task: pay rent", "For José Ruiz"]],
       ["- [ ] lunch @sam ito", ["Adds a task: lunch", "For Sam Ito"]],

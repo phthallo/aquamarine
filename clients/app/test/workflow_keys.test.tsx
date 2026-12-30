@@ -124,7 +124,7 @@ describe("a workflow's key to encrypted data", () => {
     }]);
     expect(sent("POST", "/workflows")[0]).toMatchObject({ name: "Morning news", fetches: false, remote_server_ids: [] });
     expect(sent("PUT", "/workflows/w1/key")).toEqual([await command.mock.results[0].value]);
-    expect(startsOf(el, "Morning news")).toMatch(/ · reads encrypted Notes until \d+ \w{3} \d{4}$/);
+    expect(startsOf(el, "Morning news")).toMatch(/\. Reads encrypted Notes until \d+ \w{3} \d{4}$/);
   });
 
   it("offers search and save after reading under their parents, off at first, and sends both with the grant", async () => {
@@ -201,7 +201,7 @@ describe("a workflow's key to encrypted data", () => {
     const key = notesKey("2027-01-06T11:00:00.000+11:00");
     const run = { id: "r1", conversation_id: "r1", prompt: "", reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: "2026-12-07T07:00:00Z", keyed: true };
     const { el, box, section, edit } = await open({ desktop: true, workflows: [{ ...saved, id: "w1", name: "Morning news", key }], workflowRuns: { w1: [run, { ...run, id: "r2", keyed: false }] } });
-    expect(startsOf(el, "Morning news")).toBe("Only when you run it · reads encrypted Notes until 6 Jan 2027");
+    expect(startsOf(el, "Morning news")).toBe("Only when you run it. Reads encrypted Notes until 6 Jan 2027");
 
     await edit("Morning news");
     expect([...el.querySelectorAll(".ai-history-thread .ai-run-when")].map((p) => p.textContent!.replace(/^.* at \d\d:\d\d/, ""))).toEqual([". Read encrypted Notes", ""]);
@@ -251,7 +251,7 @@ describe("a workflow's key to encrypted data", () => {
 
   it("renews an expired copy with the same dialog and sends the grant with the edit", async () => {
     const { el, box, section, edit, submit, sent, command } = await open({ desktop: true, workflows: [{ ...saved, id: "w1", name: "Morning news", key: notesKey("2026-12-01T11:00:00.000+11:00", true) }] });
-    expect(startsOf(el, "Morning news")).toBe("Only when you run it · access to encrypted Notes ended 1 Dec 2026");
+    expect(startsOf(el, "Morning news")).toBe("Only when you run it. Access to encrypted Notes ended 1 Dec 2026");
     await edit("Morning news");
     expect(section()!.textContent).toContain("Access to encrypted Notes ended 1 Dec 2026");
     button(section()!, "Renew").click();
@@ -260,7 +260,7 @@ describe("a workflow's key to encrypted data", () => {
     await submit();
     expect(command).toHaveBeenCalledTimes(1);
     expect(sent("PATCH", "/workflows/w1")).toEqual([expect.objectContaining({ instructions: saved.instructions, key: await command.mock.results[0].value })]);
-    expect(startsOf(el, "Morning news")).toMatch(/reads encrypted Notes until/);
+    expect(startsOf(el, "Morning news")).toMatch(/Reads encrypted Notes until/);
   });
 
   it("says before saving that an edit of the instructions removes the copy, and the server then drops it", async () => {
@@ -317,7 +317,7 @@ describe("a workflow's key to encrypted data", () => {
     })]);
     expect(sent("PUT", "/workflows/w1/key")).toHaveLength(1);
     // The server also runs it now, so the row does not say it runs only when the app is open.
-    expect(startsOf(el, "Diary")).toMatch(/^Only when you run it · reads encrypted Notes until \d+ \w{3} \d{4}$/);
+    expect(startsOf(el, "Diary")).toMatch(/^Only when you run it. Reads encrypted Notes until \d+ \w{3} \d{4}$/);
 
     // An edit that needs a new copy asks nothing once the switch is off, and the copy goes.
     setFallback(store, CORE, "pages", false);

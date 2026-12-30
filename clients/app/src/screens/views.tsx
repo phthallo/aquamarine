@@ -316,7 +316,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       <Show when={props.compact && props.showFilter === undefined}>
         <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={toggleFilter}>
           <ListFilter size={16} />
-          <span>{filterCount(filter()) ? `Filters · ${filterCount(filter())}` : "Filters"}</span>
+          <span>{filterCount(filter()) ? `Filters ${filterCount(filter())}` : "Filters"}</span>
           <ChevronDown size={12} class="chev" />
         </button>
       </Show>
@@ -402,7 +402,7 @@ export function TaskViewsMenuItems(props: {
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
       <DropdownMenuCheckboxItem checked={props.filterOpen} onChange={props.onFilterOpen}>
-        {props.filterCount ? `Filters · ${props.filterCount}` : "Filters"}
+        {props.filterCount ? `Filters ${props.filterCount}` : "Filters"}
       </DropdownMenuCheckboxItem>
       <Show when={props.shared}>
         <DropdownMenuSeparator />

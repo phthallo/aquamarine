@@ -56,7 +56,7 @@ export interface PlannedWorkflow { key: string; extension: string; id: string; n
 // (views/generic/saved.ts), less the id and time it gets when saved.
 export type NewView = Omit<SavedView, "id" | "created_at">;
 
-// `detail`: its source and layout, "Tasks · Board".
+// `detail`: its source and layout, "Tasks, Board".
 export interface PlannedView { key: string; view: NewView; detail: string }
 
 export interface ImportPreview {

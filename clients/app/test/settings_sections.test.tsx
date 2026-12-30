@@ -191,11 +191,11 @@ describe("settings sections", () => {
 
       await pick("By hand", "Run now");
       expect(sent("POST", "/workflows/w1/run")).toHaveLength(1);
-      expect(hint("By hand")).toMatch(/^Only when you run it · ran today at \d\d:\d\d$/);
+      expect(hint("By hand")).toMatch(/^Only when you run it. Ran today at \d\d:\d\d$/);
 
       await setLevel("By hand", "Off");
       expect(sent("PATCH", "/workflows/w1")).toEqual([{ level: "off" }]);
-      expect(hint("By hand")).toBe("Paused · only when you run it");
+      expect(hint("By hand")).toBe("Paused. Only when you run it");
 
       await pick("By hand", "Delete");
       expect(rowOf(el, "By hand")).toBeUndefined();
@@ -385,7 +385,7 @@ describe("settings sections", () => {
         [start("change", { on_record: "Page", on_action: "updated" }), start("change", { on_record: "Task", on_action: "completed" })],
         { clock: [{ kind: "time_between", from: "09:00", to: "17:00" }], match: "all", items: [{ kind: "tag", tag: "work" }] }
       ]]);
-      expect(hint("Log finished work")).toBe("When a note is changed or a task is completed · only between 09:00 and 17:00 · only if tagged work");
+      expect(hint("Log finished work")).toBe("When a note is changed or a task is completed. Only between 09:00 and 17:00. Only if tagged work");
 
       // Removing a card puts focus on the next one; Cancel discards the edit.
       const edit = async () => {
@@ -455,8 +455,8 @@ describe("settings sections", () => {
         workflows: [{ ...saved, id: "t1", name: "Thesis tracker", starts, conditions }]
       });
       expect(hint("Thesis tracker")).toBe(
-        "Every day at 12:30 or when a note is added or a note is changed or a task is completed or an outside client asks · only between 09:00 and 18:00 · only on weekdays · "
-        + `only if made by a person or API client and tagged ${tag} and in ${folder} and title contains “draft” and not a daily note and (in Thesis or high priority or due within 7 days)`
+        "Every day at 12:30 or when a note is added or a note is changed or a task is completed or an outside client asks. Only between 09:00 and 18:00. Only on weekdays. "
+        + `Only if made by a person or API client and tagged ${tag} and in ${folder} and title contains “draft” and not a daily note and (in Thesis or high priority or due within 7 days)`
       );
 
       await pick("Thesis tracker", "Edit");
@@ -571,7 +571,7 @@ describe("settings sections", () => {
       expect(sent.starts).toEqual([{ kind: "change", on_record: "ExtensionRecord", on_action: "created", extension_id: "recipes", collection: "recipes", days: null, run_at: null, every_hours: null }]);
       expect(sent.conditions).toEqual({ clock: [], match: "all", items: [{ kind: "record_field", field: "servings", op: "gt", value: 4 }] });
       expect(server.state.workflows[0].starts[0]).toMatchObject({ extension_id: "recipes", missing: false });
-      expect(hint("Big batch")).toBe("When a Recipe record is added · only if Servings is more than 4");
+      expect(hint("Big batch")).toBe("When a Recipe record is added. Only if Servings is more than 4");
     } finally {
       vi.useRealTimers();
     }
@@ -645,7 +645,7 @@ describe("settings sections", () => {
     try {
       const gone = { id: "st9", ...start("change", { on_record: "Task", on_action: "tagged:old" }), missing: true };
       const { server, wait, form, pick, hint, inCard, hints, choose } = await workflows({ tasks: [{ id: "t1", title: "Pack", status: "inbox", tags: ["ready"] }], workflows: [{ ...saved, id: "x1", name: "Leftovers", starts: [gone] }] });
-      expect(hint("Leftovers")).toBe("A start's tag was deleted · when a task gets the tag old");
+      expect(hint("Leftovers")).toBe("A start's tag was deleted. When a task gets the tag old");
       await pick("Leftovers", "Edit");
       expect(hints()).toContain("This tag no longer exists.");
       const tag = inCard("Start 1", "Tag");
@@ -667,7 +667,7 @@ describe("settings sections", () => {
     try {
       const gone = { id: "st9", ...start("change", { on_record: "ExtensionRecord", on_action: "created", extension_id: "recipes", collection: "recipes", missing: true }) };
       const { server, wait, form, pick, hint, card, hints } = await workflows({ ai: extensionBlocks(), workflows: [{ ...saved, id: "x1", name: "Leftovers", starts: [taskAdded, gone] }] });
-      expect(hint("Leftovers")).toBe("A start's extension is no longer installed · when a task is added or a recipes record is added");
+      expect(hint("Leftovers")).toBe("A start's extension is no longer installed. When a task is added or a recipes record is added");
       await pick("Leftovers", "Edit");
       expect(hints()).toContain("Extension removed, so this never starts.");
       expect(card("Start 2").querySelector("select")!.disabled).toBe(true);
@@ -888,7 +888,7 @@ describe("settings sections", () => {
         tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }],
         workflows: [{ ...saved, id: "g1", name: "Sort", starts: [taskAdded], conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "work" }, { items: [{ kind: "task_project", project_id: "gone" }, { kind: "tag", tag: "old" }] }] } }]
       });
-      expect(hint("Sort")).toMatch(/^A condition names something that was deleted · when a task is added/);
+      expect(hint("Sort")).toMatch(/^A condition names something that was deleted. When a task is added/);
       await pick("Sort", "Edit");
       const notes = (name: string) => [...card(name).querySelectorAll(".hint")].map((h) => h.textContent);
       expect(notes("Group 1, any of")).toEqual(expect.arrayContaining(["This project no longer exists.", "This tag no longer exists."]));
@@ -1092,7 +1092,7 @@ describe("settings sections", () => {
 
       await pick("Long", "Stop");
       expect(sent("/ai/runs/r1/cancel")).toHaveLength(1);
-      expect(hint("Long")).toMatch(/^Stopped today at \d\d:\d\d · only when you run it$/);
+      expect(hint("Long")).toMatch(/^Stopped today at \d\d:\d\d. Only when you run it$/);
 
       await pick("Long", "Run now");
       expect(sent("/workflows/s1/run")).toHaveLength(1);
@@ -1145,7 +1145,7 @@ describe("settings sections", () => {
           last_run: { id: "r1", status: "done", at: "2026-12-07T07:00:00.000+14:00", error: null, waiting: 0 }
         }]
       });
-      expect(hint("Far")).toBe("Every day at 07:00 · ran today at 07:00 · next tomorrow at 07:00");
+      expect(hint("Far")).toBe("Every day at 07:00. Ran today at 07:00. Next tomorrow at 07:00");
     } finally {
       vi.useRealTimers();
     }
@@ -1587,8 +1587,8 @@ describe("settings sections", () => {
       const sent = (method: string, path: string) => server.state.requests.filter((r) => r.method === method && r.path === path).map((r) => r.body);
 
       // A workflow that needs AI would fail at its next start, so its row says why in place of that start.
-      expect(hint("Asks daily")).toBe("Use AI is off · every day at 07:00");
-      expect(hint("Fixed daily")).toMatch(/^Every day at 07:00 · next /);
+      expect(hint("Asks daily")).toBe("Use AI is off. Every day at 07:00");
+      expect(hint("Fixed daily")).toMatch(/^Every day at 07:00. Next /);
 
       button(el, "New workflow").click();
       await wait();
@@ -2066,7 +2066,7 @@ describe("settings sections", () => {
     const dialog = document.querySelector<HTMLElement>(".imp-sheet")!;
     expect(dialog.querySelector("h2")?.textContent).toBe("Import from Markdown");
     expect([...dialog.querySelectorAll(".imp-row .n")].map((n) => n.textContent)).toEqual(["Ideas", "ideas (imported)"]);
-    expect(dialog.querySelector(".imp-meta")?.textContent).toContain("1 already here · 1 skipped");
+    expect(dialog.querySelector(".imp-meta")?.textContent).toContain("1 already here 1 skipped");
     expect(server.state.requests.some((r) => r.path === "/pages/batch")).toBe(false);
 
     dialog.querySelectorAll<HTMLInputElement>(".uc-tick")[1].click();

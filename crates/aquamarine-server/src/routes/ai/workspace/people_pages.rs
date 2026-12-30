@@ -88,10 +88,10 @@ fn topic_of_line(line: &str) -> String {
         .join(" ")
 }
 
-/// The Needs you line: "Maya Chen · last talked about: budget, 18 Dec".
+/// The Needs you line: "Maya Chen, last talked about: budget, 18 Dec".
 fn line_for(name: &str, topic: &str, day: NaiveDate) -> String {
     format!(
-        "{name} · last talked about: {topic}, {}",
+        "{name}, last talked about: {topic}, {}",
         day.format("%-d %b")
     )
 }

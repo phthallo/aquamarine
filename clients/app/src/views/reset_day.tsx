@@ -52,7 +52,7 @@ export async function resetDaySheet(store: Store) {
   const time = (p: AutoplanPlacement) => `${day(p)} ${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
   const due = (p: AutoplanPlacement) => {
     const on = store.tasks.get(p.id)?.due_on;
-    return [givenLine(store, p), on ? `due ${fmtDay(on, today)}` : null].filter(Boolean).join(" · ") || null;
+    return [givenLine(store, p), on ? `due ${fmtDay(on, today)}` : null].filter(Boolean).join(", ") || null;
   };
 
   await openDialog((close) => {

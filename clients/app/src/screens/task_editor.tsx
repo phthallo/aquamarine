@@ -34,6 +34,7 @@ import { parseLine } from "../quick_parse";
 import { discardDraft } from "./tasks";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { handwritingOn } from "../ink/setting";
+import { Facts } from "~/ui/facts";
 
 // Handwriting over a task's notes, only once the setting is on.
 const InkSurface = lazy(() => import("../ink/surface"));
@@ -618,7 +619,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           </div>
           <Show when={!duration() && estimate()}>{(m) => (
             <div class="te-suggest">
-              <Chip onClick={() => typed("duration_minutes", setDuration)(String(m()))}>Tasks like this took about {fmtMinutes(m())} · Use {fmtMinutes(m())}</Chip>
+              <Chip onClick={() => typed("duration_minutes", setDuration)(String(m()))}><Facts of={[`Tasks like this took about ${fmtMinutes(m())}`, `Use ${fmtMinutes(m())}`]} /></Chip>
             </div>
           )}</Show>
           <Show when={filled().length || offers().length}>
@@ -896,7 +897,7 @@ export function reminderLabel(minutes: number, at: string, timeFormat?: string) 
   if (!base || Number.isNaN(base.getTime())) return fmtBefore(minutes);
   const when = new Date(base.getTime() - minutes * 60000);
   const moment = `At ${fmtTime(when.toISOString(), timeFormat)} on ${fmtDate(when)}`;
-  return minutes === 0 ? moment : `${moment} · ${fmtBefore(minutes)}`;
+  return minutes === 0 ? moment : `${moment}, ${fmtBefore(minutes)}`;
 }
 
 // The Add row, in the order people reach for them; `focus` is the control

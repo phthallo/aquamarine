@@ -31,6 +31,7 @@ import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, li
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
 import { autoSinceText, levelHint, LEVELS, setLevel as moveToLevel, type Level } from "../../workflow_levels";
 import { Segmented } from "~/ui/segmented";
+import { Facts } from "~/ui/facts";
 
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
@@ -82,15 +83,17 @@ const waitingText = (n: number) => `${n.toLocaleString()} ${n === 1 ? "change" :
 // `waits`: it waits for a desktop app to give the server a key copy.
 // A failed run's error is shown in the runs list, not here.
 function workflowHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
-  const hint = hintParts(w, names, needsAi, timeFormat, tz).join(" · ");
+  const hint = sentences(hintParts(w, names, needsAi, timeFormat, tz));
   const device = deviceSentence(w, waits);
-  return device ? `${hint.replace(/\.$/, "")}. ${device}` : hint;
+  return device ? `${hint}. ${device}` : hint;
 }
+
+const sentences = (parts: string[]) => parts.map((p) => p.replace(/^./, (c) => c.toUpperCase()).replace(/\.$/, "")).join(". ");
 
 // An extension's workflow names the extension first, in sentences.
 function extensionHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
   const parts = [`From ${w.extension?.name ?? w.extension?.id}`, ...hintParts(w, names, needsAi, timeFormat, tz), deviceSentence(w, waits)].filter((p): p is string => !!p);
-  return parts.map((p) => p.replace(/^./, (c) => c.toUpperCase()).replace(/\.$/, "")).join(". ") + ".";
+  return `${sentences(parts)}.`;
 }
 
 // Asks before pausing a workflow an extension set up, which the extension needs.
@@ -1190,7 +1193,7 @@ export function Workflows(props: {
           <button type="button" class="gview-open" onClick={() => openRow(w())}>{w().name}</button>
           <Show when={w().extension}>{(ext) => <span class="hint">From {ext().name ?? ext().id}</span>}</Show>
           <span class="hint workflows-under">
-            <Show when={running(w()) || failed(w())}>{lastRunText(w)} · </Show>{startsText(w())}
+            <Facts of={[(running(w()) || failed(w())) && lastRunText(w), startsText(w())]} />
           </span>
           <Show when={toReview(w())}>{(n) => (
             <Button variant="link" class="workflows-review" aria-label={`${waitingText(n())}, ${w().name}`} onClick={() => review(w())}>{waitingText(n())}</Button>

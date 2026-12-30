@@ -155,11 +155,11 @@ export function placeValues(blocks: Block[], caret: number | null, hooks: ValueH
     const header = blocks[s.header];
     return {
       at: header.from + header.text.length,
-      text: s.totals.map((t) => t.text).join(" · "),
+      text: s.totals.map((t) => t.text).join("\u2003"),
       lines: s.lines.map((c) => ({ text: plainLine(blocks[c.block].text), value: c.value.text }))
     };
   });
-  const note = found.note && blocks.length ? { at: blocks[0].from, text: found.note.map((t) => t.text).join(" · ") } : null;
+  const note = found.note && blocks.length ? { at: blocks[0].from, text: found.note.map((t) => t.text).join("\u2003") } : null;
   return { values, ghost, ghostLine, totals, note, counts };
 }
 

@@ -315,7 +315,7 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
       return false;
     }
   }
-  const text = [`${mode === "convert" ? "Converted to" : "Copied as"} ${to}`, ...dropped].join(" · ");
+  const text = [`${mode === "convert" ? "Converted to" : "Copied as"} ${to}`, ...dropped].join(". ");
   // The original first: a reload in between then leaves both records, never
   // neither. When the server refuses to delete the new task, the original
   // goes again. After any other failure the delete may still be queued, so

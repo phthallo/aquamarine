@@ -71,7 +71,7 @@ describe("launcher window", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     fireEvent.input(box, { target: { value: "call the plumber about the leak" } });
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(await savedLine()).toHaveProperty("textContent", "Saved · Open");
+    expect(await savedLine()).toHaveProperty("textContent", "Saved Open");
     await vi.advanceTimersByTimeAsync(SAVED_MS);
     expect(bridge.hide).toHaveBeenCalledTimes(1);
     await store.flush();
@@ -158,7 +158,7 @@ describe("launcher window", () => {
     expect(document.activeElement).toBe(box);
 
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(await savedLine()).toHaveProperty("textContent", "Saved · Open");
+    expect(await savedLine()).toHaveProperty("textContent", "Saved Open");
     show("write");
     expect((await writeBox()).value).toBe("");
     store.stop();

@@ -2651,7 +2651,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return {
       short: true,
       near,
-      item: { ...item, suggestion: { ...item.suggestion, kind: task ? "task" : "event", fields: now, blanks: blanks.filter((f) => !now[f]), label: `${task ? "task · due" : "event · at"} ${at.replace("T", " ")}` } }
+      item: { ...item, suggestion: { ...item.suggestion, kind: task ? "task" : "event", fields: now, blanks: blanks.filter((f) => !now[f]), label: `${task ? "task due" : "event at"} ${at.replace("T", " ")}` } }
     };
   }
 
@@ -3240,7 +3240,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
           <Show when={c().editing} fallback={
             <SuggestChip icon={CalendarDays} blank={!c().when} label={c().when ? `Change ${c().kind === "event" ? "time" : "due date"}${wrote() ? `, ${whenText(c().when, fmt())}, you wrote ${wrote()}` : ""}` : undefined} onClick={() => patchCard({ editing: true })}>
               {c().when ? whenText(c().when, fmt()) : c().at ? `${timeLabel(c().at!.time, fmt())}, add day` : c().kind === "event" ? "Add time" : "Add due date"}
-              <Show when={wrote()}>{(w) => <span class="sg-chip-aside">· you wrote {w()}</span>}</Show>
+              <Show when={wrote()}>{(w) => <>{" "}<span class="sg-chip-aside">you wrote {w()}</span></>}</Show>
             </SuggestChip>
           }>
             <input class="sg-chip-input" type={!c().at && (c().kind === "event" || c().when.includes("T")) ? "datetime-local" : "date"} aria-label={c().kind === "event" ? "When" : "Due"} value={c().at ? day() : c().kind === "event" && c().when && !c().when.includes("T") ? `${c().when}T09:00` : c().when} onChange={(e) => pick(e.currentTarget.value)} ref={focus} />

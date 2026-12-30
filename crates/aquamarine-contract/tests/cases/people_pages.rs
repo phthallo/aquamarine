@@ -218,7 +218,7 @@ fn proposes_once(env: &Env) -> Outcome {
     let shown = chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d")
         .map_err(|e| e.to_string())?
         .format("%-d %b");
-    if *line != format!("Maya Chen · last talked about: Budget, {shown}") {
+    if *line != format!("Maya Chen, last talked about: Budget, {shown}") {
         return Err(format!("Maya's line reads {line:?}"));
     }
     if args["kind"] != json!("talked")
@@ -231,7 +231,7 @@ fn proposes_once(env: &Env) -> Outcome {
         for_person(&found, &jordan).ok_or_else(|| format!("nothing for Jordan: {found:?}"))?;
     if *line
         != format!(
-            "Jordan Blake · last talked about: coffee with Jordon about the venue move and, {}",
+            "Jordan Blake, last talked about: coffee with Jordon about the venue move and, {}",
             ago(3).format("%-d %b")
         )
         || args["date"] != json!(ago(3).to_string())

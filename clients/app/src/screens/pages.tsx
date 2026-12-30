@@ -106,6 +106,7 @@ import { ConvertItems } from "./convert_menu";
 import { isClosed } from "../task_status";
 import { inSaved } from "../saved_folder";
 import "../styles/notes.css";
+import { Facts } from "~/ui/facts";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
@@ -300,12 +301,12 @@ export function PageView(props: PageViewProps) {
 function NoteStatus(props: { edited: string | null | undefined; by?: string | null | undefined; state: string }) {
   const showsState = () => !["", "Saved", "Editing", "Saving"].includes(props.state);
   const by = () => (props.by ? ` by ${props.by}` : "");
-  const detail = () => [props.edited && `Edited ${fmtRelative(props.edited, "long")}${by()}`, props.state].filter(Boolean).join(" · ");
+  const detail = () => [props.edited && `Edited ${fmtRelative(props.edited, "long")}${by()}`, props.state].filter(Boolean).join(", ");
   return (
     <span class="note-status" title={detail() || undefined}>
       <Show when={showsState()}><span class="save-state">{props.state}</span></Show>
       <Show when={props.edited}>
-        {(at) => <><span aria-hidden="true">{fmtRelative(at(), "short")}{props.by ? ` · ${props.by}` : ""}</span><span class="sr-only">Edited {fmtRelative(at(), "long")}{by()}</span></>}
+        {(at) => <><span aria-hidden="true"><Facts of={[fmtRelative(at(), "short"), props.by]} /></span><span class="sr-only">Edited {fmtRelative(at(), "long")}{by()}</span></>}
       </Show>
     </span>
   );

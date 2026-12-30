@@ -13,6 +13,7 @@ import { confirmPause } from "./workflows";
 import { hostFor, manifestChanges, type ExtensionHost, type ExtensionState } from "../../extensions/host";
 import { chosenOption, effectiveScopes, narrowScope, type IndexEntry, type Manifest } from "../../extensions/manifest";
 import { checkFields } from "../../ui/check_fields";
+import { Facts } from "~/ui/facts";
 
 // Scopes that reach beyond the family name suggests.
 const LABELS: Record<string, string> = {
@@ -256,7 +257,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
       <DialogContent class="confirm">
         <DialogTitle>{state.manifest.name} {state.manifest.version}<Show when={state.official}> <Verified /></Show></DialogTitle>
         <Show when={state.manifest.description}><DialogDescription>{state.manifest.description}</DialogDescription></Show>
-        <p class="muted">{access(state)}</p>
+        <p class="muted"><Facts of={access(state)} /></p>
         <Show when={state.manifest.capture}><p class="muted">From capture: {state.manifest.capture}</p></Show>
         <Show when={state.enabled && state.manifest.blueprints.length}>
           <div class="group">
@@ -284,7 +285,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
       ...other,
       !labels.length && "No data access",
       !state.official && sourceOf(state)
-    ].filter(Boolean).join(" · ");
+    ];
   };
   const replacementFor = (id: string) => host()?.replacements(index() || []).find((entry) => entry.id === id);
   createEffect(() => {
@@ -337,7 +338,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
         <h2>Available</h2>
         <Show when={!index.loading} fallback={<div class="row loading" role="status">Loading</div>}>
           <For each={available()} fallback={<div class="row empty">Nothing else to install</div>}>{(entry) => (
-            <Row label={entry.name} hint={[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}>
+            <Row label={entry.name} hint={entry.description} detail={entry.author && `by ${entry.author}`}>
               <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => installAndEnable(host()!, entry)}>Install</Button>
             </Row>
           )}</For>

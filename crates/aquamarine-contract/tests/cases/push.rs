@@ -357,7 +357,7 @@ fn digest(env: &Env) -> Outcome {
         )?;
     }
     run_job(env, REMINDERS, json!({}))?;
-    expect_titles(&device.messages(&kim)?, &["Digest · 2 notifications"])
+    expect_titles(&device.messages(&kim)?, &["Digest, 2 notifications"])
 }
 
 /// A review over the interruption budget, and a kind that devices don't

@@ -2341,7 +2341,7 @@ describe("the aquamarine object", () => {
     const allowed = await shown(["read:tasks"]);
     expect(allowed.asked).toEqual(["/records/task/t1/marks"]);
     const row = allowed.el.querySelector("li")?.textContent ?? "";
-    expect(row).toMatch(/^Close-out Moved to tomorrowSaved · /);
+    expect(row).toMatch(/^Close-out Moved to tomorrowSaved /);
     expect(allowed.el.innerHTML).not.toMatch(/ARGUMENT TEXT|BEFORE TEXT/);
   });
 
@@ -5882,7 +5882,7 @@ describe("note references", () => {
       const p = request.paragraphs[0];
       if (!p.text.startsWith("meet with")) return { suggestions: [] };
       const alice = request.candidates?.find((c) => c.kind === "person");
-      const task = { paragraph_id: p.id, span: [0, p.text.length], kind: "task", fields: { title: "Meet Alice" }, blanks: ["due_on"], confidence: 0.8, label: "Task · Meet Alice" };
+      const task = { paragraph_id: p.id, span: [0, p.text.length], kind: "task", fields: { title: "Meet Alice" }, blanks: ["due_on"], confidence: 0.8, label: "Task Meet Alice" };
       // Once linked, the name is no longer a suggestion of its own, and the
       // server leaves out what the device sends as already underlined.
       const shown = (request.known ?? []).some((k) => k.kind !== "date" && k.span[0] < 15 && 10 < k.span[1]);
@@ -5927,7 +5927,7 @@ describe("note references", () => {
       if (path !== "/ai/suggestions") return [];
       const p = (body as AiSuggestionRequest).paragraphs[0];
       if (!p.text.startsWith("meet with alice")) return { suggestions: [] };
-      return { suggestions: [{ paragraph_id: p.id, span: [0, p.text.length], kind: "task", fields: { title: "Meet Alice", due_on: "2026-11-20" }, blanks: [], confidence: 0.97, label: "Task · Meet Alice" }] };
+      return { suggestions: [{ paragraph_id: p.id, span: [0, p.text.length], kind: "task", fields: { title: "Meet Alice", due_on: "2026-11-20" }, blanks: [], confidence: 0.97, label: "Task Meet Alice" }] };
     });
     const alice = (await host.viewAction("people", "people", "save", { full_name: "Alice" }, "new")).path;
     server.me.user.ai_enabled = true;
@@ -5972,7 +5972,7 @@ describe("note references", () => {
       const p = (body as AiSuggestionRequest).paragraphs[0];
       if (!p.text.startsWith("meet with alice")) return { suggestions: [] };
       return { suggestions: [
-        { paragraph_id: p.id, span: [0, p.text.length], kind: "task", fields: { title: "Meet Alice" }, blanks: ["due_on"], confidence: 0.8, label: "Task · Meet Alice" },
+        { paragraph_id: p.id, span: [0, p.text.length], kind: "task", fields: { title: "Meet Alice" }, blanks: ["due_on"], confidence: 0.8, label: "Task Meet Alice" },
         { paragraph_id: p.id, span: [10, 15], kind: "person", fields: { title: "Alice", name: "Alice" }, blanks: [], confidence: 0.8, label: "Person · Alice" }
       ] };
     });

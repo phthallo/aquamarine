@@ -161,7 +161,7 @@ fn self_tuning(env: &Env) -> Outcome {
     let after = format!("{before}\n\nPropose fewer of these; 5 were dismissed: new tasks (5).");
     let expected = json!({
         "status": "proposed",
-        "summary": "Sorter · dismissed 5 times in 14 days",
+        "summary": "Sorter, dismissed 5 times in 14 days",
         "arguments": { "id": workflow.to_string(), "instructions": after, "before": before },
     });
     if tuning["status"] != expected["status"]

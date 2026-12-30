@@ -15,7 +15,7 @@ const SENTENCES: [string, RegExp, (m: RegExpMatchArray) => Omit<Words, "source" 
   ["workflow_failed", /^(.+) failed$/, () => ({ result: "Failed", tone: "failed" })],
   ["workflow_failed", /^(.+) didn't run$/, () => ({ result: "Didn't run", tone: "failed" })],
   ["workflow_paused", /^(.+) was paused after \d+ failures$/, () => ({ result: "Paused", tone: "failed" })],
-  ["digest", /^(Digest) · (\d+ notifications?)$/, (m) => ({ result: m[2] })]
+  ["digest", /^(Digest)(?: ·|,) (\d+ notifications?)$/, (m) => ({ result: m[2] })]
 ];
 
 export function wordsOf(n: Notification): Words {
@@ -34,7 +34,7 @@ export function reviewDetail(n: Notification, proposals: AiAction[]): string {
   return names.size ? [...names].join(", ") : joined(n.body);
 }
 
-// The server joins the parts of a review or a digest with " · ".
+// An older server joins the parts of a review or a digest with " · ".
 export const joined = (body: string | null | undefined) => (body ?? "").split(" · ").join(", ");
 
 // `n`: the newest of `all`. `waits`: undecided or unanswered, read or not.

@@ -5,6 +5,7 @@ import { fmtRelative } from "../format";
 import { attempt, holdDelete, undoNote } from "../notify";
 import { LoadState, SwitchRow, useLoad } from "./settings/row";
 import type { AccessRequest } from "../types";
+import { Facts } from "~/ui/facts";
 
 // Whether sign-ups are open, and the requests for an account sent while
 // they are closed. Approve and Dismiss send nothing to the address. Read
@@ -74,7 +75,7 @@ function Request(props: { request: AccessRequest; children: JSX.Element }) {
         <Show when={r().note}>
           <button type="button" class={full() ? "request-note" : "request-note clamp"} aria-expanded={full()} onClick={() => setFull(!full())}>{r().note}</button>
         </Show>
-        <div class="hint">{fmtRelative(r().created_at)}{r().verified ? "" : " · not confirmed"}</div>
+        <div class="hint"><Facts of={[fmtRelative(r().created_at), !r().verified && "not confirmed"]} /></div>
       </div>
       <div class="row">{props.children}</div>
     </div>
