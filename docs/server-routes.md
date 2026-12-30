@@ -816,6 +816,21 @@ until unit 20 adds the crypto. Known differences from Rails:
 - [x] PATCH /api/v1/extensions/:extension_id/records/:collection/:id
 - [x] DELETE /api/v1/extensions/:extension_id/records/:collection/:id
 
+### Collections made without an extension (Rust only)
+
+Cases: `collections/made-by-a-member`, `collections/two-devices-add-at-once`,
+`collections/removed-field-unseen`, `collections/refused`,
+`collections/deleted-with-workspace`. Each is an extension install with the
+id `own-<8 hex>`, so the record routes above serve its records, in the
+collection `records`. `PUT` and `DELETE /extensions/own-*` answer 422. A
+removed field, or a deleted collection, can be put back for 30 days.
+
+- [x] GET /api/v1/collections
+- [x] POST /api/v1/collections (`name`, `singular`, `icon`, `fields`: 1 to 30 of `{ name, type, due }`, the first a text that names the record; `records`: up to 100 lists of values in the order of the fields)
+- [x] PATCH /api/v1/collections/:id (`name`, `singular`, `icon`, `remove` and `restore`: field ids, `change`: `{ field, name, due, after }`, `add`, `records`)
+- [x] DELETE /api/v1/collections/:id (who made it, an admin or the owner)
+- [x] POST /api/v1/collections/:id/restore
+
 ### Unit 14: AI settings, providers and web search
 
 Cases: `ai/settings`, `ai/providers`, `ai/provider-and-search-tests`,

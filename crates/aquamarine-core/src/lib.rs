@@ -37,6 +37,8 @@ pub mod note_agents;
 pub mod note_search;
 pub mod note_write;
 #[cfg(feature = "dates")]
+pub mod own_collections;
+#[cfg(feature = "dates")]
 pub mod people;
 pub mod plan;
 pub mod provider_error;

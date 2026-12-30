@@ -2034,6 +2034,7 @@ pub(super) async fn undo(
     if kept_ciphertext && action.undo_expired() {
         return Err(refused("This change cannot be undone."));
     }
+    hold_own_collections(conn, ws.account_id, &undo).await?;
     lock_undone(conn, ws, std::slice::from_ref(&undo)).await?;
     let mut left = Vec::new();
     let mut reverts = true;
@@ -2098,6 +2099,40 @@ pub(super) async fn undo(
         events.extend(announce(conn, ws.account_id, page, &maker).await?);
     }
     Ok((events, left))
+}
+
+/// Locks the own collections whose records undoing `undo` changes, before the
+/// records: a change of a collection's fields locks them in that order.
+async fn hold_own_collections(
+    conn: &mut PgConnection,
+    account: Uuid,
+    undo: &Value,
+) -> Result<(), sqlx::Error> {
+    let steps = undo["steps"].as_array().into_iter().flatten();
+    let ids: Vec<Uuid> = std::iter::once(undo)
+        .chain(steps)
+        .filter(|undo| {
+            matches!(
+                undo["kind"].as_str(),
+                Some("extension_record" | "destroy_extension_record")
+            )
+        })
+        .filter_map(|undo| Uuid::parse_str(undo["id"].as_str()?).ok())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "SELECT 1 FROM extension_installs WHERE account_id = $1 \
+         AND starts_with(extension_id, 'own-') AND extension_id IN \
+         (SELECT extension_id FROM extension_records WHERE account_id = $1 AND id = ANY($2)) \
+         ORDER BY id FOR SHARE",
+    )
+    .bind(account)
+    .bind(&ids)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// The state of each task that undoing `undo` deletes.

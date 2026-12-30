@@ -20,6 +20,7 @@ mod capture_requests;
 mod capture_token;
 mod changes_since;
 mod channels;
+mod collections;
 mod context;
 mod corrections;
 mod device;
@@ -138,6 +139,7 @@ pub fn all() -> Vec<Case> {
         routines::CASES,
         focus::CASES,
         extensions::CASES,
+        collections::CASES,
         settings::CASES,
         agent_access::CASES,
         agent_instructions::CASES,
