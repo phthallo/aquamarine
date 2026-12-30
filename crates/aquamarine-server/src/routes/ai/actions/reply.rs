@@ -826,6 +826,22 @@ pub(in crate::routes::ai) async fn save_allowed(pool: &PgPool, id: Uuid) -> Resu
     {
         return Ok(false);
     }
+    // A run saves one draft in a thread, also when it isn't known whether the
+    // first one was saved. Another waits.
+    let saved: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_actions WHERE ai_run_id = $1 AND id <> $2 AND tool = $3 \
+         AND btrim(arguments->>$4) = $5 AND (status = 'applied' OR send_started_at IS NOT NULL))",
+    )
+    .bind(action.ai_run_id)
+    .bind(action.id)
+    .bind(&action.tool)
+    .bind(sends.thread)
+    .bind(&target.thread)
+    .fetch_one(&mut *conn)
+    .await?;
+    if saved {
+        return Ok(false);
+    }
     drop(conn);
     let by = (service, sends);
     let called = call_once(pool, &action, server, by, target, now.arguments, true).await?;
