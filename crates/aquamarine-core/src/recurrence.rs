@@ -943,6 +943,13 @@ pub(crate) fn joined_days(
         ))
         .expect("a valid pattern")
     });
+    // "Standup mon-fri 9am except wed" can't repeat without the Wednesday.
+    static EXCEPT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)\b(?:except|excluding|not|but)\b[^,;]*\b{SHORT_DAY}\b"
+        ))
+        .expect("a valid pattern")
+    });
     let p = &*PATTERNS;
     let dashed = |days: &str| days.contains(['-', '–', '—']);
     let listed = |days: &str| !dashed(days) && !TO.is_match(days);
@@ -1027,7 +1034,8 @@ pub(crate) fn joined_days(
         && !past::told(line, today, false, false)
         && period.is_none()
         && !one_off(before)
-        && !one_off(&line[whole.end()..]);
+        && !one_off(&line[whole.end()..])
+        && !EXCEPT.is_match(&line[whole.end()..]);
     if repeats {
         let after = &line[whole.end()..];
         return Some(JoinedDays::Repeat(format!(

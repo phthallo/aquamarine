@@ -1795,6 +1795,11 @@ mod tests {
             ),
             ("camp mon-fri 12 jan", "camp mon-fri", date(2027, 1, 12)),
             (
+                "standup mon-fri 9am except wed",
+                "standup mon-fri except wed",
+                date(2026, 11, 9),
+            ),
+            (
                 "standup mon-fri 9am next week",
                 "standup mon-fri",
                 date(2026, 11, 9),
