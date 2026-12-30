@@ -1626,6 +1626,9 @@ async fn messages(
     for (n, message) in found.iter().enumerate() {
         if let Some(question) = asked.remove(&message.id) {
             answer["messages"][n]["question"] = question;
+        } else if let Some(fields) = answer["messages"][n].as_object_mut() {
+            // Another member's plan is only its message.
+            fields.remove("question");
         }
     }
     let ids: Vec<Uuid> = found.iter().map(|m| m.id).collect();

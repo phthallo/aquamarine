@@ -2,7 +2,8 @@
 //! workflow's proposed changes as one set, as those of an outside client over
 //! its limit, the questions the AI asked
 //! that nobody has answered or dismissed, those that the member's outside
-//! agents asked in a channel and that wait, the workflows paused after 3
+//! agents asked in a channel and that wait, their plans with a step to approve
+//! and their finished work, one item for each channel, the workflows paused after 3
 //! failures, the workflows the member's AI limits stopped, the workflows a
 //! journal entry asked for that wait for the member's Run, and the browser
 //! tasks that wait for an answer, which only their Task tab takes. The first
@@ -13,6 +14,8 @@
 //! no list and no count, here and in `/stuck_tasks` and `/follow_ups`.
 //! Suggestions an extension or this device makes (Today's tray, People
 //! proposals, the journal sweep) live on the device and are counted there.
+use std::collections::HashMap;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
@@ -27,7 +30,7 @@ use uuid::Uuid;
 use super::activity::limit_of;
 use super::ai::change_titles::{self, Change};
 use super::ai::{actions, browser, left_off, line_changes, member_questions};
-use super::channels::questions;
+use super::channels::{checks, questions};
 use super::{live, workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -154,6 +157,8 @@ pub(crate) async fn count(
         "SELECT (SELECT count(DISTINCT COALESCE(a.ai_run_id, a.burst_id, a.id)) FROM ai_actions a WHERE {} AND {}) \
          + (SELECT count(*) FROM ai_runs r WHERE {} AND {}) \
          + (SELECT count(*) FROM {} AND {}) \
+         + (SELECT count(DISTINCT m.channel_id) FROM {} AND {}) \
+         + (SELECT count(DISTINCT b.channel_id) FROM {} AND {}) \
          + (SELECT count(*) FROM workflows w WHERE {PAUSED_SQL}) \
          + (SELECT count(*) FROM workflows w {LAST_RUN} WHERE {}) \
          + (SELECT count(*) FROM journal_entries e WHERE {} AND {}) \
@@ -165,6 +170,10 @@ pub(crate) async fn count(
         awake("question", "r.id"),
         questions::needs_sql(),
         awake("question", "q.message_id"),
+        questions::plans_sql(),
+        awake("plans", "m.channel_id"),
+        checks::needs_sql(),
+        awake("check", "b.channel_id"),
         capped_sql(),
         to_start_sql(),
         awake("start", "e.id"),
@@ -197,6 +206,10 @@ async fn tidy(
              OR EXISTS (SELECT 1 FROM channel_questions q WHERE q.account_id = $1 AND q.for_id = $2 \
                AND q.answer_id IS NULL AND q.ended_at IS NULL \
                AND q.message_id::text = split_part(z.key, ':', 2)) \
+           WHEN 'plans' THEN EXISTS (SELECT 1 FROM {} \
+             AND m.channel_id::text = split_part(z.key, ':', 2)) \
+           WHEN 'check' THEN EXISTS (SELECT 1 FROM {} \
+             AND b.channel_id::text = split_part(z.key, ':', 2)) \
            WHEN 'start' THEN EXISTS (SELECT 1 FROM journal_entries e \
              WHERE e.id::text = split_part(z.key, ':', 2) AND {}) \
            WHEN 'browser' THEN EXISTS (SELECT 1 FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id \
@@ -211,6 +224,8 @@ async fn tidy(
              AND f.id::text = split_part(z.key, ':', 2)) \
            ELSE true END)",
         question_sql(),
+        questions::plans_sql(),
+        checks::needs_sql(),
         to_start_sql()
     ))
     .bind(account)
@@ -247,9 +262,11 @@ const MAX_SNOOZES: i64 = 500;
 /// Whether `key` names a card as [`awake_sql`] does, or is a device's hash.
 fn is_key(key: &str) -> bool {
     match key.split_once(':') {
-        Some(("changes" | "question" | "start" | "browser" | "stuck" | "follow_up", id)) => {
-            Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
-        }
+        Some((
+            "changes" | "question" | "plans" | "check" | "start" | "browser" | "stuck"
+            | "follow_up",
+            id,
+        )) => Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id),
         Some(("ask", hash)) => {
             hash.len() == 8 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         }
@@ -370,6 +387,10 @@ async fn index(
     let question_awake = awake_sql("question", "r.id", today);
     let asked = questions::needs_sql();
     let asked_awake = awake_sql("question", "q.message_id", today);
+    let plans = questions::plans_sql();
+    let plans_awake = awake_sql("plans", "m.channel_id", today);
+    let finished = checks::needs_sql();
+    let finished_awake = awake_sql("check", "b.channel_id", today);
     let start_awake = awake_sql("start", "e.id", today);
     let browser_awake = awake_sql("browser", "r.id", today);
     let rows = sqlx::query(&format!(
@@ -390,6 +411,12 @@ async fn index(
            UNION ALL \
            SELECT 'channel_question', q.message_id, q.asked_at, 1, NULL, m.client, NULL, NULL, NULL \
            FROM {asked} AND {asked_awake} \
+           UNION ALL \
+           SELECT 'channel_plans', m.channel_id, min(q.asked_at), 1, NULL, NULL, NULL, NULL, NULL \
+           FROM {plans} AND {plans_awake} GROUP BY m.channel_id \
+           UNION ALL \
+           SELECT 'channel_check', b.channel_id, min(b.changed_at), 1, NULL, NULL, NULL, NULL, NULL \
+           FROM {finished} AND {finished_awake} GROUP BY b.channel_id \
            UNION ALL \
            SELECT 'paused', w.id, COALESCE(last.created_at, w.updated_at), 1, NULL, w.name, \
              jsonb_build_object('error', last.error, 'failure', last.failure), NULL, {AGENT} \
@@ -423,13 +450,25 @@ async fn index(
     .await?;
     let more = rows.len() as i64 > limit;
     let mut asked = Vec::new();
+    let (mut has_plans, mut has_finished) = (false, false);
     for row in &rows {
-        if row.try_get::<&str, _>("kind")? == "channel_question" {
-            asked.push(row.try_get("id")?);
+        match row.try_get::<&str, _>("kind")? {
+            "channel_question" => asked.push(row.try_get("id")?),
+            "channel_plans" => has_plans = true,
+            "channel_check" => has_finished = true,
+            _ => {}
         }
     }
     let (account, user) = (ctx.account.id, ctx.user.id);
     let mut asked = questions::among(&mut conn, account, user, &asked, ctx.zone).await?;
+    let mut plans = match has_plans {
+        true => questions::plans(&mut conn, account, user, ctx.zone).await?,
+        false => HashMap::new(),
+    };
+    let mut finished = match has_finished {
+        true => checks::waiting(&mut conn, account, user, ctx.zone).await?,
+        false => HashMap::new(),
+    };
     let mut items = Vec::new();
     let mut last = None;
     for row in rows.iter().take(limit as usize) {
@@ -474,6 +513,15 @@ async fn index(
             let Some(asked) = asked else { continue };
             item["question"] = json!({ "text": asked["text"], "options": asked["choices"] });
             item["channel_question"] = asked;
+        } else if kind == "channel_plans" || kind == "channel_check" {
+            // `id` is the channel's row, which has a card of each kind.
+            let (all, name) = match &*kind {
+                "channel_plans" => (&mut plans, "plans"),
+                _ => (&mut finished, "checks"),
+            };
+            let Some(all) = all.remove(&id) else { continue };
+            item["channel"] = all[0]["channel"].clone();
+            item[name] = Value::Array(all);
         } else if kind == "browser" {
             // `id` is the run's.
             item["browser"] = json!(browser::infos(&mut conn, &[id]).await?.remove(&id));

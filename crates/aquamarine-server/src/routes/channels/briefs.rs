@@ -68,7 +68,7 @@ pub(super) struct Brief {
     pub(super) version: i64,
 }
 
-const COLUMNS: &str = "b.id, b.channel_id, b.task_id, b.message_id, b.from_id, b.goal, b.settled, \
+pub(super) const COLUMNS: &str = "b.id, b.channel_id, b.task_id, b.message_id, b.from_id, b.goal, b.settled, \
      b.check_how, b.stop, b.by_user, b.by_client, b.by_session, b.sign_in_id, b.to_client, \
      b.to_session, b.claim_id, b.created_at, b.by_member, b.checker_client, b.checker_session, \
      b.state, b.version";
