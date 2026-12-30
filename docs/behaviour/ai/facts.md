@@ -76,7 +76,7 @@ A fact from an older line can stop being true when something else changes. `abou
 
 - The two are about the same person. The newer line says that something happened ("moved to", "started at", "got a job at", "started studying at"), or gives another value than a line before it: "I live in Hobart" after "I live in Sydney". A first "I live in Hobart" marks nothing. Neither does the same place again: "I live in Sydney, Australia" after "I live in Sydney", or "I moved to Hobart" without a date where that was the last home already.
 - The change came after the last line that states the older fact, and after the day that fact began, if it has one. The change is on the day that its line gives, or else on the day the line was written. So a gym written down two days after the move has no mark.
-- When several lines give the new home, the first has the date. When there were several changes, the last counts.
+- When several lines give the new home, the first has the date. When there were several changes, the last counts, and an earlier home or job never comes up again once the model saw no reason to ask about the last.
 - A line that says only that it was some weeks, months or years ago, such as "I moved to Hobart three years ago" or "last month", marks nothing, as nobody can tell from which day.
 - A line with an end, such as "I live in Hobart until March" or "I left my job at Acme", marks nothing. A fact that ended has no mark.
 - The mark goes with the newer line, when the member answers "Keep" to "Still true?", and when the model that was asked sees no reason to ask.

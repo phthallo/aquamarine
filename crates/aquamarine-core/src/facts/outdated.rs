@@ -187,6 +187,14 @@ pub fn outdated_by(facts: &[Dated], at: usize, fine: impl Fn(usize) -> bool) -> 
         fact.since() > said && old.starts_on.is_none_or(|start| fact.since() > start)
     };
     let order = |n: &usize| (facts[*n].since(), facts[*n].said_on);
+    // A change before one that leaves the fact as it is no longer counts.
+    let settled: Vec<usize> = (0..facts.len())
+        .filter(|n| upsets(&facts[*n]) && newer(&facts[*n]) && fine(*n))
+        .collect();
+    let replaced = |n: usize| {
+        let mut later = settled.iter().filter(|later| order(later) >= order(&n));
+        later.any(|later| facts[*later].relation == facts[n].relation)
+    };
     let found: Vec<usize> = (0..facts.len())
         .filter(|n| {
             let fact = &facts[*n];
@@ -195,7 +203,7 @@ pub fn outdated_by(facts: &[Dated], at: usize, fine: impl Fn(usize) -> bool) -> 
                 && upsets(fact)
                 && newer(fact)
                 && news(fact)
-                && !fine(*n)
+                && !replaced(*n)
         })
         .collect();
     let last = found.iter().copied().max_by_key(order)?;
