@@ -554,5 +554,6 @@ export abstract class StoreState extends EventTarget {
   protected abstract patchProject(id: string, attrs: Partial<Project>): Project;
   abstract stretchFocus(id: string, deltaMinutes: number, once?: boolean): Promise<FocusSession>;
   protected abstract loadMembers(generation: number): void;
+  protected abstract keepLoaded(id: string): void;
   protected abstract loadEncryptedBodies(generation: number): Promise<void>;
 }

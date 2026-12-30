@@ -20,11 +20,14 @@ export abstract class StorePages extends StoreTasks {
     // An edit still waiting to be sent is newer than the server's copy.
     const waits = () => this.outbox.some((e) => "id" in e && e.id === id);
     if (known?.body != null && (isLocal(id) || waits())) return known;
+    const generation = this._generation;
     try {
       const page = await this.api.page(id);
+      if (this.stale(generation)) return page;
       const edited = this.pages.get(id);
       if (edited?.body != null && waits()) return edited;
       this.pages.set(page.id, page);
+      this.keepLoaded(page.id);
       this.changed();
       return page;
     } catch (e) {
