@@ -31,9 +31,9 @@ mod dev {
     use axum::routing::get;
     use futures_util::Stream;
     use futures_util::stream::unfold;
-    use tokio::signal::unix::{SignalKind, signal};
 
     use crate::AppState;
+    use crate::routes::live;
 
     const WATCHED: [&str; 2] = ["assets", "src/routes/home"];
 
@@ -119,14 +119,11 @@ events.addEventListener("change", () => location.reload());
                 }
                 Step::Watch(last) => last,
             };
-            // An open stream would hold the graceful shutdown forever, so it
-            // ends on the same signals.
-            let mut terminate = signal(SignalKind::terminate()).ok()?;
             loop {
-                tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_millis(250)) => {}
-                    _ = tokio::signal::ctrl_c() => return None,
-                    _ = terminate.recv() => return None,
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                // An open stream would hold the graceful shutdown forever.
+                if live::stopping() {
+                    return None;
                 }
                 let now = snapshot();
                 if now != last {
