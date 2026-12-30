@@ -1058,8 +1058,9 @@ export class AiSession {
     this.goalReads++;
     this.actions = new Map([...saved.reverse().filter((a) => !known.has(a.id)).map((a) => [a.id, withArguments(a)] as const), ...known]);
     this.store.changed();
-    // Which of them the member put off on another device, for the counts.
-    if (!again && this.proposals.length + this.replies.length) void import("./needs").then((m) => m.refreshNeeds(this.store));
+    // What else waits, and which cards the member put off on another device, for
+    // the counts.
+    if (!again) void import("./needs").then((m) => m.refreshNeeds(this.store));
   }
   private loaded = false;
   // How often the server's list was read, for what is asked for with it.

@@ -22,6 +22,7 @@ use uuid::Uuid;
 use super::{ChannelsCtx, Draft, Message, Who, app_only, claims, key, listed, lock, open, post};
 use super::{refuse_encrypted, refused, select, shown, tell};
 use crate::params::{self, Params};
+use crate::routes::sealed::CORE;
 use crate::{ApiError, AppState, auth, time};
 
 const WAITS: TimeDelta = TimeDelta::days(7);
@@ -41,7 +42,7 @@ const ANSWERS: i64 = 20;
 
 const DISMISSED: &str = "Dismissed without an answer.";
 /// Goes with a new question.
-const ASKED: &str = "The person sees this in the channel. Go on with work that doesn't depend on \
+const ASKED: &str = "The person sees this in Needs you. Go on with work that doesn't depend on \
      it. The answer comes with your next channel or claim call, or with channel_wait. No answer \
      is not a yes.";
 const NOT_YOURS: &str = "Nothing was withdrawn. You have no waiting question with this id.";
@@ -82,6 +83,20 @@ const FROM: &str = "channel_questions q JOIN channel_messages m ON m.id = q.mess
      JOIN channels c ON c.id = m.channel_id \
      LEFT JOIN tasks t ON t.id = m.task_id AND t.account_id = q.account_id \
      LEFT JOIN channel_messages a ON a.id = q.answer_id";
+
+/// The questions that wait for member `$2` of workspace `$1` in Needs you
+/// (`needs.rs`), as `q` and its message `m`: what follows FROM. No other member
+/// has them there. None waits while notes are encrypted, as channels are off then.
+pub(in crate::routes) fn needs_sql() -> String {
+    format!(
+        "{FROM} WHERE q.account_id = $1 AND q.for_id = $2 AND q.kind = 'question' \
+         AND q.for_client = '' AND q.answer_id IS NULL AND q.ended_at IS NULL \
+         AND {} = 'waiting' AND NOT EXISTS (SELECT 1 FROM extension_installs i \
+           WHERE i.account_id = q.account_id AND i.extension_id = '{CORE}' \
+           AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)",
+        state()
+    )
+}
 
 #[derive(FromRow)]
 pub(super) struct Question {
@@ -190,7 +205,7 @@ async fn one(
 }
 
 /// The questions among the messages `ids`, for the app of `viewer`.
-pub(super) async fn among(
+pub(in crate::routes) async fn among(
     conn: &mut PgConnection,
     account: Uuid,
     viewer: Uuid,

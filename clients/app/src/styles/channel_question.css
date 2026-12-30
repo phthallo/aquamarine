@@ -1,0 +1,34 @@
+/* An agent's question (screens/channel_question.tsx), in its channel and in Needs you. */
+.ask { display: flex; flex-direction: column; gap: 8px; max-width: 76ch; border-radius: var(--radius); overflow-wrap: anywhere; }
+.ask:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ask p { margin: 0; }
+.ask-question { font-weight: 600; }
+.ask:not([data-state="waiting"]) { gap: 0; }
+.ask:not([data-state="waiting"]) > .ask-question { font-weight: 400; color: var(--ink-2); }
+.ask-reason, .ask-standing { color: var(--ink-2); }
+.ask-done { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: var(--text-sm); color: var(--ink-3); }
+.ask-done > .ask-refused { flex-basis: 100%; }
+.ask-done > p:not(.ask-refused) { max-width: calc(100% - 52px); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.ask-done > .link { flex: none; }
+.ask-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask-actions > button { max-width: 100%; height: auto; min-height: var(--btn-h-sm); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.ask-actions > [data-variant="ghost"] { padding-inline: 8px; }
+.ask-standing { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.ask-standing p { margin: 0; }
+.ask-standing > p:first-child, .ask-standing > div > p { font-size: var(--text-sm); color: var(--ink-3); }
+.ask-standing > p:first-child > span { margin-inline-start: 8px; }
+.ask-standing ul { margin: 0; padding-inline-start: 20px; list-style: disc; }
+/* Its task and its channel, in Needs you: a link to the thread. */
+.ask-where { margin: 0; font-size: var(--text-sm); }
+.needs-card > .ask-where > .link { margin-inline-start: -1px; display: inline-flex; align-items: center; height: auto; padding: 0; font: inherit; white-space: normal; text-align: start; overflow-wrap: anywhere; }
+.needs-card > :is(.ask-reason, .ask-refused, .ask-standing) { margin: 0; overflow-wrap: anywhere; }
+.ask-actions > .ai-to-rows { margin-inline-start: -9px; }
+/* Four long choices would cover the question above them. In a lower pane they are
+   beside it (needs_you.css). */
+@container (min-height: 260.02px) {
+  .needs[data-compact] .needs-card[data-state] > .needs-actions { max-height: 30vh; margin-inline: -4px; padding-inline: 4px; overflow-y: auto; }
+}
+@media (pointer: coarse) {
+  .ask-actions > button, .ask-done > .link, .needs-card > .ask-where > .link { min-height: 44px; }
+  .ask-done > .link { min-width: 44px; }
+}

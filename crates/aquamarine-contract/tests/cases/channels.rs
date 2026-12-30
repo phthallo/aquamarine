@@ -30,6 +30,7 @@ pub const CASES: &[Case] = &[
     case("channels/a-changed-task-is-seen-first", change_seen),
     case("channels/a-question-holds-its-task", question_holds),
     case("channels/only-a-member-answers", member_answers),
+    case("channels/a-question-is-in-one-members-needs", ones_needs),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -1068,4 +1069,20 @@ fn member_answers(env: &Env) -> Outcome {
         return Err(format!("the agent heard {}", excerpt(&heard)));
     }
     Ok(())
+}
+
+/// Only the member whose agent asked has the question in Needs you.
+fn ones_needs(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let question = ask(&ws, &ws.scoped(CHANGES)?, "general", None)?;
+    let own = ws.get("/needs")?;
+    own.same("/count", json!(1))?;
+    own.same("/items/0/kind", json!("channel_question"))?;
+    own.same("/items/0/id", json!(question))?;
+    let (_, lee, _, token) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let none = aquamarine_contract::Body::None;
+    let others = env.call("GET", "/needs", Some(&token), Some(&ws.account()), none)?;
+    others.same("/count", json!(0))?;
+    others.same("/items", json!([]))
 }

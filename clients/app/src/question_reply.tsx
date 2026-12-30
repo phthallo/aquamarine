@@ -2,10 +2,12 @@
 // the question's card (screens/needs_you.tsx). Loaded with Needs you.
 import { createSignal, Show, untrack, type Accessor, type Signal } from "solid-js";
 import { Superseded } from "./api";
-import { awake, dropRemoteQuestion, GONE, laterDismissed, laterKey, listShown, questionsRead, quoteTitle, remoteQuestions, replyOwner, setTrayAnswering, showCard, todayTab, trayAnswering, typedReplies, waitingQuestions, type RemoteQuestion, type Saved, type Unsaved } from "./needs";
+import { channelsOf, type Reply as ChannelReply } from "./channels";
+import { awake, change, dropRemoteQuestion, GONE, laterDismissed, laterKey, listShown, questionsRead, quoteTitle, remoteQuestions, replyOwner, setTrayAnswering, showCard, todayTab, trayAnswering, typedReplies, waitingQuestions, type RemoteQuestion, type Saved, type Unsaved } from "./needs";
 import { nextTask } from "./next_task";
 import { errorText, notice, undoNote } from "./notify";
 import { isDrawn } from "./one_place";
+import { refusedWords } from "./screens/channel_question";
 import type { TrayAnswer } from "./screens/today_tray";
 import type { Store } from "./store";
 import type { AiContext } from "./types";
@@ -15,9 +17,40 @@ import { Button } from "./ui/button";
 // What an answer did: sent, saved with its Undo, or not saved for want of room.
 export type Answered = true | Saved | Unsaved;
 
+// Sends a member's answer to an outside agent's question in its channel. Undo
+// lasts until an agent has it.
+export async function answerInChannel(store: Store, q: RemoteQuestion, reply: ChannelReply, seen?: string): Promise<Saved> {
+  const { id } = q;
+  const { generation } = store;
+  const channels = channelsOf(store);
+  const known = () => untrack(() => channels.question(id)) ?? q.channel_question!;
+  if (!await channels.answer(known(), reply, seen)) {
+    if (store.stale(generation)) throw new Superseded();
+    const why = refusedWords(store, known(), untrack(channels.notSent(id)[0])!);
+    const typed = typedReplies.get(id);
+    if (typed && known().state !== "waiting") typed.why = why;
+    store.changed();
+    throw new Error(why);
+  }
+  const answered = known();
+  dropRemoteQuestion(id);
+  return {
+    text: `${"dismiss" in reply ? "Dismissed" : "Answered"} ${quoteTitle(answered.text)}`,
+    undoes: () => channels.question(id)?.undo !== false,
+    undo: () => channels.undoAnswer(answered, (now, words) => {
+      if (now.state !== "waiting") return;
+      const again = { ...q, channel_question: now };
+      change((all) => ({ ...all, items: [...all.items.filter((i) => i.id !== id), again] }));
+      const [text, type] = replyTo(store, again).words;
+      if (words && !untrack(text).trim()) type(words);
+    })
+  };
+}
+
 // Sends an answer to where the question waits for it.
 export async function answerQuestion(store: Store, q: RemoteQuestion, text: string): Promise<Answered> {
   const { id, conversation_id, question: { about, goal_id } } = q;
+  if (q.channel_question) return answerInChannel(store, q, { text });
   // Saved on the record or in the member's memory: it starts no run.
   if (about) return (await import("./about_you")).answerAbout(store, id, text);
   const thread = store.ai.threads.find((t) => t.runs.some((r) => r.id === id));
@@ -142,7 +175,7 @@ export function replyTo(store: Store, q: RemoteQuestion): Reply {
         // The full list hides the box, which had the focus.
         const at = document.activeElement;
         if (at instanceof HTMLElement && !isDrawn(at)) at.blur();
-        if (said && list!.shown()) made === true ? said(`Answered ${quoteTitle(title)}`) : said(made.text, made.undo);
+        if (said && list!.shown()) made === true ? said(`Answered ${quoteTitle(title)}`) : said(made.text, made.undo, made.undoes);
         else if (made !== true) undoNote(made.text, made.undo);
         return true;
       } catch (e) {

@@ -1,14 +1,17 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
-import type { Channels, Question, Standing, TaskChange } from "../channels";
+import type { Channels, Question, Refused, Reply, Standing, TaskChange } from "../channels";
 import { timeOf } from "../claims";
 import { fmtDay } from "../format";
 import { attempt } from "../notify";
+import { createPlace, LAST, PAST, questionKey } from "../one_place";
+import { QuestionLead } from "../one_place_links";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { columnOf } from "../task_status";
 import type { Task } from "../types";
 import { COLUMNS } from "../views/task_views";
+import "../styles/channel_question.css";
 
 const OVER: Partial<Record<Question["state"], string>> = {
   withdrawn: "Withdrawn", expired: "No answer in 7 days", deleted: "The task was deleted", left: "The agent’s member left"
@@ -33,6 +36,10 @@ export function changeWords(store: Store, changes: TaskChange[]) {
   ].filter(Boolean).join(", ") || "its status";
 }
 
+// Why an answer wasn't sent.
+export const refusedWords = (store: Store, question: Question, { changes, why }: Refused) =>
+  (changes ? `The task changed since ${question.agent} asked: ${changeWords(store, changes)}.` : why!);
+
 // Where the work stands: in the card in the chat, and at the top of a thread.
 export function WhereItStands(props: { standing: Standing; from?: string }) {
   const steps = (name: string, all: string[]) => <Show when={all.length}><div><p>{name}</p><ul><For each={all}>{(step) => <li>{step}</li>}</For></ul></div></Show>;
@@ -46,14 +53,35 @@ export function WhereItStands(props: { standing: Standing; from?: string }) {
   );
 }
 
-// An agent's question in place of its message's text. All of it is the agent's
-// words, so it is only ever text.
-export function QuestionCard(props: { store: Store; channels: Channels; question: Question; inThread: boolean; onReply: () => void }) {
+// What differs in Needs you, where the card is one of its cards and goes once
+// it is answered. `where`: a link to its thread. `gone`: why it no longer waits,
+// while words are typed for it. `said`: the write box tells that, and why the
+// typed answer wasn't sent. `boxed`: the box is there without "Reply".
+export interface NeedCard {
+  ref: (card: HTMLElement) => void;
+  where: JSX.Element;
+  gone: () => string | undefined;
+  discard: () => void;
+  said: () => boolean;
+  boxed: () => boolean;
+  answer: (reply: Reply, seen?: string) => Promise<unknown>;
+}
+
+// An agent's question, in place of its message's text or in Needs you. All of it
+// is the agent's words, so it is only ever text.
+export function QuestionCard(props: { store: Store; channels: Channels; question: Question; inThread: boolean; onReply: () => void; need?: NeedCard }) {
   const store = useStore(props.store);
   const q = () => props.question;
   const refused = () => props.channels.notSent(q().id)[0]();
   const [busy, setBusy] = createSignal(false);
-  let card!: HTMLDivElement;
+  const { need } = props;
+  const titleId = createUniqueId();
+  let card!: HTMLElement;
+  const [drawn, setDrawn] = createSignal<HTMLElement>();
+  // On one screen the card in Needs you has the buttons, else the thread's, else
+  // the chat's.
+  const place = need ? undefined : createPlace(props.inThread ? PAST : LAST, drawn, () => (q().state === "waiting" ? [questionKey(q().id)] : []));
+  const elsewhere = () => (q().state === "waiting" ? place?.elsewhere(questionKey(q().id)) : undefined);
   // One at a time. The buttons aren't disabled for it, as that takes the focus
   // from the one that was pressed; once that one is gone, the keyboard goes on
   // from here.
@@ -66,9 +94,10 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
       if (had && !card.contains(document.activeElement)) (card.querySelector<HTMLElement>(".ask-done button") ?? card).focus({ preventScroll: true });
     }
   };
-  const send = (reply: Parameters<Channels["answer"]>[1], seen?: string) => void during(() => props.channels.answer(q(), reply, seen));
+  const send = (reply: Reply) => void during(() => (need ? need.answer(reply) : props.channels.answer(q(), reply)));
   const anyway = async () => {
     const { reply, seen } = refused()!;
+    if (need) return need.answer(reply, seen);
     const [draft, write] = props.channels.draft(q().channel, q().thread ?? q().id);
     if (await props.channels.answer(q(), reply, seen) && "text" in reply && draft().trim() === reply.text) write("");
   };
@@ -76,16 +105,21 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
   // one, with its focus, when the question is heard of again.
   const order = () => q().choices.map((_, n) => n).sort((a, b) => Number(b === q().suggested) - Number(a === q().suggested));
   const chosen = (n: number) => { const r = refused()?.reply; return r && "choice" in r && r.choice === n; };
-  const off = () => ({ disabled: store().offline, ...(store().offline && { title: "Needs a connection" }) });
+  const off = () => (need ? {} : { disabled: store().offline, ...(store().offline && { title: "Needs a connection" }) });
   // Who else was first, when an answer came too late.
   const late = () => (q().answer?.user_id !== store().me?.user.id ? refused()?.why : undefined);
-  const line = (text: string) => <p class="ask-refused" role="alert">Not sent. {text}</p>;
+  const line = (text: () => string) => <p class="ask-refused" role="alert">Not sent. {text()}</p>;
   return (
-    <div class="ask" data-state={q().state} aria-busy={busy()} tabindex={-1} ref={card}>
-      <p class="ask-question">{q().text}</p>
-      <Show when={q().state === "waiting"} fallback={
+    <section class={need ? "needs-card" : "ask"} data-state={q().state} aria-busy={busy()} tabindex={-1} role={need ? undefined : "group"} aria-labelledby={titleId} data-need={need && ""} data-question={need && q().id} ref={(el) => { card = el; setDrawn(el); need?.ref(el); }}>
+      <Show when={need}><p class="needs-from">{q().agent} {askWord(q())}</p></Show>
+      <p class={need ? "needs-question" : "ask-question"} id={titleId}>{q().text}</p>
+      <Show when={!elsewhere()} fallback={<div class="ask-actions"><QuestionLead spot={elsewhere()!} run={q().id} /></div>}>
+      <Show when={need ? !need.gone() : q().state === "waiting"} fallback={need ? <>
+        <Show when={!need.said()}><p class="needs-why" role="alert">{need.gone()}</p></Show>
+        <div class="needs-actions"><Button variant="outline" size="sm" onClick={need.discard}>Discard</Button></div>
+      </> :
         <div class="ask-done">
-          <Show when={late()}>{(why) => line(why())}</Show>
+          <Show when={late()}>{(why) => line(why)}</Show>
           <Show when={q().answer} fallback={<Show when={OVER[q().state]}>{(over) => <p>{over()}</p>}</Show>}>{(answer) => (
             <>
               <p>{answer().dismissed ? `Dismissed by ${answer().name}` : props.inThread ? `Answered by ${answer().name}` : `${answer().name}: ${answer().text}`}</p>
@@ -95,18 +129,20 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
         </div>
       }>
         <p class="ask-reason">{q().reason}</p>
+        {need?.where}
         <Show when={!props.inThread && q().standing}>{(standing) => <WhereItStands standing={standing()} />}</Show>
-        <Show when={refused()}>{(refused) => line(refused().changes ? `The task changed since ${q().agent} asked: ${changeWords(store(), refused().changes!)}.` : refused().why!)}</Show>
-        <div class="ask-actions">
-          <For each={order()}>{(n) => (
-            <Button variant="outline" size="sm" {...off()} aria-pressed={chosen(n) ? "true" : undefined} onClick={() => send({ choice: n })}>{n === q().suggested ? `${q().choices[n]} (suggested)` : q().choices[n]}</Button>
+        <Show when={!(need?.said() && "text" in (refused()?.reply ?? {})) && refused()}>{(refused) => line(() => refusedWords(store(), q(), refused()))}</Show>
+        <div class={need ? "needs-actions" : "ask-actions"}>
+          <For each={order()}>{(n, i) => (
+            <Button variant="outline" size="sm" {...off()} data-key={i() === 0 ? "a" : undefined} aria-pressed={chosen(n) ? "true" : undefined} onClick={() => send({ choice: n })}>{n === q().suggested ? `${q().choices[n]} (suggested)` : q().choices[n]}</Button>
           )}</For>
           <Show when={refused()?.changes}><Button variant="outline" size="sm" {...off()} onClick={() => void during(anyway)}>Send anyway</Button></Show>
-          <Button variant="ghost" size="sm" {...off()} onClick={() => props.onReply()}>Reply</Button>
-          <Show when={q().for_you}><Button variant="ghost" size="sm" {...off()} onClick={() => send({ dismiss: true })}>Dismiss</Button></Show>
+          <Button variant="ghost" size="sm" {...off()} data-key="e" hidden={need?.boxed()} onClick={() => props.onReply()}>Reply</Button>
+          <Show when={q().for_you}><Button variant="ghost" size="sm" {...off()} data-key="d" aria-describedby={titleId} onClick={() => send({ dismiss: true })}>Dismiss</Button></Show>
         </div>
       </Show>
-    </div>
+      </Show>
+    </section>
   );
 }
 

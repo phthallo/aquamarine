@@ -25,10 +25,13 @@ import { nextTask } from "../next_task";
 import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { addLeftOff, asksToAnswer, browserNeeds, cardKey, cardToShow, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, trayAnswering, undoLeftOff, unlessGone, workflowsToStart, type AskedAbout, type BrowserNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
+import { asksToAnswer, browserNeeds, cardKey, cardToShow, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AskedAbout, type BrowserNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
+import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
 import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
 import { changeLine, isTalk, setTitle, tuning } from "../needs_titles";
-import { answerQuestion, hasWords, replyTo, type Answered } from "../question_reply";
+import { answerInChannel, answerQuestion, hasWords, replyTo, type Answered } from "../question_reply";
+import { channelsOf, GENERAL, type Reply as ChannelReply } from "../channels";
+import { askWord, QuestionCard } from "./channel_question";
 import { dropReply, replyInTray, stopReplying, trayReplying } from "../unsent_replies";
 import { conversationOf, loadConversation } from "../reply_send";
 import { todayDraft } from "../tray_draft";
@@ -61,9 +64,9 @@ const GAP = 8, PAD = 4, NOTE_HEAD = 28, LEAST = 240;
 
 // What was last decided, on the card `of`. `undo` puts it back; `send`, when
 // set, is the dismiss itself, sent as the line goes. `link`: a place named
-// after the text, such as Settings, Agents. `out`: the sent message on its
+// after the text, such as Settings, Agents. `undoes`: whether it can still be put back. `out`: the sent message on its
 // service.
-interface Line { of: string; text: string; link?: { label: string; go: () => void }; out?: { label: string; url: string }; undo?: () => Promise<unknown>; send?: () => Promise<unknown> }
+interface Line { of: string; text: string; link?: { label: string; go: () => void }; out?: { label: string; url: string }; undo?: () => Promise<unknown>; undoes?: (() => boolean) | undefined; send?: () => Promise<unknown> }
 
 // What the cards share. A card is asked for by its key.
 interface Needs {
@@ -255,6 +258,12 @@ function Waiting(props: NeedsProps) {
   const offerOpen = () => offersOf(props.store).find((o) => laterKey.offer(o) === open());
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
+  // The card of an agent's question in a channel is drawn from what is known of
+  // it there. While there is one, or its line with Undo, news of channels is heard.
+  const inChannels = createMemo(() => remote().flatMap((q) => q.channel_question ?? []));
+  createComputed(() => { for (const q of inChannels()) untrack(() => channelsOf(props.store).hear(q)); });
+  const hears = createMemo((was: boolean) => was || !!inChannels().length, false);
+  createEffect(() => { if (hears()) untrack(() => channelsOf(props.store).watch()); });
   const ownQuestion = (run: AiRun): RemoteQuestion => ({ id: run.id, at: run.created_at, workflow_name: null, question: { text: run.question!.text, options: run.question!.options }, conversation_id: run.conversation_id });
   const askedAs = (id: string) => { const run = asked().find((r) => r.id === id); return run ? ownQuestion(run) : remote().find((q) => q.id === id); };
   // Only the capture box acts on what its answers start.
@@ -288,7 +297,7 @@ function Waiting(props: NeedsProps) {
   // While the store still sends to the workspace being left.
   const sendBeforeLeaving = () => { if (props.store.leaving) sendAll(); };
   // A set can hold several talks, which go one by one.
-  const decided = (of: string): Decided => (text, undo) => { settle(); say({ of, text, ...(undo && { undo }) }); };
+  const decided = (of: string): Decided => (text, undo, undoes) => { settle(); say({ of, text, undoes, ...(undo && { undo }) }); };
 
   // Dismiss leaves a line with Undo. Where the server strips a dismissed
   // change, the dismiss is sent when the line goes; elsewhere it is sent
@@ -670,7 +679,7 @@ function Waiting(props: NeedsProps) {
 
   const questionCard = (id: string) => {
     const q = askedAs(id)!, run = asked().find((r) => r.id === id);
-    return <Asked store={props.store} question={q} go={props.nav} open={() => {
+    return <Dynamic component={q.channel_question ? AskedInChannel : Asked} store={props.store} question={q} go={props.nav} open={() => {
       // The write box is the reply field of its own conversation.
       const own = run && props.store.ai.threads.find((t) => t.runs.includes(run))?.id === props.store.ai.boxId;
       if (!own && compact()) turnQuestion(q);
@@ -931,7 +940,7 @@ function DecidedLine(props: { line: Line }) {
         <Show when={props.line.link}>{(link) => <>{" "}<Button variant="link" size="sm" ref={take} onClick={link().go}>{link().label}</Button></>}</Show>
       </span>
       <Show when={props.line.out}>{(out) => <Button as="a" ref={take} variant="link" size="sm" tone="quiet" href={out().url} target="_blank" rel="noopener noreferrer">{out().label}</Button>}</Show>
-      <Show when={props.line.undo}><Button ref={take} variant="link" size="sm" tone="quiet" aria-describedby={id} onClick={(e: MouseEvent) => void needs.undo(props.line, e.detail === 0)}>Undo</Button></Show>
+      <Show when={props.line.undo && props.line.undoes?.() !== false}><Button ref={take} variant="link" size="sm" tone="quiet" aria-describedby={id} onClick={(e: MouseEvent) => void needs.undo(props.line, e.detail === 0)}>Undo</Button></Show>
     </p>
   );
 }
@@ -1193,6 +1202,56 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
         </Show>
       </div>
     </section>
+  );
+}
+
+// A question that an outside agent asked in a channel: the card that its thread
+// has, with a link to the thread.
+function AskedInChannel(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "go">; open: () => void }) {
+  const needs = useNeeds();
+  const seen = useStore(props.store);
+  const { store, question: q } = untrack(() => ({ store: props.store, question: props.question }));
+  const { id } = q;
+  const key = laterKey.question(id);
+  const channels = channelsOf(store);
+  const question = () => channels.question(id) ?? q.channel_question!;
+  const reply = replyTo(store, q);
+  const [, setBusy] = reply.busy;
+  const gone = createMemo(() => (seen(), reply.gone()));
+  const answer = async (to: ChannelReply, anyway?: string) => {
+    const decided = needs.decided(key);
+    // The words as they are now, when they were sent before the task changed.
+    if ("text" in to) to = { text: reply.words[0]().trim() || to.text };
+    setBusy(true);
+    try {
+      const { text, undo, undoes } = await answerInChannel(store, q, to, anyway);
+      if (!("dismiss" in to)) {
+        reply.done("text" in to ? to.text : "");
+        return decided(text, undo, undoes);
+      }
+      // Dismiss deletes what was typed, and its Undo has it again.
+      const typed = reply.words[0]();
+      reply.drop();
+      decided(text, async () => { await undo(); if (typed.trim()) replyTo(store, q).words[1](typed); }, undoes);
+    } catch (e) {
+      // The card says why, but for one that went and has no words.
+      if (question().state !== "waiting" && !hasWords(id)) notice({ kind: "failed", text: (e as Error).message });
+    } finally { setBusy(false); }
+  };
+  const [card, setCard] = createSignal<HTMLElement>();
+  createPlace(CARD, card, () => [questionKey(id)], () => setCardToShow(key));
+  const where = () => {
+    const { channel, task } = question();
+    const name = channel === GENERAL ? "General" : seen().projects.get(channel)?.name ?? "Channel";
+    return task?.title ? `${task.title} in ${name}` : name;
+  };
+  return (
+    <QuestionCard store={store} channels={channels} question={question()} inThread={false} onReply={props.open} need={{
+      ref: (el) => { keyed(key)(el); setCard(el); },
+      where: <p class="ask-where"><Button variant="link" tone="quiet" onClick={() => props.go.go(`channels/${question().channel}/thread/${question().thread ?? id}`)}>{where()}</Button></p>,
+      gone, discard: () => { reply.drop(); dropRemoteQuestion(id); },
+      said: () => trayAnswering()?.id === id, boxed: () => !needs.compact(), answer
+    }} />
   );
 }
 
