@@ -59,7 +59,7 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
         if (Number.isInteger(s.every_hours) && s.every_hours >= 1 && s.every_hours <= 168) start.every_hours = s.every_hours;
         else add("Every hours must be a whole number from 1 to 168");
       } else if (s.kind === "change") {
-        if (!WORKFLOW_RECORDS.some(([r]) => r === s.on_record) && s.on_record !== "ExtensionRecord") add("On record must be Task, CalendarEvent, Page or ExtensionRecord");
+        if (!WORKFLOW_RECORDS.some(([r]) => r === s.on_record) && s.on_record !== "ExtensionRecord") add("On record must be Task, CalendarEvent, Page, Project or ExtensionRecord");
         else if (!["created", "updated", "deleted", ...(s.on_record === "Task" ? ["completed"] : [])].includes(s.on_action) && !/^tagged:./.test(s.on_action ?? "")) add("On action must be created, updated, deleted or tagged:<tag>, or completed for a task");
         else if (s.on_record === "ExtensionRecord" && !collectionOf(s) && !unchanged) add("A start on ExtensionRecord needs the extension_id and collection of an installed extension");
         Object.assign(start, { on_record: s.on_record, on_action: s.on_action });

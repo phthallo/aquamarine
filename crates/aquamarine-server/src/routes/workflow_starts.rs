@@ -79,6 +79,10 @@ pub(crate) const RECORDS: [(&str, &str, &str, &str); 3] = [
     ),
     ("Page", "write:notes", "note", "pages"),
 ];
+/// A project, whose only start is one made by hand in the app
+/// (`workflows::MATCHES`). The form's menu doesn't offer it (`blocks`): the
+/// ready-made Kickoff brings it.
+pub(crate) const PROJECT: &str = "Project";
 /// What a change start may watch for, as `changes.action` names it.
 const ACTIONS: [&str; 3] = ["created", "updated", "deleted"];
 /// A task's update that finished it: a `changes` row with `action` `updated`
@@ -96,7 +100,8 @@ const DAY_CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 const MAX_EVERY_HOURS: i64 = 168;
 
 pub(crate) const NOT_A_RECORD: &str = "On record must be Task, CalendarEvent or Page";
-const NOT_A_START_RECORD: &str = "On record must be Task, CalendarEvent, Page or ExtensionRecord";
+const NOT_A_START_RECORD: &str =
+    "On record must be Task, CalendarEvent, Page, Project or ExtensionRecord";
 const NO_COLLECTION: &str =
     "A start on ExtensionRecord needs the extension_id and collection of an installed extension";
 pub(crate) const OLD_FIELDS: &str =
@@ -138,6 +143,9 @@ pub(crate) fn reached(record: &str, action: &str) -> bool {
 
 /// The actions a change start on `record` may watch for.
 pub(crate) fn actions_of(record: &str) -> Vec<&'static str> {
+    if record == PROJECT {
+        return vec!["created"];
+    }
     let mut actions = ACTIONS.to_vec();
     if record == "Task" {
         actions.push(COMPLETED);
@@ -154,10 +162,17 @@ fn tagged(tag: &str) -> String {
     format!("{TAGGED}:{}", tags::normalize(tag))
 }
 
+/// Whether a change start may watch `record`.
+fn known(record: &str) -> bool {
+    RECORDS.iter().any(|(kind, ..)| *kind == record)
+        || [PROJECT, EXTENSION_RECORD].contains(&record)
+}
+
 /// Whether a change start may watch `record` for `action`.
 pub(crate) fn watchable(record: &str, action: &str) -> bool {
-    (RECORDS.iter().any(|(kind, ..)| *kind == record) || record == EXTENSION_RECORD)
+    known(record)
         && match tag_of(action) {
+            Some(_) if record == PROJECT => false,
             Some(tag) => (1..=40).contains(&tag.chars().count()) && !tag.contains(','),
             None => actions_of(record).contains(&action),
         }
@@ -177,7 +192,7 @@ pub(crate) struct Start {
     pub(crate) run_at: Option<String>,
     /// `interval`.
     pub(crate) every_hours: Option<i64>,
-    /// `change`: one of [`RECORDS`].
+    /// `change`: one of [`RECORDS`], [`PROJECT`] or an extension record.
     pub(crate) on_record: Option<String>,
     /// `change`: one of [`actions_of`] the record, or [`TAGGED`] with a tag.
     pub(crate) on_action: Option<String>,
@@ -363,7 +378,7 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
                     .map_or(action.clone(), |tag| {
                         tagged(tag.strip_prefix('#').unwrap_or(tag))
                     });
-                if !RECORDS.iter().any(|(kind, ..)| *kind == record) && record != EXTENSION_RECORD {
+                if !known(&record) {
                     add(NOT_A_START_RECORD);
                 } else if !watchable(&record, &action) {
                     add(
