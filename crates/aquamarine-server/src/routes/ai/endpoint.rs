@@ -39,7 +39,7 @@ use uuid::Uuid;
 use super::actions::{self, ActionStatus};
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
-use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
+use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes, handoff};
 use super::{clock_words, context, existing_records, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
 use crate::changes::{self, Maker};
@@ -750,7 +750,10 @@ impl ServerHandler for Handler {
             .into_iter()
             .find(|t| t.name() == name)
         else {
-            return Err(invalid_params(format!("Tool not found: {name}")));
+            return Err(invalid_params(match name.as_str() {
+                handoff::TOOL => handoff::NOT_AN_AGENT_RUN.to_string(),
+                _ => format!("Tool not found: {name}"),
+            }));
         };
         let args = request.arguments.unwrap_or_default();
         let mut schema = tool.input_schema();
