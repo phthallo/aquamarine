@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import type { Store } from "./store";
 import { POLICY_KINDS, type PolicyKind } from "./suggest_policy";
 import type { SuggestionSubject } from "./types";
-import { countSuggestion } from "./suggest_setting";
+import { countDismissal, countSuggestion } from "./suggest_setting";
 import { keysFor } from "./collection_keys";
 import { changeRows, noteWords } from "./note_words";
 import { recordDecision } from "./suggest_decisions";
@@ -117,5 +117,6 @@ export function openAskLater(store: Store, pageId: string, account = store.accou
 export function dismissAskLater(store: Store, item: AskLater) {
   change(store, store.accountId ?? "", (a) => askKey(a) === askKey(item));
   countSuggestion(store, item.kind, false);
+  countDismissal(store, item.kind);
   recordDecision(store, item.pageId, item.kind, "dismissed", { key: item.key, text: item.text.slice(0, 500), ...(item.about ? { about: item.about } : {}) });
 }
