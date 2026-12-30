@@ -4,10 +4,15 @@
 //! merges they propose.
 use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
+    case(
+        "notes-agents/encrypted-notes-are-read-by-one-device-that-seals-its-changes",
+        on_a_device,
+    ),
     case(
         "notes-agents/exact-links-save-and-near-ones-wait-in-the-margin",
         garden,
@@ -82,6 +87,101 @@ const HALL: &str = "Book the town hall for the spring hackathon in March and ask
 /// booking.
 const PIZZA: &str = "Order pizza for forty people, and drinks and snacks from the corner shop \
     before six on the night, with a few vegan boxes.";
+
+/// The server can't read an encrypted note, so it leaves the pass for a
+/// device. The first one that sends what it found, sealed, has the run; text
+/// sent as it is gets refused, and none is kept.
+fn on_a_device(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::keys::encrypt_pages(env, &ws)?;
+    let page = Uuid::new_v4().to_string();
+    ws.post(
+        "/pages",
+        json!({ "id": page, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let gardener = workflow(&ws, "notes_garden_links", true)?;
+    let done = run(&ws, &gardener, 1)?;
+    if done["reply"] != json!("Nothing to change.") {
+        return Err(format!("the run left for a device: {done}"));
+    }
+    ws.get("/workflows/due")?.same("", json!([]))?;
+    let due = ws.get("/workflows/due?passes=1")?;
+    due.same("/0/pass/tool", json!("notes_garden_links"))?;
+    due.same("/0/pass/earlier", json!([]))?;
+    let id = due
+        .at("/0/pass/run_id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    ws.get(&format!("/workflows/due?passes=1&had={id}"))?
+        .same("", json!([]))?;
+
+    const SECRET: &str = "Marmalade";
+    let change = |may_save: bool| -> Result<Value, String> {
+        Ok(
+            json!({ "tool": "notes_replace_line", "page_id": page, "parent_id": null, "may_save": may_save,
+            "sealed": { "id": Uuid::new_v4(), "ciphertext": super::keys::blob()?, "key_version": 1 } }),
+        )
+    };
+    let send = |earlier: i64, changes: Value| {
+        ws.post(
+            &format!("/ai/runs/{id}/sealed_changes"),
+            json!({ "earlier": earlier, "changes": changes }),
+        )
+    };
+    let (mut said, mut plain, mut other) = (change(true)?, change(true)?, change(true)?);
+    said["summary"] = json!(SECRET);
+    plain["sealed"]["ciphertext"] = json!(SECRET);
+    other["tool"] = json!("notes_update");
+    for wrong in [said, plain, other] {
+        send(0, json!([wrong]))?.status(422)?;
+    }
+    let mut old = change(true)?;
+    old["sealed"]["key_version"] = json!(7);
+    send(0, json!([old]))?.status(409)?;
+    send(3, json!([change(true)?]))?.same("/code", json!("changed"))?;
+
+    let taken = send(0, json!([change(true)?, change(false)?]))?;
+    taken.status(200)?;
+    taken.same("/actions/0/auto_apply", json!(true))?;
+    taken.same("/actions/1/auto_apply", json!(false))?;
+    taken.same("/actions/0/arguments", json!({ "id": page }))?;
+    let saved = taken
+        .at("/actions/0/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    taken.same("/save", json!([saved]))?;
+    send(2, json!([change(true)?]))?.same("/code", json!("taken"))?;
+    ws.get("/workflows/due?passes=1")?.same("", json!([]))?;
+    let read = ws.get(&format!("/ai/runs/{id}"))?;
+    read.same("/reply", json!("1 saved, 1 waiting for you."))?;
+
+    // Saved as the note the device sealed, and put back by Undo.
+    let before = ws.get(&format!("/pages/{page}"))?;
+    let note = json!({ "id": page, "ciphertext": super::keys::blob()?, "key_version": 1,
+        "base_updated_at": before.at("/updated_at") });
+    ws.post(
+        &format!("/ai/actions/{saved}/apply"),
+        json!({ "sealed": note }),
+    )?
+    .same("/status", json!("applied"))?;
+    let marks = ws.get(&format!("/records/page/{page}/marks"))?;
+    if marks.at("/marks/1/sealed/ciphertext").is_null() {
+        return Err(format!("a mark without what it says: {}", marks.body));
+    }
+    undo(&ws, &saved)?;
+    let after = ws.get(&format!("/pages/{page}"))?;
+    after.same("/ciphertext", before.at("/ciphertext").clone())?;
+    // The next run knows of both.
+    run(&ws, &gardener, 2)?;
+    let again = ws.get("/workflows/due?passes=1")?;
+    if again.at("/0/pass/earlier/1/sealed").is_null() {
+        return Err(format!("the changes before are missing: {}", again.body));
+    }
+    Ok(())
+}
 
 /// "Hall booking" is mostly inside "Hackathon plan", which stays though it
 /// is newer. Accepting moves the one line it lacks, points the link in

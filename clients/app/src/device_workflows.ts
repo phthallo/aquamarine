@@ -22,6 +22,7 @@ import { nowLine } from "./device_time";
 // window open.
 const DESKTOP_CHECK_MS = 60_000;
 const CHECK_EVERY_MS = 5 * 60_000;
+const PASS_LEFT_MS = 3_000;
 // The server's limits on what a device run reads: at most this many notes,
 // each body cut to NOTE_CHARS and all of them together at most NOTES_CHARS.
 const MAX_NOTES = 40;
@@ -323,6 +324,9 @@ export async function startRunOnce(store: Store, w: Workflow, runId?: string, re
     : await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, { reach: w.device_context, runId, asked: true, retries });
   // For when no stream is open to tell of it.
   store.workWatch?.changed();
+  // A rule pass that the server left for a device is looked at soon, not at
+  // the next check.
+  if (onServer && sealed && w.tool) setTimeout(() => void runDueWorkflows(store), PASS_LEFT_MS);
   return { workflow_id: w.id, ...started };
 }
 
@@ -359,8 +363,13 @@ export async function runDueWorkflows(store: Store) {
     if (again?.account === store.accountId) await runClaimed(store, again.claim);
     // Without a usable model, only the workflows that ask none are claimed.
     let free: Set<string> | null = null;
-    for (const due of await store.api.dueWorkflows()) {
+    const passes = (await notesSealed(store)) ? await import("./device_passes") : null;
+    for (const due of await store.api.dueWorkflows(passes?.hadPasses())) {
       if (store.stale(generation)) return;
+      if (due.pass) {
+        await passes?.runPass(store, due, due.pass).catch(() => {});
+        continue;
+      }
       if (!(await modelUsable(store))) {
         free ??= new Set((await store.api.workflows()).filter(modelFree).map((w) => w.id));
         if (!free.has(due.id)) continue;
