@@ -255,10 +255,11 @@ export class Api {
 
   // Whether `e` is a failure that a deploy can cause and the server has not
   // been gone for longer than one takes. The same request then goes again
-  // after `pause`.
-  inGap(e: unknown) {
+  // after `pause`. `since`: when it was first sent, as others can be answered
+  // while this one never is.
+  inGap(e: unknown, since: number) {
     return e instanceof ApiError && !e.data && [0, 502, 503, 504].includes(e.status)
-      && Date.now() - Api.downSince < Api.gap && globalThis.navigator?.onLine !== false;
+      && Date.now() - Math.min(since, Api.downSince || since) < Api.gap && globalThis.navigator?.onLine !== false;
   }
   pause() { return new Promise<void>((resolve) => setTimeout(resolve, 1000 + Math.random() * 500)); }
 
@@ -268,11 +269,12 @@ export class Api {
   // own is slow by nature and is sent once.
   private async again<T>(method: string, { timeout, signal }: RequestOptions, run: (silent?: number) => Promise<T>): Promise<T> {
     if (method !== "GET" || timeout) return run();
+    const since = Date.now();
     for (let silent = Api.downSince || !Api.gap ? undefined : SILENT_MS; ; silent = undefined) {
       try {
         return await run(silent);
       } catch (e) {
-        if (!signal?.aborted && this.inGap(e)) await this.pause();
+        if (!signal?.aborted && this.inGap(e, since)) await this.pause();
         else throw e;
       }
     }

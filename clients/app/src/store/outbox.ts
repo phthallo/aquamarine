@@ -225,6 +225,7 @@ export abstract class StoreOutbox extends StoreSync {
     }
     if (this.outbox.some((e) => e.refused === KEY_WAIT)) await this.releaseKeyWaits();
     const asked = new Set<Entry>();
+    const firstSent = new Map<Entry, number>();
     while (!this.stale(generation) && !this._flushHalted) {
       const stray = this.strays().find((e) => !asked.has(e));
       if (stray) {
@@ -263,6 +264,7 @@ export abstract class StoreOutbox extends StoreSync {
       }
       try {
         this._sending = entry;
+        if (!firstSent.has(entry)) firstSent.set(entry, Date.now());
         await this.send(entry, generation, again);
         this._sending = null;
         if (this.stale(generation)) return;
@@ -273,7 +275,7 @@ export abstract class StoreOutbox extends StoreSync {
         if (e instanceof ExtensionNotReady) continue;
         if (!(e instanceof ApiError)) throw e;
         // A deploy replaces the server: sent again, with no error yet.
-        if (this.api.inGap(e)) {
+        if (this.api.inGap(e, firstSent.get(entry)!)) {
           await this.api.pause();
           continue;
         }
