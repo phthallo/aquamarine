@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, Suspense, type Signal } from "solid-js";
-import { ArrowRight, Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
+import { ArrowRight, Check, ChevronDown, MessageSquare, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
 import { addLine, draftOf, hasDraft } from "../ai_drafts";
 import { busyLine, doneText, groupActions, isSentNotification, sentText, statusNow } from "../ai_session";
@@ -21,7 +21,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { addedEvent, addedTasks, attempt, notice, silentUndo, taskEditedSince } from "../notify";
 import { CaptureConsent, LinksConsent } from "./capture_consent";
 import { Button } from "../ui/button";
-import { Composer, loadPieces } from "../ui/composer";
+import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { createHoverPopover, Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ReadingChips } from "../ui/reading-chips";
@@ -45,6 +45,7 @@ import { CARD, holderOf, PAST, questionKey } from "../one_place";
 import { replyInTray, restoreReplies, sendAnswer, sendReply, stopReplying, trayReplying } from "../unsent_replies";
 import { joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
 
+const FileTools = lazy(() => import("./file_tools"));
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
 const Answer = lazy(() => import("./ai_bar").then((m) => ({ default: m.Answer })));
@@ -804,7 +805,9 @@ export function DayTray(props: {
             <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
           </>)}
           tools={<>
-            <Show when={!answering()}><FileTools attach={(files) => { if (files.length) addPieces(files); input.focus(); }} /></Show>
+            <Show when={!answering()}><Suspense fallback={<IconButton label="Attach" class="composer-tool" disabled><Plus size={16} aria-hidden="true" /></IconButton>}>
+              <FileTools keep={box().pieces[1]} focusBox={() => input.focus()} />
+            </Suspense></Show>
             {/* The ask entry, in place of the round button that floated over the box. */}
             <Show when={aiOn() && !answering() && !hasPieces()}>
               <IconButton label="Ask AI" title={withKeys("Ask AI", "ask")} class="composer-tool" pressed={asking()} onClick={() => { if (asking()) leaveAsk(); else setAskMode(true); input.focus(); }}><MessageSquare size={16} aria-hidden="true" /></IconButton>
@@ -813,31 +816,6 @@ export function DayTray(props: {
       </Show>
     </section>
   );
-}
-
-// Take photo, Choose photo and Add file, in one menu at the start of the box.
-// The file pickers stay outside the menu, which unmounts when it closes.
-function FileTools(props: { attach: (files: File[]) => void }) {
-  const tools = [
-    { label: "Take photo", icon: Camera, accept: "image/*", capture: "environment" as const },
-    { label: "Choose photo", icon: ImagePlus, accept: "image/*" },
-    { label: "Add file", icon: Paperclip }
-  ];
-  const pickers = new Map<string, HTMLInputElement>();
-  return (<>
-    <DropdownMenu onOpenChange={(open) => { if (open) loadPieces(); }}>
-      <DropdownMenuTrigger as={IconButton} label="Attach" class="composer-tool"><Plus size={16} aria-hidden="true" /></DropdownMenuTrigger>
-      <DropdownMenuContent>
-        <For each={tools}>{(t) => (
-          <DropdownMenuItem onSelect={() => pickers.get(t.label)?.click()}><t.icon size={16} aria-hidden="true" />{t.label}</DropdownMenuItem>
-        )}</For>
-      </DropdownMenuContent>
-    </DropdownMenu>
-    <For each={tools}>{(t) => (
-      <input ref={(el) => pickers.set(t.label, el)} type="file" hidden accept={t.accept} capture={t.capture} multiple={!t.capture} aria-label={t.label}
-        onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; props.attach(files); }} />
-    )}</For>
-  </>);
 }
 
 function folderTrail(store: Store, page: Page) {
