@@ -1,7 +1,7 @@
 {
   "id": "study",
   "name": "Study",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "minAppVersion": "0.1.11",
   "description": "A Study tab with your courses and your flashcards: each deadline as a task and each timed exam on your calendar, the score you need for your target grade, and cards from lines in your notes written as question :: answer, or pasted from an Anki export, reviewed on a spaced schedule (FSRS).",
   "capture": "An assessment, exam or assignment for a course, with its due date and weight: add it with study_assessments_add, or record a mark with study_assessments_update.",

@@ -213,8 +213,15 @@ function wantedEvent(a, course, zone) {
 function wantedTask(a, course) {
   const d = a.data;
   if (!DAY.test(d.due || "") || TIME.test(d.at || "")) return null;
-  return { title: taskTitle(a, course), due_on: d.due, record_id: a.id };
+  return { title: taskTitle(a, course), due_on: d.due, record_id: a.id, source: taskSource(a, course) };
 }
+
+// What the app shows under the title of a task: the course, and when the
+// assessment was put in Study.
+const taskSource = (a, course) => ({
+  ...(course && { place: course.data.name }),
+  ...(a.created_at && { date: a.created_at, date_kind: "set" })
+});
 
 const sameEvent = (e, w) => e.title === w.title && Date.parse(e.starts_at) === Date.parse(w.starts_at) &&
   Date.parse(e.ends_at) === Date.parse(w.ends_at) && !e.all_day && (e.location || null) === w.location;
@@ -248,7 +255,7 @@ async function syncTask(a, wanted, undo) {
     return changedFields(d, { task_id: null, task_due: null, ...(wasUnticked ? unticked : { task_scored: null, done: null }) });
   }
   if (!task) {
-    const made = await aquamarine.tasks.create({ title: wanted.title, due_on: wanted.due_on, record_id: wanted.record_id });
+    const made = await aquamarine.tasks.create({ title: wanted.title, due_on: wanted.due_on, record_id: wanted.record_id, source: wanted.source });
     undo.push(() => aquamarine.tasks.delete(made.id));
     const done = scored || d.done === true;
     // Ticking fails offline. The task's id is saved anyway, because without it
@@ -365,7 +372,9 @@ async function openSessions(d) {
 
 async function makeSessions(a, plans) {
   const ids = [];
-  for (const p of plans) ids.push((await aquamarine.tasks.create({ title: p.title, due_on: p.due_on, duration_minutes: p.duration_minutes ?? null, record_id: a.id })).id);
+  const course = await aquamarine.records.get(COURSES, a.data.course_id).catch(() => null);
+  const source = taskSource(a, course);
+  for (const p of plans) ids.push((await aquamarine.tasks.create({ title: p.title, due_on: p.due_on, duration_minutes: p.duration_minutes ?? null, record_id: a.id, source })).id);
   return ids;
 }
 

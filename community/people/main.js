@@ -359,6 +359,14 @@ function row(p, detail, aside = "") {
     `${aside ? `<span class="ext-aside">${aside}</span>` : ""}</button>${menu}</li>`;
 }
 
+// The day to show under a task about the person. A task is never encrypted, so
+// it gets none while the interactions are.
+async function lastSpoke(id) {
+  const { encrypted } = await aquamarine.workspace.info();
+  if (encrypted?.includes(INTERACTIONS)) return null;
+  return lastContact(await aquamarine.records.list(INTERACTIONS, { filter: { person_ids: [id] } })).get(id) ?? null;
+}
+
 // When each person was last logged, kept from the latest list render for the
 // list's sort and filter.
 let lastSeen = new Map();
@@ -1327,7 +1335,9 @@ aquamarine.views.register({
       const next = d?.yearly && nextOccurrence(d.date);
       if (!next) return { toast: "This date was changed or deleted." };
       const title = birthday ? `${person.name}'s birthday` : `${person.name}: ${d.label}`;
-      await aquamarine.tasks.create({ title, due_on: iso(next.date), ...(next.years ? { notes: `Turns ${next.years}` } : {}) });
+      const spoke = await lastSpoke(id);
+      const source = { place: person.name, ...(spoke && { date: spoke, date_kind: "last_spoke" }) };
+      await aquamarine.tasks.create({ title, due_on: iso(next.date), ...(next.years ? { notes: `Turns ${next.years}` } : {}), record_id: id, source });
       const day = next.date.toLocaleDateString(undefined, { day: "numeric", month: "long" });
       return { toast: `Added the task “${title}” for ${day}` };
     }

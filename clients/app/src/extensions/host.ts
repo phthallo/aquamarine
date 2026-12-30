@@ -3534,13 +3534,19 @@ function tagOption(options: unknown): { tags?: string[] } {
   return { tags };
 }
 
-const TASK_FIELDS = ["title", "notes", "due_on", "scheduled_at", "duration_minutes", "priority", "project_id", "tags", "record_id"];
+const TASK_FIELDS = ["title", "notes", "due_on", "scheduled_at", "duration_minutes", "priority", "project_id", "tags", "record_id", "source"];
 // A task's `record_id` links it to one of the extension's own records, as
 // the "<extension>/<record id>" ref the task's links hold; null removes it.
-function taskAttrs(ext: Running, a: Record<string, unknown>) {
-  if (!("record_id" in a)) return a;
-  const { record_id: record, ...rest } = a;
-  return { ...rest, record_refs: record == null ? [] : [`${ext.manifest.id}/${id(record)}`] };
+// `source` is what it was made from: always this extension's own record, which
+// the server checks again (task_source.rs).
+function taskAttrs(ext: Running, a: Record<string, unknown>): Record<string, unknown> {
+  const { record_id: record, source, ...rest } = a;
+  const extension = ext.manifest.id;
+  return {
+    ...rest,
+    ...("record_id" in a && { record_refs: record == null ? [] : [`${extension}/${id(record)}`] }),
+    ...("source" in a && { source: source == null ? null : { ...pick(source, ["place", "url", "date", "date_kind"], "source"), extension, name: extension, ...(record != null && { record_id: id(record) }) } })
+  };
 }
 
 const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "record_id", "tags"];
