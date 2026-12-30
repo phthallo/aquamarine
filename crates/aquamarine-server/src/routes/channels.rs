@@ -1625,6 +1625,13 @@ async fn messages(
             answer["messages"][n]["question"] = question;
         }
     }
+    let ids: Vec<Uuid> = found.iter().map(|m| m.id).collect();
+    let mut given = briefs::among(&mut tx, &ids).await?;
+    for (n, message) in found.iter().enumerate() {
+        if let Some(brief) = given.remove(&message.id) {
+            answer["messages"][n]["brief"] = brief;
+        }
+    }
     if chat {
         let mut ids: Vec<Uuid> = found.iter().map(|m| m.id).collect();
         let shown = ids.len();

@@ -20,6 +20,7 @@ use super::{ChannelsCtx, Draft, Who, app_only, key, open, place, post, project_o
 use super::{briefs, questions, refuse_encrypted, shown, used};
 use crate::auth::Session;
 use crate::changes::Changes;
+use crate::params::{self, Params};
 use crate::routes::tasks::{self, Stored, Ws};
 use crate::time;
 use crate::{ApiError, AppState};
@@ -623,10 +624,13 @@ pub(super) async fn changed(
 /// `GET /channels/claims`: the tasks that agents have, in every project, also
 /// where the claim ran out and nobody took the task since. `reported_at` is
 /// when the claim was last made longer, and `report` the agent's last message
-/// in the task's thread, where the channel is on.
+/// in the task's thread, where the channel is on. With `all` also the tasks that
+/// an orchestrator gave and that nobody works on, with their `state` and `checker`,
+/// each in place of a claim that ran out.
 pub(super) async fn index(
     ctx: ChannelsCtx,
     State(state): State<AppState>,
+    params: Params,
 ) -> Result<Json<Value>, ApiError> {
     app_only(&ctx)?;
     let mut conn = state.pool.acquire().await?;
@@ -654,10 +658,16 @@ pub(super) async fn index(
     .bind(ctx.account.id)
     .fetch_all(&mut *conn)
     .await?;
-    let claims = claims
+    let given = if params.get("all").and_then(params::boolean) == Some(true) {
+        briefs::resting(&mut conn, ctx.account.id).await?
+    } else {
+        Vec::new()
+    };
+    let mut claims = claims
         .iter()
         // Those that no one could end yet are over all the same.
         .filter(|claim| claim.end_reason.is_none())
+        .filter(|claim| !given.iter().any(|(task, _)| *task == claim.task_id))
         .map(|claim| {
             let app = !claim.client.is_empty();
             let report = reports.iter().find(|(id, _)| *id == claim.id);
@@ -673,5 +683,6 @@ pub(super) async fn index(
             })
         })
         .collect::<Vec<_>>();
+    claims.extend(given.into_iter().map(|(_, given)| given));
     Ok(Json(json!(claims)))
 }
