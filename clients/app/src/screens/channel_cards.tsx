@@ -12,6 +12,7 @@ import { createPlace, LAST, PAST, questionKey } from "../one_place";
 import { WorkLead } from "../one_place_links";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import { MOVED_MS } from "../views/task_day";
 import { changeWords } from "./channel_question";
 import "../styles/change-set.css";
 import "../styles/channel_cards.css";
@@ -48,9 +49,11 @@ export function WaitingCard(props: Props) {
   }, []);
   const ids = createMemo(() => rows().map((r) => r.item.id), [], { equals: (a, b) => a.join() === b.join() });
   const live = createMemo(() => rows().filter((r) => !r.gone).map((r) => r.item));
-  const markOf = (row: Row) => untrack(() => deck.shows(row.item, row.late));
+  const markOf = (row: Row) => untrack(() => deck.shows(row.item, row.late, props.inThread));
   createMemo(() => { for (const row of rows()) if (!row.gone) markOf(row); });
-  const many = () => rows().length > 1;
+  // Also for the last that is left, so that one without a tick doesn't get a button
+  // that sends it where the others' was.
+  const many = createMemo((was: boolean) => rows().length > (was ? 0 : 1), false);
   const refusedOf = (item: Item) => (rows(), deck.mark(item).refused[0]());
   const ticked = createMemo(() => (many() ? live().filter((item) => !refusedOf(item)?.changes && deck.mark(item).ticked[0]()) : live()));
   const changed = () => (many() ? null : live().map(refusedOf).find((r) => r?.changes));
@@ -78,10 +81,18 @@ export function WaitingCard(props: Props) {
   const decide = async (items: Item[], how: { text?: string; anyway?: boolean } = {}) => {
     const had = card.contains(document.activeElement);
     const done = await deck.decide(items, how);
+    ended = Date.now();
     if (done) need?.done(done);
     const at = document.activeElement;
-    if (had && card.isConnected && (!at || at === document.body || at.matches("h1"))) card.focus({ preventScroll: true });
+    if (had && card.isConnected && (!at || at === document.body || at.matches("h1, :disabled"))) card.focus({ preventScroll: true });
     return !!done;
+  };
+  // The second press of two, or a key still held, was meant for what the button said
+  // before the answer to the first.
+  let ended = 0;
+  const press = (items: Item[], anyway: boolean) => {
+    if (Math.abs(Date.now() - ended) < MOVED_MS) ended = Date.now();
+    else void decide(items, { anyway });
   };
   const verb = () => (plans ? "Approve" : "Move to Done");
   const label = () => {
@@ -110,7 +121,7 @@ export function WaitingCard(props: Props) {
             const row = createMemo((was: Row) => rows().find((r) => r.item.id === id) ?? was, untrack(rows).find((r) => r.item.id === id)!);
             const mark = markOf(untrack(row));
             return <CardRow store={props.store} channels={props.channels} item={row().item} gone={row().gone} away={!!elsewhere()} many={many()} ticked={mark.ticked} refused={mark.refused[0]} replying={mark.replying} off={off()}
-              open={props.inThread ? undefined : open(row().item)} anyway={() => void decide([row().item], { anyway: true })} reply={(text) => decide([row().item], { text })} />;
+              open={props.inThread ? undefined : open(row().item)} anyway={() => press([row().item], true)} reply={(text) => decide([row().item], { text })} />;
           }}</For>
         </ul>
       </Show>
@@ -118,7 +129,7 @@ export function WaitingCard(props: Props) {
         <Show when={deck.failed[0]()}>{(why) => <p class="card-refused" role="alert">Not sent. {why()}</p>}</Show>
         <Show when={live().length}>
           <div class="needs-actions">
-            <Button variant={need && !need.primary ? "outline" : "default"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => void decide(ticked(), { anyway: !!changed() })}>{label()}</Button>
+            <Button variant={need && !need.primary ? "outline" : "default"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => press(ticked(), !!changed())}>{label()}</Button>
             <Show when={!plans && !many() && live()[0]}>{(item) => {
               const [replying, setReplying] = deck.mark(item()).replying;
               return <Button variant="ghost" size="sm" data-key="e" {...off()} aria-expanded={replying()} onClick={() => setReplying(!replying())}>Reply</Button>;
@@ -152,8 +163,9 @@ function CardRow(props: {
   const [replying, setReplying] = props.replying;
   let box: HTMLTextAreaElement | undefined, button: HTMLButtonElement | undefined;
   const send = async (text: string) => !long() && await props.reply(text.trim());
-  const title = () => (
-    <Show when={props.open} fallback={props.item.title}>{(open) => <Button variant="link" tone="quiet" onClick={() => open()()}>{props.item.title}</Button>}</Show>
+  // `lead` is in the link, as a button's words don't wrap with those before it.
+  const title = (lead = "") => (
+    <Show when={props.open} fallback={lead + props.item.title}>{(open) => <Button variant="link" tone="quiet" onClick={() => open()()}>{lead}{props.item.title}</Button>}</Show>
   );
   return (
     <li class="card-row" data-gone={props.gone ? "" : undefined}>
@@ -165,7 +177,7 @@ function CardRow(props: {
       <div class="card-text">
         <Show when={work()} fallback={<>
           <p class="card-main" id={id}>{props.item.plan!.text}</p>
-          <p>{props.many ? `${props.item.agent} in ` : ""}{title()}</p>
+          <p>{title(props.many ? `${props.item.agent} in ` : "")}</p>
           <p>Waits for: {props.item.plan!.reason}</p>
         </>}>{(work) => <>
           <p class="card-main" id={id} hidden={!props.many}>{title()}</p>

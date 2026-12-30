@@ -28,17 +28,18 @@ describe("a card for several", () => {
     expect(lost).toMatchObject({ done: true, version: 3 });
   });
 
-  it("sends a task that changed only for a second press, with the change that was shown", async () => {
+  it.each([{ anyway: true }, { text: "Sort the names" }])("sends a task that changed only for a second press, with the change that was shown: %o", async (how) => {
+    const { anyway: _, ...first } = { anyway: false, ...how };
     const sent: any[] = [];
     const changed = () => { throw new ApiError(409, "The task changed since it was checked.", { changes: [{ field: "notes" }], task_version: "v2" }); };
     const answers = [changed, () => ({})];
     const store = { generation: 1, stale: () => false, sync: vi.fn(), api: { post: vi.fn(async (_: string, body: any) => { sent.push(body); return answers.shift()!(); }) } } as unknown as Store;
     const deck = new Deck(store, { settled: vi.fn(), touched: vi.fn() } as unknown as Channels, "check");
     const item = workItem(work("a"));
-    expect(await deck.decide([item])).toBeNull();
+    expect(await deck.decide([item], first)).toBeNull();
     expect(sent[0].task_version).toBeUndefined();
     expect(deck.mark(item).ticked[0]()).toBe(false);
-    expect(await deck.decide([item], { anyway: true })).not.toBeNull();
+    expect(await deck.decide([item], how)).not.toBeNull();
     expect(sent[1].task_version).toBe("v2");
   });
 });

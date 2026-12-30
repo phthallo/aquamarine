@@ -1358,6 +1358,25 @@ fn waits_for_one(env: &Env) -> Outcome {
     own.same("/items/0/plans/0/id", plan.clone())?;
     own.same("/items/0/plans/0/reason", json!("Cut the tree"))?;
     nothing()?;
+    // Put off, the card is back once another plan comes.
+    let day = env.scalar(sqlx::query_scalar::<_, String>(
+        "SELECT ((now() AT TIME ZONE 'UTC')::date + 1)::text",
+    ))?;
+    let put_off = |kind: &str, own: &Resp| {
+        let id = own.at("/items/0/id").as_str().ok_or("no id")?.to_string();
+        ws.put(
+            &format!("/needs/snoozes/{kind}:{id}"),
+            json!({ "back_on": day }),
+        )?
+        .status(204)?;
+        ws.get("/needs")?.same("/count", json!(0))?;
+        Ok::<_, String>(id)
+    };
+    put_off("plans", &own)?;
+    let plan = step(json!({ "action": "plan", "text": "Dig", "needs_ok": "Move the tree" }));
+    let plan = tool(&ws, &led.doer, "tasks_claim", plan)?["message_id"].clone();
+    ws.get("/needs")?
+        .same("/items/0/plans/0/id", plan.clone())?;
     let plan = plan.as_str().unwrap_or_default().to_string();
     let approved = json!({ "version": 1, "choice": 0 });
     reply(env, &ws, &ws.token, &plan, approved)?.status(201)?;
@@ -1374,22 +1393,28 @@ fn waits_for_one(env: &Env) -> Outcome {
     own.same("/items/0/checks/0/said", json!("It is **dug**"))?;
     own.same("/items/0/checks/0/why", json!("passed"))?;
     nothing()?;
-    let day = env.scalar(sqlx::query_scalar::<_, String>(
-        "SELECT ((now() AT TIME ZONE 'UTC')::date + 1)::text",
-    ))?;
-    let id = own.at("/items/0/id").as_str().ok_or("no id")?.to_string();
-    ws.put(
-        &format!("/needs/snoozes/check:{id}"),
-        json!({ "back_on": day }),
-    )?
-    .status(204)?;
+    let id = put_off("check", &own)?;
     let own = ws.get("/needs")?;
     own.same("/count", json!(0))?;
     own.same("/snoozed/0/key", json!(format!("check:{id}")))?;
     // The channel still has it.
     ws.get("/channels/checks")?
         .same("/0/task_id", json!(led.task))?;
-    ws.put(&format!("/channels/{}", led.garden), json!({ "on": false }))?;
+    let task = json!({ "title": "Rake", "project_id": led.garden, "board_column": 0 });
+    let more = Led {
+        task: ws.create("/tasks", task)?,
+        ..led
+    };
+    tool(&ws, &more.lead, LEAD, more.give())?;
+    more.finish(&ws)?;
+    ws.get("/needs")?.same("/count", json!(0))?;
+    tool(&ws, &more.lead, "tasks_claim", more.check(true))?;
+    ws.get("/needs")?
+        .same("/items/0/checks/1/task_id", json!(more.task))?;
+    ws.put(
+        &format!("/channels/{}", more.garden),
+        json!({ "on": false }),
+    )?;
     ws.get("/channels/checks")?.same("", json!([]))
 }
 
