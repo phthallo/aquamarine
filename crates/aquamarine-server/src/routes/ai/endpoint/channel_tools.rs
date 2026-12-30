@@ -101,7 +101,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
         tool(
             ASK,
             "write:tasks",
-            "Ask the person one question that you need answered to go on, with 2 to 4 answers to choose from. They can also type another. `ask` posts it in a channel, in the task's thread when it is about one; while it waits, for at most 7 days, your claim on that task holds. Go on with other work: the answer comes with your next channel or claim call, or with channel_wait. `withdraw` takes back a question that you no longer need answered. One question for each thread and 3 for each session can wait.",
+            "Ask the person one question that you need answered to go on, with 2 to 4 answers to choose from. They can also type another. Add `facts` when the answers differ in something the person would compare, such as a price or a day. `ask` posts it in a channel, in the task's thread when it is about one; while it waits, for at most 7 days, your claim on that task holds. Go on with other work: the answer comes with your next channel or claim call, or with channel_wait. `withdraw` takes back a question that you no longer need answered. One question for each thread and 3 for each session can wait.",
             json!({
                 "action": { "type": "string", "enum": ["ask", "withdraw"] },
                 "channel": channel,
@@ -110,6 +110,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
                 "question": { "type": "string", "description": "One question, on one line of at most 300 characters" },
                 "reason": { "type": "string", "description": "Why you need the answer, in one or two sentences, at most 500 characters" },
                 "choices": { "type": "array", "items": { "type": "string" }, "description": "2 to 4 different answers, each complete and at most 80 characters" },
+                "facts": { "type": "array", "items": { "type": "string" }, "description": "A short fact for each of `choices`, in the same order, such as \"$84, arrives tomorrow\", at most 80 characters; \"\" for a choice without one" },
                 "suggested": { "type": "string", "description": "The one of `choices` that you would take, word for word" },
                 "standing": {
                     "type": "object",
