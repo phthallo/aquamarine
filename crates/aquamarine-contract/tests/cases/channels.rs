@@ -32,6 +32,10 @@ pub const CASES: &[Case] = &[
     case("channels/only-a-member-answers", member_answers),
     case("channels/a-question-is-in-one-members-needs", ones_needs),
     case(
+        "channels/plans-and-work-in-one-members-needs",
+        waits_for_one,
+    ),
+    case(
         "channels/an-orchestrator-works-for-one-member",
         for_one_member,
     ),
@@ -1310,6 +1314,83 @@ fn member_approves(env: &Env) -> Outcome {
         _ => return Err(format!("the agent heard {}", excerpt(&heard))),
     }
     reply(env, &ws, &ws.token, plan, body())?.status(201)
+}
+
+/// Only the member whose agents they are has a plan's step and finished work in
+/// Needs you and in the channel, each as one item for the channel that can be put
+/// off, and with what the agent wrote as plain text.
+fn waits_for_one(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    let claim = tool(&ws, &led.doer, "tasks_claim", led.claim())?["claim"].clone();
+    let step = |fields: Value| with(json!({ "claim": claim, "session": "a" }), fields);
+    let plan = step(json!({ "action": "plan", "text": "Dig", "needs_ok": "Cut the tree" }));
+    let plan = tool(&ws, &led.doer, "tasks_claim", plan)?["message_id"].clone();
+    let (_, lee, _, theirs) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let thread = format!("/channels/{}/messages?thread={}", led.garden, led.task);
+    let lees = |path: &str| {
+        let none = aquamarine_contract::Body::None;
+        env.call("GET", path, Some(&theirs), Some(&ws.account()), none)
+    };
+    let nothing = || -> Outcome {
+        lees("/needs")?.same("/items", json!([]))?;
+        lees("/channels/checks")?.same("", json!([]))?;
+        lees("/channels/questions")?.same("/questions", json!([]))?;
+        let seen = lees(&thread)?;
+        if seen.body["messages"].as_array().is_none_or(Vec::is_empty)
+            || seen.body.to_string().contains("needs_ok")
+            || seen.body["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|m| !m["question"].is_null())
+        {
+            return Err(format!("the other member read {}", excerpt(&seen.body)));
+        }
+        Ok(())
+    };
+    let own = ws.get("/needs")?;
+    own.same("/count", json!(1))?;
+    own.same("/items/0/kind", json!("channel_plans"))?;
+    own.same("/items/0/channel", json!(led.garden))?;
+    own.same("/items/0/plans/0/id", plan.clone())?;
+    own.same("/items/0/plans/0/reason", json!("Cut the tree"))?;
+    nothing()?;
+    let plan = plan.as_str().unwrap_or_default().to_string();
+    let approved = json!({ "version": 1, "choice": 0 });
+    reply(env, &ws, &ws.token, &plan, approved)?.status(201)?;
+    ws.get("/needs")?.same("/items", json!([]))?;
+
+    let finish = step(json!({ "action": "finish", "text": "It is\u{200b} **dug**" }));
+    tool(&ws, &led.doer, "tasks_claim", finish)?;
+    ws.get("/needs")?.same("/items", json!([]))?;
+    tool(&ws, &led.lead, "tasks_claim", led.check(true))?;
+    let own = ws.get("/needs")?;
+    own.same("/count", json!(1))?;
+    own.same("/items/0/kind", json!("channel_check"))?;
+    own.same("/items/0/checks/0/task_id", json!(led.task))?;
+    own.same("/items/0/checks/0/said", json!("It is **dug**"))?;
+    own.same("/items/0/checks/0/why", json!("passed"))?;
+    nothing()?;
+    let day = env.scalar(sqlx::query_scalar::<_, String>(
+        "SELECT ((now() AT TIME ZONE 'UTC')::date + 1)::text",
+    ))?;
+    let id = own.at("/items/0/id").as_str().ok_or("no id")?.to_string();
+    ws.put(
+        &format!("/needs/snoozes/check:{id}"),
+        json!({ "back_on": day }),
+    )?
+    .status(204)?;
+    let own = ws.get("/needs")?;
+    own.same("/count", json!(0))?;
+    own.same("/snoozed/0/key", json!(format!("check:{id}")))?;
+    // The channel still has it.
+    ws.get("/channels/checks")?
+        .same("/0/task_id", json!(led.task))?;
+    ws.put(&format!("/channels/{}", led.garden), json!({ "on": false }))?;
+    ws.get("/channels/checks")?.same("", json!([]))
 }
 
 /// With a change of the choice and a call of the old orchestrator at the same
