@@ -44,6 +44,7 @@ pub const CASES: &[Case] = &[
     ),
     case("channels/a-given-task-is-kept-two-hours", given_not_taken),
     case("channels/a-given-task-wakes-its-agent", given_heard),
+    case("channels/a-narrower-sign-in-does-not-lead", narrow_lead),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -1433,4 +1434,30 @@ fn given_heard(env: &Env) -> Outcome {
             .bind(question),
     )?;
     hears(&json!(message))
+}
+
+/// Another sign-in of the orchestrator's app that may only read, or only write,
+/// neither sees what the orchestrator does nor gives a task.
+fn narrow_lead(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let read = json!({ "channel": led.garden, "session": "lead" });
+    let seen = tool(&ws, &led.lead, "channel_read", read.clone())?;
+    if !seen["orchestrator"].is_object() {
+        return Err(format!("the orchestrator read {}", excerpt(&seen)));
+    }
+    let only = |scope: &str| {
+        let token = env.session(ws.identity_id, Some(&[scope]), None)?;
+        env.exec(
+            sqlx::query("UPDATE sessions SET name = 'Lead' WHERE token = $1")
+                .bind(token_digest(&token)),
+        )?;
+        Ok::<_, String>(token)
+    };
+    let seen = tool(&ws, &only("read:tasks")?, "channel_read", read)?;
+    if !seen["orchestrator"].is_null() {
+        return Err(format!("a reader read {}", excerpt(&seen)));
+    }
+    let writer = only("write:tasks")?;
+    refused(&ws, &writer, LEAD, led.give(), "may not read tasks")
 }

@@ -12,6 +12,7 @@ use crate::changes::Changes;
 use crate::routes::ai::workspace::{self, Reply, Tool};
 use crate::routes::channels::briefs::{self, Give};
 use crate::routes::channels::claims::{self, Step};
+use crate::routes::channels::orchestrator;
 use crate::routes::channels::questions::{self, Ask, Plan};
 use crate::routes::channels::waiters::{self, MAX_WAIT, Wait};
 use crate::routes::channels::{self, Draft, Who, refused};
@@ -45,6 +46,7 @@ const COMMAND: &str = "Run this command in the background within 10 minutes. It 
      ends when something concerns you, prints it, and says how to wait again. If your computer \
      has no aq, call channel_wait without `command` instead.";
 const SEND_SESSION: &str = "Nothing was done. Send `session`, the same in every call.";
+const READS_NONE: &str = "Nothing was done. You may not read tasks. Ask your member to let you.";
 const ACTION: &str = "Nothing was done. Send `action`: give, answer or pass_on.";
 const BURST: &str = "Nothing was changed. You made many changes in a short time. Try again in \
      ten minutes.";
@@ -259,8 +261,11 @@ async fn read(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<V
         // Before the place, as a report locks them.
         let news = claims::news(&mut tx, account, who, again).await?;
         let mut answer = channels::read(&mut tx, account, &channel, who, args, caller.zone).await?;
-        let leads = briefs::overview(&mut tx, account, &channel, who, caller.zone).await?;
-        if let Some(leads) = leads {
+        // Another sign-in of the same app may only read.
+        if orchestrator::works(&caller.session)
+            && let Some(leads) =
+                briefs::overview(&mut tx, account, &channel, who, caller.zone).await?
+        {
             answer["orchestrator"] = leads;
         }
         (answer, news)
@@ -403,6 +408,9 @@ async fn orchestrate(
     args: &Map<String, Value>,
 ) -> Result<Value, ApiError> {
     may_write(caller)?;
+    if !orchestrator::works(&caller.session) {
+        return Err(refused(READS_NONE));
+    }
     let account = caller.account.id;
     let (zone, ws) = (caller.zone, caller.ws());
     let channel = args.get("channel").map(params::to_s).unwrap_or_default();

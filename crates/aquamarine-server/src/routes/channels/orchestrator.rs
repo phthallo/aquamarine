@@ -102,7 +102,7 @@ pub(super) async fn choice(conn: &mut PgConnection, channel: Uuid) -> Result<Cho
 }
 
 /// Whether an agent with this sign-in can take and give tasks.
-pub(super) fn works(session: &Session) -> bool {
+pub(crate) fn works(session: &Session) -> bool {
     session.allows("read:tasks") && session.allows("write:tasks")
 }
 
