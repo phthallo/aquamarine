@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use super::ai::{enabled, finished, free_port, listen_raw, notified, read_request, workflows_job};
 use super::runner::{Process, wait_for};
+use super::slack::{self, Slack};
 use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
@@ -24,6 +25,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-retry-job-failed", retry_job_failed),
     case("ai/workflows-late-change", late_change),
     case("ai/workflows-goes-on", goes_on),
+    case("ai/held-draft-of-a-dead-server", held_draft),
 ];
 
 const SERVER_ERROR: &str = "The run stopped because of a server error.";
@@ -818,5 +820,45 @@ fn goes_on(env: &Env) -> Outcome {
         (left, asked) => Err(format!(
             "[tasks, runs with stored steps] is {left:?}, and step 1 was asked {asked} times"
         )),
+    }
+}
+
+/// A reply that the model was asked to write again is proposed as it was when
+/// its server dies meanwhile, and the ended run keeps no copy of it.
+fn held_draft(env: &Env) -> Outcome {
+    let service = Slack::start()?;
+    service.answers.lock().unwrap().own = true;
+    let ws = enabled(env)?;
+    let server = service.connect(&ws)?;
+    slack::signed_in(&ws, server, &json!(["slack_search_public"]))?;
+    let model = Holding::new(move |body| {
+        let send = json!({ "channel_id": "C0STUDIO", "thread_ts": "1766350000.000100", "message": "Yes, Priya." });
+        let find = json!({ "query": "slack message" });
+        match (body.contains("call_find"), body.contains("call_send")) {
+            _ if !body.contains("Answer Slack.") => None,
+            (false, _) => Some(call("call_find", "find_tools", find)),
+            (true, false) => Some(call("call_send", &slack::send_tool(server), send)),
+            (true, true) => None,
+        }
+    })?;
+    provider(&ws, model.port)?;
+    let _busy = Busy::new(env)?;
+    let other = another_server()?;
+    let run = ws.create("/ai/runs", json!({ "prompt": "Answer Slack." }))?;
+    model.holds("Not proposed yet.", 1)?;
+    drop(other);
+    age_beats(env, &[&run])?;
+    let _other = another_server()?;
+    let ended = finished(&ws, &run)?;
+    ended.same("/error", json!(SERVER_ERROR))?;
+    ended.same("/actions/0/reply/text", json!("Yes, Priya."))?;
+    ended.same("/actions/1", Value::Null)?;
+    let kept: bool = env.scalar(
+        sqlx::query_scalar("SELECT context ? 'held_drafts' FROM ai_runs WHERE id = $1")
+            .bind(uuid(&run)?),
+    )?;
+    match kept {
+        true => Err("the ended run keeps the draft".into()),
+        false => Ok(()),
     }
 }

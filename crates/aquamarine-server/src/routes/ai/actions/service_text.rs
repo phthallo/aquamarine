@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::routes::ai::agent::{NOT_SAVED, WAITING};
 use crate::routes::ai::catalog;
+use crate::routes::ai::own_style::HELD;
 use crate::routes::ai::servers::Reached;
 use crate::routes::ai::toolbox::call_tool::{self, CALL_TOOL};
 use crate::time;
@@ -20,6 +21,7 @@ const KEPT: TimeDelta = TimeDelta::days(30);
 const BATCH: i64 = 100;
 pub(in crate::routes::ai) const NOT_KEPT: &str = "Search results aren't kept.";
 const MAIL_NOT_KEPT: &str = "Mail isn't kept.";
+const EXAMPLES_NOT_KEPT: &str = "The user's own messages aren't kept.";
 /// How an OpenAI-style transcript marks a failed call
 /// (`aquamarine_core::agent::tool_result_messages`).
 const FAILED: &str = "Error: ";
@@ -34,8 +36,9 @@ pub(in crate::routes::ai) fn kept<'a>(tool: &str, answer: &'a str) -> &'a str {
     }
 }
 
-/// Replaces the results that a service forbids storing in what an ended run
-/// saves, and answers whether the run called a listed service's tool.
+/// Replaces the results that a service forbids storing, and the member's own
+/// messages that a run was shown as examples, in what an ended run saves.
+/// Answers whether the run called a listed service's tool.
 pub(in crate::routes::ai) fn strip(
     transcript: &mut [Value],
     question: Option<&mut Value>,
@@ -52,6 +55,19 @@ pub(in crate::routes::ai) fn strip(
         }
     }
     let strip = |result: &mut Value, id: &str| {
+        let content = result["content"].as_str().unwrap_or_default();
+        if content
+            .strip_prefix(FAILED)
+            .unwrap_or(content)
+            .starts_with(HELD)
+        {
+            let failed = match content.starts_with(FAILED) {
+                true => FAILED,
+                false => "",
+            };
+            result["content"] = json!(format!("{failed}{HELD} {EXAMPLES_NOT_KEPT}"));
+            return;
+        }
         if result
             .get(id)
             .is_some_and(|id| unstored.contains(&id.to_string()))

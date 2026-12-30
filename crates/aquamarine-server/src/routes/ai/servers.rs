@@ -236,7 +236,7 @@ impl Stored {
     }
 
     /// The GitHub username, or the team a Slack sign-in answered with.
-    fn account(&self) -> Option<String> {
+    pub(super) fn account(&self) -> Option<String> {
         if let Some(name) = self.account.as_ref().and_then(|a| a["name"].as_str()) {
             return Some(name.to_string());
         }
