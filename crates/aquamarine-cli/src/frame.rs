@@ -134,6 +134,9 @@ pub fn frame(answer: &Value, again: &str) -> String {
         if let Some(task) = message["task_id"].as_str().filter(|task| *task != thread) {
             head.push_str(&format!(", about task {}", line(task)));
         }
+        if let Some(question) = message["answers"].as_str() {
+            head.push_str(&format!(", the answer to question {}", line(question)));
+        }
         let picked = if message["picked"] == true {
             ", who picked it from the answers that an agent wrote"
         } else {
