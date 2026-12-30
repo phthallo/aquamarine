@@ -3,7 +3,7 @@
 //! the same callbacks are not ported yet (see docs/server-routes.md).
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use aquamarine_core::api::tasks::{Status, Task, TaskDetail};
+use aquamarine_core::api::tasks::{Status, Task, TaskDetail, TaskSource};
 use aquamarine_core::dates::DateOrder;
 use aquamarine_core::identity::Merges;
 use aquamarine_core::recurrence::Freq;
@@ -31,7 +31,7 @@ use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
 use crate::recurrence::{self, Span};
-use crate::{ApiError, AppState, preferences, reminders, tags, time};
+use crate::{ApiError, AppState, preferences, reminders, tags, task_source, time};
 
 pub struct TasksController;
 
@@ -76,7 +76,7 @@ pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, not
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
     source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, extension_id, \
     reminder_minutes, reminder_user_id, reminded_at, assignee_id, snoozed_until, blocked_by, \
-    estimated_minutes, actual_minutes";
+    estimated_minutes, actual_minutes, source";
 
 /// The most tasks one task waits for.
 pub(crate) const BLOCKER_LIMIT: usize = 20;
@@ -216,6 +216,8 @@ pub(crate) struct Fields {
     pub(crate) estimated_minutes: Option<i64>,
     /// How long the person says the task took.
     pub(crate) actual_minutes: Option<i64>,
+    /// What the task was made from.
+    pub(crate) source: Option<Box<TaskSource>>,
 }
 
 impl Fields {
@@ -296,6 +298,7 @@ impl Default for Fields {
             blocked_by: Vec::new(),
             estimated_minutes: None,
             actual_minutes: None,
+            source: None,
         }
     }
 }
@@ -360,6 +363,9 @@ impl Stored {
                 blocked_by: row.try_get("blocked_by")?,
                 estimated_minutes: int("estimated_minutes")?,
                 actual_minutes: int("actual_minutes")?,
+                source: row
+                    .try_get::<Option<sqlx::types::Json<Box<TaskSource>>>, _>("source")?
+                    .map(|source| source.0),
             },
             resizing_for_focus: false,
         })
@@ -431,6 +437,7 @@ impl Stored {
             created_by: f.created_by.as_ref().map(Creator::label),
             created_by_kind: f.created_by.as_ref().map(|by| by.kind().to_string()),
             extension_id: f.extension_id.clone(),
+            source: f.source.clone(),
             subtasks_done,
             subtasks_total,
             completed_at: at(f.completed_at),
@@ -1188,8 +1195,8 @@ pub(crate) async fn insert(
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
          created_by, repeat_from_completion, repeat_day, created_at, updated_at, created_by_kind, \
          extension_id, reminder_minutes, reminder_user_id, assignee_id, snoozed_until, blocked_by, \
-         estimated_minutes, actual_minutes) \
-         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30, $31, $32, $33, $34, $35) \
+         estimated_minutes, actual_minutes, source) \
+         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -1227,6 +1234,7 @@ pub(crate) async fn insert(
     .bind(&f.blocked_by)
     .bind(int4(f.estimated_minutes))
     .bind(int4(f.actual_minutes))
+    .bind(f.source.as_ref().map(sqlx::types::Json))
     .fetch_one(&mut *conn)
     .await?;
     let saved = Stored::from(&row)?;
@@ -1516,7 +1524,8 @@ pub(crate) async fn save(
          location = $17, category = $18, duration_before_focus = $19, record_refs = $20, \
          source_anchor = $21, updated_at = $22, repeat_from_completion = $23, repeat_day = $24, \
          reminder_minutes = $25, reminder_user_id = $26, reminded_at = $27, assignee_id = $28, \
-         snoozed_until = $29, blocked_by = $30, estimated_minutes = $31, actual_minutes = $32 \
+         snoozed_until = $29, blocked_by = $30, estimated_minutes = $31, actual_minutes = $32, \
+         source = $33 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -1551,6 +1560,7 @@ pub(crate) async fn save(
     .bind(&f.blocked_by)
     .bind(int4(f.estimated_minutes))
     .bind(int4(f.actual_minutes))
+    .bind(f.source.as_ref().map(sqlx::types::Json))
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -2152,6 +2162,9 @@ async fn create_once(
     task.remind(ctx.user.id, None);
     task.f.created_by = client.map(|name| Creator::Client(name.to_string()));
     task.f.extension_id = ctx.session.token_extension_id().map(str::to_string);
+    if let Some(sent) = params.get("source").filter(|sent| sent.is_object()) {
+        task.f.source = task_source::sent(sent, &ctx.session, &task.f.record_refs).map(Box::new);
+    }
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
     super::client_ids::keep_outside_from(&mut tx, "tasks", ws.account_id, task.id, &params).await?;
     let body = one(&mut tx, &ws, &task).await?;
@@ -2198,6 +2211,13 @@ async fn update_once(
     }
     let mut task = before.clone();
     let tag_names = task.assign(params, &mut tx, &ws).await?;
+    // Only the extension that made the task can say what it is from.
+    if before.f.extension_id.is_some()
+        && before.f.extension_id.as_deref() == ctx.session.token_extension_id()
+        && let Some(sent) = params.get("source")
+    {
+        task.f.source = task_source::sent(sent, &ctx.session, &task.f.record_refs).map(Box::new);
+    }
     task.remind(ctx.user.id, Some(&before.f));
     let task = save(&mut tx, &mut changes, &ws, &before, task, tag_names).await?;
     let task = close_if_sent(&mut tx, &mut changes, &ws, params, task).await?;

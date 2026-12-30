@@ -32,14 +32,15 @@ use super::workflow_draft::{self, DRAFT_WORKFLOW};
 use super::workspace::found::conversations;
 use super::workspace::{self, Writes};
 use super::{
-    changes_since, existing_records, github, internal, mail, meeting_notes, near_tasks, servers,
-    sources, web_fetch, web_search,
+    changes_since, existing_records, github, internal, mail, meeting_notes, near_tasks, origins,
+    servers, sources, web_fetch, web_search,
 };
 use crate::auth::{self, Session};
 use crate::changes::Maker;
 use crate::json_schema::TOO_MANY_STEPS;
 pub(super) use crate::json_schema::{Wrong, argument_problem, arguments_wrong};
 use crate::key_ring::KeySource;
+use crate::queue::boxed;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::tasks::Ws;
 use crate::routes::web_read;
@@ -664,6 +665,10 @@ pub(super) struct Toolbox {
     outside: std::sync::Mutex<Outside>,
     /// The records the run has read; only ever added to.
     relied: std::sync::Mutex<Relied>,
+    /// The hosts of the messages that Slack's searches linked.
+    slack_hosts: std::sync::Mutex<BTreeSet<String>>,
+    /// The Slack threads read for a task's source.
+    named: std::sync::Mutex<HashSet<String>>,
     /// The member's send settings, or the workflow's override of them.
     rules: SendRules,
     /// The workflow's own send settings, which a receipt names in place of
@@ -681,6 +686,13 @@ const UNTRUSTED_FROM: &str = "untrusted_from";
 const ELSEWHERE: &str = "other";
 const SERVER: &str = "server";
 const SERVER_ID: &str = "server:";
+
+fn lock<T>(of: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How long a new task waits for the message it is from.
+const NAMED_WAIT: Duration = Duration::from_secs(10);
 
 /// Where the outside text a run has read came from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1076,6 +1088,8 @@ impl Toolbox {
             links: None,
             outside: Default::default(),
             relied: Default::default(),
+            slack_hosts: Default::default(),
+            named: Default::default(),
             rules,
             workflow_rules: Value::Null,
         })
@@ -1364,7 +1378,9 @@ impl Toolbox {
     /// What the model is told of `t`, one of the workspace's own tools.
     fn definition(&self, t: &Tool) -> Value {
         let listed = |t: &Tool| t.server.as_ref().is_some_and(|s| s.reached().is_some());
-        let connected = self.remote.iter().any(listed);
+        // A task keeps where it is from also when the service is not listed.
+        let any = t.name == "tasks_create" && !self.remote.is_empty();
+        let connected = any || self.remote.iter().any(listed);
         let mut schema = t.input_schema.clone();
         if connected && t.server.is_none() && sources::Kind::of(t).is_some() {
             schema["properties"][sources::ABOUT] = sources::about_schema();
@@ -2090,6 +2106,47 @@ impl Toolbox {
             .collect()
     }
 
+    /// Reads the Slack messages that a new task is about and no kept answer
+    /// told of, for the task's source. Only with the member's own Slack, where
+    /// reading threads needs no answer from them.
+    pub(super) async fn read_named(&self, by: sources::By, input: &Value) -> Result<(), ApiError> {
+        let reads = |tool: &&Tool| {
+            tool.remote_name.as_deref() == Some("slack_read_thread")
+                && tool
+                    .server
+                    .as_ref()
+                    .and_then(|s| s.reached())
+                    .map(|s| s.key)
+                    == Some("slack")
+                && !tool.write
+                && self.verdict(tool, false).rule == Rule::Allow
+        };
+        let mut tools = self.tools.iter().chain(&self.remote);
+        let (Some(tool), Some(args), None) = (tools.find(reads), input.as_object(), self.reads)
+        else {
+            return Ok(());
+        };
+        let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) else {
+            return Ok(());
+        };
+        let mut conn = self.author.pool.acquire().await?;
+        let calls = origins::unread_messages(&mut conn, by, args).await?;
+        drop(conn);
+        for args in calls {
+            // Once a run: an answer that didn't have it won't have it later.
+            if !lock(&self.named).insert(args["message_ts"].to_string()) {
+                continue;
+            }
+            let sent = Value::Object(args.clone());
+            let called = servers::call_tool(&self.author.pool, server, remote, sent);
+            // Without an answer the task only has no source.
+            if let Ok(Ok(called)) = tokio::time::timeout(NAMED_WAIT, called).await {
+                self.remember(by, tool, &args, &called).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Runs `tool` now if it reads mail: what the run gets of the answer, or
     /// why it gets nothing. `None` for any other tool, which `call` runs.
     pub(super) async fn read_mail(
@@ -2110,7 +2167,7 @@ impl Toolbox {
         let args = tool.sent_args(input);
         let sent = Value::Object(args.clone());
         let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
-        remember(&self.author.pool, by, tool, &args, &called).await?;
+        self.remember(by, tool, &args, &called).await?;
         Ok(Some(mail::read(server, called)))
     }
 
@@ -2142,7 +2199,7 @@ impl Toolbox {
         } else if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
             let sent = Value::Object(args.clone());
             let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
-            remember(&self.author.pool, by, tool, &args, &called).await?;
+            self.remember(by, tool, &args, &called).await?;
             called.unwrap_or_else(|message| (message, true))
         } else if let Some(declared) = &tool.extension {
             // Reads only: whatever a read logs is dropped.
@@ -2247,31 +2304,46 @@ impl Toolbox {
             read.push(kind);
         }
     }
-}
 
-/// Keeps what a listed service's answer was about (`sources`).
-async fn remember(
-    pool: &PgPool,
-    by: sources::By,
-    tool: &Tool,
-    args: &Map<String, Value>,
-    called: &Result<(String, bool), String>,
-) -> Result<(), sqlx::Error> {
-    let (Some(server), Some(remote), Ok((text, false))) = (&tool.server, &tool.remote_name, called)
-    else {
-        return Ok(());
-    };
-    // Slack allows nothing of a search to be kept. Of mail only the hash of
-    // an id is.
-    let Some(service) = server
-        .reached()
-        .filter(|s| s.mail() || !s.unstored.contains(&remote.as_str()))
-    else {
-        return Ok(());
-    };
-    let mut conn = pool.acquire().await?;
-    sources::remember(&mut conn, by, sources::of_answer(service.key, args, text)).await;
-    Ok(())
+    /// Keeps what a service's answer was about (`sources`, `origins`).
+    async fn remember(
+        &self,
+        by: sources::By,
+        tool: &Tool,
+        args: &Map<String, Value>,
+        called: &Result<(String, bool), String>,
+    ) -> Result<(), sqlx::Error> {
+        let (Some(server), Some(remote), Ok((text, false))) =
+            (&tool.server, &tool.remote_name, called)
+        else {
+            return Ok(());
+        };
+        // Slack allows nothing of a search to be kept. The host of its links
+        // stays in memory, for the addresses of messages.
+        let service = server.reached();
+        if service.is_some_and(|s| !s.mail() && s.unstored.contains(&remote.as_str())) {
+            lock(&self.slack_hosts).extend(origins::hosts(text));
+            return Ok(());
+        }
+        let origins = origins::of_answer(server, args, text, self.slack_host().as_deref());
+        if service.is_none() && origins.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.author.pool.acquire().await?;
+        boxed(|| origins::remember(&mut conn, by, origins)).await;
+        let Some(service) = service else {
+            return Ok(());
+        };
+        sources::remember(&mut conn, by, sources::of_answer(service.key, args, text)).await;
+        Ok(())
+    }
+
+    /// The host of the Slack workspace, when every link that its searches
+    /// answered with names the same one.
+    fn slack_host(&self) -> Option<String> {
+        let hosts = lock(&self.slack_hosts);
+        hosts.first().filter(|_| hosts.len() == 1).cloned()
+    }
 }
 
 /// Runs `WEB_SEARCH` with the member's `search`.

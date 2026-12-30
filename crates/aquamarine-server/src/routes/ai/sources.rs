@@ -164,7 +164,7 @@ fn timestamp(part: &str) -> Option<String> {
 
 /// The one Slack message that a link names, also inside a thread, and when
 /// it was sent.
-fn slack_message(link: &str) -> Option<(Key, NaiveDateTime)> {
+pub(super) fn slack_message(link: &str) -> Option<(Key, NaiveDateTime)> {
     Key::of_link(link).filter(|key| key.service == "slack")?;
     let url = Url::parse(link.trim()).ok()?;
     let mut path = url.path_segments()?.filter(|s| !s.is_empty()).skip(1);
@@ -838,8 +838,8 @@ async fn read_slack(conn: &mut PgConnection, by: By) -> Result<Option<NaiveDateT
     .await
 }
 
-/// The links and ids in a call's `about`.
-pub(super) fn named_in(args: &Map<String, Value>) -> Vec<String> {
+/// The links and ids in a call's `about`, as the model listed them.
+pub(super) fn in_order(args: &Map<String, Value>) -> Vec<String> {
     let mut named: Vec<String> = match args.get(ABOUT) {
         Some(Value::Array(texts)) => texts.iter().map(params::to_s).collect(),
         Some(Value::String(text)) => vec![text.clone()],
@@ -847,9 +847,15 @@ pub(super) fn named_in(args: &Map<String, Value>) -> Vec<String> {
     };
     named.iter_mut().for_each(|text| *text = text.trim().into());
     named.retain(|text| !text.is_empty());
+    named.truncate(NAMED);
+    named
+}
+
+/// [`in_order`], sorted and each once.
+pub(super) fn named_in(args: &Map<String, Value>) -> Vec<String> {
+    let mut named = in_order(args);
     named.sort_unstable();
     named.dedup();
-    named.truncate(NAMED);
     named
 }
 
@@ -1525,6 +1531,8 @@ pub(crate) async fn forget(
 ) -> Result<(), sqlx::Error> {
     let (user, account) = of.ids();
     for query in [
+        "DELETE FROM ai_run_origins WHERE service = $1 AND ai_run_id IN (\
+         SELECT id FROM ai_runs WHERE user_id = $2 OR account_id = $3)",
         "DELETE FROM ai_run_sources WHERE (service = $1 OR reporter = $1) AND ai_run_id IN (\
          SELECT id FROM ai_runs WHERE user_id = $2 OR account_id = $3)",
         "DELETE FROM handled_items WHERE (service = $1 \
@@ -1550,6 +1558,13 @@ pub(crate) async fn clean_up(pool: &PgPool) -> Result<(), sqlx::Error> {
         "DELETE FROM handled_items h WHERE h.expires_at < $1 AND NOT {unfinished}"
     ))
     .bind(now)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "DELETE FROM ai_run_origins o USING ai_runs r WHERE r.id = o.ai_run_id \
+         AND r.updated_at < $1",
+    )
+    .bind(now - KNOWN_FOR)
     .execute(pool)
     .await?;
     sqlx::query(

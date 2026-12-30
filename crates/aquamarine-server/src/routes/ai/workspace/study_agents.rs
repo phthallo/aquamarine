@@ -8,6 +8,7 @@
 //! end to end are skipped and counted.
 use std::collections::HashSet;
 
+use aquamarine_core::api::tasks::TaskSource;
 use chrono::{Days, NaiveDate, NaiveDateTime, TimeDelta};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
@@ -16,7 +17,7 @@ use uuid::Uuid;
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
 use crate::routes::tasks::{self, Only, Ws};
-use crate::{ApiError, encryption, preferences, recurrence, time};
+use crate::{ApiError, encryption, preferences, recurrence, task_source, time};
 
 pub(crate) const LECTURE_CARDS: &str = "lecture_flashcards";
 pub(crate) const EXAM_PRACTICE: &str = "exam_practice_quiz";
@@ -568,10 +569,11 @@ async fn lecture_cards(
     Ok(Ok(with_skipped(reply, skipped, SKIPPED_NOTES)))
 }
 
-/// A Study assessment's data, when the server can read it.
-async fn assessment(
+/// The data of a Study record in `collection`, when the server can read it.
+async fn study_record(
     conn: &mut PgConnection,
     account: Uuid,
+    collection: &str,
     id: &str,
 ) -> Result<Option<Value>, ApiError> {
     let Ok(id) = Uuid::parse_str(id) else {
@@ -579,11 +581,12 @@ async fn assessment(
     };
     let data: Option<Option<String>> = sqlx::query_scalar(
         "SELECT data FROM extension_records WHERE account_id = $1 AND id = $2 \
-         AND extension_id = 'study' AND collection = 'assessments' \
+         AND extension_id = 'study' AND collection = $3 \
          AND (ciphertext IS NULL OR ciphertext = '')",
     )
     .bind(account)
     .bind(id)
+    .bind(collection)
     .fetch_optional(&mut *conn)
     .await?;
     let key = encryption::key()?;
@@ -592,6 +595,17 @@ async fn assessment(
         .filter(|d| !d.is_empty())
         .and_then(|d| key.decrypt(&d).ok())
         .and_then(|clear| serde_json::from_str(&clear).ok()))
+}
+
+/// What the course of the assessment `exam` is called.
+async fn course(
+    conn: &mut PgConnection,
+    account: Uuid,
+    exam: &Value,
+) -> Result<Option<String>, ApiError> {
+    let id = exam["course_id"].as_str().unwrap_or_default();
+    let course = study_record(conn, account, "courses", id).await?;
+    Ok(course.and_then(|course| task_source::name(course["name"].as_str()?)))
 }
 
 /// The practice quiz task's notes, which name the exam and its day.
@@ -666,7 +680,7 @@ async fn exam_practice(
                         == Some("study")
                 });
         let linked = match &record {
-            Some(id) => assessment(&mut conn, account, id).await?,
+            Some(id) => study_record(&mut conn, account, "assessments", id).await?,
             None => None,
         };
         let exam_kind = linked.as_ref().is_some_and(|a| a["kind"] == json!("exam"));
@@ -690,16 +704,28 @@ async fn exam_practice(
         let due = (day - TimeDelta::days(QUIZ_DAYS)).max(today);
         args.insert("due_on".into(), json!(due.to_string()));
         args.insert("duration_minutes".into(), json!(QUIZ_MINUTES));
-        if let Some(id) = record.filter(|id| tasks::valid_ref(&format!("study/{id}"))) {
+        let record = record.filter(|id| tasks::valid_ref(&format!("study/{id}")));
+        if let Some(id) = &record {
             args.insert("record_refs".into(), json!([format!("study/{id}")]));
         }
+        let source = match (record, &linked) {
+            (Some(id), Some(exam)) => Some(Box::new(TaskSource {
+                extension: Some("study".into()),
+                name: "study".into(),
+                place: course(&mut conn, account, exam).await?,
+                record_id: Some(id),
+                ..TaskSource::default()
+            })),
+            _ => None,
+        };
         if tasks::open_twin(&mut conn, account, &args, &[])
             .await?
             .is_some()
         {
             continue;
         }
-        if fixed_step::record(pool, pool.acquire().await?, by, &create, args, saves, ws)
+        let own = pool.acquire().await?;
+        if fixed_step::record_from(pool, own, by, &create, args, saves, ws, source)
             .await?
             .is_ok()
         {

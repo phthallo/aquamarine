@@ -30,11 +30,13 @@ use uuid::Uuid;
 use super::agent::{self, Stop};
 use super::browser::results::plain;
 use super::catalog::{self, News, Service};
+use super::origins::{self, Origin};
 use super::servers::{self, first};
 use super::sources::{self, By, Key, Report};
 use super::toolbox::Outside;
 use super::{mail, step};
 use crate::auth::hex;
+use crate::queue::boxed;
 use crate::time;
 
 /// The step's name as a tool. No run is offered it.
@@ -299,6 +301,8 @@ struct Entry {
     dated: Option<NaiveDateTime>,
     link: String,
     text: String,
+    /// What a task about it is made from.
+    origin: Option<Origin>,
 }
 
 impl Entry {
@@ -630,6 +634,8 @@ pub(super) async fn read(
     mark(&mut conn, by.run, outside, &kept[taken.len()]).await?;
     let reports = taken.iter().map(|(entry, _)| entry.report.clone());
     sources::remember(&mut conn, by, reports.collect()).await;
+    let from = taken.iter().filter_map(|(entry, _)| entry.origin.clone());
+    boxed(|| origins::remember(&mut conn, by, from.collect())).await;
     let items = taken.iter().map(|(entry, line)| Item {
         line: line.clone(),
         told: told_item(entry),
@@ -896,6 +902,7 @@ fn mail_page(text: &str, service: &'static Service, feed: &Feed, index: usize) -
                 dated: sent.dated,
                 link: mail::link(thread).unwrap_or_default(),
                 text: sent.text,
+                origin: origins::of_mail(&alone),
             });
         }
     }
@@ -946,6 +953,7 @@ fn github_page(text: &str, service: &'static Service, feed: &Feed, index: usize)
             dated: None,
             link: link.to_string(),
             text: String::new(),
+            origin: item.as_object().and_then(origins::of_github),
         })
     };
     let entries: Vec<Entry> = found.iter().filter_map(entry).collect();
@@ -1291,6 +1299,7 @@ mod tests {
             dated: None,
             link: "https://mail.google.com/mail/#all/t-1".into(),
             text: String::new(),
+            origin: None,
         }
     }
 

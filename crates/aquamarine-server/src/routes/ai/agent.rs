@@ -39,6 +39,7 @@ use super::clock_words;
 use super::existing_records::Waiting;
 use super::moved_dates;
 use super::near_tasks::Near;
+use super::origins;
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
@@ -2292,6 +2293,14 @@ impl Calls<'_> {
                 } else {
                     None
                 };
+                if call.name == "tasks_create" {
+                    let by = sources::By {
+                        run: run.id,
+                        user: run.user_id,
+                        account: run.account_id,
+                    };
+                    boxed(|| self.tools.read_named(by, &call.input)).await?;
+                }
                 let mut answer =
                     handle(pool, ws, run, &self.tools, &mut self.seen, call, now).await?;
                 if answer["error"] == json!(false) {
@@ -5562,6 +5571,17 @@ async fn handle(
         }
         taken = Some(sources::kept(&mut tx, reader, *kind, about).await?);
         sources::made(&mut tx, reader, *kind, about, action).await;
+    }
+    if own_tool && action_tool == "tasks_create" {
+        let named = input.as_object();
+        let by = written_by(&mut tx, run).await?;
+        if let Some(named) = named
+            && let Some(source) = boxed(|| origins::find(&mut tx, reader, named, Some(&by))).await?
+        {
+            origins::set(&mut tx, action, &source).await?;
+        }
+    } else if tool.server.is_some() {
+        boxed(|| origins::link_replies(&mut tx, run.id)).await?;
     }
     // What is saved at once stays a change of its own.
     if moves_dates && !saves {
