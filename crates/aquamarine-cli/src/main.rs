@@ -4,6 +4,7 @@ mod args;
 mod commands;
 mod compose;
 mod frame;
+mod hook;
 mod login;
 mod output;
 mod store;
@@ -32,8 +33,8 @@ async fn run(command: &Command) -> Result<Done, String> {
         }
         Command::Search(query) => commands::search(&Session::open().await?, query).await,
         Command::Undo => commands::undo(&mut Session::open().await?).await,
-        // `main` runs it, as it prints on its own and has its own exit codes.
-        Command::Wait(_) => Err("wait did not run".into()),
+        // `main` runs them, as they print on their own and have their own exit codes.
+        Command::Wait(_) | Command::Hook => Err("the command did not run".into()),
     }
 }
 
@@ -46,6 +47,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if parsed.command == Command::Hook {
+        return hook::run();
+    }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

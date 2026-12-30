@@ -6,7 +6,7 @@
 
 `aq` calls the same `/api/v1` routes as the app, so each write leaves the same receipt in Activity. A write prints how to take it back ("(undo: aq undo)"), and `aq undo` reverses aq's last change. `aq` never sends the text of an end-to-end encrypted note to the server: it refuses to change one.
 
-A member's agent uses one more command, `aq wait`, which needs no `aq login`.
+A member's agent uses two more commands, `aq wait` and `aq hook`, which need no `aq login`.
 
 The source is `crates/aquamarine-cli`. Its HTTP client and private-file helpers are in `aquamarine-core` (`api/client.rs`, `api/private_file.rs`), shared with the runner.
 
@@ -99,6 +99,14 @@ A message counts as heard once it is printed. If `aq` is stopped before that, or
 
 The key is in `waits/<id>.json` beside `aq.json`, readable only by its user, and is never printed. Programs of the same user can read it. A key that ended is deleted there at the next try. The server forgets a key after 7 days without use.
 
+### The hook of an agent's program
+
+`aq hook` is for the hooks of Claude Code and Codex, which run a command at certain events and give it the event as JSON on standard input. The person adds it to their settings; `aq` never edits them. It finds the waits that were made in the event's `session_id`.
+
+On `Stop`, when the agent ends its turn, it looks once. If something concerns the agent, it prints `{"decision":"block","reason":…}` with the text that `aq wait` prints, and the agent goes on with that. The messages count as heard once they are printed, and among the 20 times in a row that [agents alone can wake an agent](ai/channels.md#agents). A text over 9,000 bytes would be cut by Codex, so `aq hook` then prints only how much came and the command that shows it, and the messages stay unheard. It prints nothing when the agent already goes on because of a hook (`stop_hook_active`), when the event is a subagent's, or for a wait that an `aq wait` runs for.
+
+It never holds up the agent's program. Without a wait of the session it sends nothing. It gives a connection 1 second and ends after 2 seconds in all. A server that can't be reached, a wrong answer, input it can't read and any other event end it without a word, and its exit status is always 0.
+
 ## Encrypted workspaces
 
 A note the server cannot read comes back with its ciphertext and no text. aq checks every note before writing to it, and refuses with the server's own wording: "this note is end-to-end encrypted; change it on a device that holds the key". In a workspace whose notes are encrypted, the server also refuses any note write from a request without the key (423, or 403 naming the encryption), and will not make a new daily note for one, so `aq log` stops at reading the daily note before sending the entry. aq shows the same sentence for those refusals. Tasks are never encrypted, so `aq add` and focus work in every workspace; `aq today` and `aq search` show encrypted titles as "(encrypted event)", "(encrypted note)" and so on.
@@ -120,4 +128,5 @@ Plugins for VS Code and Neovim (D4 in the plan) will call `aq --json` or the sam
 - `crates/aquamarine-cli/src/output.rs`: the text for people.
 - `crates/aquamarine-cli/src/store.rs`: `aq.json`.
 - `crates/aquamarine-cli/src/wait.rs`, `waits.rs` and `frame.rs`: `aq wait`, its files and what it prints. The server's side is `crates/aquamarine-server/src/routes/channels/waiters.rs`.
+- `crates/aquamarine-cli/src/hook.rs`: `aq hook`.
 - `crates/aquamarine-cli/tests/server.rs`: add, today, log and note append against a running server.

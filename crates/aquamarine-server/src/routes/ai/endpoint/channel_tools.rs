@@ -433,7 +433,9 @@ async fn wait(
         let command = format!("aq wait {} {code}", caller.origin);
         return Ok(json!({ "command": command, "command_note": COMMAND }));
     }
+    // An agent that sends 0 again and again would never pause.
     let seconds = args.get("seconds").and_then(params::integer);
+    let seconds = seconds.map(|seconds| seconds.max(1));
     let mut wait = Wait::start(pool, account, who, seconds)?;
     tokio::pin!(gone);
     // On its own, because a look locks claims before places.
