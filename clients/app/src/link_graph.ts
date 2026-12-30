@@ -95,7 +95,7 @@ export function linksAround(store: Store, pageId: string): Neighbours | null {
     if (!written.has(name.toLowerCase())) written.set(name.toLowerCase(), name);
   }
   for (const name of store.linksOf(centrePage)) {
-    if (!resolve(name)) leaves.push({ id: `missing:${name}`, kind: "missing", label: written.get(name) ?? name, side: "out", step: 1, parent: null });
+    if (!resolve(name) && !store.attachments.find(name) && !store.attachments.uploading(name)) leaves.push({ id: `missing:${name}`, kind: "missing", label: written.get(name) ?? name, side: "out", step: 1, parent: null });
   }
 
   const self = coreRef("note", centrePage.id);
