@@ -1260,8 +1260,9 @@ pub(crate) async fn member_left(
     .execute(&mut *conn)
     .await?;
     briefs::member_left(conn, account, user).await?;
-    orchestrator::member_left(conn, account, user).await?;
-    questions::member_left(conn, account, user).await
+    // First all of their questions, as a transaction locks questions in one order.
+    questions::member_left(conn, account, user).await?;
+    orchestrator::member_left(conn, account, user).await
 }
 
 /// Every channel of the workspace with its messages, for the export. An export

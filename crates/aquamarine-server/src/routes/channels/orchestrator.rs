@@ -196,15 +196,15 @@ pub(super) async fn act(
     Ok(())
 }
 
-/// The orchestrator of `channel` changed, so the questions that the one before
-/// got first go to their member.
-async fn changed(conn: &mut PgConnection, channel: Uuid) -> Result<(), sqlx::Error> {
+/// The orchestrator of `channels` changed, so the questions that the one before
+/// got first go to their member. All at once, as questions are locked in one order.
+async fn changed(conn: &mut PgConnection, channels: &[Uuid]) -> Result<(), sqlx::Error> {
     let first: Vec<Uuid> = sqlx::query_scalar(
         "SELECT q.message_id FROM channel_questions q JOIN channel_messages m \
-         ON m.id = q.message_id WHERE m.channel_id = $1 AND q.for_client <> '' \
+         ON m.id = q.message_id WHERE m.channel_id = ANY($1) AND q.for_client <> '' \
          AND q.answer_id IS NULL AND q.ended_at IS NULL",
     )
-    .bind(channel)
+    .bind(channels)
     .fetch_all(&mut *conn)
     .await?;
     questions::hand_over(conn, &first, None).await
@@ -296,8 +296,9 @@ async fn followers_changed(
     .bind(user)
     .fetch_all(&mut *conn)
     .await?;
-    for (channel, project) in following {
-        changed(conn, channel).await?;
+    let channels: Vec<Uuid> = following.iter().map(|(id, _)| *id).collect();
+    changed(conn, &channels).await?;
+    for (_, project) in following {
         tell(conn, account, project).await?;
     }
     Ok(())
@@ -467,7 +468,7 @@ async fn choose(
     .bind(time::now())
     .execute(&mut *tx)
     .await?;
-    changed(&mut tx, channel.id).await?;
+    changed(&mut tx, &[channel.id]).await?;
     tell(&mut tx, account, channel.project).await?;
     let chosen = choice(&mut tx, channel.id).await?;
     let chosen = chosen.json(&mut tx, account).await?;
