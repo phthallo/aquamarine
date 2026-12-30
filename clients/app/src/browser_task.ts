@@ -20,6 +20,8 @@ const [started, setStarted] = createSignal(load());
 
 export const startedFrom = (key: string): string | undefined => started()[key];
 
+export const suggestionOf = (run: string): string | undefined => Object.keys(started()).find((key) => started()[key] === run);
+
 export function remember(key: string, run: string) {
   const all = Object.fromEntries([...Object.entries(started()).filter(([k]) => k !== key), [key, run]].slice(-KEPT));
   setStarted(all);
