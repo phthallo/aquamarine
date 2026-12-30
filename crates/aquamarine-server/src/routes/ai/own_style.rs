@@ -13,8 +13,8 @@ use std::time::Duration;
 use aquamarine_core::agent::Call;
 use aquamarine_core::untrusted;
 use regex::Regex;
-use serde_json::{Value, json};
-use sqlx::PgPool;
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::actions::reply;
@@ -55,6 +55,10 @@ pub(super) fn writes_to_people(tool: &Tool) -> bool {
             .any(|word| words.contains(&word))
 }
 
+/// The context key with the drafts that wait while a run runs, for one whose
+/// process ends. They are the model's words, without the member's messages.
+pub(super) const KEY: &str = "held_drafts";
+
 /// The conversations of a run that it drafted a reply for.
 #[derive(Default)]
 pub(super) struct Styles {
@@ -65,6 +69,8 @@ pub(super) struct Styles {
     /// Their messages anywhere in a service, read once.
     elsewhere: HashMap<Uuid, Vec<String>>,
     held: Vec<Held>,
+    /// What the row has.
+    stored: Option<Value>,
 }
 
 struct Held {
@@ -136,6 +142,57 @@ impl Place {
 }
 
 impl Styles {
+    /// The drafts on the row of a run whose process ended.
+    pub(super) fn of_context(context: &Map<String, Value>) -> Self {
+        let stored = context.get(KEY).cloned();
+        let calls = stored.iter().filter_map(Value::as_array).flatten();
+        let held = calls.filter_map(|call| {
+            Some(Held {
+                of: Default::default(),
+                thread: None,
+                call: Call {
+                    id: call["id"].clone(),
+                    name: call["name"].as_str()?.to_string(),
+                    input: call["input"].clone(),
+                },
+            })
+        });
+        Self {
+            held: held.collect(),
+            stored,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn waits(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    pub(super) async fn store(
+        &mut self,
+        conn: &mut PgConnection,
+        run: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        let calls = self.held.iter().map(
+            |Held { call, .. }| json!({ "id": call.id, "name": call.name, "input": call.input }),
+        );
+        let now = Value::from_iter(calls);
+        if self.stored.as_ref() == Some(&now) || (self.held.is_empty() && self.stored.is_none()) {
+            return Ok(());
+        }
+        sqlx::query(
+            "UPDATE ai_runs SET context = jsonb_set(context, ARRAY[$2::text], $3) \
+             WHERE id = $1 AND status = 'running'",
+        )
+        .bind(run)
+        .bind(KEY)
+        .bind(&now)
+        .execute(conn)
+        .await?;
+        self.stored = Some(now);
+        Ok(())
+    }
+
     pub(super) fn next_turn(&mut self) {
         self.turn += 1;
     }

@@ -331,11 +331,11 @@ pub(crate) async fn forget_sealed_text(
     .execute(&mut *conn)
     .await?;
     sqlx::query(
-        "UPDATE ai_runs SET context = context - $2::text \
-         WHERE id = $1 AND status <> 'running' AND context ? $2",
+        "UPDATE ai_runs SET context = context - $2 \
+         WHERE id = $1 AND status <> 'running' AND context ?| $2",
     )
     .bind(run)
-    .bind(near_tasks::KEY)
+    .bind([near_tasks::KEY, own_style::KEY])
     .execute(&mut *conn)
     .await?;
     let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
@@ -2318,6 +2318,10 @@ impl Calls<'_> {
                     .near
                     .store(&mut *pool.acquire().await?, run.id)
                     .await?;
+                self.seen
+                    .styles
+                    .store(&mut *pool.acquire().await?, run.id)
+                    .await?;
                 if capture || unattended {
                     self.shown.retain(|b| b["type"] != blocks::COVERED);
                     self.shown.extend(self.seen.near.block());
@@ -2870,7 +2874,7 @@ async fn settle_row(pool: &PgPool, run: &Run) -> Result<Vec<Value>, Stop> {
         .await?;
     let mut shown = workspace::array(Some(&blocks));
     let mut seen = Seen::of(run);
-    if !seen.near.waits() {
+    if !seen.near.waits() && !seen.styles.waits() {
         return Ok(shown);
     }
     seen.outside_stored = Outside::of_context(&run.context);
@@ -7125,6 +7129,7 @@ impl Seen {
             quick: kept(run, "device_quick_lines"),
             off_hours: kept(run, "device_off_hours"),
             near: near_tasks::Seen::of_context(&run.context),
+            styles: own_style::Styles::of_context(&run.context),
             saved_after_read: saved
                 .and_then(|s| s["count"].as_u64())
                 .and_then(|n| usize::try_from(n).ok())
