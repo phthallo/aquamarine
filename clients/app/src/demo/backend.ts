@@ -8,6 +8,7 @@ import { RUN_AT, seedStudy, WORKFLOW_TOOLS } from "./study_seed";
 import { activityPage, itemOf, keepActions, keepReceipt, type KeptItem, type KeptReceipt } from "./receipts";
 import { FIXTURES, resolve, type Fixture } from "./fixtures";
 import { planTasks } from "./plan";
+import type { Given } from "../claims";
 import { answerChannels, seedChannels, waitingQuestions, type DemoChannel } from "./channels";
 import type { Claim } from "../claims";
 import type { RecordRequest } from "./extension_records";
@@ -52,6 +53,8 @@ interface DemoState {
   runs: AiRun[];
   // By the project's id, or "general", and the tasks that agents have.
   channels: Record<string, DemoChannel>;
+  given?: Given[];
+  lead?: string | null;
   claims: Omit<Claim, "report">[];
   // What changed since the seeding, newest first, for Activity.
   receipts: KeptReceipt[];
