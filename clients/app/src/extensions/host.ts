@@ -639,6 +639,8 @@ export class ExtensionHost extends EventTarget {
       if (version && this.store.read(registered) === version) this.store.write(registered, `${version} without tools`);
       this.errors.delete(id);
       void this.turnOffHere(id);
+      // An older app turned only this one off: a part left on would bring it back.
+      for (const part of this.partsOf(id)) if (approved[part]) void this.disable(part);
     }
     for (const [id, approval] of Object.entries(approved)) {
       const ext = this.installed.get(id);
@@ -841,14 +843,15 @@ export class ExtensionHost extends EventTarget {
 
   // An extension that was on by itself before it became a part of another
   // brings that one on, with no question, and the other's tab opens on it
-  // the first time. A part that is off while the rest is on comes on too.
+  // the first time. Parts whose turning on stopped half-way come on too; one
+  // that is off for another reason was turned off in an older app.
   private async joinParts(entries: IndexEntry[]) {
     for (const { id, partOf } of entries) {
       const whole = partOf && entries.find((e) => e.id === partOf);
       if (!whole || this.installed.get(id)?.source === "folder") continue;
       const on = (which: string) => this.list(this.enabledKey).includes(which);
       try {
-        if (on(whole.id)) await this.enableParts(whole.id);
+        if (on(whole.id)) { if (this.store.read(this.key("ext_joining", whole.id))) await this.enableParts(whole.id); }
         else if (on(id) && this.installed.get(id)?.official && this.approvals()?.[id] && !this.arriving(whole.id) && this.installed.get(whole.id)?.official !== false) {
           await this.install(whole);
           await this.enable(whole.id);
@@ -864,8 +867,11 @@ export class ExtensionHost extends EventTarget {
   // it came from. A part that asks for more than `id` names stays off, and
   // each while the person hasn't allowed what `id` asks for.
   private async enableParts(id: string) {
-    if (this.missingScopes(id).length) return;
-    for (const [part, allowed] of Object.entries(this.installed.get(id)?.manifest.parts ?? {})) {
+    const parts = Object.entries(this.installed.get(id)?.manifest.parts ?? {});
+    if (!parts.length || this.missingScopes(id).length) return;
+    const joining = this.key("ext_joining", id);
+    this.store.write(joining, "1");
+    for (const [part, allowed] of parts) {
       if (this.list(this.enabledKey).includes(part) || this.arriving(part)) continue;
       const copy = this.installed.get(part);
       if (copy && this.sourceOf(part) !== this.sourceOf(id)) throw new Error(`Uninstall the other copy of ${copy.manifest.name} first`);
@@ -877,6 +883,7 @@ export class ExtensionHost extends EventTarget {
       if (this.asksOf(part).some((s) => !allowed.includes(s))) throw new Error(`${this.installed.get(part)!.manifest.name} asks for more access`);
       await this.enable(part);
     }
+    this.store.write(joining, null);
   }
 
   // The part the tab of `id` opens on the first time (joinParts). Opening
