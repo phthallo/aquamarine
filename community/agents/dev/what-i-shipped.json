@@ -1,0 +1,24 @@
+{
+  "slug": "what-i-shipped",
+  "name": "What I shipped",
+  "kind": "tasks",
+  "description": "The week's finished tasks and pull requests in the weekly note",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "what_i_shipped",
+      "name": "What I shipped",
+      "purpose": "list the week's finished work in the weekly note",
+      "tool": "dev_shipped",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "FR",
+      "run_at": "16:00",
+      "starts": [{ "kind": "schedule", "days": "FR", "run_at": "16:00" }],
+      "conditions": null
+    }
+  ]
+}
