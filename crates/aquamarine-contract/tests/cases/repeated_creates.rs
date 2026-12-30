@@ -441,10 +441,18 @@ fn suggestions(env: &Env) -> Outcome {
         for id in [&first, &second, &theirs] {
             decide(id, "reject")?;
         }
-        let after = suggest(&ws, &agent, tool, args.clone())?;
-        if [&first, &second, &theirs].contains(&&after) {
-            return Err(format!("{tool} answered with a dismissed suggestion"));
+        // It stays dismissed for each of them until that is undone.
+        for token in [&agent, &other] {
+            call(&ws, token, tool, args.clone())?.same("/result/isError", json!(true))?;
         }
+        for id in [&second, &theirs, &first] {
+            decide(id, "reopen")?;
+        }
+        for id in [&second, &theirs] {
+            ws.env
+                .exec(sqlx::query("DELETE FROM ai_actions WHERE id::text = $1").bind(id.clone()))?;
+        }
+        let after = first;
         // Accepted since: the client gets the item.
         decide(&after, "apply")?;
         let item = made(&ws, &agent, tool, &args, true)?;

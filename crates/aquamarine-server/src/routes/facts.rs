@@ -36,7 +36,7 @@ use super::about::{self, Noted};
 use super::ai::line_changes::{self, Note, Version};
 use super::ai::member_questions::{NO_AGENTS_MEMORY, OWN, secret_lines, sensitive};
 use super::ai::workspace::study_agents::near;
-use super::ai::{fact_doubts, fact_look};
+use super::ai::{corrections, fact_doubts, fact_look};
 use super::extension_records::{self, Opened, Records};
 use super::extensions;
 use super::identity::{self, PROJECT_SHOWN};
@@ -215,8 +215,8 @@ async fn hide(
         .await?;
     let noted = noted(&mut tx, &ctx, &params.text("ref")).await?;
     // Also of a note that was edited and not read again yet.
-    let rows: Vec<(String, String, String, Uuid)> = sqlx::query_as(
-        "SELECT f.subject, f.relation, f.value_key, f.page_id \
+    let rows: Vec<(String, String, String, Uuid, String)> = sqlx::query_as(
+        "SELECT f.subject, f.relation, f.value_key, f.page_id, f.value \
          FROM facts f JOIN pages p ON p.id = f.page_id \
          WHERE f.account_id = $1 AND f.subject = ANY($2) \
          ORDER BY f.said_on DESC, p.edited_at DESC, f.place DESC, f.id",
@@ -227,14 +227,23 @@ async fn hide(
     .await?;
     let found = rows
         .into_iter()
-        .find_map(|(subject, relation, value, page)| {
+        .find_map(|(subject, relation, value, page, said)| {
             let keys = fact_keys(account, &noted.subjects, &relation, &value, &noted.merges);
             let person = [&subject, &value]
                 .iter()
                 .any(|of| of.starts_with("people/"));
-            keys.contains(&key).then_some((keys, page, person))
+            let kept = noted.merges.link(&subject).into_owned();
+            let said = (kept, relation, said);
+            keys.contains(&key).then_some((keys, page, person, said))
         });
-    if let Some((keys, page, person)) = found {
+    if let Some((keys, page, person, (subject, relation, said))) = found {
+        let refused = (
+            subject.as_str(),
+            noted.title.as_str(),
+            relation.as_str(),
+            said.as_str(),
+        );
+        corrections::fact_hidden(&mut tx, (account, ctx.user.id), &key, refused).await?;
         sqlx::query(
             "INSERT INTO fact_answers AS a \
                (account_id, fact_key, answer, page_id, of_person, answered_at) \
@@ -281,10 +290,11 @@ async fn show_again(
          AND a.account_id = $1 AND a.answer = $3",
     )
     .bind(ctx.account.id)
-    .bind(key)
+    .bind(&key)
     .bind(HIDDEN)
     .fetch_all(&mut *tx)
     .await?;
+    corrections::fact_shown(&mut tx, ctx.account.id, &key).await?;
     for sql in [
         "UPDATE fact_answers a SET answer = before ->> 'answer', page_id = COALESCE( \
              (SELECT id FROM pages WHERE id = (a.before ->> 'page_id')::uuid), a.page_id), \

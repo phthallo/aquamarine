@@ -320,6 +320,9 @@ variant of the change feed is in unit 20.
 - [x] GET /api/v1/facts/estimate
 - [x] PUT /api/v1/facts/answers/:key (`about/a-hidden-fact-stays-hidden`)
 - [x] DELETE /api/v1/facts/answers/:key (`about/a-hidden-fact-stays-hidden`)
+- [x] GET /api/v1/corrections (`corrections/are-the-members-own`; Rust only: what the member refused of the assistant's proposals, the rules first, for the app's own session; 403 otherwise)
+- [x] DELETE /api/v1/corrections/:id (`corrections/three-alike-ask-once-for-a-rule`; a rule stops holding and isn't asked about again; 204, or 404)
+- [x] POST /api/v1/suggestion_decisions (Rust only: a refused change to an encrypted note that names no note, only as a `ciphertext`)
 - [x] GET /api/v1/report
 - [x] GET /api/v1/reports/time (`reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`)
 - [x] POST /api/v1/captures

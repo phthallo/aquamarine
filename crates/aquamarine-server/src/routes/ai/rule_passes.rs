@@ -27,7 +27,7 @@ use uuid::Uuid;
 use super::device_passes;
 use super::fixed_step::{self, Saved};
 use super::toolbox::{self, Tool};
-use super::{agent, existing_records};
+use super::{agent, corrections, existing_records};
 use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, time};
@@ -239,10 +239,16 @@ pub(super) async fn run(
     let mut done = 0;
     let mut waiting = 0;
     let mut problems = Vec::new();
+    let mut left_out = 0;
     for proposal in proposals {
         let Some(tool) = own.iter().find(|t| t.name == proposal.tool) else {
             continue;
         };
+        let of = (tool, &proposal.args, proposal.summary.as_str());
+        if corrections::was_refused(&mut conn, (account, user), of).await? {
+            left_out += 1;
+            continue;
+        }
         let mut tx = conn.begin().await?;
         if !agent::hold_running(&mut tx, run_id).await? {
             return Err(agent::run_ended());
@@ -274,7 +280,9 @@ pub(super) async fn run(
             Saved::Held(_) | Saved::Refused(_) | Saved::Rejected(_) => waiting += 1,
         }
     }
-    Ok(Ok(reply(done, waiting, skipped, &problems)))
+    let reply = reply(done, waiting, skipped, &problems);
+    let left_out = corrections::left_out(left_out);
+    Ok(Ok(format!("{reply} {left_out}").trim_end().to_string()))
 }
 
 pub(super) fn reply(done: usize, waiting: usize, skipped: i64, problems: &[String]) -> String {
