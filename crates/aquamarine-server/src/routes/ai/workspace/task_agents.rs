@@ -67,8 +67,9 @@ const FOLLOW_UPS_MAX: i64 = 20;
 /// Notes edited this recently are still being written: Commitment catcher
 /// waits for them.
 const SETTLE_MINUTES: i64 = 2;
-/// How far back Commitment catcher reads the first time. Later it reads the
-/// notes changed since its last good run.
+/// How far back Commitment catcher always reads, as the person whom a line
+/// promises something to can be added to People after it. It reads no less than
+/// the notes changed since its last good run.
 const COMMITMENT_HOURS: i64 = 25;
 const COMMITMENT_NOTES: i64 = 200;
 /// Its place among those of `changes_since`.
@@ -553,8 +554,8 @@ async fn find_commitments(
          AND (edited_by = $2 OR (edited_by IS NULL \
            AND (SELECT count(*) FROM memberships WHERE account_id = $1) = 1)) AND kind = 'page' \
          AND NOT template AND archived_at IS NULL AND ciphertext IS NULL \
-         AND CASE WHEN $5::bigint IS NULL THEN updated_at >= $3 ELSE id IN (SELECT record_id \
-           FROM changes WHERE account_id = $1 AND record_type = 'Page' AND id > $5) END \
+         AND (updated_at >= $3 OR id IN (SELECT record_id FROM changes \
+           WHERE account_id = $1 AND record_type = 'Page' AND id > $5)) \
          AND updated_at <= $4 ORDER BY updated_at DESC LIMIT $6",
     )
     .bind(account)
