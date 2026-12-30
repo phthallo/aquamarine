@@ -1078,13 +1078,27 @@ fn encrypted_meanwhile(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// Runs the job that reads edited notes, as if they were left alone since.
+/// Runs the job that reads edited notes, as if they were left alone since. Again
+/// while it passed over a note that something else had locked at that moment.
 pub(super) fn read_facts(env: &Env) -> Outcome {
     env.exec(sqlx::query(
         "UPDATE pages SET edited_at = edited_at - interval '3 minutes' \
          WHERE facts_edited_at IS DISTINCT FROM edited_at",
     ))?;
-    run_job(env, "FactsJob", json!({}))
+    for _ in 0..20 {
+        run_job(env, "FactsJob", json!({}))?;
+        let passed_over: bool = env.scalar(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pages p WHERE p.facts_edited_at IS DISTINCT FROM \
+               p.edited_at AND p.facts_tries = 0 AND p.kind = 'page' AND p.ciphertext IS NULL \
+               AND p.archived_at IS NULL AND NOT p.template AND NOT p.draft \
+               AND p.edited_at > now() AT TIME ZONE 'UTC' - interval '89 days' \
+               AND p.edited_at < now() AT TIME ZONE 'UTC' - interval '2 minutes')",
+        ))?;
+        if !passed_over {
+            return Ok(());
+        }
+    }
+    Err("some notes were never read".into())
 }
 
 /// `relation|value` of each fact of `record`, as `token` gets them.
