@@ -95,6 +95,7 @@
         "questions_about_me": true,
         "memory_tidy": false,
         "note_conflicts": false,
+        "fact_look": false,
         "ai_off_start": "",
         "ai_off_end": ""
       }

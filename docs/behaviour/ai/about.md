@@ -70,6 +70,8 @@ A fact that an older line states has `maybe_outdated` when a newer line says tha
 
 The assistant is told not to rely on such a fact, to say when it was written, and to change nothing because of it. Which facts have it is in [facts](facts.md#possibly-out-of-date). The app doesn't show it.
 
+Two facts that a model found, and that it says can't both be true, each have `disagrees_with`, such as `["lives in Sydney"]`, when no dates tell which holds ([facts](facts.md#with-a-model)). The app doesn't show that either.
+
 With `me` as the record, the answer has what the caller wrote about themselves, and no connections. It has no facts in a workspace that has or had a second member. No field is copied: one that is changed answers with its new value, and the old value isn't kept. Contact details, debts and food are never facts.
 
 ## Modifiers

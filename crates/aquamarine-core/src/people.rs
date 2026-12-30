@@ -4,6 +4,8 @@
 //! link. Names that are also ordinary words ("Will", "Mark", "May") count
 //! only when capitalised away from the start of a sentence.
 
+use std::collections::HashMap;
+
 use crate::typo;
 
 /// A person a line may name: their id and the names they go by (full
@@ -23,6 +25,8 @@ pub(crate) struct Names {
     people: Vec<Split>,
     /// The words of the longest name.
     longest: usize,
+    /// The first words of all names, by their first letters.
+    firsts: HashMap<char, Vec<String>>,
 }
 
 struct Split {
@@ -46,8 +50,26 @@ impl Names {
         let all = people
             .iter()
             .flat_map(|p| p.names.iter().chain(&p.other_names));
-        let longest = all.map(Vec::len).max().unwrap_or(0);
-        Self { people, longest }
+        let longest = all.clone().map(Vec::len).max().unwrap_or(0);
+        let mut firsts: HashMap<char, Vec<String>> = HashMap::new();
+        for first in all.filter_map(|name| name.first()) {
+            if let Some(letter) = first.chars().next() {
+                firsts.entry(letter).or_default().push(first.clone());
+            }
+        }
+        Self {
+            people,
+            longest,
+            firsts,
+        }
+    }
+
+    /// Whether a name can start with `word`, which rules out most words of a
+    /// text before each person is looked at.
+    fn starts(&self, word: &Word) -> bool {
+        let letter = word.text.chars().next();
+        let firsts = letter.and_then(|letter| self.firsts.get(&letter));
+        firsts.is_some_and(|firsts| firsts.iter().any(|first| same_name(&word.text, first)))
     }
 
     /// The people `window` names whole, by index.
@@ -404,8 +426,9 @@ pub(crate) fn placed(text: &str, names: &Names) -> Vec<Place> {
     let words = words(text);
     let mut used = vec![false; words.len()];
     let mut found = Vec::new();
+    let starts: Vec<bool> = words.iter().map(|word| names.starts(word)).collect();
     // Names of several words first: they settle a shared first name.
-    for i in 0..words.len() {
+    for i in (0..words.len()).filter(|&i| starts[i]) {
         let longest = (2..=names.longest).rev().find_map(|len| {
             let fits = names.whole(window(&words, i, len)?);
             (!fits.is_empty()).then_some((fits, len))
@@ -416,7 +439,7 @@ pub(crate) fn placed(text: &str, names: &Names) -> Vec<Place> {
             found.push(Place { from, to, fits });
         }
     }
-    for i in (0..words.len()).filter(|&i| !used[i]) {
+    for i in (0..words.len()).filter(|&i| starts[i] && !used[i]) {
         let fits = names.alone(&words[i], |name| alone_names(text, &words, i, name));
         if !fits.is_empty() {
             let (from, to) = (words[i].from, words[i].to);

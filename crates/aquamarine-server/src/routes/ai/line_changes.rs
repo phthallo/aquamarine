@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::memory;
 use aquamarine_core::note_write::headings;
-use chrono::{NaiveDateTime, TimeDelta, Timelike};
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Timelike};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -28,7 +28,9 @@ use super::providers::{self, Stored};
 use super::rule_passes::{REPLACE_LINE, replace_line};
 use super::suggestions::structured_counted;
 use super::workspace::versions::version_of;
-use super::{agent, fact_doubts, left_off, note_conflicts, old_instructions, toolbox, usage};
+use super::{
+    agent, fact_doubts, fact_look, left_off, note_conflicts, old_instructions, toolbox, usage,
+};
 use crate::auth::hex;
 use crate::queue::{self, Failure, Job};
 use crate::routes::pages::text::without_frontmatter;
@@ -50,10 +52,10 @@ const RETRY_DAYS: i64 = 3;
 
 /// The most tokens one pass sends, counted high (`tokens`), and gets back.
 /// `NIGHTLY` in clients/app/src/screens/settings/ai.tsx shows their cost.
-const SENT_TOKENS: usize = 6_000;
+pub(super) const SENT_TOKENS: usize = 6_000;
 const ANSWER_TOKENS: u32 = 2_000;
 /// Room in the first for the schema.
-const SCHEMA_TOKENS: usize = 400;
+pub(super) const SCHEMA_TOKENS: usize = 400;
 /// The newest changed notes that one pass reads, and those that go with a line.
 pub(super) const NOTES: i64 = 200;
 pub(super) const NOTES_A_LINE: usize = 2;
@@ -87,7 +89,15 @@ pub(super) struct Pass {
     pub(super) dismissed: &'static str,
 }
 
+/// Those that propose changes.
 const PASSES: [&Pass; 2] = [&super::memory_tidy::PASS, &super::note_conflicts::PASS];
+
+/// All of them.
+const LOOKS: [&Pass; 3] = [
+    &super::memory_tidy::PASS,
+    &super::note_conflicts::PASS,
+    &fact_look::PASS,
+];
 
 impl Pass {
     /// The pass that a change with this `memory` is from.
@@ -191,7 +201,9 @@ pub(super) async fn take_day(
     member: &Member,
     now: NaiveDateTime,
 ) -> Result<bool, sqlx::Error> {
-    if workflows::over_limits(conn, member.account, member.user, now, member.zone).await? {
+    if workflows::over_limits(conn, member.account, member.user, now, member.zone).await?
+        || gives_way(conn, pass, member, now).await?
+    {
         return Ok(false);
     }
     let mine = sqlx::query(&format!(
@@ -205,6 +217,36 @@ pub(super) async fn take_day(
     .execute(conn)
     .await?;
     Ok(mine.rows_affected() > 0)
+}
+
+/// Whether `pass` leaves what is left of a limit to the looks whose last day is
+/// longer ago, so that a small limit doesn't go to the same one each time. Each
+/// of those has two hours of the night before this one goes ahead.
+async fn gives_way(
+    conn: &mut PgConnection,
+    pass: &Pass,
+    member: &Member,
+    now: NaiveDateTime,
+) -> Result<bool, sqlx::Error> {
+    let days = LOOKS.map(|look| look.checked_on).join(", ");
+    let days: Vec<Option<NaiveDate>> = sqlx::query_scalar(&format!(
+        "SELECT unnest(ARRAY[{days}]) FROM memberships WHERE account_id = $1 AND user_id = $2"
+    ))
+    .bind(member.account)
+    .bind(member.user)
+    .fetch_all(&mut *conn)
+    .await?;
+    let looks = || LOOKS.iter().zip(&days);
+    let own = looks().find(|(look, _)| look.checked_on == pass.checked_on);
+    let own = own.and_then(|(_, day)| *day);
+    let before = looks().filter(|(look, day)| on(member, look) && **day < own);
+    let before = u32::try_from(before.count()).unwrap_or_default();
+    if time::wall(now, member.zone).hour() >= HOURS.start + 2 * before {
+        return Ok(false);
+    }
+    let tokens = SENT_TOKENS as i64 + i64::from(ANSWER_TOKENS);
+    let theirs = (i64::from(before), i64::from(before) * tokens);
+    workflows::over_after(conn, member.account, member.user, now, member.zone, theirs).await
 }
 
 /// Whether any note that may be read changed after `read_to`.
@@ -233,18 +275,29 @@ pub(super) async fn ask(
     system: &'static str,
     items: &[Item],
 ) -> Result<Result<Value, String>, Failure> {
-    let prompt = prompt(items);
+    call(
+        pool,
+        run,
+        provider,
+        system,
+        prompt(items),
+        ("tidy", schema()),
+    )
+    .await
+}
+
+/// The same with any `prompt`, for an answer with a name and schema.
+pub(super) async fn call(
+    pool: &PgPool,
+    run: Uuid,
+    provider: &Stored,
+    system: &'static str,
+    prompt: String,
+    (name, schema): (&'static str, Value),
+) -> Result<Result<Value, String>, Failure> {
     let model = provider.clone();
     let (answer, tokens) = tokio::task::spawn_blocking(move || {
-        structured_counted(
-            &model,
-            system,
-            prompt,
-            "tidy",
-            schema(),
-            ANSWER_TOKENS,
-            true,
-        )
+        structured_counted(&model, system, prompt, name, schema, ANSWER_TOKENS, true)
     })
     .await
     .map_err(|_| Failure::Fail("a nightly look at notes panicked".into()))?;
@@ -472,11 +525,15 @@ impl Source {
 
     /// Whether any of it may be sent.
     pub(super) fn open(&self) -> bool {
-        let whole = format!("{}\n{}", self.title, self.body);
-        without_secrets(&self.title) == self.title
-            && !marked_untrusted(&self.body)
-            && !sensitive(&whole)
+        may_open(&self.title, &self.body)
     }
+}
+
+/// [`Source::open`] of a note with this title and text.
+pub(super) fn may_open(title: &str, body: &str) -> bool {
+    without_secrets(title) == title
+        && !marked_untrusted(body)
+        && !sensitive(&format!("{title}\n{body}"))
 }
 
 /// The lines of a note, and whether each may be sent.
@@ -690,7 +747,7 @@ pub(super) fn fill(
 
 /// About the tokens of `text`, rather too many: a third of its bytes, which
 /// is one for each character of a script such as Japanese.
-fn tokens(text: &str) -> usize {
+pub(super) fn tokens(text: &str) -> usize {
     text.len().div_ceil(3)
 }
 

@@ -1,8 +1,10 @@
 //! Facts from the members' notes: the job that reads notes by rules
 //! (`aquamarine_core::facts`), and what `about` gives of a record. No model is
-//! asked, and none of these facts is sure. `/facts` lists them in the app, and
-//! takes a member's answer that one isn't right. `ai/fact_doubts.rs` asks about
-//! one that a newer fact may have made untrue.
+//! asked here, and none of these facts is sure. `/facts` lists them in the app,
+//! and takes a member's answer that one isn't right. `ai/fact_look.rs` asks a
+//! model about lines that the rules read nothing from, for members who turned
+//! that on, and `ai/fact_doubts.rs` asks about a fact that a newer one may have
+//! made untrue.
 //!
 //! A note is read as a whole once it was left alone for a while, and what was
 //! kept of it is replaced. `pages.facts_edited_at` is the `edited_at` of the
@@ -14,7 +16,7 @@ use std::collections::HashSet;
 use std::collections::hash_map::{Entry, HashMap};
 use std::sync::Arc;
 
-use aquamarine_core::facts::{Dated, Fact, Reader, Subject, key_of, outdated_by, words_of};
+use aquamarine_core::facts::{Dated, Fact, Reader, Subject, Told, key_of, outdated_by, words_of};
 use aquamarine_core::identity::Merges;
 use aquamarine_core::people::Person;
 use aquamarine_core::{identity as names, memory};
@@ -31,10 +33,10 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::about::{self, Noted};
-use super::ai::fact_doubts;
 use super::ai::line_changes::{self, Note, Version};
 use super::ai::member_questions::{NO_AGENTS_MEMORY, OWN, secret_lines, sensitive};
 use super::ai::workspace::study_agents::near;
+use super::ai::{fact_doubts, fact_look};
 use super::extension_records::{self, Opened, Records};
 use super::extensions;
 use super::identity::{self, PROJECT_SHOWN};
@@ -70,6 +72,8 @@ pub(crate) const KEPT: &str = "kept";
 pub(crate) const ENDED: &str = "ended";
 /// What the model said of a fact and a newer one, in `fact_pairs`.
 pub(crate) const FINE: &str = "fine";
+/// The same of two facts found in one call that can't both be true.
+pub(crate) const CLASH: &str = "clash";
 
 pub struct FactsController;
 
@@ -83,6 +87,7 @@ impl Controller for FactsController {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/facts", get(index))
+        .route("/facts/estimate", get(estimate))
         .route("/facts/answers/{key}", put(hide).delete(show_again))
 }
 
@@ -135,6 +140,19 @@ async fn index(
         })
         .collect();
     Ok(Json(json!({ "facts": facts })))
+}
+
+/// `GET /facts/estimate`: about how many requests "Find facts in my notes" makes
+/// in its first month, and null where it can't work. No model is asked.
+async fn estimate(
+    ctx: Ctx<FactsController>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    own(&ctx)?;
+    let _turn = about::turn().await;
+    let mut conn = state.pool.acquire().await?;
+    let requests = fact_look::estimate(&mut conn, ctx.account.id, ctx.user.id).await?;
+    Ok(Json(json!({ "requests": requests })))
 }
 
 /// What the notes say about `reference`, a record or `me`, without what only
@@ -345,6 +363,9 @@ pub(crate) async fn forget(conn: &mut PgConnection, account: Uuid) -> Result<(),
         "DELETE FROM facts WHERE account_id = $1",
         "DELETE FROM fact_answers WHERE account_id = $1",
         "DELETE FROM fact_pairs WHERE account_id = $1",
+        "DELETE FROM fact_lines WHERE membership_id IN \
+           (SELECT id FROM memberships WHERE account_id = $1)",
+        "UPDATE memberships SET facts_from = NULL WHERE account_id = $1",
     ] {
         sqlx::query(sql).bind(account).execute(&mut *conn).await?;
     }
@@ -379,27 +400,25 @@ pub(crate) fn of_member(user: Uuid) -> String {
 }
 
 /// The people and projects that lines of a workspace may name.
-struct Named {
+pub(crate) struct Named {
     people: Vec<Person>,
     projects: Vec<Person>,
-    merges: Arc<Merges>,
+    words: HashSet<String>,
+    pub(crate) merges: Arc<Merges>,
 }
 
-impl Named {
-    /// The words that can say whom or what a line is about, as [`words_of`] has
-    /// them.
-    fn words(&self) -> HashSet<String> {
-        let known = self.people.iter().chain(&self.projects);
-        let names = known.flat_map(|one| one.names.iter().chain(&one.other_names));
-        names
-            .map(|name| words_of(name))
-            .chain(["he she they it his her their its s".to_string()])
-            .flat_map(|name| name.split(' ').map(str::to_string).collect::<Vec<_>>())
-            .collect()
-    }
+/// The words that can say whom or what a line is about, as [`words_of`] has
+/// them.
+fn name_words<'a>(known: impl Iterator<Item = &'a Person>) -> HashSet<String> {
+    let names = known.flat_map(|one| one.names.iter().chain(&one.other_names));
+    names
+        .map(|name| words_of(name))
+        .chain(["he she they it his her their its s".to_string()])
+        .flat_map(|name| name.split(' ').map(str::to_string).collect::<Vec<_>>())
+        .collect()
 }
 
-async fn named(conn: &mut PgConnection, account: Uuid) -> Result<Named, ApiError> {
+pub(crate) async fn named(conn: &mut PgConnection, account: Uuid) -> Result<Named, ApiError> {
     let merges = Arc::new(identity::standing(conn, account).await?);
     let installs = extensions::all(conn, account).await?;
     let install = installs.into_iter().find(|install| {
@@ -447,9 +466,11 @@ async fn named(conn: &mut PgConnection, account: Uuid) -> Result<Named, ApiError
         names: vec![name],
         other_names,
     });
+    let projects: Vec<Person> = projects.collect();
     Ok(Named {
+        words: name_words(people.iter().chain(&projects)),
         people,
-        projects: projects.collect(),
+        projects,
         merges,
     })
 }
@@ -473,7 +494,8 @@ pub(crate) async fn read_due(pool: &PgPool) -> Result<(), Failure> {
 }
 
 /// Deletes the facts of notes that were archived, encrypted, or made a template
-/// or a draft since they were read. They are read again once they can be. The
+/// or a draft since they were read. They are read again once they can be. Those
+/// that a model found stay, as their lines aren't sent again. They and the
 /// answers go only where the note was encrypted, by a server without them.
 async fn forget_unreadable(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
@@ -487,7 +509,8 @@ async fn forget_unreadable(pool: &PgPool) -> Result<(), sqlx::Error> {
            WHERE a.page_id = gone.id AND gone.ciphertext IS NOT NULL), \
          pairs AS (DELETE FROM fact_pairs f USING gone \
            WHERE gone.id IN (f.older_page_id, f.newer_page_id) AND gone.ciphertext IS NOT NULL) \
-         DELETE FROM facts USING gone WHERE page_id = gone.id",
+         DELETE FROM facts USING gone WHERE page_id = gone.id \
+           AND (line_key IS NULL OR gone.ciphertext IS NOT NULL)",
     )
     .execute(pool)
     .await?;
@@ -551,12 +574,76 @@ struct Unread {
 }
 
 /// A fact and the line that states it.
-struct Line {
+#[derive(Clone)]
+pub(crate) struct Line {
     subject: String,
     said_on: NaiveDate,
     place: usize,
     quote: String,
     fact: Fact,
+    /// Its [`line_key`], where a model found it.
+    pub(crate) key: Option<String>,
+}
+
+impl Line {
+    /// The same for facts that say the same, but for their dates.
+    pub(crate) fn says(&self) -> [&str; 3] {
+        [&self.subject, self.fact.relation, &self.fact.key]
+    }
+}
+
+/// How many facts of a note a model found.
+pub(crate) async fn by_model(conn: &mut PgConnection, page: Uuid) -> Result<usize, sqlx::Error> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM facts WHERE page_id = $1 AND line_key IS NOT NULL",
+    )
+    .bind(page)
+    .fetch_one(conn)
+    .await?;
+    Ok(usize::try_from(count).unwrap_or(usize::MAX))
+}
+
+/// What stands for the words of a line in `fact_lines`, whichever note it is in.
+fn line_key(account: Uuid, line: &str) -> String {
+    hex(&Sha256::digest(
+        format!("{account}\n{}", words_of(line)).as_bytes(),
+    ))
+}
+
+/// What the rules read in a note.
+#[derive(Default)]
+struct Read {
+    stated: Vec<Line>,
+    /// The lines that may keep what a model found in them, by their keys.
+    held: HashMap<String, Held>,
+    /// The facts of a model that the note had then, by the keys of their lines,
+    /// and none where the note may have none.
+    known: Option<HashSet<String>>,
+}
+
+/// A line as it is now.
+struct Held {
+    place: usize,
+    quote: String,
+    /// Whom its facts can be about, and the person one can name.
+    records: Vec<String>,
+    /// Subjects with relations that the rules read in it.
+    ruled: Vec<(String, &'static str)>,
+}
+
+impl Held {
+    /// Whether a fact that a model found still stands.
+    fn keeps(&self, subject: &str, relation: &str, value: &str, merges: &Merges) -> bool {
+        let is = |of: &str| {
+            let kept = merges.link(of);
+            self.records.iter().any(|one| merges.link(one) == kept)
+        };
+        let ruled = self
+            .ruled
+            .iter()
+            .any(|(of, one)| *one == relation && merges.link(of) == merges.link(subject));
+        is(subject) && (!value.starts_with("people/") || is(value)) && !ruled
+    }
 }
 
 async fn read_page(
@@ -579,28 +666,29 @@ async fn read_page(
         return Ok(());
     };
     let edited_at = note.edited_at;
-    let mut stated = Vec::new();
+    let mut read = Read::default();
     if !note.skipped && !marked_untrusted(&note.body) && !sensitive(&note.title) {
         let reading = reading(&mut conn, (account, page), note, named.clone()).await?;
-        stated = tokio::task::spawn_blocking(move || reading.stated())
+        read = tokio::task::spawn_blocking(move || reading.read())
             .await
             .map_err(|_| ApiError::internal())?;
     }
     drop(conn);
-    save(pool, (account, page), edited_at, stated).await?;
+    save(pool, (account, page), edited_at, read, &named.merges).await?;
     Ok(())
 }
 
 /// A note with all that the rules need.
-struct Reading {
+pub(crate) struct Reading {
+    account: Uuid,
     title: String,
     note: Note,
     versions: Vec<Version>,
     /// When anything but a member in the app wrote in it.
     others: Vec<NaiveDateTime>,
     /// The lines that stated something when the note was last read, with their
-    /// days.
-    before: Vec<(String, NaiveDate)>,
+    /// days, and the key of one in which a model found that.
+    before: Vec<(String, NaiveDate, Option<String>)>,
     /// The member that "I" is, where nobody else can have written it.
     writer: Option<String>,
     zone: Tz,
@@ -620,15 +708,7 @@ async fn reading(
     .bind(account)
     .fetch_all(&mut *conn)
     .await?;
-    // The log forgets a change after 90 days.
-    let others: Vec<(NaiveDateTime, bool)> = sqlx::query_as(&format!(
-        "SELECT c.created_at, {WROTE} FROM changes c \
-         WHERE c.account_id = $1 AND c.record_id = $2 AND {BY_OTHERS}"
-    ))
-    .bind(account)
-    .bind(page)
-    .fetch_all(&mut *conn)
-    .await?;
+    let others = by_others(conn, account, &[page]).await?;
     let (mut writer, mut preferences) = (None, note.preferences);
     if let [(user, member, shared)] = &members[..] {
         preferences = preferences::merge(&preferences, member);
@@ -640,11 +720,12 @@ async fn reading(
             .await?;
         writer = (own && !shared && others.is_empty()).then(|| of_member(*user));
     }
-    let before = sqlx::query_as("SELECT quote, said_on FROM facts WHERE page_id = $1")
+    let before = sqlx::query_as("SELECT quote, said_on, line_key FROM facts WHERE page_id = $1")
         .bind(page)
         .fetch_all(&mut *conn)
         .await?;
     Ok(Reading {
+        account,
         title: note.title,
         note: Note {
             id: page,
@@ -652,15 +733,83 @@ async fn reading(
             edited_at: note.edited_at,
         },
         versions: line_changes::versions(conn, page).await?,
-        others: others
-            .into_iter()
-            .filter_map(|(at, wrote)| wrote.then_some(at))
-            .collect(),
+        others: wrote(&others),
         before,
         writer,
         zone: time::zone_of(&preferences),
         named,
     })
+}
+
+/// A change by anything but a member in the app: its note, when it was made and
+/// whether it wrote text.
+#[derive(FromRow)]
+struct ByOthers {
+    record_id: Uuid,
+    created_at: NaiveDateTime,
+    wrote: bool,
+}
+
+/// Those of `pages`. The log forgets a change after 90 days.
+async fn by_others(
+    conn: &mut PgConnection,
+    account: Uuid,
+    pages: &[Uuid],
+) -> Result<Vec<ByOthers>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT c.record_id, c.created_at, {WROTE} AS wrote FROM changes c \
+         WHERE c.account_id = $1 AND c.record_id = ANY($2) AND {BY_OTHERS}"
+    ))
+    .bind(account)
+    .bind(pages)
+    .fetch_all(conn)
+    .await
+}
+
+fn wrote(changes: &[ByOthers]) -> Vec<NaiveDateTime> {
+    let wrote = changes.iter().filter(|change| change.wrote);
+    wrote.map(|change| change.created_at).collect()
+}
+
+/// The member's `notes`, titles with texts, as a model may be asked about them
+/// ([`Reading::open`]). `user` is the only member. A line's day is that of its
+/// note's last edit, unless `dated`, which reads each note's versions.
+pub(crate) async fn readings(
+    conn: &mut PgConnection,
+    (account, user, zone): (Uuid, Uuid, Tz),
+    notes: Vec<(String, Note)>,
+    named: &Arc<Named>,
+    dated: bool,
+) -> Result<Vec<Reading>, sqlx::Error> {
+    let shared: bool = sqlx::query_scalar("SELECT had_second_member FROM accounts WHERE id = $1")
+        .bind(account)
+        .fetch_one(&mut *conn)
+        .await?;
+    let ids: Vec<Uuid> = notes.iter().map(|(_, note)| note.id).collect();
+    let mut others: HashMap<Uuid, Vec<ByOthers>> = HashMap::new();
+    for change in by_others(conn, account, &ids).await? {
+        others.entry(change.record_id).or_default().push(change);
+    }
+    let mut found = Vec::new();
+    for (title, note) in notes {
+        let others = others.remove(&note.id).unwrap_or_default();
+        let versions = match dated || !others.is_empty() {
+            true => line_changes::versions(conn, note.id).await?,
+            false => Vec::new(),
+        };
+        found.push(Reading {
+            account,
+            title,
+            note,
+            versions,
+            others: wrote(&others),
+            before: Vec::new(),
+            writer: (!shared && others.is_empty()).then(|| of_member(user)),
+            zone,
+            named: named.clone(),
+        });
+    }
+    Ok(found)
 }
 
 /// The words of each line that the note had, and whether the line can state
@@ -683,7 +832,7 @@ fn first_written(
         let by_others = others.iter().any(within);
         for line in body.lines().filter(|line| seen.insert(*line)) {
             let mut key = (words_of(line), true);
-            if !Reader::may_state(line) {
+            if !Reader::may_tell(line) {
                 if first.contains_key(&key) {
                     continue;
                 }
@@ -729,82 +878,264 @@ fn nearly(one: &str, other: &str, names: &HashSet<String>) -> bool {
     3 * shared > 2 * long
 }
 
-impl Reading {
-    /// What the lines of the note state.
-    fn stated(self) -> Vec<Line> {
-        let lines = memory::said(&self.note.body);
-        let mut said: HashMap<String, NaiveDate> = HashMap::new();
-        for (quote, on) in self.before {
-            let said = said.entry(quote).or_insert(on);
-            *said = on.min(*said);
+/// The lines of a note, with what tells whether they may state anything.
+struct Lines<'a> {
+    of: &'a Reading,
+    lines: Vec<memory::Line<'a>>,
+    said: HashMap<&'a str, NaiveDate>,
+    since: HashMap<String, NaiveDateTime>,
+    first: HashMap<(String, bool), (usize, bool)>,
+    /// The words of the lines that something else wrote, with their places in
+    /// `first`.
+    theirs: Vec<(String, usize)>,
+    names: &'a HashSet<String>,
+    secret: Vec<bool>,
+    reader: Reader<'a>,
+    /// The day of a daily note.
+    day: Option<NaiveDate>,
+}
+
+impl Lines<'_> {
+    /// Whether line `at` is on no sensitive subject and holds no secret, as far
+    /// as its words and those around it tell.
+    fn open(&self, at: usize) -> bool {
+        let line = &self.lines[at];
+        let mut around = line.path.iter().chain(&line.under).chain([&line.text]);
+        !self.secret.get(line.at).copied().unwrap_or(true) && !around.any(|text| sensitive(text))
+    }
+
+    fn quote(&self, at: usize) -> &str {
+        self.lines[at].said.trim()
+    }
+
+    fn said_on(&self, at: usize) -> NaiveDate {
+        let line = &self.lines[at];
+        // The kept versions of a note go, and what was found in it stays.
+        let written = self.since.get(line.text).copied();
+        let written = time::date_in(written.unwrap_or(self.of.note.edited_at), self.of.zone);
+        let said = self.said.get(self.quote(at));
+        said.map_or(written, |on| written.min(*on))
+    }
+
+    fn read(&self, at: usize, said_on: NaiveDate) -> Vec<Fact> {
+        self.reader
+            .read(&self.of.title, &self.lines, at, said_on, self.day)
+    }
+
+    fn told(&self, at: usize, said_on: NaiveDate) -> Option<Told> {
+        self.reader
+            .told(&self.of.title, &self.lines, at, said_on, self.day)
+    }
+
+    /// Whether a member wrote line `at`, which can state something.
+    fn by_member(&self, at: usize) -> bool {
+        let key = (words_of(self.lines[at].text), true);
+        let Some((place, false)) = self.first.get(&key) else {
+            return false;
+        };
+        let changed =
+            |(other, at): &(String, usize)| at < place && nearly(&key.0, other, self.names);
+        !self.theirs.iter().any(changed)
+    }
+
+    /// The reference of whom a fact of these lines is about.
+    fn subject(&self, fact: &Fact) -> Option<String> {
+        match &fact.subject {
+            Subject::Record(reference) => Some(reference.clone()),
+            Subject::Writer => self.of.writer.clone(),
         }
-        let since = line_changes::since(&self.note, &self.versions);
+    }
+}
+
+/// A line that a model may be asked about, as the rules read nothing from it.
+pub(crate) struct OpenLine {
+    pub(crate) page: Uuid,
+    pub(crate) key: String,
+    pub(crate) told: Told,
+    /// The last edit of its note.
+    pub(crate) edited_at: NaiveDateTime,
+    place: usize,
+    quote: String,
+    said_on: NaiveDate,
+    writer: Option<String>,
+}
+
+impl OpenLine {
+    /// Whether it says something of the member that can be a fact.
+    pub(crate) fn me(&self) -> bool {
+        self.told.me && self.writer.is_some()
+    }
+
+    /// `fact`, which a model found in it, to be saved.
+    pub(crate) fn line(&self, fact: Fact) -> Option<Line> {
+        let subject = match &fact.subject {
+            Subject::Record(reference) => reference.clone(),
+            Subject::Writer => self.writer.clone()?,
+        };
+        Some(Line {
+            subject,
+            said_on: self.said_on,
+            place: self.place,
+            quote: self.quote.clone(),
+            fact,
+            key: Some(self.key.clone()),
+        })
+    }
+}
+
+impl Reading {
+    pub(crate) fn page(&self) -> Uuid {
+        self.note.id
+    }
+
+    pub(crate) fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub(crate) fn body(&self) -> &str {
+        &self.note.body
+    }
+
+    fn lines(&self) -> Lines<'_> {
+        let mut said: HashMap<&str, NaiveDate> = HashMap::new();
+        for (quote, on, _) in &self.before {
+            let said = said.entry(quote).or_insert(*on);
+            *said = (*on).min(*said);
+        }
         let first = first_written(&self.note, &self.versions, &self.others);
         // No statement has fewer words, and a name alone is in many lines.
-        let theirs: Vec<_> = first
+        let theirs = first
             .iter()
             .filter(|((words, _), (_, by_others))| *by_others && words.split(' ').count() > 2)
+            .map(|((words, _), (at, _))| (words.clone(), *at))
             .collect();
-        let names = self.named.words();
-        let secret = secret_lines(&self.note.body);
-        let reader = Reader::new(&self.named.people, &self.named.projects, &self.named.merges);
-        let day = is_day(&self.title)
-            .then(|| self.title.parse().ok())
-            .flatten();
-        let mut stated = Vec::new();
-        for (at, line) in lines.iter().enumerate() {
-            let mut around = line.path.iter().chain(&line.under).chain([&line.text]);
-            if secret.get(line.at).copied().unwrap_or(true) || around.any(|text| sensitive(text)) {
+        Lines {
+            of: self,
+            lines: memory::said(&self.note.body),
+            said,
+            since: line_changes::since(&self.note, &self.versions),
+            first,
+            theirs,
+            names: &self.named.words,
+            secret: secret_lines(&self.note.body),
+            reader: Reader::new(&self.named.people, &self.named.projects, &self.named.merges),
+            day: is_day(&self.title)
+                .then(|| self.title.parse().ok())
+                .flatten(),
+        }
+    }
+
+    /// What the lines of the note state.
+    fn read(self) -> Read {
+        let lines = self.lines();
+        let known: HashSet<String> = self
+            .before
+            .iter()
+            .filter_map(|(_, _, key)| key.clone())
+            .collect();
+        let (mut stated, mut held) = (Vec::new(), HashMap::new());
+        for at in 0..lines.lines.len() {
+            if !lines.open(at) {
                 continue;
             }
-            let quote = line.said.trim();
-            // The kept versions of a note go, and what was found in it stays.
-            let written = since.get(line.text).copied().unwrap_or(self.note.edited_at);
-            let written = time::date_in(written, self.zone);
-            let said_on = said.get(quote).map_or(written, |on| written.min(*on));
-            let facts = reader.read(&self.title, &lines, at, said_on, day);
-            if facts.is_empty() {
+            let line = &lines.lines[at];
+            let said_on = lines.said_on(at);
+            let mut facts = Vec::new();
+            if stated.len() < A_NOTE {
+                facts = lines.read(at, said_on);
+            }
+            let key = (!known.is_empty())
+                .then(|| line_key(self.account, line.text))
+                .filter(|key| known.contains(key));
+            if facts.is_empty() && key.is_none() || !lines.by_member(at) {
                 continue;
             }
-            let key = (words_of(line.text), true);
-            let Some((place, false)) = first.get(&key) else {
-                continue;
-            };
-            let changed = |((other, _), (at, _)): &(&(String, bool), &(usize, bool))| {
-                at < place && nearly(&key.0, other, &names)
-            };
-            if theirs.iter().any(changed) {
-                continue;
+            if let Some(key) = key
+                && let Some(told) = lines.told(at, said_on)
+            {
+                let writer = self.writer.iter().filter(|_| told.me);
+                let records = told.records().map(str::to_string);
+                let ruled = facts
+                    .iter()
+                    .filter_map(|fact| Some((lines.subject(fact)?, fact.relation)));
+                held.entry(key).or_insert(Held {
+                    place: line.at,
+                    quote: lines.quote(at).to_string(),
+                    records: records.chain(writer.cloned()).collect(),
+                    ruled: ruled.collect(),
+                });
             }
             for fact in facts {
-                let subject = match &fact.subject {
-                    Subject::Record(reference) => Some(reference.clone()),
-                    Subject::Writer => self.writer.clone(),
-                };
-                stated.extend(subject.map(|subject| Line {
+                stated.extend(lines.subject(&fact).map(|subject| Line {
                     subject,
                     said_on,
                     place: line.at,
-                    quote: quote.to_string(),
+                    quote: lines.quote(at).to_string(),
                     fact,
+                    key: None,
                 }));
-            }
-            if stated.len() >= A_NOTE {
-                break;
             }
         }
         stated.truncate(A_NOTE);
-        stated
+        Read {
+            stated,
+            held,
+            known: Some(known),
+        }
+    }
+
+    /// The lines that may be sent and that the rules read nothing from, without
+    /// those with a key in `sent`. `may` says which lines of the note may be sent
+    /// at all.
+    pub(crate) fn open(
+        &self,
+        may: impl Fn(&memory::Line) -> bool,
+        sent: &HashSet<String>,
+    ) -> Vec<OpenLine> {
+        if self.note.body.len() > NOTE_BYTES {
+            return Vec::new();
+        }
+        let lines = self.lines();
+        let mut found = Vec::new();
+        for at in 0..lines.lines.len() {
+            let line = &lines.lines[at];
+            let key = line_key(self.account, line.text);
+            if sent.contains(&key) || !may(line) {
+                continue;
+            }
+            let said_on = lines.said_on(at);
+            let Some(told) = lines.told(at, said_on) else {
+                continue;
+            };
+            let open = OpenLine {
+                page: self.note.id,
+                key,
+                told,
+                edited_at: self.note.edited_at,
+                place: line.at,
+                quote: lines.quote(at).to_string(),
+                said_on,
+                writer: self.writer.clone(),
+            };
+            let about = open.me() || open.told.records().next().is_some();
+            if about && lines.open(at) && lines.read(at, said_on).is_empty() && lines.by_member(at)
+            {
+                found.push(open);
+            }
+        }
+        found
     }
 }
 
 /// Replaces the facts of a note with those that its text of `edited_at`
-/// states, unless it was changed since. Then it is read again.
+/// states, unless it was changed since. Then it is read again. What a model
+/// found stays with its line.
 async fn save(
     pool: &PgPool,
     (account, page): (Uuid, Uuid),
     edited_at: NaiveDateTime,
-    mut stated: Vec<Line>,
+    read: Read,
+    merges: &Merges,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     // Encrypting a collection and adding or removing a member lock this row
@@ -813,18 +1144,7 @@ async fn save(
         .bind(account)
         .execute(&mut *tx)
         .await?;
-    let same: Option<(bool, bool)> = sqlx::query_as(&format!(
-        "SELECT a.had_second_member, EXISTS (SELECT 1 FROM extension_installs i \
-           WHERE i.account_id = a.id AND i.extension_id = $3 AND i.encrypted_collections ? $3) \
-         FROM pages p JOIN accounts a ON a.id = p.account_id \
-         WHERE p.id = $1 AND p.edited_at = $2 AND {READABLE} FOR UPDATE OF p"
-    ))
-    .bind(page)
-    .bind(edited_at)
-    .bind(PEOPLE)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((shared, sealed)) = same else {
+    let Some(limits) = locked(&mut tx, page, edited_at).await? else {
         // An edit made while the note was read isn't a failed try.
         sqlx::query(
             "UPDATE pages SET facts_tries = 0, facts_retry_at = NULL \
@@ -836,21 +1156,102 @@ async fn save(
         .await?;
         return tx.commit().await;
     };
+    let found: Vec<(Uuid, String, String, String, String)> = sqlx::query_as(
+        "SELECT id, line_key, subject, relation, value_key FROM facts \
+         WHERE page_id = $1 AND line_key IS NOT NULL",
+    )
+    .bind(page)
+    .fetch_all(&mut *tx)
+    .await?;
+    let new = |(_, key, ..): &(_, String, _, _, _)| {
+        let known = read.known.as_ref();
+        known.is_some_and(|known| !known.contains(key))
+    };
+    if found.iter().any(new) {
+        // A model's answer was saved while the note was read.
+        sqlx::query("UPDATE pages SET facts_tries = 0, facts_retry_at = NULL WHERE id = $1")
+            .bind(page)
+            .execute(&mut *tx)
+            .await?;
+        return tx.commit().await;
+    }
+    let mut kept = Vec::new();
+    for (id, key, subject, relation, value) in found {
+        let held = read.held.get(&key);
+        let Some(held) = held.filter(|line| line.keeps(&subject, &relation, &value, merges)) else {
+            continue;
+        };
+        sqlx::query("UPDATE facts SET place = $2, quote = $3 WHERE id = $1")
+            .bind(id)
+            .bind(i32::try_from(held.place).unwrap_or(i32::MAX))
+            .bind(&held.quote)
+            .execute(&mut *tx)
+            .await?;
+        kept.push(id);
+    }
+    sqlx::query("DELETE FROM facts WHERE page_id = $1 AND id <> ALL($2)")
+        .bind(page)
+        .bind(kept)
+        .execute(&mut *tx)
+        .await?;
+    insert(&mut tx, (account, page), limits, read.stated).await?;
+    sqlx::query(
+        "UPDATE pages SET facts_edited_at = edited_at, facts_tries = 0, facts_retry_at = NULL \
+         WHERE id = $1",
+    )
+    .bind(page)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// What a workspace may have no facts about.
+#[derive(FromRow, Clone, Copy)]
+pub(crate) struct Limits {
+    /// Its member, as there was a second one.
+    shared: bool,
+    /// People, as they are end-to-end encrypted.
+    sealed: bool,
+}
+
+/// Locks a note that may be read, if its text is still that of `edited_at`.
+pub(crate) async fn locked(
+    conn: &mut PgConnection,
+    page: Uuid,
+    edited_at: NaiveDateTime,
+) -> Result<Option<Limits>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT a.had_second_member AS shared, EXISTS (SELECT 1 FROM extension_installs i \
+           WHERE i.account_id = a.id AND i.extension_id = $3 AND i.encrypted_collections ? $3) \
+           AS sealed \
+         FROM pages p JOIN accounts a ON a.id = p.account_id \
+         WHERE p.id = $1 AND p.edited_at = $2 AND {READABLE} FOR UPDATE OF p"
+    ))
+    .bind(page)
+    .bind(edited_at)
+    .bind(PEOPLE)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Saves what lines of a note state.
+pub(crate) async fn insert(
+    conn: &mut PgConnection,
+    (account, page): (Uuid, Uuid),
+    limits: Limits,
+    mut stated: Vec<Line>,
+) -> Result<(), sqlx::Error> {
     stated.retain(|one| {
         let person = [&one.subject, &one.fact.key]
             .into_iter()
             .any(|reference| reference.starts_with("people/"));
-        !(shared && one.subject.starts_with("user/") || sealed && person)
+        !(limits.shared && one.subject.starts_with("user/") || limits.sealed && person)
     });
-    sqlx::query("DELETE FROM facts WHERE page_id = $1")
-        .bind(page)
-        .execute(&mut *tx)
-        .await?;
     for one in stated {
         sqlx::query(
             "INSERT INTO facts (account_id, subject, relation, value, value_key, starts_on, \
-               ends_on, said_on, page_id, place, quote) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+               ends_on, said_on, page_id, place, quote, line_key) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(account)
         .bind(one.subject)
@@ -863,17 +1264,11 @@ async fn save(
         .bind(page)
         .bind(i32::try_from(one.place).unwrap_or(i32::MAX))
         .bind(one.quote)
-        .execute(&mut *tx)
+        .bind(one.key)
+        .execute(&mut *conn)
         .await?;
     }
-    sqlx::query(
-        "UPDATE pages SET facts_edited_at = edited_at, facts_tries = 0, facts_retry_at = NULL \
-         WHERE id = $1",
-    )
-    .bind(page)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await
+    Ok(())
 }
 
 #[derive(FromRow, Clone)]
@@ -918,6 +1313,9 @@ pub(crate) struct Stated {
     /// [`ASKED`], [`KEPT`] or [`ENDED`], once it was asked about.
     pub(crate) answer: Option<String>,
     pub(crate) doubt: Option<Doubt>,
+    /// What other lines say that can't be true with it, such as "lives in
+    /// Sydney", where no dates tell which holds.
+    pub(crate) clashes: Vec<String>,
 }
 
 /// The newer fact that may have made one untrue.
@@ -1087,6 +1485,12 @@ pub(crate) async fn of(
         .zip(&over)
         .map(|(row, over)| row.dated(*over))
         .collect();
+    let past: Vec<bool> = rows
+        .iter()
+        .zip(&over)
+        .map(|(row, over)| *over || row.ends_on.is_some_and(|end| end < today))
+        .collect();
+    let any_clash = answers.pairs.values().any(|verdict| verdict == CLASH);
     let mut seen = HashSet::new();
     let mut found = Vec::new();
     for (at, row) in rows.iter().enumerate() {
@@ -1108,7 +1512,7 @@ pub(crate) async fn of(
                 json[key] = json!(day);
             }
         }
-        let earlier = over || row.ends_on.is_some_and(|end| end < today);
+        let earlier = past[at];
         let coming = !over && row.starts_on.is_some_and(|start| start > today);
         for (key, is) in [("earlier", earlier), ("coming", coming)] {
             if is {
@@ -1126,7 +1530,19 @@ pub(crate) async fn of(
             keys: keys[by].clone(),
             verdict: verdict(by).cloned(),
         });
+        let mut clashes: Vec<String> = Vec::new();
+        for (other, one) in rows.iter().enumerate().filter(|_| any_clash) {
+            let dated = row.starts_on.is_some() && one.starts_on.is_some();
+            let words = one.dated(false).words();
+            let verdict = verdict(other).or_else(|| answers.verdict(&keys[other], keys_here));
+            if verdict.is_some_and(|verdict| verdict == CLASH)
+                && !(dated || earlier || past[other] || clashes.contains(&words))
+            {
+                clashes.push(words);
+            }
+        }
         found.push(Stated {
+            clashes,
             keys: keys_here.clone(),
             relation: row.relation.clone(),
             value_key: row.value_key.clone(),
@@ -1342,6 +1758,38 @@ pub(crate) async fn rate(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Keeps that a model said of two lines it was asked about together that they
+/// can't both be true.
+pub(crate) async fn clash(
+    conn: &mut PgConnection,
+    account: Uuid,
+    [(one, page), (other, other_page)]: [(&Line, Uuid); 2],
+    merges: &Merges,
+) -> Result<(), sqlx::Error> {
+    let subject = merges.link(&one.subject);
+    if subject != merges.link(&other.subject)
+        || one.fact.relation != other.fact.relation
+        || one.fact.key == other.fact.key
+    {
+        return Ok(());
+    }
+    let subjects = merges.links(&one.subject);
+    let keys = |line: &Line| {
+        // Those of the kept records, which a pair has in the same order.
+        let keys = subjects.iter();
+        keys.map(|subject| fact_key(account, subject, line.fact.relation, &line.fact.key))
+            .collect()
+    };
+    let pair = Pair {
+        older: keys(one),
+        newer: keys(other),
+        older_page: page,
+        newer_page: other_page,
+        of_person: subject.starts_with("people/"),
+    };
+    rate(conn, account, &pair, CLASH).await
 }
 
 /// The keys and notes of a fact and a newer one, both under the same records in
