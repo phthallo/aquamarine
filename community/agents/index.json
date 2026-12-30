@@ -9,7 +9,7 @@
   { "slug": "question-queue", "name": "Question queue", "kind": "research", "path": "research/question-queue.json", "description": "Lines starting with ? or \"look up\", answered overnight" },
   { "slug": "pre-reading", "name": "Pre-reading", "kind": "research", "path": "research/pre-reading.json", "description": "Linked pages summed up an hour before an event" },
   { "slug": "page-watchers", "name": "Page watchers", "kind": "research", "path": "research/page-watchers.json", "description": "Changes on watched pages, noted in Watching" },
-  { "slug": "kickoff", "name": "Kickoff", "kind": "research", "path": "research/kickoff.json", "description": "A plan, starter tasks and past notes for #project notes" },
+  { "slug": "kickoff", "name": "Kickoff", "kind": "research", "path": "research/kickoff.json", "description": "A plan and starter tasks for new projects and #project notes" },
   { "slug": "reading-digest", "name": "Reading digest", "kind": "research", "path": "research/reading-digest.json", "description": "The week's clips grouped by project, in one note" },
   { "slug": "link-gardener", "name": "Link gardener", "kind": "notes", "path": "notes/link-gardener.json", "description": "Links mentions of other notes, people and projects in changed notes" },
   { "slug": "contradiction-check", "name": "Contradiction check", "kind": "notes", "path": "notes/contradiction-check.json", "description": "Lines whose day has passed or that a newer note settles" },

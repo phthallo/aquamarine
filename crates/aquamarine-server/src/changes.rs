@@ -45,6 +45,9 @@ pub struct Changes {
     added_tags: Vec<(&'static str, Uuid, Uuid)>,
     /// Whether [`calls`] leaves these out.
     uncounted: bool,
+    /// Whether an import in the app makes them, which starts nothing that
+    /// waits for a project made by hand.
+    imported: bool,
 }
 
 /// The session a request signed in with, as `changes.writer_id`,
@@ -196,12 +199,18 @@ impl Changes {
             moved: Vec::new(),
             added_tags: Vec::new(),
             uncounted: false,
+            imported: false,
         }
     }
 
     /// Keeps these changes out of [`calls`].
     pub fn uncounted(&mut self) {
         self.uncounted = true;
+    }
+
+    /// Marks these changes as made by an import in the app.
+    pub fn by_import(&mut self) {
+        self.imported = true;
     }
 
     pub fn made_by_run(&mut self, run: Option<Uuid>) {
@@ -420,9 +429,9 @@ impl Changes {
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
                  origin, client, finished, extension_id, collection, writer_id, \
                  writer_identity_id, writer_scopes, fields, call_id, caller, \
-                 added_tags, run_id) \
+                 added_tags, run_id, imported) \
                  SELECT $1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, r.extension_id), \
-                 COALESCE($10, r.collection), $12, $13, $14, $15, $16, $17, $18, $19 \
+                 COALESCE($10, r.collection), $12, $13, $14, $15, $16, $17, $18, $19, $20 \
                  FROM (SELECT 1) one \
                  LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3 AND r.account_id = $1",
             )
@@ -448,6 +457,7 @@ impl Changes {
             .bind(call.filter(|_| !entry.unchanged).map(|c| &c.client))
             .bind(tagged.then_some(&added_tags))
             .bind(self.run.filter(|_| tagged && agent))
+            .bind(self.imported.then_some(true))
             .execute(&mut *conn)
             .await?;
             events.push_changed(entry.record_type, entry.action, entry.id);

@@ -363,7 +363,8 @@ async fn show(
 
 /// `POST /projects`: placed after every other project, archived ones too.
 /// A repeat of a create with the same client `id` answers the project it
-/// made with 200.
+/// made with 200. `imported: true` says that an import makes it, so that it
+/// starts no workflow.
 async fn create(
     ctx: Ctx<ProjectsController>,
     State(state): State<AppState>,
@@ -379,6 +380,9 @@ async fn create(
         return Ok((StatusCode::OK, Json(project.json(ctx.zone))));
     }
     let mut changes = Changes::new(account);
+    if params.get("imported").and_then(params::boolean) == Some(true) {
+        changes.by_import();
+    }
     let id = id.unwrap_or_else(Uuid::new_v4);
     let project = build(&mut tx, &mut changes, account, id, &params).await?;
     let events = changes.save(&mut tx).await?;
