@@ -171,7 +171,12 @@ const AquamarineApi = {
     const tabs = await ext.tabs.query({ url: `${new URL(server).protocol}//${new URL(server).hostname}/*`, discarded: false });
     for (const tab of tabs) {
       if (tab.url?.split(/[?#]/)[0].replace(/\/$/, "") !== `${server}/${account}/app`) continue;
-      const [ answer ] = await ext.scripting.executeScript({ target: { tabId: tab.id }, func: handOver, args: [ { id, account, url: url ?? null, text: text ?? null } ] }).catch(() => []);
+      const until = Date.now() + HAND_OVER;
+      // A tab that the browser has frozen never answers.
+      const [ answer ] = await Promise.race([
+        ext.scripting.executeScript({ target: { tabId: tab.id }, func: handOver, args: [ { id, account, until, url: url ?? null, text: text ?? null } ] }).catch(() => []),
+        new Promise((resolve) => setTimeout(resolve, HAND_OVER + 500, []))
+      ]);
       if (answer?.result) return { id };
     }
     throw Object.assign(new Error("Notes are encrypted. Open Aquamarine in a tab, then try again."), { code: "no_tab" });
@@ -260,11 +265,13 @@ const AquamarineApi = {
   }
 };
 
+// How long a tab may take to answer.
+const HAND_OVER = 3000;
 // Runs in the Aquamarine tab.
 function handOver(sent) {
   return new Promise((resolve) => {
     addEventListener("message", (event) => { if (event.data?.aquamarineTook === sent.id) resolve(true); });
-    setTimeout(() => resolve(false), 3000);
+    setTimeout(() => resolve(false), sent.until - Date.now());
     postMessage({ aquamarineCapture: sent }, location.origin);
   });
 }

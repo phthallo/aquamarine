@@ -149,7 +149,7 @@ describe("browser extension badge", () => {
     document.getElementById("save-page").click();
     await wait();
     expect(status.textContent).toBe("Saved");
-    expect(handed).toEqual([[2, { id: expect.any(String), account: "a1", url: "https://example.com/a", text: null }]]);
+    expect(handed).toEqual([[2, { id: expect.any(String), account: "a1", until: expect.any(Number), url: "https://example.com/a", text: null }]]);
     // The server is away: the last answer still counts, and no page is kept.
     check = () => { throw new TypeError("Failed to fetch"); };
     await listeners.menu({ menuItemId: "aquamarine-capture", selectionText: "Private words" }, { id: 7, title: "An article", url: "https://example.com/a" });
