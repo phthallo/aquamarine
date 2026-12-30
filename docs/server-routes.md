@@ -1836,6 +1836,7 @@ cap; `routes/attachments.rs` tests cover names, types and headers.
 
 - [x] GET /api/v1/attachments
 - [x] POST /api/v1/attachments
+- [x] PUT /api/v1/attachments/:id/preview
 - [x] GET /api/v1/attachments/:id
 - [x] DELETE /api/v1/attachments/:id
 

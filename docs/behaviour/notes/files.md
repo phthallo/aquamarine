@@ -25,7 +25,7 @@ The header holds the file name and the actions. For a PDF: "Zoom out" and "Zoom 
 ## Videos and sounds
 
 - `![[clip.mp4]]` shows as a card: a video's picture with its length, or a name and a length (`clients/app/src/media_card.ts`). A press loads the whole file, opens it on this device and plays it in the card's place with the browser's own controls (`clients/app/src/ui/media_player.tsx`). Nothing is loaded before that. A file that can't be loaded says "Couldn't open <name>. Try again."
-- The picture, at most 160 px and 4,000 base64 characters, and the length are made on the device that adds the file, before the upload (`clients/app/src/media_preview.ts`). Where notes are encrypted they are sealed with the file's name. A file added before 31 December 2026, by another program or from a format that the browser can't read has none, and shows by name.
+- The picture, at most 160 px and 4,000 base64 characters, and the length are made on the device that adds the file, before the upload (`clients/app/src/media_preview.ts`). They go up after the file, in the body of a request of their own. Where notes are encrypted they are sealed with the file's name. A file added before 31 December 2026, by another program from a format that the browser can't read or on a server from before that date has none, and shows by name.
 - A file that this browser can't play, such as an HEVC video in some browsers, reads "This file can't be played here" with "Download".
 - `<video>` and `<audio>` written in a note's HTML are removed, and a published note reads "File not available" in place of one.
 - The Android app has no full-screen button.

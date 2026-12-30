@@ -395,7 +395,7 @@ export class Attachments {
     const same = list.length === this.byId.size && list.every((a) => {
       const known = this.byId.get(a.id);
       // A new version keeps the id and name but not the bytes.
-      return known?.name === a.name && known.key === a.key && known.content_type === a.content_type && known.sha256 === a.sha256 && known.size === a.size;
+      return known?.name === a.name && known.key === a.key && known.content_type === a.content_type && known.sha256 === a.sha256 && known.size === a.size && known.preview?.picture === a.preview?.picture && known.preview?.seconds === a.preview?.seconds;
     });
     this.plainLeft = this.host.keys().sealing() ? rows.filter((r) => !r.sealed && r.name).length : 0;
     // An earlier run on any device that stopped part way is finished here.
@@ -498,11 +498,14 @@ export class Attachments {
     const raw = randomBytes(KEY_BYTES);
     const body = await encryptFile(raw, plain, aad(account, id));
     switched();
-    const sealed = await keys.seal(id, { name: row.name, content_type: row.content_type, key: encode(raw), sha256, preview: row.preview });
+    const details = { name: row.name, content_type: row.content_type, key: encode(raw), sha256 };
+    const sealed = await keys.seal(id, details);
     switched();
     // `replaces`: the server leaves the plain copy's bytes out of the quota
     // check, so a full workspace can still be encrypted.
-    const made = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version), replaces: row.id }, body, "application/octet-stream");
+    let made = await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version), replaces: row.id }, body, "application/octet-stream");
+    switched();
+    made = await withPreview(api, made, row.preview, { keys, details, body });
     switched();
     const [copy] = await this.opened([made], keys);
     switched();
@@ -567,15 +570,18 @@ export class Attachments {
     const preview = await previewOf(file, attachment.name);
     let row: StoredAttachment;
     if (!attachment.sealed) {
-      row = await api.replaceAttachment(attachment.id, version, { ...preview }, file, type);
+      row = await api.replaceAttachment(attachment.id, version, {}, file, type);
+      row = await withPreview(api, row, preview);
     } else {
       if (!account) throw new Error("No workspace is open.");
       const raw = randomBytes(KEY_BYTES);
       const plain = new Uint8Array(await file.arrayBuffer());
       const sha256 = await digest(plain);
       const body = await encryptFile(raw, plain, aad(account, attachment.id));
-      const sealed = await keys.seal(attachment.id, { name: attachment.name, content_type: type, key: encode(raw), sha256, preview });
+      const details = { name: attachment.name, content_type: type, key: encode(raw), sha256 };
+      const sealed = await keys.seal(attachment.id, details);
       row = await api.replaceAttachment(attachment.id, version, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
+      row = await withPreview(api, row, preview, { keys, details, body });
     }
     const [made] = await this.opened([row], keys);
     if (!made) throw new Error("could not open the uploaded file's details");
@@ -1113,8 +1119,8 @@ export class Attachments {
     };
     const preview = going(await previewOf(file, file.name));
     if (!going(await keys.encrypted())) {
-      const row = going(await api.uploadAttachment(id, { name: upload.name, ...preview }, file, type, watch));
-      return (await this.opened([row]))[0]!;
+      const row = going(await api.uploadAttachment(id, { name: upload.name }, file, type, watch));
+      return (await this.opened([going(await withPreview(api, row, preview))]))[0]!;
     }
     if (!account) throw new Error("No workspace is open.");
     // The server cannot see sealed names, so this device keeps them unique.
@@ -1123,8 +1129,10 @@ export class Attachments {
     const plain = new Uint8Array(going(await file.arrayBuffer()));
     const sha256 = going(await digest(plain));
     const body = going(await encryptFile(raw, plain, aad(account, id)));
-    const sealed = going(await keys.seal(id, { name, content_type: type, key: encode(raw), sha256, preview }));
-    const row = going(await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream", watch));
+    const details = { name, content_type: type, key: encode(raw), sha256 };
+    const sealed = going(await keys.seal(id, details));
+    const sent = going(await api.uploadAttachment(id, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream", watch));
+    const row = going(await withPreview(api, sent, preview, { keys, details, body }));
     // A retry after a lost answer gets the row the first try made, sealed
     // with that try's file key.
     const [made] = going(await this.opened([row], keys));
@@ -1162,6 +1170,22 @@ export class Attachments {
 
 // A video or a sound goes up without one when it can't be made.
 const previewOf = (file: Blob, name: string) => import("./media_preview").then((m) => m.mediaPreview(file, name)).catch(() => undefined);
+
+// `row` with its preview. A server from before previews refuses it, and the
+// file shows by name. `sealed`: the details sealed again with it inside, only
+// while the server has the bytes that their key opens.
+async function withPreview(api: Api, row: StoredAttachment, preview: MediaPreview | undefined, sealed?: { keys: AttachmentKeys; details: object; body: Uint8Array }) {
+  if (!preview) return row;
+  try {
+    if (!sealed) return await api.previewAttachment(row.id, { sha256: row.sha256, ...preview });
+    const sha256 = await digest(sealed.body);
+    if (row.sha256 !== sha256) return row;
+    const { ciphertext, key_version } = await sealed.keys.seal(row.id, { ...sealed.details, preview });
+    return await api.previewAttachment(row.id, { sha256, ciphertext, key_version });
+  } catch {
+    return row;
+  }
+}
 
 async function digest(bytes: Uint8Array) {
   const hash = new Uint8Array(await subtle().digest("SHA-256", new Uint8Array(bytes)));

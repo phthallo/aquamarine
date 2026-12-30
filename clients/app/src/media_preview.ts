@@ -5,8 +5,7 @@ import type { MediaPreview } from "./types";
 import { mediaSeconds } from "./ui/media_seconds";
 
 const SIDE = 160;
-// In base64. It goes up in the address with the file's name, and many proxies
-// refuse an address over 8 KB.
+// In base64, as every list of the workspace's files holds it.
 const PICTURE_MAX = 4000;
 // The upload waits this long at most.
 const WAIT = 5000;

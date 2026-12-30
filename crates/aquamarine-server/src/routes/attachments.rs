@@ -10,7 +10,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde::Deserialize;
@@ -55,6 +55,7 @@ pub fn router() -> Router<AppState> {
                 .delete(destroy)
                 .layer(DefaultBodyLimit::disable()),
         )
+        .route("/attachments/{id}/preview", put(set_preview))
         .route("/attachments/{id}/versions", get(versions))
         .route("/attachments/{id}/versions/{version_id}", get(show_version))
         .route(
@@ -74,7 +75,7 @@ const VERSION_COLUMNS: &str = "id, content_type, size, sha256, sealed, key_versi
                                created_by, saved_at, created_at";
 
 const MAX_NAME_CHARS: usize = 200;
-/// In base64. An upload sends it in its address.
+/// In base64.
 const MAX_PICTURE_BYTES: usize = 8 * 1024;
 const OCTET_STREAM: &str = "application/octet-stream";
 
@@ -244,8 +245,6 @@ struct Upload {
     name: Option<String>,
     ciphertext: Option<String>,
     key_version: Option<i32>,
-    seconds: Option<f64>,
-    picture: Option<String>,
     replaces: Option<String>,
 }
 
@@ -351,11 +350,6 @@ async fn create(
             }
         }
     };
-    let preview = preview(
-        upload.seconds,
-        upload.picture.as_deref(),
-        upload.ciphertext.is_some(),
-    )?;
     drop(conn);
 
     let stored = match files
@@ -367,7 +361,7 @@ async fn create(
         Err(PutError::Body) => return Err(params::bad_request()),
         Err(PutError::Store(e)) => return Err(store_error(e)),
     };
-    let saved = save(&state, &ctx, id, &kind, preview.as_ref(), &stored, replaces).await;
+    let saved = save(&state, &ctx, id, &kind, &stored, replaces).await;
     // Gone already when it was promoted.
     let _ = files.discard(&stored).await;
     let row = saved?;
@@ -390,7 +384,6 @@ async fn save(
     ctx: &AttachmentCtx,
     id: Uuid,
     kind: &Kind,
-    preview: Option<&Value>,
     stored: &crate::files::Upload,
     replaces: Option<Uuid>,
 ) -> Result<PgRow, ApiError> {
@@ -447,7 +440,7 @@ async fn save(
         .await?
         .ok_or_else(taken_id)?,
         Kind::Plain { name, content_type } => {
-            insert_plain(&mut tx, ctx, id, name, content_type, preview, stored).await?
+            insert_plain(&mut tx, ctx, id, name, content_type, size, &stored.sha256).await?
         }
     };
     let mut changes = Changes::new(account);
@@ -466,11 +459,10 @@ async fn insert_plain(
     id: Uuid,
     name: &str,
     content_type: &str,
-    preview: Option<&Value>,
-    stored: &crate::files::Upload,
+    size: i64,
+    sha256: &str,
 ) -> Result<PgRow, ApiError> {
     let account = ctx.account.id;
-    let size = i64::try_from(stored.size).map_err(|_| params::bad_request())?;
     // Names are unique per workspace, so two uploads with one name wait
     // for each other here.
     advisory_lock(tx, format!("attachment-names:{account}")).await?;
@@ -483,7 +475,7 @@ async fn insert_plain(
     let name = free_name(name, |candidate| taken.contains(&candidate.to_lowercase()));
     sqlx::query(&format!(
         "INSERT INTO attachments (id, account_id, name, content_type, size, sha256, sealed, \
-         created_by, created_at, preview) VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8, $9) \
+         created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8) \
          ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
     ))
     .bind(id)
@@ -491,10 +483,9 @@ async fn insert_plain(
     .bind(&name)
     .bind(content_type)
     .bind(size)
-    .bind(&stored.sha256)
+    .bind(sha256)
     .bind(ctx.user.id)
     .bind(time::now())
-    .bind(preview)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(taken_id)
@@ -505,8 +496,6 @@ struct NewVersion {
     version: Option<String>,
     ciphertext: Option<String>,
     key_version: Option<i32>,
-    seconds: Option<f64>,
-    picture: Option<String>,
 }
 
 /// `seconds` and `picture`, a base64 JPEG: the length and look of a video or a
@@ -535,6 +524,68 @@ fn preview(
         kept["picture"] = json!(picture);
     }
     Ok(Some(kept))
+}
+
+#[derive(Deserialize)]
+struct NewPreview {
+    sha256: String,
+    seconds: Option<f64>,
+    picture: Option<String>,
+    ciphertext: Option<String>,
+    key_version: Option<i32>,
+}
+
+/// `PUT /attachments/:id/preview`: the length and look of the bytes with this
+/// `sha256`, sent in the body, as proxies log addresses. For a sealed file,
+/// `ciphertext` and `key_version`: its details sealed again with them inside.
+/// 404 when the file holds other bytes by now, whose key would be another.
+async fn set_preview(
+    ctx: AttachmentCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    axum::Json(new): axum::Json<NewPreview>,
+) -> Result<Response, ApiError> {
+    let account = ctx.account.id;
+    let id = path_id(&id)?;
+    let ciphertext = new.ciphertext.as_deref();
+    let kept = preview(new.seconds, new.picture.as_deref(), ciphertext.is_some())?;
+    let mut tx = state.pool.begin().await?;
+    if let Some(ciphertext) = ciphertext {
+        let version = new.key_version.ok_or_else(params::bad_request)?;
+        let current = sealed::current_version(&mut tx, account, "pages").await?;
+        if let Some(problem) = sealed::ciphertext_problem("pages", current, ciphertext, version)? {
+            return Err(params::invalid(&[problem]));
+        }
+    }
+    sealed::match_current_key(
+        &mut tx,
+        account,
+        "pages",
+        ciphertext,
+        new.key_version,
+        false,
+    )
+    .await?;
+    let row = sqlx::query(&format!(
+        "UPDATE attachments SET preview = $4, ciphertext = $5, key_version = $6 \
+         WHERE account_id = $1 AND id = $2 AND sha256 = $3 AND sealed = ($5 IS NOT NULL) \
+         RETURNING {COLUMNS}"
+    ))
+    .bind(account)
+    .bind(id)
+    .bind(&new.sha256)
+    .bind(kept)
+    .bind(ciphertext)
+    .bind(ciphertext.and(new.key_version))
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let mut changes = Changes::new(account);
+    changes.updated("Attachment", id);
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(axum::Json(json(&row, ctx.zone)?).into_response())
 }
 
 /// The `version=<uuid>` the device names, so a retry after a lost answer
@@ -631,11 +682,6 @@ async fn replace(
             check_quota(used, size, files.workspace_bytes)?;
         }
     }
-    let preview = preview(
-        upload.seconds,
-        upload.picture.as_deref(),
-        upload.ciphertext.is_some(),
-    )?;
     drop(conn);
 
     let stored = match files
@@ -647,7 +693,7 @@ async fn replace(
         Err(PutError::Body) => return Err(params::bad_request()),
         Err(PutError::Store(e)) => return Err(store_error(e)),
     };
-    let saved = save_version(&state, &ctx, id, version, &kind, preview.as_ref(), &stored).await;
+    let saved = save_version(&state, &ctx, id, version, &kind, &stored).await;
     let _ = files.discard(&stored).await;
     let (row, dropped) = saved?;
     delete_unheld(&state, account, &dropped).await;
@@ -693,7 +739,6 @@ async fn save_version(
     id: Uuid,
     version: Uuid,
     kind: &Kind,
-    preview: Option<&Value>,
     stored: &crate::files::Upload,
 ) -> Result<(PgRow, Vec<String>), ApiError> {
     let account = ctx.account.id;
@@ -737,7 +782,7 @@ async fn save_version(
     keep_version(&mut tx, id, version, now).await?;
     let row = sqlx::query(&format!(
         "UPDATE attachments SET content_type = $2, size = $3, sha256 = $4, ciphertext = $5, \
-         key_version = $6, created_by = $7, replaced_at = $8, preview = $9 WHERE id = $1 RETURNING {COLUMNS}"
+         key_version = $6, created_by = $7, replaced_at = $8, preview = NULL WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(id)
     .bind(content_type)
@@ -747,7 +792,6 @@ async fn save_version(
     .bind(key_version)
     .bind(ctx.user.id)
     .bind(now)
-    .bind(preview)
     .fetch_one(&mut *tx)
     .await?;
     let dropped = prune_versions(&mut tx, id).await?;
