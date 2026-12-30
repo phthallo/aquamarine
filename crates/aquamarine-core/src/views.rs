@@ -129,6 +129,16 @@ impl TaskFilter {
         }
     }
 
+    /// The first and last day that pass at `clock`, blank for an open end.
+    pub fn days(&self, clock: &Clock) -> (String, String) {
+        if self.when.is_empty() {
+            return (self.from.clone(), self.to.clone());
+        }
+        let (from, to) = clock.days(&self.when);
+        let text = |day: Option<NaiveDate>| day.map_or(String::new(), |d| d.to_string());
+        (text(from), text(to))
+    }
+
     /// Whether `task` passes at `clock`. `day` is the task's day in the
     /// workspace's zone: the day it is scheduled for, else the day it is due.
     pub fn matches(&self, task: &Task, day: Option<&str>, clock: &Clock) -> bool {
@@ -162,13 +172,7 @@ impl TaskFilter {
         if self.made_by == "agents" && task.created_by.as_deref().is_none_or(str::is_empty) {
             return false;
         }
-        let (from, to) = if self.when.is_empty() {
-            (self.from.clone(), self.to.clone())
-        } else {
-            let (from, to) = clock.days(&self.when);
-            let text = |day: Option<NaiveDate>| day.map_or(String::new(), |d| d.to_string());
-            (text(from), text(to))
-        };
+        let (from, to) = self.days(clock);
         if !from.is_empty() || !to.is_empty() {
             let day = if self.by == "due" {
                 task.due_on.as_deref()
