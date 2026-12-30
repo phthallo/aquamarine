@@ -48,6 +48,8 @@ pub struct Changes {
     /// Whether an import in the app makes them, which starts nothing that
     /// waits for a project made by hand.
     imported: bool,
+    /// Whether they take back a change of the app's own AI.
+    undo: bool,
 }
 
 /// The session a request signed in with, as `changes.writer_id`,
@@ -60,6 +62,9 @@ pub struct Writer {
     pub id: Uuid,
     pub identity: Uuid,
     pub scopes: Option<Vec<String>>,
+    /// Whether it is the app's own session (`Session::app`), which a token with
+    /// every scope isn't.
+    pub app: bool,
     pub call: Option<Call>,
 }
 
@@ -202,6 +207,7 @@ impl Changes {
             added_tags: Vec::new(),
             uncounted: false,
             imported: false,
+            undo: false,
         }
     }
 
@@ -251,6 +257,19 @@ impl Changes {
     /// capture or workflow run, or the undo of one of its changes.
     pub fn by_agent(&mut self) {
         self.origin = Some("agent");
+    }
+
+    /// Marks these changes as the undo of one that the app's own AI made.
+    pub fn by_undo(&mut self) {
+        self.by_agent();
+        self.undo = true;
+    }
+
+    /// Whether the member makes these in the app, or in a service that they
+    /// connected: only they close work that an agent finished for them.
+    pub(crate) fn by_member(&self) -> bool {
+        let app = current_writer().is_some_and(|w| w.app) && current_made_for().is_none();
+        self.origin == Some("sync") || app && (self.origin.is_none() || self.undo)
     }
 
     /// Marks these changes as made by the MCP client of this name.

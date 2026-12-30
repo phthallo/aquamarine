@@ -45,6 +45,19 @@ pub const CASES: &[Case] = &[
     case("channels/a-given-task-is-kept-two-hours", given_not_taken),
     case("channels/a-given-task-wakes-its-agent", given_heard),
     case("channels/a-narrower-sign-in-does-not-lead", narrow_lead),
+    case(
+        "channels/only-the-member-closes-checked-work",
+        member_closes,
+    ),
+    case("channels/a-finish-and-a-close-at-once", finish_at_once),
+    case("channels/a-check-fails-twice", fails_twice),
+    case("channels/who-may-check", who_checks),
+    case("channels/a-checker-that-never-answers", never_checked),
+    case(
+        "channels/a-task-moved-while-it-is-checked",
+        moved_while_checked,
+    ),
+    case("channels/a-reassigned-task-is-not-taken", reassigned),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -1460,4 +1473,468 @@ fn narrow_lead(env: &Env) -> Outcome {
     }
     let writer = only("write:tasks")?;
     refused(&ws, &writer, LEAD, led.give(), "may not read tasks")
+}
+
+impl Led {
+    /// Doer finishes the task, which Lead checks.
+    fn finish(&self, ws: &Workspace) -> Outcome {
+        let claim = tool(ws, &self.doer, "tasks_claim", self.claim())?["claim"].clone();
+        let finish = json!({ "action": "finish", "claim": claim, "session": "a" });
+        for _ in 0..2 {
+            let done = tool(ws, &self.doer, "tasks_claim", finish.clone())?;
+            if done["checked_by"] != json!("Lead/lead") {
+                return Err(format!("the finish answered {}", excerpt(&done)));
+            }
+        }
+        Ok(())
+    }
+
+    fn check(&self, ok: bool) -> Value {
+        json!({ "action": "check", "task": self.task, "session": "lead", "ok": ok,
+            "text": "The path" })
+    }
+
+    fn state(&self, ws: &Workspace) -> Result<(String, String), String> {
+        ws.env
+            .scalar(
+                sqlx::query_scalar(
+                    "SELECT (b.state, t.status)::text FROM task_briefs b JOIN tasks t \
+                 ON t.id = b.task_id WHERE t.id = $1::uuid ORDER BY b.created_at DESC LIMIT 1",
+                )
+                .bind(self.task.clone()),
+            )
+            .map(|row: String| {
+                let row = row.trim_matches(['(', ')']).to_string();
+                let (state, status) = row.split_once(',').unwrap_or_default();
+                (state.to_string(), status.to_string())
+            })
+    }
+
+    fn is(&self, ws: &Workspace, state: &str, status: &str) -> Outcome {
+        let now = self.state(ws)?;
+        if now == (state.to_string(), status.to_string()) {
+            return Ok(());
+        }
+        Err(format!("expected {state} and {status}, got {now:?}"))
+    }
+
+    /// The member's route for the newest check.
+    fn card(&self, ws: &Workspace) -> Result<(String, i64), String> {
+        let id: Uuid = ws.env.scalar(
+            sqlx::query_scalar(
+                "SELECT c.id FROM task_checks c JOIN task_briefs b ON b.id = c.brief_id \
+                 WHERE b.task_id = $1::uuid ORDER BY c.asked_at DESC LIMIT 1",
+            )
+            .bind(self.task.clone()),
+        )?;
+        let version = ws.env.scalar(
+            sqlx::query_scalar(
+                "SELECT b.version FROM task_checks c JOIN task_briefs b ON b.id = c.brief_id \
+                 WHERE c.id = $1",
+            )
+            .bind(id),
+        )?;
+        Ok((format!("/channels/checks/{id}"), version))
+    }
+}
+
+/// While finished work is checked and while it waits for the member, no token and
+/// no other member closes it, moves it away or deletes it. The member does it once,
+/// also when it is sent twice, and a repeating task then makes one next task.
+fn member_closes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let path = format!("/tasks/{}", led.task);
+    let repeats = json!({ "recurrence": "daily", "due_on": "2027-01-11" });
+    ws.made("PATCH", &path, repeats)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    led.finish(&ws)?;
+    let shed = ws.create("/projects", json!({ "name": "Shed" }))?;
+    // With every scope, and no session of the app.
+    let full = env.session(ws.identity_id, None, None)?;
+    env.exec(
+        sqlx::query("UPDATE sessions SET interactive = false WHERE token = $1")
+            .bind(token_digest(&full)),
+    )?;
+    let account = ws.account();
+    let nobody = || -> Outcome {
+        for token in [&led.doer, &led.lead, &full] {
+            for (name, args) in [
+                ("tasks_complete", json!({ "id": led.task, "anyway": true })),
+                (
+                    "tasks_update",
+                    json!({ "id": led.task, "status": "wont_do" }),
+                ),
+                (
+                    "tasks_update",
+                    json!({ "id": led.task, "project_id": shed }),
+                ),
+            ] {
+                refused(&ws, token, name, args, "waits for the person")?;
+            }
+            let ids = json!({ "ids": [led.task], "board_column": 3 });
+            for (method, path, body) in [
+                ("POST", format!("{path}/complete"), json!({})),
+                ("POST", format!("{path}/wont_do"), json!({})),
+                ("PATCH", path.clone(), json!({ "project_id": null })),
+                ("PATCH", path.clone(), json!({ "assignee_id": ws.user_id })),
+                ("DELETE", path.clone(), json!({})),
+                ("POST", "/tasks/reorder".into(), ids),
+            ] {
+                let body = aquamarine_contract::Body::Json(&body);
+                env.call(method, &path, Some(token), Some(&account), body)?
+                    .status(422)
+                    .map_err(|e| format!("{method} {path}: {e}"))?;
+            }
+        }
+        let garden = format!("/projects/{}", led.garden);
+        for (method, path) in [
+            ("POST", format!("{garden}/archive")),
+            ("DELETE", garden.clone()),
+        ] {
+            let none = aquamarine_contract::Body::None;
+            env.call(method, &path, Some(&full), Some(&account), none)?
+                .status(422)?;
+        }
+        Ok(())
+    };
+    nobody()?;
+    led.is(&ws, "checking", "inbox")?;
+    for _ in 0..2 {
+        let passed = tool(&ws, &led.lead, "tasks_claim", led.check(true))?;
+        if passed["to_member"] != json!(true) {
+            return Err(format!("the check answered {}", excerpt(&passed)));
+        }
+    }
+    nobody()?;
+    led.is(&ws, "yours", "inbox")?;
+
+    let (card, version) = led.card(&ws)?;
+    let done = json!({ "done": true, "version": version, "request_id": "done" });
+    let (_, lee, _, theirs) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    for token in [&theirs, &full, &led.lead] {
+        let body = aquamarine_contract::Body::Json(&done);
+        env.call("POST", &card, Some(token), Some(&account), body)?
+            .status(403)?;
+    }
+    let next = || -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM tasks WHERE spawned_from_id = $1::uuid")
+                .bind(led.task.clone()),
+        )
+    };
+    ws.post(&card, done.clone())?
+        .same("/state", json!("ended"))?;
+    ws.delete(&card)?.same("/state", json!("yours"))?;
+    led.is(&ws, "yours", "inbox")?;
+    // The first request, late.
+    ws.post(&card, done)?.same("/state", json!("yours"))?;
+    if next()? != 0 {
+        return Err("the undone task left its next one".into());
+    }
+    let (_, version) = led.card(&ws)?;
+    for request in ["again", "again", "another"] {
+        let done = json!({ "done": true, "version": version, "request_id": request });
+        ws.post(&card, done)?.same("/state", json!("ended"))?;
+    }
+    led.is(&ws, "ended", "done")?;
+    match next()? {
+        1 => Ok(()),
+        n => Err(format!("{n} next tasks")),
+    }
+}
+
+/// With another agent that completes the task at the same moment as its finish and
+/// as the verdict, the work is closed before the finish or waits.
+fn finish_at_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let other = app(env, ws.identity_id, "Other")?;
+    for round in 0..12 {
+        let task = json!({ "title": "Weed", "project_id": led.garden, "board_column": 0 });
+        let task = ws.create("/tasks", task)?;
+        let led = Led {
+            task: task.clone(),
+            garden: led.garden.clone(),
+            from: led.from.clone(),
+            lead: led.lead.clone(),
+            doer: led.doer.clone(),
+        };
+        tool(&ws, &led.lead, LEAD, led.give())?;
+        let verdict = round % 2 == 1;
+        let (token, args) = if verdict {
+            led.finish(&ws)?;
+            (&led.lead, led.check(true))
+        } else {
+            let claim = tool(&ws, &led.doer, "tasks_claim", led.claim())?["claim"].clone();
+            let finish = json!({ "action": "finish", "claim": claim, "session": "a" });
+            (&led.doer, finish)
+        };
+        let gate = std::sync::Barrier::new(2);
+        let account = ws.account();
+        let (closed, stepped) = std::thread::scope(|scope| {
+            let close = scope.spawn(|| -> Result<bool, String> {
+                let env = Env::from_env()?.ok_or("no server")?;
+                let path = format!("/tasks/{task}/complete");
+                gate.wait();
+                let none = aquamarine_contract::Body::None;
+                let resp = env.call("POST", &path, Some(&other), Some(&account), none)?;
+                match resp.status(200) {
+                    Ok(()) => Ok(true),
+                    Err(_) => resp.status(422).map(|()| false),
+                }
+            });
+            gate.wait();
+            let stepped = call(&ws, token, "tasks_claim", args);
+            let closed = close.join().map_err(|_| "the close panicked")??;
+            Ok::<_, String>((closed, answered(&stepped?).is_ok()))
+        })?;
+        if closed == stepped || verdict && closed {
+            return Err(format!("round {round}: closed {closed}, step {stepped}"));
+        }
+        match (closed, verdict) {
+            (true, _) => led.is(&ws, "ended", "done")?,
+            (_, true) => led.is(&ws, "yours", "inbox")?,
+            _ => led.is(&ws, "checking", "inbox")?,
+        }
+    }
+    Ok(())
+}
+
+/// The first failed check gives the task back to the session that did it, with what
+/// is wrong. The second goes to the member, who can send the work back.
+fn fails_twice(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    led.finish(&ws)?;
+    let path = format!("/tasks/{}", led.task);
+    ws.made("PATCH", &path, json!({ "notes": "Also the path" }))?;
+    let fails = || led.check(false);
+    refused(&ws, &led.lead, "tasks_claim", fails(), "finished: notes")?;
+    let resp = call(&ws, &led.lead, "tasks_claim", fails())?;
+    let text = resp.at("/result/content/0/text").as_str().unwrap_or("");
+    let version = text.split('"').nth(1).ok_or("no task_version")?.to_string();
+    let fails = with(fails(), json!({ "task_version": version }));
+    for _ in 0..2 {
+        let failed = tool(&ws, &led.lead, "tasks_claim", fails.clone())?;
+        if failed["back_to"] != json!("Doer/a") {
+            return Err(format!("the check answered {}", excerpt(&failed)));
+        }
+    }
+    led.is(&ws, "given", "inbox")?;
+    let wait = |session: &str| {
+        let args = json!({ "session": session, "seconds": 1 });
+        tool(&ws, &led.doer, "channel_wait", args)
+    };
+    let heard = wait("a")?;
+    if heard["your_tasks"][0]["wrong"] != json!("The path") {
+        return Err(format!("the agent heard {}", excerpt(&heard)));
+    }
+    if wait("a")?["your_tasks"] != json!([]) || wait("b")?["your_tasks"] != json!([]) {
+        return Err("the agent heard it twice, or in another session".into());
+    }
+    let other = with(led.claim(), json!({ "session": "b" }));
+    refused(&ws, &led.doer, "tasks_claim", other, "Nothing was changed")?;
+
+    led.finish(&ws)?;
+    refused(&ws, &led.lead, "tasks_claim", led.check(false), "recommend")?;
+    let second = with(led.check(false), json!({ "recommend": "Do it by hand" }));
+    for _ in 0..2 {
+        tool(&ws, &led.lead, "tasks_claim", second.clone())?;
+    }
+    led.is(&ws, "yours", "inbox")?;
+    let (card, version) = led.card(&ws)?;
+    let before = stored(&ws)?;
+    let back = json!({ "text": "Only the beds", "version": version, "request_id": "back" });
+    for _ in 0..2 {
+        ws.post(&card, back.clone())?
+            .same("/why", json!("failed"))?;
+    }
+    ws.delete(&card)?.same("/state", json!("yours"))?;
+    if stored(&ws)? != before {
+        return Err("the undone message is still there".into());
+    }
+    let (_, version) = led.card(&ws)?;
+    let back = with(back, json!({ "version": version, "request_id": "back 2" }));
+    ws.post(&card, back)?.ok()?;
+    let claimed = tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    if claimed["brief"]["your_member_said"] != json!("Only the beds") {
+        return Err(format!("the claim has {}", excerpt(&claimed)));
+    }
+    ws.delete(&card)?.status(409)?;
+    led.finish(&ws)?;
+    let first = with(led.check(false), json!({ "text": "The beds" }));
+    let failed = tool(&ws, &led.lead, "tasks_claim", first)?;
+    if failed["round"] != json!(1) {
+        return Err(format!("the new check answered {}", excerpt(&failed)));
+    }
+    Ok(())
+}
+
+/// Neither the session that did the work, nor another member's agent, nor one that
+/// may do more by now ends a check. Without another agent the member has the work.
+fn who_checks(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let checker = app(env, ws.identity_id, "Checker")?;
+    let (identity, lee, _, _) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let theirs = app(env, identity, "Checker")?;
+    let grow = |scope: &str| {
+        env.exec(
+            sqlx::query("UPDATE sessions SET scopes = $2 WHERE token = $1")
+                .bind(token_digest(&checker))
+                .bind(vec!["read:tasks", "write:tasks", scope]),
+        )
+    };
+    let same = with(led.give(), json!({ "checker": "Doer" }));
+    refused(&ws, &led.lead, LEAD, same, "must be another agent")?;
+    let named = with(led.give(), json!({ "checker": "Checker" }));
+    grow("write:notes")?;
+    refused(
+        &ws,
+        &led.lead,
+        LEAD,
+        named.clone(),
+        "Checker can change notes",
+    )?;
+    grow("suggest:tasks")?;
+    tool(&ws, &led.lead, LEAD, named)?;
+    let claim = tool(&ws, &led.doer, "tasks_claim", led.claim())?["claim"].clone();
+    let finish = json!({ "action": "finish", "claim": claim, "session": "a" });
+    let done = tool(&ws, &led.doer, "tasks_claim", finish.clone())?;
+    if done["checked_by"] != json!("Checker") {
+        return Err(format!("the finish answered {}", excerpt(&done)));
+    }
+    let pass = |session: &str| with(led.check(true), json!({ "session": session }));
+    for (token, session) in [(&led.doer, "a"), (&led.lead, "lead"), (&theirs, "x")] {
+        refused(
+            &ws,
+            token,
+            "tasks_claim",
+            pass(session),
+            "waits for your check",
+        )?;
+    }
+    let claim = with(led.claim(), json!({ "session": "x" }));
+    refused(&ws, &checker, "tasks_claim", claim, "is being checked")?;
+    refused(&ws, &led.lead, LEAD, led.give(), "is being checked")?;
+    let wait = json!({ "session": "x", "seconds": 1 });
+    let heard = tool(&ws, &checker, "channel_wait", wait)?;
+    if heard["your_tasks"][0]["check"]["goal"] != json!("No weeds") {
+        return Err(format!("the checker heard {}", excerpt(&heard)));
+    }
+    grow("write:notes")?;
+    refused(&ws, &checker, "tasks_claim", pass("x"), "change notes")?;
+    led.is(&ws, "yours", "inbox")?;
+
+    // The orchestrator did the work itself, in its only session.
+    let task = json!({ "title": "Dig", "project_id": led.garden, "board_column": 0 });
+    let own = Led {
+        task: ws.create("/tasks", task)?,
+        ..led
+    };
+    let give = with(own.give(), json!({ "agent": "Lead" }));
+    tool(&ws, &own.lead, LEAD, give)?;
+    let claim = with(own.claim(), json!({ "session": "lead" }));
+    let claim = tool(&ws, &own.lead, "tasks_claim", claim)?["claim"].clone();
+    let finish = json!({ "action": "finish", "claim": claim, "session": "lead" });
+    let done = tool(&ws, &own.lead, "tasks_claim", finish)?;
+    if !done["checked_by"].is_null() {
+        return Err(format!("the finish answered {}", excerpt(&done)));
+    }
+    refused(
+        &ws,
+        &own.lead,
+        "tasks_claim",
+        own.check(true),
+        "waits for your check",
+    )?;
+    own.is(&ws, "yours", "inbox")
+}
+
+/// Work whose checker says nothing for two hours, or is signed out, waits for the
+/// member.
+fn never_checked(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    led.finish(&ws)?;
+    let look = || super::run_job(env, "WorkflowsDueJob", json!({}));
+    look()?;
+    led.is(&ws, "checking", "inbox")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE channel_messages SET created_at = created_at - interval '2 hours' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE task_checks c SET asked_at = asked_at - interval '2 hours' \
+             FROM task_briefs b WHERE b.id = c.brief_id AND b.account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    look()?;
+    led.is(&ws, "yours", "inbox")?;
+    refused(
+        &ws,
+        &led.lead,
+        "tasks_claim",
+        led.check(true),
+        "waits for your check",
+    )?;
+    let (card, version) = led.card(&ws)?;
+    let back = json!({ "text": "Again", "version": version, "request_id": "back" });
+    ws.post(&card, back)?.same("/why", json!("silent"))?;
+    led.finish(&ws)?;
+    env.exec(sqlx::query("DELETE FROM sessions WHERE token = $1").bind(token_digest(&led.lead)))?;
+    look()?;
+    led.is(&ws, "yours", "inbox")
+}
+
+/// The member can move a task on the Board while it is checked. It stays there, the
+/// verdict changes nothing, and both agents hear it once.
+fn moved_while_checked(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    led.finish(&ws)?;
+    let path = format!("/tasks/{}", led.task);
+    ws.made("PATCH", &path, json!({ "board_column": 1 }))?;
+    let pass = led.check(true);
+    refused(&ws, &led.lead, "tasks_claim", pass, "waits for your check")?;
+    ws.get(&path)?.same("/board_column", json!(1))?;
+    led.is(&ws, "ended", "inbox")?;
+    for (token, session) in [(&led.lead, "lead"), (&led.doer, "a")] {
+        let args = || json!({ "session": session, "seconds": 1 });
+        let heard = tool(&ws, token, "channel_wait", args())?;
+        if heard["your_tasks"][0]["why"] != json!("someone moved the task") {
+            return Err(format!("{session} heard {}", excerpt(&heard)));
+        }
+        if tool(&ws, token, "channel_wait", args())?["your_tasks"] != json!([]) {
+            return Err(format!("{session} heard it twice"));
+        }
+    }
+    Ok(())
+}
+
+/// A given task that nobody took can't be taken once a member assigned it to
+/// somebody else.
+fn reassigned(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let (_, lee, _, _) = env.identity("lee", Some("Lee"))?;
+    let lee = lee.ok_or("no user")?;
+    env.member(ws.account_id, lee, 0)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    let path = format!("/tasks/{}", led.task);
+    let to_lee = json!({ "assignee_id": lee, "board_column": 1 });
+    ws.made("PATCH", &path, to_lee)?;
+    let claim = led.claim();
+    refused(&ws, &led.doer, "tasks_claim", claim, "somebody else")
 }
