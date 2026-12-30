@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::LazyLock;
+use std::thread::LocalKey;
 
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
@@ -305,23 +306,34 @@ fn goes_on(before: &str) -> bool {
             .is_some_and(|c| c.is_alphanumeric() || c == ',')
 }
 
+type Texts = RefCell<HashMap<String, Rc<Vec<Word>>>>;
 thread_local! {
     /// The layer asks about every suggestion against every dismissal on each
     /// keystroke, so a text is read once.
-    static READ: RefCell<HashMap<String, Rc<Vec<Word>>>> = RefCell::default();
+    static READ: Texts = RefCell::default();
+    static BARE: Texts = RefCell::default();
 }
-const KEPT_TEXTS: usize = 2_000;
+/// More than the refusals that a proposal is held against have.
+const KEPT_TEXTS: usize = 10_000;
 
 fn words(text: &str) -> Rc<Vec<Word>> {
-    if let Some(found) = READ.with_borrow(|read| read.get(text).cloned()) {
+    kept(&READ, text, read_words)
+}
+
+fn kept(
+    texts: &'static LocalKey<Texts>,
+    text: &str,
+    read: impl Fn(&str) -> Vec<Word>,
+) -> Rc<Vec<Word>> {
+    if let Some(found) = texts.with_borrow(|texts| texts.get(text).cloned()) {
         return found;
     }
-    let found = Rc::new(read_words(text));
-    READ.with_borrow_mut(|read| {
-        if read.len() >= KEPT_TEXTS {
-            read.clear();
+    let found = Rc::new(read(text));
+    texts.with_borrow_mut(|texts| {
+        if texts.len() >= KEPT_TEXTS {
+            texts.clear();
         }
-        read.insert(text.to_string(), found.clone());
+        texts.insert(text.to_string(), found.clone());
     });
     found
 }
@@ -422,17 +434,12 @@ fn unmarked(text: &str) -> String {
         .collect()
 }
 
-/// Whether a title says the same as one that was refused somewhere else, where
-/// no sentence says that it is the same thing: small words, plurals and order
-/// aside, one word in five may be added or left out, but no word may stand for
-/// another, and no name, day or number may be new.
-pub fn says_same(old: &str, new: &str) -> bool {
-    let bare = |text: &str| -> Vec<Word> {
+/// The words of a title that say what it is about, each once.
+fn bare(text: &str) -> Rc<Vec<Word>> {
+    kept(&BARE, text, |text| {
         let mut out: Vec<Word> = Vec::new();
-        for w in words(&unmarked(text))
-            .iter()
-            .filter(|w| !w.time && !w.filler)
-        {
+        let all = words(&unmarked(text));
+        for w in all.iter().filter(|w| !w.time && !w.filler) {
             let word = w.word.trim_end_matches(':');
             if !FILLER.contains(word) && !out.iter().any(|other| other.word == word) {
                 out.push(Word {
@@ -442,7 +449,14 @@ pub fn says_same(old: &str, new: &str) -> bool {
             }
         }
         out
-    };
+    })
+}
+
+/// Whether a title says the same as one that was refused somewhere else, where
+/// no sentence says that it is the same thing: small words, plurals and order
+/// aside, one word in five may be added or left out, but no word may stand for
+/// another, and no name, day or number may be new.
+pub fn says_same(old: &str, new: &str) -> bool {
     let (a, b) = (bare(old), bare(new));
     if a.is_empty() || b.is_empty() {
         let whole = |text: &str| unmarked(text).trim().to_lowercase();
@@ -757,7 +771,7 @@ pub fn same_value(a: &Value, b: &Value) -> bool {
     };
     let (one, other) = (of(a), of(b));
     one.to_lowercase() == other.to_lowercase()
-        || plain(&one).len().min(plain(&other).len()) > 2
+        || bare(&one).len().min(bare(&other).len()) > 2
             && says_same(&one, &other)
             && !adds_time(&one, &other)
 }

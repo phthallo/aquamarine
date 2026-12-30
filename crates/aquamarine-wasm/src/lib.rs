@@ -10,6 +10,9 @@
 //! out are UTF-16 code units, as JavaScript strings count.
 mod export;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use aquamarine_core::api::crash;
 use aquamarine_core::corrections;
 use aquamarine_core::dates::{
@@ -342,19 +345,32 @@ pub fn daily_notes_on(query: &str, order: &str, titles: &str) -> Vec<u32> {
         .collect()
 }
 
+type Refusals = (String, Rc<Vec<corrections::Refused>>);
+thread_local! {
+    /// The lists of the last question, which the next one mostly has too.
+    static REFUSALS: RefCell<[Refusals; 2]> = RefCell::default();
+}
+
 /// `corrections::refused` for suggest_subject.ts, all but the last as JSON:
 /// the refusals of the note and those elsewhere, the suggestion, and the
 /// texts of the note beside it. What can't be read was not refused.
 #[wasm_bindgen]
 pub fn correction_refused(rows: &str, elsewhere: &str, proposed: &str, others: &str) -> bool {
-    let list = |text: &str| -> Vec<corrections::Refused> {
-        serde_json::from_str(text).unwrap_or_default()
-    };
     let Ok(proposed) = serde_json::from_str(proposed) else {
         return false;
     };
     let others: Vec<String> = serde_json::from_str(others).unwrap_or_default();
-    corrections::refused(&list(rows), &list(elsewhere), &proposed, &others)
+    let read = |place: usize, text: &str| {
+        REFUSALS.with_borrow_mut(|kept| {
+            let (of, list) = &mut kept[place];
+            if of != text {
+                *list = Rc::new(serde_json::from_str(text).unwrap_or_default());
+                *of = text.to_string();
+            }
+            list.clone()
+        })
+    };
+    corrections::refused(&read(0, rows), &read(1, elsewhere), &proposed, &others)
 }
 
 /// `corrections::asks_for` for sealed_corrections.ts, with the proposal as JSON.
