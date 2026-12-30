@@ -2,7 +2,7 @@
 
 ## Summary
 
-Three standing agents in `community/agents/dev/`. Two follow the draft pull requests that the coding runner opens for tasks ([code changes on a runner](../ai/coding-on-runners.md)): the runner adds a "Draft PR: <address>" line to a task's notes, and these agents work from that line. The third lists the week's finished work.
+Three standing agents in `community/agents/dev/`. Two follow the draft pull requests that the coding runner opens for tasks ([code changes on a runner](../ai/coding-on-runners.md)): the runner adds a "Draft PR: <address>" line to a task's notes, and these agents work from that line. The third lists the week's finished work. A member who has one of them is also offered [three note templates](#templates).
 
 | Agent | Runs on | Starts | Level | Needs AI |
 |---|---|---|---|---|
@@ -61,6 +61,10 @@ An installed Pull requests agent moved to the tool with the update. One whose in
 - **Several members:** the heading has the member's name, "What I shipped · Kim", and only the dev log lines they signed count, so each member has a section of their own.
 
 Where notes are end-to-end encrypted it proposes nothing and says it waits for a device.
+
+## Templates
+
+"New note from template" offers "Decision record", "Incident" and "Postmortem" under "Dev", below the member's templates and those of extensions, while the member has one of the agents above (`clients/app/src/importers/dev_templates.ts`). They are headings only. Picking one makes a note with that title and those headings at the top level and opens it. One is left out once the member has a template of their own with its title. The group shows when the member's agents are read, so it is not there offline.
 
 ## Not built
 
