@@ -103,9 +103,11 @@ pub(crate) async fn waiting(
     }
     let now = time::now();
     let rows = sqlx::query(
-        "SELECT DISTINCT ON (r.workflow_id) r.id, r.workflow_id, r.created_at, w.name, w.tool, \
+        "SELECT DISTINCT ON (r.workflow_id) r.id, r.workflow_id, w.name, w.tool, \
          w.agent_id, (SELECT max(d.created_at) FROM ai_runs d WHERE d.workflow_id = w.id \
-           AND d.context @> '{\"device_pass\": \"done\"}'::jsonb) AS done_at \
+           AND d.context @> '{\"device_pass\": \"done\"}'::jsonb) AS done_at, \
+         (SELECT min(d.created_at) FROM ai_runs d WHERE d.workflow_id = w.id \
+           AND d.context @> '{\"device_pass\": \"waiting\"}'::jsonb) AS first_at \
          FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
          WHERE r.account_id = $1 AND r.user_id = $2 AND r.created_at > $3 AND r.status = 'done' \
          AND r.context @> '{\"device_pass\": \"waiting\"}'::jsonb \
@@ -126,9 +128,10 @@ pub(crate) async fn waiting(
         }
         let workflow: Uuid = row.try_get("workflow_id")?;
         let agent: Option<Uuid> = row.try_get("agent_id")?;
-        let started: NaiveDateTime = row.try_get("created_at")?;
+        // A run that found nothing still waits, as the server isn't told.
+        let first: NaiveDateTime = row.try_get("first_at")?;
         let done: Option<NaiveDateTime> = row.try_get("done_at")?;
-        let since = done.unwrap_or(started - TimeDelta::days(1));
+        let since = done.unwrap_or(first - TimeDelta::days(1));
         let earlier = sqlx::query(&format!(
             "SELECT a.tool, a.status, a.created_at, a.arguments, {} AS sealed {EARLIER} \
              ORDER BY a.created_at, a.id",
