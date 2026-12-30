@@ -17,7 +17,7 @@ export const workItem = (work: Finished): Item => ({ id: work.id, version: work.
 // Why a row wasn't sent. With `seen`, the changed task that the member can send it
 // for all the same.
 export interface NotSent { why?: string; changes?: TaskChange[]; seen?: string }
-interface Mark { ticked: Signal<boolean>; refused: Signal<NotSent | null>; replying: Signal<boolean>; version: number; request?: { of: string; id: string } }
+interface Mark { ticked: Signal<boolean>; refused: Signal<NotSent | null>; replying: Signal<boolean>; version: number; listed?: boolean; request?: { of: string; id: string } }
 // What was decided last, for the line that has its Undo.
 export interface Done { text: string; undo: () => Promise<unknown>; undoes: () => boolean }
 
@@ -42,9 +42,14 @@ export class Deck {
   }
 
   // A card shows the item. `late`: it came, or changed, while the card was open, so
-  // the member may not have seen it as it is.
-  shows(item: Item, late: boolean) {
+  // the member may not have seen it as it is. `alone`: in its thread, whose card
+  // needs no tick, so that the chat's open card still gets it without one.
+  shows(item: Item, late: boolean, alone = false) {
     const mark = this.mark(item, late);
+    if (!mark.listed && !alone) {
+      if (late) mark.ticked[1](false);
+      mark.listed = true;
+    }
     if (mark.version !== item.version) {
       if (late) mark.ticked[1](false);
       mark.refused[1]((was) => (was?.changes ? null : was));

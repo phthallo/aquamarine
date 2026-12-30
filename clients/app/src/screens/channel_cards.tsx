@@ -48,7 +48,7 @@ export function WaitingCard(props: Props) {
   }, []);
   const ids = createMemo(() => rows().map((r) => r.item.id), [], { equals: (a, b) => a.join() === b.join() });
   const live = createMemo(() => rows().filter((r) => !r.gone).map((r) => r.item));
-  const markOf = (row: Row) => untrack(() => deck.shows(row.item, row.late));
+  const markOf = (row: Row) => untrack(() => deck.shows(row.item, row.late, props.inThread));
   createMemo(() => { for (const row of rows()) if (!row.gone) markOf(row); });
   const many = () => rows().length > 1;
   const refusedOf = (item: Item) => (rows(), deck.mark(item).refused[0]());
