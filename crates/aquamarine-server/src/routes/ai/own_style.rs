@@ -182,6 +182,11 @@ impl Styles {
             }
             None => {}
         }
+        // The member's messages count as text from outside, after which the
+        // draft would be refused.
+        if tools.blocks_after_outside() {
+            return None;
+        }
         let reader = Reader {
             pool,
             tools,

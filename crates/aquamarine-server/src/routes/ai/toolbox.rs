@@ -1141,6 +1141,11 @@ impl Toolbox {
         labels::decide(&run, tool.sink(), tool.kind())
     }
 
+    /// Whether nothing is sent out once the run has read outside text.
+    pub(super) fn blocks_after_outside(&self) -> bool {
+        self.rules.after_outside == Rule::Block
+    }
+
     /// What a call held or blocked by `verdict` is told, and what its
     /// change's receipt says: the setting that decided it.
     pub(super) fn reason(&self, verdict: Verdict) -> Option<String> {
