@@ -190,12 +190,12 @@ export class AiSession {
   get working(): boolean { return this.threads.some((t) => t.busy); }
   find(id: string | undefined): Thread | undefined { return this.threads.find((t) => t.id === id); }
 
-  // Undecided workspace changes; another service's actions stay in the bar.
+  // Undecided workspace changes; another service's are only in the bar and in
+  // Needs you (needs.ts).
   // One a device applies without asking is not the member's to review.
   get proposals(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "proposed" && !a.remote && !a.auto_apply); }
-  // Messages to other people that wait for the member to send them, each
-  // from its own card in Needs you.
-  get replies(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "proposed" && a.reply); }
+  // Those to another service, and the messages to other people among them.
+  get toServices(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "proposed" && (a.remote || a.reply)); }
   // Accepted workspace changes that can still be taken back.
   get undoable(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "applied" && a.undoable && !a.remote); }
   latest(action: AiAction) { return this.actions.get(action.id) || action; }

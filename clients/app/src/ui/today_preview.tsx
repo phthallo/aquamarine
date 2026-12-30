@@ -122,7 +122,7 @@ export class PreviewStore extends EventTarget {
   pages = new Map<string, Page>();
   focusSessions = new Map<string, never>();
   // No answer card opens here, so none is kept for a reload.
-  ai = { proposals: [], replies: [], threads: [], cardWaiting: false, cardIn: () => {} };
+  ai = { proposals: [], toServices: [], threads: [], cardWaiting: false, cardIn: () => {} };
   // The sample day's entries hold no files.
   attachments = { loaded: false, uploading: () => undefined, find: () => undefined };
   // Needs you reads these; the preview never switches workspace.
