@@ -36,6 +36,7 @@ pub(super) static PASS: Pass = Pass {
         of your notes, and found some.",
     nothing: "No facts in the lines that were looked at.",
     most: 0,
+    requests: 1,
     full: "",
     rows: "false",
     key: "",
@@ -431,7 +432,14 @@ async fn save(
                 kept.insert(*number, fact);
             }
         }
-        facts::insert(&mut tx, (member.account, page), limits, new).await?;
+        facts::insert(
+            &mut tx,
+            (member.account, page),
+            limits,
+            new,
+            &HashMap::new(),
+        )
+        .await?;
     }
     for pair in clashes.as_array().into_iter().flatten() {
         let of = |key: &str| {

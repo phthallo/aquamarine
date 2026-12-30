@@ -70,6 +70,8 @@ const HIDDEN: &str = "hidden";
 pub(crate) const ASKED: &str = "asked";
 pub(crate) const KEPT: &str = "kept";
 pub(crate) const ENDED: &str = "ended";
+/// It says the same as the fact `into_key`, and is shown as one with it.
+const SAME: &str = "same";
 /// What the model said of a fact and a newer one, in `fact_pairs`.
 pub(crate) const FINE: &str = "fine";
 /// The same of two facts found in one call that can't both be true.
@@ -375,7 +377,7 @@ pub(crate) async fn forget(conn: &mut PgConnection, account: Uuid) -> Result<(),
         "DELETE FROM fact_pairs WHERE account_id = $1",
         "DELETE FROM fact_lines WHERE membership_id IN \
            (SELECT id FROM memberships WHERE account_id = $1)",
-        "UPDATE memberships SET facts_from = NULL WHERE account_id = $1",
+        "UPDATE memberships SET facts_from = NULL, facts_tidied_to = NULL WHERE account_id = $1",
     ] {
         sqlx::query(sql).bind(account).execute(&mut *conn).await?;
     }
@@ -1200,12 +1202,30 @@ async fn save(
             .await?;
         kept.push(id);
     }
-    sqlx::query("DELETE FROM facts WHERE page_id = $1 AND id <> ALL($2)")
-        .bind(page)
-        .bind(kept)
-        .execute(&mut *tx)
-        .await?;
-    insert(&mut tx, (account, page), limits, read.stated).await?;
+    type Gone = (
+        String,
+        String,
+        String,
+        Option<NaiveDate>,
+        Option<NaiveDate>,
+        NaiveDateTime,
+        i16,
+    );
+    let gone: Vec<Gone> = sqlx::query_as(
+        "DELETE FROM facts WHERE page_id = $1 AND id <> ALL($2) \
+         RETURNING subject, relation, value_key, starts_on, ends_on, added_at, tidy_tries",
+    )
+    .bind(page)
+    .bind(kept)
+    .fetch_all(&mut *tx)
+    .await?;
+    let before: Before = gone
+        .into_iter()
+        .map(|(subject, relation, key, from, to, at, tries)| {
+            (([subject, relation, key], from, to), (at, tries))
+        })
+        .collect();
+    insert(&mut tx, (account, page), limits, read.stated, &before).await?;
     sqlx::query(
         "UPDATE pages SET facts_edited_at = edited_at, facts_tries = 0, facts_retry_at = NULL \
          WHERE id = $1",
@@ -1245,12 +1265,18 @@ pub(crate) async fn locked(
     .await
 }
 
-/// Saves what lines of a note state.
+/// What the facts of a note said before it was read again, with their dates,
+/// when each was added and how often a tidy-up of it failed.
+pub(crate) type Before =
+    HashMap<([String; 3], Option<NaiveDate>, Option<NaiveDate>), (NaiveDateTime, i16)>;
+
+/// Saves what lines of a note state. One that was there `before` is not new.
 pub(crate) async fn insert(
     conn: &mut PgConnection,
     (account, page): (Uuid, Uuid),
     limits: Limits,
     mut stated: Vec<Line>,
+    before: &Before,
 ) -> Result<(), sqlx::Error> {
     stated.retain(|one| {
         let person = [&one.subject, &one.fact.key]
@@ -1258,11 +1284,16 @@ pub(crate) async fn insert(
             .any(|reference| reference.starts_with("people/"));
         !(limits.shared && one.subject.starts_with("user/") || limits.sealed && person)
     });
+    // The caller holds the workspace's row, which `settled` waits for.
+    let now = time::now();
     for one in stated {
+        let says = one.says().map(str::to_string);
+        let known = before.get(&(says, one.fact.starts_on, one.fact.ends_on));
+        let (added_at, tries) = known.copied().unwrap_or((now, 0));
         sqlx::query(
             "INSERT INTO facts (account_id, subject, relation, value, value_key, starts_on, \
-               ends_on, said_on, page_id, place, quote, line_key) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+               ends_on, said_on, page_id, place, quote, line_key, added_at, tidy_tries) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
         .bind(account)
         .bind(one.subject)
@@ -1276,6 +1307,8 @@ pub(crate) async fn insert(
         .bind(i32::try_from(one.place).unwrap_or(i32::MAX))
         .bind(one.quote)
         .bind(one.key)
+        .bind(added_at)
+        .bind(tries)
         .execute(&mut *conn)
         .await?;
     }
@@ -1396,6 +1429,8 @@ struct Answers {
     given: HashMap<String, (String, Option<NaiveDate>)>,
     /// What the model said, by the keys of a fact and a newer one.
     pairs: HashMap<(String, String), String>,
+    /// The key of the fact that one was merged into.
+    into: HashMap<String, String>,
 }
 
 impl Answers {
@@ -1404,10 +1439,17 @@ impl Answers {
         account: Uuid,
         keys: &[String],
     ) -> Result<Self, sqlx::Error> {
-        let rows: Vec<(String, Option<String>, String, Option<NaiveDate>)> = sqlx::query_as(
-            "SELECT fact_key, NULL, answer, through FROM fact_answers \
+        type Given = (
+            String,
+            Option<String>,
+            String,
+            Option<NaiveDate>,
+            Option<String>,
+        );
+        let rows: Vec<Given> = sqlx::query_as(
+            "SELECT fact_key, NULL, answer, through, into_key FROM fact_answers \
                WHERE account_id = $1 AND fact_key = ANY($2) \
-             UNION ALL SELECT older_key, newer_key, verdict, NULL FROM fact_pairs \
+             UNION ALL SELECT older_key, newer_key, verdict, NULL, NULL FROM fact_pairs \
                WHERE account_id = $1 AND older_key = ANY($2)",
         )
         .bind(account)
@@ -1415,13 +1457,39 @@ impl Answers {
         .fetch_all(conn)
         .await?;
         let mut found = Self::default();
-        for (key, newer, answer, through) in rows {
+        for (key, newer, answer, through, into) in rows {
+            if let Some(into) = into.filter(|_| answer == SAME) {
+                found.into.insert(key.clone(), into);
+            }
             match newer {
                 Some(newer) => found.pairs.insert((key, newer), answer).map(|_| ()),
                 None => found.given.insert(key, (answer, through)).map(|_| ()),
             };
         }
         Ok(found)
+    }
+
+    /// Gives each of `rows` that was merged into another of them its value, and
+    /// answers which those are. One whose other is no longer stated stands alone.
+    fn joined(&self, rows: &mut [Row], keys_of: impl Fn(&Row) -> Vec<String>) -> Vec<bool> {
+        let keys: Vec<Vec<String>> = rows.iter().map(keys_of).collect();
+        let next = |at: usize| {
+            let into = keys[at].iter().find_map(|key| self.into.get(key))?;
+            keys.iter().position(|keys| keys.contains(into))
+        };
+        let last = |at: usize| {
+            // Merged one after another, and never in a ring.
+            let steps = std::iter::successors(Some(at), |at| next(*at));
+            steps.take(rows.len()).last().filter(|last| *last != at)
+        };
+        let kept: Vec<Option<usize>> = (0..rows.len()).map(last).collect();
+        for (at, kept) in kept.iter().enumerate() {
+            if let Some(kept) = kept {
+                let (value, value_key) = (rows[*kept].value.clone(), rows[*kept].value_key.clone());
+                (rows[at].value, rows[at].value_key) = (value, value_key);
+            }
+        }
+        kept.iter().map(Option::is_some).collect()
     }
 
     fn has(&self, keys: &[String], answer: &str) -> bool {
@@ -1483,8 +1551,22 @@ pub(crate) async fn of(
     .await?;
     let keys_of = |row: &Row| fact_keys(account, subjects, &row.relation, &row.value_key, merges);
     let all: Vec<String> = rows.iter().flat_map(keys_of).collect();
-    let answers = Answers::of(conn, account, &all).await?;
+    let mut answers = Answers::of(conn, account, &all).await?;
     rows.retain(|row| !answers.has(&keys_of(row), HIDDEN));
+    let mut joined = Vec::new();
+    if !answers.into.is_empty() {
+        joined = answers.joined(&mut rows, keys_of);
+        // One that joined a fact that was taken out goes with it.
+        let hidden: Vec<bool> = rows
+            .iter()
+            .map(|row| answers.has(&keys_of(row), HIDDEN))
+            .collect();
+        let mut at = 0..;
+        rows.retain(|_| at.next().is_some_and(|at| !hidden[at]));
+        let mut at = 0..;
+        joined.retain(|_| at.next().is_some_and(|at| !hidden[at]));
+        answers.given.retain(|_, (answer, _)| answer != SAME);
+    }
     let keys: Vec<Vec<String>> = rows.iter().map(keys_of).collect();
     let over: Vec<bool> = rows
         .iter()
@@ -1506,6 +1588,12 @@ pub(crate) async fn of(
     let mut found = Vec::new();
     for (at, row) in rows.iter().enumerate() {
         let (keys_here, over) = (&keys[at], over[at]);
+        let mine = |other: usize| keys[other][0] == keys_here[0] && past[other] == past[at];
+        let is_joined = |at: usize| joined.get(at).copied().unwrap_or_default();
+        // It is a source of the one it joined.
+        if is_joined(at) && (0..rows.len()).any(|other| !is_joined(other) && mine(other)) {
+            continue;
+        }
         // Of lines that say the same, the newest.
         if !seen.insert((&keys_here[0], row.starts_on, row.ends_on, over)) {
             continue;
@@ -1522,6 +1610,17 @@ pub(crate) async fn of(
             if let Some(day) = day {
                 json[key] = json!(day);
             }
+        }
+        let mut also: Vec<&Row> = Vec::new();
+        for (other, one) in rows.iter().enumerate() {
+            let known = |of: &&Row| of.page_id == one.page_id;
+            if is_joined(other) && mine(other) && !also.iter().chain([&row]).any(known) {
+                also.push(one);
+            }
+        }
+        if !also.is_empty() {
+            let source = |one: &&Row| json!({ "id": one.page_id, "title": one.title, "said_on": one.said_on, "quote": one.quote });
+            json["also"] = also.iter().map(source).collect();
         }
         let earlier = past[at];
         let coming = !over && row.starts_on.is_some_and(|start| start > today);
@@ -1739,6 +1838,135 @@ pub(crate) async fn take_back(
     .execute(conn)
     .await?;
     Ok(done.rows_affected() > 0)
+}
+
+/// Shows the first of two facts, whose value goes, as one with the second.
+pub(crate) async fn join(
+    conn: &mut PgConnection,
+    account: Uuid,
+    (goes, stays): (&Stated, &Stated),
+    of_person: bool,
+    at: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO fact_answers \
+           (account_id, fact_key, answer, page_id, of_person, answered_at, into_key) \
+         SELECT $1, key, $3, $4, $5, $6, $7 FROM unnest($2::text[]) key ORDER BY key \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(account)
+    .bind(&goes.keys)
+    .bind(SAME)
+    .bind(goes.page)
+    .bind(of_person)
+    .bind(at)
+    .bind(&stays.keys[0])
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Undo of [`join`], and of [`answer`] where nothing was asked before it.
+/// `false` when another answer holds by now.
+pub(crate) async fn apart(
+    conn: &mut PgConnection,
+    account: Uuid,
+    keys: &[String],
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "DELETE FROM fact_answers WHERE account_id = $1 AND fact_key = ANY($2) \
+         AND answer = ANY($3)",
+    )
+    .bind(account)
+    .bind(keys)
+    .bind([SAME, ENDED])
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// A line that states a fact which a tidy-up has not read.
+pub(crate) struct Fresh {
+    pub(crate) id: Uuid,
+    /// The one kept of merged ones.
+    pub(crate) subject: String,
+    pub(crate) key: String,
+}
+
+/// The time now, once every fact is saved that has an earlier one.
+pub(crate) async fn settled(pool: &PgPool, account: Uuid) -> Result<NaiveDateTime, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    // Whoever saves a fact holds a weaker lock on this row.
+    sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE")
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    let now = time::now();
+    tx.commit().await?;
+    Ok(now)
+}
+
+/// The facts that were added since `from`, or all, but for those that `tries`
+/// passes failed with.
+pub(crate) async fn fresh(
+    conn: &mut PgConnection,
+    account: Uuid,
+    from: Option<NaiveDateTime>,
+    tries: i16,
+) -> Result<Vec<Fresh>, ApiError> {
+    let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(&format!(
+        "SELECT f.id, f.subject, f.relation, f.value_key FROM facts f \
+         JOIN pages p ON p.id = f.page_id \
+         WHERE f.account_id = $1 AND {READABLE} AND ($2::timestamp IS NULL OR f.added_at > $2) \
+         AND f.tidy_tries < $3 ORDER BY f.added_at, f.id"
+    ))
+    .bind(account)
+    .bind(from)
+    .bind(tries)
+    .fetch_all(&mut *conn)
+    .await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let merges = identity::standing(conn, account).await?;
+    let fresh = rows
+        .into_iter()
+        .map(|(id, subject, relation, value)| Fresh {
+            id,
+            key: fact_key(account, &subject, &relation, &value),
+            subject: merges.link(&subject).into_owned(),
+        });
+    Ok(fresh.collect())
+}
+
+/// Counts a try with the facts `sent`, and has those that wait for the `later`
+/// pass added at `at`, after the start of this one.
+pub(crate) async fn tried(
+    conn: &mut PgConnection,
+    sent: &[Uuid],
+    later: &[Uuid],
+    at: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE facts SET tidy_tries = tidy_tries + CASE WHEN id = ANY($1) THEN 1 ELSE 0 END, \
+           added_at = CASE WHEN id = ANY($2) THEN $3 ELSE added_at END \
+         WHERE id = ANY($1) OR id = ANY($2)",
+    )
+    .bind(sent)
+    .bind(later)
+    .bind(at)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// After a pass that went well.
+pub(crate) async fn done(conn: &mut PgConnection, sent: &[Uuid]) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE facts SET tidy_tries = 0 WHERE id = ANY($1)")
+        .bind(sent)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Keeps what the model said of a fact and the newer one that casts doubt on

@@ -350,7 +350,9 @@ leaves out what only repeats the record's own fields or "About me". A record
 that isn't there, or is encrypted, has none. `PUT /facts/answers/:key` with the
 same `ref` hides that fact there and in `about`, and `DELETE` shows it again, with
 the answer to "Still true?" that it had.
-Both answer 204, also when there is nothing to do. `GET /facts/estimate` answers
+Both answer 204, also when there is nothing to do. A fact that others were
+merged into has them as `also`, each with `id`, `title`, `said_on` and `quote`.
+`GET /facts/estimate` answers
 `{requests}`: how many requests to the model "Find facts in my notes" would make
 in the next 30 days, one a night at most, counted from the caller's notes of the
 last 30 days without a model, or null where it can't work. Only the app's own
@@ -1684,7 +1686,10 @@ Cases: `auth/session-code-mails-the-code`,
   08:00 at their place; these count toward the same two at once. A change it
   proposes has `memory: {note}` in `GET /needs` and `/ai/actions`: the newer
   note's `{id, title}`, or null for a repeated line. Accepting one whose line
-  or note changed answers 409, and the change is `replaced`
+  or note changed answers 409, and the change is `replaced`. The same job looks
+  at the facts from notes, also without a "Memory" note: those changes have the
+  tools `facts_merge` and `facts_retire` and the same `memory: {note}`
+  (`fact-tidy/only-proposes`), and are refused once either fact changed
 - [x] `NoteConflictsDueJob`, each hour (new in Rust), which queues a
   `NoteConflictsJob` for each member with "Contradicting notes" on, in the same
   hours and counting toward the same two at once. Its changes have the same

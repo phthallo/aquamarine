@@ -29,8 +29,8 @@ use super::rule_passes::{REPLACE_LINE, replace_line};
 use super::suggestions::structured_counted;
 use super::workspace::versions::version_of;
 use super::{
-    agent, corrections, fact_doubts, fact_look, left_off, note_conflicts, old_instructions,
-    toolbox, usage,
+    agent, corrections, fact_doubts, fact_look, fact_tidy, left_off, note_conflicts,
+    old_instructions, toolbox, usage,
 };
 use crate::auth::hex;
 use crate::queue::{self, Failure, Job};
@@ -79,6 +79,8 @@ pub(super) struct Pass {
     pub(super) nothing: &'static str,
     /// The proposals that wait at once, and that a pass makes.
     pub(super) most: usize,
+    /// The requests to the model that its night makes at most.
+    pub(super) requests: i64,
     pub(super) full: &'static str,
     /// SQL for its rows of `ai_actions`.
     pub(super) rows: &'static str,
@@ -93,7 +95,7 @@ pub(super) struct Pass {
 /// Those that propose changes.
 const PASSES: [&Pass; 2] = [&super::memory_tidy::PASS, &super::note_conflicts::PASS];
 
-/// All of them.
+/// Those that take a day of their own.
 const LOOKS: [&Pass; 3] = [
     &super::memory_tidy::PASS,
     &super::note_conflicts::PASS,
@@ -103,6 +105,9 @@ const LOOKS: [&Pass; 3] = [
 impl Pass {
     /// The pass that a change with this `memory` is from.
     fn of(memory: &Value) -> &'static Self {
+        if fact_tidy::is_one(memory) {
+            return &fact_tidy::PASS;
+        }
         match memory["older"].is_string() || asks(memory) {
             true => &super::note_conflicts::PASS,
             false => &super::memory_tidy::PASS,
@@ -240,13 +245,14 @@ async fn gives_way(
     let looks = || LOOKS.iter().zip(&days);
     let own = looks().find(|(look, _)| look.checked_on == pass.checked_on);
     let own = own.and_then(|(_, day)| *day);
-    let before = looks().filter(|(look, day)| on(member, look) && **day < own);
-    let before = u32::try_from(before.count()).unwrap_or_default();
+    let theirs = looks().filter(|(look, day)| on(member, look) && **day < own);
+    let before = u32::try_from(theirs.clone().count()).unwrap_or_default();
     if time::wall(now, member.zone).hour() >= HOURS.start + 2 * before {
         return Ok(false);
     }
     let tokens = SENT_TOKENS as i64 + i64::from(ANSWER_TOKENS);
-    let theirs = (i64::from(before), i64::from(before) * tokens);
+    let requests = theirs.map(|(look, _)| look.requests).sum::<i64>();
+    let theirs = (requests, requests * tokens);
     workflows::over_after(conn, member.account, member.user, now, member.zone, theirs).await
 }
 
@@ -1120,7 +1126,11 @@ async fn refused_before(
     if asks(&proposal.memory) {
         return Ok(false);
     }
-    let tool = toolbox::workspace_tool(conn, member.account, REPLACE_LINE, false, true).await?;
+    let tool = match fact_tidy::is_one(&proposal.memory) {
+        true => fact_tidy::tool_of(&proposal.memory),
+        false => REPLACE_LINE,
+    };
+    let tool = toolbox::workspace_tool(conn, member.account, tool, false, true).await?;
     let tool = tool.ok_or_else(ApiError::internal)?;
     let by = (member.account, member.user);
     corrections::was_refused(conn, by, (&tool, &proposal.args, "")).await
@@ -1158,6 +1168,7 @@ async fn propose(
         let tool = match old_instructions::is_one(&proposal.memory) {
             true => old_instructions::TOOL,
             false if fact_doubts::is_one(&proposal.memory) => fact_doubts::TOOL,
+            false if fact_tidy::is_one(&proposal.memory) => fact_tidy::tool_of(&proposal.memory),
             false => REPLACE_LINE,
         };
         let tool = toolbox::workspace_tool(conn, account, tool, false, true).await?;
@@ -1202,7 +1213,8 @@ async fn propose(
     Ok(tell(conn, account, user).await?)
 }
 
-async fn mark_read(
+/// Moves the place that a pass has read up to.
+pub(super) async fn mark_read(
     conn: &mut PgConnection,
     pass: &Pass,
     member: &Member,
@@ -1256,6 +1268,9 @@ async fn stale(
 ) -> Result<bool, ApiError> {
     if fact_doubts::is_one(memory) {
         return fact_doubts::stale(conn, (account, user), args, memory, false).await;
+    }
+    if fact_tidy::is_one(memory) {
+        return fact_tidy::stale(conn, (account, user), args, memory).await;
     }
     if !agent::alone(conn, account).await? {
         return Ok(true);

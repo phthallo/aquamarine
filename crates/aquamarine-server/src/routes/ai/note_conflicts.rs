@@ -44,6 +44,7 @@ pub(super) static PASS: Pass = Pass {
         newer note contradicts.",
     nothing: "Nothing to change in your notes.",
     most: 3,
+    requests: 1,
     full: "Three changes to contradicting notes already wait.",
     rows: "memory ? 'older'",
     key: "pair",

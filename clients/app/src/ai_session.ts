@@ -1530,7 +1530,7 @@ export const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
   Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",
-  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent", "Hand off": "handed off", Draft: "drafted", Check: "checked", Write: "written"
+  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent", "Hand off": "handed off", Draft: "drafted", Mark: "marked", Check: "checked", Write: "written"
 };
 
 // "added", for "6 added · Undo all". A change saved at once was never
