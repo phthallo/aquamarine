@@ -48,6 +48,9 @@ pub(crate) const SELF_TUNE: &str = "SelfTuneJob";
 /// Not from Rails: offers Auto for an agent whose changes the member
 /// accepts every time.
 pub(crate) const AUTO_OFFER: &str = "AutoOfferJob";
+/// Not from Rails: offers to always allow a service's tool whose changes the
+/// member accepts every time.
+pub(crate) const TOOL_OFFER: &str = "ToolOfferJob";
 /// Not from Rails: corrects the unread notifications of a workflow whose
 /// changes were decided. Migration 20261224090000 also queues it by name.
 pub(crate) const WORKFLOW_NOTICES: &str = "WorkflowNoticesJob";
@@ -125,6 +128,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         REVIEW_OVERLAP => boxed(|| ai::reviewer::merge_overlap(pool, args)),
         SELF_TUNE => boxed(|| ai::self_tuning::tune(pool, args)),
         AUTO_OFFER => boxed(|| ai::auto_offer::offer(pool, args)),
+        TOOL_OFFER => boxed(|| ai::tool_offer::offer(pool, args)),
         WORKFLOW_NOTICES => boxed(|| routes::workflow_notices::perform(pool, args)),
         INSTANCE_STATS => boxed(|| crate::instance_stats::nightly(pool)),
         BROWSER_TURN => boxed(|| ai::browser::perform(pool, args)),

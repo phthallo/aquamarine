@@ -52,6 +52,17 @@ pub(super) struct Chat {
     pub(super) read_conversation: &'static str,
 }
 
+/// A tool that the member may be offered to always allow (`tool_offer.rs`):
+/// nobody else sees what a call of it makes, and none deletes anything,
+/// whatever its arguments.
+pub(super) struct Offered {
+    pub(super) tool: &'static str,
+    /// The one of `asks` that it is.
+    pub(super) label: &'static str,
+    /// Everything that a call does, after "Always allow".
+    pub(super) does: &'static str,
+}
+
 /// A tool of a service that offers more than Aquamarine may use. The model,
 /// the settings and a stored call use `name`; `servers::call_tool` calls
 /// `remote` in its place.
@@ -110,6 +121,7 @@ pub(super) struct Service {
     pub(super) news: &'static [News],
     /// What always asks, named for the member.
     pub(super) asks: &'static [&'static str],
+    pub(super) offered: &'static [Offered],
     /// Set for a service that messages people.
     pub(super) sends: Option<&'static Sends>,
     /// The only tools of the service that may be called. Empty for a service
@@ -158,6 +170,7 @@ const fn registered(
         unstored: &[],
         news: &[],
         asks: &[],
+        offered: &[],
         sends: None,
         own: &[],
         names_resource: true,
@@ -213,6 +226,7 @@ const SERVICES: &[Service] = &[
         ],
         news: &[],
         asks: &["Send messages"],
+        offered: &[],
         sends: Some(&Sends {
             tool: "slack_send_message",
             label: "Send a message",
@@ -262,6 +276,11 @@ const SERVICES: &[Service] = &[
             query: "in:inbox",
         }],
         asks: &["Save drafts"],
+        offered: &[Offered {
+            tool: "gmail_create_draft",
+            label: "Save drafts",
+            does: "saving Gmail drafts",
+        }],
         sends: Some(&Sends {
             tool: "gmail_create_draft",
             label: "Save a draft",
@@ -366,6 +385,7 @@ const SERVICES: &[Service] = &[
             },
         ],
         asks: &["Comment", "Open and edit issues"],
+        offered: &[],
         sends: None,
         // GitHub's server also has tools that merge, delete and push, so
         // nothing outside this list may be called. `method` is fixed in
@@ -755,6 +775,10 @@ impl Service {
     /// Whether `tool` is listed as one that only reads.
     pub(super) fn only_reads(&self, tool: &str) -> bool {
         self.read_switch(tool).is_some()
+    }
+
+    pub(super) fn offers(&self, tool: &str) -> Option<&'static Offered> {
+        self.offered.iter().find(|offered| offered.tool == tool)
     }
 
     /// Whether the service's text is read as mail (`mail.rs`).

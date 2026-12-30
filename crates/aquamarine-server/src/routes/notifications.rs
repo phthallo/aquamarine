@@ -498,7 +498,7 @@ fn with_waiting(from: &str) -> String {
            JOIN ai_actions a ON a.ai_run_id = run.id \
            WHERE v.kind = '{review}' AND w.account_id = $1 \
            AND v.path = '/' || w.account_id || '/settings/ai?workflow=' || w.id \
-           AND a.tool <> '{offer}' AND {waits} ORDER BY a.created_at, a.id) AS change_ids, \
+           AND a.tool NOT IN {offers} AND {waits} ORDER BY a.created_at, a.id) AS change_ids, \
          v.kind = 'workflow_limited' AND (EXISTS (SELECT 1 FROM workflow_clients c \
            WHERE c.access = 'told' AND c.workflow_id::text = v.data->>'workflow_id' \
            AND c.session_id::text = v.data->'client'->>'id') \
@@ -507,7 +507,7 @@ fn with_waiting(from: &str) -> String {
            AND i.provider = v.data->'integration'->>'provider')) AS unanswered \
          FROM ({from}) v",
         review = workflow_notices::REVIEW,
-        offer = auto_offer::TOOL,
+        offers = auto_offer::OFFERS_SQL,
         waits = workflow_notices::waits_sql(),
     )
 }

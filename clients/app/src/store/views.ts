@@ -5,7 +5,7 @@ import { CONFLICT_COPY, needsAttention, notificationRow, taskBlock, type LinkEdg
 import { StoreState } from "./state";
 import { isClosed } from "../task_status";
 import { dayOf } from "../zone";
-import { AUTO_OFFER, laterDismissed } from "../ai_session";
+import { isOffer, laterDismissed } from "../ai_session";
 
 export abstract class StoreViews extends StoreState {
   // Views ------------------------------------------------------------------
@@ -39,10 +39,10 @@ export abstract class StoreViews extends StoreState {
     return [...this.notifications.values(), ...this.notices.values(), ...(notice ? [notice] : [])].sort((a, b) => Number(a.read_at != null) - Number(b.read_at != null) || b.created_at.localeCompare(a.created_at));
   }
   get unreadCount() { return this.notificationList.filter((n) => n.read_at == null).length; }
-  // The questions of workflows that ask to save without asking.
+  // The questions whether to save, or to use a tool, without asking.
   get openOffers() {
     const hidden = laterDismissed();
-    return this.ai.proposals.filter((a) => a.tool === AUTO_OFFER && !a.review?.held && !hidden.has(a.id));
+    return this.ai.proposals.filter((a) => isOffer(a) && !a.review?.held && !hidden.has(a.id));
   }
   // The bell's count: the unread rows that need the person, and the offers.
   get attentionCount() { return new Set(this.notificationList.filter((n) => needsAttention(n)).map(notificationRow)).size + this.openOffers.length; }

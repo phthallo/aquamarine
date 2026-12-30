@@ -75,6 +75,7 @@ pub fn router() -> Router<AppState> {
         .route("/ai/servers/{id}/sign_in", post(sign_in))
 }
 
+const ONLY_READS: &str = "Allowed tools can only name tools that read";
 const AUTH_KINDS: &[&str] = &["none", "header", "oauth"];
 /// `RemoteMcpServer::TOOL_LIMIT`.
 const TOOL_LIMIT: usize = 100;
@@ -183,14 +184,32 @@ impl Stored {
         catalog::reached(self.preset.as_deref(), &self.url)
     }
 
-    /// Whether the member may allow `name` to run without asking. For a
-    /// listed service only a tool listed as one that reads, whatever the
-    /// service itself says about its tools. For a server added by its address
+    /// The entry of the tool `name` when this is a listed service that may
+    /// offer to always allow it.
+    pub(super) fn offers(&self, name: &str) -> Option<&'static catalog::Offered> {
+        self.service()?.offers(name)
+    }
+
+    /// Whether the member accepted the offer to always allow `name`. A tool
+    /// that can be offered gets into `allowed_tools` in no other way.
+    pub(super) fn always_allowed(&self, name: &str) -> bool {
+        self.offers(name).is_some()
+            && self
+                .allowed_tools
+                .as_array()
+                .is_some_and(|names| names.iter().any(|allowed| allowed == name))
+    }
+
+    /// Whether `name` may be among `allowed_tools`. For a listed service only
+    /// a tool listed as one that reads, or one allowed by an offer, whatever
+    /// the service itself says about its tools. For a server added by its address
     /// any tool but one that may message people.
     fn may_allow(&self, name: &Value) -> bool {
         match self.preset {
             None => !self.always_asks(name.as_str().unwrap_or("")),
-            Some(_) => name.as_str().is_some_and(|name| self.only_reads(name)),
+            Some(_) => name
+                .as_str()
+                .is_some_and(|name| self.only_reads(name) || self.offers(name).is_some()),
         }
     }
 
@@ -259,6 +278,11 @@ impl Stored {
             self.enabled = enabled;
         }
         if let Some(allowed) = p.allowed_tools {
+            let by_offer = |name: &str| self.offers(name).is_some() && !self.always_allowed(name);
+            let mut names = allowed.iter().flatten().filter_map(Value::as_str);
+            if names.any(by_offer) {
+                return Err(params::invalid(&[ONLY_READS.into()]));
+            }
             self.allowed_tools = json!(allowed.into_iter().flatten().collect::<Vec<_>>());
         }
         Ok(())
@@ -327,7 +351,7 @@ impl Stored {
         if !allowed.is_some_and(|allowed| allowed.iter().all(|name| names.contains(&name))) {
             errors.push("Allowed tools can only name tools this server lists".to_string());
         } else if !allowed.is_some_and(|allowed| allowed.iter().all(|name| self.may_allow(name))) {
-            errors.push("Allowed tools can only name tools that read".to_string());
+            errors.push(ONLY_READS.to_string());
         }
         if errors.is_empty() {
             Ok(())
@@ -480,6 +504,10 @@ async fn services(
             let installed = own
                 .and_then(|s| s.account.as_ref())
                 .and_then(|a| a["installed"].as_bool());
+            // One allowed by an offer has a switch, which stops allowing it.
+            let allowed: Vec<&catalog::Offered> = (service.offered.iter())
+                .filter(|o| own.is_some_and(|s| s.always_allowed(o.tool)))
+                .collect();
             api::Service {
                 key: service.key.into(),
                 name: service.name.into(),
@@ -493,8 +521,17 @@ async fn services(
                         label: r.label.into(),
                         tools: r.tools.iter().map(ToString::to_string).collect(),
                     })
+                    .chain(allowed.iter().map(|o| api::ServiceReads {
+                        label: o.label.into(),
+                        tools: vec![o.tool.into()],
+                    }))
                     .collect(),
-                asks: service.asks.iter().map(ToString::to_string).collect(),
+                asks: service
+                    .asks
+                    .iter()
+                    .filter(|label| !allowed.iter().any(|o| o.label == **label))
+                    .map(ToString::to_string)
+                    .collect(),
                 account: own.and_then(Stored::account),
                 installed,
                 install_url: own
@@ -716,6 +753,7 @@ async fn destroy(
     .await?;
     if server.preset.is_some() {
         super::actions::skip_of_server(&mut tx, server.id).await?;
+        super::tool_offer::disconnected(&mut tx, server.id).await?;
     }
     sqlx::query("DELETE FROM remote_mcp_servers WHERE id = $1")
         .bind(server.id)
