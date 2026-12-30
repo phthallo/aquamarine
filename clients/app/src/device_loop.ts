@@ -36,15 +36,15 @@ const PROVIDER_TIMEOUT_MS = 5 * 60_000;
 const RETRY_MS = 500;
 
 type Kind = ProviderKey["kind"];
-type Message = Record<string, unknown>;
-interface Turn { text: string; calls: DeviceToolCall[]; message: Message; truncated: boolean }
+export type Message = Record<string, unknown>;
+export interface Turn { text: string; calls: DeviceToolCall[]; message: Message; truncated: boolean }
 interface Result { id: unknown; content: unknown; error: boolean }
 
 // An error to finish the run with. Its message never holds note text or
 // the key. The cause `unreachable`: the request failed before any response,
 // as a refused cross-origin request or a lost network does. `thinking`: the
 // provider refused the thinking blocks it was sent back.
-class ProviderError extends Error {
+export class ProviderError extends Error {
   failure: DeviceFailure;
   constructor(message: string, failure: DeviceFailure = {}) {
     super(message);
@@ -145,7 +145,7 @@ function openaiTurn(name: string, answer: Message): Turn {
   return { text: asText(message.content), calls, message: kept, truncated: choice.finish_reason === "length" };
 }
 
-function toolResultMessages(kind: Kind, results: Result[]): Message[] {
+export function toolResultMessages(kind: Kind, results: Result[]): Message[] {
   if (kind === "anthropic") {
     return [{ role: "user", content: results.map((r) => ({ type: "tool_result", tool_use_id: r.id, content: r.content, is_error: r.error })) }];
   }
@@ -224,7 +224,7 @@ async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Mess
 // Text for a failed run: only messages written for that purpose.
 const said = (e: unknown) => (e instanceof ProviderError || e instanceof ApiError ? e.message : "The run stopped on this device.");
 // A short text needs no WebAssembly, which may be what failed to load.
-const errorText = (e: unknown) => { const text = said(e); return text.length > ERROR_CHARS ? steps_shorten(text, ERROR_CHARS) : text; };
+export const errorText = (e: unknown) => { const text = said(e); return text.length > ERROR_CHARS ? steps_shorten(text, ERROR_CHARS) : text; };
 
 const ended = (e: unknown) => e instanceof ApiError && e.status === 409;
 
@@ -343,26 +343,40 @@ async function walk(api: Api, offer: DeviceLoopOffer, steps: WorkflowStep[], tex
   return { reply: steps_reply(JSON.stringify(outputs)), failed: false, error: null };
 }
 
-async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Used, stop: AbortSignal, budget: { left: number }) {
-  if (!offer.provider_id) throw new ProviderError("No AI model is set up. Add one in Settings > Models and tools.", { cause: "model" });
-  const key = await api.aiProviderKey(offer.provider_id);
-  used.endpoint = key.base_url.replace(/\/+$/, "");
+// The member's model `providerId` for one run, called from this device.
+// `ask` answers the transcript too: without its thinking blocks when the
+// provider refused them, as it would again.
+export async function modelFor(api: Api, providerId: string | null, conversationId: string, stop: AbortSignal) {
+  if (!providerId) throw new ProviderError("No AI model is set up. Add one in Settings > Models and tools.", { cause: "model" });
+  const key = await api.aiProviderKey(providerId);
   const fetchFn = stoppable(await providerFetch(api), stop);
-  let transcript: Message[] = [{ role: "user", content: userText }];
-  const ask = () => {
-    const body = requestBody(key.kind, key.model, offer.system_prompt, transcript, offer.tools);
+  const send = (system: string, tools: DeviceTool[], transcript: Message[]) => {
+    const body = requestBody(key.kind, key.model, system, transcript, tools);
     const openrouter = key.kind === "openai" && key.base_url.startsWith("https://openrouter.ai/");
-    return providerTurn(fetchFn, key, openrouter ? cacheThroughOpenrouter(body, offer.conversation_id) : body);
+    return providerTurn(fetchFn, key, openrouter ? cacheThroughOpenrouter(body, conversationId) : body);
   };
+  const ask = async (system: string, tools: DeviceTool[], transcript: Message[]): Promise<{ turn: Turn; transcript: Message[] }> => {
+    try {
+      return { turn: await send(system, tools, transcript), transcript };
+    } catch (e) {
+      const kept = e instanceof ProviderError && e.failure.cause === "thinking" ? withoutThinking(transcript) : null;
+      if (!kept) throw e;
+      return { turn: await send(system, tools, kept), transcript: kept };
+    }
+  };
+  return { key, fetchFn, ask };
+}
+
+async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Used, stop: AbortSignal, budget: { left: number }) {
+  const { key, fetchFn, ask } = await modelFor(api, offer.provider_id, offer.conversation_id, stop);
+  used.endpoint = key.base_url.replace(/\/+$/, "");
+  let transcript: Message[] = [{ role: "user", content: userText }];
   let said = "";
   while (budget.left > 0) {
     budget.left--;
-    const turn = await ask().catch((e) => {
-      const kept = e instanceof ProviderError && e.failure.cause === "thinking" ? withoutThinking(transcript) : null;
-      if (!kept) throw e;
-      transcript = kept;
-      return ask();
-    });
+    const asked = await ask(offer.system_prompt, offer.tools, transcript);
+    const { turn } = asked;
+    transcript = asked.transcript;
     if (!turn.calls.length) {
       let reply = blank(turn.text) ? said : turn.text;
       if (turn.truncated) reply += "\n\n(The reply was cut off at the length limit.)";

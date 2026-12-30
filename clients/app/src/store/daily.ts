@@ -194,6 +194,9 @@ export abstract class StoreDaily extends StorePages {
     this.current(generation);
     const sealing = this.api.sealing!;
     const arg = (key: string) => { const value = action.arguments[key]; return typeof value === "string" ? value : ""; };
+    // What it says is sealed, and this device has no key for it.
+    if (action.locked) throw new ApiError(403, NO_PAGE_KEY, { locked: true });
+    if (action.tool === "notes_add_results" && !arg("id")) return { ...(await sealing.note(crypto.randomUUID(), arg("title"), await (await import("../sealed_edits")).edited(action, ""), [])), created: true };
     if (action.tool === "notes_create") {
       // Only a workflow's change has a workflow_name, and every workflow
       // run is unattended. The server cannot read these titles to refuse it.
@@ -257,6 +260,8 @@ export abstract class StoreDaily extends StorePages {
       const edited = withSection(page.body, arg("heading"), arg("text"));
       if (edited == null) throw new ApiError(422, "Not changed: the note no longer has that heading.", { final: true });
       body = edited;
+    } else if (action.tool === "notes_add_results") {
+      body = await (await import("../sealed_edits")).edited(action, page.body);
     } else {
       body = await this.added(action, page.body, title);
     }

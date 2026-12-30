@@ -4,8 +4,8 @@
 //! member made and what the server sent.
 use std::collections::HashSet;
 
-use aquamarine_core::agent::{BROWSER_MINUTES, BROWSER_STEPS, BROWSER_TABS, Call as ModelCall};
-use aquamarine_core::untrusted;
+use crate::agent::{BROWSER_MINUTES, BROWSER_STEPS, BROWSER_TABS, Call as ModelCall};
+use crate::untrusted;
 use chrono::{NaiveDateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -15,37 +15,53 @@ use super::progress::Progress;
 use super::protocol::{self, address, site};
 
 /// How long after its last beat a stream still counts as open.
-pub(super) const STREAM_LOST: TimeDelta = TimeDelta::seconds(30);
+pub const STREAM_LOST: TimeDelta = TimeDelta::seconds(30);
 /// How long a start link works, and a paused task waits.
-pub(super) const WAIT: TimeDelta = TimeDelta::hours(24);
+pub const WAIT: TimeDelta = TimeDelta::hours(24);
 /// Longer than planning can take: its job is gone.
 const PLANNING: TimeDelta = TimeDelta::hours(1);
-pub(super) const MAX_SITES: usize = 20;
+pub const MAX_SITES: usize = 20;
 /// Actions one answer of the model may ask for.
 const MAX_CALLS: usize = 20;
 const SUMMARY_CHARS: usize = 1_000;
-pub(super) const TITLE_CHARS: usize = 80;
+pub const TITLE_CHARS: usize = 80;
 const LABEL_CHARS: usize = 120;
 
-pub(super) const BROKEN_RULE: &str = "The browser extension did something that this task does not allow, so \
+pub const BROKEN_RULE: &str = "The browser extension did something that this task does not allow, so \
      the task was stopped.";
 const NO_STEPS: &str = "The task has used all its steps, so no page can be opened or read any \
      more. Save the cards you have the figures for, then finish.";
 
-text_column! {
-    /// Where a browser task stands.
-    Phase {
-        // The model proposes the sites.
-        Planning = "planning",
-        // The start link waits for the member's browser.
-        Ready = "ready",
-        Active = "active",
-        Ended = "ended",
+/// Where a browser task stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// The model proposes the sites.
+    Planning,
+    /// The start link waits for the member's browser.
+    Ready,
+    Active,
+    Ended,
+}
+
+impl Phase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Planning => "planning",
+            Self::Ready => "ready",
+            Self::Active => "active",
+            Self::Ended => "ended",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Planning, Self::Ready, Self::Active, Self::Ended]
+            .into_iter()
+            .find(|phase| phase.as_str() == text)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Reason {
+pub enum Reason {
     Finished,
     Stopped,
     StepLimit,
@@ -55,7 +71,7 @@ pub(super) enum Reason {
 }
 
 impl Reason {
-    pub(super) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Finished => "finished",
             Self::Stopped => "stopped",
@@ -68,18 +84,18 @@ impl Reason {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Ending {
+pub struct Ending {
     pub reason: Reason,
     /// The model's summary, or why the task failed.
     pub said: Option<String>,
 }
 
 impl Ending {
-    pub(super) fn of(reason: Reason) -> Self {
+    pub fn of(reason: Reason) -> Self {
         Self { reason, said: None }
     }
 
-    pub(super) fn failed(error: impl Into<String>) -> Self {
+    pub fn failed(error: impl Into<String>) -> Self {
         Self {
             reason: Reason::Failed,
             said: Some(error.into()),
@@ -89,7 +105,7 @@ impl Ending {
 
 /// How a message from the Task tab was taken.
 #[derive(Debug, PartialEq)]
-pub(super) enum Taken {
+pub enum Taken {
     Yes,
     /// It names an action that this task never sent.
     Unknown,
@@ -99,7 +115,7 @@ pub(super) enum Taken {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub(super) struct Site {
+pub struct Site {
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -152,7 +168,7 @@ struct Approved {
 /// What `browser_tasks.state` holds. Times are milliseconds since 1970.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub(super) struct State {
+pub struct State {
     pub title: String,
     pub sites: Vec<Site>,
     /// The sites the member allowed, as the Task tab last said.
@@ -181,11 +197,32 @@ pub(super) struct State {
     pub findings: Vec<Value>,
     progress: Progress,
     ended_reason: Option<String>,
+    /// Set where the member's app runs the task: the server then has none of
+    /// the calls, sites worked on and cards above.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay: Option<Relay>,
+}
+
+/// What the server keeps of a task that the member's app runs. The sealed
+/// parts are `{ id, ciphertext, key_version }` under the notes' key.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Relay {
+    /// When the app was last heard from.
+    pub seen_at: i64,
+    /// The member pressed Pause, which the app has yet to hear.
+    pub pause: bool,
+    /// The task as the app shows it.
+    pub panel: Option<Value>,
+    /// The model's summary.
+    pub reply: Option<Value>,
+    /// The change that adds the cards so far to a canvas.
+    pub cards: Option<Value>,
 }
 
 impl State {
     /// The sites and choices the task starts with, for the model.
-    pub(super) fn choices(&self) -> String {
+    pub fn choices(&self) -> String {
         let mut allowed = self.allowed.clone();
         allowed.sort();
         let listed: Vec<&str> = self
@@ -212,7 +249,7 @@ impl State {
     }
 }
 
-pub(super) struct Task {
+pub struct Task {
     pub run: Uuid,
     pub user: Uuid,
     pub account: Uuid,
@@ -230,7 +267,7 @@ pub(super) struct Task {
 
 /// What a change to a task leaves to be written with it.
 #[derive(Default)]
-pub(super) struct Todo {
+pub struct Todo {
     pub events: Vec<(&'static str, Value)>,
     /// Pause events the Task tab has not had are no longer true.
     pub drop_pauses: bool,
@@ -244,17 +281,17 @@ pub(super) struct Todo {
     pub think: Option<Uuid>,
 }
 
-pub(super) fn ms(at: NaiveDateTime) -> i64 {
+pub fn ms(at: NaiveDateTime) -> i64 {
     at.and_utc().timestamp_millis()
 }
 
-pub(super) fn cut(text: &str, chars: usize) -> String {
+pub fn cut(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
 impl Task {
     /// The Task tab's stream is open.
-    pub(super) fn alive(&self, now: NaiveDateTime) -> bool {
+    pub fn alive(&self, now: NaiveDateTime) -> bool {
         self.stream.is_some()
             && self
                 .stream_seen_at
@@ -262,7 +299,7 @@ impl Task {
     }
 
     /// Actions may go out: started, not paused, and the Task tab listens.
-    pub(super) fn runs(&self, now: NaiveDateTime) -> bool {
+    pub fn runs(&self, now: NaiveDateTime) -> bool {
         self.phase == Phase::Active && self.state.paused_by.is_none() && self.alive(now)
     }
 
@@ -272,7 +309,7 @@ impl Task {
     }
 
     /// Adds the time since the clock was last set. Called before any change.
-    pub(super) fn stop_clock(&mut self, now: NaiveDateTime) {
+    pub fn stop_clock(&mut self, now: NaiveDateTime) {
         if let Some(from) = self.state.clock_from.take() {
             let until = if self.alive(now) {
                 now
@@ -283,7 +320,7 @@ impl Task {
         }
     }
 
-    pub(super) fn start_clock(&mut self, now: NaiveDateTime) {
+    pub fn start_clock(&mut self, now: NaiveDateTime) {
         self.state.clock_from = self.works(now).then(|| ms(now));
     }
 
@@ -303,7 +340,7 @@ impl Task {
     }
 
     /// Why the task is over by the clock, if it is.
-    pub(super) fn due(&self, now: NaiveDateTime) -> Option<Ending> {
+    pub fn due(&self, now: NaiveDateTime) -> Option<Ending> {
         match self.phase {
             Phase::Planning => (now - self.created_at > PLANNING)
                 .then(|| Ending::failed("The task could not be planned. Try again.")),
@@ -322,7 +359,7 @@ impl Task {
         }
     }
 
-    pub(super) fn pause(&mut self, by: &str, now: NaiveDateTime) {
+    pub fn pause(&mut self, by: &str, now: NaiveDateTime) {
         if self.state.paused_by.is_none() {
             self.state.paused_by = Some(by.to_string());
             self.state.paused_since = Some(ms(now));
@@ -337,21 +374,38 @@ impl Task {
     }
 
     /// Pauses for the member in Aquamarine, and tells the Task tab.
-    pub(super) fn pause_here(&mut self, now: NaiveDateTime) {
+    pub fn pause_here(&mut self, now: NaiveDateTime) {
         if self.state.paused_by.is_none() {
             self.pause("aquamarine", now);
             self.todo.events.push(("pause", json!({})));
         }
     }
 
+    /// Notes that the Task tab shows `count` questions, whose words the
+    /// server doesn't have.
+    pub fn ask_unread(&mut self, count: usize, now: NaiveDateTime) {
+        self.state.waiting.truncate(count);
+        while self.state.waiting.len() < count {
+            self.state.waiting.push(Waiting {
+                approval: String::new(),
+                action: String::new(),
+                kind: "question".into(),
+                site: None,
+                label: None,
+                total: None,
+                at: ms(now),
+            });
+        }
+    }
+
     /// The ids of actions the Task tab has yet to answer.
-    pub(super) fn unanswered(&self) -> Vec<String> {
+    pub fn unanswered(&self) -> Vec<String> {
         let calls = self.state.calls.iter().filter(|c| c.in_flight());
         calls.filter_map(|c| c.action.clone()).collect()
     }
 
     /// Forgets everything only a running task needs, page text included.
-    pub(super) fn close(&mut self, reason: Reason) {
+    pub fn close(&mut self, reason: Reason) {
         let state = &mut self.state;
         self.phase = Phase::Ended;
         self.stream = None;
@@ -362,24 +416,30 @@ impl Task {
             progress: std::mem::take(&mut state.progress),
             steps: state.steps,
             ended_reason: Some(reason.as_str().into()),
+            relay: state.relay.take().map(|relay| Relay {
+                panel: relay.panel,
+                reply: relay.reply,
+                ..Relay::default()
+            }),
             ..State::default()
         };
         self.todo = Todo::default();
     }
 
     /// The task as the Task tab reads it.
-    pub(super) fn json(&self, request: &str) -> Value {
+    pub fn json(&self, request: &str) -> Value {
         json!({
             "id": self.run.to_string(),
             "title": self.state.title,
             "request": request,
             "sites": self.state.sites,
+            "sealed": self.state.relay.is_some(),
         })
     }
 
     /// The word `GET /browser/tasks/:id` answers, or none while the sites
     /// are being planned.
-    pub(super) fn stands(&self, now: NaiveDateTime) -> Option<&'static str> {
+    pub fn stands(&self, now: NaiveDateTime) -> Option<&'static str> {
         Some(match self.phase {
             _ if self.due(now).is_some() => "ended",
             Phase::Planning => return None,
@@ -391,7 +451,7 @@ impl Task {
     }
 
     /// The task as the member's app shows it beside its run.
-    pub(super) fn info(&self, now: NaiveDateTime) -> Value {
+    pub fn info(&self, now: NaiveDateTime) -> Value {
         let state = &self.state;
         let waiting: Vec<Value> = state
             .waiting
@@ -492,7 +552,7 @@ impl Task {
 
     /// Takes the model's answer. A turn without a browser action still uses
     /// a step, so that a model that only talks to itself comes to an end.
-    pub(super) fn take_calls(
+    pub fn take_calls(
         &mut self,
         calls: Vec<ModelCall>,
         text: &str,
@@ -544,7 +604,7 @@ impl Task {
 
     /// Sends what can be sent and asks the model when it has nothing left.
     /// Answers how the task ends when it does here.
-    pub(super) fn advance(&mut self, now: NaiveDateTime) -> Option<Ending> {
+    pub fn advance(&mut self, now: NaiveDateTime) -> Option<Ending> {
         while self.runs(now) {
             if self.state.calls.is_empty() {
                 if self.state.thinking.is_none() {
@@ -735,7 +795,7 @@ impl Task {
     }
 
     /// Takes a message that fits the schema.
-    pub(super) fn take(&mut self, message: &Value, now: NaiveDateTime) -> Taken {
+    pub fn take(&mut self, message: &Value, now: NaiveDateTime) -> Taken {
         let text = |key: &str| message[key].as_str().unwrap_or_default();
         match text("type") {
             kind @ ("ready" | "permissions") => {
@@ -1039,7 +1099,7 @@ fn summary(input: &Value) -> Option<String> {
     (!said.is_empty()).then(|| shown(said))
 }
 
-pub(super) fn refusal(id: &Value, why: &str) -> Value {
+pub fn refusal(id: &Value, why: &str) -> Value {
     json!({ "id": id, "content": why, "error": true })
 }
 

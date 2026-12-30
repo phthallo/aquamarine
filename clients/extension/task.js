@@ -3,7 +3,8 @@
 // the task's tabs through page.js.
 const { siteOf, decide } = AquamarineRules;
 const $ = (id) => document.getElementById(id);
-const id = location.hash.slice(1);
+// The task, and the key of a sealed one until it is kept in its record.
+const [ id, given = "" ] = location.hash.slice(1).split(".");
 
 const LOAD_MS = 30000;
 const DEFAULTS = { sites: "ask", send: "ask", commit: "ask", sign_in: "ask", delete: "ask", pay: "never" };
@@ -716,7 +717,7 @@ function pause(reason) {
 
 function stop() {
   if (over) return;
-  link ??= AquamarineTasks.connect(id, record.key, record.last, handlers);
+  link ??= connect();
   link.send("stop");
   end("stopped");
 }
@@ -812,8 +813,9 @@ async function allow(origins, addresses, any) {
   start();
 }
 
+const connect = () => AquamarineTasks.connect(id, record.key, record.last, handlers, record.secret);
 function start() {
-  link = AquamarineTasks.connect(id, record.key, record.last, handlers);
+  link = connect();
   setHalted("");
   link.send("ready", { sites: record.sites, permissions: record.permissions });
   showSites();
@@ -859,14 +861,15 @@ async function init() {
     if (record) {
       task = await AquamarineTasks.resume(id, record.key);
     } else {
-      task = await AquamarineTasks.start(id);
+      task = await AquamarineTasks.start(id, given);
       const { origins: heldBefore = [] } = await ext.permissions.getAll();
-      record = { key: task.key, server, heldBefore, last: "", sites: [], skipped: [], asked: [], begun: [], permissions: DEFAULTS };
+      record = { key: task.key, server, heldBefore, last: "", sites: [], skipped: [], asked: [], begun: [], permissions: DEFAULTS, ...(task.sealed ? { secret: given } : {}) };
       await saveRecord();
     }
+    if (given) history.replaceState(null, "", `#${id}`);
     if (!fits(task, schema.$defs.task)) throw new Error("Failed");
   } catch (e) {
-    const refusals = { scope_required: "This sign-in can't run tasks", another_task_running: "Another task is running", already_started: "Already started in another browser" };
+    const refusals = { scope_required: "This sign-in can't run tasks", another_task_running: "Another task is running", already_started: "Already started in another browser", sealed_task: "Open this task from the Aquamarine app that started it" };
     $("state").textContent = refusals[e.code] ?? { 404: "No task", 410: "Ended" }[e.status] ?? AquamarineApi.describe(e);
     if (e.code === "scope_required" || e.message === "unauthorized" || e.message === "not_connected") askForSignIn();
     if (e.status === 410) await AquamarineTasks.forget(id);
@@ -902,7 +905,7 @@ async function reopen() {
   }
   // Without the access, the Allow button asks for it again.
   if (!await hasAccess(record.permissions.sites === "any" ? [ "https://*" ] : record.sites.map((site) => `https://${site}`))) return;
-  link = AquamarineTasks.connect(id, record.key, record.last, handlers);
+  link = connect();
   showSites();
   render();
 }

@@ -820,7 +820,7 @@ export class Api {
   // A reply passes the conversation it belongs to and its own context; the
   // server keeps the conversation's kind of run and time zone.
   async aiRun(prompt: string, context: AiContext, conversationId?: string, again?: RunAgain) {
-    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }), ...again, ...(await this.sealsLeftOff()) });
+    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }), ...again, ...(await this.sealsLeftOff({ runs_browser_tasks: true })) });
   }
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   // Stops the run before its next request to the model.
@@ -907,8 +907,8 @@ export class Api {
   deviceToolCalls(runId: string, calls: DeviceToolCall[]) { return this.post<{ results: DeviceToolResult[] }>(`/ai/runs/${runId}/tool_calls`, { calls }); }
   // Tells the server that this device seals what a run it drives leaves off,
   // which it asks of no other run while notes are encrypted.
-  private async sealsLeftOff() {
-    return (await this.sealing?.blocked("pages")) === null && (await this.sealing!.encrypts("pages")) ? { seals_left_off: true } : {};
+  private async sealsLeftOff(more = {}) {
+    return (await this.sealing?.blocked("pages")) === null && (await this.sealing!.encrypts("pages")) ? { seals_left_off: true, ...more } : {};
   }
   // A `left_off` call as the server may see it. While notes are encrypted,
   // each item goes sealed, without those of `known`, which gets the new ones;

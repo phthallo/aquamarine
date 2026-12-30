@@ -76,13 +76,32 @@ function plainPage(row: Row) {
   return "links" in row && "aliases" in row && !("ciphertext" in row) && !("collection" in row) && (text(row.title) || text(row.body));
 }
 
-function collect(value: unknown, out: Row[], plain: Row[]) {
-  if (Array.isArray(value)) for (const v of value) collect(v, out, plain);
+// A change the app proposed, and a browser task it runs, whose text the
+// server has only as `sealed: { id, ciphertext, key_version }`, a `{data}`
+// under the pages key that holds the fields it stands for. An extension's own
+// encrypted settings have no id there, and stay as they are.
+const nested = (row: Row): row is Row & { sealed: Row } => typeof row.sealed?.id === "string" && typeof row.sealed.ciphertext === "string" && typeof row.sealed.key_version === "number";
+
+// The fields go in place. What the server says stays: the note that an
+// accepted change made, and that a task has ended.
+function unfold(row: Row, data: Row | null) {
+  if (!data) { row.locked = true; return; }
+  delete row.sealed;
+  if (data.arguments) data.arguments = { ...data.arguments, ...row.arguments };
+  if (row.state === "ended") { delete data.state; delete data.waiting; }
+  Object.assign(row, data);
+}
+
+function collect(value: unknown, out: Row[], plain: Row[], within: (Row & { sealed: Row })[]) {
+  if (Array.isArray(value)) for (const v of value) collect(v, out, plain, within);
   else if (value && typeof value === "object") {
     const row = value as Row;
     if (collectionOf(row)) out.push(row);
     else if (plainPage(row)) plain.push(row);
-    else for (const v of Object.values(row)) collect(v, out, plain);
+    else {
+      if (nested(row)) within.push(row);
+      for (const v of Object.values(row)) collect(v, out, plain, within);
+    }
   }
 }
 
@@ -190,11 +209,18 @@ export class Sealing {
   async open<T>(json: T): Promise<T> {
     const rows: Row[] = [];
     const plain: Row[] = [];
-    collect(json, rows, plain);
+    const within: (Row & { sealed: Row })[] = [];
+    collect(json, rows, plain, within);
     // In an encrypted workspace a plain page can only come from the server
     // itself, so its text is not shown as if a member wrote it.
     if (plain.length && (await this.encrypts("pages"))) {
       for (const row of plain) Object.assign(row, { title: "", body: null, locked: true });
+    }
+    if (within.length) {
+      const opened = await Promise.all(within.map((row) => this.keys.ready()
+        .then(() => this.keys.open({ id: row.sealed.id, extension_id: CORE, collection: "pages", created_at: "", updated_at: "", ciphertext: row.sealed.ciphertext, key_version: row.sealed.key_version }))
+        .then((o) => o.data?.data ?? null, () => null)));
+      within.forEach((row, i) => unfold(row, opened[i] as Row | null));
     }
     if (!rows.length) return json;
     for (const row of rows) if (collectionOf(row) === "calendar_events" && typeof row.id === "string") this.sealedEvent(row.id);

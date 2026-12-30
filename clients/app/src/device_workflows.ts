@@ -235,7 +235,7 @@ function desktopReaches(url: URL, server: string | null) {
 // calls only the default Anthropic and OpenAI endpoints, the providers known
 // to accept requests from a web page; any other endpoint may refuse them.
 // A run this device can't take goes to another device or the server.
-async function providerUsable(store: Store) {
+export async function providerUsable(store: Store) {
   const settings = await store.api.aiSettings().catch(() => null);
   const provider = settings?.providers.find((p) => p.selected) ?? settings?.providers[0];
   if (!provider) return false;

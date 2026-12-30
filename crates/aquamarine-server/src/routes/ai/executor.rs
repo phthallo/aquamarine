@@ -541,11 +541,13 @@ async fn apply_sealed_note(
 ) -> Result<Events, Failure> {
     let account = ws.account_id;
     let sent = &sealed.page;
-    let creates = action.tool == "notes_create";
     let named = args
         .get("id")
         .filter(|id| params::present(id))
         .map(params::to_s);
+    // A browser task's results name the canvas they go on, or make one.
+    let new_canvas = action.tool == RESULTS && named.is_none();
+    let creates = action.tool == "notes_create" || new_canvas;
     // An append that names its note by `date`: the app finds or makes that
     // day's note, whose title the server cannot read.
     let daily = !creates && named.is_none();
@@ -582,6 +584,9 @@ async fn apply_sealed_note(
                 attrs.insert(key.into(), value.clone());
             }
         }
+    }
+    if new_canvas {
+        attrs.insert("kind".into(), json!(canvas::KIND));
     }
     if let Some(parent) = sent
         .parent_id

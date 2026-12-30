@@ -1970,7 +1970,13 @@ async fn prepare(
     if drafts(&run.context)
         && run.workflow_id.is_none()
         && !on_device
-        && suggest::can_start(conn, run.user_id, run.account_id).await?
+        && suggest::can_start(
+            conn,
+            run.user_id,
+            run.account_id,
+            from_device(suggest::RUNS_IN_APP),
+        )
+        .await?
     {
         tools.suggesting_browser();
     }

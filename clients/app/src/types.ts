@@ -982,6 +982,8 @@ export interface AiAction {
   summary: string;
   // Exactly what is sent when the action is accepted.
   arguments: Record<string, unknown>;
+  // What it says is sealed, and this device could not open it.
+  locked?: boolean;
   // `tried`: made by a workflow's try, shown and never applied.
   status: "proposed" | "applied" | "rejected" | "failed" | "undone" | "replaced" | "tried";
   error: string | null;
@@ -1289,7 +1291,7 @@ export interface AiRun {
   browser?: BrowserTask;
 }
 
-// How far a browser task is (routes/ai/browser/progress.rs). `ready`: its
+// How far a browser task is (aquamarine-core's browser_task/progress.rs). `ready`: its
 // sites are chosen and it waits for the member to open its tab.
 export interface BrowserTask {
   state: "planning" | "ready" | "running" | "paused" | "ended";
@@ -1306,6 +1308,10 @@ export interface BrowserTask {
   start_path?: string | null;
   // False also for an open tab where the member has yet to allow the sites.
   connected: boolean;
+  // Where notes are end-to-end encrypted one of the member's apps runs it.
+  // `reply` is the model's summary, which the run's own reply leaves out.
+  runs_in_app?: boolean;
+  reply?: { reply?: string };
   ended_reason?: "finished" | "stopped" | "step_limit" | "time_limit" | "paused_too_long" | "failed" | null;
 }
 

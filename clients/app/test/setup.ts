@@ -11,6 +11,11 @@ vi.mock("../src/wasm/aquamarine_wasm.js", async (original) => {
   wasm.initSync({ module: readFileSync(resolve(__dirname, "../src/wasm/aquamarine_wasm_bg.wasm")) });
   return { ...wasm, default: async () => undefined };
 });
+vi.mock("../src/wasm_runs/aquamarine_wasm_runs.js", async (original) => {
+  const wasm = await original<typeof import("../src/wasm_runs/aquamarine_wasm_runs.js")>();
+  wasm.initSync({ module: readFileSync(resolve(__dirname, "../src/wasm_runs/aquamarine_wasm_runs_bg.wasm")) });
+  return { ...wasm, default: async () => undefined };
+});
 
 // A store's timers outlive the test that made it, and one that fires after the
 // file has ended finds no `window`: every store is stopped at the end.
