@@ -48,6 +48,7 @@ use super::sources::{self, Checked};
 use super::toolbox::call_tool::CALL_TOOL;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
 use super::usage::{self, Tokens};
+use super::workspace::dev_agents;
 use super::workspace::found::conversations;
 use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
@@ -2496,6 +2497,11 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
         if let Some(steps) = run.context.get("steps") {
             offer["steps"] = steps.clone();
             offer["preamble"] = run.context.get("preamble").cloned().unwrap_or(json!(""));
+            // What a runner with coding on reads before it sends the step.
+            if follows_pulls(&run.context) {
+                offer["pull_requests"] =
+                    json!(dev_agents::open_pulls(&mut conn, run.account_id, run.user_id).await?);
+            }
         }
         if tools.leaves_off().is_some() && run.context.get(left_off::SEALS) == Some(&json!(true)) {
             offer["left_off"] = Value::Array(
@@ -2528,6 +2534,37 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
             Err(refused)
         }
     }
+}
+
+/// Whether the run is the Pull requests agent's one step, which `check_steps`
+/// takes alone.
+fn follows_pulls(context: &Map<String, Value>) -> bool {
+    matches!(
+        steps_of(context).as_deref(),
+        Some([WorkflowStep::Tool { tool, .. }]) if tool == dev_agents::PULLS
+    )
+}
+
+/// Runs that step with what the runner read, `pull_requests` of its `call`,
+/// under the rules for any change of the run.
+async fn follow_pulls(
+    pool: &PgPool,
+    ws: &Ws,
+    run: &Run,
+    tools: &Toolbox,
+    call: &Value,
+) -> Result<Vec<Value>, Stop> {
+    let by = (run.id, run.user_id, run.account_id);
+    let create = tools.find("tasks_create");
+    let allowed = create.is_some_and(|tool| tools.verdict(tool, false).rule == Rule::Allow);
+    let saves = mode(&run.context).saves && allowed;
+    let sent = call.get("pull_requests");
+    let done = dev_agents::follow_pulls(pool, by, saves, ws, sent).await?;
+    let (text, error) = match done {
+        Ok(text) => (text, false),
+        Err(text) => (text, true),
+    };
+    Ok(vec![result(&call["id"], text, error)])
 }
 
 /// Answers the tool calls `sent` (`[{ id, name, arguments }]`) of the run
@@ -2591,6 +2628,10 @@ pub(crate) async fn device_calls(
     let answered = async {
         let (Setting { ws, .. }, author) = setting(&mut conn, pool, &run).await?;
         let (tools, reads) = prepare(&mut conn, &run, author, ws.zone, None).await?;
+        if follows_pulls(&run.context) {
+            drop(conn);
+            return boxed(|| follow_pulls(pool, &ws, &run, &tools, &sent[0])).await;
+        }
         let mut shown = Vec::new();
         let mut calls = Calls {
             pool,

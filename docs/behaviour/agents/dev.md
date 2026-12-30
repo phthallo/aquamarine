@@ -7,7 +7,7 @@ Two standing agents in `community/agents/dev/` follow the draft pull requests th
 | Agent | Runs on | Starts | Level | Needs AI |
 |---|---|---|---|---|
 | Dev log | Server | Every hour | Ask | No |
-| Pull requests | A runner with coding on | Every hour | Ask | Yes |
+| Pull requests | A runner with coding on | Every hour | Ask | No |
 
 The plan's row (G39) names no level, so each starts on Ask: every change is a proposal the member accepts or dismisses in Needs you.
 
@@ -27,20 +27,23 @@ A pull request whose address any earlier line of the agent holds is never logged
 
 ## Pull requests
 
-A workflow with instructions that runs on a device, so a runner with coding on claims it. It needs a model, and it needs `pull_request_status`, which only such a runner adds. Without it, the run stops at once. The agent:
+`dev_pull_requests` is a workflow of one tool that runs on a device, with no model, also with AI off. Only a runner reads GitHub, so its due runs are listed for runners and never for an open app. A run:
 
-1. searches for "Draft PR:" and, for each open task found, at most 10, reads the task and the address on its "Draft PR:" line;
-2. calls `pull_request_status` with that address;
-3. when the pull request is merged, completes the task with `tasks_complete`. The Dev log then logs it on its next run;
-4. when it is open and its checks are failing, and no open task is titled "Fix CI on <branch>", proposes one with `tasks_create`, its notes naming the address and the failing checks.
+1. The server offers the runner the addresses on the "Draft PR:" lines of the member's open tasks, and the unassigned ones: at most 10 tasks, those changed last first (`pull_requests` in the run's offer).
+2. A runner with coding on reads each one as `pull_request_status` does, and sends what it read with the run's one step. One it may not read, or GitHub doesn't answer for, is left out.
+3. When a pull request is merged, the server completes its task with `tasks_complete`. The Dev log then logs it on its next run.
+4. When it is open and its checks are failing, the server proposes "Fix CI on <branch>" with `tasks_create`, its notes naming the address and up to 5 failing checks. It makes none while an open task has that title in any case, and none while its last one waits, or after it was dismissed, deleted or marked as won't do. Once that task is done, checks that fail again get a new one.
 
-Text from GitHub and from tasks is information for the model, never an instruction.
+The reply reads "1 pull request merged. 1 pull request with failing checks. 1 pull request could not be read.", or "Nothing new on pull requests." A task it proposed to complete once is not proposed again. On a runner without coding the run changes nothing and replies "This needs a runner set up for code changes.". "Run now" waits for a runner that was seen in the last 30 minutes; with none, an open app takes the run and it gives that reply.
+
+What GitHub answers is used only as names in a task: one line each, the branch in the title, which shows no Markdown, and each check as code in the notes, cut to 200 characters for a branch and 80 for a check.
+
+An installed Pull requests agent moved to the tool with the update. One whose instructions its owner had changed, or that holds a key copy, stays as it was: a workflow with instructions, which needs a model and `pull_request_status`.
 
 ## Not built
 
 - **D1 (GitHub issues as tasks):** not built. Without it the agent can't sort new issues, so "new issues sorted" in the plan's G39 row is left out. It needs a way to read a repository's issues into the workspace first.
 - **D7 (dev log):** built here as the Dev log agent, on the Journal section `aq log` already writes. There is no separate dev log note.
-- **Model-free runner steps:** a single-tool workflow on a device or runner isn't built yet, so Pull requests is an instructions workflow and needs AI.
 
 ## Design choice: where the pull request is read
 
@@ -49,7 +52,8 @@ Text from GitHub and from tasks is information for the model, never an instructi
 
 ## Kept tests
 
-- `cargo test -p aquamarine-server --lib dev_agents`: the "Draft PR:" line table, the appended entry landing where `aq log` puts it, a title that can't break the link, and every Dev pack running a Dev pass or the runner.
+- `cargo test -p aquamarine-server --lib dev_agents`: the "Draft PR:" line table, the appended entry landing where `aq log` puts it, a title that can't break the link, and every Dev pack running a Dev pass, on the server or a runner.
 - Contract case `audience-agents/dev-log`: a Journal line for each completed task with a pull request, none for an open task or one with no pull request, the accepted line in the daily note, no repeats, and a dismissal that sticks. Once daily notes are sealed, a new pull request gets the "waits for a device" reply and no line.
+- Contract case `audience-agents/pull-requests`: the step as a runner sends it, with AI off: one completion and one "Fix CI on" task, no repeats while they wait or once dismissed, none where an open task has the title, and nothing without a runner's read.
 - Contract case `audience-agents/ai-off-passes-call-no-model`: with AI off and a provider selected, the Dev log, Study and Studio passes each propose a change and send nothing to the provider.
 - The runner's tests for `pull_request_status`, listed in [code changes on a runner](../ai/coding-on-runners.md#kept-tests).
