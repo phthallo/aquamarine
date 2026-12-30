@@ -285,10 +285,10 @@ export async function refreshNeeds(store: Store) {
       capped: older(known.capped, page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped"))
     }));
     // Asked again as the oldest question runs out. This device's clock can be
-    // ahead of the server's.
+    // ahead of the server's, or so far behind that a timer can't hold the wait.
     const oldest = remote().items.at(-1);
     clearTimeout(runsOut);
-    if (oldest) runsOut = setTimeout(() => void refreshNeeds(store), Math.max(Date.parse(oldest.at) + 7 * 864e5 - Date.now(), 6e4));
+    if (oldest) runsOut = setTimeout(() => void refreshNeeds(store), Math.min(Math.max(Date.parse(oldest.at) + 7 * 864e5 - Date.now(), 6e4), 6048e5));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
     void store.captureChat.takeAnswers(new Set(remote().items.map((q) => q.id)));
   } catch {
