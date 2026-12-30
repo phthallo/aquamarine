@@ -409,25 +409,23 @@ fn tied(part: &str, s: &Settings) -> bool {
     let bare = |w: &Word| BARE.contains(&w.lower.as_str()) || day(w);
     // "Fri 7am" of "gym mon, wed, fri 7am".
     let last_day = words(part).first().is_some_and(day) && title.first().is_some_and(day);
-    // "Call mum friday, sam's flight is monday".
-    let says = |w: &Word| matches!(w.lower.as_str(), "is" | "are" | "was" | "were");
-    first
-        || last_day
-        || title.last().is_some_and(says)
-        || !title.is_empty() && title.iter().all(bare)
+    first || last_day || !title.is_empty() && title.iter().all(bare)
 }
 
-/// Whether `part` goes on about the part before it: the "fri 7am with ana" of
+/// Whether `part` goes on about the part before it, given with its title:
+/// "call mum friday, sam's flight is monday", or the "fri 7am with ana" of
 /// "gym mon, wed, fri 7am with ana". "Friday at gym, monday at work" are two.
-fn goes_on(before: &str, part: &str, s: &Settings) -> bool {
+fn goes_on(before: &str, done: &str, part: &str, s: &Settings) -> bool {
     let title = task(part, s).title;
     let title = words(&title);
     let on_day = |part: &str| {
         let first = words(part).into_iter().next();
         first.is_some_and(|w| day_name(&w.lower).is_some())
     };
+    let says = |w: &Word| matches!(w.lower.as_str(), "is" | "are" | "was" | "were");
     let joins = |w: &Word| matches!(w.lower.as_str(), "for" | "with" | "at" | "in");
-    title.first().is_some_and(joins) && on_day(part) && !on_day(before)
+    title.last().is_some_and(says) && past::to_do(unlabelled(done, s))
+        || title.first().is_some_and(joins) && on_day(part) && !on_day(before)
 }
 
 fn has_day_ahead(task: &Task, s: &Settings) -> bool {
@@ -710,7 +708,7 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
     for range in cut_at(text, &LIST, s) {
         let part = &text[range.clone()];
         if let Some((lead, last, task)) = out.last_mut()
-            && (tied(part, s) || goes_on(&text[last.clone()], part, s))
+            && (tied(part, s) || goes_on(&text[last.clone()], &task.title, part, s))
         {
             last.end = range.end;
             *task = self::task(&format!("{lead}{}", &text[last.clone()]), s);
@@ -724,8 +722,9 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
         for (i, p) in joined.iter().enumerate() {
             let at = range.start + p.start..range.start + p.end;
             let own = &text[at.clone()];
-            let same =
-                |(_, last, _): &(String, Range<usize>, Task)| goes_on(&text[last.clone()], own, s);
+            let same = |(_, last, task): &(String, Range<usize>, Task)| {
+                goes_on(&text[last.clone()], &task.title, own, s)
+            };
             if i > 0 && (tied(own, s) || out.last().is_some_and(same)) {
                 break;
             }
@@ -3419,6 +3418,13 @@ mod tests {
             (
                 "essay friday Room 4, gym monday",
                 &[("essay Room 4", "2026-12-25"), ("gym", "2026-12-28")],
+            ),
+            (
+                "the essay is friday, the quiz is monday",
+                &[
+                    ("the essay is", "2026-12-25"),
+                    ("the quiz is", "2026-12-28"),
+                ],
             ),
             // These colons end no label.
             (

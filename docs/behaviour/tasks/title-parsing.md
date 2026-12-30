@@ -132,7 +132,7 @@ The same parser also says what else a typed line could be for, as a list of read
   - every part after the first belongs to it: "essay due friday, not monday", "call mum friday, she flies out monday", "book sam friday and ana monday";
   - the day of a part may be no day: it is in quotes, code, brackets or a web address, or in a name ("Black Friday", "14 Monday Lane", "Tuesday Weld");
   - a part asks to move, cancel, skip or book something, and the next part starts with nothing to do, as its words may be for both: "cancel gym friday and yoga monday";
-  - a part goes on in another sentence, or tells something: "call mum friday, sam's flight is monday";
+  - a part goes on in another sentence, or tells something about something to do: "call mum friday, sam's flight is monday";
   - the line is a question, a filter, a move, or tells what was done;
   - the line is a bullet or a task box, is added with `aq add`, or is pasted into a note.
 
