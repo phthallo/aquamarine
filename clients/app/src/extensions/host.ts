@@ -21,7 +21,7 @@
 // preference syncs what they enabled, with the scopes, scope option and
 // source approved; a device that has the same code turns those on by itself.
 import spec from "./spec.json";
-import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, KIND, VIEW_PATH, type Listing, type Manifest, type IndexEntry } from "./manifest";
+import { validateManifest, validateIndex, compareVersions, effectiveScopes, tokenScopes, APP_VERSION, API_VERSION, KIND, VIEW_PATH, type Listing, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { activated, sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
 import { extensionStyle } from "./style_check";
@@ -94,7 +94,9 @@ export interface CommandEntry { extensionId: string; extensionName: string; id: 
 // `ink`: the view takes handwriting on its records (frame_ink.ts).
 // `listing`: the collection whose listing names this view, with the
 // listing's name and icon, and its form for a new record if it has one.
-export interface ViewEntry { extensionId: string; id: string; name: string; icon: string; wide: boolean; ink?: boolean; listing?: { collection: string; name: string; icon: string; form?: { singular: string; path: string } } }
+// `within`: the extension it is a part of, whose link in the sidebar stands
+// for this view too.
+export interface ViewEntry { within?: string; extensionId: string; id: string; name: string; icon: string; wide: boolean; ink?: boolean; listing?: { collection: string; name: string; icon: string; form?: { singular: string; path: string } } }
 export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
 // `saved` is the name written into the note when it must not be the title.
 export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
@@ -587,7 +589,7 @@ export class ExtensionHost extends EventTarget {
     for (const id of this.list(this.enabledKey)) {
       if (!this.installed.has(id) || !this.store.read(this.key("ext_token", id))) continue;
       const granted = this.list(this.key("ext_scopes", id));
-      seeded[id] = { scopes: this.scopesOf(id).filter((s) => granted.includes(s)), source: this.sourceOf(id), ...this.choiceField(id, this.choiceOf(id)) };
+      seeded[id] = { scopes: this.asksOf(id).filter((s) => granted.includes(s)), source: this.sourceOf(id), ...this.choiceField(id, this.choiceOf(id)) };
     }
     if (!Object.keys(seeded).length) return;
     Object.assign(approved, seeded);
@@ -680,6 +682,13 @@ export class ExtensionHost extends EventTarget {
   // The scopes the extension's token gets with `choice`, or with its current option.
   scopesOf(id: string, choice: string | null = this.choiceOf(id)) {
     const ext = this.installed.get(id);
+    return ext ? tokenScopes(ext.manifest, choice) : [];
+  }
+
+  // Those and its parts' scopes: what the person allowed, which is kept as
+  // `ext_scopes` and in the approval.
+  private asksOf(id: string, choice: string | null = this.choiceOf(id)) {
+    const ext = this.installed.get(id);
     return ext ? effectiveScopes(ext.manifest, choice) : [];
   }
 
@@ -765,6 +774,7 @@ export class ExtensionHost extends EventTarget {
   }
 
   private announce(detail: AutoEnable) {
+    if (this.wholeOf(detail.id)) return;
     this.dispatchEvent(new CustomEvent<AutoEnable>("auto-enable", { detail }));
   }
 
@@ -780,10 +790,14 @@ export class ExtensionHost extends EventTarget {
   async autoUpdate(force = false) {
     if (!this.autoUpdates || (!force && Date.now() - this.updatesCheckedAt < UPDATE_CHECK_MS)) return;
     // Before the account has loaded, the next sync checks again.
-    if (!this.indexIsOfficial || !this.store.manager) return;
+    if (!this.indexIsOfficial || !this.store.manager || !this.approvals()) {
+      if (force) this.updatesCheckedAt = 0;
+      return;
+    }
     this.updatesCheckedAt = Date.now();
     let entries: IndexEntry[];
     try { entries = await this.index(); } catch { return; }
+    await this.joinParts(entries);
     const due = this.updates(entries).filter((entry) => this.installed.get(entry.id)?.official && !this.updating.has(entry.id));
     for (const entry of due) if (this.unsaved.has(entry.id)) this.heldUpdates.set(entry.id, entry);
     await this.updateEach(due.filter((entry) => !this.heldUpdates.has(entry.id)), (entry) => this.updateOfficial(entry));
@@ -792,11 +806,76 @@ export class ExtensionHost extends EventTarget {
   private async updateOfficial(entry: IndexEntry) {
     const next = await this.preview(entry);
     const current = this.installed.get(entry.id);
-    if (!current || manifestChanges(current.manifest, next, this.choiceOf(entry.id)).scopesAdded.length) return;
+    if (!current) return;
+    const enabled = this.list(this.enabledKey);
+    // Access the person gave to one of its parts already is not asked for again.
+    const given = Object.keys(next.parts).filter((part) => enabled.includes(part)).flatMap((part) => this.asksOf(part));
+    const choice = this.choiceOf(entry.id);
+    const added = manifestChanges(current.manifest, next, choice).scopesAdded;
+    const own = tokenScopes(next, choice);
+    if (added.some((s) => own.includes(s) || !given.includes(s))) return;
     // Installing restarts the extension and redraws its views, which would
     // drop a form being filled in; it waits until that form is left.
     if (this.unsaved.has(entry.id)) { this.heldUpdates.set(entry.id, entry); return; }
+    const on = added.length > 0 && enabled.includes(entry.id);
+    // Its own token stays as it is, so it isn't turned off and on again,
+    // which another window of the app would see.
+    const asked = effectiveScopes(next, choice);
+    if (on) this.store.write(this.key("ext_scopes", entry.id), JSON.stringify(asked));
     await this.install(entry, next);
+    if (on) this.approve(entry.id, { scopes: asked, source: this.sourceOf(entry.id), ...this.choiceField(entry.id, choice) });
+  }
+
+  // The extension `id` is a part of, when that one is on here and names it.
+  // Both come from the same place, so no other copy can claim to be a part.
+  private wholeOf(id: string): Manifest | null {
+    const whole = this.installed.get(this.installed.get(id)?.manifest.partOf ?? "")?.manifest;
+    return whole && id in whole.parts && this.sourceOf(id) === this.sourceOf(whole.id) && this.list(this.enabledKey).includes(whole.id) ? whole : null;
+  }
+
+  // An extension that was on by itself before it became a part of another
+  // brings that one on, with no question, and the other's tab opens on it
+  // the first time. A part that is off while the rest is on comes on too.
+  private async joinParts(entries: IndexEntry[]) {
+    for (const { id, partOf } of entries) {
+      const whole = partOf && entries.find((e) => e.id === partOf);
+      if (!whole || this.installed.get(id)?.source === "folder") continue;
+      const on = (which: string) => this.list(this.enabledKey).includes(which);
+      try {
+        if (on(whole.id)) await this.enableParts(whole.id);
+        else if (on(id) && this.installed.get(id)?.official && this.approvals()?.[id] && !this.arriving(whole.id)) {
+          await this.install(whole);
+          await this.enable(whole.id);
+          this.store.write(this.key("ext_first", whole.id), id);
+        }
+      } catch (e) {
+        console.warn(`${whole.name}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  // Turns on the parts of `id` that are off, installing them from the index
+  // it came from. A part that asks for more than `id` names stays off.
+  private async enableParts(id: string) {
+    for (const [part, allowed] of Object.entries(this.installed.get(id)?.manifest.parts ?? {})) {
+      if (this.list(this.enabledKey).includes(part) || this.arriving(part)) continue;
+      if (this.installed.get(part)?.manifest.partOf !== id) {
+        const entry = this.fromThisIndex(id) && (await this.index()).find((e) => e.id === part);
+        if (!entry) throw new Error(`The extension index has no ${part}`);
+        await this.install(entry);
+      }
+      if (this.asksOf(part).some((s) => !allowed.includes(s))) throw new Error(`${this.installed.get(part)!.manifest.name} asks for more access`);
+      await this.enable(part);
+    }
+  }
+
+  // The part the tab of `id` opens on the first time (joinParts). Opening
+  // either tab is that first time.
+  takeFirst(id: string): string | null {
+    const key = this.key("ext_first", this.installed.get(id)?.manifest.partOf ?? id);
+    const part = this.store.read(key);
+    if (part) this.store.write(key, null);
+    return part === id ? null : part;
   }
 
   // Views of each extension that show a changed form, and updates waiting
@@ -893,7 +972,7 @@ export class ExtensionHost extends EventTarget {
   states(): ExtensionState[] {
     const enabled = this.list(this.enabledKey);
     return [...this.installed.values()]
-      .map(({ manifest, source, official }) => ({ id: manifest.id, manifest, source, official, origin: source === "index" && !official ? this.originOf(manifest.id) : null, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: this.errors.get(manifest.id) || null }))
+      .map(({ manifest, source, official }) => ({ id: manifest.id, manifest, source, official, origin: source === "index" && !official ? this.originOf(manifest.id) : null, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: [manifest.id, ...Object.keys(manifest.parts)].map((id) => this.errors.get(id)).find(Boolean) || null }))
       .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
   }
 
@@ -972,11 +1051,15 @@ export class ExtensionHost extends EventTarget {
     if (url) void this.learnNames();
   }
 
-  // Index entries that are newer than the copy installed from this same index.
+  // Index entries that are newer than the copy installed from this same
+  // index, or that an app from before parts installed without them.
   updates(entries: IndexEntry[]): IndexEntry[] {
     return entries.filter((entry) => {
       const ext = this.installed.get(entry.id);
-      return ext && this.fromThisIndex(entry.id) && entry.version != null && compareVersions(entry.version, ext.manifest.version) > 0;
+      if (!ext || !this.fromThisIndex(entry.id) || entry.version == null) return false;
+      const newer = compareVersions(entry.version, ext.manifest.version);
+      const { partOf, parts } = ext.manifest;
+      return newer > 0 || (newer === 0 && ((entry.partOf ?? null) !== partOf || entries.some((e) => e.partOf === entry.id && !(e.id in parts))));
     });
   }
 
@@ -1057,6 +1140,7 @@ export class ExtensionHost extends EventTarget {
     const ext = this.installed.get(id);
     if (!ext) return;
     if (ext.source === "folder") throw new Error("Remove its folder from the extensions folder to uninstall it");
+    for (const part of Object.keys(ext.manifest.parts)) if (this.installed.get(part)?.source === "index") await this.uninstall(part);
     // Only this device's copy goes: the approval stays, so the person's
     // other devices keep it on, and so does its registration while they do.
     this.busy.add(id);
@@ -1109,6 +1193,7 @@ export class ExtensionHost extends EventTarget {
     this.busy.add(id);
     const picked = this.choiceField(id, choice);
     const scopes = this.scopesOf(id, picked.choice ?? null);
+    const asked = this.asksOf(id, picked.choice ?? null);
     // Fixed now: the token is kept for the workspace it was minted in.
     const account = this.store.accountId;
     const key = (name: string) => this.key(name, id);
@@ -1129,10 +1214,10 @@ export class ExtensionHost extends EventTarget {
         }
         this.store.write(key("ext_token"), device.token);
         this.store.write(key("ext_device"), device.id);
-        this.store.write(key("ext_scopes"), JSON.stringify(scopes));
+        this.store.write(key("ext_scopes"), JSON.stringify(asked));
         this.store.write(key("ext_choice"), picked.choice ?? null);
       }
-      if (!followed) this.approve(id, { scopes, source: this.sourceOf(id), ...picked });
+      if (!followed) this.approve(id, { scopes: asked, source: this.sourceOf(id), ...picked });
       this.setList(this.enabledKey, [...new Set([...this.list(this.enabledKey), id])]);
       this.store.write(this.notedKey(id), "1");
     } finally {
@@ -1143,6 +1228,8 @@ export class ExtensionHost extends EventTarget {
     this.errors.delete(id);
     this.start(id);
     this.changed();
+    // On the person's other devices, each part follows its own approval.
+    if (!followed) await this.enableParts(id);
   }
 
   // Scopes an enabled extension's manifest asks for beyond its token's, as
@@ -1151,7 +1238,7 @@ export class ExtensionHost extends EventTarget {
     const ext = this.installed.get(id);
     if (!ext || !this.list(this.enabledKey).includes(id)) return [];
     const granted = this.list(this.key("ext_scopes", id));
-    return this.scopesOf(id).filter((s) => !granted.includes(s));
+    return this.asksOf(id).filter((s) => !granted.includes(s));
   }
 
   // A new token with the manifest's scopes in place of the old one.
@@ -1189,8 +1276,10 @@ export class ExtensionHost extends EventTarget {
   // Stops the extension on every device of the person, revokes this
   // device's token and takes its MCP tools away. Its collections stay
   // registered, so its records are kept.
-  async disable(id: string) {
+  async disable(id: string): Promise<void> {
     this.busy.add(id);
+    // Its parts first: one left on alone would bring it back (joinParts).
+    const parts = Object.keys(this.installed.get(id)?.manifest.parts ?? {}).filter((part) => this.installed.has(part)).map((part) => this.disable(part));
     try {
       this.approve(id, null);
       await this.turnOffHere(id);
@@ -1199,6 +1288,7 @@ export class ExtensionHost extends EventTarget {
       // While busy, screens read it as still arriving.
       this.changed();
     }
+    await Promise.all(parts);
     await this.pauseWorkflows(id);
     const ext = this.installed.get(id);
     const registered = this.key("ext_registered", id);
@@ -1289,7 +1379,7 @@ export class ExtensionHost extends EventTarget {
     if (!ext || !token || this.running.has(id) || this.ended.has(this.key("ended", id))) return;
     const { manifest } = ext;
     const granted = this.list(this.key("ext_scopes", id));
-    const added = this.scopesOf(id).filter((s) => !granted.includes(s));
+    const added = this.asksOf(id).filter((s) => !granted.includes(s));
     if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")} and stays off until you choose Allow access.`); return; }
     const api = new Api({
       server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn,
@@ -1344,8 +1434,9 @@ export class ExtensionHost extends EventTarget {
     const key = (name: string) => this.key(name, id);
     try {
       const old = this.store.read(key("ext_device"));
-      const declared = this.scopesOf(id);
-      const scopes = this.list(key("ext_scopes")).filter((s) => declared.includes(s));
+      const declared = this.asksOf(id);
+      const asked = this.list(key("ext_scopes")).filter((s) => declared.includes(s));
+      const scopes = this.scopesOf(id).filter((s) => asked.includes(s));
       const api = this.store.api;
       const device = await api.post<{ id: string; token: string }>("/settings/devices", {
         name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes
@@ -1354,7 +1445,7 @@ export class ExtensionHost extends EventTarget {
         new Api({ server: this.store.server!, token: device.token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
         throw new Superseded();
       }
-      this.store.write(key("ext_scopes"), JSON.stringify(scopes));
+      this.store.write(key("ext_scopes"), JSON.stringify(asked));
       this.store.write(key("ext_token"), device.token);
       this.store.write(key("ext_device"), device.id);
       if (old && old !== device.id) api.deleteDevice(old).catch(() => { /* it is refused already */ });
@@ -1384,14 +1475,14 @@ export class ExtensionHost extends EventTarget {
   // and search the records by title, and
   // limits the person's own workflows of it to `scopes`. The server takes
   // only the scopes of one of `scope_choices`.
-  private async registerData(manifest: Manifest, scopes = effectiveScopes(manifest, this.choiceOf(manifest.id))) {
+  private async registerData(manifest: Manifest, scopes = tokenScopes(manifest, this.choiceOf(manifest.id))) {
     const key = this.key("ext_registered", manifest.id);
     if (!Object.keys(manifest.collections).length && !manifest.workflows.length) {
       // A version that no longer declares data takes its MCP tools away.
       if (this.store.read(key)) { await this.store.api.delete(`/extensions/${manifest.id}`); this.store.write(key, null); }
       return;
     }
-    const choices = manifest.scopeChoices?.options.map((o) => effectiveScopes(manifest, o.id)) ?? [];
+    const choices = manifest.scopeChoices?.options.map((o) => tokenScopes(manifest, o.id)) ?? [];
     await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, description: manifest.description, capture: manifest.capture, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes, scope_choices: choices, references: manifest.references });
     if (manifest.workflows.length) await this.store.api.setExtensionWorkflowScopes(manifest.id, scopes);
     this.store.write(key, manifest.version);
@@ -1816,9 +1907,15 @@ export class ExtensionHost extends EventTarget {
     const kept = keptViews(this.store);
     return this.ordered().flatMap((id) => {
       const ext = this.running.get(id);
-      if (ext?.ready || !this.drawsKept(id)) return [...(ext?.views.values() ?? [])];
+      if (ext?.ready || !this.drawsKept(id)) return [...(ext?.views.values() ?? [])].map((v) => this.placed(v));
       return kept.filter((v) => v.extensionId === id);
     });
+  }
+
+  // A part's view, by the name of the extension it is part of while that is on.
+  private placed(view: ViewEntry): ViewEntry {
+    const whole = this.wholeOf(view.extensionId);
+    return whole ? { ...view, name: whole.name, within: whole.id } : view;
   }
 
   // The running copy of the extension that registered `viewId`, which a
@@ -1885,7 +1982,10 @@ export class ExtensionHost extends EventTarget {
   viewEntry(extensionId: string, viewId: string): ViewEntry | null {
     if (!this.loaded) return keptView(this.store, extensionId, viewId);
     const ext = this.running.get(extensionId);
-    if (ext?.ready || !this.drawsKept(extensionId)) return ext?.views.get(viewId) || null;
+    if (ext?.ready || !this.drawsKept(extensionId)) {
+      const view = ext?.views.get(viewId);
+      return view ? this.placed(view) : null;
+    }
     return keptView(this.store, extensionId, viewId);
   }
 
@@ -2229,6 +2329,14 @@ export class ExtensionHost extends EventTarget {
     const running = typeof ext === "string" ? this.running.get(ext) : ext;
     if (!running) throw new Error("the extension is not running");
     if (typeof method !== "string" || !Object.hasOwn(METHOD_SCOPES, method)) throw new Error(`unknown method ${JSON.stringify(method)}`);
+    // `<extension>/<collection>` names one of a part, or of the extension it
+    // is part of, which it may read with that one's own token.
+    if (method === "records.list" || method === "records.get") {
+      const [other, name] = String(args[0]).split("/");
+      const own = running.manifest.id;
+      const owner = name && (this.wholeOf(other)?.id === own || this.wholeOf(own)?.id === other) && this.running.get(other);
+      if (owner) return this.call(owner, method, [name, ...args.slice(1)]);
+    }
     const scope = METHOD_SCOPES[method];
     if (scope && !running.manifest.scopes.includes(scope)) throw new ScopeError(running.manifest.name, scope);
     if (PLAIN_WRITES.has(method) && running.manifest.scopes.includes("read:notes")) await this.refusePlainCopy(method);

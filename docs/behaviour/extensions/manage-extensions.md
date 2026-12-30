@@ -65,6 +65,16 @@ An extension whose code throws while it loads, or whose registration is invalid,
 - **Access ended:** when the server refuses the extension's own token (the person was removed from the workspace, or signed the token out under "Apps and tokens"), the extension stops on this device and its row reads "Its access ended." with one button, "Reconnect". Several refused requests at once show this once. No new token is minted until Reconnect is pressed or the person signs out and in again, which turns approved extensions on with new tokens. Reconnect mints a token with the scopes approved for the old one, never the manifest's current ones, and starts the extension again. If the installed version asks for scopes not yet approved, the row offers "Allow access" instead of Reconnect. Reloading the app tries the old token again.
 - **Start:** enabled extensions start again when a workspace opens. An approved one with no saved token shows "Enable it again to give it a token." One that is not approved is turned off, with no message. The exception is a person whose approvals have never been saved: each enabled extension that has a token stays on and is approved, and those come first in the sidebar, by name. A workspace folder extension whose folder is gone is turned off and its token revoked.
 
+### Parts
+
+An extension can be a part of another: Flashcards ("Study cards") is a part of Study. The part's manifest and its entry in the index name the whole in `partOf`, and the whole's manifest names the part in `parts`, with the scopes the part may ask for. Both must come from the same place. The part has its own code, token, records, AI tools, widgets and commands, but no place of its own: its views count as the whole's in the sidebar and tab titles, it isn't in "Available" or in the gallery, and its row in Settings is the whole's.
+
+- **Access.** The scopes shown for the whole, in the install prompt, in Details, in an update and in the gallery, are its own and its part's. Each token gets only its own.
+- **On and off.** Turning the whole on or off, uninstalling it and reconnecting it do the same to its part.
+- **An error** of the part shows in the whole's row.
+- **Becoming a part.** With the update check, on a manager's device and with the server's own index, a member who has the part on and the whole off gets the whole turned on, with no question, and the whole's sidebar link opens the part's tab the first time. Where both are on, the whole updates by itself, because the part's access was given already. Where only the whole is on, its update waits for "Update to X", which lists the scopes the part adds. Where neither is on, nothing changes. No record is moved or changed.
+- **Older versions of the app** read the same records and show the part as an extension of its own. Turning off only the whole there leaves the part on, and a newer app then turns the whole on again.
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |

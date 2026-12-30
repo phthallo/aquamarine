@@ -2,21 +2,24 @@
 
 ## Summary
 
-Flashcards is a community extension (`community/flashcards`). It reads flashcards from notes and schedules their reviews with FSRS-6. It also keeps cards that an MCP client or an agent adds, and cards pasted from an Anki text export.
+Flashcards are the "Cards" tab of [Study](study.md). It reads flashcards from notes and schedules their reviews with FSRS-6. It also keeps cards that an MCP client or an agent adds, and cards pasted from an Anki text export.
 
 | | |
 |---|---|
 | Scopes | `read:notes`, `write:notes` (the Anki import makes a note) |
+| Reads as well | Study's `courses`, for the course of each deck |
 | Collection | `cards`: the card's text, its deck, and its schedule |
 | MCP tools | `flashcards_add`, `flashcards_list`, `flashcards_get`, `flashcards_update` |
 | Command | "Review flashcards" |
 | Widget | Flashcards due |
 
+The code is an extension of its own, `community/flashcards`, named "Study cards" and marked `"partOf": "study"` ([parts](manage-extensions.md#parts)). It keeps its own token, because an extension that reads notes may not write tasks or events while notes are end-to-end encrypted, which Study does. Its records stay in `flashcards/cards` and its tools keep their names. Its addresses are `ext/flashcards` (the Cards tab) and `ext/flashcards/review`.
+
 The extension's id is `flashcards`, not `cards`. The app's own stylesheet uses `card-*` classes, and an extension owns the classes named after its id.
 
 ## The simple case
 
-In a note titled "Cell biology" the person writes `- Which enzyme unwinds DNA? :: Helicase`. They open Flashcards, which lists the deck "Cell biology" with "1 due, 1 card". They press "Review 1" (or `r`). The card shows its question. They press "Show answer" (or Space), and the answer shows under a line with four buttons:
+In a note titled "Cell biology" the person writes `- Which enzyme unwinds DNA? :: Helicase`. They open Study, Cards, which lists the deck "Cell biology" with "1 due, 1 card". They press "Review 1" (or `r`). The card shows its question. They press "Show answer" (or Space), and the answer shows under a line with four buttons:
 
 | Button | Key | Next review |
 |---|---|---|
@@ -39,6 +42,12 @@ Every visit to the tab or the review reads the notes that changed since the last
 
 A card's deck is its note's title. Each card is one record, keyed by its note and a hash of its question, or for a cloze card of its line with the deletions emptied. Editing the answer, or the words inside a deletion, keeps the card's schedule. Editing the question starts a new card. A line removed from the note, or a note archived or deleted, deletes its cards.
 
+### Decks and courses
+
+The decks are grouped under their course, by name, and the ones without a course are under "Other decks". When no deck has a course there are no headings. A deck's menu has "Open note", for a deck read from a note, and "Move to a course". That opens a form with "Course", a list of the courses and "No course", which takes the deck out of its course.
+
+The course keeps its decks in its `decks` field: the id of the note a deck is read from, so the deck stays in its course when the note is renamed or moved, or the id of one of its cards for a deck without a note. A deck is in one course. A deleted course leaves its decks under "Other decks" with their cards unchanged, and Undo puts them back.
+
 ### The queue
 
 The review shows, in order:
@@ -47,7 +56,7 @@ The review shows, in order:
 2. review cards that are due, oldest first;
 3. new cards, oldest first, up to 20 a day, counting the cards started today.
 
-Opening a deck reviews that deck only.
+Opening a deck reviews that deck only, and "Review N" on a course's page only the decks of that course.
 
 ### The schedule
 
@@ -113,6 +122,8 @@ B grades spelling rather than recall. C shows the next answers while the person 
 ## Open questions and verification
 
 - Kept tests: `clients/app/test/extensions/flashcards.test.ts`. It covers:
+  - Flashcards becoming a part of Study: who gets Study turned on, who is asked, and that no record changes;
+  - a deck's course after its note is renamed and after the course is deleted;
   - parsing, including code and cloze;
   - keeping a schedule across an answer edit;
   - the first-rating table;

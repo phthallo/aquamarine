@@ -93,12 +93,21 @@ async function approve(host: ExtensionHost, manifest: Manifest, title: string, a
     const choice = await chooseScopes(host, manifest, title, action);
     return choice ? { choice } : null;
   }
-  if (!manifest.scopes.length && !always) return {};
-  return await confirm(title, { body: asks(host, manifest.scopes), action }) ? {} : null;
+  const scopes = effectiveScopes(manifest, null);
+  if (!scopes.length && !always) return {};
+  return await confirm(title, { body: asks(host, scopes), action }) ? {} : null;
 }
 
 // What the member already approved, such as on another device, isn't asked again.
+// A part comes on with the extension it is in.
 export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
+  if (manifest.partOf) {
+    const whole = host.installed.get(manifest.partOf)?.manifest;
+    if (whole) return confirmEnable(host, whole);
+    let entry: IndexEntry | undefined;
+    if (!await attempt(async () => { entry = (await host.index()).find((e) => e.id === manifest.partOf); })) return;
+    if (entry) return installAndEnable(host, entry);
+  }
   const approved = host.approvalFor(manifest) ?? await approve(host, manifest, `Enable ${manifest.name}?`, "Enable");
   if (approved) await attempt(() => host.enable(manifest.id, false, approved.choice));
 }
@@ -128,7 +137,8 @@ export async function installFromAddress(host: ExtensionHost, index: IndexEntry[
   if (host.installed.has(id)) return;
   if (!manager) return notice({ kind: "failed", text: MANAGERS_ONLY });
   if (!host.indexIsOfficial) return notice({ kind: "failed", text: `Not installed: this device installs extensions from ${indexHost(host.indexUrl)}` });
-  const entry = index.find((e) => e.id === id && !builtIn(id));
+  const named = index.find((e) => e.id === id && !builtIn(id));
+  const entry = index.find((e) => e.id === named?.partOf) ?? named;
   if (!entry) return notice({ kind: "failed", text: "This server has no such extension" });
   await installAndEnable(host, entry, true);
 }
@@ -197,14 +207,21 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
   // A copy from the workspace folder is its developer's to manage.
-  const states = () => (host()?.states() || []).filter((s) => !builtIn(s.id) || s.source === "folder");
+  // A part has the row of the extension it is in. It has its own only while
+  // it is on without that one, as before both have updated.
+  const states = () => {
+    const all = host()?.states() || [];
+    return all.filter((s) => (!builtIn(s.id) || s.source === "folder")
+      && (!s.manifest.partOf || (s.enabled && !all.some((o) => o.enabled && o.id === s.manifest.partOf))));
+  };
+  const withParts = (state: ExtensionState) => [state.id, ...Object.keys(state.manifest.parts)];
   // Fetched once the host is made, which can be after this section opens.
   const [index, { refetch }] = createResource(host, async (h) => {
     try { return await h.index(); } catch (e) { notice({ kind: "failed", text: (e as Error).message }); return [] as IndexEntry[]; }
   });
   const installed = (id: string) => states().some((s) => s.id === id);
   // Installed is the one place to manage an extension, so it leaves this list.
-  const available = () => (index() || []).filter((entry) => !installed(entry.id) && !builtIn(entry.id));
+  const available = () => (index() || []).filter((entry) => !entry.partOf && !installed(entry.id) && !builtIn(entry.id));
   const updateFor = (id: string) => host()?.updates(index() || []).find((entry) => entry.id === id);
   let revealed = false;
 
@@ -276,7 +293,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
   // What it may read and change, as two short lists, then where a copy
   // that is not the official one came from.
   const access = (state: ExtensionState) => {
-    const labels = host()!.scopesOf(state.id).map(labelIn(host()!));
+    const labels = effectiveScopes(state.manifest, host()!.choiceOf(state.id)).map(labelIn(host()!));
     const after = (verb: string) => labels.filter((l) => l.startsWith(`${verb} `)).map((l) => l.slice(verb.length + 1));
     const reads = after("Read");
     const changes = after("Change");
@@ -306,7 +323,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
         <Show when={!store().manager}><div class="muted">{MANAGERS_ONLY}</div></Show>
         <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
           <Row
-            ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
+            ref={(el) => { if (!revealed && withParts(state).includes(props.focus ?? "")) { revealed = true; reveal(el); } }}
             label={<>{state.manifest.name} <span class="muted">{state.manifest.version}</span><Show when={state.error}><span class="row-warning">{state.error}</span></Show></>}
           >
             <div class="row">
@@ -316,7 +333,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
                 </Show>
               )}</Show>
               <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
-              <Show when={state.enabled && host()!.canReconnect(state.id)}><Button size="sm" onClick={() => attempt(() => host()!.reconnect(state.id))}>Reconnect</Button></Show>
+              <Show when={state.enabled && withParts(state).some((id) => host()!.canReconnect(id))}><Button size="sm" onClick={() => attempt(async () => { for (const id of withParts(state)) if (host()!.canReconnect(id)) await host()!.reconnect(id); })}>Reconnect</Button></Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
               <Show when={state.enabled && state.manifest.scopeChoices}>{(choices) => (
                 <Button size="sm" variant="outline" disabled={!store().manager} title={store().manager ? choices().question : MANAGERS_ONLY}

@@ -1,6 +1,10 @@
 // Flashcards: cards read from notes, added over MCP or pasted from Anki,
 // reviewed on the FSRS-6 schedule.
-// Paths: "" (decks), "review" (every deck), "review/<deck>", "import".
+// It is a part of Study: its decks are Study's Cards tab, and it keeps its
+// own records, tools and token, the one that reads notes.
+// Paths: "" (decks), "review" (every deck), "review/<deck>",
+// "deck/<note or card>" (the deck it is in, from Study), "course/<course>"
+// (the decks of a course), "import".
 //
 // A note line "question :: answer" is a card, and a line with cloze
 // deletions ({{c1::answer}}, {{c2::answer::hint}}) is one card for each
@@ -12,6 +16,10 @@ const PAGE = 500;
 const NEW_PER_DAY = 20;
 const IMPORT_LINES = 2000;
 const DEFAULT_DECK = "Cards";
+const COURSES = "study/courses";
+// Study's pages, as routes of the app.
+const STUDY = "ext/study";
+const CARDS_TAB = "ext/flashcards";
 
 const { html } = aquamarine.ui;
 
@@ -155,10 +163,10 @@ function parseCards(body) {
   return cards.filter((c) => !seen.has(c.key) && seen.add(c.key));
 }
 
-async function listAll() {
+async function listAll(collection = CARDS) {
   const out = [];
   for (let offset = 0; ; offset += PAGE) {
-    const page = await aquamarine.records.list(CARDS, { limit: PAGE, offset });
+    const page = await aquamarine.records.list(collection, { limit: PAGE, offset });
     out.push(...page);
     if (page.length < PAGE) return out;
   }
@@ -228,6 +236,13 @@ async function syncNote(note, existing) {
 
 const deckOf = (r) => r.data.deck || DEFAULT_DECK;
 const deckId = (r) => r.data.note_id || `d${hash(deckOf(r))}`;
+// Study's courses, or null where this isn't a part of Study: an app from
+// before it was, or while Study is off.
+const readCourses = () => listAll(COURSES).catch((e) => (/declares no collection/.test(e.message) ? null : []));
+// A course lists its decks by note, or by one of their cards for a deck
+// without a note.
+const deckKey = (r) => r.data.note_id || r.id;
+const inCourse = (course, cards) => cards.some((r) => (course.data.decks || []).includes(deckKey(r)));
 const isNew = (r) => !r.data.state;
 const today = () => new Date().toLocaleDateString("en-CA");
 
@@ -264,23 +279,40 @@ aquamarine.ui.style(`
 .flashcard-grades small { color: inherit; font-size: var(--text-2xs); }
 `);
 
-async function reviewPage(deck, revealed) {
+function decksOf(records) {
+  const decks = new Map();
+  for (const r of records) {
+    const id = deckId(r);
+    if (!decks.has(id)) decks.set(id, { id, name: deckOf(r), note: r.data.note_id, cards: [] });
+    decks.get(id).cards.push(r);
+  }
+  return [...decks.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// `base` is the path of what is reviewed: "review", "review/<deck>",
+// "deck/<note or card>" or "course/<course>".
+async function reviewPage(base, revealed) {
   await sync().catch(() => {});
-  const all = await listAll();
-  const inDeck = deck ? all.filter((r) => deckId(r) === deck) : all;
-  const q = queue(inDeck);
-  const back = aquamarine.ui.back({ label: "Flashcards", go: "" });
-  if (!q.length) return html`${back}<header><h1>Review</h1></header>${aquamarine.ui.empty("Nothing due", { label: "Back to decks", go: "" })}`;
-  const card = revealed && q.find((r) => r.id === revealed) ? q.find((r) => r.id === revealed) : q[0];
+  const [all, courses] = await Promise.all([listAll(), readCourses()]);
+  const [kind, id = ""] = base.split("/");
+  const course = kind === "course" ? (courses || []).find((c) => c.id === id) : null;
+  const named = kind === "deck" && all.find((r) => deckKey(r) === id);
+  const deck = named ? deckId(named) : id;
+  const shownCards = kind === "course" ? decksOf(all).filter((d) => course && inCourse(course, d.cards)).flatMap((d) => d.cards)
+    : deck ? all.filter((r) => deckId(r) === deck) : all;
+  const q = queue(shownCards);
+  const home = course ? { label: course.data.name, go: `${STUDY}/${id}` } : { label: courses ? "Study" : "Flashcards", go: "" };
+  const back = aquamarine.ui.back(home);
+  if (!q.length) return html`${back}<header><h1>Review</h1></header>${aquamarine.ui.empty("Nothing due", course ? { label: `Back to ${course.data.name}`, go: home.go } : { label: "Back to decks", go: "" })}`;
+  const card = q.find((r) => r.id === revealed) || q[0];
   const { front, back: answer } = sides(card.data);
-  const base = deck ? `review/${deck}` : "review";
   const shown = revealed === card.id;
   const now = Date.now();
   const grades = RATINGS.map(([r, label]) => {
     const next = review(card.data, r, now);
     return html`<button type="button" class="${r === 3 ? "btn-primary" : "btn"}" data-action="grade" data-value="${card.id}:${r}" data-key="${r}">${label}<small>${spanText(Date.parse(next.due) - now)}</small></button>`;
   });
-  const title = deck ? deckOf(card) : "Review";
+  const title = course ? course.data.name : deck ? deckOf(card) : "Review";
   return html`${back}<header><h1>${title} <span class="count">${q.length}</span></h1></header>` +
     html`<div class="ext-card flashcard-face" data-record="${CARDS}/${card.id}"><p>${front}</p>${shown && html`<p class="flashcard-answer">${answer}</p>`}</div>` +
     (shown
@@ -291,34 +323,48 @@ async function reviewPage(deck, revealed) {
 
 async function decksPage() {
   await sync().catch(() => {});
-  const all = await listAll();
-  const header = (count) => html`<header><h1>Flashcards</h1><div class="actions">${aquamarine.ui.overflowMenu([
+  const [all, courses] = await Promise.all([listAll(), readCourses()]);
+  const count = queue(all).length;
+  const header = html`<header><h1>${courses ? "Study" : "Flashcards"}</h1><div class="actions">${aquamarine.ui.overflowMenu([
     ...(count ? [{ label: `Review ${count}`, go: "review", key: "r", primary: true }] : []),
     { label: "Import from Anki", icon: "upload", go: "import" }
   ])}</div></header>`;
-  if (!all.length) return header(0) + aquamarine.ui.empty("Write question :: answer in a note to make a card");
-  const decks = new Map();
-  for (const r of all) {
-    const id = deckId(r);
-    if (!decks.has(id)) decks.set(id, { id, name: deckOf(r), note: r.data.note_id, cards: [] });
-    decks.get(id).cards.push(r);
-  }
-  const rows = [...decks.values()].sort((a, b) => a.name.localeCompare(b.name)).map((d) => {
+  const page = decksList(all, courses);
+  if (!courses) return header + page;
+  return header + aquamarine.ui.tabs([{ label: "Courses", go: STUDY }, { label: "Cards", go: "", count }], "", { label: "Study", panel: "flashcards-decks" }) +
+    html`<div id="flashcards-decks">${page}</div>`;
+}
+
+function decksList(all, courses) {
+  if (!all.length) return aquamarine.ui.empty("Write question :: answer in a note to make a card");
+  const row = (d) => {
     const due = queue(d.cards).length;
     const counts = `${due ? `${due} due, ` : ""}${d.cards.length} ${d.cards.length === 1 ? "card" : "cards"}`;
-    const menu = d.note ? aquamarine.ui.rowMenu([{ label: "Open note", action: "open_note", value: d.note }]) : "";
+    const menu = aquamarine.ui.rowMenu([
+      d.note && { label: "Open note", action: "open_note", value: d.note },
+      courses && { label: "Move to a course", icon: "graduation-cap", go: `${STUDY}/deck/${deckKey(d.cards[0])}` }
+    ]);
     return html`<li><button type="button" class="ext-item" data-go="review/${d.id}"><span class="ext-item-text"><strong>${d.name}</strong></span><span class="ext-aside">${counts}</span></button>${menu}</li>`;
-  });
-  return header(queue(all).length) + aquamarine.ui.section("Decks", html`<ul class="ext-rows">${rows}</ul>`, { count: decks.size });
+  };
+  const list = (decks) => html`<ul class="ext-rows">${decks.map(row)}</ul>`;
+  let rest = decksOf(all);
+  const groups = [...(courses || [])].sort((a, b) => a.data.name.localeCompare(b.data.name)).map((course) => {
+    const decks = rest.filter((d) => inCourse(course, d.cards));
+    rest = rest.filter((d) => !decks.includes(d));
+    return [course.data.name, decks];
+  }).filter(([, decks]) => decks.length);
+  if (!groups.length) return courses ? list(rest) : aquamarine.ui.section("Decks", list(rest), { count: rest.length });
+  if (rest.length) groups.push(["Other decks", rest]);
+  return html`${groups.map(([name, decks]) => aquamarine.ui.section(name, list(decks), { count: decks.length }))}`;
 }
 
 let importProblem = null;
 
-function importPage() {
+async function importPage() {
   const problem = importProblem;
   importProblem = null;
   return aquamarine.ui.formPage({
-    back: { label: "Flashcards", go: "" },
+    back: { label: (await readCourses()) ? "Study" : "Flashcards", go: "" },
     title: "Import from Anki",
     action: "import",
     submit: "Import",
@@ -361,11 +407,12 @@ aquamarine.views.register({
   icon: "box",
   async render({ path }) {
     const [first, second = "", third = ""] = path.split("/");
+    if (first === "course" || first === "deck") return reviewPage(`${first}/${second}`, third);
     if (first === "review") {
       // "review/<card>" and "review/<deck>/<card>" show the card's answer.
       const all = second ? await listAll() : [];
-      if (second && !third && all.some((r) => r.id === second)) return reviewPage(null, second);
-      return reviewPage(second || null, third || null);
+      if (second && !third && all.some((r) => r.id === second)) return reviewPage("review", second);
+      return reviewPage(second ? `review/${second}` : "review", third);
     }
     if (first === "import") return importPage();
     return decksPage();
@@ -381,8 +428,7 @@ aquamarine.views.register({
       const before = Object.fromEntries(Object.keys(next).map((k) => [k, card.data[k] ?? null]));
       await aquamarine.records.update(CARDS, id, next);
       const [first, second] = path.split("/");
-      const deck = first === "review" && second && second !== id ? second : null;
-      const base = deck ? `review/${deck}` : "review";
+      const base = second && second !== id ? `${first}/${second}` : "review";
       const undo = aquamarine.ui.undo(async () => {
         await aquamarine.records.update(CARDS, id, before);
         return { go: `${base}/${id}` };
@@ -416,7 +462,7 @@ aquamarine.commands.register({
   id: "review",
   name: "Review flashcards",
   async run() {
-    await aquamarine.workspace.open("ext/flashcards/flashcards/review");
+    await aquamarine.workspace.open(`${CARDS_TAB}/review`);
   }
 });
 
