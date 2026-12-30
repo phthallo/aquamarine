@@ -1,6 +1,8 @@
 #[cfg(feature = "agent")]
 pub mod agent;
 pub mod api;
+#[cfg(feature = "browser")]
+pub mod browser_task;
 #[cfg(feature = "dates")]
 pub mod commitments;
 pub mod crypto;
@@ -17,6 +19,8 @@ pub mod found_order;
 pub mod ics;
 pub mod identity;
 pub mod ink;
+#[cfg(feature = "dates")]
+pub mod json_schema;
 pub mod keys;
 pub mod labels;
 pub mod markdown;

@@ -319,6 +319,27 @@ describe("sealed calendar events", () => {
   });
 });
 
+describe("a sealed value in what the server answers", () => {
+  it("is opened in a change, and stays as it is in what an extension or a model wrote", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    await store.refresh();
+    await encryptPages(server, store, "Lunch with Anna");
+    const id = crypto.randomUUID();
+    const sealing = store.api.sealing!;
+    const { ciphertext, key_version } = await sealing.wrapped(id, { summary: "Lunch", arguments: { text: "Anna" }, status: "applied" });
+    const sealed = { id, ciphertext, key_version };
+    const change = { id: "a1", tool: "notes_append", status: "proposed", summary: "Add to a note", arguments: { id: "n1" } };
+    expect(await sealing.open({ ...change, sealed })).toEqual({ ...change, summary: "Lunch", arguments: { id: "n1", text: "Anna" } });
+    for (const written of [
+      { id: "r1", extension_id: "x", collection: "things", data: { tool: "t", sealed } },
+      { ...change, arguments: { data: { tool: "t", sealed } } },
+      { id: "s1", settings: { sealed } }
+    ]) expect(await sealing.open(structuredClone(written))).toEqual(written);
+    store.stop();
+  });
+});
+
 describe("what a run leaves off", () => {
   const call = (...items: unknown[]) => ({ id: "c1", name: "left_off", arguments: { items } });
 

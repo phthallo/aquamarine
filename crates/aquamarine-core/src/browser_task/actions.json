@@ -31,7 +31,8 @@
           "properties": {
             "version": { "const": 1 },
             "extension": { "type": "string", "description": "The extension's version" },
-            "browser": { "enum": [ "firefox", "chrome" ] }
+            "browser": { "enum": [ "firefox", "chrome" ] },
+            "seals": { "type": "boolean", "description": "The Task tab has the key for a sealed task" }
           }
         },
         "answer": { "$ref": "#/$defs/task" }
@@ -52,7 +53,8 @@
         "path": "/browser/tasks/{task}/messages",
         "purpose": "One message from the list below. The answer is 204. The same message id sent again changes nothing. 410 means that the task has ended."
       }
-    }
+    },
+    "sealed": "Where notes are end-to-end encrypted, the member's Aquamarine app runs the task and the server passes on what it can't read. The start link's fragment, which no request carries, holds a key: 32 bytes in base64url. A message is then sent as { id, sealed } and an action or site arrives as { id, sealed }, where sealed is the whole message or data below: v1.<iv>.<ciphertext and tag>, AES-256-GCM, bound to browser-task|<task>|app for a message and browser-task|<task>|tab for an event. The server refuses any other message for such a task, and a start without seals."
   },
 
   "limits": {
@@ -527,7 +529,8 @@
         "key": { "type": "string", "minLength": 32, "description": "In the start answer only" },
         "title": { "type": "string", "maxLength": 80, "description": "Also the name of the tab group" },
         "request": { "type": "string", "maxLength": 2000, "description": "The member's own words" },
-        "sites": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/site" } }
+        "sites": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/site" } },
+        "sealed": { "type": "boolean", "description": "Notes in the workspace are end-to-end encrypted, so the member's app runs the task, see transport.sealed" }
       }
     }
   }

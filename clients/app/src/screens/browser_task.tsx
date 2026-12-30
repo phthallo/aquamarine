@@ -7,7 +7,7 @@ import { Check } from "lucide-solid";
 import type { Nav } from "./shell";
 import type { Store } from "../store";
 import type { AiAction, AiRun, BrowserSite, BrowserTask, Page } from "../types";
-import { askText, followTask, remember, resultCards, resultsOf, sitesDone, startedFrom, startTask, stateLine, type Followed, type ResultCard, type SuggestedBlock } from "../browser_task";
+import { askText, followTask, remember, resultCards, resultsOf, sitesDone, startedFrom, startLink, startTask, stateLine, type Followed, type ResultCard, type SuggestedBlock } from "../browser_task";
 import { useStore } from "../solid";
 import { attempt } from "../notify";
 import { noteTitle } from "../format";
@@ -145,7 +145,7 @@ export function TaskView(props: { store: Store; nav: Go; followed: Followed; tit
   };
   const asks = () => (going() ? task()!.waiting.map(askText) : []);
   // While `planning` the address opens nothing yet.
-  const opens = (t: BrowserTask) => !!t.start_path && !t.connected && (t.state === "ready" || t.state === "paused") && !onPhone();
+  const opens = (t: BrowserTask) => !!startLink(run()!.id, t) && !t.connected && (t.state === "ready" || t.state === "paused") && !onPhone();
   const send = (write: () => Promise<AiRun>) => press(section, async () => {
     setBusy(true);
     try { await attempt(async () => props.followed.take(await write())); } finally { setBusy(false); }
@@ -153,7 +153,7 @@ export function TaskView(props: { store: Store; nav: Go; followed: Followed; tit
   const pause = () => send(() => props.store.api.pauseBrowserTask(run()!.id));
   const stop = () => send(() => props.store.api.cancelAiRun(run()!.id));
   // Pressed straight through: a browser blocks a tab opened after a wait.
-  const open = () => void attempt(() => openExternal(props.store.server + task()!.start_path!));
+  const open = () => void attempt(() => openExternal(props.store.server + startLink(run()!.id, task()!)!));
   return (
     <div class="browser-task-view" ref={view}>
       <Show when={!props.followed.gone()} fallback={<p class="browser-task-line" role="status">This task was deleted</p>}>
@@ -215,7 +215,7 @@ function Ended(props: { store: Store; nav: Go; run: AiRun; section: () => HTMLEl
   const again = () => (!onPhone() && (props.run.status === "failed" || (props.run.browser!.ended_reason !== "finished" && !results())) ? props.again : undefined);
   return (
     <>
-      <Show when={props.run.status === "failed"} fallback={<p class="browser-task-reply" role="status">{props.run.reply || stateLine(props.run.browser!)}</p>}>
+      <Show when={props.run.status === "failed"} fallback={<p class="browser-task-reply" role="status">{[props.run.browser!.reply?.reply, props.run.reply].filter(Boolean).join("\n\n") || stateLine(props.run.browser!)}</p>}>
         <p class="ai-error" role="alert">{props.run.error || "The task failed"}</p>
       </Show>
       <Show when={results()}>{(action) => (

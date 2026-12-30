@@ -57,7 +57,7 @@ const base = git("merge-base", "origin/main", "HEAD")[0];
 const changed = [...git("diff", "--name-only", base), ...git("ls-files", "--others", "--exclude-standard")];
 
 const modified = (path) => statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
-const PARSER = /^crates\/aquamarine-(core\/(src\/|Cargo\.toml)|wasm\/)/;
+const PARSER = /^crates\/aquamarine-(core\/(src\/|Cargo\.toml)|wasm(-runs)?\/)/;
 
 // Most changes to aquamarine-core don't reach the parser, so one that came
 // with a checkout only prints a warning.

@@ -859,7 +859,7 @@ async fn rewrite_records(
 /// and the condition that narrows it to the collection, with `$1` the
 /// account, `$2` the extension and `$3` the collection. Beside the pages:
 /// what each member did with a note suggestion, the answers kept on notes,
-/// and the handwriting on notes and tasks. Beside calendar events: the
+/// what the changes that the app proposed say, and the handwriting on notes and tasks. Beside calendar events: the
 /// handwriting on events and days. Beside an extension collection: the
 /// handwriting on its records.
 fn attached_sources(
@@ -870,6 +870,7 @@ fn attached_sources(
         (CORE, "pages") => &[
             ("suggestion_decisions", ""),
             ("page_ai_comments", ""),
+            ("sealed_changes", ""),
             ("ink", " AND target_kind IN ('page', 'task')"),
         ],
         (CORE, "calendar_events") => &[("ink", " AND target_kind IN ('event', 'day')")],

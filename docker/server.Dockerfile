@@ -47,6 +47,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 RUN CARGO_BUILD_JOBS=2 cargo build --locked -p aquamarine-wasm --target wasm32-unknown-unknown --profile wasm && \
     wasm-bindgen --target web --out-dir /out/wasm target/wasm32-unknown-unknown/wasm/aquamarine_wasm.wasm && \
+    CARGO_BUILD_JOBS=2 cargo build --locked -p aquamarine-wasm-runs --target wasm32-unknown-unknown --profile wasm && \
+    wasm-bindgen --target web --out-dir /out/wasm_runs target/wasm32-unknown-unknown/wasm/aquamarine_wasm_runs.wasm && \
     rm -rf target
 
 # The client build: one Vite bundle serves the Tauri app and the web app at
@@ -58,6 +60,7 @@ COPY clients/app/package.json clients/app/pnpm-lock.yaml clients/app/pnpm-worksp
 RUN pnpm install --frozen-lockfile
 COPY clients/app .
 COPY --from=wasm /out/wasm src/wasm
+COPY --from=wasm /out/wasm_runs src/wasm_runs
 # The commit and build time the app and GET /version report; "dev" without them.
 ARG AQUAMARINE_GIT_SHA= AQUAMARINE_BUILT_AT=
 # `pnpm build` without its wasm step, which the stage above ran.

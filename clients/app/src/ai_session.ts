@@ -17,7 +17,7 @@ import { fieldWord } from "./field_labels";
 
 // The agent's note writes this device builds and encrypts where notes are
 // end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
-export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_upsert", "notes_replace_section", "notes_update"]);
+export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_upsert", "notes_replace_section", "notes_update", "notes_add_results"]);
 
 export type Verb = "apply" | "reject" | "undo";
 // "reopen": Undo on a dismiss, which puts the changes back to waiting.
