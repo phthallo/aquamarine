@@ -5,8 +5,10 @@
 .week .block.not-saved .t { color: color-mix(in srgb, var(--danger) 90%, var(--ink)); opacity: 1; }
 .week .block.not-sent { outline: 1px dashed currentColor; outline-offset: -1px; }
 .week .block.selecting { pointer-events: none; background: var(--accent-soft); outline: 1px solid var(--accent); z-index: var(--z-raised); }
-.week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: calc(var(--z-raised) + 1); pointer-events: none; }
-.week .now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
+/* The line passes under the blocks, so it never runs through their text; its
+   dot is over them. */
+.week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); pointer-events: none; }
+.week .now::before { content: ""; position: absolute; z-index: calc(var(--z-raised) + 1); left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
 .week .allday button.block { width: 100%; }
 /* An event is tinted in its colour (blue when it has none) and its text is
    that colour mixed toward the ink, which keeps the time over 4.5:1 on the
@@ -33,6 +35,8 @@
 .week .block:is(.task, .proposed).short .open { display: flex; align-items: center; gap: 4px; }
 .week .block.proposed .open { width: 100%; }
 .week .block.done .n { text-decoration: line-through; }
+/* On one line the title keeps the room; the hour beside the block has its time. */
+@container (max-width: 139px) { .week .block.short:not(.not-saved) .t { display: none; } }
 @container (max-width: 90px) { .week .block .t { display: none; } }
 /* Autoplan preview and AI proposals: proposed blocks are dashed; a dropped
    one is gray and struck through until it is clicked back in. */
