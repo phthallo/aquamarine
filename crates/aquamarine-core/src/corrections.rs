@@ -959,11 +959,29 @@ pub fn refused(rows: &[Refused], elsewhere: &[Refused], p: &Proposed, others: &[
 /// Whether the member's own words `typed` name what a proposal is about, or say
 /// what it writes, so that they ask for it now.
 pub fn asks_for(typed: &str, p: &Proposed) -> bool {
+    let whole = typed;
     let typed: Vec<String> = words(typed).iter().map(|w| w.word.clone()).collect();
     // "Add weeding" asks for the task "Weed".
     let stems: Vec<String> = typed.iter().map(|word| stem(word)).collect();
+    // Such as "milk" for "Buy milk", on a line of its own.
+    let lines: Vec<Vec<String>> = sentences(whole).into_iter().map(plain).collect();
+    let short = |own: &[String]| {
+        lines.iter().any(|line| {
+            line.iter().all(|word| has(own, word))
+                && line
+                    .iter()
+                    .any(|word| !ACTIONS.contains(word.as_str()) && !is_time(word))
+        })
+    };
+    let lower = whole.to_lowercase();
     let says = |text: &str| {
         let own = plain(text);
+        // Also in a script that puts nothing between words.
+        let text = text.trim().to_lowercase();
+        let spaced = text.contains(|c: char| c.is_ascii_alphabetic());
+        if !spaced && text.chars().count() > 1 && lower.contains(&text) || short(&own) {
+            return true;
+        }
         let said = |word: &&String| has(&typed, word) || stems.contains(&stem(word));
         let there = own.iter().filter(said).count();
         !own.is_empty() && 5 * there >= 4 * own.len()
@@ -1024,6 +1042,29 @@ mod tests {
         }
         for (old, new) in other {
             assert!(!says_same(old, new), "{old} | {new}");
+        }
+    }
+
+    /// What the member typed, the title that is proposed for it, and whether
+    /// they ask for it.
+    #[test]
+    fn what_is_asked_for_by_name_is_done() {
+        for (typed, title, asks) in [
+            ("Add a task to paint the fence", "Paint the fence", true),
+            ("Lovely day today.\nmilk", "Buy milk", true),
+            ("请帮我买牛奶", "买牛奶", true),
+            ("Do it", "Do the dishes", false),
+            ("What did I drink with the milk?", "Buy milk", false),
+        ] {
+            let about = Subject {
+                title: Some(title.into()),
+                ..Subject::default()
+            };
+            let p = Proposed {
+                about,
+                ..Proposed::default()
+            };
+            assert_eq!(asks_for(typed, &p), asks, "{typed}");
         }
     }
 }
