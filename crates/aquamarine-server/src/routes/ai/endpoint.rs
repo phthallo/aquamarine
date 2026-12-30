@@ -40,7 +40,7 @@ use super::actions::{self, ActionStatus};
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes, handoff};
-use super::{clock_words, context, existing_records, runs, toolbox};
+use super::{clock_words, context, existing_records, left_off, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
 use crate::changes::{self, Maker};
 use crate::key_ring::KeySource;
@@ -1087,6 +1087,7 @@ async fn call_extension(
         _ => {
             // Without a key ring the tool is refused before it writes.
             let tool = toolbox::Tool::of_extension(declared.clone());
+            left_off::lock_accounts(&mut tx, &[ws.account_id]).await?;
             let (events, reply) =
                 executor::run_unlogged(&mut tx, &ws, caller.user.id, &caller.session, &tool, &args)
                     .await?;
@@ -1374,6 +1375,7 @@ async fn call(
         return Ok(alone(workspace::failure(SEALED_LOSS, Map::new())));
     }
     let (events, reply) = if sealed {
+        left_off::lock_accounts(&mut tx, &[ws.account_id]).await?;
         let (events, reply) =
             executor::run_unlogged(&mut tx, &ws, caller.user.id, &caller.session, &tool, &args)
                 .await?;
@@ -1683,6 +1685,9 @@ async fn suggest(
         ));
     }
     actions::suggestions_lock(&mut tx, caller.user.id).await?;
+    // Recording the change holds the workspace's row, which removing a member
+    // locks before the records.
+    left_off::lock_accounts(&mut tx, &[ws.account_id]).await?;
     let (waiting, bytes): (i64, i64) = sqlx::query_as(
         "SELECT count(*), COALESCE(sum(octet_length(arguments::text)), 0)::bigint \
          FROM ai_actions WHERE account_id = $1 AND user_id = $2 AND suggested \
