@@ -298,6 +298,11 @@ fn proposals(items: &[Item], changes: &[Value]) -> Vec<Proposal> {
             && text(fact, "said_on") < text(other, "said_on");
         // The one that goes, and the one that stays.
         let (goes, stays) = if same { (other, fact) } else { (fact, other) };
+        // The one that stays has no room for a day of the other.
+        let own = |key: &str| goes.json.get(key).is_some() && goes.json[key] != stays.json[key];
+        if same && (own("from") || own("to")) {
+            continue;
+        }
         if !(same || replaced) || used.contains(&goes.keys[0]) || used.contains(&stays.keys[0]) {
             continue;
         }

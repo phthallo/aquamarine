@@ -1613,7 +1613,7 @@ pub(crate) async fn of(
         }
         let mut also: Vec<&Row> = Vec::new();
         for (other, one) in rows.iter().enumerate() {
-            let known = |of: &&Row| of.page_id == one.page_id;
+            let known = |of: &&Row| of.page_id == one.page_id && of.quote == one.quote;
             if is_joined(other) && mine(other) && !also.iter().chain([&row]).any(known) {
                 also.push(one);
             }

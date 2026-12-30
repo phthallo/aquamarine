@@ -11,6 +11,7 @@ use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("fact-tidy/only-proposes", only_proposes),
+    case("fact-tidy/keeps-every-line-and-day", keeps),
     case("fact-tidy/a-failed-pass-is-tried-three-times", failed),
 ];
 
@@ -173,4 +174,32 @@ fn failed(env: &Env) -> Outcome {
             .bind(kim.ws.user_id),
     )?;
     expect("nothing was read", to, to.is_none())
+}
+
+/// Two lines of one note stay two links, and a fact with a day of its own is not
+/// merged into one without it.
+fn keeps(env: &Env) -> Outcome {
+    let model = Model::start()?;
+    let kim = Member::of(env.workspace()?, &model)?;
+    kim.set("timezone", json!(zone_at(2..8)?))?;
+    kim.set("memory_tidy", json!(true))?;
+    write(&kim, "Jobs", "I work at Globex Ltd\n\nI work at Globex", 0)?;
+    model.will_call(vec![change("same", 1, 2)]);
+    night(&kim)?;
+    let waiting = cards(&kim)?;
+    expect("the card", &waiting, waiting.len() == 1)?;
+    decide(&kim, &waiting[0], "apply")?;
+    let merged = facts(&kim)?;
+    let lines = [&merged[0]["quote"], &merged[0]["also"][0]["quote"]];
+    expect(
+        "the lines",
+        &merged,
+        merged.len() == 1 && lines[0] != lines[1] && lines[1].is_string(),
+    )?;
+
+    write(&kim, "Since", "I work at Globex Inc since 2024", 0)?;
+    model.will_call(vec![change("same", 2, 1)]);
+    night(&kim)?;
+    expect("one with a day", cards(&kim)?, cards(&kim)?.is_empty())?;
+    expect("the calls", model.times_asked(), model.times_asked() == 2)
 }
