@@ -31,7 +31,7 @@ use aquamarine_core::untrusted::invisible;
 
 use super::claims::{self, Told};
 use super::{CONCERNS, HEARD, PAGE_CHARS, Who, arrive, heard, last_of_each, live, refused, shown};
-use super::{questions, refuse_encrypted, tell, unheard};
+use super::{checks, questions, refuse_encrypted, tell, unheard};
 use crate::auth;
 use crate::{ApiError, AppState, params, time};
 
@@ -388,6 +388,8 @@ struct Shown {
     id: Uuid,
     messages: Vec<(Uuid, i64)>,
     claims: Vec<Told>,
+    #[serde(default)]
+    checks: Vec<checks::Told>,
     /// `agent_wakes` once it is heard.
     wakes: i32,
 }
@@ -442,7 +444,9 @@ async fn look(
 async fn look_once(pool: &PgPool, digest: &str) -> Result<(Value, bool), ApiError> {
     let (mut tx, Waiter { row, who, zone, .. }) = begin(pool, digest).await?;
     let account = row.account_id;
-    let (tasks, claims) = claims::changed(&mut tx, account, &who, None).await?;
+    let (mut tasks, claims) = claims::changed(&mut tx, account, &who, None).await?;
+    let (work, checks) = checks::changed(&mut tx, account, &who, false).await?;
+    tasks.extend(work);
     let mut found = unheard(&mut tx, account, &who, HEARD + 1).await?;
     // Also one that the agent heard over MCP since, and one that is still unheard
     // behind the messages in `found`. A task that it was given and an answer to its
@@ -497,6 +501,7 @@ async fn look_once(pool: &PgPool, digest: &str) -> Result<(Value, bool), ApiErro
         id: Uuid::new_v4(),
         messages: last_of_each(&found),
         claims,
+        checks,
         wakes: if found.iter().any(|m| m.author_kind == "member") {
             0
         } else if tasks.is_empty() {
@@ -565,6 +570,7 @@ async fn seen(
     .await?;
     if let Some(shown) = kept.and_then(|kept| serde_json::from_value::<Shown>(kept).ok()) {
         claims::told(&mut tx, &shown.claims).await?;
+        checks::told(&mut tx, &shown.checks).await?;
         heard(&mut tx, &who, &shown.messages).await?;
         sqlx::query(
             "UPDATE channel_waiters SET shown = NULL, woken_at = $3, agent_wakes = $2 WHERE id = $1",
@@ -596,6 +602,26 @@ pub(crate) async fn clear_subagents(pool: &PgPool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// How many subagents of `who` still work, as its `aq hook` said.
+pub(super) async fn subagents_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM channel_subagents s JOIN channel_waiters w ON w.id = s.waiter_id \
+         WHERE w.account_id = $1 AND w.user_id = $2 AND w.client = $3 AND w.session = $4 \
+         AND s.seen_at > $5",
+    )
+    .bind(account)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(time::now() - SUBAGENTS_LAST)
+    .fetch_one(conn)
+    .await
 }
 
 /// A name that others wrote, on one line, without what shows nothing.

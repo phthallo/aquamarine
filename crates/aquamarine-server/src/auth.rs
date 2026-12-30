@@ -664,6 +664,7 @@ impl Session {
             id: self.id,
             identity: self.identity_id,
             scopes,
+            app: self.app(),
             call: self.outside().then(|| crate::changes::Call {
                 id: Uuid::new_v4(),
                 client: self.client().to_string(),

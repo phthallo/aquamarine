@@ -2346,7 +2346,7 @@ pub(super) mod tests {
             let mut changes = Changes::new(self.ws.account_id);
             tasks::destroy_task(&mut tx, &mut changes, task)
                 .await
-                .unwrap();
+                .unwrap_or_else(|error| panic!("{}", error.body()));
             let _ = changes.save(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
         }
