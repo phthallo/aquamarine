@@ -181,7 +181,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl-progress { display: flex; order: 1; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
-  .tl-main > .tl::before, .tl-main > .tl > .tl-row::after, .tl-main > .tl > .tl-band, .tl-main > .tl > .tl-hour { display: none; }
+  .tl-main > .tl::before, .tl-main > .tl > .tl-row::after, .tl-main > .tl > .tl-band, .tl-main > .tl > :is(.tl-hour, .tl-space) { display: none; }
   .tl-main > .tl > :is(.ai-pending, .tl-earlier, .done, .missed) { display: none; }
   .tl-main > .tl:has(> .now:not(.tl-running)) > .tl-free, .tl-main > .tl > .tl-free:not(:has(> button)), .tl-main > .tl > .tl-free:has(> button) ~ .tl-free { display: none; }
   .tl-main > .tl > .tl-free > .tl-gap { grid-column: 1 / -1; padding-left: 0; }
@@ -238,6 +238,14 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @container tl-hour (6px <= height < 12px) { .tl-hour:is(:not(:nth-child(4n + 2)), :nth-last-child(-n + 3)) > time { visibility: hidden; } }
 @container tl-hour (height < 6px) { .tl-hour:is(:not(:nth-child(6n + 2)), :nth-last-child(-n + 6)) > time { visibility: hidden; } }
 @container tl-hour (height < 3px) { .tl-hour:not(:nth-child(2)) > time { visibility: hidden; } }
+/* The time between a past day's rows, as a share of the height they leave
+   over. It adds no height, so a full day scrolls as before. */
+.today-timeline > .tl-main:has(> .tl > .tl-space), .tl:has(> .tl-space) { flex: 1 0 auto; }
+.tl:has(> .tl-space) { display: flex; flex-direction: column; }
+.tl-space { flex: var(--hours) 1 0; min-height: 0; overflow: clip; display: grid; grid-template-columns: var(--tl-time) 20px; align-items: start; container: tl-space / size; }
+.tl-space > time { margin-top: 6px; line-height: 20px; color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl-space > i { justify-self: center; width: 7px; height: 1px; margin-top: 16px; background: var(--line-strong); }
+@container tl-space (height < 28px) { .tl-space > * { visibility: hidden; } }
 .tl-title { background: none; border: 0; padding: 0 0 0 8px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .tl-title:hover { text-decoration: underline; } }
 .tl-row.done > i { background: var(--ink-3); }
