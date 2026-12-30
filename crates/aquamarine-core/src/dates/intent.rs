@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use super::past;
 use super::phrases::{adjacent, day_name, moves, weekday_from};
 use super::{
-    Candidate, DateOrder, Parsed, candidates, event_line, parse_candidate, parse_line, phrases,
-    strip,
+    Candidate, DateOrder, DayKind, Parsed, candidates, event_line, parse_candidate, parse_line,
+    phrases, strip,
 };
 use crate::recurrence::{self, Freq};
 use crate::typo;
@@ -354,11 +354,11 @@ pub fn tasks(text: &str, s: &Settings) -> Vec<Task> {
 }
 
 /// The ranges of `text` between the matches of `at`, except inside quotes,
-/// brackets, dates and numbers ("jan 12, 2027", "1,000").
+/// code, web addresses, brackets, dates and numbers ("jan 12, 2027", "1,000").
 fn cut_at(text: &str, at: &Regex, s: &Settings) -> Vec<Range<usize>> {
     static BRACKETS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\([^()]*\)|\[[^\[\]]*\]").expect("a valid pattern"));
-    let mut kept = past::quoted(text);
+        LazyLock::new(|| Regex::new(r"\([^()]*\)").expect("a valid pattern"));
+    let mut kept = past::literal(text);
     kept.extend(BRACKETS.find_iter(text).map(|m| m.range()));
     let dates = adjacent(text, s.today, s.order);
     kept.extend(dates.iter().map(|date| date.from..date.to));
@@ -406,17 +406,56 @@ fn tied(part: &str, s: &Settings) -> bool {
     let title = task(part, s).title;
     let title = words(&title);
     let bare = |w: &Word| BARE.contains(&w.lower.as_str()) || day_name(&w.lower).is_some();
-    first || !title.is_empty() && title.iter().all(bare)
+    // "Call mum friday, sam's flight is monday".
+    let says = |w: &Word| matches!(w.lower.as_str(), "is" | "are" | "was" | "were");
+    first || title.last().is_some_and(says) || !title.is_empty() && title.iter().all(bare)
 }
 
 fn has_day_ahead(task: &Task, s: &Settings) -> bool {
     task.due_on.as_ref().is_some_and(|due| *due >= ymd(s.today))
 }
 
+/// Whether the day of a part may be no day: it is in quotes, code or a web
+/// address, or in a name such as "Black Friday", "14 Monday Lane" or "Tuesday
+/// Weld". So may the day of a part that goes on in another sentence.
+fn unsure(part: &str, s: &Settings) -> bool {
+    static SENTENCE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(\S+)[.!?]\s+\S").expect("a valid pattern"));
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:black|cyber|good|easter|ash|shrove|palm|pancake|giving|super)\s+$")
+            .expect("a valid pattern")
+    });
+    static STREET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\s+(?:st|street|rd|road|ln|lane|ave|avenue|drive|way|close|court|place|square|crescent|terrace)\b")
+            .expect("a valid pattern")
+    });
+    static CAPITAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s+\p{Lu}").expect("a valid pattern"));
+    const SHORT: &[&str] = &[
+        "dr", "mr", "mrs", "ms", "st", "prof", "no", "vs", "a.m", "p.m",
+    ];
+    let goes_on = SENTENCE.captures_iter(part).any(|c| {
+        let word = c[1].to_lowercase();
+        !SHORT
+            .iter()
+            .any(|short| word.trim_start_matches(|c: char| c.is_ascii_digit()) == *short)
+    });
+    let literal = past::literal(part);
+    goes_on
+        || adjacent(part, s.today, s.order).iter().any(|day| {
+            let after = &part[day.to..];
+            day.date.is_some()
+                && (literal.iter().any(|at| at.contains(&day.from))
+                    || BEFORE.is_match(&part[..day.from])
+                    || STREET.is_match(after)
+                    || day.day == Some(DayKind::Weekday) && day.from > 0 && CAPITAL.is_match(after))
+        })
+}
+
 /// The task of a part that can stand alone: it names its own day, from today
 /// on, and other words that name none.
 fn deadline(part: &str, s: &Settings) -> Option<Task> {
-    if part.ends_with('?') {
+    if part.ends_with('?') || unsure(part, s) {
         return None;
     }
     let read = task(part, s);
@@ -480,14 +519,17 @@ const REACH: &[&str] = &[
 /// One word that is something to do, and no one to reach.
 #[rustfmt::skip]
 const THINGS: &[&str] = &[
-    "admin", "assignment", "bike", "bills", "bins", "budget", "car", "chores", "church", "dance",
-    "deadline", "demo", "dishes", "draft", "errands", "essay", "exams", "football", "form",
-    "forms", "groceries", "guitar", "gym", "homework", "hoover", "invoice", "invoices", "lab",
-    "laundry", "meds", "milk", "mow", "paper", "passport", "photos", "physio", "piano", "pilates",
-    "present", "presentation", "project", "quiz", "read", "relax", "rent", "report", "rest",
-    "revise", "revision", "run", "sleep", "slides", "soccer", "study", "swim", "tax", "taxes",
-    "tennis", "test", "tests", "travel", "vacuum", "visa", "vote", "walk", "work", "workout",
-    "write", "yoga",
+    "admin", "assignment", "ballet", "band", "bbq", "beach", "bike", "bills", "bins", "bread",
+    "budget", "cake", "car", "card", "chess", "choir", "chores", "church", "cinema", "cricket",
+    "crossfit", "dance", "deadline", "demo", "dishes", "draft", "eggs", "errands", "essay",
+    "exams", "flowers", "football", "form", "forms", "garden", "gift", "golf", "groceries",
+    "guitar", "gym", "hockey", "homework", "hoover", "invoice", "invoices", "judo", "karate",
+    "kitchen", "lab", "laundry", "lawn", "lesson", "library", "meds", "milk", "mow", "netball",
+    "netflix", "paper", "parcel", "park", "passport", "photos", "physio", "piano", "pilates",
+    "practice", "present", "presentation", "project", "pub", "quiz", "read", "rehearsal", "relax",
+    "rent", "report", "rest", "revise", "revision", "rugby", "run", "school", "shops", "sleep",
+    "slides", "soccer", "study", "swim", "tax", "taxes", "tennis", "test", "tests", "travel",
+    "uni", "vacuum", "visa", "vote", "walk", "work", "workout", "write", "yoga", "zumba",
 ];
 
 /// Whether `word` names something to do: "laundry", "gardening", "check-in".
@@ -594,6 +636,16 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
             None => Some((String::new(), range, own)),
         }
     };
+    // "Ana" in "book sam friday and ana monday" is no task.
+    let alone = |two: &[(String, Range<usize>, Task)]| {
+        let [a, b] = [&two[0].2.title, &two[1].2.title].map(|t| words(unlabelled(t, s)));
+        a.len() < 2 || b.len() > 1 || b.iter().all(|w| is_thing(&w.lower))
+    };
+    // In "cancel gym friday and yoga monday" yoga is cancelled too.
+    let cancelled = |two: &[(String, Range<usize>, Task)]| {
+        let [a, b] = [&two[0].2.title, &two[1].2.title].map(|t| unlabelled(t, s));
+        recurrence::changes_plan(a) && !past::to_do(b) && !recurrence::changes_plan(b)
+    };
     for range in cut_at(text, &LIST, s) {
         let part = &text[range.clone()];
         if let Some((lead, last, task)) = out.last_mut()
@@ -618,11 +670,6 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
             };
             out.push(next);
         }
-        // "Ana" in "book sam friday and ana monday" is no task.
-        let alone = |two: &[(String, Range<usize>, Task)]| {
-            let [a, b] = [&two[0].2.title, &two[1].2.title].map(|t| words(unlabelled(t, s)));
-            a.len() < 2 || b.len() > 1 || b.iter().all(|w| is_thing(&w.lower))
-        };
         let tasks = &out[kept..];
         if tasks.len() < joined.len() || !tasks.windows(2).all(alone) {
             out.truncate(kept);
@@ -632,7 +679,7 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
             out.push(whole);
         }
     }
-    if out.len() < 2 || !clear {
+    if out.len() < 2 || !clear || !out.windows(2).all(alone) || out.windows(2).any(cancelled) {
         return Vec::new();
     }
     out.into_iter()
@@ -3360,6 +3407,17 @@ mod tests {
             "essay due friday, or monday if sam is late",
             "call mum friday, if she is back by sunday",
             "book sam friday and ana monday",
+            "book sam friday, ana monday",
+            "cancel gym friday and yoga monday",
+            "need to cancel gym friday, yoga class monday",
+            "call mum friday, sam's flight is monday",
+            "`essay friday, quiz monday`",
+            "run `git log friday`, quiz monday",
+            "read https://example.com/friday, quiz monday",
+            "send parcel to 14 Monday Lane, Leeds friday",
+            "buy Black Friday deals, book cyber monday flights",
+            "talk to Tuesday Weld, call ana friday",
+            "finish the essay friday, email ana monday. Sam said hi.",
             "CS220: essay friday, not monday",
             "saw sam friday and went to the gym saturday",
             "finished the essay monday, quiz went badly tuesday",
