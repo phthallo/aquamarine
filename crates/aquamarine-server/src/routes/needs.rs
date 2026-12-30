@@ -1,7 +1,8 @@
 //! `GET /needs`: what waits for the member, newest first: each AI run's or
 //! workflow's proposed changes as one set, as those of an outside client over
 //! its limit, the questions the AI asked
-//! that nobody has answered or dismissed, the workflows paused after 3
+//! that nobody has answered or dismissed, those that the member's outside
+//! agents asked in a channel and that wait, the workflows paused after 3
 //! failures, the workflows the member's AI limits stopped, the workflows a
 //! journal entry asked for that wait for the member's Run, and the browser
 //! tasks that wait for an answer, which only their Task tab takes. The first
@@ -26,6 +27,7 @@ use uuid::Uuid;
 use super::activity::limit_of;
 use super::ai::change_titles::{self, Change};
 use super::ai::{actions, browser, left_off, line_changes, member_questions};
+use super::channels::questions;
 use super::{live, workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -151,6 +153,7 @@ pub(crate) async fn count(
     sqlx::query_scalar(&format!(
         "SELECT (SELECT count(DISTINCT COALESCE(a.ai_run_id, a.burst_id, a.id)) FROM ai_actions a WHERE {} AND {}) \
          + (SELECT count(*) FROM ai_runs r WHERE {} AND {}) \
+         + (SELECT count(*) FROM {} AND {}) \
          + (SELECT count(*) FROM workflows w WHERE {PAUSED_SQL}) \
          + (SELECT count(*) FROM workflows w {LAST_RUN} WHERE {}) \
          + (SELECT count(*) FROM journal_entries e WHERE {} AND {}) \
@@ -160,6 +163,8 @@ pub(crate) async fn count(
         awake("changes", "COALESCE(a.ai_run_id, a.burst_id, a.id)"),
         question_sql(),
         awake("question", "r.id"),
+        questions::needs_sql(),
+        awake("question", "q.message_id"),
         capped_sql(),
         to_start_sql(),
         awake("start", "e.id"),
@@ -189,6 +194,9 @@ async fn tidy(
              AND split_part(z.key, ':', 2) IN (a.ai_run_id::text, a.burst_id::text, a.id::text, h.merged_into::text)) \
            WHEN 'question' THEN EXISTS (SELECT 1 FROM ai_runs r \
              WHERE r.id::text = split_part(z.key, ':', 2) AND {}) \
+             OR EXISTS (SELECT 1 FROM channel_questions q WHERE q.account_id = $1 AND q.for_id = $2 \
+               AND q.answer_id IS NULL AND q.ended_at IS NULL \
+               AND q.message_id::text = split_part(z.key, ':', 2)) \
            WHEN 'start' THEN EXISTS (SELECT 1 FROM journal_entries e \
              WHERE e.id::text = split_part(z.key, ':', 2) AND {}) \
            WHEN 'browser' THEN EXISTS (SELECT 1 FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id \
@@ -360,6 +368,8 @@ async fn index(
     let today = time::today(ctx.zone);
     let changes_awake = awake_sql("changes", "COALESCE(a.ai_run_id, a.burst_id, a.id)", today);
     let question_awake = awake_sql("question", "r.id", today);
+    let asked = questions::needs_sql();
+    let asked_awake = awake_sql("question", "q.message_id", today);
     let start_awake = awake_sql("start", "e.id", today);
     let browser_awake = awake_sql("browser", "r.id", today);
     let rows = sqlx::query(&format!(
@@ -377,6 +387,9 @@ async fn index(
              r.question || jsonb_build_object('capture', \
                COALESCE(r.context -> 'capture' = 'true'::jsonb, false)), r.conversation_id, NULL \
            FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} AND {question_awake} \
+           UNION ALL \
+           SELECT 'channel_question', q.message_id, q.asked_at, 1, NULL, m.client, NULL, NULL, NULL \
+           FROM {asked} AND {asked_awake} \
            UNION ALL \
            SELECT 'paused', w.id, COALESCE(last.created_at, w.updated_at), 1, NULL, w.name, \
              jsonb_build_object('error', last.error, 'failure', last.failure), NULL, {AGENT} \
@@ -409,6 +422,14 @@ async fn index(
     .fetch_all(&mut *conn)
     .await?;
     let more = rows.len() as i64 > limit;
+    let mut asked = Vec::new();
+    for row in &rows {
+        if row.try_get::<&str, _>("kind")? == "channel_question" {
+            asked.push(row.try_get("id")?);
+        }
+    }
+    let (account, user) = (ctx.account.id, ctx.user.id);
+    let mut asked = questions::among(&mut conn, account, user, &asked, ctx.zone).await?;
     let mut items = Vec::new();
     let mut last = None;
     for row in rows.iter().take(limit as usize) {
@@ -446,6 +467,13 @@ async fn index(
                 item["title"] = json!(title.await?);
             }
             item["actions"] = Value::Array(actions);
+        } else if kind == "channel_question" {
+            // `workflow_name` is the agent's, and `question` as for a run's.
+            // One that ended since the rows were read is no item.
+            let asked = asked.remove(&id).filter(|q| q["state"] == "waiting");
+            let Some(asked) = asked else { continue };
+            item["question"] = json!({ "text": asked["text"], "options": asked["choices"] });
+            item["channel_question"] = asked;
         } else if kind == "browser" {
             // `id` is the run's.
             item["browser"] = json!(browser::infos(&mut conn, &[id]).await?.remove(&id));

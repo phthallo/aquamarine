@@ -2,10 +2,11 @@
 // the Needs you widget and the phone's bottom bar show. It is read from what
 // this device already holds, so it shows with no request.
 import { createSignal, untrack } from "solid-js";
-import { ApiError, Superseded } from "./api";
+import { ApiError } from "./api";
 import type { Store } from "./store";
 import type { TrayAnswer } from "./screens/today_tray";
 import type { TrayOffer } from "./extensions/host";
+import type { Question } from "./channels";
 import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
 import { followUps, refreshAgentCards, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
@@ -130,13 +131,16 @@ export function openQuestions(store: Store): AiRun[] {
 
 // A question a workflow or agent run asked, which no thread on this device
 // holds; from `GET /needs`. `capture`: the capture box's run asked it.
-export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null; about?: AskedAbout; unsaved?: Unsaved | null }; conversation_id: string; gone?: string }
+// `channel_question`: an outside agent asked it in a channel (channels.ts),
+// `workflow_name` is the agent's name, and there is no conversation.
+export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null; about?: AskedAbout; unsaved?: Unsaved | null }; conversation_id: string; channel_question?: Question; gone?: string }
 
 // The record a question about the member is about, by its link, as others see
 // it too when `shared`. `unsaved`: an answer there was no room for.
 export interface AskedAbout { ref: string; title: string; shared: boolean }
 export interface Unsaved { text: string; why: string; page: string | null }
-export interface Saved { text: string; undo: () => Promise<unknown> }
+// `undoes`: whether it can still be undone.
+export interface Saved { text: string; undo: () => Promise<unknown>; undoes?: () => boolean }
 
 // What is typed as the reply to a question, by the question's id, until the
 // answer is saved. A card with words stays when its question goes,
@@ -167,6 +171,7 @@ const [remote, setRemote] = createSignal<Remote>({ generation: -1, items: [], pa
 // change made to it again.
 let asked = 0;
 let shown = 0;
+let runsOut: ReturnType<typeof setTimeout>;
 let changes: { asked: number; make: (all: Remote) => Remote }[] = [];
 export function change(make: (all: Remote) => Remote) {
   changes.push({ asked, make });
@@ -200,50 +205,6 @@ export function leftOffItems(store: Store): LeftOffItem[] {
     ...store.ai.proposals.filter((a) => a.tool === "tasks_create" || a.tool === "events_create").map((a) => key(a.arguments?.title))
   ]);
   return leftOff.filter((item) => item.data && !had.has(key(item.data.title)));
-}
-
-export const TITLE_OPEN = "You already have an open task with this title.";
-
-// Makes the task of a left-off item. Not queued while offline: the outbox
-// would keep the title of a sealed one on this device in plain text.
-export async function addLeftOff(store: Store, item: LeftOffItem): Promise<AiAction> {
-  const generation = store.generation;
-  try {
-    const { action } = await store.api.addLeftOff(item.id, item.data!.title);
-    if (store.stale(generation)) throw new Superseded();
-    change((all) => ({ ...all, leftOff: all.leftOff.filter((i) => i.id !== item.id) }));
-    void store.refresh();
-    return action;
-  } catch (e) {
-    if (store.stale(generation)) throw new Superseded();
-    if (!(e instanceof ApiError) || e.unreachable) throw e;
-    // Another device added it, or made the task, or it was deleted.
-    void store.sync();
-    void refreshNeeds(store);
-    if (e.status === 404) throw new Error("This is no longer in the list.");
-    if (e.data?.code === "title_open") throw new Error(TITLE_OPEN);
-    throw e;
-  }
-}
-
-// Takes back the task that `action` made, which puts the item in the list again.
-export async function undoLeftOff(store: Store, item: LeftOffItem, action: AiAction) {
-  const generation = store.generation;
-  try {
-    await store.api.undoAiAction(action.id);
-  } catch (e) {
-    if (store.stale(generation)) throw new Superseded();
-    // Another device undid it first.
-    if (!(e instanceof ApiError && e.data?.action?.status === "undone")) throw e;
-  }
-  // First the task goes from this device, as the list leaves out what has
-  // the title of an open one.
-  await store.refresh();
-  if (store.stale(generation)) throw new Superseded();
-  // Still here when the refresh failed.
-  if (action.result?.id && store.tasks.delete(action.result.id)) store.changed();
-  change((all) => ({ ...all, leftOff: [...all.leftOff.filter((i) => i.id !== item.id), item] }));
-  void refreshNeeds(store);
 }
 
 export function dropToStart(id: string) {
@@ -296,7 +257,7 @@ export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   const mine = ++asked;
   try {
-    type Page = { items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes"; at: string })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[]; next?: string | null };
+    type Page = { items: ({ kind: "question" | "channel_question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes"; at: string })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[]; next?: string | null };
     const page = await store.api.get<Page>("/needs", { limit: "50" });
     // The server lists the newest first, and the longest waiting is on top here.
     let whole = true;
@@ -319,10 +280,15 @@ export async function refreshNeeds(store: Store) {
       leftOff: page.left_off ?? [],
       browser: older(known.browser, page.items.filter((i) => i.kind === "browser")),
       toStart: older(known.toStart, page.items.filter((i) => i.kind === "to_start")),
-      items: older(known.items, page.items.filter((i) => i.kind === "question")),
+      items: older(known.items, page.items.filter((i): i is { kind: "question" } & RemoteQuestion => i.kind.endsWith("question"))),
       paused: older(known.paused, page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused")),
       capped: older(known.capped, page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped"))
     }));
+    // Asked again as the oldest question runs out. This device's clock can be
+    // ahead of the server's, or so far behind that a timer can't hold the wait.
+    const oldest = remote().items.at(-1);
+    clearTimeout(runsOut);
+    if (oldest) runsOut = setTimeout(() => void refreshNeeds(store), Math.min(Math.max(Date.parse(oldest.at) + 7 * 864e5 - Date.now(), 6e4), 6048e5));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
     void store.captureChat.takeAnswers(new Set(remote().items.map((q) => q.id)));
   } catch {
@@ -458,7 +424,7 @@ export const [trayAnswering, setTrayAnswering] = createSignal<{ extensionId: str
 
 // A Needs you on screen. `decided` is asked for as the card is pressed or its
 // answer sent, and called once that is done, when another card may show.
-export type Decided = (text: string, undo?: () => Promise<unknown>) => void;
+export type Decided = (text: string, undo?: () => Promise<unknown>, undoes?: () => boolean) => void;
 interface List { shown: () => boolean; decided: (key: string) => Decided }
 export const lists = new Set<List>();
 export const listShown = () => [...lists].find((l) => l.shown());

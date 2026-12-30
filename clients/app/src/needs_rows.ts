@@ -100,9 +100,9 @@ export function needRows(store: Store): Map<string, NeedRow> {
   for (const run of openQuestions(store)) rows.set(laterKey.question(run.id), { title: run.question!.text, why: "AI is waiting", mark: "ai" });
   for (const q of remoteQuestions(store)) {
     // No run goes on with the answer to one about the member or a goal, or
-    // with one that is gone.
-    const waits = !q.question.about && !q.question.goal_id && !q.gone;
-    rows.set(laterKey.question(q.id), { title: q.question.text, why: waits ? `${askerOf(q)} is waiting` : `From ${askerOf(q)}`, mark: q.workflow_name ? "workflow" : "ai" });
+    // with one that is gone. An agent waits once it said that it can't go on.
+    const waits = !q.gone && (q.channel_question ? q.channel_question.blocked : !q.question.about && !q.question.goal_id);
+    rows.set(laterKey.question(q.id), { title: q.question.text, why: waits ? `${askerOf(q)} is waiting` : `From ${askerOf(q)}`, mark: q.channel_question ? "client" : q.workflow_name ? "workflow" : "ai" });
   }
   for (const b of browserNeeds(store)) rows.set(cardKey.browser(b), { title: b.browser.title || askText(b.browser.waiting[0]!), why: "Your browser task is waiting", mark: "browser" });
   for (const f of followUps(store)) {

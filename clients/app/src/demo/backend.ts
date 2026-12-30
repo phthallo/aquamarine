@@ -8,7 +8,7 @@ import { RUN_AT, seedStudy, WORKFLOW_TOOLS } from "./study_seed";
 import { activityPage, itemOf, keepActions, keepReceipt, type KeptItem, type KeptReceipt } from "./receipts";
 import { FIXTURES, resolve, type Fixture } from "./fixtures";
 import { planTasks } from "./plan";
-import { answerChannels, seedChannels, type DemoChannel } from "./channels";
+import { answerChannels, seedChannels, waitingQuestions, type DemoChannel } from "./channels";
 import type { Claim } from "../claims";
 import type { RecordRequest } from "./extension_records";
 import type { StoredRecord } from "../collection_keys";
@@ -572,10 +572,10 @@ export class DemoBackend extends EventTarget {
         case "/agents": return json({ agents: [], next: null, workspace_count: 0 });
         case "/suggestion_decisions/counts": return json({});
         case "/rates": return json({ base: "EUR", date: null, rates: {} });
+        case "/needs": return json({ items: waitingQuestions(s) });
         // What agents and other members do: the demo has none of them, so
         // these are always empty rather than refused, which would put an
         // error where the screen's list goes.
-        case "/needs": return json({ items: [] });
         case "/working": return json({ count: 0, items: [], next: null, finished: [] });
         case "/presence/away": return json({ away_since: null, held: [], waiting_for_device: 0, brief: null });
         case "/best_hours": return json({ best_hours: null });

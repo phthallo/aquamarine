@@ -5,6 +5,7 @@
 import { batch, createSignal, onCleanup, untrack, type Signal } from "solid-js";
 import { ApiError } from "./api";
 import { underLock } from "./capture";
+import { change, refreshNeeds } from "./needs";
 import { errorText } from "./notify";
 import type { Store } from "./store";
 import type { Task } from "./types";
@@ -35,12 +36,12 @@ export interface Answer { id: string; name: string; user_id: string | null; text
 // What an agent asked. `suggested`: its place in `choices`. `version` changes with
 // each answer, undo and end. `undo`: this member can take the answer back.
 export interface Question {
-  id: string; channel: string; thread: string | null; agent: string; text: string; reason: string; choices: string[]; suggested: number | null;
+  id: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; text: string; reason: string; choices: string[]; suggested: number | null;
   standing: Standing | null; blocked: boolean; state: "waiting" | "answered" | "withdrawn" | "left" | "expired" | "deleted" | "archived" | "off"; version: number;
   for_you: boolean; undo: boolean; answer: Answer | null;
 }
 export interface TaskChange { field: string; from?: unknown; to?: unknown }
-type Reply = { choice: number } | { text: string } | { dismiss: true };
+export type Reply = { choice: number } | { text: string } | { dismiss: true };
 // An answer that wasn't sent, with why, or with what changed on the task since the
 // question was asked.
 export interface Refused { reply: Reply; why?: string; changes?: TaskChange[]; seen?: string }
@@ -303,14 +304,19 @@ export class Channels {
   }
 
   // The newest of what is known of a question. An answer that was undone is no
-  // reply any more, which the chat isn't told.
-  private hear(question: Question) {
+  // reply any more, which the chat isn't told. Needs you has those that wait for
+  // this member.
+  hear(question: Question) {
     const [now, set] = this.questionAt(question.id);
     const was = untrack(now);
     if (was && was.version > question.version) return;
     batch(() => {
       set(question);
       if (was && question.version > was.version) this.notSent(question.id)[1](null);
+      if (was && question.for_you && question.state !== was.state) {
+        if (question.state === "waiting") void refreshNeeds(this.store);
+        else change((all) => ({ ...all, items: all.items.filter((q) => q.id !== question.id) }));
+      }
       if (!was?.answer || was.answer.id === question.answer?.id) return;
       const thread = question.thread ?? question.id;
       const row = untrack(this.log(question.channel, null).rows[0]).find((r) => { const m = untrack(r.message[0]); return (m.thread ?? m.id) === thread; });
@@ -350,16 +356,18 @@ export class Channels {
     }
   }
 
-  // Typed words go back to the box they came from.
-  async undoAnswer(question: Question) {
+  // Typed words go back to the box they came from: the thread's, or `put`.
+  async undoAnswer(question: Question, put?: (now: Question, words: string) => void) {
     const { answer } = question;
     try {
       const now = await this.store.api.delete<Question>(`/channels/questions/${question.id}/answer`);
       batch(() => {
         this.hear(now);
-        if (answer && !answer.picked && !answer.dismissed && now.state === "waiting") {
+        const words = answer && !answer.picked && !answer.dismissed ? answer.text : "";
+        if (put) put(now, words);
+        else if (words && now.state === "waiting") {
           const [draft, write] = this.draft(question.channel, question.thread ?? question.id);
-          if (!untrack(draft).trim()) write(answer.text);
+          if (!untrack(draft).trim()) write(words);
           this.replying[1](now);
         }
       });
