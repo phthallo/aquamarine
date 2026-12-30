@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use aquamarine_core::{crypto, messages};
 
+use super::ai::actions;
 use super::keys;
 use crate::access::{Access, Edit};
 use crate::auth::{
@@ -645,6 +646,7 @@ async fn destroy(
     }
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
     let mut tx = state.pool.begin().await?;
+    actions::lock_of_session(&mut tx, id).await?;
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM sessions WHERE identity_id = $1 AND id = $2 FOR UPDATE")
             .bind(ctx.session.identity_id)
