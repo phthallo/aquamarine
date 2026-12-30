@@ -28,6 +28,7 @@ use super::left_off;
 use super::relied::{self, Relied};
 use super::servers::Stored;
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
+use super::workflow_draft::{self, DRAFT_WORKFLOW};
 use super::workspace::found::conversations;
 use super::workspace::{self, Writes};
 use super::{
@@ -70,6 +71,7 @@ const RESERVED: &[&str] = &[
     START_WORKFLOW,
     SUGGEST_BROWSER_TASK,
     OFFER_SIGN_IN,
+    DRAFT_WORKFLOW,
     left_off::TOOL,
     conversations::TOOL,
     changes_since::TOOL,
@@ -622,6 +624,8 @@ pub(super) struct Toolbox {
     /// What `offer_sign_in` may name. Empty where a sign-in is offered but
     /// no service is signed out now; `None` for a run that offers none.
     sign_ins: Option<Vec<Offer>>,
+    /// With `draft_workflow`, for the app's own chat.
+    drafts: bool,
     /// With `left_off`, for a run that can propose tasks and whose text can
     /// be kept.
     left_off: bool,
@@ -1056,6 +1060,7 @@ impl Toolbox {
             workflows: Vec::new(),
             browser: false,
             sign_ins: None,
+            drafts: false,
             left_off: false,
             reads: None,
             read: AtomicBool::new(false),
@@ -1387,7 +1392,18 @@ impl Toolbox {
         let mut out = Vec::new();
         if !self.bare {
             out.push(ask_definition());
-            out.extend(blocks::definitions());
+            let mut display = blocks::definitions();
+            if self.drafts {
+                // The draft's own button opens Workflows.
+                let action = &mut display[1]["input_schema"]["properties"]["actions"]["items"];
+                if let Some(fields) = action["properties"].as_object_mut() {
+                    fields.remove("open");
+                }
+            }
+            out.extend(display);
+            if self.drafts {
+                out.push(workflow_draft::definition(&self.connected()));
+            }
             if self.journal {
                 out.push(blocks::journal_definition());
                 out.push(blocks::not_journal_definition());
@@ -1741,8 +1757,17 @@ impl Toolbox {
         self.sign_ins.as_deref()
     }
 
-    /// The connected services, by id and the name the run is
-    /// given, with its prefix where two share it.
+    pub(super) fn drafting_workflows(&mut self) {
+        self.drafts = true;
+    }
+
+    /// Whether `draft_workflow` is offered.
+    pub(super) fn drafts_workflows(&self) -> bool {
+        self.drafts && !self.bare
+    }
+
+    /// The connected services, by id and the name `draft_workflow` takes: the
+    /// one the run is given, with its prefix where two share it.
     pub(super) fn connected(&self) -> Vec<(Uuid, String)> {
         let mut found: Vec<&Stored> = Vec::new();
         for server in self.remote.iter().filter_map(|tool| tool.server.as_ref()) {

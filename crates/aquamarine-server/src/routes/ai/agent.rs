@@ -55,7 +55,7 @@ use super::written::Written;
 use super::{
     actions, ask, changes_since, executor, existing_records, extension_tools, fixed_step, left_off,
     mail, meeting_notes, member_memory, member_rules, near_tasks, relied, same_section, servers,
-    sign_in_offer, step, whats_new, workspace,
+    sign_in_offer, step, whats_new, workflow_draft, workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -1763,7 +1763,13 @@ async fn system(
         &extensions,
     ) + &tools.unsent_prompt()
         + history_rule(tools)
-        + &mode_prompt(capture, unattended, saves, tools.files())
+        + &mode_prompt(
+            capture,
+            unattended,
+            saves,
+            tools.files(),
+            tools.drafts_workflows(),
+        )
         + link_rules
         + &blocks::workflows_listing(tools.workflows())
         + &projects_prompt(conn, run.account_id, capture).await?
@@ -1988,6 +1994,7 @@ async fn prepare(
         && !tools.for_caller_only()
     {
         tools.searching_conversations();
+        tools.drafting_workflows();
     }
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
@@ -2241,6 +2248,15 @@ impl Calls<'_> {
                     blocks::keep(self.shown, block);
                 }
                 results.push(result(&call.id, told, false));
+            } else if call.name == workflow_draft::DRAFT_WORKFLOW && self.tools.drafts_workflows() {
+                let of = (run.account_id, run.user_id);
+                let services = self.tools.connected();
+                let (block, told) = workflow_draft::block(pool, of, &call.input, &services).await?;
+                let refused = block.is_none();
+                if let Some(block) = block {
+                    blocks::keep(self.shown, block);
+                }
+                results.push(result(&call.id, told, refused));
             } else if call.name == SUGGEST_ACTIONS {
                 let (block, told) = blocks::actions(&call.input);
                 if let Some(block) = block {
@@ -7304,6 +7320,9 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
   call start_workflow with its id, and not_journal too when it says nothing else. Mentioning a workflow
   (\"finished my weekly review\") is an entry and starts nothing. When two workflows fit, call ask_user with both names
   as the options. When none fits, treat the message as any other request.
+- They want you to do something again and again by yourself (\"check Slack every morning and make tasks of it\"): make
+  nothing for it, and say in one short sentence to send it with Ask AI, which drafts a workflow. A task of their own that
+  repeats is a repeating task.
 - Something they did or will do at a time: look for a matching event first and update it, or else create one.
 - Messages are typed or dictated in a hurry: expect typos, misheard words, shorthand and the same thing said many ways.
   Read what they meant, not the exact words, and use the names and titles already in the workspace.
@@ -7354,12 +7373,13 @@ const LINK_RULES: &str = "- The message has links. Fetch each with web_fetch to 
   source_url to the link. Otherwise file the link like any other entry.
 ";
 
+/// For a run that isn't offered `draft_workflow`, such as "Ask about this".
 const REPEATS_PROMPT: &str = "You can't repeat something by yourself, such as a summary every Monday, but a workflow can. Say so and offer the button that
 opens Workflows (suggest_actions with `open`).
 ";
 
 /// What a run adds to the system prompt for the way it was started.
-fn mode_prompt(capture: bool, unattended: bool, saves: bool, files: bool) -> String {
+fn mode_prompt(capture: bool, unattended: bool, saves: bool, files: bool, drafts: bool) -> String {
     if capture && files {
         [CAPTURE_OPENING, SAVES_PROMPT, CAPTURE_RULES, FILING_RULES].concat()
     } else if capture {
@@ -7368,6 +7388,8 @@ fn mode_prompt(capture: bool, unattended: bool, saves: bool, files: bool) -> Str
         [UNATTENDED_PROMPT, SAVES_PROMPT, "\n"].concat()
     } else if unattended {
         UNATTENDED_PROMPT.into()
+    } else if drafts {
+        workflow_draft::PROMPT.into()
     } else {
         REPEATS_PROMPT.into()
     }

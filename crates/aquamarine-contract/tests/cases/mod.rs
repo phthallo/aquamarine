@@ -84,6 +84,7 @@ mod thinking;
 mod view_feeds;
 mod web;
 mod whats_new;
+mod workflow_draft;
 mod workflow_notices;
 mod workflow_requests;
 mod workflow_versions;
@@ -168,6 +169,7 @@ pub fn all() -> Vec<Case> {
         about::CASES,
         activity::CASES,
         working::CASES,
+        workflow_draft::CASES,
         workflow_notices::CASES,
         workflow_requests::CASES,
         workflow_versions::CASES,

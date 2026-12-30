@@ -597,6 +597,24 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("fills in the conversation's first request, not a reply that only asks for a workflow", async () => {
+    const { store, ai } = await ask("settings", [], { prompt: "make this a workflow", blocks: [{ type: "actions", items: [{ label: "Open Workflows", prompt: "Open Workflows", open: "workflows" }] }] });
+    const opened = () => {
+      fireEvent.click(button(document.querySelector<HTMLElement>(".ai-answer")!, "Open Workflows"));
+      return JSON.parse(new URLSearchParams(location.hash.split("?")[1]).get("draft")!).instructions;
+    };
+    const thread = store.ai.threads.find((t) => t.runs.length)!;
+    const show = async (runs: typeof thread.runs) => { thread.runs = runs; store.changed(); await wait(); };
+    const reply = { ...thread.runs[0]!, conversation_id: "first" };
+    await show([reply]);
+    // The first message isn't loaded.
+    expect(opened()).toBe("");
+    await show([{ ...reply, id: "first", prompt: "find what people need from me", blocks: [] }, reply]);
+    expect(opened()).toBe("Find what people need from me");
+    expect(ai.requests.filter((r) => r.path === "/workflows" && r.method === "POST")).toEqual([]);
+    store.stop();
+  });
+
   it("accepts only a set's ticked changes, and unticking a change unticks the ones that use it", async () => {
     const actions = [task("a1", { title: "Pack bags" }), task("a2", { title: "Book taxi" }), { ...task("a3", { title: "Tip driver" }), depends_on: ["a2"] }];
     const { server, store, ai } = await ask("settings", actions);
