@@ -836,6 +836,17 @@ pub(crate) async fn forget_collection(
         "calendar_events" => "event".to_string(),
         _ => format!("{extension}/{collection}"),
     };
+    // Those of facts name whom a fact is about, or who leads a project.
+    if collection == "people" {
+        sqlx::query(
+            "DELETE FROM suggestion_decisions WHERE account_id = $1 \
+             AND (data ->> 'of' = 'fact' OR starts_with(data ->> 'key', 'fact|')) \
+             AND COALESCE(data #>> '{about,record}', '') NOT IN ('me', 'user/' || user_id)",
+        )
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    }
     // Suggestions of a note about these are the note's words.
     sqlx::query("DELETE FROM suggestion_decisions WHERE account_id = $1 AND data ->> 'of' = $2")
         .bind(account)
