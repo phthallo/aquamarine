@@ -276,8 +276,8 @@ fn called(now: &Answers, params: &Value) -> Option<Value> {
 }
 
 /// A model on this machine. A request without tools is the reader step's.
-struct Model {
-    requests: Arc<Mutex<Vec<Delivery>>>,
+pub(super) struct Model {
+    pub(super) requests: Arc<Mutex<Vec<Delivery>>>,
     stop: Arc<AtomicBool>,
     listener: Option<std::thread::JoinHandle<()>>,
 }
@@ -294,7 +294,7 @@ impl Drop for Model {
 impl Model {
     /// `calls` gives the tool calls for the nth request with tools, and none
     /// when the run is done.
-    fn start(
+    pub(super) fn start(
         ws: &Workspace,
         calls: impl Fn(usize, &Value) -> Vec<(String, Value)> + Send + 'static,
     ) -> Result<Self, String> {

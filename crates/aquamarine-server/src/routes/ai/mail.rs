@@ -250,6 +250,11 @@ impl Conversation {
         })
     }
 
+    /// Whom a reply goes to.
+    pub(super) fn address(&self) -> &str {
+        &self.address
+    }
+
     fn answered(&self) -> &Message {
         &self.messages[self.answers]
     }
@@ -402,6 +407,35 @@ pub(super) fn sent(message: &Value) -> Option<Sent> {
 /// Whether the member wrote or is writing the message.
 pub(super) fn own(message: &Value) -> bool {
     list(message, "labelIds").any(|label| label == "SENT" || label == "DRAFT")
+}
+
+/// What the member wrote in the mail they sent, newest first, in the answer to
+/// a search or of a thread. A quote in it is still there.
+pub(super) fn sent_by_member(answer: &Value) -> Vec<String> {
+    let threads = list(answer, "threads").flat_map(|thread| list(thread, "messages"));
+    let mut sent: Vec<(Option<NaiveDateTime>, String)> = list(answer, "messages")
+        .chain(threads)
+        .filter(|message| {
+            let has = |label: &str| list(message, "labelIds").any(|l| l == label);
+            has("SENT") && !has("DRAFT")
+        })
+        .map(|message| {
+            let field = |key: &str| message[key].as_str().unwrap_or_default();
+            let text = match field("plaintextBody").trim() {
+                // Gmail writes a snippet as HTML.
+                "" => field("snippet")
+                    .replace("&#39;", "'")
+                    .replace("&quot;", "\"")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&amp;", "&"),
+                body => body.to_string(),
+            };
+            (Message::of(message).at, text)
+        })
+        .collect();
+    sent.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    sent.into_iter().map(|(_, text)| text).collect()
 }
 
 /// The messages of a thread, oldest first, without the member's drafts.

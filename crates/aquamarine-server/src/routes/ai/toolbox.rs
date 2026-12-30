@@ -2127,6 +2127,19 @@ impl Toolbox {
         Ok(())
     }
 
+    /// The listed read `remote` of the connection `server`, when the run may
+    /// call it now without asking.
+    pub(super) fn may_read(&self, server: Uuid, remote: &str) -> Option<&Tool> {
+        let tool = self.remote.iter().find(|tool| {
+            tool.remote_name.as_deref() == Some(remote)
+                && tool.server.as_ref().is_some_and(|s| s.id == server)
+        })?;
+        let allowed = self.reads.is_none()
+            && matches!(tool.kind(), Kind::ServiceRead(_))
+            && self.verdict(tool, false).rule == Rule::Allow;
+        allowed.then_some(tool)
+    }
+
     /// Runs `tool` now if it reads mail: what the run gets of the answer, or
     /// why it gets nothing. `None` for any other tool, which `call` runs.
     pub(super) async fn read_mail(
