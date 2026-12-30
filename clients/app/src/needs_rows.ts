@@ -14,8 +14,8 @@ import { conversationOf, titleOf } from "./reply_send";
 import { followUps, stuckTasks } from "./task_agents";
 import { dayOf } from "./zone";
 import {
-  answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, todayOf, workflowRef, workflowsToStart,
-  type AgentRef, type PausedWorkflow, type RemoteQuestion, type ToStart
+  answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, todayOf, workflowRef, workflowsToStart,
+  type AgentRef, type ChannelNeed, type PausedWorkflow, type RemoteQuestion, type ToStart
 } from "./needs";
 import { isTalk, setTitle } from "./needs_titles";
 
@@ -89,6 +89,18 @@ function setWhy(store: Store, action: AiAction): string {
   return answersMessage(action) && thread.person && thread.messages.at(-1)?.mine === false ? `${thread.person} is waiting for a reply` : `Message to ${to}`;
 }
 
+// "Claude Code, Codex and Gemini CLI", or their number past three.
+export function agentNames(items: readonly { agent: string }[]) {
+  const names = [...new Set(items.map((i) => i.agent))];
+  return names.length > 3 ? `${names.length} agents` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "";
+}
+
+function channelRow({ plans, checks = [] }: ChannelNeed): NeedRow {
+  if (!plans) return { title: checks.length > 1 ? `${checks.length} finished tasks` : checks[0]!.title, why: `${agentNames(checks)} finished`, mark: "client" };
+  const agents = new Set(plans.map((p) => p.agent)).size;
+  return { title: plans.length > 1 ? `Approve ${plans.length} plans` : plans[0]!.text, why: agents > 1 ? `${agents} agents are waiting` : `${plans[0]!.agent} is waiting`, mark: "client" };
+}
+
 // The rows of every card that waits, by its key, and of the sets that the
 // Reviewer held back.
 export function needRows(store: Store): Map<string, NeedRow> {
@@ -104,6 +116,7 @@ export function needRows(store: Store): Map<string, NeedRow> {
     const waits = !q.gone && (q.channel_question ? q.channel_question.blocked : !q.question.about && !q.question.goal_id);
     rows.set(laterKey.question(q.id), { title: q.question.text, why: waits ? `${askerOf(q)} is waiting` : `From ${askerOf(q)}`, mark: q.channel_question ? "client" : q.workflow_name ? "workflow" : "ai" });
   }
+  for (const n of channelNeeds(store)) rows.set(cardKey.channel(n), channelRow(n));
   for (const b of browserNeeds(store)) rows.set(cardKey.browser(b), { title: b.browser.title || askText(b.browser.waiting[0]!), why: "Your browser task is waiting", mark: "browser" });
   for (const f of followUps(store)) {
     const paused = store.tasks.get(f.task_id)?.paused_at;

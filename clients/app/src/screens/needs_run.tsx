@@ -81,7 +81,7 @@ export function canPutOff(store: Store, key: string): boolean {
       ?? openQuestions(store).find((run) => laterKey.question(run.id) === key)?.created_at);
     case "start": return lasts(workflowsToStart(store).find((w) => laterKey.start(w) === key)?.at);
     case "ask": return !onlyHere(store);
-    case "stuck": case "follow_up": case "browser": return true;
+    case "stuck": case "follow_up": case "browser": case "plans": case "check": return true;
     default: return false;
   }
 }

@@ -27,7 +27,7 @@ export function keepQuestion(store: Store, run: AiRun) {
   const { generation } = store;
   const item = { id: run.id, at: run.created_at, workflow_name: null, question: run.question, conversation_id: run.conversation_id };
   change((all) => (store.stale(all.generation)
-    ? { generation, items: [item], paused: [], capped: [], browser: [], toStart: [], leftOff: [] }
+    ? { generation, items: [item], channels: [], paused: [], capped: [], browser: [], toStart: [], leftOff: [] }
     : { ...all, items: [item, ...all.items.filter((q) => q.id !== run.id)] }));
   void refreshNeeds(store);
 }
