@@ -1500,10 +1500,11 @@ describe("What AI runs left off", () => {
   // its number is let go; `lost` fails it instead.
   const slowNeeds = () => {
     const asked: ((lost?: boolean) => Promise<void>)[] = [];
-    let slow = false;
+    let slow = false, first = 0;
     const wrap = (fetch: Fetch): Fetch => async (url, init) => {
       const answer = await fetch(url, init);
-      if (!slow || !/\/needs(\?|$)/.test(String(url))) return answer;
+      if (!/\/needs(\?|$)/.test(String(url))) return answer;
+      if (!slow) { first++; return answer; }
       const lost = await new Promise<boolean>((go) => asked.push(async (fails = false) => {
         go(fails);
         await new Promise((done) => setTimeout(done, 20));
@@ -1512,6 +1513,8 @@ describe("What AI runs left off", () => {
       return answer;
     };
     const ask = async (at: Opened) => {
+      // Those of the app's start, of Today and of the page.
+      await vi.waitFor(() => expect(first).toBe(3));
       slow = true;
       const n = asked.length;
       void refreshNeeds(at.store);
