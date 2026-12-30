@@ -6,6 +6,11 @@
 //!
 //! A question that waits holds its session's claim on the task
 //! (`claims::until`). It stops waiting by itself, so no job ends it: [`state`].
+//!
+//! One about a task that the channel's orchestrator gave goes to that agent
+//! first, for [`FIRST_FOR`]. `for_client` is its name for so long, and empty for a
+//! question of the member's. A plan with a step that needs the member's yes is
+//! kept as a question too, with the kind 'plan'.
 use std::collections::HashMap;
 
 use aquamarine_core::untrusted::invisible;
@@ -20,19 +25,26 @@ use sqlx::{FromRow, PgConnection};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use super::{ChannelsCtx, Draft, Message, Who, app_only, claims, key, listed, lock, open, post};
+use super::{
+    Channel, ChannelsCtx, Draft, Message, Who, app_only, briefs, claims, hold, key, listed,
+};
+use super::{lock, open, post};
 use super::{refuse_encrypted, refused, select, shown, tell};
 use crate::params::{self, Params};
 use crate::routes::sealed::CORE;
 use crate::{ApiError, AppState, auth, time};
 
 const WAITS: TimeDelta = TimeDelta::days(7);
+/// How long the orchestrator has a question before the member has it.
+pub(super) const FIRST_FOR: TimeDelta = TimeDelta::minutes(10);
 const MAX_QUESTION: usize = 300;
 const MAX_REASON: usize = 500;
 const MAX_CHOICE: usize = 80;
 const MAX_STANDING: usize = 300;
 const MAX_STEP: usize = 120;
 const STEPS: usize = 10;
+const MAX_PLAN: usize = 500;
+const MAX_NEEDS_OK: usize = 300;
 /// The questions of one session, and of one app for one member, that can wait.
 const IN_SESSION: usize = 3;
 const IN_APP: usize = 20;
@@ -46,6 +58,12 @@ const DISMISSED: &str = "Dismissed without an answer.";
 const ASKED: &str = "The person sees this in Needs you. Go on with work that doesn't depend on \
      it. The answer comes with your next channel or claim call, or with channel_wait. No answer \
      is not a yes.";
+/// In its place while the orchestrator has the question.
+const ASKED_FIRST: &str = "The agent that gave you this task gets the question first, and the \
+     person after 10 minutes. Go on with work that doesn't depend on it. The answer comes with \
+     your next channel or claim call, or with channel_wait. No answer is not a yes.";
+/// The one choice of a plan.
+const APPROVED: &str = "Approved";
 const NOT_YOURS: &str = "Nothing was withdrawn. You have no waiting question with this id.";
 const UNREADABLE: &str = "Nothing was asked. You may not read channels, so the answer could not \
      reach you. Ask the member to let you read tasks.";
@@ -91,7 +109,8 @@ const FROM: &str = "channel_questions q JOIN channel_messages m ON m.id = q.mess
 pub(in crate::routes) fn needs_sql() -> String {
     format!(
         "{FROM} WHERE q.account_id = $1 AND q.for_id = $2 AND q.kind = 'question' \
-         AND q.for_client = '' AND q.answer_id IS NULL AND q.ended_at IS NULL \
+         AND (q.for_client = '' OR q.asked_at <= now() AT TIME ZONE 'UTC' - interval '10 minutes') \
+         AND q.answer_id IS NULL AND q.ended_at IS NULL \
          AND {} = 'waiting' AND NOT EXISTS (SELECT 1 FROM extension_installs i \
            WHERE i.account_id = q.account_id AND i.extension_id = '{CORE}' \
            AND COALESCE(i.encrypted_collections -> 'pages', 'null'::jsonb) <> 'null'::jsonb)",
@@ -102,10 +121,17 @@ pub(in crate::routes) fn needs_sql() -> String {
 #[derive(FromRow)]
 pub(super) struct Question {
     pub(super) id: Uuid,
-    channel_id: Uuid,
+    pub(super) channel_id: Uuid,
     project_id: Option<Uuid>,
+    kind: String,
+    /// The orchestrator that has it now, and the member of the one that had it
+    /// first.
+    pub(super) for_client: String,
+    pub(super) first_user: Option<Uuid>,
+    pub(super) passed_on: bool,
+    pub(super) recommended: Option<String>,
     thread_id: Option<Uuid>,
-    task_id: Option<Uuid>,
+    pub(super) task_id: Option<Uuid>,
     title: Option<String>,
     member: String,
     client: String,
@@ -117,16 +143,19 @@ pub(super) struct Question {
     choices: Vec<String>,
     suggested: Option<i16>,
     standing: Option<Value>,
-    task: Option<Value>,
+    pub(super) task: Option<Value>,
     blocked: bool,
     version: i64,
-    state: String,
+    pub(super) state: String,
     asked_at: NaiveDateTime,
     answer_id: Option<Uuid>,
-    answer: Option<String>,
+    pub(super) answer: Option<String>,
     answer_number: Option<i64>,
+    /// The member who answered; none when the orchestrator did, whose app is
+    /// `answered_client`.
     answered_by: Option<Uuid>,
     answered_name: Option<String>,
+    pub(super) answered_client: Option<String>,
     answered_at: Option<NaiveDateTime>,
     picked: Option<bool>,
     given: bool,
@@ -139,7 +168,10 @@ fn rows(rest: &str) -> String {
          q.reason, q.choices, q.suggested, q.standing, q.task, q.version, q.asked_at, \
          q.blocked AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id) AS blocked, \
          {} AS state, q.answer_id, a.body AS answer, a.number AS answer_number, \
-         a.author_id AS answered_by, a.author_name AS answered_name, q.answered_at, q.picked, \
+         CASE WHEN a.author_kind = 'member' THEN a.author_id END AS answered_by, \
+         CASE WHEN a.author_kind = 'member' THEN a.author_name ELSE a.client END AS answered_name, \
+         a.client AS answered_client, q.answered_at, q.picked, q.kind, q.for_client, \
+         q.first_user, q.passed_on_at IS NOT NULL AS passed_on, q.recommended, \
          q.given_at IS NOT NULL AS given FROM {FROM} {rest}",
         state()
     )
@@ -172,6 +204,8 @@ impl Question {
         });
         json!({
             "id": self.id,
+            "kind": self.kind,
+            "recommended": self.recommended,
             "channel": key(self.project_id),
             "thread": self.thread_id,
             "task": task,
@@ -193,7 +227,7 @@ impl Question {
     }
 }
 
-async fn one(
+pub(super) async fn one(
     conn: &mut PgConnection,
     account: Uuid,
     id: Uuid,
@@ -203,6 +237,88 @@ async fn one(
         .bind(id)
         .fetch_optional(conn)
         .await
+}
+
+/// [`one`], locked. After the channel's row.
+pub(super) async fn locked_one(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<Question>, sqlx::Error> {
+    sqlx::query("SELECT 1 FROM channel_questions WHERE message_id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    one(conn, account, id).await
+}
+
+/// The questions that wait in `channel` for the orchestrator `who`, for it.
+pub(super) async fn first_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    channel: Uuid,
+    who: &Who,
+    zone: Tz,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let found: Vec<Question> = sqlx::query_as(&rows(&format!(
+        "WHERE q.account_id = $1 AND m.channel_id = $2 AND q.first_user = $3 \
+         AND q.for_client = $4 AND {} = 'waiting' ORDER BY q.asked_at",
+        state()
+    )))
+    .bind(account)
+    .bind(channel)
+    .bind(who.user)
+    .bind(&who.client)
+    .fetch_all(conn)
+    .await?;
+    Ok(found
+        .iter()
+        .map(|q| {
+            json!({
+                "question": q.id,
+                "task_id": q.task_id,
+                "agent": q.client,
+                "session": q.session,
+                "text": q.question,
+                "reason": q.reason,
+                "choices": q.choices,
+                "until": time::json(q.asked_at + FIRST_FOR, zone),
+            })
+        })
+        .collect())
+}
+
+/// Has the questions `ids` that an orchestrator still has go to their member,
+/// with what it advised.
+pub(super) async fn hand_over(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    advice: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let first: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT message_id, account_id FROM channel_questions WHERE message_id = ANY($1) \
+         AND for_client <> '' AND answer_id IS NULL AND ended_at IS NULL \
+         ORDER BY message_id FOR UPDATE",
+    )
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, account) in first {
+        sqlx::query(
+            "UPDATE channel_questions SET for_client = '', recommended = $2, passed_on_at = $3, \
+             changed_at = $3 WHERE message_id = $1",
+        )
+        .bind(id)
+        .bind(advice)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+        tell_of(conn, account, &[id]).await?;
+    }
+    Ok(())
 }
 
 /// The questions among the messages `ids`, for the app of `viewer`.
@@ -424,7 +540,7 @@ pub(crate) async fn went_on(
 
 /// `text` on one line, without the characters that show nothing. The empty Braille
 /// pattern and the null notehead are drawn as a space.
-fn line(text: &str) -> String {
+pub(super) fn line(text: &str) -> String {
     let blank = |c: char| c.is_whitespace() || matches!(c, '\u{2800}' | '\u{1D159}');
     let shown: String = text
         .chars()
@@ -507,6 +623,8 @@ pub(crate) struct Ask {
     suggested: Option<i16>,
     standing: Option<Value>,
     blocked: bool,
+    /// Only the member may decide, so the orchestrator doesn't get it first.
+    to_person: bool,
 }
 
 impl Ask {
@@ -597,6 +715,7 @@ impl Ask {
             suggested,
             standing,
             blocked: args.get("blocked").and_then(params::boolean) == Some(true),
+            to_person: args.get("to_person").and_then(params::boolean) == Some(true),
         })
     }
 }
@@ -604,7 +723,7 @@ impl Ask {
 /// Of a task, what a change of asks the member to look again. Held until the
 /// transaction ends, so that a change is seen here or comes after it. The notes
 /// are a digest.
-async fn task_now(
+pub(super) async fn task_now(
     conn: &mut PgConnection,
     account: Uuid,
     id: Uuid,
@@ -662,6 +781,21 @@ fn changes(before: &Value, now: &Value) -> Vec<Value> {
     .collect()
 }
 
+/// The fields of [`changes`], in words.
+pub(super) fn changed_names(before: &Value, now: &Value) -> Vec<String> {
+    let changes = changes(before, now);
+    let fields = changes.iter().filter_map(|c| c["field"].as_str());
+    fields
+        .map(|field| match field {
+            "due_on" => "due date".into(),
+            "board_column" => "column".into(),
+            "paused" => "pause".into(),
+            "project_id" => "project".into(),
+            _ => field.to_string(),
+        })
+        .collect()
+}
+
 /// Asks `ask` in the channel that `channel` names, after [`lock`]. One sent
 /// again answers the first. `sign_in` is the token's session.
 pub(crate) async fn ask(
@@ -715,7 +849,8 @@ pub(crate) async fn ask(
     }
     let waiting: Vec<(String, Uuid, String)> = sqlx::query_as(&format!(
         "SELECT q.question, COALESCE(m.thread_id, m.id), m.session FROM {FROM} \
-         WHERE q.account_id = $1 AND m.author_id = $2 AND m.client = $3 AND {} = 'waiting'",
+         WHERE q.account_id = $1 AND m.author_id = $2 AND m.client = $3 AND q.kind = 'question' \
+         AND {} = 'waiting'",
         state()
     ))
     .bind(account)
@@ -750,11 +885,17 @@ pub(crate) async fn ask(
     }
     let id = message["id"].as_str().and_then(|id| id.parse().ok());
     let id: Uuid = id.ok_or_else(ApiError::internal)?;
+    let first = match about.filter(|_| !ask.to_person) {
+        Some(task) => briefs::first_for(conn, account, &channel, who, task).await?,
+        None => None,
+    };
+    let (first_client, first_session) = first.unzip();
     let now = time::now();
     sqlx::query(
         "INSERT INTO channel_questions (message_id, account_id, for_id, sign_in_id, claim_id, \
-         question, reason, choices, suggested, standing, task, blocked, asked_at, changed_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)",
+         question, reason, choices, suggested, standing, task, blocked, asked_at, changed_at, \
+         for_client, first_user, first_session) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
+         $11, $12, $13, $13, COALESCE($14, ''), CASE WHEN $14 IS NOT NULL THEN $3 END, $15)",
     )
     .bind(id)
     .bind(account)
@@ -769,6 +910,8 @@ pub(crate) async fn ask(
     .bind(task)
     .bind(ask.blocked)
     .bind(now)
+    .bind(first_client)
+    .bind(first_session)
     .execute(&mut *conn)
     .await?;
     asked(conn, account, id, zone).await
@@ -788,8 +931,127 @@ async fn asked(
         "question": id,
         "thread": question.thread_id.unwrap_or(id),
         "until": time::json(question.asked_at + WAITS, zone),
-        "note": ASKED,
+        "note": if question.for_client.is_empty() { ASKED } else { ASKED_FIRST },
     }))
+}
+
+/// A plan as an agent sent it, with the one step that it leaves out until its
+/// member approves it, if there is one.
+pub(crate) struct Plan {
+    draft: Draft,
+    text: String,
+    needs_ok: String,
+}
+
+impl Plan {
+    pub(crate) fn new(args: &Map<String, Value>) -> Result<Self, ApiError> {
+        let text = |name: &str, most: usize| {
+            let text = line(&args.get(name).map(params::to_s).unwrap_or_default());
+            if text.chars().count() > most {
+                let why =
+                    format!("Nothing was changed. `{name}` can have at most {most} characters.");
+                return Err(refused(why));
+            }
+            Ok(text)
+        };
+        let plan = text("text", MAX_PLAN)?;
+        if plan.is_empty() {
+            return Err(refused("Nothing was changed. Send `text`: your plan."));
+        }
+        let needs_ok = text("needs_ok", MAX_NEEDS_OK)?;
+        let mut body = format!("Plan: {plan}");
+        if !needs_ok.is_empty() {
+            body.push_str(&format!("\n\nWaits for approval: {needs_ok}"));
+        }
+        let mut draft = Draft::new(&body, None, None, args.get("request_id"))?;
+        draft.names_nobody = true;
+        Ok(Self {
+            draft,
+            text: plan,
+            needs_ok,
+        })
+    }
+}
+
+/// Posts `plan` in the thread of the task that `claim` holds. With a step to
+/// approve it waits as a question does, in place of the claim's plan before. The
+/// same plan sent again answers the first. After the claim is locked; `task` is
+/// what [`task_now`] found.
+#[expect(clippy::too_many_arguments)]
+pub(super) async fn plan(
+    conn: &mut PgConnection,
+    account: Uuid,
+    channel: &Channel,
+    who: &Who,
+    sign_in: Uuid,
+    (claim, about): (Uuid, Uuid),
+    task: Value,
+    plan: Plan,
+    zone: Tz,
+) -> Result<Value, ApiError> {
+    let Plan {
+        mut draft,
+        text,
+        needs_ok,
+    } = plan;
+    let waits = !needs_ok.is_empty();
+    let note = if waits {
+        "Go on without waiting, but for `needs_ok`. Leave that out until the person approves it."
+    } else {
+        "Go on without waiting."
+    };
+    let said = |id: Uuid| json!({ "claim": claim, "message_id": id, "waits": waits, "note": note });
+    hold(conn, channel).await?;
+    let last: Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT m.id, m.body, q.answer_id IS NULL AND q.ended_at IS NULL FROM channel_messages m \
+         LEFT JOIN channel_questions q ON q.message_id = m.id \
+         WHERE m.channel_id = $1 AND m.thread_id = $2 \
+         AND (m.author_id, m.client, m.session) = ($3, $4, $5) ORDER BY m.number DESC LIMIT 1",
+    )
+    .bind(channel.id)
+    .bind(about)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some((id, _, true)) = last.filter(|(_, body, _)| *body == draft.text) {
+        return Ok(said(id));
+    }
+    draft.thread = Some(about);
+    let (message, new) = post(conn, account, channel, who, draft, zone).await?;
+    let id = super::id_in(message.get("id"), "id")?.ok_or_else(ApiError::internal)?;
+    if !new {
+        return Ok(said(id));
+    }
+    end(
+        conn,
+        account,
+        "q.kind = 'plan' AND q.claim_id = $2",
+        claim,
+        "withdrawn",
+    )
+    .await?;
+    if waits {
+        sqlx::query(
+            "INSERT INTO channel_questions (message_id, account_id, kind, for_id, sign_in_id, \
+             claim_id, question, reason, choices, task, blocked, asked_at, changed_at) \
+             VALUES ($1, $2, 'plan', $3, $4, $5, $6, $7, $8, $9, false, $10, $10)",
+        )
+        .bind(id)
+        .bind(account)
+        .bind(who.user)
+        .bind(sign_in)
+        .bind(claim)
+        .bind(text)
+        .bind(needs_ok)
+        .bind(vec![APPROVED])
+        .bind(task)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(said(id))
 }
 
 /// Withdraws question `id` of `who`, after [`lock`]. The inner error refuses
@@ -963,16 +1225,29 @@ async fn locked(
             .execute(&mut *conn)
             .await?;
     }
-    sqlx::query("SELECT 1 FROM channels WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(channel.id)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query("SELECT 1 FROM channel_questions WHERE message_id = $1 FOR UPDATE")
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
-    let question = one(conn, account, id).await?;
+    hold(conn, &channel).await?;
+    let question = locked_one(conn, account, id).await?;
     Ok((question.ok_or_else(ApiError::not_found)?, channel, task))
+}
+
+/// Notes that `message` answers question `id`.
+pub(super) async fn answered(
+    conn: &mut PgConnection,
+    id: Uuid,
+    message: Uuid,
+    picked: Option<bool>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE channel_questions SET answer_id = $2, picked = $3, answered_at = $4, \
+         changed_at = $4, version = version + 1 WHERE message_id = $1",
+    )
+    .bind(id)
+    .bind(message)
+    .bind(picked)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// `POST /channels/questions/:id/answer` with `choice` (its place), `text` or
@@ -1010,6 +1285,12 @@ async fn answer(
     .await?;
     if first.is_some() && first == question.answer_id {
         return Ok((StatusCode::OK, Json(question.json(who.user, ctx.zone))));
+    }
+    // Approving lets the agent do that step, with its member's access.
+    if question.kind == "plan" && question.for_id != who.user {
+        return Err(ApiError::forbidden(
+            "Only the member whose agent made this plan can approve or answer it.",
+        ));
     }
     let conflict = |code: &str, error: String| json!({ "error": error, "code": code, "question": question.json(who.user, ctx.zone) });
     let refuse = |body: Value| Err(ApiError::with(StatusCode::CONFLICT, body));
@@ -1066,16 +1347,7 @@ async fn answer(
     }
     let message = message["id"].as_str().and_then(|id| id.parse().ok());
     let message: Uuid = message.ok_or_else(ApiError::internal)?;
-    sqlx::query(
-        "UPDATE channel_questions SET answer_id = $2, picked = $3, answered_at = $4, \
-         changed_at = $4, version = version + 1 WHERE message_id = $1",
-    )
-    .bind(id)
-    .bind(message)
-    .bind(picked)
-    .bind(time::now())
-    .execute(&mut *tx)
-    .await?;
+    answered(&mut tx, id, message, picked).await?;
     let question = one(&mut tx, account, id).await?;
     let question = question.ok_or_else(ApiError::not_found)?;
     tx.commit().await?;
