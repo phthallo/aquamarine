@@ -117,6 +117,6 @@ A was picked. It shows the entry's content itself (description, reach, tools) wi
 
 ## Open questions and verification
 
-- Screenshots come from the loop recorder (WP 6.2), which has not been built. The page is checked without them; the `screenshot` field is tested by unit tests only.
+- No index entry has a `screenshot` yet. The loop recorder is built (`node script/drive.mjs loop` in `clients/app`, with the loops in `clients/app/script/demos/`), and `.github/workflows/loops.yml` attaches each loop's MP4, WebM and PNG poster to the release. None of them is of an extension. The page is checked without screenshots; the `screenshot` field is tested by unit tests only.
 - Checked: unit tests in `routes/community.rs`, the contract cases `site/extension-gallery` and `site/start-install`, the app tests under "a gallery link's ?install=" in `extensions.test.tsx`, and screenshots at 390, 768 and 1280 px in light and dark. Muted text (`--ink-2`) on the light page measures 7.7:1.
 - Not checked in a browser: the whole path from Install through sign-in to the prompt in the web app. The redirect and the prompt are each tested on their own.
