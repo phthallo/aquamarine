@@ -23,7 +23,7 @@ You can also withdraw the permission at [Google's list of connected apps](https:
 
 On the Gmail page in Settings, turn on **Search mail** and **Read threads** under **Allowed without asking**. While they are off, the AI can't read any mail.
 
-Then make a workflow that runs every day, and give it this prompt:
+Then make a workflow that runs every day, tick **Gmail** under **Tools**, and give it this prompt:
 
 ```
 Find mail in my inbox from the last day (newer_than:1d) that needs a reply from me. Skip newsletters, notifications, receipts and threads where I wrote last. Read each thread that is left and draft a reply in my voice. If a reply needs something I haven't told you, leave a gap in square brackets for it.
