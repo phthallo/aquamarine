@@ -897,7 +897,7 @@ pub(crate) fn joined_days(
 ) -> Option<JoinedDays> {
     static ONE_OFF: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)\b(?:conf(?:erence)?|convention|expo|camp(?:ing)?|bootcamp|trip|flights?|worked|was|were|tour|cruise|holidays?|vacation|away|(?:days?|time)\s+off|off\s+work|offsite|retreat|festival|fair|hackathon|sprint|workshop|course|training|summit|seminar|visit(?:ing)?|stay(?:ing)?|hotel|airbnb|exams?|finals|midterms|tests|interviews|open|opens|opening|hours|closed|available|free|cancell?ed)\b|\b(?:next|this|coming)\s+$",
+            r"(?i)\b(?:conf(?:erence)?|convention|expo|camp(?:ing)?|bootcamp|trip|flights?|worked|was|were|tour|cruise|holidays?|vacation|away|(?:days?|time)\s+off|off\s+work|offsite|retreat|festival|fair|hackathon|sprint|workshop|course|training|summit|seminar|mocks|placement|induction|jury|on\s+call|work\s+experience|(?:annual|sick|study|on)\s+leave|visit(?:ing)?|stay(?:ing)?|hotel|airbnb|exams?|finals|midterms|tests|interviews|open|opens|opening|hours|closed|available|free|cancell?ed)\b|\b(?:next|this|coming)\s+$",
         )
         .expect("a valid pattern")
     });
@@ -943,6 +943,15 @@ pub(crate) fn joined_days(
         ))
         .expect("a valid pattern")
     });
+    // "Standup mon-fri 9am except wed" can't repeat without the Wednesday.
+    static EXCEPT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)\b(?:except|excluding|not|but)\b[^,;]*\b{SHORT_DAY}\b"
+        ))
+        .expect("a valid pattern")
+    });
+    static BETWEEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bbetween\s+$").expect("a valid pattern"));
     let p = &*PATTERNS;
     let dashed = |days: &str| days.contains(['-', '–', '—']);
     let listed = |days: &str| !dashed(days) && !TO.is_match(days);
@@ -971,7 +980,8 @@ pub(crate) fn joined_days(
             let apart = LOOSE.captures(days.as_str()).is_some_and(|pair| {
                 DUE.is_match(&line[..whole.start()]) || pair.name("verb").is_some()
             });
-            !(possessive(line, whole.end()) || apart)
+            let between = BETWEEN.is_match(&line[..whole.start()]);
+            !(possessive(line, whole.end()) || apart || between)
         })
         .collect();
     let Some(&(whole, days)) = found.first() else {
@@ -1027,7 +1037,8 @@ pub(crate) fn joined_days(
         && !past::told(line, today, false, false)
         && period.is_none()
         && !one_off(before)
-        && !one_off(&line[whole.end()..]);
+        && !one_off(&line[whole.end()..])
+        && !EXCEPT.is_match(&line[whole.end()..]);
     if repeats {
         let after = &line[whole.end()..];
         return Some(JoinedDays::Repeat(format!(
