@@ -57,7 +57,7 @@ function readText(file: File): Promise<string> {
 
 // Presets keep the default accent, so a preset's style names it instead.
 function describe(snap: ThemeSnapshot) {
-  return `${snap.look.theme} · ${snap.style ? `${snap.style} style` : snap.look.accent}`;
+  return `${snap.look.theme}, ${snap.style ? `${snap.style} style` : snap.look.accent}`;
 }
 
 // Every change saves as it is made. Dragging a colour picker previews

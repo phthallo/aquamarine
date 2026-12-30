@@ -16,7 +16,7 @@ Goals has no `read:notes`, so it can write a review note but never reads one bac
 
 ## The simple case
 
-The person opens Goals and presses "New goal". They save "Finish the thesis" with Project "Thesis", 5 hours a week and Due 13 Mar. On Wednesday 10 Mar the list shows "Finish the thesis" with "1 of 2 tasks · 2h of 5h this week · Due in 3 days". The goal's page shows the open tasks, and beside them "1 of 2 tasks" with a bar and "Due in 3 days", and "2h of 5h this week" over a bar chart of the last 8 weeks. In Time, "This week" shows 2h 45m in total, 55m a day on average, and each project and tag with its hours.
+The person opens Goals and presses "New goal". They save "Finish the thesis" with Project "Thesis", 5 hours a week and Due 13 Mar. On Wednesday 10 Mar the list shows "Finish the thesis" with "1 of 2 tasks, 2h of 5h this week" and, on the next line, "Due in 3 days". The goal's page shows the open tasks, and beside them "1 of 2 tasks" with a bar and "Due in 3 days", and "2h of 5h this week" over a bar chart of the last 8 weeks. In Time, "This week" shows 2h 45m in total, 55m a day on average, and each project and tag with its hours.
 
 ## The interaction, event by event
 
@@ -61,7 +61,7 @@ When the report can't be reached, the tabs and widgets still open and say so, as
 
 ### The Goals tab
 
-Active goals come first in their position, then by title, then "Weekly review", then "Finished" (done and dropped goals, with a count). Each row shows the title and a line of parts joined by " · ":
+Active goals come first in their position, then by title, then "Weekly review", then "Finished" (done and dropped goals, with a count). Each row shows the title and lines of at most two parts, joined by ", ":
 
 - "<done> of <all> tasks", when the goal has tasks;
 - "<time> of <target> this week" when the goal has hours, a project or a tag, and the report is available, or "<time> this week" with no hours but a project or tag and some time this week. A goal with neither project nor tag shows no time;
@@ -154,7 +154,7 @@ A menu in the page's header, "Range", has "This week", "Last week", "30 days" an
 
 - stats "Total", "A day on average" (the total divided by the days in the range) and "Tasks";
 - a bar chart by day, or by week when the range is longer than 31 days;
-- "By project", with each project's hours and tasks, and "By tag" when any task had a tag. A project's line also shows its keyword ("#thesis") and "Archived" when it is archived, so two projects with the same name can be told apart: "#thesis · 2 tasks" and "Archived · 1 task".
+- "By project", with each project's hours and tasks, and "By tag" when any task had a tag. A project's line also shows its keyword ("#thesis") and "Archived" when it is archived, so two projects with the same name can be told apart: "#thesis, 2 tasks" and "Archived, 1 task".
 
 With no minutes it reads "No focus sessions or done tasks this week", or "... in this range" for the other ranges. When the server can't be reached it reads "Time needs a connection to your server".
 

@@ -20,6 +20,7 @@ import { CaptureConsent } from "./capture_consent";
 import { sealedPart, TextSent } from "./text_sent";
 import type { AsksAgain } from "./ai_sign_in";
 import "../styles/ai_answer.css";
+import { Facts } from "~/ui/facts";
 
 const SignedIn = lazy(() => import("./ai_sign_in").then((m) => ({ default: m.SignedIn })));
 
@@ -167,7 +168,7 @@ export function AnswerCard(props: { store: Store; thread: Thread; onNew: () => v
   const send = (text: string) => void props.store.ai.ask(text, screenContext(props.route()), thread().id, undefined, !!props.said);
   const about = () => {
     const t = thread();
-    const what = t.kind && t.label ? `${t.kind} · ${t.label}` : t.label;
+    const what = t.kind && t.label ? `${t.kind} ${t.label}` : t.label;
     return what && t.others?.length ? `${what} and ${t.others.length} more` : what;
   };
   const close = () => { props.onClose(); props.focusBox(); };
@@ -175,7 +176,7 @@ export function AnswerCard(props: { store: Store; thread: Thread; onNew: () => v
     <section class="ai-answer ai-convo" data-ai-ui aria-label="AI answer" tabIndex={-1} ref={(el) => { keepEnd(el); keepFocus(el, () => props.focusBox()); }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <div class="ai-answer-head">
-        <p>{about() ? `Ask AI · ${about()}` : "Ask AI"}</p>
+        <p><Facts of={["Ask AI", about()]} /></p>
         <Show when={thread().runs.length}>
           <Show when={props.onOpen}>{(open) => <IconButton label="Open in AI" size="sm" onClick={() => open()(thread().id)}><Maximize2 size={16} aria-hidden="true" /></IconButton>}</Show>
           <IconButton label="New conversation" size="sm" disabled={thread().busy || thread().queued.length > 0} onClick={() => { props.store.ai.restart(thread().id); props.onNew(); props.focusBox(); }}><Plus size={16} aria-hidden="true" /></IconButton>

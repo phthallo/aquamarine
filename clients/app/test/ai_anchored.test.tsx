@@ -589,7 +589,7 @@ describe("the AI beside what it is about, on a wide window", () => {
     ctrlJ();
     await wait();
     const card = document.querySelector<HTMLElement>(".ai-card")!;
-    expect(card.querySelector(".ctx")!.textContent).toBe("Calendar · Launch review");
+    expect(card.querySelector(".ctx")!.textContent).toBe("Calendar Launch review");
     expect(block.classList.contains("ai-drop")).toBe(true);
     expect(document.activeElement).toBe(card.querySelector("textarea"));
     type(card.querySelector("textarea")!, "what is this for");
@@ -680,7 +680,7 @@ describe("the AI beside what it is about, on a wide window", () => {
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
     expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
-    expect(document.querySelector(".ai-card .ctx")!.textContent).toBe("Calendar · Retro");
+    expect(document.querySelector(".ai-card .ctx")!.textContent).toBe("Calendar Retro");
     const more = document.querySelector<HTMLElement>(".ai-card .ai-others")!;
     expect(more.textContent).toBe("+2 more");
     expect(more.getAttribute("aria-label")).toBe("2 more: Launch review, Standup");
@@ -841,7 +841,7 @@ describe("Ctrl+J over a note's words, on a wide window", () => {
       fireEvent.pointerMove(document, { clientX: 300, clientY: 200 });
       fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
       const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
-      expect(card.querySelector(".ctx")!.textContent).toBe("Note · Driftwood Hack brief");
+      expect(card.querySelector(".ctx")!.textContent).toBe("Note Driftwood Hack brief");
       type(card.querySelector("textarea")!, "what's left to do?");
       await vi.waitFor(() => expect(runs()).toHaveLength(1));
       expect(runs()[0].body.context).toMatchObject({ page_id: "n1", page_ids: ["n2"] });
@@ -858,8 +858,8 @@ describe("Ctrl+J over a note's words, on a wide window", () => {
       document.getSelection()!.collapse(text!, text!.nodeValue!.indexOf("dec"));
       fireEvent.keyDown(editor, { key: "j", ctrlKey: true });
       await vi.waitFor(() => expect(document.querySelectorAll(".ai-card")).toHaveLength(2));
-      const day = [...document.querySelectorAll<HTMLElement>(".ai-card")].find((c) => c.querySelector(".ctx")!.textContent!.startsWith("Day · "))!;
-      expect(day.querySelector(".ctx")!.textContent).toMatch(/^Day · .*\b15\b/);
+      const day = [...document.querySelectorAll<HTMLElement>(".ai-card")].find((c) => c.querySelector(".ctx")!.textContent!.startsWith("Day "))!;
+      expect(day.querySelector(".ctx")!.textContent).toMatch(/^Day .*\b15\b/);
       type(day.querySelector("textarea")!, "what else is that day?");
       await vi.waitFor(() => expect(runs()).toHaveLength(2));
       expect(runs()[1].body.context.days[0]).toMatch(/^\d{4}-12-15$/);

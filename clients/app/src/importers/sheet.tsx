@@ -11,6 +11,7 @@ import { applyPlan, undoApplied, type Applied, type EnsureWorkflow } from "./app
 import type { ChangeSetPlan, Parent, Write } from "./plan";
 import type { RejectReason } from "./types";
 import "./importers.css";
+import { Facts } from "~/ui/facts";
 
 // An import or a blueprint as one change set in a dialog: every row listed
 // and ticked, accept all or the ticked ones, and one Undo for all of it.
@@ -62,7 +63,7 @@ function detail(store: Store, plan: ChangeSetPlan, write: Write, projectName: (r
       const project = !p ? "" : "id" in p ? store.projects.get(p.id)?.name ?? "" : projectName(p.row);
       const due = write.task.due_on ? `due ${write.task.due_on}` : "";
       const steps = write.task.checklist.length ? `${write.task.checklist.length} ${write.task.checklist.length === 1 ? "step" : "steps"}` : "";
-      return [project, due, steps].filter(Boolean).join(" · ");
+      return [project, due, steps].filter(Boolean).join(", ");
     }
     case "routine": return `${write.routine.steps.length} ${write.routine.steps.length === 1 ? "step" : "steps"}`;
     case "view": return write.view.detail;
@@ -138,7 +139,7 @@ export function reviewChangeSet(store: Store, opts: ReviewOptions): Promise<Appl
           <For each={plan.refused}>{(line) => <p class="imp-meta imp-refused">{line}</p>}</For>
           <Show when={meta().length}>
             <p class="imp-meta">
-              {meta().join(" · ")}
+              <Facts of={meta()} />
               <Show when={plan.rejected.length}>
                 {" "}<button type="button" class="link" aria-expanded={skipped()} onClick={() => setSkipped(!skipped())}>{skipped() ? "Hide skipped" : "Show skipped"}</button>
               </Show>

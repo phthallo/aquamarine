@@ -313,7 +313,7 @@ fn size(bytes: u64) -> String {
 /// What every system's block shows while no release is published.
 const NO_RELEASE: &str = r#"        <p class="dl-meta">No desktop release yet.</p>
         <div class="dl-btns"><a class="btn-primary big" href="{web_path}">{web_label}</a><div class="note"><p>Nothing to install</p><svg viewBox="0 0 90 30" aria-hidden="true"><path d="M2 18.5c16.4-7.2 34.6-10.4 52.8-8.2 9.4 1.2 17.6 3.6 25.6 7.2"/><path d="M71.4 7.6c3.7 3 6.6 6.5 9.6 10.2-4.4 1.6-8.7 3.9-12.5 6.8"/></svg></div></div>
-        <p class="dl-note"><a href="{repo}/releases">Watch releases on GitHub</a> · <a href="/docs/self-hosting">Host your own</a></p>"#;
+        <p class="dl-note"><a href="{repo}/releases">Watch releases on GitHub</a>&emsp;<a href="/docs/self-hosting">Host your own</a></p>"#;
 
 /// Keeps the text between each `<!-- name -->` and `<!-- /name -->` pair
 /// when `keep` is set, and drops it otherwise.
@@ -363,7 +363,7 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
             .map(|d| format!(", released {}", d.format("%-d %B %Y")))
             .unwrap_or_default();
         let meta = format!(
-            r#"Version {version}{pre}{date} · <a href="/changelog#{}">What's new</a>"#,
+            r#"Version {version}{pre}{date}&emsp;<a href="/changelog#{}">What's new</a>"#,
             esc(&r.tag)
         );
         let row = |system: &str, file: Option<&str>| match file {
@@ -520,7 +520,7 @@ mod tests {
             String::from_utf8_lossy(&bytes).into_owned()
         };
         let html = text(get("/download").await).await;
-        assert!(html.contains("Version 0.1.2 (pre-release), released 10 December 2026 · "));
+        assert!(html.contains("Version 0.1.2 (pre-release), released 10 December 2026&emsp;"));
         // The page has its own filled button, so the header's Download is
         // outlined here.
         assert!(html.contains(r#"class="btn small site-download""#));

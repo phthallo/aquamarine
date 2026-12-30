@@ -29,16 +29,16 @@ describe("AI history", () => {
     const { container } = render(() => <AiHistory store={store} />);
 
     // The row says what came of the conversation, and opens it.
-    const facts = () => container.querySelector(".history-open .hint")!.textContent!.replace(/^\d\d:\d\d( [ap]m)? · /i, "");
+    const facts = () => container.querySelector(".history-open .hint")!.textContent!.replace(/^\d\d:\d\d( [ap]m)? /i, "");
     await vi.waitFor(() => expect(container.querySelector(".history-open")).not.toBeNull());
-    expect(facts()).toBe("1 change made · 2 notifications sent");
+    expect(facts()).toBe("1 change made 2 notifications sent");
     container.querySelector<HTMLButtonElement>(".history-open")!.click();
     await vi.waitFor(() => expect(button(container, "Undo")).toBeDefined());
     button(container, "Undo")!.click();
 
     await vi.waitFor(() => expect(container.querySelector(".ai-actions li")?.getAttribute("data-status")).toBe("undone"));
     expect(button(container, "Undo")).toBeUndefined();
-    expect(facts()).toBe("1 undone · 2 notifications sent");
+    expect(facts()).toBe("1 undone 2 notifications sent");
     expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").title).toBe("Old title");
     store.stop();
   });

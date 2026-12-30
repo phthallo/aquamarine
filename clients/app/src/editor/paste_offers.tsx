@@ -57,11 +57,11 @@ export function chipLabel(store: Store, o: PasteOffer): string {
     const t = o.items[0].task;
     const day = t.scheduled_at?.slice(0, 10) ?? t.due_on;
     const at = asParsed(store, t, null).scheduled_at;
-    return day ? `Task · ${capital(fmtDay(day, today))}${at ? ` ${store.clock(at)}` : ""}` : "Task";
+    return day ? `Task ${capital(fmtDay(day, today))}${at ? ` ${store.clock(at)}` : ""}` : "Task";
   }
   const e = o.event;
   const attrs = eventAttrs(store, e);
-  return `Event · ${capital(fmtDay(e.date!, today))}${attrs.all_day ? "" : ` ${store.clock(attrs.starts_at)}`}`;
+  return `Event ${capital(fmtDay(e.date!, today))}${attrs.all_day ? "" : ` ${store.clock(attrs.starts_at)}`}`;
 }
 
 // Shows the row of offers under the caret, or answers null when the paste

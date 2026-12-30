@@ -111,7 +111,7 @@ pub(crate) async fn review(
         // Read on a later day too, so it doesn't say "today".
         changes.push(change_titles::title(conn, *account, &preferences, &change, false).await?);
     }
-    let body = changes.join(" · ");
+    let body = changes.join(", ");
     Ok(Some(Review { title, body }))
 }
 

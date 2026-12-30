@@ -9632,12 +9632,12 @@ fn suggestions(env: &Env) -> Outcome {
         let task = json!({
             "paragraph_id": "p1", "span": [0, 24], "kind": "task",
             "fields": { "title": "Call Sam about the lease" }, "blanks": ["due_on"],
-            "confidence": 0.8, "label": "task · due ___",
+            "confidence": 0.8, "label": "task due ___",
         });
         let person = json!({
             "paragraph_id": "p1", "span": [5, 8], "kind": "person",
             "fields": { "title": "Sam", "name": "Sam" }, "blanks": [], "confidence": 0.7,
-            "label": "person · Sam",
+            "label": "person Sam",
         });
         let first = ws.post(
             "/ai/suggestions",

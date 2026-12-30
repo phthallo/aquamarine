@@ -37,7 +37,7 @@ const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
 };
 const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav;
 // The save state, which the note's status shows in its tooltip after the edited time.
-const saveState = (root: Element) => root.querySelector(".note-status")?.getAttribute("title")?.split(" · ").at(-1) ?? "";
+const saveState = (root: Element) => root.querySelector(".note-status")?.getAttribute("title")?.split(", ").at(-1) ?? "";
 // The open suggestion panel, the labels of the buttons it shows, and a
 // click on one by its label, opening More options first when it is there.
 const panel = () => q<HTMLElement>(document.body, ".suggest-menu");
@@ -873,7 +873,7 @@ describe("page", () => {
     dropNextDecision = true;
     screen.el.querySelectorAll<HTMLElement>(".rich-host .line-value-ai")[1].click();
     choose("Confirm");
-    await vi.waitFor(() => expect(total()).toBe("260 kcal · $4.50"));
+    await vi.waitFor(() => expect(total()).toBe("260 kcal\u2003$4.50"));
     // Asked once: answers and decisions are kept.
     expect(asked).toHaveLength(1);
     expect(server.state.decisions).toHaveLength(1);
@@ -1120,9 +1120,9 @@ describe("page", () => {
     await vi.waitFor(() => expect(matched(screen.el)).toContain(words));
     await openDot(screen.el, /Add (task|event)/);
     if (!panel().querySelector("[aria-label='New task']")) choose("Create task…");
-    const chips = () => [...q<HTMLElement>(panel(), "[aria-label='New task']").querySelectorAll<HTMLButtonElement>("button.sg-chip")].slice(0, 2).map((b) => b.textContent!.replace(/\s*·\s*/g, " · ").trim());
+    const chips = () => [...q<HTMLElement>(panel(), "[aria-label='New task']").querySelectorAll<HTMLButtonElement>("button.sg-chip")].slice(0, 2).map((b) => b.textContent!.trim());
     // The date is kept as read, and the card says which weekday was written.
-    expect(chips()).toEqual([`${read} · you wrote ${wrote}`, `or ${other} Dec`]);
+    expect(chips()).toEqual([`${read} you wrote ${wrote}`, `or ${other} Dec`]);
     q<HTMLElement>(panel(), "[aria-label='New task']").querySelectorAll<HTMLButtonElement>("button.sg-chip")[1]!.click();
     await vi.waitFor(() => expect(chips()).toEqual([other, `or ${read} Dec`]));
     screen.dispose!();
@@ -1148,7 +1148,7 @@ describe("page", () => {
       asked.push(body);
       const p = body.paragraphs[0];
       const at = p.text.indexOf("weekly review");
-      const suggestion = { paragraph_id: p.id, span: [at, at + 13], kind: "task", fields: { title: "Weekly review" }, blanks: [], confidence: 0.8, label: "Task · Weekly review", same_as: { id: "t9", p: 0.85 } };
+      const suggestion = { paragraph_id: p.id, span: [at, at + 13], kind: "task", fields: { title: "Weekly review" }, blanks: [], confidence: 0.8, label: "Task Weekly review", same_as: { id: "t9", p: 0.85 } };
       return new Response(JSON.stringify({ suggestions: at < 0 ? [] : [suggestion] }), { status: 200, headers: { "Content-Type": "application/json" } });
     };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
@@ -1205,7 +1205,7 @@ describe("page", () => {
       if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
       const p = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs[0];
       await vi.waitFor(() => expect(document.querySelector(".suggest-menu [role=dialog]")).not.toBeNull(), { timeout: 8000 });
-      const suggestion = { paragraph_id: p.id, span: [0, p.text.length], kind: "event", fields: { title: "Call the landlord", starts_at: "2026-11-20" }, blanks: ["time"], confidence: 0.8, label: "Event · Fri" };
+      const suggestion = { paragraph_id: p.id, span: [0, p.text.length], kind: "event", fields: { title: "Call the landlord", starts_at: "2026-11-20" }, blanks: ["time"], confidence: 0.8, label: "Event Fri" };
       return new Response(JSON.stringify({ suggestions: [suggestion] }), { status: 200, headers: { "Content-Type": "application/json" } });
     };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });

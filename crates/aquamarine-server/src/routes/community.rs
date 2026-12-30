@@ -285,7 +285,7 @@ fn page(all: &[Entry]) -> String {
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join("&emsp;");
         let shot = entry.screenshot.as_ref().map_or_else(String::new, |path| {
             format!(
                 r#"

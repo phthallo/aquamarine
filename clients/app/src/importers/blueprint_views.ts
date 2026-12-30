@@ -33,7 +33,7 @@ export function plannedViews(manifest: Pick<Manifest, "id" | "name" | "collectio
     const name = entry && typeof entry === "object" && typeof (entry as { name?: unknown }).name === "string" ? (entry as { name: string }).name.trim() : "";
     try {
       const { view, sourceName } = checkView(manifest, entry);
-      views.push({ key: `${at}/views/${i}`, view, detail: `${sourceName} · ${KIND_NAMES[view.kind]}` });
+      views.push({ key: `${at}/views/${i}`, view, detail: `${sourceName}, ${KIND_NAMES[view.kind]}` });
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
       refused.push(`Saved view ${name ? quote(name) : `${i + 1}`} left out: ${e.message}.`);

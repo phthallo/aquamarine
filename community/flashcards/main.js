@@ -305,7 +305,7 @@ async function decksPage() {
   }
   const rows = [...decks.values()].sort((a, b) => a.name.localeCompare(b.name)).map((d) => {
     const due = queue(d.cards).length;
-    const counts = `${due ? `${due} due · ` : ""}${d.cards.length} ${d.cards.length === 1 ? "card" : "cards"}`;
+    const counts = `${due ? `${due} due, ` : ""}${d.cards.length} ${d.cards.length === 1 ? "card" : "cards"}`;
     const menu = d.note ? aquamarine.ui.rowMenu([{ label: "Open note", action: "open_note", value: d.note }]) : "";
     return html`<li><button type="button" class="ext-item" data-go="review/${d.id}"><span class="ext-item-text"><strong>${d.name}</strong></span><span class="ext-aside">${counts}</span></button>${menu}</li>`;
   });
@@ -388,7 +388,7 @@ aquamarine.views.register({
         return { go: `${base}/${id}` };
       });
       const label = RATINGS[rating - 1][1];
-      return { go: base, toast: { text: `${label} · due in ${spanText(Date.parse(next.due) - Date.now())}`, undo } };
+      return { go: base, toast: { text: `${label}, due in ${spanText(Date.parse(next.due) - Date.now())}`, undo } };
     }
     if (name === "open_note") {
       await aquamarine.workspace.open(`page/${String(data.value)}`);

@@ -199,18 +199,18 @@ function totals(doc: string) {
 describe("totals", () => {
   it.each([
     ["plus and minus amounts under a label", "Expenses:\n- $12.50\n- -$2.50\n- 3 * $4\n", [["Expenses:", "$22.00"]], null],
-    ["units kept apart", "## Monday\n- 2 h\n- 1.5 h\n- 350 kcal\n- 675 kcal\n", [["## Monday", "3.5 h · 1,025 kcal"]], null],
+    ["units kept apart", "## Monday\n- 2 h\n- 1.5 h\n- 350 kcal\n- 675 kcal\n", [["## Monday", "3.5 h\u20031,025 kcal"]], null],
     ["a blank line ends a label's section", "Food:\n- $5\n- $7\n\n- $100\n", [["Food:", "$12.00"]], "$112.00"],
     ["a nested bullet ending in : starts its own section", "- Trip:\n  - $200\n  - $50\n- $10\n", [["- Trip:", "$250.00"]], "$260.00"],
     ["labels under a heading", "# Budget\nRent:\n- $1000\n- $50\nOther:\n- $5\n- $5\n", [["Rent:", "$1,050.00"], ["Other:", "$10.00"]], "$1,060.00"],
     ["one value says nothing a total would", "Lunch:\n- $12\n\nDinner:\n- $20\n- $5\n", [["Dinner:", "$25.00"]], "$37.00"],
     ["days are not added up", "Dates:\n- today + 1 day\n- today + 2 days\n", [], null],
     ["sentences with amounts are not values", "Shopping:\n- milk $2\n- bread $4\n", [], null],
-    ["euros and dollars kept apart", "Trip:\n- €20\n- €5\n- $10\n- $3\n", [["Trip:", "€25.00 · $13.00"]], null],
+    ["euros and dollars kept apart", "Trip:\n- €20\n- €5\n- $10\n- $3\n", [["Trip:", "€25.00\u2003$13.00"]], null],
     ["plain numbers total in their section only", "6*7\n\nScores:\n- 3+4\n- 2*5\n\n2 h\n", [["Scores:", "17"]], null],
     ["a sum answered with Tab still counts", "Scores:\n- 3+4 = 7\n- 2*5\n", [["Scores:", "17"]], null],
     ["an answered conversion counts in its unit", "Run:\n- 5 km in mi = 3.11 mi\n- 2 mi\n", [["Run:", "5.11 mi"]], null],
-    ["values in two sections give the note's row", "Mon:\n- 2 h\n- 1 h\n\nTue:\n- 3 h\n- 30 min\n", [["Mon:", "3 h"], ["Tue:", "3 h · 30 min"]], "6 h · 30 min"]
+    ["values in two sections give the note's row", "Mon:\n- 2 h\n- 1 h\n\nTue:\n- 3 h\n- 30 min\n", [["Mon:", "3 h"], ["Tue:", "3 h\u200330 min"]], "6 h\u200330 min"]
   ])("%s", (_name, doc, sections, note) => {
     expect(totals(doc)).toEqual({ sections, note });
   });

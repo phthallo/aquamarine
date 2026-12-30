@@ -23,6 +23,7 @@ import { screenKey } from "../keys";
 import { Section } from "./today";
 import { pickRecord } from "./widgets";
 import { taskEditor, withCompletion } from "./task_editor";
+import { Facts } from "~/ui/facts";
 
 const EXTEND_STEPS = [5, 10, 15, 30, 60, 120];
 // What + and - on the keyboard add or take away.
@@ -444,7 +445,7 @@ function History(props: { store: Store; nav: Pick<Nav, "go"> }) {
               onClick={() => props.nav.go(`focus/${s.id}`)}
               icon={s.outcome === "finished" ? Check : Minus}
               title={s.task_title || "No task"}
-              when={`${fmtClock(Math.round((new Date(s.ended_at!).getTime() - new Date(s.started_at).getTime()) / 1000))} · ${fmtRelative(s.started_at)}`}
+              when={<Facts of={[fmtClock(Math.round((new Date(s.ended_at!).getTime() - new Date(s.started_at).getTime()) / 1000)), fmtRelative(s.started_at)]} />}
             />
           )}</For>
         </div>

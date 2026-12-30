@@ -7,6 +7,7 @@ import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { fmtTime, noteTitle } from "../../format";
 import { Field } from "./row";
+import { Facts } from "~/ui/facts";
 
 // The server's limits (routes/workflow_starts.rs, routes/workflow_conditions.rs).
 // Clock conditions are not counted toward MAX_CONDITIONS.
@@ -1077,7 +1078,7 @@ export function WorkflowBlocksForm(props: Props) {
       <div class="ai-fields" ref={root}>
         <div class="field wide">
           <span class="label">When</span>
-          <div class="hint">{blocksHint({ starts: draft().starts.map((s) => s.start), conditions: conditionsOf(draft()) }, names(), props.store.timeFormat).join(" · ")}</div>
+          <div class="hint"><Facts of={blocksHint({ starts: draft().starts.map((s) => s.start), conditions: conditionsOf(draft()) }, names(), props.store.timeFormat)} /></div>
         </div>
         <For each={draft().starts}>{(s) => (
           <Show when={s.start.kind === "schedule"}>

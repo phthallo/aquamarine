@@ -94,7 +94,7 @@ In a narrow window, on a phone and beside an open workflow, "Starts", "Runs with
 
 "3 changes to review" under the name is a button: it opens the workflow at its runs, with focus on the newest run whose changes wait. Older runs load until that run is found. The number counts the waiting changes of every run, those on Suggest too, and it shows for a workflow that is Off. Another line says why a workflow is paused, that "Use AI" is off, that a start or condition no longer works, or "Waiting for one of your devices". It also shows "40% kept" and "Lower to Suggest" when the member threw most changes away ("What moves a level").
 
-The hint in the title of "Starts" is parts joined by " · ":
+The hint in the title of "Starts" is sentences, one for each part:
 
 1. How it starts: "Only when you run it"; "Every day at 07:00", "Weekdays at 07:00" or "Mon, Wed at 06:30" (the time follows the time-format preference); "Every hour" or "Every 12 hours"; "When a task is added", "When a calendar event is deleted", "When a note is changed", "When a task is completed", "When a task gets the tag ready", "When an outside client asks", "When a Recipe record is added". With several starts the phrases are joined by "or", time starts first and the others after one "When": "Every day at 12:30 or when a note is added or a task is completed".
 2. Its conditions, if it has any, each as its own part: "only between 09:00 and 17:00", "only on weekdays", and "only if tagged work and (in Thesis or high priority)". Groups show in brackets.
@@ -565,7 +565,7 @@ A key copy is a copy of the key of an end-to-end encrypted collection that the m
 
 **Where an active copy shows.** Four places. The first, second and fourth are on the owner's own screens; the third shows to every member:
 
-1. The hint in the title of the row's "Starts", last in the line, and the line above the runs of the open workflow: "<start> · reads encrypted Notes until 6 Jan 2027". Once the copy has ended, or the server can no longer open it, it reads "access to encrypted Notes ended 6 Jan 2027". The collections are joined as "Notes and Calendar" or "Notes, Calendar and People people notes".
+1. The hint in the title of the row's "Starts", last in the line, and the line above the runs of the open workflow: "<start>. Reads encrypted Notes until 6 Jan 2027". Once the copy has ended, or the server can no longer open it, it reads "Access to encrypted Notes ended 6 Jan 2027". The collections are joined as "Notes and Calendar" or "Notes, Calendar and People people notes".
 2. The form's "Encrypted data" section, which starts with the same text with a capital ("Reads encrypted Notes until 6 Jan 2027") and has the buttons "Renew" and "Turn off".
 3. Settings, "Encryption": under the row of each collection a copy covers, one line for each workflow: "The server holds a copy of this key for the workflow "<name>" until <day>." For another member's workflow the line names its owner: "The server holds a copy of this key for <owner's name>'s workflow "<name>" until <day>." After the end it reads "The server's copy of this key for the workflow "<name>" ended on <day>." The lines show on every device, the browser too, to every member. They show the workflow's name and its owner, never its instructions. The collections covered are the Notes and Calendar rows under "Notes and calendar" and each encrypted collection of an extension.
 4. Each run in the runs list that read with a copy: "Today at 07:00. Read encrypted Notes". It names the collections the workflow's copy covers now, or "Read encrypted data" if it has none now.
@@ -733,8 +733,8 @@ Each day, from midnight to midnight in the member's time zone, background work m
 On Sunday from 18:00 in the workspace's time zone, a job that runs every 15 minutes writes one report for each member who has agents. "Weekly report" in the screen's "More" menu opens the newest one.
 
 - The report is a draft note titled "Week to 20 December 2026" (the Sunday's date) in System/Agents/Weekly. The member keeps or discards it like any draft ([drafts](ai/drafts.md)).
-- It has a section for each agent that did anything in the last 7 days, named after the agent, with a line such as "41 done · 98% kept · 1 undone · 12.4k tokens". "Kept" shows only when something was decided, "undone" and "waiting" only when not zero. A final section "Kept under half" names the agents with at least 4 decided changes and under 50% kept.
-- It sends the notification "Agents this week" with a one-line summary such as "46 done by 2 agents · 1 kept under half", which opens the note.
+- It has a section for each agent that did anything in the last 7 days, named after the agent, with a line such as "41 done, 98% kept", and under it "1 undone, 12.4k tokens". "Kept" shows only when something was decided, "undone" and "waiting" only when not zero. A final section "Kept under half" names the agents with at least 4 decided changes and under 50% kept.
+- It sends the notification "Agents this week" with a one-line summary such as "46 done by 2 agents, 1 kept under half", which opens the note.
 - It counts only and uses no AI, so it is written with "Use AI" off.
 - In a workspace whose notes are end-to-end encrypted, no note is written, and the notification opens the Agents tab.
 - A member who deleted the note does not get it again that week. A member with no agent activity that week gets no note and no notification. If the job does not run between 18:00 and midnight on Sunday, no report is written for that week.

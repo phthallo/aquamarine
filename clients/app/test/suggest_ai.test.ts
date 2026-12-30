@@ -287,7 +287,7 @@ describe("AiSuggester", () => {
   afterEach(() => vi.useRealTimers());
 
   const block = (text: string, from = 0): Block => ({ from, text });
-  const answer = (s: Partial<AiSuggestion>): AiSuggestion => ({ paragraph_id: "0", span: [0, 4], kind: "task", fields: { title: "Call" }, blanks: [], confidence: 0.9, label: "Task · Call", ...s });
+  const answer = (s: Partial<AiSuggestion>): AiSuggestion => ({ paragraph_id: "0", span: [0, 4], kind: "task", fields: { title: "Call" }, blanks: [], confidence: 0.9, label: "Task Call", ...s });
 
   function setup(reply: (body: AiSuggestionRequest) => Promise<{ suggestions: AiSuggestion[] }>, candidates?: AiCandidate[]) {
     const request = vi.fn(reply);

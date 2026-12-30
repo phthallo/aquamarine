@@ -92,8 +92,8 @@ describe("goals extension", () => {
     const div = await s.page("goals", "");
     const rows = [...div.querySelectorAll(".ext-rows li")].map((li) => li.textContent!.replace(/\s+/g, " ").trim());
     expect(rows).toEqual([
-      "Finish the thesis1 of 2 tasks · 2h of 5h this week · Due in 3 days",
-      "Run more1 of 1 tasks · 45m this week",
+      "Finish the thesis1 of 2 tasks, 2h of 5h this weekDue in 3 days",
+      "Run more1 of 1 tasks, 45m this week",
       "Learn WelshDone"
     ]);
     // This week runs from Monday.
@@ -117,7 +117,7 @@ describe("goals extension", () => {
     expect(review.data.week).toBe("2027-03-08");
     const note = s.server.state.pages.find((p: any) => p.id === review.data.page_id);
     expect(note.title).toBe("Weekly review, week of 8 March 2027");
-    expect(note.body).toBe("Week of 8 March 2027, 2h 45m logged.\n\n## Finish the thesis\n\n1 of 1 tasks · 2h this week\n\n- [x] Outline\n\n## Time by project\n\n- Thesis: 2h\n- No project: 45m\n");
+    expect(note.body).toBe("Week of 8 March 2027, 2h 45m logged.\n\n## Finish the thesis\n\n1 of 1 tasks, 2h this week\n\n- [x] Outline\n\n## Time by project\n\n- Thesis: 2h\n- No project: 45m\n");
 
     expect((await s.act("review", {})).toast).toMatchObject({ text: "This week's review is already written" });
     expect(s.server.state.pages.length).toBe(before + 1);

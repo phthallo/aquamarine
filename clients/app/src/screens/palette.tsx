@@ -17,6 +17,7 @@ import { holds, Snippet, snippetOf } from "../ui/snippet";
 import { inSaved } from "../saved_folder";
 import { oneForSaved } from "../saved_search";
 import { keyLabel, keysOf } from "../shortcuts";
+import { Facts } from "~/ui/facts";
 
 export type { Icon };
 export { keyLabel };
@@ -446,7 +447,7 @@ export function PaletteList(props: { search: PaletteState; class?: string }) {
                 <li {...item.of} id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === search.selected()} onMouseMove={() => search.hover(idx())}>
                   <Glyph of={item.glyph} /><span class="label">{item.label}</span>
                   <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
-                  <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>
+                  <Show when={isRecord(item)}><span class="kind"><Facts of={[item.kind, detail()]} /></span></Show>
                   <Show when={item.line?.()}>{(line) => <Snippet {...line()} />}</Show>
                   <Show when={item.note?.()}>{(note) => <span class="text-sent">{note()}</span>}</Show>
                 </li>

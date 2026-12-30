@@ -18,7 +18,7 @@ export type ReadingId = "task" | "whole" | "event" | "journal" | "ask" | "workfl
 
 export interface ComposerReading {
   id: ReadingId;
-  // The chip: "Task · Fri 15:00".
+  // The chip: "Task Fri 15:00".
   label: string;
   // The whole name, when the chip cuts it short.
   title?: string | undefined;
@@ -172,7 +172,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   for (const w of run) {
     // Two that read the same are told apart by when they start.
     const when = run.some((other) => other !== w && short(other) === short(w)) && w.starts?.[0] ? startText(store, w.starts[0]) : "";
-    list.push({ id: `run:${w.id}`, label: `Run ${short(w)}${when && ` · ${when}`}`, title: short(w) === w.name ? undefined : w.name, preview: null });
+    list.push({ id: `run:${w.id}`, label: `Run ${short(w)}${when && `, ${when}`}`, title: short(w) === w.name ? undefined : w.name, preview: null });
   }
   list.push({ id: "journal", label: "Journal", preview: null });
   if (opts.ai) list.push({ id: "ask", label: "Ask AI", preview: null });
@@ -230,12 +230,12 @@ function taskLabel(store: Store, reading: TaskReading, today?: string) {
   const day = t.scheduled_at?.slice(0, 10) ?? t.due_on;
   if (!day) return "Task";
   const time = t.scheduled_at ? ` ${wallTime(store, t.scheduled_at)}` : "";
-  return `Task · ${capital(fmtDay(day, today))}${time}`;
+  return `Task ${capital(fmtDay(day, today))}${time}`;
 }
 
 function eventLabel(store: Store, e: EventReading, today?: string) {
   const span = e.time ? ` ${eventSpan(store, e)}` : "";
-  return `Event · ${capital(fmtDay(eventDay(store, e), today))}${span}`;
+  return `Event ${capital(fmtDay(eventDay(store, e), today))}${span}`;
 }
 
 // The minutes into its day an event starts, and its length.
@@ -286,7 +286,7 @@ function wallInstant(store: Store, wall: string) {
 function taskPreview(store: Store, tasks: Parsed[]) {
   const read = tasks.map((t) => describeParsed(store, t).slice(1));
   // An em space, as the browser drops a plain one at the start of a line.
-  if (read.length > 1) return { head: `Adds ${read.length} tasks`, parts: [], lines: read.map((fields, i) => (tasks[i].parent_id ? "\u2003" : "") + fields.join(" · ")) };
+  if (read.length > 1) return { head: `Adds ${read.length} tasks`, parts: [], lines: read.map((fields, i) => (tasks[i].parent_id ? "\u2003" : "") + fields.join(", ")) };
   const [title, ...parts] = read[0];
   return { head: `Adds a task: ${title}`, parts };
 }

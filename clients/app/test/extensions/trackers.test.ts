@@ -158,7 +158,7 @@ describe("trackers extension", () => {
     s.add("months", { tracker_id: run, month: "2027-03", values: { "01": 5, "06": 5, "09": 4 } });
 
     const div = await s.page(run);
-    expect(div.textContent).toContain("Number · 4 km of 10 km a week");
+    expect(div.textContent).toContain("Number, 4 km of 10 km a week");
     const stats = [...div.querySelectorAll(".ext-stat")].map((el) => `${el.querySelector("dt")!.textContent} ${el.querySelector("dd")!.textContent}`);
     expect(stats).toEqual(["This week 4 km", "30-day total 29 km", "Streak 2 weeks"]);
   });

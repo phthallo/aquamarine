@@ -41,7 +41,7 @@ export const updateAvailable = () => staleClient(serverVersion()) && !inTauri();
 
 export function versionsTitle() {
   const server = serverVersion();
-  return `Client ${versionLine(CLIENT_VERSION)} · Server ${server ? versionLine(server) : "unknown"}`;
+  return `Client ${versionLine(CLIENT_VERSION)}, Server ${server ? versionLine(server) : "unknown"}`;
 }
 
 export async function copyDiagnostics(store: Store, server?: ServerVersion | null) {

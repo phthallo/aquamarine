@@ -462,7 +462,7 @@ its controls centred on it.
 aquamarine.ui.recordHeader({
   back: { label: "Recipes", go: "" },
   title: recipe.data.title,
-  subtitle: "Serves 4 · 1 hr",
+  subtitle: "Serves 4, 1 hr",
   media: { image: recipe.data.photo, name: recipe.data.title },
   record: `recipes/${recipe.id}`,
   toggles: [{ label: "Favorite", icon: "star", on: recipe.data.favorite, action: "favorite", value: recipe.id }],

@@ -27,7 +27,7 @@ async function discardDraftNote(store: Store, page: Page) {
 }
 
 function preview(page: Page) {
-  return (page.body ?? "").split("\n").map(plainText).filter(Boolean).slice(0, 2).join(" · ");
+  return (page.body ?? "").split("\n").map(plainText).filter(Boolean).slice(0, 2).join("\u2003");
 }
 
 export function RunDrafts(props: { store: Store; nav: Pick<Nav, "go">; run: AiRun }) {

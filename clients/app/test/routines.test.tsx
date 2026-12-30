@@ -27,7 +27,7 @@ describe("routine run", () => {
     await wait(10);
     expect(starts()).toBe(1);
     expect(screen.el.querySelector(".step-name")!.textContent).toBe("Stretch");
-    expect(screen.el.querySelector(".pace")!.textContent).toMatch(/^Done around \d{1,2}:\d{2}.* · 3 min left$/);
+    expect(screen.el.querySelector(".pace")!.textContent).toMatch(/^Done around \d{1,2}:\d{2}.* 3 min left$/);
     expect([...screen.el.querySelectorAll(".steps .step .n")].map((n) => n.textContent)).toEqual(["Stretch", "Coffee"]);
 
     button(screen.el, "Done").click();
@@ -51,7 +51,7 @@ describe("routine run", () => {
     const screen = routineRunScreen(store, { go: vi.fn(), replace: vi.fn() } as unknown as Nav, "r1", true);
     document.body.append(screen.el);
     await wait(10);
-    expect(screen.el.querySelector(".pace")!.textContent).toMatch(/ · 3 min left$/);
+    expect(screen.el.querySelector(".pace")!.textContent).toMatch(/ 3 min left$/);
     screen.dispose!();
   });
 

@@ -1040,7 +1040,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               <Show when={!p().past} fallback={PAST}>
                 {planCount(kept().length, p().placements.length)}
                 <Show when={p().unplaced.length}>
-                  {" · "}
+                  {" "}
                   <button type="button" class="link" aria-expanded={showUnplaced()} aria-controls="plan-unplaced" onClick={() => setShowUnplaced(!showUnplaced())}>
                     {p().unplaced.length} left for later {showUnplaced() ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
                   </button>
@@ -1216,7 +1216,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                         <Show when={event.feed}><Link2 class="feed-mark" size={12} aria-hidden="true" /></Show>
                         {event.title}
                       </span>
-                      <span class="t">{notSent(event) ? `${timeOf(block.start)} · Not saved yet` : timeOf(block.start)}</span>
+                      <span class="t">{notSent(event) ? `${timeOf(block.start)}, Not saved yet` : timeOf(block.start)}</span>
                       <Show when={movable(event)}>
                         <span class="resize" aria-hidden="true" onpointerdown={(e) => onResizeDown(e, event, date)} onclick={(e) => e.stopPropagation()} />
                       </Show>

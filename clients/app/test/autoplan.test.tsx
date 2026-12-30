@@ -53,7 +53,7 @@ describe("autoplan preview", () => {
     const proposed = () => [...screen!.el.querySelectorAll<HTMLButtonElement>(".block.proposed")];
     await vi.waitFor(() => expect(proposed().length).toBeGreaterThan(0));
     expect(proposed().map((b) => b.querySelector(".n")!.textContent)).toEqual(["Call the bank", "Book the dentist"]);
-    expect(screen.el.querySelector(".plan-count")!.textContent!.trim()).toBe("2 blocks · 1 left for later");
+    expect(screen.el.querySelector(".plan-count")!.textContent!.trim()).toBe("2 blocks 1 left for later");
     button(screen.el, "1 left for later")!.click();
     expect(screen.el.querySelector("#plan-unplaced")!.textContent).toBe("Write the report 10 h, longer than work hours");
     expect(status(server, "a")).toBe("inbox");
