@@ -3,8 +3,9 @@ name: Release
 # script/release commits a version bump and tags it, from a terminal or from
 # the Make a release workflow. Pushing a v* tag, or running this workflow on
 # one, builds the Linux desktop app, the signed Android APK, the browser
-# extension zip, the standalone server and runner, and the web app and community extensions the
-# standalone server serves, and publishes them as a GitHub release.
+# extension zip, the standalone server and runner, the aq command line for
+# Linux and macOS, and the web app and community extensions the standalone
+# server serves, and publishes them as a GitHub release.
 # Each file is uploaded under a versioned name and a fixed one, so the
 # server's /download/<fixed name> redirects to the newest release's copy.
 # latest.json links the versioned names, because its signatures and hash fit
@@ -255,7 +256,7 @@ jobs:
   # The same build as the Image workflow's server job, on ubuntu-22.04 for
   # the older glibc.
   server:
-    name: Build the server
+    name: Build the server and aq
     needs: [ check ]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
@@ -268,24 +269,59 @@ jobs:
         with:
           cache-key: release-server
 
-      - name: Build the server
+      - name: Build the server, the runner and aq
         env:
           AQUAMARINE_GIT_SHA: ${{ github.sha }}
           AQUAMARINE_RELEASE_TAG: ${{ github.ref_name }}
-        run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) cargo build --release --locked -p aquamarine-server -p aquamarine-runner --bin aquamarine-server --bin aquamarine-runner
+        run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) cargo build --release --locked -p aquamarine-server -p aquamarine-runner -p aquamarine-cli --bin aquamarine-server --bin aquamarine-runner --bin aq
 
-      - name: Name the server and the runner
+      - name: Name the server, the runner and aq
         env:
           TAG: ${{ github.ref_name }}
         run: |
           mkdir -p out
           cp target/release/aquamarine-server "out/aquamarine-server-${TAG#v}-linux-x86_64"
           cp target/release/aquamarine-runner "out/aquamarine-runner-${TAG#v}-linux-x86_64"
+          cp target/release/aq "out/aq-${TAG#v}-linux-x86_64"
 
-      - name: Upload the server and the runner
+      - name: Upload the server, the runner and aq
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server
+          path: out
+          if-no-files-found: error
+          retention-days: 1
+
+  # The release is published without this file when this job fails. A run of
+  # its failed jobs again then adds it.
+  aq-macos:
+    name: Build aq for macOS
+    needs: [ check ]
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # With no argument, rustup installs the toolchain rust-toolchain.toml names.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Build aq
+        run: cargo build --release --locked -p aquamarine-cli --bin aq --target aarch64-apple-darwin
+
+      - name: Name aq
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p out
+          cp target/aarch64-apple-darwin/release/aq "out/aq-${TAG#v}-macos-arm64"
+          "out/aq-${TAG#v}-macos-arm64" help
+
+      - name: Upload aq
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aq-macos
           path: out
           if-no-files-found: error
           retention-days: 1
@@ -348,7 +384,9 @@ jobs:
 
   release:
     name: Publish the release
-    needs: [ app, android, server, web ]
+    needs: [ app, android, server, aq-macos, web ]
+    # Not aq-macos, which may fail.
+    if: ${{ !cancelled() && needs.app.result == 'success' && needs.android.result == 'success' && needs.server.result == 'success' && needs.web.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -387,13 +425,20 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version=${TAG#v}
-          chmod 755 "Aquamarine_${version}_x86_64.AppImage" "aquamarine-server-${version}-linux-x86_64" "aquamarine-runner-${version}-linux-x86_64"
+          chmod 755 "Aquamarine_${version}_x86_64.AppImage" "aquamarine-server-${version}-linux-x86_64" "aquamarine-runner-${version}-linux-x86_64" "aq-${version}-linux-x86_64"
           cp -p "Aquamarine_${version}_x86_64.AppImage" Aquamarine_x86_64.AppImage
           cp -p "aquamarine_${version}_amd64.deb" aquamarine_amd64.deb
           cp -p "aquamarine-${version}.x86_64.rpm" aquamarine.x86_64.rpm
           cp -p "aquamarine-extension-${version}.zip" aquamarine-extension.zip
           cp -p "aquamarine-server-${version}-linux-x86_64" aquamarine-server-linux-x86_64
           cp -p "aquamarine-runner-${version}-linux-x86_64" aquamarine-runner-linux-x86_64
+          cp -p "aq-${version}-linux-x86_64" aq-linux-x86_64
+          if [ -f "aq-${version}-macos-arm64" ]; then
+            chmod 755 "aq-${version}-macos-arm64"
+            cp -p "aq-${version}-macos-arm64" aq-macos-arm64
+          else
+            echo "::warning::aq for macOS was not built, so this release doesn't have it"
+          fi
           cp -p "aquamarine-web-${version}.tar.gz" aquamarine-web.tar.gz
           cp -p "aquamarine-community-${version}.tar.gz" aquamarine-community.tar.gz
           cp -p "Aquamarine_${version}_arm64.apk" Aquamarine_arm64.apk
@@ -428,7 +473,8 @@ jobs:
           cat SHA256SUMS
 
       # A re-run replaces the files and notes of the release it made before.
-      # Signatures it didn't make again would not match the new files.
+      # Signatures it didn't make again would not match the new files, and
+      # SHA256SUMS would not have an aq that it didn't build again.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -440,7 +486,7 @@ jobs:
             gh release edit "$TAG" --notes-file notes.md
             for name in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
               case "$name" in
-                latest.json | *.sig) [ -f "dist/$name" ] || gh release delete-asset "$TAG" "$name" --yes ;;
+                latest.json | *.sig | aq-*macos*) [ -f "dist/$name" ] || gh release delete-asset "$TAG" "$name" --yes ;;
               esac
             done
             gh release upload "$TAG" --clobber dist/*
