@@ -23,7 +23,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::ai::agent;
-use super::{client_ids, identity, sealed};
+use super::{client_ids, facts, identity, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::{Changes, Maker};
 use crate::key_ring::{KeySource, Keys};
@@ -1952,6 +1952,7 @@ async fn destroy(
     if page.archived_at.is_none() {
         return Err(params::invalid(&["Archive the page first".to_string()]));
     }
+    facts::page_goes(&mut tx, account, page.id).await?;
     let mut changes = Changes::new(account);
     let children: Vec<Uuid> =
         sqlx::query_scalar("UPDATE pages SET parent_id = NULL WHERE parent_id = $1 RETURNING id")

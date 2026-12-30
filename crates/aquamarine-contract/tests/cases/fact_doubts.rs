@@ -9,7 +9,10 @@ use super::member_questions::{Member, zone_at};
 use super::memory_tidy::{age, decide, look, waiting};
 use super::{Case, case};
 
-pub const CASES: &[Case] = &[case("fact-doubts/asked-once", asked_once)];
+pub const CASES: &[Case] = &[
+    case("fact-doubts/asked-once", asked_once),
+    case("fact-doubts/an-answer-outlives-its-note", outlives_its_note),
+];
 
 const GYM: &str = "My gym is the one in Newtown";
 
@@ -39,6 +42,41 @@ fn gym(kim: &Member) -> Result<(Vec<Value>, bool), String> {
     told.status(200)?;
     let doubted = |fact: &Value| fact["maybe_outdated"]["because"] == "lives in Hobart";
     Ok((of(&list.body), of(&told.body).iter().any(doubted)))
+}
+
+/// An answer about a fact that two notes state stays when the one it was given
+/// on is deleted.
+fn outlives_its_note(env: &Env) -> Outcome {
+    let model = Model::start()?;
+    let changes: Vec<Value> = (1..=9)
+        .map(|note| {
+            json!({ "item": 1, "note": note, "quote": "I moved to Hobart", "text": "",
+                "change": "You live in Hobart now." })
+        })
+        .collect();
+    model.will_call(vec![("tidy", json!({ "changes": changes }))]);
+    let kim = Member::of(env.workspace()?, &model)?;
+    kim.set("timezone", json!(zone_at(2..8)?))?;
+    kim.set("note_conflicts", json!(true))?;
+    let other = kim.note("Old week", GYM)?;
+    age(&kim, &other, 25)?;
+    let asked = kim.note("Week", GYM)?;
+    age(&kim, &asked, 20)?;
+    kim.note("Moving", "I moved to Hobart")?;
+    read_facts(env)?;
+    night(&kim)?;
+    let cards = waiting(&kim)?;
+    expect("the cards", &cards, cards.len() == 1)?;
+    decide(&kim, &cards[0], "reject")?.status(200)?;
+    let page = format!("/pages/{asked}");
+    kim.ws
+        .post(&format!("{page}/archive"), json!({}))?
+        .status(200)?;
+    kim.ws.delete(&page)?.status(204)?;
+    let (gyms, doubted) = gym(&kim)?;
+    expect("the other line", &gyms, gyms.len() == 1 && !doubted)?;
+    night(&kim)?;
+    expect("the cards later", waiting(&kim)?, waiting(&kim)?.is_empty())
 }
 
 /// A question that was answered or ran out never comes again. "Keep" takes the

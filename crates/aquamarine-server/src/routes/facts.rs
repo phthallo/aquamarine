@@ -268,11 +268,12 @@ async fn show_again(
     .fetch_all(&mut *tx)
     .await?;
     for sql in [
-        "UPDATE fact_answers a SET answer = before ->> 'answer', page_id = p.id, \
+        "UPDATE fact_answers a SET answer = before ->> 'answer', page_id = COALESCE( \
+             (SELECT id FROM pages WHERE id = (a.before ->> 'page_id')::uuid), a.page_id), \
            answered_at = (before ->> 'answered_at')::timestamp, \
            through = (before ->> 'through')::date, before = NULL \
-         FROM pages p WHERE a.account_id = $1 AND a.fact_key = ANY($2) AND a.answer = $3 \
-         AND p.id = (a.before ->> 'page_id')::uuid",
+         WHERE a.account_id = $1 AND a.fact_key = ANY($2) AND a.answer = $3 \
+         AND a.before IS NOT NULL",
         "DELETE FROM fact_answers WHERE account_id = $1 AND fact_key = ANY($2) AND answer = $3",
     ] {
         sqlx::query(sql)
@@ -284,6 +285,56 @@ async fn show_again(
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Before the note `page` is deleted: what was asked and answered about a fact
+/// that another note states too stays with that one, so that it isn't asked
+/// again. "Not right" goes with its note.
+pub(crate) async fn page_goes(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: Uuid,
+) -> Result<(), sqlx::Error> {
+    // As in `hide`.
+    sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    let mut keys: Vec<String> = sqlx::query_scalar(
+        "SELECT fact_key FROM fact_answers \
+         WHERE account_id = $1 AND page_id = $2 AND answer <> $3",
+    )
+    .bind(account)
+    .bind(page)
+    .bind(HIDDEN)
+    .fetch_all(&mut *conn)
+    .await?;
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let stated: Vec<(String, String, String, Uuid)> = sqlx::query_as(
+        "SELECT subject, relation, value_key, page_id FROM facts \
+         WHERE account_id = $1 AND page_id <> $2",
+    )
+    .bind(account)
+    .bind(page)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (subject, relation, value, other) in stated {
+        let key = fact_key(account, &subject, &relation, &value);
+        if let Some(at) = keys.iter().position(|one| *one == key) {
+            keys.swap_remove(at);
+            sqlx::query(
+                "UPDATE fact_answers SET page_id = $3 WHERE account_id = $1 AND fact_key = $2",
+            )
+            .bind(account)
+            .bind(key)
+            .bind(other)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Forgets what all notes of the workspace state, with the answers and the
