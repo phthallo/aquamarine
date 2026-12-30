@@ -23,6 +23,11 @@ interface Proposal { tool: string; args: Record<string, unknown>; summary: strin
 const KEY = "aquamarine.passes-had";
 const KEPT = 50;
 const READ_AT_ONCE = 200;
+// The server's limits on one change, on their number and, with room for the
+// rest of each, on the request (sealed_changes.rs, device_passes.rs).
+const CHANGE_CHARS = 128 * 1024;
+const CHANGES = 2_000;
+const CHANGES_CHARS = 6 * 1024 * 1024;
 export function hadPasses(): string[] {
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "[]");
@@ -118,13 +123,22 @@ export async function runPass(store: Store, due: DueWorkflow, pass: Pass) {
   const found = await findings(store, due, pass);
   if (!found.length) { had(pass.run_id); return; }
   const changes = [];
-  for (const one of found) changes.push(await sealed(api.sealing!, one));
+  let size = 0;
+  for (const one of found) {
+    const change = await sealed(api.sealing!, one);
+    const chars = change.sealed.ciphertext.length;
+    // Such as one in a line that holds a whole file.
+    if (chars > CHANGE_CHARS) continue;
+    if (changes.length === CHANGES || (size += chars) > CHANGES_CHARS) break;
+    changes.push(change);
+  }
+  if (!changes.length) { had(pass.run_id); return; }
   let taken: { actions: AiAction[]; save: string[] };
   try {
     taken = await api.post(`/ai/runs/${pass.run_id}/sealed_changes`, { earlier: pass.earlier.length, changes });
   } catch (e) {
-    // Another device was first.
-    if (e instanceof ApiError && e.data?.code === "taken") had(pass.run_id);
+    // Another device was first, or the server would refuse the same again.
+    if (e instanceof ApiError && (e.data?.code === "taken" || e.status === 413 || e.status === 422)) had(pass.run_id);
     throw e;
   }
   had(pass.run_id);
