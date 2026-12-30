@@ -809,7 +809,7 @@ export class ExtensionHost extends EventTarget {
     if (!current) return;
     const enabled = this.list(this.enabledKey);
     // Access the person gave to one of its parts already is not asked for again.
-    const given = Object.keys(next.parts).filter((part) => enabled.includes(part)).flatMap((part) => this.asksOf(part));
+    const given = Object.keys(next.parts).filter((part) => enabled.includes(part) && this.installed.get(part)?.official).flatMap((part) => this.list(this.key("ext_scopes", part)));
     const choice = this.choiceOf(entry.id);
     const added = manifestChanges(current.manifest, next, choice).scopesAdded;
     const own = tokenScopes(next, choice);
@@ -861,8 +861,10 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Turns on the parts of `id` that are off, installing them from the index
-  // it came from. A part that asks for more than `id` names stays off.
+  // it came from. A part that asks for more than `id` names stays off, and
+  // each while the person hasn't allowed what `id` asks for.
   private async enableParts(id: string) {
+    if (this.missingScopes(id).length) return;
     for (const [part, allowed] of Object.entries(this.installed.get(id)?.manifest.parts ?? {})) {
       if (this.list(this.enabledKey).includes(part) || this.arriving(part)) continue;
       const copy = this.installed.get(part);
