@@ -336,7 +336,7 @@ pub(crate) async fn tune(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     .bind(context)
     .execute(&mut *tx)
     .await?;
-    let summary = format!("{name} · dismissed {sets} times in {WINDOW_DAYS} days");
+    let summary = format!("{name}, dismissed {sets} times in {WINDOW_DAYS} days");
     agent::propose(
         &mut tx,
         (run, member, account),

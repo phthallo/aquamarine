@@ -6,6 +6,7 @@ import { fmtDate, fmtTime } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
 import { LoadState, MoreMenu, PAGE_SIZE, useLoad, usePaging } from "./row";
+import { Facts } from "~/ui/facts";
 
 // Past this many conversations, a search box filters them by what was asked.
 const SEARCH_FROM = 10;
@@ -101,7 +102,7 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
       counts.rejected && `${counts.rejected} dismissed`,
       counts.kept && `${counts.kept} kept`,
       counts.sent && `${counts.sent} ${counts.sent === 1 ? "notification" : "notifications"} sent`
-    ].filter(Boolean).join(" · ");
+    ];
   };
 
   return (
@@ -120,7 +121,7 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
             <div class="history-row">
               <button type="button" class="history-open" aria-expanded={open() === c.id} onClick={() => toggle(c)}>
                 <span class="history-prompt">{c.prompt}</span>
-                <span class="hint">{facts(c)}</span>
+                <span class="hint"><Facts of={facts(c)} /></span>
                 <Show when={c.failed}><span class="history-failed">Failed</span></Show>
               </button>
               <MoreMenu label="Conversation actions" actions={[{ label: "Delete", run: () => remove(c) }]} />

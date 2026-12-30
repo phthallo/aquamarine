@@ -684,22 +684,20 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcard.done .vtitle { color: var(--ink-3); text-decoration: line-through; }
 .vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: var(--text-xs); color: var(--ink-2); margin-top: 3px; align-items: center; }
 .vcard .late, .vcol > h2 .late { color: var(--ink); font-weight: 600; }
-/* views/task_meta_line.tsx: the quiet line under a task's title in note task
-   rows and Lists rows. Each part after the first draws its own "·", so a
-   part a narrow pane hides takes its separator with it. */
-.meta-line { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.meta-line > * { min-width: 0; padding-left: 18px; }
-/* Every part starts with its dot, and the line is moved left by one dot's
-   width and cut there, so no wrapped line starts with a dot. A part too long
-   for one line goes on past the cut. */
-.meta-line { margin-left: -18px; clip-path: inset(-4px -4px -4px 18px); }
-.meta-line > *::before { content: "·"; display: inline-block; flex: none; width: 18px; margin-left: -18px; text-align: center; color: var(--ink-3); font-weight: 400; }
+/* ui/facts.tsx: two facts at most in a line, set apart by space. */
+.fact-line { display: flex; flex-wrap: wrap; column-gap: 12px; min-width: 0; }
+.fact-line > * { min-width: 0; overflow-wrap: anywhere; }
+/* views/task_meta_line.tsx: the quiet facts under a task's title in note task
+   rows and Lists rows, in two columns. */
+.meta-line, .vcard .vmeta.meta-line { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); align-items: center; gap: 2px 12px; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.meta-line > * { min-width: 0; }
+.meta-line > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .meta-line .due.late, .meta-line .vday.late { color: var(--ink); font-weight: 600; }
 /* A long project name ends in an ellipsis; the title has it whole. */
 .project-link { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .project-link > .dot { flex: none; width: 7px; height: 7px; margin-right: 5px; }
 .project-link > .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.meta-line .meta-source { margin: 0; padding: 0 0 0 18px; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.meta-line .meta-source { justify-self: start; margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .meta-line .meta-source:hover { color: var(--ink); text-decoration: underline; } }
 .vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: var(--text-xs); }
 .vcard.compact .check-btn { width: 14px; height: 14px; margin-top: 3px; }
@@ -712,7 +710,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
    Wrapping lets align-content centre a one-line row. */
 .view-list .vlist .vcard { content-visibility: auto; contain-intrinsic-size: auto 56px; flex-wrap: wrap; align-content: center; }
 /* The dots between parts space them, so no flex gap is added. */
-.view-list .vlist .vcard .vmeta.meta-line { margin-top: 0; gap: 0; }
+.view-list .vlist .vcard .vmeta.meta-line { margin-top: 0; }
 .view-list .vlist .vcard .check-btn { margin-top: 0; }
 .view-list .vlist .vmore { align-self: flex-start; margin: -16px 0 24px; }
 /* "Show N more" under a group's rows, in line with the titles. */

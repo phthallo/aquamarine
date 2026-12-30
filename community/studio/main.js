@@ -192,7 +192,11 @@ function money(amount, currency) {
 
 const dayText = (iso) => (iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const timeText = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-const joined = (...parts) => parts.filter(Boolean).join(" · ");
+// Two facts at most in a line.
+const joined = (...parts) => {
+  const facts = parts.filter(Boolean);
+  return html`${facts.slice(0, 2).join(", ")}${facts[2] ? html`<br>${facts[2]}` : ""}`;
+};
 
 function postEvent(data) {
   const start = Date.parse(data.post_at);

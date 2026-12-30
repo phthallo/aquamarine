@@ -63,7 +63,7 @@ describe("paste offers", () => {
   it("offer each kind beside the text as pasted, which stays picked", async () => {
     const t = await setUp("");
     const row = await t.open("- book flights\n- pack charger\nFlight leaves monday 6am\nhttps://example.com/post");
-    expect(chips()).toEqual(["Text", "2 tasks", expect.stringMatching(/^Event · Mon 21/), "Link card"]);
+    expect(chips()).toEqual(["Text", "2 tasks", expect.stringMatching(/^Event Mon 21/), "Link card"]);
     expect(document.querySelector(".paste-offers [aria-checked=true]")!.textContent).toBe("Text");
     row!.close();
     t.done();
@@ -171,11 +171,11 @@ describe("paste offers", () => {
   });
 
   it.each([
-    ["2026-12-19", "gym at 5pm", ["Task · Today 17:00"]],
-    ["2026-12-21", "gym at 5pm", ["Task · Mon 21 17:00"]],
-    ["2026-12-21", "gym today at 5pm", ["Task · Today 17:00"]],
+    ["2026-12-19", "gym at 5pm", ["Task Today 17:00"]],
+    ["2026-12-21", "gym at 5pm", ["Task Mon 21 17:00"]],
+    ["2026-12-21", "gym today at 5pm", ["Task Today 17:00"]],
     ["2026-12-21", "call the dentist", []],
-    ["2026-12-21", "- milk\n- eggs\nDinner with Sam 7pm", ["2 tasks", "Event · Mon 21 19:00"]],
+    ["2026-12-21", "- milk\n- eggs\nDinner with Sam 7pm", ["2 tasks", "Event Mon 21 19:00"]],
     ["2026-12-18", "- milk\n- eggs\nDinner with Sam 7pm", ["2 tasks"]],
     ["2026-12-18", "gym at 5pm", []],
     ["2026-12-18", "- gym at 5pm\n- milk", ["Task"]],

@@ -20,7 +20,7 @@ export function AskModel(props: { store: Store }) {
           <Row label="Model that answers" for="ask-model">
             <select id="ask-model" value={value()} onChange={(e) => attempt(() => props.store.updatePreferences({ ask_model: e.currentTarget.value }))}>
               <option value="">Same as Models ({chosen()?.name})</option>
-              <For each={providers()}>{(p) => <option value={p.id}>{p.name} · {p.model}</option>}</For>
+              <For each={providers()}>{(p) => <option value={p.id}>{p.name}, {p.model}</option>}</For>
             </select>
           </Row>
         </Show>

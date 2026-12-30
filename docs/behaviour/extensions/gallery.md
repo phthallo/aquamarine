@@ -7,7 +7,7 @@ The server serves a public page at `/extensions` that lists every entry of its c
 The page has the heading "Extensions", one line naming what extensions add ("Tabs, widgets, commands and MCP tools for Aquamarine."), and a "Write your own" link to the [extension quickstart](../../extensions/quickstart.md). Below that is one row per index entry, in index order. Each row shows:
 
 - the extension's name as a heading;
-- "Version X · by Author";
+- "Version X" and "by Author", set apart by space;
 - the index's description;
 - "Reaches": the scopes its manifest asks for, worded as in the app's permission prompt ("Read notes, Change notes", "Read the workspace's name, layout and open page"), or "Its own records only" when it asks for none;
 - "You pick": the labels of the manifest's scope question options ("No other extensions, People only or All extensions"), when it has one;

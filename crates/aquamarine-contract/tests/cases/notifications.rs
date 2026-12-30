@@ -117,7 +117,7 @@ fn focus_and_meetings(env: &Env) -> Outcome {
     .ok()?;
     run_job(env, REMINDERS, json!({}))?;
     let digests = listed(&kim, "digest")?;
-    if digests != vec![json!(["Digest · 2 notifications", "Ping · Ping", false])] {
+    if digests != vec![json!(["Digest, 2 notifications", "Ping, Ping", false])] {
         return Err(format!("after focus: {digests:?}"));
     }
     let bundled = listed(&kim, "workflow_notice")?;

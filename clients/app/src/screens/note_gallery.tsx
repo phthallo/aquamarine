@@ -126,7 +126,7 @@ function NoteCard(props: { store: Store; id: string; group: string | null; tagge
         <Match when={excerpt()}><span class="note-card-text">{excerpt()}</span></Match>
       </Switch>
       <span class="note-card-meta">
-        <Show when={props.group}>{(g) => <span>{g()} ·</span>}</Show>
+        <Show when={props.group}>{(g) => <span>{g()}</span>}</Show>
         <span>{fmtRelative(p() && editedAt(p()!), "short")}</span>
         <Show when={props.tagged && p()?.tags?.[0]}>{(tag) => <span class="note-card-tag">#{tag()}</span>}</Show>
       </span>

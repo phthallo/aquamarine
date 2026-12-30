@@ -146,7 +146,7 @@ fn render(releases: Option<&[Release]>) -> String {
 {html}
     </section>"#,
                     title = esc(&title(release)),
-                    meta = meta.join(" · "),
+                    meta = meta.join("&emsp;"),
                     html = entry_html(release),
                 ));
             }

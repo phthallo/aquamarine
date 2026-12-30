@@ -45,7 +45,7 @@ export function openWorkflowHistory(store: Store, workflow: Workflow, saved: (w:
     const [picked, setPicked] = createSignal<string | null>(null);
     const chosen = () => versions()?.find((v) => v.id === picked()) ?? versions()?.[0] ?? null;
     const now = settingsOf(workflow);
-    const phrase = (s: Record<string, unknown>) => blocksHint({ starts: (s.starts ?? []) as Workflow["starts"], conditions: (s.conditions ?? null) as Workflow["conditions"] }, names(store), store.timeFormat).join(" · ");
+    const phrase = (s: Record<string, unknown>) => blocksHint({ starts: (s.starts ?? []) as Workflow["starts"], conditions: (s.conditions ?? null) as Workflow["conditions"] }, names(store), store.timeFormat).join(", ");
     const parts = () => {
       const v = chosen();
       return v ? diffText(settingsText(now, phrase), settingsText(v.settings, phrase)) : [];

@@ -16,7 +16,7 @@ The extension's id is `flashcards`, not `cards`. The app's own stylesheet uses `
 
 ## The simple case
 
-In a note titled "Cell biology" the person writes `- Which enzyme unwinds DNA? :: Helicase`. They open Flashcards, which lists the deck "Cell biology · 1 due · 1 card". They press "Review 1" (or `r`). The card shows its question. They press "Show answer" (or Space), and the answer shows under a line with four buttons:
+In a note titled "Cell biology" the person writes `- Which enzyme unwinds DNA? :: Helicase`. They open Flashcards, which lists the deck "Cell biology" with "1 due, 1 card". They press "Review 1" (or `r`). The card shows its question. They press "Show answer" (or Space), and the answer shows under a line with four buttons:
 
 | Button | Key | Next review |
 |---|---|---|
@@ -25,7 +25,7 @@ In a note titled "Cell biology" the person writes `- Which enzyme unwinds DNA? :
 | Good | 3 | 10m |
 | Easy | 4 | 8d |
 
-They press Good. The status note reads "Good · due in 10m", with Undo, and the review moves on. When nothing is left, it shows "Nothing due".
+They press Good. The status note reads "Good, due in 10m", with Undo, and the review moves on. When nothing is left, it shows "Nothing due".
 
 ## The interaction, event by event
 

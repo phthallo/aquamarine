@@ -193,7 +193,7 @@ describe("the answer card", () => {
         if (copied) expect(await host.currentReferenceLabel("people", ID, `@${WORDS}`)).toBe("@Anna Sorensen");
         holding = true;
         ctrlJ();
-        await vi.waitFor(() => expect(head()).toContain(copied ? "Ask AI · People · Anna Sorensen" : WORDS));
+        await vi.waitFor(() => expect(head()).toContain(copied ? "Ask AI People Anna Sorensen" : WORDS));
         answerAll();
         await vi.waitFor(() => expect(store.ai.thread.context?.labels).toEqual({ [`people/people/${ID}`]: "Anna Sorensen" }));
       } finally {
@@ -210,7 +210,7 @@ describe("the answer card", () => {
       const { store, runs } = await pointAt(page, selector);
       try {
         ctrlJ();
-        await vi.waitFor(() => expect(head()).toMatch(/^Ask AI · /));
+        await vi.waitFor(() => expect(head()).toMatch(/^Ask AI ./));
         type(box(), "when did we last talk?");
         await vi.waitFor(() => expect(runs()).toHaveLength(1));
         expect(runs()[0].body.context.records).toEqual([`people/people/${ID}`]);

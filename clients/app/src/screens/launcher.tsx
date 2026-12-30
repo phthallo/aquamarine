@@ -41,7 +41,7 @@ export interface LauncherBridge {
   onCapture(asked: () => void): () => void;
 }
 
-// How long "Saved · Open" shows before the launcher hides.
+// How long "Saved" with "Open" shows before the launcher hides.
 export const SAVED_MS = 3000;
 
 // Kept per workspace once the person chose to save a link as a plain task
@@ -282,7 +282,7 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
         </section>
         <Show when={saved()}>
           <p class="launcher-status" role="status">
-            Saved · <Button variant="link" size="sm" onClick={openSaved}>Open</Button>
+            Saved{" "}<Button variant="link" size="sm" onClick={openSaved}>Open</Button>
           </p>
         </Show>
       </Show>

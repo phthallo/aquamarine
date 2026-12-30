@@ -396,7 +396,7 @@ function scoreText(d) {
 function assessmentRow(a, course, { withCourse = false } = {}) {
   const d = a.data;
   const parts = [d.weight > 0 ? percent(d.weight) : "", marked(d) ? scoreText(d) : dueText(d)].filter(Boolean);
-  const aside = parts.length ? html`<span class="ext-aside">${parts.map((p, i) => html`${i ? " · " : ""}${p}`)}</span>` : "";
+  const aside = parts.length ? html`<span class="ext-aside">${parts.map((p, i) => html`${i ? ", " : ""}${p}`)}</span>` : "";
   const second = withCourse ? shortName(course) : d.kind ? KIND_LABELS[d.kind] : "";
   return html`<li data-record="${ASSESSMENTS}/${a.id}"><button type="button" class="ext-item" data-go="${d.course_id}/${a.id}"><span class="ext-item-text"><strong>${d.title}</strong>${second && html`<span class="muted">${second}</span>`}</span>${aside}</button></li>`;
 }
@@ -414,7 +414,7 @@ async function homePage() {
   const sorted = [...courses].sort((a, b) => courseName(a).localeCompare(courseName(b)));
   const courseRow = (c) => {
     const g = grade(c, assessments.filter((a) => a.data.course_id === c.id));
-    return html`<li data-record="${COURSES}/${c.id}"><button type="button" class="ext-item" data-go="${c.id}"><span class="ext-item-text"><strong>${c.data.name}</strong>${(c.data.code || c.data.term) && html`<span class="muted">${[c.data.code, c.data.term].filter(Boolean).join(" · ")}</span>`}</span>${g.current != null && html`<span class="ext-aside">${percent(g.current)}</span>`}</button></li>`;
+    return html`<li data-record="${COURSES}/${c.id}"><button type="button" class="ext-item" data-go="${c.id}"><span class="ext-item-text"><strong>${c.data.name}</strong>${(c.data.code || c.data.term) && html`<span class="muted">${[c.data.code, c.data.term].filter(Boolean).join(", ")}</span>`}</span>${g.current != null && html`<span class="ext-aside">${percent(g.current)}</span>`}</button></li>`;
   };
   return header +
     shownNotice() +
@@ -440,7 +440,7 @@ async function coursePage(course) {
   return aquamarine.ui.recordHeader({
     back: { label: "Study", go: "" },
     title: course.data.name,
-    subtitle: [course.data.code, course.data.term].filter(Boolean).join(" · ") || undefined,
+    subtitle: [course.data.code, course.data.term].filter(Boolean).join(", ") || undefined,
     record: `${COURSES}/${course.id}`,
     actions
   }) +

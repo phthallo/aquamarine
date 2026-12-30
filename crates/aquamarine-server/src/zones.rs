@@ -71,7 +71,7 @@ pub fn known(name: &str) -> bool {
 
 /// One `(label, IANA name)` per IANA zone that [`valid`] accepts, UTC
 /// first, then by name. Labels follow the app's timezone picker
-/// (`timezone_picker.tsx`): "Australia/Sydney · GMT+11", the offset as it
+/// (`timezone_picker.tsx`): "Australia/Sydney GMT+11", the offset as it
 /// is right now.
 pub fn options() -> Vec<(String, &'static str)> {
     use chrono::{Offset, TimeZone};
@@ -94,9 +94,9 @@ pub fn options() -> Vec<(String, &'static str)> {
                     let sign = if offset < 0 { '-' } else { '+' };
                     let (hours, minutes) = (offset.abs() / 3600, offset.abs() % 3600 / 60);
                     match (offset, minutes) {
-                        (0, _) => format!("{name} · GMT"),
-                        (_, 0) => format!("{name} · GMT{sign}{hours}"),
-                        _ => format!("{name} · GMT{sign}{hours}:{minutes:02}"),
+                        (0, _) => format!("{name} GMT"),
+                        (_, 0) => format!("{name} GMT{sign}{hours}"),
+                        _ => format!("{name} GMT{sign}{hours}:{minutes:02}"),
                     }
                 }
                 Err(_) => name,

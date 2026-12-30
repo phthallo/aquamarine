@@ -338,7 +338,7 @@ describe("task editor", () => {
     const { server, dialog } = await open({ id: "t1" }, { tasks, preferences: { timezone: "Australia/Sydney" } });
     button(dialog, "Reminder").click();
     type(q<HTMLSelectElement>(dialog, "#task-reminder"), "15");
-    expect(q<HTMLSelectElement>(dialog, "#task-reminder").selectedOptions[0].textContent).toBe("At 15:00 on Fri 20 Nov · 15 min before");
+    expect(q<HTMLSelectElement>(dialog, "#task-reminder").selectedOptions[0].textContent).toBe("At 15:00 on Fri 20 Nov, 15 min before");
     submit(dialog);
     await wait(10);
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ reminder_minutes: 15 });

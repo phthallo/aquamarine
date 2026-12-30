@@ -1657,8 +1657,8 @@ export function kindsOf(actions: AiAction[]) {
 
 // A long change set by kind, largest first, as a phrase: "Add 24 tasks,
 // change 6 notes and delete an event", or once done "Added 24 tasks…".
-// With `join`, a list with counts: "Added 24 tasks · changed 1 note".
-export function kindSummary(actions: AiAction[], done = false, join?: " · " | ", ") {
+// With `join`, a list with counts: "Added 24 tasks, changed 1 note".
+export function kindSummary(actions: AiAction[], done = false, join?: ", ") {
   const parts = kindsOf(actions).map((kind, i) => {
     const verb = done ? PAST[kind.verb] ?? "saved" : kind.verb.toLowerCase();
     const one = join ? "1" : /^[aeiou]/.test(kind.noun) ? "an" : "a";

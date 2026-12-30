@@ -73,7 +73,7 @@ These fields show only once they hold a value or are picked from the "Add" row u
 | Links | Note picker, label "Linked note", then a record picker, label "Linked" | One "Links" item in the Add row shows both. The note picker links a note, and its "New" choice makes a note with the task's title. The record picker links other records; "Linked from" lists records that link here. |
 | Location | Text with suggestions | Placeholder "Location". |
 | Category | Text with suggestions | Placeholder "Category". |
-| Blocked by | Task picker, label "Blocked by" | Searches open tasks, leaving out this task, its subtasks and tasks already picked; up to 8 choices. Each picked task is a chip that opens it; a done one reads "<title> · done" and a deleted one "Deleted task". At most 20. See [Blocked by](#blocked-by). |
+| Blocked by | Task picker, label "Blocked by" | Searches open tasks, leaving out this task, its subtasks and tasks already picked; up to 8 choices. Each picked task is a chip that opens it; a done one reads "<title> (done)" and a deleted one "Deleted task". At most 20. See [Blocked by](#blocked-by). |
 | Snooze | A date as text ("Not snoozed" while unset), label "Snoozed until", with a "Clear" button once set | The day the task comes back. See [Snooze](#snooze). |
 
 Once shown, a field stays for the life of the dialog even if it is cleared.
@@ -200,7 +200,7 @@ When a task has no duration, Aquamarine estimates one from done tasks with simil
 - Titles are compared by their words, leaving out short common words and numbers, folding a plural "s", and allowing one typo in words of five letters or more. Two titles are similar when more than half the words of the longer one match.
 - Each done task counts as the time it took: its "Took" value; else its focus time; else the time from its scheduled start to done, when that is 1 minute to twice its duration (2 hours when it has none). A task ticked long after its start, such as a 09:00 task ticked at 20:00, is left out. Its planned duration alone never counts as the time it took. The 20 most recently done similar tasks are used, and the estimate is their median, once there are two or more.
 - Each task also keeps two numbers the editor does not show as fields: the last duration a person or client set (`estimated_minutes`), which Autoplan and focus sessions never change, and the time it took (`actual_minutes`), set with "Took". Both are in the workspace export.
-- With no duration set, a chip under the title reads "Tasks like this took about 2 h · Use 2 h". Tapping it sets Duration; nothing is set until then. The Today composer shows the same chip under a single task it is about to add; tapped, it is pressed and the task is added with that length.
+- With no duration set, a chip under the title reads "Tasks like this took about 2 h" and "Use 2 h". Tapping it sets Duration; nothing is set until then. The Today composer shows the same chip under a single task it is about to add; tapped, it is pressed and the task is added with that length.
 - Autoplan uses it as the task's length when the task has none, before Default task length. The device estimates from the done tasks and focus sessions it holds, which may be fewer than the server's, so the two can differ for a task with old history.
 
 ### How long tasks really take

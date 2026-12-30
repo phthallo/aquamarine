@@ -124,7 +124,7 @@
 @container ai-records (width < 380px) {
   .ai-records:not(.chips) .ai-ref { display: inline-grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 0; }
   .ai-records:not(.chips) .ai-ref .about { display: block; grid-column: 2; }
-  .ai-ref .when + .why::before { content: " · "; }
+  .ai-ref .when + .why { margin-left: 12px; }
 }
 .ai-records-more { margin-top: 4px; }
 @media (hover: hover) and (pointer: fine) { .ai-ref:hover { background: var(--state-hover); } }

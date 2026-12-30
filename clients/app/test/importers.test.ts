@@ -219,7 +219,7 @@ describe("importers", () => {
     ];
     const { views, refused } = plannedViews(manifest, cases.map(([name, v]) => ({ name, ...v })), "subs/b");
     expect(views.map((v) => v.view.name)).toEqual(cases.filter((c) => !c[2]).map((c) => c[0]));
-    expect(views[0]).toMatchObject({ view: { source: { kind: "records", extension: "subs", collection: "subs" }, kind: "calendar", date: "renews" }, detail: "Subs · Calendar" });
+    expect(views[0]).toMatchObject({ view: { source: { kind: "records", extension: "subs", collection: "subs" }, kind: "calendar", date: "renews" }, detail: "Subs, Calendar" });
     // A view without a name is named by its place in the list.
     expect(refused).toEqual(cases.filter((c) => c[2]).map(([name, , why]) => `Saved view ${name === "no name" ? "12" : `“${name}”`} left out: ${why}.`));
 

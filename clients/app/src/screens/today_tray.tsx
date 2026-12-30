@@ -44,6 +44,7 @@ import { laterDismissed, laterKey, setCardToShow } from "../needs";
 import { CARD, holderOf, PAST, questionKey } from "../one_place";
 import { replyInTray, restoreReplies, sendAnswer, sendReply, stopReplying, trayReplying } from "../unsent_replies";
 import { joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
+import { Facts } from "~/ui/facts";
 
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
@@ -792,7 +793,7 @@ export function DayTray(props: {
                 )}</Show>
               </div>
               <Show when={shown()?.preview}>{(p) => (
-                <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><span>{p().parts.join(" · ")}</span></Show><For each={p().lines}>{(line) => <span>{line}</span>}</For></p>
+                <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><Facts of={p().parts} /></Show><For each={p().lines}>{(line) => <span>{line}</span>}</For></p>
               )}</Show>
             </div>
           )}</Show>}

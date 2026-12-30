@@ -19,6 +19,7 @@ import { fmtClock, fmtDoneAround, fmtSecondsShort, fmtTime, noteTitle } from "..
 import { confirm, unsavedGuard } from "./confirm";
 import { PROJECT_COLORS } from "./projects";
 import { RoutineIcon } from "./routine_icon";
+import { Facts } from "~/ui/facts";
 
 // The server's Routine::DAYS.
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -48,7 +49,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
   const meta = (r: Routine) => {
     const steps = (r.steps || []).length;
     if (!steps) return "Add a step to start";
-    return [`${steps} ${steps === 1 ? "step" : "steps"}`, r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""].filter(Boolean).join(" · ");
+    return <Facts of={[`${steps} ${steps === 1 ? "step" : "steps"}`, r.predicted_seconds && fmtSecondsShort(r.predicted_seconds)]} />;
   };
   return (
     <>
@@ -344,8 +345,8 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
     const remaining = r.steps.filter((s) => !s.outcome && !s.optional && s.id !== r.current_step_run_id).reduce((sum, s) => sum + (s.predicted_seconds || 0), 0);
     const leftTotal = Math.max(0, left) + remaining;
     const eta = new Date(at + leftTotal * 1000).toISOString();
-    const paceText = `Done around ${fmtTime(eta, store().timeFormat, store().pref("timezone") || undefined)} · ${fmtSecondsShort(leftTotal)} left`;
-    return { current, over, fill, paceText, clockText: predicted > 0 ? fmtClock(left) : fmtClock(elapsed) };
+    const pace = [`Done around ${fmtTime(eta, store().timeFormat, store().pref("timezone") || undefined)}`, `${fmtSecondsShort(leftTotal)} left`];
+    return { current, over, fill, pace, clockText: predicted > 0 ? fmtClock(left) : fmtClock(elapsed) };
   });
 
   const total = () => run()!.steps.reduce((sum, s) => sum + (s.elapsed_seconds || 0), 0);
@@ -367,7 +368,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
               <div class="step-icon"><RoutineIcon icon={r().icon} /></div>
               <div class="step-name">{r().name}</div>
               <Show when={checked()}>
-                <Show when={r().predicted_seconds}><div class="pace">About {fmtSecondsShort(r().predicted_seconds!)} · {fmtDoneAround(r().predicted_seconds!, now(), store().timeFormat, store().timezone)}</div></Show>
+                <Show when={r().predicted_seconds}><div class="pace"><Facts of={[`About ${fmtSecondsShort(r().predicted_seconds!)}`, fmtDoneAround(r().predicted_seconds!, now(), store().timeFormat, store().timezone)]} /></div></Show>
                 <div class="controls">
                   <Button size="lg" onClick={start} disabled={busy() || !(r().steps || []).length}>Start</Button>
                 </div>
@@ -401,7 +402,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
                   <Button variant="ghost" size="sm" onClick={() => props.nav.page(page().id)}><FileText size={16} />{noteTitle(page())}</Button>
                 )}</Show>
                 <div class={timing()!.over ? "clock over" : "clock"}>{timing()!.clockText}</div>
-                <div class="pace">{timing()!.paceText}</div>
+                <div class="pace"><Facts of={timing()!.pace} /></div>
                 <Progress label="Step time used" value={Math.round(timing()!.fill)} max={100} over={timing()!.over} />
                 <div class="controls">
                   <Button size="lg" onClick={() => act(() => props.store.api.advanceRun(props.id, current().id, "done"))} disabled={busy()}>Done</Button>

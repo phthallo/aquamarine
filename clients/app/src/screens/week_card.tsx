@@ -8,6 +8,7 @@ import { WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { LoadState } from "./load_state";
 import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, isoDate, localDay } from "../format";
 import { todayOf } from "../needs";
+import { Facts } from "~/ui/facts";
 
 // A week's focus time, finished tasks and routine runs. `detailed: false`
 // leaves out the bars and tables, for a small tile.
@@ -78,7 +79,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
                 <table>
                   <tbody>
                     <For each={r().by_project}>{(row) => (
-                      <tr><td>{row.name}</td><td>{fmtMinutes(row.minutes) || "0 min"}</td><td class="muted">{[row.keyword ? `#${row.keyword}` : "", row.archived ? "Archived" : "", `${row.tasks} ${row.tasks === 1 ? "task" : "tasks"}`].filter(Boolean).join(" · ")}</td></tr>
+                      <tr><td>{row.name}</td><td>{fmtMinutes(row.minutes) || "0 min"}</td><td class="muted"><Facts of={[row.keyword && `#${row.keyword}`, row.archived && "Archived", `${row.tasks} ${row.tasks === 1 ? "task" : "tasks"}`]} /></td></tr>
                     )}</For>
                   </tbody>
                 </table>

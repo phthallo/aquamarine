@@ -121,8 +121,8 @@ describe("command palette", () => {
     fireEvent.keyDown(document, { key: "k", altKey: true });
     fireEvent.input(await openField(), { target: { value: "standup" } });
     await waitFor(() => expect(groups().find((g) => g.title === "Results")?.rows.sort()).toEqual([
-      ["Standup notes", "Note · Band"],
-      ["Standup notes", "Note · Course"],
+      ["Standup notes", "Note Band"],
+      ["Standup notes", "Note Course"],
       ["Standup prep", "Done"],
       ["Standup rota", "Note"]
     ]), { timeout: SLOW });
