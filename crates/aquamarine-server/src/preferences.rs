@@ -84,6 +84,7 @@ const MEMBER_KEYS: &[&str] = &[
     "ai_price_input",
     "ai_price_output",
     "suggest_tiers",
+    "suggest_off_offered",
     "trust_after",
     "focus_floor_hours",
     "ask_task_actuals",
@@ -186,6 +187,12 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
     ("saved_views", None),
     ("shortcuts", None),
     ("suggest_tiers", Some(SUGGEST_KINDS)),
+    // When the app last offered to turn a kind off. "check" is "Point out
+    // mistakes".
+    (
+        "suggest_off_offered",
+        Some(&["link", "task", "event", "note", "person", "file", "check"]),
+    ),
 ];
 
 const SEND_RULES: &[&str] = &["ask", "allow", "block"];
@@ -210,7 +217,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 66] {
+fn defaults() -> [(&'static str, Value); 67] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -316,6 +323,7 @@ fn defaults() -> [(&'static str, Value); 66] {
         // Per suggestion kind: off, suggest, ask (kept in Needs you when
         // left unanswered) or auto. A kind not stored keeps its default.
         ("suggest_tiers", default_tiers()),
+        ("suggest_off_offered", json!({})),
         // After this many accepts of a kind in a row, "Do this without
         // asking" is offered once; 0 never offers it.
         ("trust_after", json!(10)),
@@ -692,7 +700,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 66);
+        assert_eq!(prefs.len(), 67);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

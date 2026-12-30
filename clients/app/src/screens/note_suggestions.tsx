@@ -11,7 +11,8 @@ import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { cellPipes, clauseBounds, CODE_CHAR, dayIsFor, hideCode, isRepeat, likelyTime, linkBeside, linkBounds, localSameAs, MAX_CANDIDATES, onlyLeadIn, pickCandidates, sentenceBounds, sentenceTitle, timesOf, titleBounds, type Span } from "../suggest_card";
-import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, savedAiSuggestions, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
+import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countDismissal, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, savedAiSuggestions, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
+import { offerOff, turnOff, type OffOffer, type SwitchedKind } from "../suggest_off";
 import { keepAskLater, openAskLater, type AskItem } from "../ask_later";
 import { decidedValues, dismissedPeople, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { forgetDecision, isDismissed, namesDiffer, planSubject, type Proposed } from "../suggest_subject";
@@ -83,6 +84,8 @@ export interface SuggestSource {
   // kind, taking it (the kind becomes Auto), and Auto dropping to Ask after
   // an Undo of something it applied. `last`: what the person last
   // accepted, and when.
+  // The offer to turn off one of the kinds just dismissed, and taking it.
+  off?: { offer: (kinds: SwitchedKind[]) => OffOffer | null; take: (kind: SwitchedKind) => { text: string; undo: () => void } };
   trust?: { offer: (kind: PolicyKind) => boolean; shown: (kind: PolicyKind) => void; take: (kind: PolicyKind) => void; drop: (kind: PolicyKind) => void; last: () => Accept | null };
   // Keeps the Ask-tier suggestions still unanswered as the note closes, for
   // Needs you on this device.
@@ -408,9 +411,11 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     count(kind, decision, of) {
       if (decision === "accepted") lastAccept = { kind, at: Date.now(), about: of };
       if (!moved()) countSuggestion(store, kind, decision === "accepted" || decision === "kept");
+      if (!moved() && decision === "dismissed") countDismissal(store, kind);
       const id = page.pageId();
       if (id) recordDecision(store, id, kind, decision, { key: of.key, text: of.text.slice(0, 500), ...(of.about ? { about: of.about } : {}) }, account);
     },
+    off: { offer: (kinds) => (moved() ? null : offerOff(store, kinds)), take: (kind) => turnOff(store, kind) },
     trust: {
       offer: (kind) => trustOffer(store, kind),
       shown: (kind) => markTrustOffered(store, kind),
@@ -542,11 +547,13 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     dismissCheck(key, text) {
       const id = page.pageId();
       if (id) recordDecision(store, id, "check", "dismissed", { key, text: text.slice(0, 500) }, account);
+      if (!moved()) countDismissal(store, "check");
     },
     restore(kind, key) {
       const id = page.pageId();
       const row = id && noteDecisions(store, id)().find((d) => d.kind === kind && d.decision === "dismissed" && d.data?.key === key);
       if (row) forgetDecision(store, id, row);
+      if (!moved()) countDismissal(store, kind, true);
     },
     related(term) {
       const found = store.localSearch(term);
@@ -618,7 +625,7 @@ type Placed =
 // back. Records Auto made share one line: those under one lead-in or heading
 // (`lead`), else those from one checklist (`list`, its first line), else
 // those made in one frame (`pass`).
-interface Auto { key: string; kind: PolicyKind | null; block: number; was: string; made: Made | null; written?: Fields | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; title: string; undone?: boolean; due?: boolean; put?: boolean; moved?: boolean; kept?: boolean; lead?: number | null; list?: number | null; pass?: number; restore?: () => void }
+interface Auto { key: string; kind: PolicyKind | null; block: number; was: string; made: Made | null; written?: Fields | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; title: string; undone?: boolean; due?: boolean; put?: boolean; moved?: boolean; kept?: boolean; lead?: number | null; list?: number | null; pass?: number; restore?: () => void; off?: OffOffer | null | undefined }
 type Undoable = Pick<Auto, "link" | "linked">;
 const madeLinkedTask = (a: Auto) => a.made?.type === "task" && !!a.link;
 const shareKey = (a: Auto) => (a.moved ? null : a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
@@ -1749,7 +1756,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       }
       const block = frame.blocks[a.block];
       if (!block) continue;
-      const offer = offering?.key === a.key ? { key: `trust|${offering.kind}`, label: "Do this without asking" } : null;
+      const offer = a.off ? { key: `off|${a.key}`, label: a.off.label } : offering?.key === a.key ? { key: `trust|${offering.kind}`, label: "Do this without asking" } : null;
       notes.push({ from: block.from, at: block.from + block.text.length, key: a.key, text: a.text, label: `${a.text}: ${a.title}`, icon: a.made?.type ?? "link", action: "Undo", hidden: !!(a.put || a.moved), ...(offer ? { offer } : {}) });
     }
     const status = s.ai().on ? ai.status(frame.blocks) : null;
@@ -1870,6 +1877,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   function lineAction(key: string) {
     if (key === "status") source()?.settings?.();
     else if (key.startsWith("trust|")) trust(key.slice(6) as PolicyKind);
+    else if (key.startsWith("off|")) takeOff(key.slice(4));
     else void undo(key);
   }
 
@@ -2320,6 +2328,16 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     edit.refresh();
   }
 
+  // Turns off the kind that the line `key` offers to, whose Undo turns it on.
+  function takeOff(key: string) {
+    const entry = autos.find((a) => a.key === key);
+    const off = entry?.off && source()?.off?.take(entry.off.kind);
+    if (!off) return;
+    autos = autos.filter((a) => a !== entry);
+    setAdded(off.text);
+    track({ key: `done|${++done}`, kind: null, block: entry.block, was: entry.was, made: null, link: null, text: off.text, title: "", restore: off.undo });
+  }
+
   // Undoes the entry `key`, or every entry on one combined line.
   async function undo(key: string) {
     const s = source();
@@ -2553,7 +2571,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       dismissed = dismissed.filter((d) => !keys.has(d.data!.key));
       for (const { kind, of } of list) src.restore(kind, of.key);
     };
-    track({ key: `done|${++done}`, kind: null, block, was: blocks[block].text, made: null, link: null, text, title, restore });
+    track({ key: `done|${++done}`, kind: null, block, was: blocks[block].text, made: null, link: null, text, title, restore, off: src.off?.offer(list.map((d) => d.kind)) });
   }
 
   // Words to look for related records with.
