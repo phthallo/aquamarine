@@ -57,7 +57,8 @@ const SEALED_ASK: &str = "Notes here are end-to-end encrypted, so an agent can't
 /// `POST /agents/:id/asks` (G38): runs agent `id` on blocks `block_from` to
 /// `block_to` of note `page_id`, with the member's optional `ask`. The
 /// server reads the lines from the note, so no note text is sent. The
-/// run's changes wait in the note's margin. Answers the run's id.
+/// run's changes wait in the note's margin. Answers the run's id. Where
+/// notes are sealed the app runs the ask itself (`ai/device_asks.rs`).
 async fn ask(
     ctx: Ctx<AgentsController>,
     State(state): State<AppState>,
@@ -136,8 +137,15 @@ async fn ask(
         lines,
         title: title.unwrap_or_default(),
     };
-    let started =
-        super::workflows::ask_in_place(&mut tx, ctx.account.id, ctx.user.id, id, &asked).await;
+    let started = super::workflows::ask_in_place(
+        &mut tx,
+        ctx.account.id,
+        ctx.user.id,
+        id,
+        &asked,
+        super::workflows::FromDevice::Nothing,
+    )
+    .await;
     // A run that could not start is kept as failed, with its reason.
     tx.commit().await?;
     let run = started?;

@@ -15,6 +15,10 @@ pub const CASES: &[Case] = &[
     case("agents/runs-of-every-workflow", runs_of_every_workflow),
     case("agents/handoffs", handoffs),
     case("agents/ask-in-place", ask_in_place),
+    case(
+        "agents/an-ask-on-a-sealed-note-takes-no-plain-text",
+        ask_on_a_sealed_note,
+    ),
     case("agents/asked-from-outside", asked_from_outside),
     case("agents/self-tuning", self_tuning),
     case("agents/auto-offer", auto_offer),
@@ -891,6 +895,99 @@ fn ask_in_place(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result
+}
+
+/// The app runs an ask on an encrypted note itself. The server is told
+/// neither the member's words nor the lines, refuses a change that isn't
+/// sealed, and keeps nothing the model said.
+fn ask_on_a_sealed_note(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:1/v1", "model": "llama3" }),
+    )?;
+    let writer = add_agent(&ws, json!({ "name": "Writer", "instructions": "Write." }))?;
+    let asks = format!("/agents/{writer}/asks/device");
+    let plain = ws.create("/pages", json!({ "title": "Trip", "body": "One" }))?;
+    ws.post(
+        &asks,
+        json!({ "page_id": plain, "block_from": 0, "block_to": 0 }),
+    )?
+    .status(409)?;
+    super::keys::encrypt_pages(env, &ws)?;
+    let page = Uuid::new_v4().to_string();
+    ws.post(
+        "/pages",
+        json!({ "id": page, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+    )?
+    .status(201)?;
+
+    const SECRET: &str = "Marmalade";
+    let ask = json!({ "page_id": page, "block_from": 0, "block_to": 1 });
+    let mut said = ask.clone();
+    said["ask"] = json!(SECRET);
+    ws.post(&asks, said)?.status(422)?;
+    let offer = ws.post(&asks, ask.clone())?;
+    offer.status(201)?;
+    let names: Vec<Value> = offer.body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| t["name"].clone())
+        .collect();
+    if names != [json!("notes_replace_line"), json!("notes_insert_after")] {
+        return Err(format!("the app was offered {names:?}"));
+    }
+    ws.post(&asks, ask)?.status(409)?;
+    let run = offer.body["run_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+
+    let call = json!({ "id": "1", "name": "notes_replace_line",
+        "arguments": { "id": page, "line": SECRET, "text": SECRET } });
+    ws.post(
+        &format!("/ai/runs/{run}/tool_calls"),
+        json!({ "calls": [call] }),
+    )?
+    .status(422)?;
+    let changes = format!("/ai/runs/{run}/asked_changes");
+    let change = || -> Result<Value, String> {
+        Ok(json!({ "tool": "notes_insert_after",
+            "sealed": { "id": Uuid::new_v4(), "ciphertext": super::keys::blob()?, "key_version": 1 } }))
+    };
+    let (mut said, mut open) = (change()?, change()?);
+    said["arguments"] = json!({ "text": SECRET });
+    open["sealed"]["ciphertext"] = json!(SECRET);
+    for wrong in [said, open] {
+        ws.post(&changes, wrong)?.status(422)?;
+    }
+    ws.post(&changes, change()?)?.status(201)?;
+    ws.post(
+        &format!("/ai/runs/{run}/finish"),
+        json!({ "reply": SECRET, "failed": false, "error": null }),
+    )?
+    .same("/reply", json!("Finished without a summary."))?;
+    ws.post(&changes, change()?)?
+        .same("/code", json!("ended"))?;
+
+    let marks = ws.get(&format!("/records/page/{page}/marks"))?;
+    marks.same("/marks/0/kind", json!("suggestion"))?;
+    marks.same("/marks/0/arguments", json!({ "id": page }))?;
+    ws.get("/needs")?.same("/count", json!(0))?;
+    let kept: bool = env.scalar(
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM ai_runs r LEFT JOIN ai_actions a ON a.ai_run_id = r.id \
+             WHERE r.account_id = $1 AND (r::text || coalesce(a::text, '')) LIKE '%' || $2 || '%')",
+        )
+        .bind(ws.account_id)
+        .bind(SECRET),
+    )?;
+    if kept {
+        return Err("text sent in the open was kept".into());
+    }
+    Ok(())
 }
 
 /// A run of `workflow` as the server starts one unattended, with one

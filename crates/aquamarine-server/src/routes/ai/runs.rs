@@ -774,6 +774,11 @@ async fn tool_calls(
     if !run.context.as_object().is_some_and(agent::model_free) {
         require_ai_enabled(&ctx.user)?;
     }
+    if super::device_asks::on_device(&run.context) {
+        return Err(params::invalid(&[
+            "This run's changes are sent encrypted".to_string()
+        ]));
+    }
     let calls = params
         .get("calls")
         .and_then(Value::as_array)
@@ -830,10 +835,15 @@ async fn finish(
         failure: Value,
     }
     let sent: Sent = params.parse()?;
+    // What the model said of an encrypted selection is not kept.
+    let sealed = super::device_asks::on_device(&run.context);
     agent::device_finish(
         &state.pool,
         run.id,
-        sent.reply.as_ref().and_then(Value::as_str),
+        sent.reply
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|_| !sealed),
         sent.failed,
         sent.error.as_ref().and_then(Value::as_str),
         &sent.failure,

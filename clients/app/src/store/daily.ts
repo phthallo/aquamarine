@@ -14,7 +14,7 @@ import { UNSENT_NOTE, DAILY_FOLDER, DAILY_TEMPLATE, WEEKLY_FOLDER, WEEKLY_TEMPLA
 import { StorePages } from "./pages";
 
 // Written by the rules of sealed_edits.ts.
-const LINE_EDITS = new Set(["notes_add_results", "notes_replace_line"]);
+const LINE_EDITS = new Set(["notes_add_results", "notes_replace_line", "notes_insert_after"]);
 
 export abstract class StoreDaily extends StorePages {
   // Today's daily note: the one already on this device, else the server's.

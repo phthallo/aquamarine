@@ -1,9 +1,11 @@
 import type { ReferenceEntry, ReferenceMatch } from "./extensions/host";
 import type { Api } from "./api";
+import type { AskedNote } from "./device_asks";
 import { fetchAgents } from "./agents";
 import { blocks, plain } from "./editor/marks";
 import { CORE, CORE_CLAIMS } from "./links";
 import { isLocal, type Store } from "./store";
+import { notesSealed } from "./suggest_setting";
 import type { AiRun } from "./types";
 
 // "@" followed by an agent's name in a note: the line before it becomes a
@@ -67,10 +69,13 @@ const ASK_POLL_MS = 1500;
 const ASK_WAIT_MS = 180_000;
 
 // Starts the agent on the blocks and waits for its run to end. Its changes
-// then wait in the note's margin. Null when the run outlasts the wait.
-export async function askInPlace(api: Api, agentId: string, pageId: string, range: { from: number; to: number }, ask: string): Promise<AiRun | null> {
+// then wait in the note's margin. Null when the run outlasts the wait. This
+// app runs it itself where notes are end-to-end encrypted.
+export async function askInPlace(store: Store, agentId: string, note: AskedNote, range: { from: number; to: number }, ask: string): Promise<AiRun | null> {
+  const { api } = store;
+  if (await notesSealed(store)) return (await import("./device_asks")).askOnDevice(store, agentId, note, range, ask.trim());
   const started = await api.post<{ run_id: string }>(`/agents/${agentId}/asks`, {
-    page_id: pageId, block_from: range.from, block_to: range.to, ...(ask.trim() && { ask: ask.trim() })
+    page_id: note.id, block_from: range.from, block_to: range.to, ...(ask.trim() && { ask: ask.trim() })
   });
   const until = Date.now() + ASK_WAIT_MS;
   while (Date.now() < until) {

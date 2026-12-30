@@ -38,6 +38,7 @@ const RETRY_MS = 500;
 type Kind = ProviderKey["kind"];
 export type Message = Record<string, unknown>;
 export interface Turn { text: string; calls: DeviceToolCall[]; message: Message; truncated: boolean }
+type Answer = (calls: DeviceToolCall[]) => Promise<DeviceToolResult[]>;
 interface Result { id: unknown; content: unknown; error: boolean }
 
 // An error to finish the run with. Its message never holds note text or
@@ -282,9 +283,11 @@ export function driveDeviceRun(...run: Parameters<typeof drive>): ReturnType<typ
 }
 
 // `userText` is the first user message, or for a run of steps what makes it
-// from an AI step's text. `unreachable`: the provider's base URL, when no
-// request to it got a response.
-async function drive(api: Api, offer: DeviceLoopOffer, userText: string | ((instructions: string) => string)): Promise<{ unreachable: string | null }> {
+// from an AI step's text. `answer` answers the tool calls of a run whose text
+// the server may not see: the calls and the reply then stay on this device.
+// `unreachable`: the provider's base URL, when no request to it got a
+// response.
+async function drive(api: Api, offer: DeviceLoopOffer, userText: string | ((instructions: string) => string), answer?: Answer): Promise<{ unreachable: string | null }> {
   const used: Used = { endpoint: "" };
   let unreachable: string | null = null;
   let end: { reply: string | null; failed: boolean; error: string | null; failure?: DeviceFailure };
@@ -294,12 +297,13 @@ async function drive(api: Api, offer: DeviceLoopOffer, userText: string | ((inst
   try {
     end = offer.steps?.length
       ? await walk(api, offer, offer.steps, textFor, used, stop.signal)
-      : await loop(api, offer, textFor(offer.instructions), used, stop.signal, { left: MAX_STEPS });
+      : await loop(api, offer, textFor(offer.instructions), used, stop.signal, { left: MAX_STEPS }, answer);
+    if (answer) end.reply = null;
   } catch (e) {
     // Stopped by the member, or failed by the server.
     if (ended(e) || stop.signal.aborted) return { unreachable };
     const failure = e instanceof ProviderError ? e.failure : {};
-    end = { reply: null, failed: true, error: errorText(e), failure: { ...failure, ...(used.tool && { tool: used.tool }) } };
+    end = { reply: null, failed: true, error: errorText(e), failure: { ...failure, ...(used.tool && !answer && { tool: used.tool }) } };
     if (failure.cause === "unreachable") unreachable = used.endpoint;
   } finally {
     driving.delete(offer.run_id);
@@ -367,7 +371,7 @@ export async function modelFor(api: Api, providerId: string | null, conversation
   return { key, fetchFn, ask };
 }
 
-async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Used, stop: AbortSignal, budget: { left: number }) {
+async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Used, stop: AbortSignal, budget: { left: number }, answer?: Answer) {
   const { key, fetchFn, ask } = await modelFor(api, offer.provider_id, offer.conversation_id, stop);
   used.endpoint = key.base_url.replace(/\/+$/, "");
   let transcript: Message[] = [{ role: "user", content: userText }];
@@ -388,7 +392,7 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Us
     const sent = turn.calls.slice(0, CALLS_PER_REQUEST);
     for (const [i, call] of sent.entries()) if (call.name === "left_off") sent[i] = await api.sealedLeftOff(call, (offer.left_off ??= []));
     stop.throwIfAborted();
-    const { results } = await api.deviceToolCalls(offer.run_id, sent);
+    const results = answer ? await answer(sent) : (await api.deviceToolCalls(offer.run_id, sent)).results;
     const read: DeviceToolResult[] = [];
     for (const r of results) read.push(await readIntoNotes(fetchFn, key, r));
     const byId = new Map(read.map((r) => [r.id, r]));
