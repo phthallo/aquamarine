@@ -3,8 +3,9 @@ import type { Plugin, Rollup } from "vite";
 // Puts the modules that the app loads at startup into a few files, since many
 // small ones compress badly. What the home and docs pages (site.ts), the
 // recovery code window or the home page's preview of the app also load gets a
-// file of its own, so none of them loads the rest of the app. Every other
-// module is left to Rollup, and so are those that `fixed` names.
+// file of its own, so none of them loads the rest of the app. The icons that
+// only later screens use share one file too. Every other module is left to
+// Rollup, and so are those that `fixed` names.
 export function startChunks(fixed: (id: string) => string | undefined): Rollup.GetManualChunk {
   let planned: Rollup.ManualChunkMeta | undefined;
   let names = new Map<string, string>();
@@ -22,7 +23,7 @@ export function startChunks(fixed: (id: string) => string | undefined): Rollup.G
       return seen;
     };
     const site = loadedBy(/\/src\/site\.ts$/), recovery = loadedBy(/\/src\/recovery\.ts$/), home = loadedBy(/\/src\/(home_preview\.tsx|home_replicas\/.*)$/);
-    names = new Map();
+    names = new Map(ids.filter((id) => /\/lucide-solid\/dist\/source\/icons\//.test(id)).map((id) => [id, "icons"]));
     for (const id of loadedBy(/\/src\/main\.tsx$/)) {
       if (/\/src\/main\.tsx$/.test(id)) continue;
       names.set(id, site.has(id) ? "start-site" : recovery.has(id) ? "start-base" : home.has(id) ? "start-home" : "start");

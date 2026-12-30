@@ -193,12 +193,12 @@ function extensionModules(): Plugin {
 
 // lucide-solid's index loads every icon, about 2,300 modules, in each test
 // file and dev server page. Imports of named icons go to each icon's own
-// module instead. A build drops the unused icons itself.
+// module instead, so start_chunks.ts sees which icons startup needs. The
+// React keys in the icons' data would end up as attributes on their shapes.
 function iconModules(): Plugin {
   const files = new Map<string, string>();
   return {
     name: "icon-modules",
-    apply: "serve",
     enforce: "pre",
     buildStart() {
       const index = readFileSync(new URL("./node_modules/lucide-solid/dist/esm/lucide-solid.mjs", import.meta.url), "utf8");
@@ -207,6 +207,7 @@ function iconModules(): Plugin {
       }
     },
     transform(code, id) {
+      if (/\/lucide-solid\/dist\/source\/icons\//.test(id)) return { code: code.replace(/,\s*key: "\w+"(?=\s*\})/g, ""), map: null };
       if (id.includes("/node_modules/") || !code.includes('"lucide-solid"')) return null;
       return {
         code: code.replace(/^import \{([^}/]*)\} from "lucide-solid"/gm, (whole, list: string) => {
