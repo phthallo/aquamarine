@@ -1111,6 +1111,7 @@ fn of(brief: &Brief, check: &Check) -> Value {
         "state": brief.state,
         "version": brief.version,
         "agent": check.doer_name,
+        "agent_id": check.doer_client.is_empty().then_some(check.doer_user),
         "session": check.doer_session,
         "checked_by": by,
         "checker": check.checker_client,

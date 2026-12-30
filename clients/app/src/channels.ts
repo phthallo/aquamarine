@@ -16,7 +16,7 @@ export const MAX_CHARS = 8000;
 const ASK_MS = 15_000;
 // After a long break the newest messages load instead of all the missed ones.
 const MISSED_PAGES = 4;
-// Asks this often whether an agent still waits, as nothing says that it stopped.
+// Asks this often whether an agent still waits or runs subagents, as nothing says that it stopped.
 const WAITS_MS = 45_000;
 
 // `id`: the project's, or "general".
@@ -41,20 +41,26 @@ export interface Standing { text: string; done: string[]; left: string[] }
 export interface Answer { id: string; name: string; user_id: string | null; text: string; picked: boolean; dismissed: boolean; at: string }
 // What an agent asked. `suggested`: its place in `choices`. `facts`: one for each of
 // them, or empty text. `version` changes with each answer, undo and end.
-// `waits_for_you`: as in Needs you, so not while the orchestrator has it first.
-// `undo`: this member can take the answer back.
+// `member`: whose agent `agent` is, and `agent_id` which, when it is an own one.
+// `first`: the orchestrator that has it before that member. `undo`: this member can take the answer back.
 // `kind`: a plan is one too, with the step in `reason` that its agent leaves out
 // until its own member approves it. An older server says nothing.
 export interface Question {
-  id: string; kind?: "question" | "plan"; at: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; text: string; reason: string; choices: string[]; facts?: string[] | null; suggested: number | null;
+  id: string; kind?: "question" | "plan"; at: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; member?: string; user_id?: string; agent_id?: string | null; text: string; reason: string; choices: string[]; facts?: string[] | null; suggested: number | null;
   standing: Standing | null; blocked: boolean; state: "waiting" | "answered" | "withdrawn" | "left" | "expired" | "deleted" | "archived" | "off"; version: number;
-  for_you: boolean; waits_for_you?: boolean; undo: boolean; answer: Answer | null;
+  for_you: boolean; first?: string | null; undo: boolean; answer: Answer | null;
 }
+// The questions of a channel that wait: those that an agent can't go on without
+// first, then the longest waiting. `forYou`: as in Needs you.
+export const forYou = (q: Question) => q.for_you && !q.first;
+export const askedIn = (channels: Channels, channel: string) => channels.asked[0]().map((id) => channels.question(id)!)
+  .filter((q) => q.state === "waiting" && q.channel === channel)
+  .sort((a, b) => Number(b.blocked) - Number(a.blocked) || Date.parse(a.at) - Date.parse(b.at));
 // Work that waits for this member to close it. `said`: what `agent` wrote last. `why`
 // is "passed" or "failed" once `checker` looked, else why it didn't.
 export interface Finished {
   id: string; task_id: string; title: string; channel: string; at: string; version: number; agent: string; said: string;
-  checker: string | null; why: string | null; wrong: string | null; recommend: string | null; by_member: boolean;
+  agent_id?: string | null; checker: string | null; why: string | null; wrong: string | null; recommend: string | null; by_member: boolean;
 }
 export interface TaskChange { field: string; from?: unknown; to?: unknown }
 export type Reply = { choice: number } | { text: string } | { dismiss: true };
@@ -65,6 +71,9 @@ export interface Mentionable { name: string; user_id: string; member: string | n
 // An agent that waits now, and the kinds of the subagents it runs. Several can be
 // of one kind, and a kind can be empty.
 export interface WaitingAgent { name: string; member: string; user_id: string; subagents: string[] }
+// The subagents that an agent runs now. Both texts can be empty, and are others' words.
+export interface Subagent { kind: string; description: string }
+export interface RunningAgent { name: string; user_id: string; subagents: Subagent[] }
 // An outside agent: the app `client`, signed in for the member `user_id`. For an own
 // agent `user_id` is its own, and `member_id` its owner's. `why`: what keeps that one
 // from being chosen or from starting.
@@ -73,8 +82,8 @@ export interface OutsideAgent { user_id: string; client: string; name: string; m
 export interface Orchestrator { agent: OutsideAgent & { signed_in: boolean } | null; picked: boolean; version: number }
 // The member's default, and those of their agents that they can choose.
 export interface OwnOrchestrators { agent: Orchestrator["agent"]; agents: OutsideAgent[] }
-// `waiting` and `orchestrator`: not from an older server.
-export interface People { mention: Mentionable[]; recent: Author[]; waiting?: WaitingAgent[]; orchestrator?: Orchestrator }
+// `waiting` and what follows it: not from an older server.
+export interface People { mention: Mentionable[]; recent: Author[]; waiting?: WaitingAgent[]; running?: RunningAgent[]; orchestrator?: Orchestrator }
 // A message whose thread has replies that the member hasn't read, and the numbers
 // of the first and the last of them.
 export interface Waiting { id: string; number: number; first: number; last: number }
@@ -264,7 +273,8 @@ export class Channels {
   readonly replying = createSignal<Question | null>(null);
   // What waits for this member in all channels, once a screen shows its cards.
   readonly plans = createSignal<string[]>([]);
-  readonly asks = createSignal<string[]>([]);
+  // The questions that wait, for whomever.
+  readonly asked = createSignal<string[]>([]);
   readonly finished = createSignal<Finished[]>([]);
   private cards = 0;
   private questionsAt = "1970-01-01T00:00:00Z";
@@ -446,9 +456,8 @@ export class Channels {
     this.questionsAt = found.at;
     batch(() => {
       for (const question of found.questions) this.hear(question);
-      const waiting = (plan: boolean) => found.questions.filter((q) => (q.kind === "plan") === plan && (q.waits_for_you ?? q.for_you) && q.state === "waiting").map((q) => q.id);
-      this.plans[1](waiting(true));
-      this.asks[1](waiting(false));
+      this.asked[1](found.questions.filter((q) => q.kind !== "plan" && q.state === "waiting").map((q) => q.id));
+      this.plans[1](found.questions.filter((q) => q.kind === "plan" && q.for_you && q.state === "waiting").map((q) => q.id));
     });
   }
 
@@ -512,7 +521,8 @@ export class Channels {
     // A choice that is on its way, or that an earlier answer doesn't have yet, stays.
     if (found) set((had) => (had?.orchestrator && found.orchestrator && (this.choosing.has(channel) || found.orchestrator.version < had.orchestrator.version) ? { ...found, orchestrator: had.orchestrator } : found));
     clearTimeout(this.asksAgain.get(channel));
-    if (untrack(now)?.waiting?.length) this.asksAgain.set(channel, setTimeout(() => { if (this.watchers) void this.askPeople(channel); }, WAITS_MS));
+    const people = untrack(now);
+    if (people?.waiting?.length || people?.running?.length) this.asksAgain.set(channel, setTimeout(() => { if (this.watchers) void this.askPeople(channel); }, WAITS_MS));
   }
 
   // Shows the choice at once. When it can't be saved, it shows what the server
