@@ -90,6 +90,19 @@ A model step (instructions) is not judged by the tools the model is handed, beca
 
 **After switching.** The workflow's form reads "Auto since 21 Dec". The first run after the workflow went to Auto that saves changes sends a notification, "Tidy the day saved 3 changes without asking", "Each has Undo in Activity.", with "Back to Ask". After an undo it says so instead, for example "1 of 3 undone.". "Back to Ask" sets the workflow to Ask, with a notice "Tidy the day set to Ask" and Undo, and marks the notification read; a read notification has no button. Later runs send nothing, as Auto changes never notify.
 
+## Offering to always allow a tool
+
+One tool of one connected service can get the same kind of offer, with the same rules (`ai/tool_offer.rs`): 5 accepted changes of that tool from different runs in 14 days, each a day old, none dismissed or undone, one offer at a time and none for 60 days after "Keep asking". Here runs of a workflow on Auto and of the assistant count too, since such a change always waited for the member.
+
+**Which tools.** Those that the list of services marks (`offered` in `ai/catalog.rs`): nobody else sees what a call makes, and it deletes nothing, whatever its arguments. Today that is saving a Gmail draft. A tool that sends, comments, invites, publishes or deletes, a tool of a server added by its address, and one that the list doesn't mark are never offered.
+
+**The offer.** A card in Needs you under the agent or workflow of the last accepted change: "Always allow saving Gmail drafts?", "You accepted the last 5.", "Always allow" and "Keep asking". It is in the notifications too, as the offer of Auto is.
+
+- **Always allow** adds the tool to the member's own connection and nothing wider. Only the member's signed-in app may accept it, never a token. Undo, the switch "Save drafts" on the service's page, or a new sign-in to the service, which can be another account, makes the tool ask again. That row is a switch only while the tool is allowed, and reads "Always asks" otherwise.
+- **After that** a draft is saved without asking, in chats and in workflows on every level. The run reads the thread again first, as the card does. A draft that can't be saved waits in Needs you, and so does a second one of the same run in the same thread.
+- **It still asks** once the run has read outside text, also when "After reading outside text, sending out" is "Allow", unless all of that text came from the same service. "Block" blocks it, and so does what blocks sending after encrypted notes.
+- A dismissed draft, and disconnecting the service, take a waiting offer away.
+
 ## Kept tests
 
 - `crates/aquamarine-contract/tests/cases/meetings.rs`: `meetings/suggests-and-keeps-newer-text`, `meetings/suggests-nothing-twice`, `meetings/dismissed-stays-dismissed`, `meetings/remembers-when-added-again`, `meetings/removed-while-accepting`, `meetings/no-note-no-model`, `meetings/moved-cancelled-and-repeating`, `meetings/two-members-at-one-meeting` and `meetings/two-notes-and-action-lines`.
@@ -103,5 +116,6 @@ A model step (instructions) is not judged by the tools the model is handed, beca
 - `crates/aquamarine-contract/tests/cases/presence.rs`: `presence/away-lists-held-notifications` (the brief line with AI on and off).
 - `clients/app/test/workflows_and_agents.test.tsx`: "adds a ready-made workflow with its agent, at Ask, and marks it added".
 - `crates/aquamarine-contract/tests/cases/agents.rs`: `agents/auto-offer` (the trigger, the 24 hours of Undo, the 60 quiet days, Undo of the offer, the one notice of the first run on Auto, and workflows that publish, fetch or send out). `ai/workflows-run-now` keeps a saving run's `events_delete` waiting.
+- `crates/aquamarine-contract/tests/cases/mail.rs`: `mail/always-allow-is-offered`, and `crates/aquamarine-core/src/labels.rs`: `a_tool_allowed_by_an_offer_asks_after_text_from_anywhere_else`.
 - `clients/app/test/needs_you.test.tsx`: "shows the offer of Auto with Turn on Auto, and a dismissed one points to its workflow".
 - `clients/app/test/notifications.test.tsx`: "carries Back to Ask, which sets that workflow to Ask, and Undo puts Auto back".

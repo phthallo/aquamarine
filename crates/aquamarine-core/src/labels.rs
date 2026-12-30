@@ -111,6 +111,8 @@ pub struct Labels {
     /// Whether any of it came from a service the member connected, listed or
     /// not.
     pub service_read: bool,
+    /// The connection that all of that text came from, if it was one.
+    pub only_from: Option<u128>,
 }
 
 /// The tool, as the table tells tools apart.
@@ -125,6 +127,9 @@ pub enum Kind {
     /// A tool of a listed service that only reads and that the member
     /// allowed, with the id of the connection.
     ServiceRead(u128),
+    /// A tool of a listed service that the member always allows since they
+    /// accepted that offer, with the id of the connection.
+    Offered(u128),
     /// A tool of the workspace or one of its extensions.
     Own,
 }
@@ -187,13 +192,16 @@ impl Verdict {
 /// the person or the workflow wrote it, or the workflow's own setting allows
 /// it. A listed read of a connected service doesn't ask either while all
 /// the outside text came from such reads: the call goes to an account of the
-/// member's own, and only reads there. Block still blocks it.
+/// member's own, and only reads there. Block still blocks it. A tool that the
+/// member allowed by an offer asks after any outside text, also where the
+/// setting allows it, unless all of that text came from its own connection.
 pub fn decide(run: &Run, sink: Sink, kind: Kind) -> Verdict {
     let Labels {
         sealed_read,
         untrusted_read,
         only_services,
         service_read,
+        only_from,
     } = run.labels;
     match sink {
         Sink::None => Verdict::ALLOW,
@@ -229,6 +237,13 @@ pub fn decide(run: &Run, sink: Sink, kind: Kind) -> Verdict {
                     rule => rule,
                 };
                 Verdict::by(rule, Setting::AfterService)
+            } else if let Kind::Offered(id) = kind {
+                match run.rules.after_outside {
+                    _ if !untrusted_read => Verdict::ALLOW,
+                    Rule::Block => Verdict::by(Rule::Block, Setting::AfterOutside),
+                    _ if only_from == Some(id) => Verdict::ALLOW,
+                    _ => Verdict::by(Rule::Ask, Setting::AfterOutside),
+                }
             } else if untrusted_read && !web && !reads_on {
                 Verdict::by(run.rules.after_outside, Setting::AfterOutside)
             } else {
@@ -319,6 +334,27 @@ mod tests {
             decide(&granted, Sink::Workspace, Kind::Own).rule,
             Rule::Allow
         );
+    }
+
+    #[test]
+    fn a_tool_allowed_by_an_offer_asks_after_text_from_anywhere_else() {
+        for (outside, only_from, setting, rule) in [
+            (false, None, Rule::Ask, Rule::Allow),
+            (true, Some(7), Rule::Ask, Rule::Allow),
+            (true, Some(8), Rule::Ask, Rule::Ask),
+            (true, None, Rule::Ask, Rule::Ask),
+            (true, None, Rule::Allow, Rule::Ask),
+            (true, Some(7), Rule::Block, Rule::Block),
+        ] {
+            let mut run = run(false, outside);
+            run.labels.only_from = only_from;
+            run.rules.after_outside = setting;
+            let decided = decide(&run, Sink::Outbound, Kind::Offered(7)).rule;
+            assert_eq!(decided, rule, "{outside} {only_from:?} {setting:?}");
+            run.labels.sealed_read = true;
+            let sealed = decide(&run, Sink::Outbound, Kind::Offered(7)).rule;
+            assert_eq!(sealed, Rule::Block);
+        }
     }
 
     #[test]

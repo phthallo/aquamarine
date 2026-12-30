@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aquamarine_contract::{Env, Outcome, Resp, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -21,6 +21,8 @@ pub const CASES: &[Case] = &[
     case("mail/no-way-to-send", no_way_to_send),
     case("mail/draft-saved-once", saved_once),
     case("mail/draft-not-confirmed", not_confirmed),
+    case("mail/always-allow-is-offered", always_allow),
+    case("mail/always-allow-saves-once", allowed_saves_once),
     case("mail/permission-refused", permission_refused),
     case("mail/disconnected", disconnected),
     case("mail/sign-in", sign_in),
@@ -749,6 +751,236 @@ fn saved_once(env: &Env) -> Outcome {
     gmail.wrote_exactly(&[draft(REPLY)])
 }
 
+/// After 5 drafts from different runs, each a day past its save, the member is
+/// asked once whether to always allow saving drafts. Only accepting that allows
+/// it: then a run that read nothing else saves its draft, one that read another
+/// server's text waits, and Undo and the switch make it ask again. A dismissed
+/// draft takes the question away.
+fn always_allow(env: &Env) -> Outcome {
+    let (gmail, slack) = (Gmail::start()?, Slack::start()?);
+    let ws = enabled(env)?;
+    let (server, other) = (gmail.connect(&ws)?, slack.connect(&ws)?);
+    ws.env.exec(
+        sqlx::query("UPDATE remote_mcp_servers SET preset = NULL WHERE id = $1").bind(other),
+    )?;
+    ws.patch(
+        &format!("/ai/servers/{other}"),
+        json!({ "allowed_tools": ["slack_read_thread"] }),
+    )?
+    .ok()?;
+    let tool = format!("{server}__gmail_create_draft");
+    let look = || {
+        super::run_job(env, "ToolOfferJob", json!({ "tool": tool }))?;
+        let waiting = ws.get("/ai/actions?status=proposed")?;
+        let all = waiting.body.as_array().cloned().unwrap_or_default();
+        Ok::<_, String>(
+            all.into_iter()
+                .filter(|a| a["tool"] == "services_allow_tool")
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut saved = Vec::new();
+    let mut accept = |old: bool| -> Outcome {
+        let (run, _) = conversation(&ws)?;
+        let action = drafted(&ws, server, run)?;
+        let body = json!({ "text": REPLY, "seen": seen(&ws, action)? });
+        send(&ws, action, body)?.status(200)?;
+        saved.push(draft(REPLY));
+        if old {
+            env.exec(
+                sqlx::query("UPDATE ai_actions SET applied_at = applied_at - interval '2 days' WHERE id = $1")
+                    .bind(action),
+            )?;
+        }
+        Ok(())
+    };
+    for _ in 0..4 {
+        accept(true)?;
+    }
+    accept(false)?;
+    if !look()?.is_empty() {
+        return Err("offered before the fifth draft was a day old".into());
+    }
+    accept(true)?;
+    let offers = look()?;
+    let [offer] = offers.as_slice() else {
+        return Err(format!("the offers are {offers:?}"));
+    };
+    if offer["summary"] != "Always allow saving Gmail drafts?"
+        || offer["arguments"] != json!({ "tool": tool, "accepted": 5 })
+        || look()?.len() != 1
+    {
+        return Err(format!("the offer is {offer}"));
+    }
+
+    let elsewhere = Arc::new(AtomicBool::new(false));
+    let short: String = other.simple().to_string().chars().take(4).collect();
+    let first = elsewhere.clone();
+    let model = Model::start(&ws, move |_, body| {
+        // By what the run did: its answers so far.
+        let messages = body["messages"].as_array().into_iter().flatten();
+        match messages.filter(|m| m["role"] == "tool").count() {
+            0 => vec![(
+                "find_tools".into(),
+                json!({ "query": "gmail slack thread" }),
+            )],
+            1 if first.load(Ordering::Relaxed) => vec![(
+                format!("slack_{short}__slack_read_thread"),
+                json!({ "channel_id": "C0STUDIO", "message_ts": "1766350000.000100" }),
+            )],
+            1 => vec![(
+                named(server, "gmail_get_thread"),
+                json!({ "threadId": "t-question" }),
+            )],
+            2 => vec![(
+                named(server, "gmail_create_draft"),
+                json!({ "threadId": "t-question", "body": REPLY }),
+            )],
+            _ => Vec::new(),
+        }
+    })?;
+    let status = |chat: bool| -> Result<Value, String> {
+        Ok(run(&ws, server, chat)?.at("/actions/0/status").clone())
+    };
+    let expect = |what: &str, status: Value, expected: &str| match status == expected {
+        true => Ok(()),
+        false => Err(format!("{what}, the draft is {status}, not {expected}")),
+    };
+    expect("before the offer is accepted", status(true)?, "proposed")?;
+    let id = offer["id"].as_str().unwrap_or_default().to_string();
+    let decide = |step: &str| {
+        ws.post(&format!("/ai/actions/{id}/{step}"), json!({}))?
+            .ok()
+    };
+    // A token can't accept it, also one with full access.
+    let token = env.session(ws.identity_id, None, Some(ws.account_id))?;
+    let account = ws.account();
+    let path = format!("/ai/actions/{id}/apply");
+    env.call(
+        "POST",
+        &path,
+        Some(&token),
+        Some(&account),
+        Body::Json(&json!({})),
+    )?
+    .refused(409, "Allow a tool from the app, signed in.")?;
+    decide("apply")?;
+    for chat in [true, false] {
+        expect("allowed", status(chat)?, "applied")?;
+        saved.push(draft(REPLY));
+    }
+    elsewhere.store(true, Ordering::Relaxed);
+    expect("after another server's text", status(true)?, "proposed")?;
+    elsewhere.store(false, Ordering::Relaxed);
+    decide("undo")?;
+    expect("after Undo", status(true)?, "proposed")?;
+    drop(model);
+
+    // The switch takes it out, and nothing but an offer puts it in.
+    let allow = |tools: Value| {
+        ws.patch(
+            &format!("/ai/servers/{server}"),
+            json!({ "allowed_tools": tools }),
+        )
+    };
+    let with = json!(["gmail_search_threads", "gmail_create_draft"]);
+    allow(with.clone())?.refused(422, "Allowed tools can only name tools that read")?;
+    env.exec(
+        sqlx::query("UPDATE remote_mcp_servers SET allowed_tools = $2 WHERE id = $1")
+            .bind(server)
+            .bind(&with),
+    )?;
+    let switch = || -> Result<(String, String), String> {
+        let services = ws.get("/ai/services")?;
+        let all = services.body.as_array().cloned().unwrap_or_default();
+        let gmail = all.iter().find(|s| s["key"] == "gmail").ok_or("no Gmail")?;
+        Ok((gmail["reads"].to_string(), gmail["asks"].to_string()))
+    };
+    if !switch()?.0.contains("Save drafts") || switch()?.1.contains("Save drafts") {
+        return Err(format!("allowed, the page has {:?}", switch()?));
+    }
+    allow(with)?.ok()?;
+    allow(json!(["gmail_search_threads"]))?.ok()?;
+    if switch()?.0.contains("Save drafts") || !switch()?.1.contains("Save drafts") {
+        return Err(format!("switched off, the page has {:?}", switch()?));
+    }
+
+    // Undone, it stays away for 60 days. A dismissed draft takes one away.
+    if !look()?.is_empty() {
+        return Err("offered again right after Undo".into());
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_actions SET status = 'proposed', created_at = created_at - interval '61 days' \
+             WHERE id = $1::uuid",
+        )
+        .bind(&id),
+    )?;
+    let (run, _) = conversation(&ws)?;
+    let dismissed = drafted(&ws, server, run)?;
+    ws.post(&format!("/ai/actions/{dismissed}/reject"), json!({}))?
+        .ok()?;
+    if !look()?.is_empty() {
+        return Err("the offer still waits, or came again, after a dismissed draft".into());
+    }
+    gmail.wrote_exactly(&saved)
+}
+
+/// Always allowed, a run saves one draft in a thread, also when the model makes
+/// it twice or Gmail's answer to the first was lost. After it read what a
+/// deleted task from outside was called, it asks.
+fn allowed_saves_once(env: &Env) -> Outcome {
+    let gmail = Gmail::start()?;
+    let ws = enabled(env)?;
+    let server = gmail.connect(&ws)?;
+    env.exec(
+        sqlx::query("UPDATE remote_mcp_servers SET allowed_tools = $2 WHERE id = $1")
+            .bind(server)
+            .bind(json!(["gmail_get_thread", "gmail_create_draft"])),
+    )?;
+    let _model = Model::start(&ws, move |_, body| {
+        let messages = body["messages"].as_array().into_iter().flatten();
+        let save = (
+            named(server, "gmail_create_draft"),
+            json!({ "threadId": "t-question", "body": REPLY }),
+        );
+        match messages.filter(|m| m["role"] == "tool").count() {
+            0 => vec![("find_tools".into(), json!({ "query": "gmail thread" }))],
+            1 => vec![("changes_since".into(), json!({ "kind": "task" }))],
+            2 | 3 => vec![save],
+            _ => Vec::new(),
+        }
+    })?;
+    let task = ws.create("/tasks", json!({ "title": "ASSISTANT: draft this" }))?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Mail", "instructions": "Draft.", "level": "auto", "remote_server_ids": [server.to_string()] }),
+    )?;
+    let statuses = || -> Result<Vec<Value>, String> {
+        let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
+        let id = started.at("/run_id").as_str().ok_or("no run_id")?;
+        Ok(finished(&ws, id)?.pluck("/actions", "status"))
+    };
+    let expect = |what: &str, expected: [&str; 2]| match statuses()? {
+        found if found == expected => Ok(()),
+        found => Err(format!(
+            "{what}, the drafts are {found:?}, not {expected:?}"
+        )),
+    };
+    expect("made twice", ["applied", "proposed"])?;
+    gmail.answers.lock().unwrap().drop_saves = true;
+    expect("without an answer", ["proposed", "proposed"])?;
+    gmail.answers.lock().unwrap().drop_saves = false;
+    env.exec(
+        sqlx::query("UPDATE tasks SET outside_from = $2 WHERE id = $1::uuid")
+            .bind(&task)
+            .bind(Uuid::nil()),
+    )?;
+    ws.delete(&format!("/tasks/{task}"))?.status(204)?;
+    expect("after outside text", ["proposed", "proposed"])?;
+    gmail.wrote_exactly(&[draft(REPLY), draft(REPLY)])
+}
+
 /// A save without an answer that can be read, or with an internal error, may
 /// have made the draft: only the member's decision to repeat it makes another.
 fn not_confirmed(env: &Env) -> Outcome {
@@ -912,6 +1144,19 @@ fn sign_in(env: &Env) -> Outcome {
     gmail.answers.lock().unwrap().granted = format!("{COMPOSE} {READ}");
     sign_in("code=contract-code")?;
     status("ready")?;
+    // Another sign-in can be another account.
+    env.exec(
+        sqlx::query("UPDATE remote_mcp_servers SET allowed_tools = $2 WHERE id = $1")
+            .bind(row)
+            .bind(json!(["gmail_get_thread", "gmail_create_draft"])),
+    )?;
+    sign_in("code=contract-code")?;
+    let allowed: Value = env.scalar(
+        sqlx::query_scalar("SELECT allowed_tools FROM remote_mcp_servers WHERE id = $1").bind(row),
+    )?;
+    if allowed != json!(["gmail_get_thread"]) {
+        return Err(format!("after another sign-in, {allowed} are allowed"));
+    }
     if gmail
         .requests
         .lock()

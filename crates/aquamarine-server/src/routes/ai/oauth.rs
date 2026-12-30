@@ -691,7 +691,11 @@ async fn finish(
     .execute(&mut *tx)
     .await?;
     // It can be another account, and Gmail doesn't say which. What was given
-    // stays known by its ids, so the same account is given nothing twice.
+    // stays known by its ids, so the same account is given nothing twice. A
+    // tool always allowed by an offer was allowed for the account before.
+    if let Some(service) = service {
+        super::tool_offer::signed_in(&mut tx, server.id, service).await?;
+    }
     sqlx::query("DELETE FROM workflow_positions WHERE server_id = $1")
         .bind(server.id)
         .execute(&mut *tx)
