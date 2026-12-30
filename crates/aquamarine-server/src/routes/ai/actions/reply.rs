@@ -532,6 +532,28 @@ impl Message {
 fn messages(text: &str) -> Vec<Message> {
     static RULE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\s*(?:===.*===|---.+---)\s*$").unwrap());
+    let mut found = messages_after(&RULE, text);
+    found.sort_by(|a, b| a.id.cmp(&b.id));
+    found
+}
+
+/// The texts of the messages by `user` in the answer to a search, newest
+/// first when it gives their timestamps.
+pub(in crate::routes::ai) fn found(text: &str, user: &str) -> Vec<String> {
+    static RULE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(?:===.*===|-{3,}.*|#{1,4} .*)\s*$").unwrap());
+    let mut found = messages_after(&RULE, &unwrapped(text.to_string()));
+    found.sort_by(|a, b| b.id.cmp(&a.id));
+    found
+        .into_iter()
+        .filter(|message| message.user.as_deref() == Some(user))
+        .map(|message| message.text)
+        .collect()
+}
+
+/// The messages of an answer in its order. `rule` matches the lines that one
+/// can start after.
+fn messages_after(rule: &Regex, text: &str) -> Vec<Message> {
     static AUTHOR: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"^(?:From|Sender|User|Author):\s*(.+?)\s*(?:\((?:ID:\s*)?([UWB][A-Z0-9]{2,})\)|<@([UW][A-Z0-9]+)(?:\|[^>]*)?>)?\s*$",
@@ -547,7 +569,7 @@ fn messages(text: &str) -> Vec<Message> {
     let mut at_rule = true;
     let mut in_head = false;
     for line in text.lines() {
-        if RULE.is_match(line) {
+        if rule.is_match(line) {
             (at_rule, in_head) = (true, false);
             continue;
         }
@@ -589,7 +611,6 @@ fn messages(text: &str) -> Vec<Message> {
     for message in &mut found {
         message.text = readable(message.text.trim());
     }
-    found.sort_by(|a, b| a.id.cmp(&b.id));
     found
 }
 
