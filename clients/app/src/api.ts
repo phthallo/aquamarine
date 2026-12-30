@@ -320,7 +320,8 @@ export class Api {
       response = await this.fetch(url.toString(), init);
     } catch {
       if (!signal?.aborted) {
-        Api.downSince ||= sentAt;
+        // An answer that is only slow doesn't mean that the server is gone.
+        if (!quiet?.signal.aborted) Api.downSince ||= sentAt;
         recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
       }
       throw new ApiError(0, UNREACHABLE);
