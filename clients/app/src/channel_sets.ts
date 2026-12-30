@@ -70,7 +70,8 @@ export class Deck {
   private async send(item: Item, answer: { yes: true } | { text: string }, anyway: boolean) {
     const mark = this.mark(item);
     const { version } = item, text = "text" in answer ? answer.text : undefined;
-    const seen = anyway ? untrack(mark.refused[0])?.seen : undefined;
+    // Words are sent for a changed task too, once the row said what changed.
+    const seen = anyway || text !== undefined ? untrack(mark.refused[0])?.seen : undefined;
     this.sent.add(item.id);
     const body = { version, request_id: this.request(mark, JSON.stringify([version, seen, text])), ...(seen && { task_version: seen }) };
     const { generation } = this.store;
