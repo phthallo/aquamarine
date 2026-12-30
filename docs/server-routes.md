@@ -3096,10 +3096,10 @@ posts nothing.
 - [x] POST /api/v1/channels/questions/:id/answer (`choice`, a place in `choices`, or `text` or `dismiss: true`; `version`, `request_id`; 201 with the question, or 200 for a `request_id` sent again. 403 for a dismissal by another member than the agent's. 409 with `question` and `code`: `answered`, `ended`, `moved_on` for another version, or `task_changed` with `changes` and the `task_version` to send once the member saw them)
 - [x] DELETE /api/v1/channels/questions/:id/answer (the question, which waits again; 403 for another member's answer, 409 once an agent was given it)
 
-`aq wait` uses three more. The first needs no sign-in and allows 30 tries a minute for each address. The others take only the key it answers, as a bearer token, and 401 says that the key is over.
+`aq wait` and `aq hook` use three more. The first needs no sign-in and allows 30 tries a minute for each address. The others take only the key it answers, as a bearer token, and 401 says that the key is over.
 
 - [x] POST /api/v1/channel_waits (`code` from `channel_wait` with `command: true`; answers `id` and `key` once, then 401)
-- [x] POST /api/v1/channel_waits/look (`seconds`, at most 30; `messages`, `your_tasks`, `more`, `held`, and with news `agent`, `session` and `seen`. Marks nothing as heard. 403 when the token may not read tasks any more, 422 when notes are encrypted, 429 over the limits of waits)
+- [x] POST /api/v1/channel_waits/look (`seconds`, at most 30, or 0 to look once; `messages`, `your_tasks`, `more`, `held`, and with news `agent`, `session` and `seen`. Marks nothing as heard. 403 when the token may not read tasks any more, 422 when notes are encrypted, 429 over the limits of waits)
 - [x] POST /api/v1/channel_waits/seen (`seen` of the last look, whose messages and task changes then count as heard; another one changes nothing; 204)
 
 `GET /live` sends full sessions `channel` with the `id` of a channel that has

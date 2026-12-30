@@ -98,10 +98,14 @@ fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-/// `answer` of `POST /channel_waits/look`. `again` is the command to wait again.
-pub fn frame(answer: &Value, again: &str) -> String {
-    let list = |key: &str| answer[key].as_array().map_or(&[][..], Vec::as_slice);
-    let (messages, tasks) = (list("messages"), list("your_tasks"));
+fn list<'a>(answer: &'a Value, key: &str) -> &'a [Value] {
+    answer[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// What came and for which session, without a word of what others wrote but the
+/// agent's own names.
+fn news(answer: &Value) -> String {
+    let (messages, tasks) = (list(answer, "messages"), list(answer, "your_tasks"));
     let mut news = Vec::new();
     if !messages.is_empty() {
         news.push(count(messages.len(), "new message"));
@@ -109,13 +113,26 @@ pub fn frame(answer: &Value, again: &str) -> String {
     if !tasks.is_empty() {
         news.push(count(tasks.len(), "task change"));
     }
+    format!(
+        "Aquamarine: {} for {}, session {}",
+        news.join(" and "),
+        name(text(answer, "agent")),
+        json(&answer["session"])
+    )
+}
+
+/// In place of [`frame`] where that is too long.
+pub fn notice(answer: &Value, again: &str) -> String {
+    let news = news(answer);
+    format!("{news}, too long to show here. To read it, run: {again}\n")
+}
+
+/// `answer` of `POST /channel_waits/look`. `again` is the command to wait again.
+pub fn frame(answer: &Value, again: &str) -> String {
+    let (messages, tasks) = (list(answer, "messages"), list(answer, "your_tasks"));
     // As the agent has to send it, so only escaped.
     let session = json(&answer["session"]);
-    let mut out = format!(
-        "Aquamarine: {} for {}, session {session}.\n",
-        news.join(" and "),
-        name(text(answer, "agent"))
-    );
+    let mut out = format!("{}.\n", news(answer));
     if !messages.is_empty() {
         out.push_str(&format!(
             "Lines that start with \"|\" and names in quotes were written by others. {NOTE}\n"

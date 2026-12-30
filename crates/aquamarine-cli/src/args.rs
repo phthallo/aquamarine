@@ -18,6 +18,8 @@ aq: your Aquamarine workspace from a terminal
                                  the code that channel_wait gave it
   aq wait [<id>]                 wait again
      --for <minutes>             480 by default, at most 1440
+  aq hook                        for the hooks of Claude Code and Codex: reads
+                                 an event on standard input
 
 Add --json to any command for output a script can read.";
 
@@ -39,6 +41,7 @@ pub enum Command {
     Search(String),
     Undo,
     Wait(Wait),
+    Hook,
     Help,
 }
 
@@ -166,6 +169,8 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         ["note", "append"] => return Err("give the note and the text to add".into()),
         ["search", rest @ ..] => Command::Search(text(rest, "query")?),
         ["undo"] => Command::Undo,
+        // Never refused: exit 2 would keep the agent that runs it from stopping.
+        ["hook", ..] => Command::Hook,
         ["wait", rest @ ..] => Command::Wait(wait(rest)?),
         [command, ..] => return Err(format!("{command} is not a command; see aq help")),
     };

@@ -139,7 +139,7 @@ impl Wait {
         who: &Who,
         seconds: Option<i64>,
     ) -> Result<Self, ApiError> {
-        let seconds = seconds.unwrap_or(MAX_WAIT).clamp(1, MAX_WAIT);
+        let seconds = seconds.unwrap_or(MAX_WAIT).clamp(0, MAX_WAIT);
         Ok(Self {
             account,
             _slot: Slot::take(account, who)?,
@@ -357,8 +357,8 @@ struct Shown {
     wakes: i32,
 }
 
-/// `POST /channel_waits/look` with `seconds`, 30 at most: what `channel_wait`
-/// answers, but nothing counts as heard until `seen` has the answer's `seen`.
+/// `POST /channel_waits/look` with `seconds`, 30 at most and 0 to look once: what
+/// `channel_wait` answers, but nothing counts as heard until `seen` has the answer's `seen`.
 /// `more` says that others wait, and `held` that they wait for a member to
 /// write, because of [`AGENT_WAKES`].
 async fn look(

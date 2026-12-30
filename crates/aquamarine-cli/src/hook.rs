@@ -1,0 +1,152 @@
+//! `aq hook`: what the hooks of Claude Code and Codex run. It reads an event on
+//! standard input and finds the waits of its session. When the agent stops, it
+//! looks once for what concerns the agent and has it go on with that. An agent
+//! must never fail or hang because of it, so whatever goes wrong it ends with
+//! exit 0 and without a word, within [`IN_ALL`].
+use std::io::{self, Read, Write};
+use std::process::ExitCode;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use aquamarine_core::api::client::{Api, Client, Method, client_within, secure_url};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, timeout_at};
+
+use crate::frame;
+use crate::waits::{self, Saved};
+
+const IN_ALL: Duration = Duration::from_secs(2);
+const CONNECT: Duration = Duration::from_secs(1);
+/// The rest is left to say what was printed.
+const LOOK: Duration = Duration::from_millis(1_600);
+/// Codex cuts a longer text in the middle, where a line of others' text would
+/// lose the "| " before it (`hooks/src/output_spill.rs`, 2,500 tokens of 4 bytes).
+/// Some are left for [`frame::notice`].
+const MAX_BYTES: usize = 9_000;
+
+/// Both products send these names. All other fields are ignored.
+#[derive(Deserialize)]
+struct Event {
+    hook_event_name: String,
+    session_id: String,
+    #[serde(default)]
+    stop_hook_active: bool,
+    #[serde(default)]
+    agent_id: Option<String>,
+}
+
+pub fn run() -> ExitCode {
+    let began = Instant::now();
+    let (done, ended) = mpsc::channel();
+    // On its own, as an input that doesn't end or a name that isn't resolved
+    // can't be given up.
+    std::thread::spawn(move || {
+        let _ = hear(began);
+        let _ = done.send(());
+    });
+    let _ = ended.recv_timeout(IN_ALL);
+    // Not in the middle of what is printed.
+    drop(io::stdout().lock());
+    ExitCode::SUCCESS
+}
+
+fn hear(began: Instant) -> Option<()> {
+    let mut input = Vec::new();
+    io::stdin().read_to_end(&mut input).ok()?;
+    let event: Event = serde_json::from_slice(&input).ok()?;
+    if event.session_id.is_empty() {
+        return None;
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    match event.hook_event_name.as_str() {
+        // Once for each turn. One with `agent_id` is a subagent's, whom no
+        // message is for.
+        "Stop" if !event.stop_hook_active && event.agent_id.is_none_or(|id| id.is_empty()) => {
+            runtime.block_on(stop(&event.session_id, began))
+        }
+        _ => None,
+    }
+}
+
+async fn stop(session: &str, began: Instant) -> Option<()> {
+    let until = began + LOOK;
+    let mut looks = JoinSet::new();
+    let ids = waits::of_session(session).ok()?;
+    let mut client = None;
+    for id in ids {
+        // An `aq wait` that runs wakes the agent itself.
+        if !matches!(waits::hold(&id), Ok(Some(_))) {
+            continue;
+        }
+        if let Ok(Some(saved)) = waits::read(&id)
+            && secure_url(&saved.server)
+        {
+            let client = client.get_or_insert_with(|| client_within(CONNECT)).clone();
+            looks.spawn(async move { timeout_at(until, look(client, saved)).await });
+        }
+    }
+    let mut text = String::new();
+    let mut shown = Vec::new();
+    while let Some(found) = looks.join_next().await {
+        let Ok(Ok(Some((api, answer, again)))) = found else {
+            continue;
+        };
+        let frame = frame::frame(&answer, &again);
+        if text.len() + frame.len() <= MAX_BYTES {
+            text.push_str(&frame);
+            shown.push((api, answer["seen"].clone()));
+        } else {
+            // Stays unheard, so that command prints it at once.
+            text.push_str(&frame::notice(&answer, &again));
+        }
+    }
+    if text.is_empty() {
+        return None;
+    }
+    let decision = json!({ "decision": "block", "reason": text });
+    let mut out = io::stdout().lock();
+    if began.elapsed() >= IN_ALL {
+        return None;
+    }
+    writeln!(out, "{}", frame::json(&decision)).ok()?;
+    out.flush().ok()?;
+    drop(out);
+    let mut told = JoinSet::new();
+    for (api, seen) in shown {
+        told.spawn(async move {
+            let seen = json!({ "seen": seen });
+            let path = "/channel_waits/seen";
+            let _ = api
+                .send_within(IN_ALL, Method::POST, path, Some(&seen))
+                .await;
+        });
+    }
+    told.join_all().await;
+    Some(())
+}
+
+/// What concerns the agent now, with the command to wait again.
+async fn look(client: Client, saved: Saved) -> Option<(Api, Value, String)> {
+    let api = Api::new(client, &saved.server, &saved.key);
+    let body = json!({ "seconds": 0 });
+    let path = "/channel_waits/look";
+    match api.send_within(LOOK, Method::POST, path, Some(&body)).await {
+        Ok((_, answer)) => {
+            let any = |key: &str| answer[key].as_array().is_some_and(|all| !all.is_empty());
+            let named = answer["agent"].is_string() && answer["seen"].is_string();
+            (named && (any("messages") || any("your_tasks")))
+                .then(|| (api, answer, format!("aq wait {}", saved.id)))
+        }
+        Err(error) => {
+            if error.status.is_some_and(|s| s.as_u16() == 401) {
+                let _ = waits::forget(&saved);
+            }
+            None
+        }
+    }
+}
