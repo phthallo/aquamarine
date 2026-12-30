@@ -646,6 +646,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // Presses inside the frame never reach this window.
   function key(e: KeyboardEvent) {
     if (!frame || !link || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || inAi(e.target)) return;
+    // The space bar presses the button that has focus.
+    if (e.key === " " && e.target instanceof Element && e.target.closest("button, summary, [role=button]")) return;
     // `/` is for the search on Highlights, and the frame is out of sight.
     if (highlights() || frame.el.contains(e.target as Node)) return;
     if (!body?.isConnected || (typeof body.checkVisibility === "function" && !body.checkVisibility())) return;
