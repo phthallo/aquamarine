@@ -1084,7 +1084,21 @@ pub(super) fn read_facts(env: &Env) -> Outcome {
         "UPDATE pages SET edited_at = edited_at - interval '3 minutes' \
          WHERE facts_edited_at IS DISTINCT FROM edited_at",
     ))?;
-    run_job(env, "FactsJob", json!({}))
+    // One job reads 200 notes, and other cases can have left more.
+    let unread = || -> Result<i64, String> {
+        env.scalar(sqlx::query_scalar(
+            "SELECT count(*) FROM pages WHERE facts_edited_at IS DISTINCT FROM edited_at",
+        ))
+    };
+    let mut left = unread()?;
+    loop {
+        run_job(env, "FactsJob", json!({}))?;
+        let now = unread()?;
+        if now >= left {
+            return Ok(());
+        }
+        left = now;
+    }
 }
 
 /// `relation|value` of each fact of `record`, as `token` gets them.
