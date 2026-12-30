@@ -21,7 +21,7 @@ use aquamarine_core::provider_error::Cause;
 use aquamarine_core::untrusted;
 use aquamarine_core::workflow_steps::{self, Step as WorkflowStep};
 use axum::http::StatusCode;
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
@@ -2313,6 +2313,15 @@ impl Calls<'_> {
                     }
                 }
                 results.push(answer);
+                if let Some(server) = self.tools.find(&call.name).and_then(|t| t.server.as_ref())
+                    && run.workflow_id.is_some()
+                    && results
+                        .last()
+                        .is_some_and(|last| last["error"] == json!(false))
+                    && self.seen.read_well.insert(server.id)
+                {
+                    store_read_well(&mut *pool.acquire().await?, run.id, server.id).await?;
+                }
                 let outside = self.tools.outside();
                 if outside != self.seen.outside_stored {
                     store_outside(&mut *pool.acquire().await?, run.id, &outside).await?;
@@ -3344,7 +3353,7 @@ async fn first_text(
     let text = user_text(conn, ws, run, tools, connected).await?;
     let made = earlier_results(conn, run, tools, ws.zone).await?;
     let changes = changes_text(conn, run).await? + &waiting_elsewhere(conn, run, tools).await?;
-    let now = replies_to(conn, run).await? + &now;
+    let now = last_read(conn, run, tools, ws.zone).await? + &replies_to(conn, run).await? + &now;
     let text = if follows {
         let earlier = retold(conn, run).await?;
         tools.relied().add_retold(&earlier);
@@ -3736,6 +3745,61 @@ pub(super) async fn withheld_words(
         }
     }
     Ok(withheld)
+}
+
+/// The context key for the servers that answered a workflow's run, by id.
+const READ_WELL: &str = "read_well";
+
+async fn store_read_well(
+    conn: &mut PgConnection,
+    run: Uuid,
+    server: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE ai_runs SET context = context || jsonb_build_object('{READ_WELL}', \
+         COALESCE(context -> '{READ_WELL}', '[]') || to_jsonb($2::text)) WHERE id = $1"
+    ))
+    .bind(run)
+    .bind(server.to_string())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// When the workflow last read each of its connected services, so that its
+/// run can read on from there after a late, skipped or failed one. A run
+/// that failed or got no answer doesn't count.
+async fn last_read(
+    conn: &mut PgConnection,
+    run: &Run,
+    tools: &Toolbox,
+    zone: Tz,
+) -> Result<String, sqlx::Error> {
+    let connected = tools.connected();
+    if run.workflow_id.is_none() || connected.is_empty() {
+        return Ok(String::new());
+    }
+    let mut lines = String::from("\n");
+    for (id, name) in connected {
+        let at: Option<NaiveDateTime> = sqlx::query_scalar(&format!(
+            "SELECT MAX(created_at) FROM ai_runs WHERE workflow_id = $1 AND id <> $2 \
+             AND status = 'done' AND NOT context ? 'replay' AND context -> '{READ_WELL}' ? $3"
+        ))
+        .bind(run.workflow_id)
+        .bind(run.id)
+        .bind(id.to_string())
+        .fetch_one(&mut *conn)
+        .await?;
+        let name = data_text(&name);
+        lines.push_str(&match at {
+            Some(at) => format!(
+                "\nThe last run of this workflow that read {name} started on {}.",
+                zone.from_utc_datetime(&at).format("%A %-d %B %Y, %H:%M")
+            ),
+            None => format!("\nNo earlier run of this workflow has read {name}."),
+        });
+    }
+    Ok(lines)
 }
 
 /// The most tasks [`earlier_results`] lists.
@@ -6870,6 +6934,8 @@ struct Seen {
     /// Where the row says outside text came from, as this process last
     /// wrote it.
     outside_stored: Outside,
+    /// The servers in the row's [`READ_WELL`].
+    read_well: HashSet<Uuid>,
 }
 
 impl Seen {
