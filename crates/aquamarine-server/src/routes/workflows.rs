@@ -6359,11 +6359,13 @@ async fn once_a_project(
         return Ok(());
     }
     // Each project with its note, and whether a run was started for either.
-    // One that failed did nothing, so it holds nothing back.
+    // One that failed did nothing, so it holds nothing back, unless its retry
+    // is still to come.
     let ran = |id: &str| {
         format!(
             "EXISTS (SELECT 1 FROM ai_runs r WHERE r.workflow_id = $3 \
-             AND r.status <> 'failed' AND r.context -> '{CHANGED_NOTES}' ? p.{id}::text)"
+             AND (r.status <> 'failed' OR r.context ? 'retrying') \
+             AND r.context -> '{CHANGED_NOTES}' ? p.{id}::text)"
         )
     };
     let pairs: Vec<(Uuid, Uuid, bool, bool)> = sqlx::query_as(&format!(
