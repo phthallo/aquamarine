@@ -238,8 +238,7 @@ export const RECORDS_IDLE_WAIT = 1000;
 // How many newer saves `savesDone` waits for after the one in flight.
 export const SAVE_PASSES = 4;
 // How long a switch or sign-out waits for the answer to the write being
-// sent. A write still unanswered then is kept and sent again later, which
-// repeats a stretch or a completion the server did take.
+// sent. A write still unanswered then is kept and sent again later.
 export const SEND_WAIT = 10000;
 // Marks a queued write that had to be sealed to be kept and could not be.
 export const WITHHELD = Symbol("withheld");
@@ -258,8 +257,8 @@ export const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 // the server's id once its create flushes. `sealed`: the entry's text, as
 // restored from the snapshot and not yet opened on this device. `uid`: the
 // id a create sends on every attempt, so a retry makes no duplicate.
-// `tried`: a create or a change of a task's notes that was sent at least
-// once, so the server may have it. `refused`: why
+// `tried`: a create, a change of a task's notes or a star that was sent at
+// least once, so the server may have it. `refused`: why
 // the server refused a create; its record stays on this device as a draft,
 // and the create waits until the person tries again or discards it.
 // `at`: when it was queued, which orders the outboxes of several tabs.
@@ -286,7 +285,8 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   // `publish`: whether its public page comes back online; without it, it does
   // unless a restore with `false` left it offline. `unless` as for task.delete.
   | { kind: "page.restore"; id: string; publish?: boolean; unless?: string[] }
-  | { kind: "page.favorite"; id: string }
+  // `on`: whether it is a favorite after this.
+  | { kind: "page.favorite"; id: string; on?: boolean }
   | { kind: "project.create"; id: string; uid: string; attrs: Partial<Project> }
   | { kind: "project.update"; id: string; attrs: Partial<Project> }
   | { kind: "project.archive" | "project.restore"; id: string }
@@ -297,7 +297,8 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "routine.update"; id: string; attrs: RoutineAttrs }
   | { kind: "routine.archive" | "routine.restore" | "routine.delete"; id: string }
   | { kind: "focus.start"; id: string; task_id: string | null; planned_minutes: number; started_at: string }
-  | { kind: "focus.stretch"; id: string; delta: number; if_planned?: number }
+  // `stretch_id`: sent on every attempt, so that the server adds the time once.
+  | { kind: "focus.stretch"; id: string; delta: number; if_planned?: number; stretch_id?: string }
   | { kind: "focus.auto_extend"; id: string; on: boolean }
   | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen | undefined; ended_at: string }
   | { kind: "notification.read"; id: string; read: boolean }

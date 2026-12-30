@@ -131,8 +131,9 @@ export class Live {
         signal: controller.signal
       });
       if (!response.ok || !response.body?.getReader) {
-        // Busy servers answer 429 or 503; anything else won't change soon.
-        if (response.status === 429 || response.status === 503) return this.backoff();
+        // Busy servers answer 429 or 503, and a proxy 502 to 504 while a deploy
+        // replaces the server; anything else won't change soon.
+        if (response.status === 429 || (response.status >= 502 && response.status <= 504)) return this.backoff();
         return UNAVAILABLE_MS;
       }
       const reader = response.body.getReader();
