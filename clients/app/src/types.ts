@@ -1348,7 +1348,7 @@ export type AiBlock =
   | { type: "proposals" }
   | { type: "question"; text: string; options: string[] }
   // `open`: the button opens this screen instead of sending its prompt.
-  | { type: "actions"; items: { label: string; prompt: string; open?: "workflows" }[] }
+  | { type: "actions"; items: { label: string; prompt: string; open?: "workflows"; draft?: WorkflowDraft }[] }
   // The links a capture run puts on words of the user's entry.
   | { type: "journal"; links?: { words: string; record: string }[] }
   // The open tasks that already covered what a capture message asked for.
@@ -1395,6 +1395,18 @@ export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "c
 export type WorkflowStep =
   | { kind: "tool"; tool: string; arguments: Record<string, unknown> }
   | { kind: "ai"; instructions: string };
+
+// What a new workflow's form is filled with (`workflows?draft=`): one start and
+// the instructions from the member's own words, or all that an answer drafted.
+export interface WorkflowDraft {
+  start?: Partial<WorkflowStart>;
+  instructions?: string;
+  name?: string;
+  starts?: WorkflowStart[];
+  // The connected services it needs, with their names from then.
+  services?: { id: string; name: string }[];
+  fetches?: boolean;
+}
 
 // One of the things that start a workflow; any one of them starts it. The
 // fields its kind does not use are null.

@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::agent::data_text;
 use super::browser::suggest;
 use super::workspace::{array, of_workspace, task_agents};
-use super::{reply_check, sign_in_offer};
+use super::{reply_check, sign_in_offer, workflow_draft};
 use crate::routes::extensions::CORE;
 use crate::routes::identity::{kept_id, standing};
 use crate::routes::tasks::{self, Ws};
@@ -47,7 +47,7 @@ const TITLE_LIMIT: usize = 80;
 const REASON_LIMIT: usize = 40;
 /// The screens a `suggest_actions` button can open, by their address in the
 /// app.
-const SCREENS: [&str; 1] = ["workflows"];
+pub(super) const SCREENS: [&str; 1] = ["workflows"];
 
 pub(super) fn definitions() -> [Value; 2] {
     [
@@ -349,6 +349,7 @@ pub(super) fn is_display(name: &str) -> bool {
         || name == START_WORKFLOW
         || name == suggest::SUGGEST_BROWSER_TASK
         || name == sign_in_offer::OFFER_SIGN_IN
+        || name == workflow_draft::DRAFT_WORKFLOW
 }
 
 /// Offered only in capture runs, beside `journal_note`. The app takes the
@@ -1022,7 +1023,8 @@ pub(super) fn link(url: &str, text: &str) -> Option<Value> {
 
 /// Keeps the newest `suggest_actions`, `start_workflow` (with `more` when it
 /// takes the place of another workflow), `suggest_browser_task` and
-/// `offer_sign_in`, at most `LISTS_LIMIT` lists, the newest filing of each
+/// `offer_sign_in`, the newest workflow draft first among the buttons, at most
+/// `LISTS_LIMIT` lists, the newest filing of each
 /// journal entry, one card for each link, and one journal block with the
 /// first link of the same words.
 pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
@@ -1069,6 +1071,19 @@ pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
             })
         {
             block["more"] = json!(true);
+        }
+        if block["type"] == json!("actions") {
+            let drafts = |item: &Value| item.get(workflow_draft::DRAFT).is_some();
+            let earlier = stored.iter().find(|b| b["type"] == block["type"]);
+            let earlier = earlier.map_or_else(Vec::new, |b| array(b.get("items")));
+            let mut items = array(block.get("items"));
+            if items.iter().any(drafts) {
+                items.extend(earlier.into_iter().filter(|item| !drafts(item)));
+            } else if let Some(draft) = earlier.into_iter().find(drafts) {
+                items.insert(0, draft);
+            }
+            items.truncate(ACTIONS_LIMIT);
+            block["items"] = json!(items);
         }
         stored.retain(|b| b["type"] != block["type"]);
     } else if stored

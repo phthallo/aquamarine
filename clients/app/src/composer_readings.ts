@@ -1,5 +1,5 @@
 import type { Store } from "./store";
-import type { CalendarEvent, Parsed, Task, Workflow, WorkflowStart } from "./types";
+import type { AiRun, CalendarEvent, Parsed, Task, Workflow, WorkflowStart } from "./types";
 import { fmtDay } from "./format";
 import { cut } from "./point_context";
 import { describeParsed, readContext, readingsOf, readingsWhole, takeMember, taskLinesOf, workflowsNamed, type IntentEvent, type IntentTask, type Reading } from "./quick_parse";
@@ -252,12 +252,16 @@ function startText(store: Store, s: WorkflowReading["start"] | WorkflowStart) {
 }
 
 // The query that opens the form for a new workflow filled from a reading.
-export const workflowDraftQuery = (w: Partial<WorkflowReading> & { instructions: string }) => `workflows?draft=${encodeURIComponent(JSON.stringify({ start: w.start, instructions: capital(w.instructions) }))}`;
+export const workflowDraftQuery = (w: { start?: WorkflowReading["start"] | undefined; instructions: string }) => `workflows?draft=${encodeURIComponent(JSON.stringify({ start: w.start, instructions: capital(w.instructions) }))}`;
 
-// The same for a request to the AI. One that names no start fills the
-// instructions only.
-export const workflowRequestQuery = (store: Store, asked: string) =>
-  workflowDraftQuery(composerReadings(store, asked, { ai: true, day: null }).workflow ?? { instructions: asked });
+// The same for an answer whose button brings no draft: the start its message
+// names, and as the instructions what the conversation first asked for.
+export function workflowRequestQuery(store: Store, run: AiRun) {
+  const first = [run, ...store.ai.threads.flatMap((t) => t.runs)].find((r) => r.id === run.conversation_id);
+  const read = (asked: string) => composerReadings(store, asked, { ai: true, day: null }).workflow;
+  const from = first && read(first.prompt);
+  return workflowDraftQuery({ start: read(run.prompt)?.start ?? from?.start, instructions: from?.instructions ?? first?.prompt ?? "" });
+}
 
 // The fields of each task the task reading makes.
 export function readTasks(store: Store, r: Tasks, day: string | null): Parsed[] {
