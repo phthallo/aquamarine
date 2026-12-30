@@ -30,7 +30,10 @@ use uuid::Uuid;
 use aquamarine_core::untrusted::invisible;
 
 use super::claims::{self, Told};
-use super::{CONCERNS, HEARD, PAGE_CHARS, Who, arrive, heard, last_of_each, live, refused, shown};
+use super::{
+    CONCERNS, HEARD, PAGE_CHARS, PLACE_LASTS, Who, arrive, heard, last_of_each, live, refused,
+    shown,
+};
 use super::{checks, questions, refuse_encrypted, tell, unheard};
 use crate::auth;
 use crate::{ApiError, AppState, params, time};
@@ -48,6 +51,7 @@ const LOOKS_AGAIN: TimeDelta = TimeDelta::seconds(30);
 
 const MAX_SUBAGENTS: usize = 20;
 const MAX_KIND: usize = 60;
+const MAX_DESCRIPTION: usize = 100;
 const MAX_AGENT_ID: usize = 100;
 /// Subagents are gone this long after the last sign of their session, which
 /// then ended without a word.
@@ -428,7 +432,7 @@ async fn look(
         .execute(&mut *tx)
         .await?;
     let Waiter { row, who, .. } = waiter;
-    sqlx::query(&format!("{STALE} AND w.id = $2"))
+    sqlx::query(&format!("{} AND w.id = $2", stale()))
         .bind(time::now() - SUBAGENTS_LAST)
         .bind(row.id)
         .execute(&mut *tx)
@@ -617,16 +621,23 @@ async fn seen(
 // ---------------------------------------------------------------------------
 // Who waits, and with which subagents
 
-/// Deletes the subagents of sessions that gave no sign since `$1`: no report, no
-/// call and no look.
-const STALE: &str = "DELETE FROM channel_subagents s USING channel_waiters w \
-     WHERE w.id = s.waiter_id AND s.seen_at < $1 AND NOT EXISTS (SELECT 1 FROM channel_places r \
-       JOIN channels c ON c.id = r.channel_id WHERE c.account_id = w.account_id \
-       AND r.reader_id = w.user_id AND r.client = w.client AND r.session = w.session \
-       AND r.used_at > $1)";
+/// That the session of subagent `s` gave a sign since `$1`: a report, a call or a
+/// look.
+const FRESH: &str = "(s.seen_at >= $1 OR EXISTS (SELECT 1 FROM channel_places p \
+       JOIN channels c ON c.id = p.channel_id WHERE c.account_id = w.account_id \
+       AND p.reader_id = w.user_id AND p.client = w.client AND p.session = w.session \
+       AND p.used_at > $1))";
+
+/// Deletes the subagents of the other sessions.
+fn stale() -> String {
+    format!(
+        "DELETE FROM channel_subagents s USING channel_waiters w \
+         WHERE w.id = s.waiter_id AND NOT {FRESH}"
+    )
+}
 
 pub(crate) async fn clear_subagents(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query(STALE)
+    sqlx::query(&stale())
         .bind(time::now() - SUBAGENTS_LAST)
         .execute(pool)
         .await?;
@@ -653,19 +664,19 @@ pub(super) async fn subagents_of(
     .await
 }
 
-/// A name that others wrote, on one line, without what shows nothing.
-fn cleaned(name: &str) -> String {
-    let shows: String = name
+/// Words that others wrote, on one line, without what shows nothing.
+fn cleaned(text: &str, most: usize) -> String {
+    let shows: String = text
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
         .filter(|c| !invisible(*c))
         .collect();
     let words: Vec<&str> = shows.split_whitespace().collect();
-    words.join(" ").chars().take(MAX_KIND).collect()
+    words.join(" ").chars().take(most).collect()
 }
 
 /// `POST /channel_waits/subagents` with `subagents`, all that run now, each with
-/// `id` and `kind`: they take the place of those reported before. All of them,
+/// `id`, `kind` and, from a newer `aq`, `description`: they take the place of those reported before. All of them,
 /// because only one report is kept each second and several start at once.
 async fn subagents(
     State(state): State<AppState>,
@@ -678,13 +689,18 @@ async fn subagents(
         .as_array()
         .ok_or_else(params::bad_request)?;
     let text = |one: &Value, key: &str| one[key].as_str().unwrap_or_default().replace('\0', "");
-    let running: HashMap<String, String> = sent
+    let running: HashMap<String, (String, String)> = sent
         .iter()
-        .map(|one| (text(one, "id"), cleaned(&text(one, "kind"))))
+        .map(|one| {
+            let kind = cleaned(&text(one, "kind"), MAX_KIND);
+            let description = cleaned(&text(one, "description"), MAX_DESCRIPTION);
+            (text(one, "id"), (kind, description))
+        })
         .filter(|(id, _)| !id.is_empty() && id.chars().count() <= MAX_AGENT_ID)
         .take(MAX_SUBAGENTS)
         .collect();
-    let (ids, kinds): (Vec<String>, Vec<String>) = running.into_iter().unzip();
+    let (ids, told): (Vec<String>, Vec<(String, String)>) = running.into_iter().unzip();
+    let (kinds, descriptions): (Vec<String>, Vec<String>) = told.into_iter().unzip();
     let (mut tx, waiter) = begin(&state.pool, &digest).await?;
     if !waiter.writes {
         return Err(ApiError::forbidden(NO_REPORT));
@@ -712,25 +728,26 @@ async fn subagents(
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "INSERT INTO channel_subagents (waiter_id, agent_id, kind, seen_at) \
-         SELECT $1, agent_id, kind, $4 FROM unnest($2::text[], $3::text[]) AS n (agent_id, kind)",
+        "INSERT INTO channel_subagents (waiter_id, agent_id, kind, description, seen_at) \
+         SELECT $1, n.*, $5 FROM unnest($2::text[], $3::text[], $4::text[]) AS n",
     )
     .bind(row.id)
     .bind(&ids)
     .bind(&kinds)
+    .bind(&descriptions)
     .bind(now)
     .execute(&mut *tx)
     .await?;
     let shown: Vec<Option<Uuid>> = sqlx::query_scalar(
         "SELECT c.project_id FROM channel_places r JOIN channels c ON c.id = r.channel_id \
          WHERE c.account_id = $1 AND r.reader_id = $2 AND r.client = $3 AND r.session = $4 \
-         AND r.waits_until > $5",
+         AND r.used_at > $5",
     )
     .bind(row.account_id)
     .bind(who.user)
     .bind(&who.client)
     .bind(&who.session)
-    .bind(now)
+    .bind(now - PLACE_LASTS)
     .fetch_all(&mut *tx)
     .await?;
     for project in shown {
@@ -767,6 +784,35 @@ pub(super) async fn waiting_in(
         .into_iter()
         .map(|(user, client, member, subagents)| {
             json!({ "name": client, "member": member, "user_id": user, "subagents": subagents })
+        })
+        .collect())
+}
+
+/// The subagents that the agents of `channel` run now, whether these wait or not,
+/// for each app of a member that has any.
+pub(super) async fn running_in(
+    conn: &mut PgConnection,
+    channel: Uuid,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let found: Vec<(Uuid, String, Value)> = sqlx::query_as(&format!(
+        "SELECT r.reader_id, r.client, jsonb_agg(jsonb_build_object('kind', s.kind, \
+           'description', s.description) ORDER BY s.waiter_id, s.agent_id) \
+         FROM channel_places r JOIN channels o ON o.id = r.channel_id \
+         JOIN channel_waiters w ON w.account_id = o.account_id AND w.user_id = r.reader_id \
+           AND w.client = r.client AND w.session = r.session \
+         JOIN channel_subagents s ON s.waiter_id = w.id \
+         WHERE r.channel_id = $2 AND r.client <> '' AND {FRESH} \
+         GROUP BY 1, 2 ORDER BY 2, 1 LIMIT $3"
+    ))
+    .bind(time::now() - SUBAGENTS_LAST)
+    .bind(channel)
+    .bind(MAX_WAITING)
+    .fetch_all(conn)
+    .await?;
+    Ok(found
+        .into_iter()
+        .map(|(user, client, subagents)| {
+            json!({ "name": client, "user_id": user, "subagents": subagents })
         })
         .collect())
 }

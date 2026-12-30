@@ -1,8 +1,10 @@
 //! `aq hook`: what the hooks of Claude Code and Codex run. It reads an event on
 //! standard input and finds the waits of its session. When the agent stops, it
 //! looks once for what concerns the agent and has it go on with that. When a
-//! subagent starts or ends, it reports those that run. An agent must never fail or hang because of it, so whatever goes wrong it ends with
-//! exit 0 and without a word, within [`IN_ALL`].
+//! subagent starts or ends, it reports those that run, with what they do when it
+//! hears the calls that start them. An agent must never fail or hang because of
+//! it, so whatever goes wrong it ends with exit 0 and without a word, within
+//! [`IN_ALL`].
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::MetadataExt;
@@ -11,13 +13,14 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use aquamarine_core::api::client::{Api, Client, Method, client_within, secure_url};
+use aquamarine_core::untrusted::invisible;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 
 use crate::frame;
-use crate::subagents::{self, Change};
+use crate::subagents::{self, Call, Change};
 use crate::waits::{self, Saved};
 use crate::wake;
 
@@ -31,6 +34,11 @@ const LOOK: Duration = Duration::from_millis(1_600);
 const MAX_BYTES: usize = 9_000;
 /// An event holds the agent's last message, so it can be long.
 const MAX_INPUT: u64 = 16 * 1024 * 1024;
+/// The tool of Claude Code that starts a subagent, and its name in older versions.
+const STARTS: [&str; 2] = ["Agent", "Task"];
+const MAX_DESCRIPTION: usize = 100;
+/// A word of this length with letters and digits can be a key.
+const SECRET: usize = 20;
 
 /// Both products send these names. All other fields are ignored.
 #[derive(Deserialize)]
@@ -46,6 +54,42 @@ struct Event {
     /// Of a session that starts: "compact" when it only goes on.
     #[serde(default)]
     source: Option<String>,
+    #[serde(default)]
+    tool_name: String,
+    #[serde(default)]
+    tool_use_id: String,
+    #[serde(default)]
+    tool_input: Value,
+    #[serde(default)]
+    tool_response: Value,
+}
+
+/// A subagent's id. A tool's answer can have it without the prefix of an event's.
+fn id_of(id: &str) -> Option<String> {
+    let id = id.strip_prefix("agent-").unwrap_or(id);
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+/// A call's description of its subagent, for members to read: on one line, and
+/// empty when a key may be in it.
+fn described(text: &str) -> String {
+    let shows: String = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !invisible(*c))
+        .collect();
+    let secret = shows
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .any(|word| {
+            word.len() >= SECRET
+                && word.bytes().any(|b| b.is_ascii_digit())
+                && word.bytes().any(|b| b.is_ascii_alphabetic())
+        });
+    if secret {
+        return String::new();
+    }
+    let words: Vec<&str> = shows.split_whitespace().collect();
+    words.join(" ").chars().take(MAX_DESCRIPTION).collect()
 }
 
 pub fn run() -> ExitCode {
@@ -75,7 +119,7 @@ fn hear(began: Instant, at: u64) -> Option<()> {
         .enable_all()
         .build()
         .ok()?;
-    let agent = event.agent_id.filter(|id| !id.is_empty());
+    let agent = event.agent_id.as_deref().and_then(id_of);
     let change = match event.hook_event_name.as_str() {
         // Once for each turn. One with `agent_id` is a subagent's, whom no
         // message is for.
@@ -93,6 +137,23 @@ fn hear(began: Instant, at: u64) -> Option<()> {
             kind: event.agent_type.unwrap_or_default(),
         },
         "SubagentStop" => Change::Ended { id: agent? },
+        // One with `agent_id` is by a subagent that starts another.
+        name @ ("PreToolUse" | "PostToolUse")
+            if STARTS.contains(&event.tool_name.as_str()) && !event.tool_use_id.is_empty() =>
+        {
+            let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+            let answered = name == "PostToolUse";
+            let started = event.tool_response["agentId"].as_str().and_then(id_of);
+            Change::Called {
+                call: Call {
+                    id: event.tool_use_id,
+                    kind: text(&event.tool_input["subagent_type"]),
+                    description: described(&text(&event.tool_input["description"])),
+                    agent: started.filter(|_| answered),
+                },
+                answered,
+            }
+        }
         "SessionEnd" => {
             wake::end(&event.session_id);
             Change::SessionEnded
