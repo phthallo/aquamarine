@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 import { FileText, LayoutTemplate } from "lucide-solid";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -9,12 +9,13 @@ import { attempt } from "../notify";
 import type { Blueprint, Manifest } from "../extensions/manifest";
 import { hostFor } from "../extensions/hosts";
 import { addBlueprint } from "./blueprint";
+import { devTemplates, type DevTemplate } from "./dev_templates";
 import "./importers.css";
 
 // The picker of "New note from template" (screens/templates.tsx loads it).
 
 type Offer = { manifest: Manifest; blueprint: Blueprint };
-type Picked = { template: string } | Offer | null;
+type Picked = { template: string } | { made: DevTemplate } | Offer | null;
 
 // The first template note of a blueprint once it is in the workspace.
 const added = (store: Store, b: Blueprint) => {
@@ -23,18 +24,21 @@ const added = (store: Store, b: Blueprint) => {
 };
 
 // The templates to start a note from, then the templates enabled extensions
-// offer (blueprints with a template note) that are not added yet.
+// offer (blueprints with a template note) that are not added yet, then the
+// Dev agents', which show once the member's agents are read.
 export async function pickTemplate(store: Store): Promise<Picked> {
   const offered = (hostFor(store)?.states() ?? []).flatMap((s) => {
     const blueprints = s.enabled ? (s.manifest.blueprints ?? []).filter((b) => b.notes.some((n) => n.template) && !added(store, b)) : [];
     return blueprints.length ? [{ manifest: s.manifest, blueprints }] : [];
   });
+  const [dev, setDev] = createSignal<DevTemplate[]>();
+  void devTemplates(store).then(setDev);
   return openDialog<Picked>((close) => (
     <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
       <DialogContent class="template-picker">
         <DialogTitle>New note from template</DialogTitle>
-        <Show when={store.templates.length || offered.length} fallback={
-          <EmptyState title="No templates yet">Open a note and choose "Use as template" in its … menu.</EmptyState>
+        <Show when={store.templates.length || offered.length || dev()?.length} fallback={
+          <Show when={dev()}><EmptyState title="No templates yet">Open a note and choose "Use as template" in its … menu.</EmptyState></Show>
         }>
           <DialogDescription>{"{{date}}"} and {"{{title}}"} in a template are filled in.</DialogDescription>
           <Show when={store.templates.length}>
@@ -64,6 +68,21 @@ export async function pickTemplate(store: Store): Promise<Picked> {
               </ul>
             </section>
           )}</For>
+          <Show when={dev()?.length}>
+            <section class="template-group">
+              <h3>Dev</h3>
+              <ul class="template-list">
+                <For each={dev()}>{(made) => (
+                  <li>
+                    <button type="button" onClick={() => close({ made })}>
+                      <LayoutTemplate size={16} aria-hidden="true" />
+                      {made.title}
+                    </button>
+                  </li>
+                )}</For>
+              </ul>
+            </section>
+          </Show>
         </Show>
         <div class="form-actions">
           <Button variant="outline" onClick={() => close(null)}>Cancel</Button>
@@ -78,6 +97,7 @@ export async function pickTemplate(store: Store): Promise<Picked> {
 export async function newFromTemplate(store: Store, nav: Pick<Nav, "page">) {
   const picked = await pickTemplate(store);
   if (!picked) return;
+  if ("made" in picked) return void nav.page(store.createPage(picked.made.title, picked.made.body).id);
   await attempt(async () => {
     let id = "template" in picked ? picked.template : null;
     if (!("template" in picked)) {
