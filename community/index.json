@@ -22,9 +22,9 @@
     "name": "People",
     "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.23.0",
+    "version": "2.23.1",
     "url": "people/",
-    "sha256": "02ea6e0e201e6451bcc35484b5d32494d7381006fc607fb3e6822af2fbfe1262"
+    "sha256": "e117fda658e274da0f4be1678e198ec758b188c18f7fd3311ce01b1ba0f9a987"
   },
   {
     "id": "personal",
@@ -40,9 +40,9 @@
     "name": "Subscriptions",
     "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
     "author": "Aquamarine",
-    "version": "1.9.6",
+    "version": "1.9.7",
     "url": "subscriptions/",
-    "sha256": "8be96bb50d5a88911d97f1680c5eccf277d1ecfc48f428a36e3b6589cfb83882"
+    "sha256": "74ea2d3f622cad7b51634e90eaf448cd382c131161b6d5ba05aef60b59a7ea30"
   },
   {
     "id": "highlights",
@@ -59,9 +59,9 @@
     "name": "Study",
     "description": "A Study tab with your courses and your flashcards: each deadline as a task and each timed exam on your calendar, the score you need for your target grade, and cards from lines in your notes written as question :: answer, or pasted from an Anki export, reviewed on a spaced schedule (FSRS).",
     "author": "Aquamarine",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "url": "study/",
-    "sha256": "0a47ffc4658ab113330d0ac97c445b5d6d63c93642ef9da3106947b65352424f"
+    "sha256": "0845a58bda26ac47e39071cca7b9d33719f77973c6ad9f2b95cb46c35382545d"
   },
   {
     "id": "flashcards",
