@@ -2,7 +2,7 @@ import { batch, createEffect, createMemo, createResource, createSignal, For, on,
 import { unwrap } from "solid-js/store";
 import type { Store } from "../../store";
 import { keptEdits } from "../../kept_edits";
-import type { AiAction, AiRun, AiServer, AiService, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowStep, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
+import type { AiAction, AiRun, AiServer, AiService, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowDraft, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowStep, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
 import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { moreOf, MoreSteps, readMore, refusedStep, StepError, type MoreStep, type StepProblem } from "./workflow_steps";
@@ -157,7 +157,7 @@ function ranOnText(on: RanOn | null | undefined, thisSession: string | null) {
 // start the server accepts; one that names none accepts only "manual".
 // `automate`: "task:<id>" or "note:<id>", to open a new workflow that starts
 // when that record, or the project or folder it is in, changes. `draft`:
-// `{ start, instructions }` as JSON, the composer's Workflow reading.
+// a WorkflowDraft as JSON.
 // `bindAdd` gives the page the function its "New workflow" button calls, and
 // `bindOpen` the one that opens a workflow named on another tab, at the
 // changes that wait in `run` when it is given.
@@ -355,6 +355,8 @@ export function Workflows(props: {
   const usesAi = () => !allTools();
   const [fetches, setFetches] = createSignal(false);
   const [servers, setServers] = createSignal<string[]>([]);
+  // The services a draft named that the member no longer has.
+  const [goneServers, setGoneServers] = createSignal<string[]>([]);
   // Which switches each listed service has, read once a listed one is ticked.
   const [services, setServices] = createSignal<AiService[] | null>(null);
   let servicesAsked = false;
@@ -470,7 +472,7 @@ export function Workflows(props: {
   // Edits outlast the screen: it is drawn anew each time the member comes to
   // it. `from` is what the form was filled with, so only what the member
   // changed goes back over a workflow that changed since.
-  interface Edits { from: string; now: string; draft: BlocksDraft; newsStep: NewsStep }
+  interface Edits { from: string; now: string; draft: BlocksDraft; newsStep: NewsStep; goneServers: string[] }
   const kept = keptEdits<Edits>(props.store, "workflow");
   // What a new workflow was started from, by the words `add` takes; "" for nothing.
   const [source, setSource] = createSignal("");
@@ -484,7 +486,7 @@ export function Workflows(props: {
   createEffect(() => {
     if (!formOpen()) return;
     const now = formState();
-    kept.set(record(), now === filled() ? null : { from: filled(), now, draft: structuredClone(unwrap(draft)), newsStep });
+    kept.set(record(), now === filled() ? null : { from: filled(), now, draft: structuredClone(unwrap(draft)), newsStep, goneServers: goneServers() });
   });
   // The edits put back since the form was filled, until its tools have loaded.
   let restored: Edits | null = null;
@@ -513,6 +515,7 @@ export function Workflows(props: {
     });
     restored = edits;
     newsStep = edits.newsStep;
+    setGoneServers(edits.goneServers);
     return true;
   }
   // Counts the forms filled, so a save's answer can tell whether its own is still open.
@@ -529,6 +532,7 @@ export function Workflows(props: {
       const reads = saved?.kind === "tool" && saved.tool === WHATS_NEW ? saved : null;
       setFirst(reads ? "news" : (saved ? saved.kind === "tool" : w?.tool) ? "tool" : "ai");
       setSources(reads ? cardsOf(reads.arguments) : null);
+      setGoneServers([]);
       newsStep = reads ? "own" : null;
       clearRefusal();
       setMore(moreOf(saved ? w!.steps : null, tools()));
@@ -652,27 +656,35 @@ export function Workflows(props: {
       });
     });
   });
-  // The composer's reading: its start, and the rest of the words as the
-  // instructions and, cut to 80 characters, the name. A request to the AI may
-  // have no start.
+  // A new workflow filled from words: the composer's reading or a request to
+  // the AI, with one start at most and named after its instructions, or the
+  // whole draft of an answer.
   let drafted = false;
   createEffect(() => {
     if (drafted || !loaded() || !props.draft) return;
     drafted = true;
-    let read: { start?: Partial<WorkflowStart>; instructions?: string } | null = null;
+    let read: WorkflowDraft | null = null;
     try { read = JSON.parse(props.draft); } catch { return; }
-    const text = typeof read?.instructions === "string" ? read.instructions.trim() : "";
-    const s = read?.start;
-    if (!text || (s && !["schedule", "interval", "change"].includes(String(s.kind)))) return;
-    const starts: WorkflowStart[] = s ? [{
+    if (!read || typeof read !== "object") return;
+    const text = typeof read.instructions === "string" ? read.instructions.trim() : "";
+    const s = read.start;
+    if (s && !["schedule", "interval", "change"].includes(String(s.kind))) return;
+    const starts: WorkflowStart[] = Array.isArray(read.starts) ? read.starts : s ? [{
       kind: s.kind!, days: s.kind === "schedule" ? s.days ?? "daily" : null, run_at: s.kind === "schedule" ? s.run_at ?? "09:00" : null,
       every_hours: s.kind === "interval" ? s.every_hours ?? 24 : null, on_record: s.kind === "change" ? s.on_record ?? null : null, on_action: s.kind === "change" ? s.on_action ?? null : null
     }] : [];
+    const services = Array.isArray(read.services) ? read.services : [];
+    const has = (service: { id: string }) => props.servers.some((own) => own.id === service.id);
     untrack(() => {
       if (!add(`draft:${props.draft}`)) batch(() => {
-        setName(text.slice(0, 80));
+        setName(String(read.name ?? text).slice(0, 80));
+        // Also with AI off, so that the words show.
+        if (text) setFirst("ai");
         setInstructions(text);
         setDraft(draftOf({ starts, conditions: null }));
+        setServers(services.filter(has).map((service) => service.id));
+        setGoneServers(services.filter((service) => !has(service)).map((service) => service.name));
+        setFetches(read.fetches === true);
       });
     });
   });
@@ -1364,7 +1376,7 @@ export function Workflows(props: {
           </div>
           <Show when={news()}><SourceCards cards={cards()} setCards={(cards) => { setSources(cards); clearRefusal(); }} servers={props.servers} problem={refused()?.at ? refused() : null} /></Show>
           <Show when={first() === "ai"}>
-            <textarea class="instructions" aria-label="Instructions" placeholder="What should it do? For example: list today's tasks in today's daily note." rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
+            <textarea class="instructions field-sizing-content min-h-[7lh]" aria-label="Instructions" placeholder="What should it do? For example: list today's tasks in today's daily note." rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
           </Show>
           <Show when={fixed()}>
             {/* The description sits outside the label, so it is not read as the select's name. */}
@@ -1427,6 +1439,7 @@ export function Workflows(props: {
                   <Show when={!outboundLocked() && servers().includes(s.id)}><ServerUnreadable server={s} services={services()} /></Show>
                   </>
                 )}</For>
+                <Show when={goneServers().length}><div class="hint">{listed(goneServers())} {goneServers().length > 1 ? "are" : "is"} no longer connected.</div></Show>
               </div>
               <Show when={outboundLocked()}><div class="hint">{runsOnDevice() && !copy() && !granting() ? "Off while it runs on this device." : "Off while it reads encrypted data."}</div></Show>
             </div>

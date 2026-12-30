@@ -561,7 +561,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <Show when={props.latest}>
             <div class="ai-next" role="group" aria-label="Next steps">
               <For each={(block() as Extract<AiBlock, { type: "actions" }>).items}>{(item) => (
-                <Chip size="md" class="ai-chip" title={!item.open && item.prompt !== item.label ? item.prompt : undefined} onClick={() => (item.open === "workflows" ? props.nav.go(workflowRequestQuery(props.store, props.run.prompt)) : item.open ? props.nav.go(item.open) : props.send(item.prompt))}>{item.label}</Chip>
+                <Chip size="md" class="ai-chip" title={!item.open && item.prompt !== item.label ? item.prompt : undefined} onClick={() => (item.open === "workflows" ? props.nav.go(item.draft ? `workflows?draft=${encodeURIComponent(JSON.stringify(item.draft))}` : workflowRequestQuery(props.store, props.run)) : item.open ? props.nav.go(item.open) : props.send(item.prompt))}>{item.label}</Chip>
               )}</For>
             </div>
           </Show>
