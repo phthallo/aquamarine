@@ -261,6 +261,9 @@ export class Api {
     return e instanceof ApiError && !e.data && [0, 502, 503, 504].includes(e.status)
       && Date.now() - Math.min(since, Api.downSince || since) < Api.gap && globalThis.navigator?.onLine !== false;
   }
+  // Whether a server answers now, for a request that got no answer: a proxy
+  // can hold it for the server that a deploy replaced.
+  answers() { return this.send("GET", "/server", { timeout: 3000 }).then(() => true, () => false); }
   pause() { return new Promise<void>((resolve) => setTimeout(resolve, 1000 + Math.random() * 500)); }
 
   // Sends a read again while a deploy replaces the server. The first try gives

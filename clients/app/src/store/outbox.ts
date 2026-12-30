@@ -226,6 +226,7 @@ export abstract class StoreOutbox extends StoreSync {
     if (this.outbox.some((e) => e.refused === KEY_WAIT)) await this.releaseKeyWaits();
     const asked = new Set<Entry>();
     const firstSent = new Map<Entry, number>();
+    const held = new Set<Entry>();
     while (!this.stale(generation) && !this._flushHalted) {
       const stray = this.strays().find((e) => !asked.has(e));
       if (stray) {
@@ -278,6 +279,11 @@ export abstract class StoreOutbox extends StoreSync {
         if (this.api.inGap(e, firstSent.get(entry)!)) {
           await this.api.pause();
           continue;
+        }
+        if (e.status === 0 && !held.has(entry) && Api.gap) {
+          held.add(entry);
+          if (await this.api.answers()) continue;
+          if (this.stale(generation)) return;
         }
         // Another device turned on end-to-end encryption since this one
         // last looked: read the keys again and seal the write this time.
