@@ -6,7 +6,8 @@ import { dayLabel, fmtMinutes as minutes, isoDate, localDay, MONTHS_LONG } from 
 import { openBlockers, taskMeta } from "./task_meta";
 import { columnOf, isClosed, isWontDo } from "../task_status";
 import { moveToDay, SETTLE_MS, tagChipClass, taskDay } from "./task_day";
-import { ProjectName, TaskMetaLine, type MetaItem } from "./task_meta_line";
+import { ProjectName, RowEnd, TaskMetaLine, type MetaItem } from "./task_meta_line";
+import { SourceLine } from "~/ui/source-line";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Stepper } from "~/ui/stepper";
@@ -41,6 +42,8 @@ export const BOX_VIEWS: string[] = ["matrix", "kanban", "grid", "planner", "skyl
 export type Patch = Partial<Task>;
 
 export interface ViewOptions {
+  // For what a task was made from (ui/source-line.tsx).
+  store?: Store;
   today?: string | undefined;
   timezone?: string;
   anchor?: string | null;
@@ -82,6 +85,7 @@ export interface ViewOptions {
 }
 
 interface Ctx {
+  store: Store | undefined;
   view: ViewId;
   tz: string | undefined;
   today: string;
@@ -156,6 +160,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
     const tz = validTimezone(props.timezone);
     const today = props.today || dayOf(new Date(), tz);
     return {
+      store: props.store,
       view: id(),
       tz,
       today,
@@ -671,12 +676,14 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
           <span class="vtext">{task().title}</span>
           <Show when={priority() >= 2}><span class={priority() === 3 ? "prio p3" : "prio"}>{"!".repeat(priority() - 1)}</span></Show>
         </button>
+        <Show when={!compact}><SourceLine store={ctx().store} source={task().source} open={!line()} /></Show>
         <Show when={line()} fallback={<Show when={meta().length}><div class="vmeta">{meta()}</div></Show>}>
           {(parts) => <TaskMetaLine class="vmeta" parts={parts()} maxTags={1} />}
         </Show>
         <Show when={!compact && ctx().cardExtra}><div class="vextra" onClick={(e) => e.stopPropagation()}>{ctx().cardExtra!(task())}</div></Show>
         {ctx().cardNotice?.(task())}
       </div>
+      <Show when={line()}>{(parts) => <RowEnd store={ctx().store} parts={parts()} source={task().source} />}</Show>
     </div>
   );
 }

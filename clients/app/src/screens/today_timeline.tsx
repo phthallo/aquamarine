@@ -43,6 +43,7 @@ import { nearestDuration } from "../task_choices";
 import { isTyping, overlayOpen } from "../keys";
 import { fetchBestHours, type BestHours } from "../best_hours";
 import { slippedTasks } from "../views/slipped";
+import { SourceLine } from "~/ui/source-line";
 
 export const HOUR = 3_600_000;
 
@@ -665,6 +666,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <span class="tl-title">{row.title}</span>
             <TimePassed store={props.store} action={row.action} />
             <Decide store={props.store} action={row.action} icons />
+            <SourceLine store={props.store} source={row.action.source} open />
           </li>
         ) : (
           <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} band={bandOf().get(row)} running={row.at <= now() && rowEnd(row as Row) > now()} />}>
@@ -676,12 +678,12 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               const label = () => missed() ? `Missed, ${span()}` : `Now, until ${clock(end(), tf(), tz())}`;
               const [moving, setMoving] = createSignal(false);
               return (
-              <li class="tl-row now" data-band={bandOf().get(row)} data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}</time><i />
+              <li class="tl-row now" data-band={bandOf().get(row)} data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}<small>to {clock(end(), tf(), tz())}</small></time><i />
                 <div class="tl-now" role="group" aria-label={label()}>
-                  <span class="tl-now-when">{label()}</span>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
+                  <span class="tl-ends" data-missed={missed() ? "" : undefined}>{missed() ? label() : `Until ${clock(end(), tf(), tz())}`}</span>
+                  <SourceLine store={props.store} source={r().task.source} open whole />
                   <div class="tl-meta">
-                    <span class="tl-until">{missed() ? label() : `Until ${clock(end(), tf(), tz())}`}</span>
                     <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
                     <Show when={blockedMeta(r().task, (id) => store().tasks.get(id))}>{(text) => <span>{text()}</span>}</Show>
                     <Show when={workingMeta(r().task.id)}>{(text) => <span>{text()}</span>}</Show>
@@ -759,17 +761,20 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "mi
       <Match when={props.row.kind === "done" && props.row}>{(r) => (
         <li class="tl-row done" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button>
-          <span class="sr-only">done</span></li>
+          <span class="sr-only">done</span>
+          <SourceLine store={props.store} source={r().task.source} open /></li>
       )}</Match>
       <Match when={props.row.kind === "missed" && props.row}>{(r) => (
         <li class="tl-row missed" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button>
-          <small>not done</small></li>
+          <small>not done</small>
+          <SourceLine store={props.store} source={r().task.source} open /></li>
       )}</Match>
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
         <li class="tl-row planned" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
           <small>{lengthAndBlockers(store(), r().task, r().minutes)}</small>
+          <SourceLine store={props.store} source={r().task.source} open />
           <DraftNotice store={props.store} id={r().task.id} /></li>
       )}</Match>
       <Match when={props.row.kind === "event" && props.row}>{(r) => {
@@ -881,6 +886,7 @@ function FreeTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
       <ScheduleMenu store={props.store} task={props.task} date={props.date} gaps={props.gaps} now={props.now} tick={props.tick} open={open()} setOpen={setOpen} done="Added to the timeline"
         first={props.doNow && { label: "Do now", run: doNow }}
         trigger={<PopoverTrigger as={IconButton} class="tl-add" label={`Add ${props.task.title} to the timeline`} title="Add to timeline"><CalendarPlus size={16} /></PopoverTrigger>} />
+      <SourceLine store={props.store} source={props.task.source} open />
       <DraftNotice store={props.store} id={props.task.id} />
     </div>
   );

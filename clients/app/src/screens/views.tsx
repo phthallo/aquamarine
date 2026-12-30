@@ -353,6 +353,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         drawProposed={drawProposed}
         filtered={filterActive(filter())}
         project={filter().project_id ? String(filter().project_id) : undefined}
+        store={props.store}
         today={store().today?.date}
         timezone={store().pref("timezone")}
         anchor={anchor()}

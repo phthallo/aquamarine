@@ -3,7 +3,7 @@ import type { Task } from "./types";
 const RESTORED_FIELDS = [
   "title", "position", "project_id", "page_id", "source_anchor", "tags", "notes", "location", "category", "record_refs", "priority",
   "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion", "reminder_minutes",
-  "snoozed_until", "blocked_by"
+  "snoozed_until", "blocked_by", "source"
 ] as const satisfies readonly (keyof Task)[];
 
 // The fields of a new task that an edit since would show in. The position

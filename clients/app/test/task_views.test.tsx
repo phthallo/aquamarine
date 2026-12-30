@@ -81,10 +81,10 @@ describe("moves", () => {
     // Under the Tomorrow heading a card keeps only its time.
     const node = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Asia/Tokyo" });
     expect(q(node, ".vgroup h2").firstChild!.textContent).toBe("Tomorrow");
-    expect(q(node, ".vmeta span").textContent).toBe("08:30");
+    expect(q(node, ".row-end span").textContent).toBe("08:30");
     // Under the Today heading a card keeps only its time.
     const today = renderTaskView("list", [t], { today: "2026-11-04", timezone: "Asia/Tokyo" });
-    expect(q(today, ".vmeta span").textContent).toBe("08:30");
+    expect(q(today, ".row-end span").textContent).toBe("08:30");
     const fallback = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Nowhere/Nope", timeFormat: "12h" });
     expect(q(fallback, ".vcard .vtitle").textContent).toBe("Task");
   });

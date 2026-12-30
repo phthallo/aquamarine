@@ -2,6 +2,31 @@
 // left to the index signature.
 import type { Level } from "./workflow_levels";
 
+// What a task was made from, as the server read it from the service or the
+// extension gave it (`TaskSource` in aquamarine-core). Every text is somebody
+// else's: shown as plain text only.
+export interface TaskSource {
+  // A listed service's key, such as "slack".
+  service?: string;
+  extension?: string;
+  name: string;
+  url?: string;
+  person?: string;
+  person_id?: string;
+  person_unconfirmed?: boolean;
+  place?: string;
+  kind?: "pull_request" | "issue";
+  number?: number;
+  subject?: string;
+  // A time in UTC, or a day as YYYY-MM-DD; `date_kind` says of what.
+  date?: string;
+  date_kind?: string;
+  channel_id?: string;
+  message_ts?: string;
+  thread_id?: string;
+  record_id?: string;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -20,6 +45,7 @@ export interface Task {
   created_by_kind?: "client" | "workflow" | null;
   // The extension whose own token made the task.
   extension_id?: string | null;
+  source?: TaskSource | null | undefined;
   subtasks_done?: number;
   subtasks_total?: number;
   tags: string[];
@@ -994,6 +1020,8 @@ export interface AiAction {
   unconfirmed_at?: string;
   // The record the change made or changed, once accepted.
   result?: { id?: string; link?: string | null } | null;
+  // What the task it makes is from.
+  source?: TaskSource;
   // Set when the change sends a message to another person.
   reply?: AiReply;
   // The earlier changes of the same run whose records this one uses

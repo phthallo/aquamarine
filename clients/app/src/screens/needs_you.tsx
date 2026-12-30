@@ -59,6 +59,7 @@ import { ActionArgs, askedLine, hasDetails } from "./ai_args";
 import { MoreMenu } from "./settings/row";
 
 import "../styles/needs_you.css";
+import { SourceLine } from "~/ui/source-line";
 
 // Beside the timeline: the gap between cards and the padding of their box
 // (needs_you.css, today.css), the note's heading with its gap, and the height
@@ -1039,7 +1040,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   const refused = (a: AiAction) => (store(), props.store.ai.bulks.get(bulkKey)?.failed.find((f) => f.action.id === a.id)?.error);
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
-  const rows = () => here().length > 1 || (there().length > 0 && here().length > 0) || burst() || !!refused(first()) || !!first().booking || ["workflows_tune", "notes_add_results", TOOL_OFFER].includes(first().tool) || told(actions()[0]) || sent(actions()[0]) || timePassed(props.store, actions()[0], now());
+  const rows = () => here().length > 1 || (there().length > 0 && here().length > 0) || burst() || !!refused(first()) || !!first().booking || ["workflows_tune", "notes_add_results", TOOL_OFFER].includes(first().tool) || told(actions()[0]) || sent(actions()[0]) || !!first().source || timePassed(props.store, actions()[0], now());
   const whyLink = () => (
     <Show when={explains()}>
       <Show when={first().run_id}>
@@ -1059,6 +1060,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
         item={(a, tick) => (
           <li class="needs-change" data-status={a.status}>{tick}
             <span class="needs-change-text">{(props.actions.length > 1 || burst()) && !a.memory ? changeLine(props.store, a) : null}
+              <SourceLine store={props.store} source={a.source} open />
               <Show when={refused(a)}>{(why) => <span class="wait-reason">{why()}</span>}</Show>
               <TimePassed store={props.store} action={a} />
               <Show when={told(a) && heldReason(a)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
@@ -1116,7 +1118,7 @@ function TalkRow(props: { store: Store; action: AiAction; first: boolean }) {
   const place = createPlace(CARD, card, () => [props.action.id], () => focusCard(card()!));
   return (
     <div class="needs-card needs-small" data-need tabindex="-1" ref={(el) => { keyed(cardKey.changes([props.action]))(el); setCard(el); }}>
-      <span class="needs-text">{summaryText(props.action)}</span>
+      <span class="needs-text">{summaryText(props.action)}<SourceLine store={props.store} source={props.action.source} open /></span>
       <Show when={!place.elsewhere(props.action.id)} fallback={<Leads place={place} actions={[props.action]} />}>
       <Button variant={props.first && !needs.compact() ? "default" : "outline"} size="sm" data-key="a" onClick={() => void needs.accept(`needs:${props.action.id}`, [props.action])}>Add</Button>
       <Dismiss label={summaryText(props.action)} onClick={() => void needs.dismissSet([props.action], summaryText(props.action))} />

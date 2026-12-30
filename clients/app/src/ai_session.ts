@@ -1369,7 +1369,8 @@ export function pendingTask(action: AiAction): Task {
     priority: typeof a.priority === "number" ? a.priority : 0,
     project_id: str(a.project_id),
     page_id: str(a.page_id),
-    parent_id: str(a.parent_id)
+    parent_id: str(a.parent_id),
+    source: action.source
   };
 }
 

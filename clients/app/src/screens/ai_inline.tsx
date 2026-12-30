@@ -18,6 +18,7 @@ import { compose, diffText, hunks, type Part } from "../text_diff";
 import { marks } from "./ai_marks";
 import { createPlace, drawsIn, flash, isDrawn, PlaceProvider, ROW, usePlaced, type Place } from "../one_place";
 import { Leads } from "../one_place_links";
+import { SourceLine } from "~/ui/source-line";
 
 export { hovered, marks, setHovered } from "./ai_marks";
 
@@ -243,6 +244,7 @@ export function PendingTaskRow(props: { store: Store; action: AiAction; showTime
         <span class="check-btn ai-ghost" aria-hidden="true" />
         <div class="body">
           <span class="title">{task().title}</span>
+          <SourceLine store={props.store} source={task().source} open />
           <For each={changeDetail(store(), props.action, props.showTime ? ["scheduled_at"] : [])}>{(line) => <div class="meta">{line}</div>}</For>
         </div>
       </>

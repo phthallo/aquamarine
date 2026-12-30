@@ -156,6 +156,8 @@ After any of these the user is back on the screen they were on, with the task as
 
 **Containers.** The Project field moves the task into a project. The Note field links a note.
 
+**What the task came from** is under the title of the sheet, with its arrow ([task views](task-views.md)). It can't be edited. Undo of a deleted task and of a merge put it back; the next one of a repeating task has none, since it isn't about that message again.
+
 **Archived and locked state.** Archived projects are not offered in the Project field. A task already in one keeps it until changed.
 
 **Workspace folder.** On the desktop app the task's line in `Tasks/Unscheduled.md`, `Tasks/Planned.md` or `Tasks/Done.md` follows the saved values after the next sync ([workspace folder](../workspace-folder/workspace-folder.md)).
