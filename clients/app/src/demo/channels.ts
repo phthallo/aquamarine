@@ -132,7 +132,8 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
   const { messages } = channel;
   if (part === "people") {
     const recent = [...messages].reverse().map((m) => m.author).filter((a, n, all) => all.findIndex((b) => b.name === a.name) === n);
-    return ok({ mention: [MARA, CLAUDE, CODEX, GEMINI].map((a) => ({ name: a.name, user_id: a.user_id, member: a.member ?? null })), recent });
+    return ok({ mention: [MARA, CLAUDE, CODEX, GEMINI].map((a) => ({ name: a.name, user_id: a.user_id, member: a.member ?? null })), recent,
+      waiting: key === "general" ? [] : [{ name: CLAUDE.name, member: CLAUDE.member!, user_id: YOU, subagents: ["Explore", "reviewer"] }] });
   }
   if (part === "read") {
     channel.read_to = Math.max(channel.read_to, Number(body.number) || 0);

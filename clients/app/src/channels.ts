@@ -16,6 +16,8 @@ export const MAX_CHARS = 8000;
 const ASK_MS = 15_000;
 // After a long break the newest messages load instead of all the missed ones.
 const MISSED_PAGES = 4;
+// Asks this often whether an agent still waits, as nothing says that it stopped.
+const WAITS_MS = 45_000;
 
 // `id`: the project's, or "general".
 export interface Channel { id: string; project_id: string | null; name: string; on: boolean; read_only: boolean; last_number: number; unread: number }
@@ -46,7 +48,11 @@ export type Reply = { choice: number } | { text: string } | { dismiss: true };
 // question was asked.
 export interface Refused { reply: Reply; why?: string; changes?: TaskChange[]; seen?: string }
 export interface Mentionable { name: string; user_id: string; member: string | null }
-export interface People { mention: Mentionable[]; recent: Author[] }
+// An agent that waits now, and the kinds of the subagents it runs. Several can be
+// of one kind, and a kind can be empty.
+export interface WaitingAgent { name: string; member: string; user_id: string; subagents: string[] }
+// `waiting`: not from an older server.
+export interface People { mention: Mentionable[]; recent: Author[]; waiting?: WaitingAgent[] }
 // A message whose thread has replies that the member hasn't read, and the numbers
 // of the first and the last of them.
 export interface Waiting { id: string; number: number; first: number; last: number }
@@ -191,6 +197,7 @@ export class Channels {
   readonly refused = createSignal<string | null>(null);
   private logs = new Map<string, Log>();
   private people = new Map<string, Signal<People | null>>();
+  private asksAgain = new Map<string, ReturnType<typeof setTimeout>>();
   // Each with a way to set it that isn't a change by this window.
   private drafts = new Map<string, { draft: Signal<string>; put: (text: string) => void }>();
   private unsent = new Map<string, Signal<Unsent[]>>();
@@ -387,7 +394,11 @@ export class Channels {
 
   private async askPeople(channel: string) {
     const found = await this.store.api.get<People>(`/channels/${channel}/people`).catch(() => null);
-    if (found && !this.store.stale(this.generation)) this.people.get(channel)![1](found);
+    if (this.store.stale(this.generation)) return;
+    const [now, set] = this.people.get(channel)!;
+    if (found) set(found);
+    clearTimeout(this.asksAgain.get(channel));
+    if (untrack(now)?.waiting?.length) this.asksAgain.set(channel, setTimeout(() => { if (this.watchers) void this.askPeople(channel); }, WAITS_MS));
   }
 
   // What is typed for a channel, or for one of its threads.

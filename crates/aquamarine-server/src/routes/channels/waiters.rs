@@ -1,8 +1,9 @@
 //! `aq wait`: an agent's command line that ends when something concerns the
 //! agent, for as long as one MCP call can't last. The agent asks `channel_wait`
 //! for the command, whose code `aq` trades for a key, once. The key hears what
-//! the agent's session would hear and does nothing else: no other route knows
-//! it, and each look asks again whether the agent may still read.
+//! the agent's session would hear, says which subagents it runs, and does nothing
+//! else: no other route knows it, and each look asks again whether the agent may
+//! still read.
 //!
 //! What a look answers counts as heard only when `aq` says it printed it, and
 //! the server keeps what that was, so `aq` can't mark anything else.
@@ -21,10 +22,12 @@ use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use uuid::Uuid;
+
+use aquamarine_core::untrusted::invisible;
 
 use super::claims::{self, Told};
 use super::{CONCERNS, HEARD, PAGE_CHARS, Who, arrive, heard, last_of_each, live, refused, shown};
@@ -39,6 +42,19 @@ const SESSION_WAITS: usize = 2;
 const USER_WAITS: usize = 50;
 const ACCOUNT_WAITS: usize = 100;
 
+/// After its last look an agent still counts as waiting for this long, as `aq`
+/// looks again at once and an agent that waits over MCP soon does.
+const LOOKS_AGAIN: TimeDelta = TimeDelta::seconds(30);
+
+const MAX_SUBAGENTS: usize = 20;
+const MAX_KIND: usize = 60;
+const MAX_AGENT_ID: usize = 100;
+/// Subagents are gone this long after the last sign of their session, which
+/// then ended without a word.
+const SUBAGENTS_LAST: TimeDelta = TimeDelta::minutes(30);
+/// The most agents that a channel says are waiting.
+const MAX_WAITING: i64 = 20;
+
 const CODE_LASTS: TimeDelta = TimeDelta::minutes(10);
 /// After this many wakes in a row by agents only, a member has to write or a
 /// task to change before the next. Outside a thread nothing else stops two
@@ -49,6 +65,7 @@ const BAD_CODE: &str = "This code was used already, or is older than 10 minutes.
 const OVER: &str = "This wait is over: the agent was signed out, its member left the workspace, \
      or a newer aq wait took its place.";
 const NO_TASKS: &str = "This wait is over: the agent may not read tasks and channels any more.";
+const NO_REPORT: &str = "The agent may not change tasks, so it can't say which subagents it runs.";
 const NOTHING: &str = "There is nothing to wait for: no channel that you use is on, and you have \
      no claimed task.";
 
@@ -57,6 +74,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/channel_waits", post(trade))
         .route("/channel_waits/look", post(look))
         .route("/channel_waits/seen", post(seen))
+        .route("/channel_waits/subagents", post(subagents))
 }
 
 // ---------------------------------------------------------------------------
@@ -128,6 +146,8 @@ pub(crate) struct Wait {
     news: live::News,
     closing: watch::Receiver<bool>,
     ends: Instant,
+    /// When its agent no longer counts as waiting, unless it looks again.
+    pub(crate) until: NaiveDateTime,
     _slot: Slot,
 }
 
@@ -146,6 +166,7 @@ impl Wait {
             news: live::News::listen(pool),
             closing: live::closing(pool),
             ends: Instant::now() + Duration::from_secs(seconds.unsigned_abs()),
+            until: time::now() + TimeDelta::seconds(seconds) + LOOKS_AGAIN,
         })
     }
 
@@ -256,6 +277,11 @@ async fn trade(
     let Some((id, account)) = traded else {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, BAD_CODE));
     };
+    // Of the agent session that had the key before.
+    sqlx::query("DELETE FROM channel_subagents WHERE waiter_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     // The wait that had the key before looks now, and ends.
     tell(&mut tx, account, None).await?;
     tx.commit().await?;
@@ -279,6 +305,8 @@ struct Waiter {
     row: Row,
     who: Who,
     zone: Tz,
+    /// Whether its agent may change tasks.
+    writes: bool,
 }
 
 /// The digest of the key that a request carries.
@@ -341,7 +369,14 @@ async fn begin(
         reads_tasks: true,
     };
     let zone = time::zone_of(&row.preferences);
-    Ok((tx, Waiter { row, who, zone }))
+    let writes = session.allows("write:tasks");
+    let waiter = Waiter {
+        row,
+        who,
+        zone,
+        writes,
+    };
+    Ok((tx, waiter))
 }
 
 // ---------------------------------------------------------------------------
@@ -377,10 +412,26 @@ async fn look(
         .bind(time::now() - TimeDelta::hours(1))
         .execute(&mut *tx)
         .await?;
-    arrive(&mut tx, waiter.row.account_id, &waiter.who).await?;
+    let Waiter { row, who, .. } = waiter;
+    sqlx::query(&format!("{STALE} AND w.id = $2"))
+        .bind(time::now() - SUBAGENTS_LAST)
+        .bind(row.id)
+        .execute(&mut *tx)
+        .await?;
+    arrive(&mut tx, row.account_id, &who).await?;
+    // One that looks once doesn't wait.
+    let waits = seconds != Some(0);
+    if waits {
+        super::waits(&mut tx, row.account_id, &who, Some(wait.until)).await?;
+    }
     tx.commit().await?;
     loop {
         let (answer, something) = look_once(pool, &digest).await?;
+        if something && waits {
+            let mut tx = pool.begin().await?;
+            super::waits(&mut tx, row.account_id, &who, None).await?;
+            tx.commit().await?;
+        }
         if something || !wait.again(std::future::pending()).await {
             return Ok(Json(answer));
         }
@@ -389,7 +440,7 @@ async fn look(
 
 /// One look, and whether it found something to wake the agent for.
 async fn look_once(pool: &PgPool, digest: &str) -> Result<(Value, bool), ApiError> {
-    let (mut tx, Waiter { row, who, zone }) = begin(pool, digest).await?;
+    let (mut tx, Waiter { row, who, zone, .. }) = begin(pool, digest).await?;
     let account = row.account_id;
     let (tasks, claims) = claims::changed(&mut tx, account, &who, None).await?;
     let mut found = unheard(&mut tx, account, &who, HEARD + 1).await?;
@@ -519,4 +570,141 @@ async fn seen(
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// Who waits, and with which subagents
+
+/// Deletes the subagents of sessions that gave no sign since `$1`: no report, no
+/// call and no look.
+const STALE: &str = "DELETE FROM channel_subagents s USING channel_waiters w \
+     WHERE w.id = s.waiter_id AND s.seen_at < $1 AND NOT EXISTS (SELECT 1 FROM channel_places r \
+       JOIN channels c ON c.id = r.channel_id WHERE c.account_id = w.account_id \
+       AND r.reader_id = w.user_id AND r.client = w.client AND r.session = w.session \
+       AND r.used_at > $1)";
+
+pub(crate) async fn clear_subagents(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(STALE)
+        .bind(time::now() - SUBAGENTS_LAST)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// A name that others wrote, on one line, without what shows nothing.
+fn cleaned(name: &str) -> String {
+    let shows: String = name
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !invisible(*c))
+        .collect();
+    let words: Vec<&str> = shows.split_whitespace().collect();
+    words.join(" ").chars().take(MAX_KIND).collect()
+}
+
+/// `POST /channel_waits/subagents` with `subagents`, all that run now, each with
+/// `id` and `kind`: they take the place of those reported before. All of them,
+/// because only one report is kept each second and several start at once.
+async fn subagents(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<StatusCode, ApiError> {
+    let digest = key_of(&headers)?;
+    let sent = body(&bytes)?;
+    let sent = sent["subagents"]
+        .as_array()
+        .ok_or_else(params::bad_request)?;
+    let text = |one: &Value, key: &str| one[key].as_str().unwrap_or_default().replace('\0', "");
+    let running: HashMap<String, String> = sent
+        .iter()
+        .map(|one| (text(one, "id"), cleaned(&text(one, "kind"))))
+        .filter(|(id, _)| !id.is_empty() && id.chars().count() <= MAX_AGENT_ID)
+        .take(MAX_SUBAGENTS)
+        .collect();
+    let (ids, kinds): (Vec<String>, Vec<String>) = running.into_iter().unzip();
+    let (mut tx, waiter) = begin(&state.pool, &digest).await?;
+    if !waiter.writes {
+        return Err(ApiError::forbidden(NO_REPORT));
+    }
+    let Waiter { row, who, .. } = waiter;
+    let now = time::now();
+    let kept = sqlx::query(
+        "UPDATE channel_waiters SET reported_at = $3, client = $4 WHERE id = $1 \
+         AND key_digest = $2 AND (reported_at IS NULL OR reported_at <= $3 - interval '1 second')",
+    )
+    .bind(row.id)
+    .bind(&digest)
+    .bind(now)
+    .bind(&who.client)
+    .execute(&mut *tx)
+    .await?;
+    if kept.rows_affected() == 0 {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Report subagents at most once a second.",
+        ));
+    }
+    sqlx::query("DELETE FROM channel_subagents WHERE waiter_id = $1")
+        .bind(row.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO channel_subagents (waiter_id, agent_id, kind, seen_at) \
+         SELECT $1, agent_id, kind, $4 FROM unnest($2::text[], $3::text[]) AS n (agent_id, kind)",
+    )
+    .bind(row.id)
+    .bind(&ids)
+    .bind(&kinds)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    let shown: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT c.project_id FROM channel_places r JOIN channels c ON c.id = r.channel_id \
+         WHERE c.account_id = $1 AND r.reader_id = $2 AND r.client = $3 AND r.session = $4 \
+         AND r.waits_until > $5",
+    )
+    .bind(row.account_id)
+    .bind(who.user)
+    .bind(&who.client)
+    .bind(&who.session)
+    .bind(now)
+    .fetch_all(&mut *tx)
+    .await?;
+    for project in shown {
+        tell(&mut tx, row.account_id, project).await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The agents that wait now and use `channel`, each app of a member once, with
+/// the kinds of the subagents it runs.
+pub(super) async fn waiting_in(
+    conn: &mut PgConnection,
+    account: Uuid,
+    channel: Uuid,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let found: Vec<(Uuid, String, String, Vec<String>)> = sqlx::query_as(
+        "SELECT r.reader_id, r.client, u.name, \
+         COALESCE(array_agg(s.kind ORDER BY s.kind) FILTER (WHERE s.kind IS NOT NULL), '{}') \
+         FROM channel_places r JOIN users u ON u.id = r.reader_id \
+         LEFT JOIN channel_waiters w ON w.account_id = $1 AND w.user_id = r.reader_id \
+           AND w.client = r.client AND w.session = r.session \
+         LEFT JOIN channel_subagents s ON s.waiter_id = w.id \
+         WHERE r.channel_id = $2 AND r.client <> '' AND r.waits_until > $3 \
+         GROUP BY 1, 2, 3 ORDER BY 2, 3, 1 LIMIT $4",
+    )
+    .bind(account)
+    .bind(channel)
+    .bind(time::now())
+    .bind(MAX_WAITING)
+    .fetch_all(conn)
+    .await?;
+    Ok(found
+        .into_iter()
+        .map(|(user, client, member, subagents)| {
+            json!({ "name": client, "member": member, "user_id": user, "subagents": subagents })
+        })
+        .collect())
 }
