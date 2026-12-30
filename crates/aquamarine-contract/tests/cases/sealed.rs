@@ -236,6 +236,106 @@ fn key_token_canvas_edit(env: &Env) -> Outcome {
     if cards != [(json!("a"), json!(500)), (json!("c"), json!(0))] || canvas["edges"] != json!([]) {
         return Err(format!("sealed canvas holds {canvas}"));
     }
+
+    // The app undoes the removal without a key, once, and nothing kept for
+    // it is plain.
+    let undo_of = |tool: &str| -> Result<(String, String), String> {
+        let row: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT concat(id, ' ', undo) FROM ai_actions \
+                 WHERE account_id = $1 AND tool = $2 ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(ws.account_id)
+            .bind(tool),
+        )?;
+        let (id, undo) = row.split_once(' ').unwrap_or_default();
+        Ok((id.to_string(), undo.to_string()))
+    };
+    let (removal, kept) = undo_of("notes_edit_canvas")?;
+    if !kept.contains("ciphertext") || kept.contains("deposit") || kept.contains("Board") {
+        return Err(format!("kept for Undo: {kept}"));
+    }
+    let undo = format!("/ai/actions/{removal}/undo");
+    ws.post(&undo, json!({}))?.ok()?;
+    let stored = ws.get(&format!("/pages/{board}"))?;
+    let opened = open(&key, &ws, (CORE, "pages"), &stored.body)?;
+    if !opened["body"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("Call the bank")
+    {
+        return Err(format!("after Undo the canvas holds {opened}"));
+    }
+    ws.post(&undo, json!({}))?.status(409)?;
+
+    // An edit in the app since is never overwritten.
+    let text = "Bring the lease";
+    let added = mcp_tool(
+        &ws,
+        &header,
+        "notes_create",
+        json!({ "title": "Move", "body": text }),
+    )?;
+    if !added.contains("Undo in Aquamarine") {
+        return Err(format!("the client isn't told who can undo: {added}"));
+    }
+    let made: String = env.scalar(
+        sqlx::query_scalar("SELECT arguments->>'id' FROM ai_actions WHERE account_id = $1 AND tool = 'notes_create'")
+            .bind(ws.account_id),
+    )?;
+    mcp_tool(
+        &ws,
+        &header,
+        "notes_append",
+        json!({ "id": made, "text": "And the keys" }),
+    )?;
+    let (append, _) = undo_of("notes_append")?;
+    let now = ws.get(&format!("/pages/{made}"))?;
+    let newer = seal(
+        &key,
+        &ws,
+        "pages",
+        &made,
+        json!({ "title": "Move", "body": "Newer" }),
+    )?;
+    ws.patch(
+        &format!("/pages/{made}"),
+        json!({ "ciphertext": newer, "key_version": 1, "base_updated_at": now.at("/updated_at") }),
+    )?
+    .status(200)?;
+    ws.post(&format!("/ai/actions/{append}/undo"), json!({}))?
+        .status(409)?;
+    ws.get(&format!("/pages/{made}"))?
+        .same("/ciphertext", json!(newer))?;
+
+    // A move is put back too, with the text left alone.
+    let folder = mcp_tool(
+        &ws,
+        &header,
+        "notes_create",
+        json!({ "title": "Flat", "kind": "folder" }),
+    )?;
+    if folder.contains("\"error\"") {
+        return Err(folder);
+    }
+    let into: String = env.scalar(
+        sqlx::query_scalar("SELECT id::text FROM pages WHERE account_id = $1 AND kind = 'folder' ORDER BY created_at DESC LIMIT 1")
+            .bind(ws.account_id),
+    )?;
+    mcp_tool(
+        &ws,
+        &header,
+        "notes_move",
+        json!({ "id": made, "parent_id": into }),
+    )?;
+    ws.get(&format!("/pages/{made}"))?
+        .same("/parent_id", json!(into))?;
+    let (moved, _) = undo_of("notes_move")?;
+    ws.post(&format!("/ai/actions/{moved}/undo"), json!({}))?
+        .ok()?;
+    let back = ws.get(&format!("/pages/{made}"))?;
+    back.same("/parent_id", Value::Null)?;
+    back.same("/ciphertext", json!(newer))?;
     Ok(())
 }
 
