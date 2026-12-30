@@ -62,14 +62,14 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   /* The page is the pane's height and each column scrolls on its own, so
      the note's write box stays on the pane's bottom edge on a long day. */
   :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-low])) { display: flex; flex-direction: column; height: 100%; padding-bottom: 16px; }
-  .page > .today-timeline:not([data-low]) { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 38cqi, 440px); grid-template-rows: minmax(0, auto) minmax(max(30%, 180px), 1fr); gap: 0 32px; }
+  .page > .today-timeline:not([data-low]) { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 38cqi, 440px); grid-template-rows: minmax(0, auto) minmax(max(36%, 226px), 1fr); gap: 0 32px; }
   [data-tile-short] :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-low])) { padding-block: 12px; }
   [data-tile-short] .today-timeline:not([data-low], [data-needs]) > .tl-needs { padding-bottom: 8px; }
   /* Beside the timeline, two cards of Needs you above the note, which keeps
      the room for an entry and its box. fit in needs_you.tsx has this row's
      height too, and folds the note where one card needs its room. */
   .today-timeline:not([data-low]) > .tl-main { grid-area: 1 / 1 / span 2; }
-  .today-timeline:not([data-low]) > .tl-needs { grid-area: 1 / 2; min-height: 0; padding: 0 0 16px 24px; border-left: 1px solid var(--line); }
+  .today-timeline:not([data-low]) > .tl-needs { grid-area: 1 / 2; min-height: 0; padding: 0 0 16px; }
   .today-timeline:not([data-low]) > .today-tray { grid-area: 2 / 2; }
   .today-timeline:not([data-low]) > .tl-needs > .tl-needs-list { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -4px; padding: 4px; }
   .today-timeline:not([data-low], [data-needs]) > .tl-needs > .tl-needs-list { display: flex; flex-direction: column; overflow: hidden; }
@@ -78,13 +78,16 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   /* The page of Needs you takes the pane; the open card's column ends above
      the box that answers its question. */
   .page > .today-timeline[data-needs]:not([data-low]) { grid-template: minmax(0, 1fr) auto / var(--needs-list) minmax(0, 1fr); gap: 0; }
-  .today-timeline[data-needs]:not([data-low]) > .tl-needs { grid-area: 1 / 1 / auto / span 2; padding: 0; border: 0; }
+  .today-timeline[data-needs]:not([data-low]) > .tl-needs { grid-area: 1 / 1 / auto / span 2; padding: 0; }
   .today-timeline[data-needs]:not([data-low]) > .tl-needs > .tl-needs-list { flex: 1; display: flex; overflow: hidden; }
-  .today-timeline[data-needs]:not([data-low]) > .today-tray { padding-top: 8px; }
   /* The inline padding keeps the rows' hover backgrounds and focus rings
      inside the scroll box. */
   .today-timeline:not([data-low]) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; margin-inline: -8px; padding-inline: 8px; }
-  .today-timeline:not([data-low]) > .today-tray { position: static; min-height: 0; padding: 0 0 var(--tray-foot, 0px) 24px; border-top: 0; border-left: 1px solid var(--line); background: none; }
+  .today-timeline:not([data-low]) > .today-tray { position: static; min-height: 0; padding: 14px 16px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
+  :root[data-eink="on"] .today-timeline:not([data-low]) > .today-tray { border-color: var(--line); }
+  /* Only the box is left, or it answers a question: no panel around it. */
+  .today-timeline:is([data-note="box"], [data-needs]):not([data-low]) > .today-tray { padding: 0 0 var(--tray-foot, 0px); border: 0; border-radius: 0; background: none; }
+  .today-timeline[data-needs]:not([data-low]) > .today-tray { padding: 8px 0 var(--tray-foot, 0px) 24px; border-left: 1px solid var(--line); }
   .today-timeline:not([data-low]) > .today-tray .tray-log { flex: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
 }
 /* Under 760px the note sits under the timeline, on the pane's bottom edge

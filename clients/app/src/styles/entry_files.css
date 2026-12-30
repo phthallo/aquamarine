@@ -3,7 +3,7 @@
 .entry-files { grid-column: 2 / -1; display: grid; gap: 6px; min-width: 0; padding-block: 4px; }
 .entry-files:has(+ .tray-meta) { grid-column: 2; align-self: start; padding-top: 0; }
 .entry-photos { display: flex; flex-wrap: wrap; gap: 6px; }
-.entry-photo { display: grid; place-items: center; width: 72px; height: 72px; padding: 0; border: 0; border-radius: 6px; background: var(--surface); color: var(--ink-3); overflow: hidden; cursor: pointer; }
+.entry-photo { display: grid; place-items: center; width: 72px; height: 72px; padding: 0; border: 0; border-radius: 6px; background: var(--field-fill); color: var(--ink-3); overflow: hidden; cursor: pointer; }
 .entry-photo > img { display: block; width: 100%; height: 100%; max-width: none; object-fit: cover; }
 .entry-file { --frame: 40px; display: flex; align-items: center; gap: 0 8px; min-width: 0; }
 .entry-file[data-state="failed"] { flex-wrap: wrap; }
