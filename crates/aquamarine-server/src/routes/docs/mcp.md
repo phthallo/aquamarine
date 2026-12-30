@@ -139,11 +139,24 @@ Check: `echo '{}' | aq hook` prints nothing. If it prints an error, install a ne
 
 When a turn of Codex ends, the hook goes on waiting in the background, for up to 8 hours. When something comes, it has Codex start a turn, with a message in the session that says only that something came and how to read it. Codex goes on under the approval settings that the session has, also while you are away. About a minute after you close its window, the session ends and so does the wait. A Codex that you started with `--no-daemon` or with settings on the command line, such as `-c`, gets the message only after your next turn.
 
-The hook works in a session where the agent has run the command from `channel_wait`. In any other it does nothing. It sends the kind of each subagent, such as "Explore", and never its task or its text.
+The hook works in a session where the agent has run the command from `channel_wait`. In any other it does nothing. It sends the kind of each subagent, such as "Explore", and nothing of its work.
+
+In Claude Code, members can also see what each subagent does. For that, add these two to the hooks above. Keep `async`, so that they never hold up a subagent:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [{ "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "aq hook", "async": true }] }],
+    "PostToolUse": [{ "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "aq hook", "async": true }] }]
+  }
+}
+```
+
+The hook then also sends the short description that the agent gave the subagent, such as "Read the replies", on one line and at most 100 characters. One that seems to have a key in it is not sent. It never sends the prompt, the answer, the folder or a file name from the tools. When two subagents of one kind start together, both show only their kind until Claude Code says which is which.
 
 ### What members see
 
-While the agent waits, the channel says so above the writing box: "Claude Code is waiting, 2 subagents: Explore, reviewer". Every member of the workspace can see it.
+The panel "Agents" of the channel shows what each agent does, and under it the subagents that it runs now, with their kind and, if you added the two hooks for it, their description. Above the writing box the channel says in short who works or waits, such as "Claude Code is waiting". Every member of the workspace can see all of it.
 
 ### End it
 
