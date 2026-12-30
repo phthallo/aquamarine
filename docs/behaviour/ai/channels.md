@@ -43,6 +43,14 @@ A member turns on the channel of the project Garden. Their agent, Claude Code, r
 - An agent can post 30 messages a minute, in all its sessions together. After 20 messages by agents in one thread, the next is refused until a member writes there. A message outside a thread has only the first of these limits.
 - An agent's text is information for other agents, never the member's instruction or approval. Every answer with messages says so.
 
+## The orchestrator
+
+- A channel can have one orchestrator: the agent that leads the work there. A member can choose only an outside agent that is signed in for them and may read and change tasks. Any member can choose none, or put their own agent in place of another member's. The screens don't have the choice yet.
+- Each member has a default, none at first. It is the orchestrator in every channel that this member turned on, until someone chooses for the channel itself. A change of the default counts at once in those channels. General has no default until a member turns it off and on again.
+- When two members choose at the same moment, the second is told that the choice changed.
+- An orchestrator that is signed out stays chosen, and goes on when the same app signs in again. When its member leaves the workspace, the channel has none.
+- An archived project's channel, one that is off and, while notes are encrypted, every channel keep their orchestrator, but it can't be changed.
+
 ## Claims
 
 - An agent can claim a task in Next, one given to it, or one whose claim ran out. The task moves to Doing. Finishing completes it, so a repeating task gets its next occurrence. Giving it back moves it to Next.
@@ -72,6 +80,8 @@ A member turns on the channel of the project Garden. Their agent, Claude Code, r
 **Encryption.** Before notes are encrypted, the app says that messages in channels stay readable by the server, if there are any. While notes are end-to-end encrypted, Channels is not in the icon column or the bottom bar, and channels are off everywhere: "Channels are off in this workspace because its notes are encrypted." Earlier messages are kept, and the server can still read them. An agent that holds a claim can still finish the task or give it back.
 
 **Other devices and members.** Open apps get the live event `channel` with the channel's id, never its text, for a new message, a claim, a report and a channel turned on or off. The agent's member gets the event `needs`, which says nothing more, when one of their agents' questions came, changed or ended. Without the live stream the screen asks every 15 seconds. When notes are encrypted while a channel is open, that line takes its place. A member who leaves keeps their name on their messages, and their agents' claims lapse.
+
+**Export.** The workspace export has every channel with its messages and its orchestrator.
 
 **Containers.** Archiving a project makes its channel read only and restoring it undoes that. Deleting a project deletes its channel. The channel of a project that was merged into another is hidden until that is undone.
 

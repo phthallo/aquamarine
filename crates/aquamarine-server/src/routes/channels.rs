@@ -34,6 +34,7 @@ use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
 pub(crate) mod claims;
+pub(crate) mod orchestrator;
 pub(crate) mod questions;
 pub(crate) mod waiters;
 
@@ -55,6 +56,7 @@ pub fn router() -> Router<AppState> {
         .route("/channels/{id}/read", posted(mark_read))
         .route("/channels/{id}/people", get(people))
         .route("/channels/claims", get(claims::index))
+        .merge(orchestrator::router())
         .merge(questions::router())
         .merge(waiters::router())
 }
@@ -1243,6 +1245,7 @@ pub(crate) async fn member_left(
     .bind(user)
     .execute(&mut *conn)
     .await?;
+    orchestrator::member_left(conn, account, user).await?;
     questions::member_left(conn, account, user).await
 }
 
@@ -1291,7 +1294,13 @@ pub(crate) async fn exported(
                 message
             })
             .collect();
-        out.push(json!({ "project_id": project, "on": enabled, "messages": messages }));
+        let orchestrator = orchestrator::exported(conn, id).await?;
+        out.push(json!({
+            "project_id": project,
+            "on": enabled,
+            "orchestrator": orchestrator,
+            "messages": messages,
+        }));
     }
     Ok(out)
 }
@@ -1635,8 +1644,8 @@ async fn messages(
 }
 
 /// `GET /channels/:id/people`: `mention`, whom a message of the member may
-/// name, and `recent`, the members and agents that used the channel in the last
-/// 30 days, the last one first.
+/// name, `recent`, the members and agents that used the channel in the last
+/// 30 days, the last one first, and the channel's `orchestrator`.
 async fn people(
     ctx: ChannelsCtx,
     State(state): State<AppState>,
@@ -1675,6 +1684,8 @@ async fn people(
     .fetch_all(&mut *tx)
     .await?;
     let waiting = waiters::waiting_in(&mut tx, account, channel.id).await?;
+    let orchestrator = orchestrator::choice(&mut tx, channel.id).await?;
+    let orchestrator = orchestrator.json(&mut tx, account).await?;
     tx.commit().await?;
     let recent: Vec<Value> = recent
         .into_iter()
@@ -1688,7 +1699,7 @@ async fn people(
         })
         .collect();
     Ok(Json(
-        json!({ "mention": mention, "recent": recent, "waiting": waiting }),
+        json!({ "mention": mention, "recent": recent, "waiting": waiting, "orchestrator": orchestrator }),
     ))
 }
 
