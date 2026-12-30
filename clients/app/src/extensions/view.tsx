@@ -13,7 +13,7 @@ import { extensionSettingsRoute, frameRecordMenus } from "./menu";
 import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
-import { attempt, notice, undoNote } from "../notify";
+import { attempt, notice, partly, undoNote } from "../notify";
 import { HISTORY_REF, PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame, type FrameAct } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
@@ -519,6 +519,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     ai.bulks.delete(bulkKey());
     const [failed] = await ai.bulk(key, actions, verb);
     if (failed) throw new Error(failed.error);
+    const some = partly(actions.map((a) => ai.latest(a)));
+    return some.kept ? some : undefined;
   }
 
   // The parts of the page that the app draws whole (app_parts.ts).

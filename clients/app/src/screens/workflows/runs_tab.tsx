@@ -5,7 +5,7 @@ import type { Store } from "../../store";
 import type { AiRun, Workflow } from "../../types";
 import { useStore } from "../../solid";
 import { proseDates } from "../../note_links";
-import { attempt, notice } from "../../notify";
+import { attempt, notice, partly } from "../../notify";
 import { asSentence, causeOf, mayRetry } from "../../run_result";
 import { startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
@@ -115,7 +115,7 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
     if (!failed && !here()) return;
     const undone = actions.filter((a) => props.store.ai.latest(a).status === "undone").length;
     if (undone < actions.length) throw new Error(failed?.error ?? "That didn't work.");
-    notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
+    if (!partly(actions.map((a) => props.store.ai.latest(a))).kept) notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
   });
   const retry = (r: AiRun, w: Workflow) => act(r, async () => {
     const id = await startWorkflowRun(props.store, w, r.id);

@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiAction, AiConversation, AiRun } from "../../types";
-import { attempt } from "../../notify";
+import { attempt, noticePartly } from "../../notify";
 import { fmtDate, fmtTime } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
@@ -72,6 +72,7 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
   async function undo(action: AiAction) {
     const done = await attempt(async () => {
       const now = await api().undoAiAction(action.id);
+      noticePartly([now]);
       setRuns(runs().map((r) => ({ ...r, actions: r.actions.map((a) => (a.id === now.id ? now : a)) })));
       // The open row's counts move with it.
       const counts = (c: AiConversation) => ({ ...c.outcomes, [action.status]: (c.outcomes?.[action.status] ?? 1) - 1, [now.status]: (c.outcomes?.[now.status] ?? 0) + 1 });
