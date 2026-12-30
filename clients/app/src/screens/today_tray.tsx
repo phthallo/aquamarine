@@ -7,7 +7,7 @@ import { useStore } from "../solid";
 import { type CoveredBlock, CoveredLine } from "./covered_line";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiAction, AiBlock, AiRun, Page, Task, Workflow } from "../types";
+import type { AiAction, AiBlock, AiRun, CalendarEvent, Page, Task, Workflow } from "../types";
 import { Superseded } from "../api";
 import { changeTaskNotes, isAnswered, UNREAD, waitsForServer, type CaptureMessage, type SentAddress } from "../capture";
 import type { Filed } from "../filing";
@@ -18,7 +18,7 @@ import { EntryFiles } from "./entry_files";
 import { fmtDate, fmtDay, fmtTimeOfDay, localDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { addedEvent, addedTasks, attempt, notice, silentUndo, taskEditedSince } from "../notify";
+import { addedEvent, addedTasks, attempt, errorText, notice, silentUndo, taskEditedSince, together } from "../notify";
 import { CaptureConsent, LinksConsent } from "./capture_consent";
 import { Button } from "../ui/button";
 import { Composer } from "../ui/composer";
@@ -586,7 +586,7 @@ export function DayTray(props: {
     }
     const tasks = r && tasksFor(r, id);
     if (tasks?.task) return makeTasks(tasks, kept?.length ?? null, files, addresses.map((a) => a.line));
-    if (id === "event" && r?.event) return makeEvent(r);
+    if (id === "event" && r?.events.length) return makeEvents(r);
     if (id === "ask") {
       const from = box();
       const sent = await ask(text);
@@ -655,16 +655,30 @@ export function DayTray(props: {
     land(to, { kind: "task", ids, undo });
     return true;
   }
-  async function makeEvent(r: Readings) {
+  // The words of an event of several that can't be saved go back in the box,
+  // and the others stay.
+  async function makeEvents(r: Readings) {
     const to = box();
-    const attrs = eventAttrs(props.store, r.event!);
-    let id = "";
-    if (!(await attempt(() => { id = props.store.createEvent(attrs); }))) return false;
-    const added = addedEvent(props.store, id, attrs);
-    const made: Landed = { kind: "event", id, attrs, undo: silentUndo(`Added event ${attrs.title}`, () => {
-      added.undo();
+    const added: { id: string; attrs: Partial<CalendarEvent> }[] = [];
+    const failed: { title: string; part: string; error: unknown }[] = [];
+    r.events.forEach((e, i) => {
+      const attrs = eventAttrs(props.store, e);
+      try { added.push({ id: props.store.createEvent(attrs), attrs }); } catch (error) { failed.push({ title: e.title, part: r.eventParts[i], error }); }
+    });
+    if (!added.length) return attempt(() => { throw failed[0].error; });
+    if (failed.length) {
+      notice({ kind: "failed", text: `Couldn't add ${failed.map((f) => f.title).join(", ")}. ${errorText(failed[0].error)}` });
+      to.text[1]((text) => failed.reduce((all, f) => addLine(all, f.part), text));
+    }
+    const steps = added.map(({ id, attrs }) => addedEvent(props.store, id, attrs));
+    const text = (n: number) => (n === 1 ? `Added event ${added[0].attrs.title}` : `Added ${n} events`);
+    const { undo, redo } = added.length === 1 ? steps[0] : together(steps, (n) => (n === 1 ? "Added 1 event" : text(n)), "event");
+    const undone = silentUndo(text(added.length), async () => {
+      const answer = await undo();
       to.landed[1]((l) => (l?.made === made ? null : l));
-    }, added.redo) };
+      return answer;
+    }, redo);
+    const made: Landed = added.length === 1 ? { kind: "event", ...added[0], undo: undone } : { kind: "events", count: added.length, undo: undone };
     land(to, made);
     return true;
   }
