@@ -2,7 +2,7 @@
   "slug": "link-gardener",
   "name": "Link gardener",
   "kind": "notes",
-  "description": "Links mentions of other notes in changed notes",
+  "description": "Links mentions of other notes, people and projects in changed notes",
   "tier": "auto",
   "workflows": [
     {

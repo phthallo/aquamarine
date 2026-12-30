@@ -10,7 +10,7 @@ The packs are in `community/agents/notes/` and listed in `community/agents/index
 
 | Agent | Pack | Starts | Tier it starts on | What it proposes | Where it shows |
 |---|---|---|---|---|---|
-| Link gardener | `link-gardener` | Every hour | Auto | A plain-text mention of another note's title or alias made a link | Exact ones are saved and listed behind the note's Changes button. Near ones are suggestion marks. |
+| Link gardener | `link-gardener` | Every hour | Auto | A plain-text mention of another note's title or alias, or of a person or project, made a link | Exact ones are saved and listed behind the note's Changes button. Near ones are suggestion marks. |
 | Contradiction check | `contradiction-check` | Daily at 06:00 | Suggest | A line whose day has passed, or a "to be decided" line that a newer note settles | Suggestion marks |
 | Distiller | `distiller` | Sundays at 17:00 | Ask | Daily-note lines added to the note they link or tag, under "From daily notes" | Needs you, then the note's Changes button |
 | Template spotting | `template-spotting` | Every 6 hours | Ask | A template made from three or more notes with the same headings | Needs you |
@@ -24,6 +24,7 @@ The plan puts template spotting on Suggest. Suggest keeps proposals out of Needs
 Each run reads the notes changed since its last run (the last day, on the first run).
 
 - **What it links.** The first plain-text mention of each other note's title or alias. Daily notes, templates, drafts, archived notes and the note itself are not targets. A name shorter than 3 characters is never linked.
+- **People and projects.** Also the first mention of a person in People by name, nickname or other name, and of a project by name or other name. The link is the one the editor writes: `[@Priya Shah](aquamarine:people/<id>)`, `[Garden plan](aquamarine:aquamarine/project-<id>)`, over the words as written when they are another name of it. A name that is part of a longer one, a file name or an address ("Priya Shah-Jones", "BIO214.pdf") is left alone. A person is linked only by a name of two words or more, so never by a first name alone. A project's one-word name counts only with a digit or a capital inside it ("BIO214", "iPhone"), since any other may be an everyday word ("Home"). A name that another person, project or note has too links to neither person nor project; the note's own link stays as below. Archived people and projects, and a project's own note, get no such link. While People is end-to-end encrypted no person is read or linked.
 - **Exact.** The title or alias as written, with its case, as a whole word, where no other note has the same name. The line is saved at once as a link, `[[Venue options]]`, unless the member set the agent to Ask or Suggest. With the workspace's link style set to Markdown, the link is `[Venue options](Folder/Venue%20options.md)`.
 - **Near.** A different case, a plural ("Budgets" for "Budget"), one letter off for a name of 5 letters or more with the same first letter ("Caterng" for "Catering"), or a name two notes share. A one-word name needs a capital, so "the budget" is not "Budget". The line waits as a suggestion mark at every level. Its popover reads the reason ("Close to “Catering”"), what it would do ("Link “Caterng” to Catering"), "Link" and "Ignore".
 - **Never** inside code, quotes, headings, frontmatter, links, web addresses or tags, nor in an indented line or a line the note holds twice.
@@ -109,11 +110,11 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 - A line that occurs twice in a note is never changed: the change names its line by text.
 - A line changed after a suggestion was made can't be updated: accepting it fails with "The line is no longer in the note."
 - A note renamed after a link was proposed is linked again under its new title, once.
-- Tasks, events and People are not linked. Only notes and their aliases are.
+- Tasks and events are not linked.
 
 ## Open questions and verification
 
-- Not built: running the passes on a device for sealed notes, and linking people and projects.
+- Not built: running the passes on a device for sealed notes.
 - Core variant tables: `crates/aquamarine-core/src/note_agents/` (links, stale, distil, templates, overlap, merge: titles, tags, moved lines, rewritten links, homes).
 - Contract cases for G17 and G20: `notes-agents/a-note-inside-another-merges-and-undo-restores-every-note`, `notes-agents/tasks-with-one-title-merge-and-undo-brings-the-deleted-task-back`, `notes-agents/a-note-another-member-just-edited-is-not-merged`, `notes-agents/a-homeless-note-gets-a-folder-and-links`, `notes-agents/near-duplicate-tags-merge-and-undo-splits-them-again`, `notes-agents/a-merged-task-keeps-the-other-ones-date-project-and-assignee`, `notes-agents/a-merge-in-a-capture-waits-and-tells-equal-titles-apart`, `ai/undo-merge-after-linked-tasks-are-gone`.
 - Server unit tests: `crates/aquamarine-server/src/routes/ai/rule_passes.rs`, including that every pack in `community/agents` is indexed and its workflows name real tools and starts.

@@ -1,15 +1,16 @@
 //! G16, the link gardener: plain-text mentions of other notes' titles and
-//! aliases, as edits that turn the first mention of each into a link.
+//! aliases, and of people and projects by name, as edits that turn the first
+//! mention of each into a link.
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
 use super::{LineKind, lines, occurrences, overlaps, protected, whole_word, words};
-use crate::markdown::{note_link, note_path_title};
+use crate::markdown::{escaped, note_link, note_path_title};
 use crate::typo;
 
-/// A note a mention may link to.
+/// A note, person or project a mention may link to.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Target {
     pub id: String,
@@ -19,6 +20,35 @@ pub struct Target {
     /// The folders it sits in, top first, for a Markdown link's path.
     #[serde(default)]
     pub folders: Vec<String>,
+    /// For a person or a project, its address: `people/<id>` or
+    /// `aquamarine/project-<id>`.
+    #[serde(default)]
+    pub record: Option<String>,
+}
+
+impl Target {
+    /// The link the editor writes for a person or a project over `words`
+    /// (`referenceMarkdown` in the client): a person's name after an "@".
+    fn reference(&self, words: &str) -> Option<String> {
+        let to = self.record.as_ref()?;
+        let at = if to.starts_with("people/") { "@" } else { "" };
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(format!("[{at}{}](aquamarine:{to})", escaped(&words)))
+    }
+
+    /// Whether a person or project may be linked by `name`. One word may be
+    /// a first name or an everyday word ("Maya", "Home"), so a person's needs
+    /// two, and a project's a digit or a capital inside ("BIO214", "iPhone").
+    fn clear(&self, name: &str) -> bool {
+        let Some(to) = &self.record else {
+            return true;
+        };
+        name.split_whitespace().nth(1).is_some()
+            || !to.starts_with("people/")
+                && (name.chars().any(|c| c.is_ascii_digit())
+                    || name.chars().any(char::is_lowercase)
+                        && name.chars().skip(1).any(char::is_uppercase))
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -67,27 +97,41 @@ struct Name<'t> {
 
 /// Edits for the first plain-text mention of each target in `body`, one
 /// per line, in the order of the note. A target the note already links to
-/// is left out, as is the note's own title.
+/// is left out, as is the note's own title, and a person or project by a
+/// name that something else here has too.
 pub fn link_mentions(body: &str, targets: &[Target], options: &LinkOptions) -> Vec<LinkEdit> {
     let linked = linked_titles(body);
     let skip: HashSet<&str> = options.skip.iter().map(String::as_str).collect();
     let own = options.own_title.trim().to_lowercase();
     let mut counts: HashMap<String, usize> = HashMap::new();
+    // How many notes, people and projects go by a name.
+    let mut owners: HashMap<String, usize> = HashMap::new();
     for target in targets {
-        for name in names_of(target) {
+        for name in names_of(target).filter(|_| target.record.is_none()) {
             *counts.entry(name.to_lowercase()).or_default() += 1;
+        }
+        let own: HashSet<String> = names_of(target).map(str::to_lowercase).collect();
+        for name in own {
+            *owners.entry(name).or_default() += 1;
         }
     }
     let mut names: Vec<Name> = targets
         .iter()
         .filter(|t| !skip.contains(t.id.as_str()))
-        .filter(|t| {
-            let title = t.title.trim().to_lowercase();
-            title != own && !linked.contains(&title)
+        .filter(|t| match &t.record {
+            Some(to) => !body.contains(&format!("](aquamarine:{to})")),
+            None => {
+                let title = t.title.trim().to_lowercase();
+                title != own && !linked.contains(&title)
+            }
         })
         .flat_map(|target| {
-            let counts = &counts;
-            names_of(target).map(move |text| {
+            let (counts, owners) = (&counts, &owners);
+            let clear = move |name: &&str| {
+                target.record.is_none()
+                    || target.clear(name) && owners.get(&name.to_lowercase()) == Some(&1)
+            };
+            names_of(target).filter(clear).map(move |text| {
                 let lower = text.to_lowercase();
                 Name {
                     target,
@@ -112,24 +156,31 @@ pub fn link_mentions(body: &str, targets: &[Target], options: &LinkOptions) -> V
             continue;
         }
         let kept = protected(line);
+        let tokens = words(line);
         let found = names
             .iter()
             .filter(|n| !done.contains(n.target.id.as_str()))
-            .find_map(|name| mention(line, name, &kept).map(|(range, exact)| (name, range, exact)));
+            .find_map(|name| {
+                mention(line, &tokens, name, &kept).map(|(range, exact)| (name, range, exact))
+            });
         let Some((name, range, exact)) = found else {
             continue;
         };
         done.insert(name.target.id.as_str());
         let written = &line[range.clone()];
-        let link = if options.markdown {
-            let folders: Vec<&str> = name.target.folders.iter().map(String::as_str).collect();
-            note_link(written, &folders, &name.target.title)
-        } else if written == name.target.title {
-            format!("[[{}]]", name.target.title)
-        } else {
-            // A mention is words only, so it needs no escaping.
-            format!("[[{}|{written}]]", name.target.title)
-        };
+        let title = name.target.title.as_str();
+        let link =
+            if let Some(reference) = name.target.reference(if exact { written } else { title }) {
+                reference
+            } else if options.markdown {
+                let folders: Vec<&str> = name.target.folders.iter().map(String::as_str).collect();
+                note_link(written, &folders, &name.target.title)
+            } else if written == name.target.title {
+                format!("[[{}]]", name.target.title)
+            } else {
+                // A mention is words only, so it needs no escaping.
+                format!("[[{}|{written}]]", name.target.title)
+            };
         out.push(LinkEdit {
             line: line.to_string(),
             text: format!("{}{link}{}", &line[..range.start], &line[range.end..]),
@@ -150,8 +201,18 @@ fn names_of(target: &Target) -> impl Iterator<Item = &str> {
 }
 
 /// Where `name` is mentioned in `line` outside `kept`, and whether exactly.
-fn mention(line: &str, name: &Name, kept: &[Range<usize>]) -> Option<(Range<usize>, bool)> {
-    let clear = |r: &Range<usize>| whole_word(line, r) && !overlaps(r, kept);
+/// `tokens` are the words of `line`.
+fn mention(
+    line: &str,
+    tokens: &[(Range<usize>, &str)],
+    name: &Name,
+    kept: &[Range<usize>],
+) -> Option<(Range<usize>, bool)> {
+    let clear = |r: &Range<usize>| {
+        whole_word(line, r)
+            && !overlaps(r, kept)
+            && (name.target.record.is_none() || !joined(line, r))
+    };
     if !name.shared
         && let Some(range) = line
             .match_indices(name.text.as_str())
@@ -160,11 +221,16 @@ fn mention(line: &str, name: &Name, kept: &[Range<usize>]) -> Option<(Range<usiz
     {
         return Some((range, true));
     }
-    let tokens = words(line);
     if name.words == 0 || tokens.len() < name.words {
         return None;
     }
+    let first = name.lower.chars().next();
     for window in tokens.windows(name.words) {
+        // `close` never takes another first letter, and most words have one.
+        let letter = window[0].1.chars().next();
+        if letter.and_then(|c| c.to_lowercase().next()) != first {
+            continue;
+        }
         let range = window[0].0.start..window[name.words - 1].0.end;
         if !clear(&range) {
             continue;
@@ -175,6 +241,21 @@ fn mention(line: &str, name: &Name, kept: &[Range<usize>]) -> Option<(Range<usiz
         }
     }
     None
+}
+
+/// Whether `range` in `line` is part of a longer name, address or path:
+/// "Priya Shah-Jones", "BIO214.pdf".
+fn joined(line: &str, range: &Range<usize>) -> bool {
+    let joins = |c: char| "-\u{2010}\u{2011}_.:+&@/\\".contains(c);
+    let next_to = |near: Option<char>, beyond: Option<char>| {
+        near.is_some_and(joins) && beyond.is_some_and(char::is_alphanumeric)
+    };
+    let mut before = line[..range.start].chars().rev();
+    let mut after = line[range.end..].chars();
+    let near = before.next();
+    near.is_some_and(|c| "@/\\".contains(c))
+        || next_to(near, before.next())
+        || next_to(after.next(), after.next())
 }
 
 /// Whether `written` reads as `name` with a different case, a plural, or a
@@ -396,5 +477,63 @@ mod tests {
         };
         let edits = link_mentions("Call Priya Shah", &[t], &options);
         assert_eq!(edits[0].text, "Call [Priya Shah](People/Priya%20Shah.md)");
+    }
+
+    #[test]
+    fn people_and_projects_link_only_by_a_name_that_is_surely_theirs() {
+        let record = |id: &str, title: &str, to: &str| Target {
+            record: Some(format!("{to}{id}")),
+            ..target(id, title)
+        };
+        let mut priya = record("p", "Priya Shah", "people/");
+        priya.aliases = vec!["Pri".into(), "Captain Shah".into()];
+        let targets = [
+            priya,
+            record("m", "Maya", "people/"),
+            record("a", "Sam Ito", "people/"),
+            record("b", "Sam Ito", "people/"),
+            record("l", "Lee Moss", "people/"),
+            target("n", "Lee Moss"),
+            record("g", "Garden plan", "aquamarine/project-"),
+            record("h", "Home", "aquamarine/project-"),
+            record("c", "BIO214", "aquamarine/project-"),
+        ];
+        let person = "[@Priya Shah](aquamarine:people/p)";
+        let cases: &[(&str, Option<(String, bool)>)] = &[
+            ("Ask Priya Shah", Some((format!("Ask {person}"), true))),
+            ("ask priya shah", Some((format!("ask {person}"), false))),
+            (
+                "Ask Captain Shah",
+                Some(("Ask [@Captain Shah](aquamarine:people/p)".into(), true)),
+            ),
+            (
+                "Read for BIO214",
+                Some((
+                    "Read for [BIO214](aquamarine:aquamarine/project-c)".into(),
+                    true,
+                )),
+            ),
+            (
+                "The Garden plan",
+                Some((
+                    "The [Garden plan](aquamarine:aquamarine/project-g)".into(),
+                    true,
+                )),
+            ),
+            // The note keeps its link; the person of that name gets none.
+            ("Ask Lee Moss", Some(("Ask [[Lee Moss]]".into(), true))),
+            ("Ask Priya, Pri or Maya", None),
+            ("Ask Sam Ito", None),
+            ("Home by six", None),
+            ("`Priya Shah`", None),
+            ("## Priya Shah", None),
+            ("---\nwho: Priya Shah\n---", None),
+            ("[Priya Shah](https://x.y)", None),
+        ];
+        for (line, want) in cases {
+            assert_eq!(run(line, &targets).first(), want.as_ref(), "{line}");
+        }
+        let linked = format!("{person}\nAsk Priya Shah");
+        assert!(run(&linked, &targets).is_empty());
     }
 }
