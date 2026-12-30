@@ -16,7 +16,7 @@
 
 .workspace .main > .channels-page, .widget-body.screen > .channels-page { box-sizing: border-box; height: 100%; padding: 0; }
 .channel { display: flex; height: 100%; min-height: 0; }
-.channel-body { display: flex; flex: 1; flex-direction: column; min-width: 0; container: channel / inline-size; }
+.channel-body { display: flex; flex: 1; flex-direction: column; min-width: 0; container: channel / size; }
 .channel-head { display: grid; grid-template: "back title actions" auto "tabs tabs tabs" auto / auto minmax(0, 1fr) auto; align-items: center; gap: 16px 0; padding: 28px 24px 0; }
 .widget-body.screen .channel-head { gap: 8px 0; padding-top: 16px; }
 .channel-head > .channel-back { grid-area: back; margin-left: -12px; }
