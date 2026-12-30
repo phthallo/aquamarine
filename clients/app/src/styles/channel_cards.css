@@ -1,0 +1,46 @@
+/* A channel's plans and its finished work (screens/channel_cards.tsx), in the
+   channel and in Needs you. The ticks are change-set.css's. */
+.channel-card { display: flex; flex-direction: column; gap: 12px; max-width: 76ch; margin: 8px 0; padding: 16px; border-radius: var(--radius-lg); background: var(--surface); overflow-wrap: anywhere; }
+:root[data-eink="on"] .channel-card { border: 1px solid var(--line); }
+.channel-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.channel-card > p { margin: 0; }
+.channel-card > .needs-from { font-size: var(--text-sm); color: var(--ink-2); }
+/* 1px is the button's border. */
+:is(.channel-card, .needs-card[data-kind]) > .needs-question > .link { display: inline; margin-inline: -1px; font: inherit; color: inherit; white-space: normal; text-align: start; }
+.channel-card > .needs-question { font-size: var(--text-lg); font-weight: 600; line-height: var(--text-line); }
+:is(.channel-card > .needs-actions, .card-actions) { display: flex; flex-wrap: wrap; gap: 8px; }
+/* The words of a quiet button line up with the text above. */
+.card-actions > [data-variant="ghost"]:first-child, .channel-card > .needs-actions > .ai-to-rows { margin-inline-start: calc(-1px - var(--btn-pad-sm)); }
+.card-rows { list-style: none; margin: 0; padding: 0; }
+.card-row { display: flex; gap: 12px; padding-block: 12px; }
+.card-row:first-child { padding-top: 0; }
+.card-row + .card-row { border-top: 1px solid var(--line); }
+.card-row[data-gone] { color: var(--ink-3); }
+.card-tick { position: relative; flex: none; width: 16px; }
+.card-tick > .uc-tick { appearance: none; display: grid; place-content: center; margin-top: 2px; border: 1.5px solid var(--line-strong); border-radius: 4px; background: var(--bg); }
+.card-tick > .uc-tick:checked::after { content: ""; width: 8px; height: 4px; border: solid var(--ink-2); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+@media (forced-colors: active) { .card-tick > .uc-tick { appearance: auto; } }
+.card-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; line-height: 20px; color: var(--ink-2); overflow-wrap: anywhere; }
+.card-text p { margin: 0; }
+.card-text > .card-main { color: var(--ink); font-weight: 600; }
+.card-row[data-gone] :is(.card-text, .card-main) { color: var(--ink-3); }
+.card-text > p > .link { display: inline; height: auto; margin-inline: -1px; padding: 0; font: inherit; white-space: normal; text-align: start; overflow-wrap: anywhere; }
+.card-text > .card-main > .link { color: inherit; }
+.card-text > p > b { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); }
+.card-text > .card-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-line; color: var(--ink); }
+.card-text > .card-said[data-open] { display: block; }
+.card-check { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.card-refused { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.card-reply { min-width: 0; margin: 4px 0 0; padding: 0; border: 0; }
+.card-done { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 8px 0; font-size: var(--text-sm); color: var(--ink-2); }
+.card-done > span { min-width: 0; overflow-wrap: anywhere; }
+.channel-log > .card-done { padding-inline: 12px; }
+.plan-text > p { margin: 0; }
+.plan-text > p + p { color: var(--ink-2); }
+@media (pointer: coarse) {
+  .card-row { min-height: 44px; }
+  .card-tick::before { content: ""; position: absolute; inset: -12px -14px; }
+  :is(.channel-card > .needs-actions, .card-actions) > button, .card-done > .link { min-height: 44px; }
+  .card-text > p > .link, .channel-card > .needs-question > .link { position: relative; }
+  .card-text > p > .link::before, .channel-card > .needs-question > .link::before { content: ""; position: absolute; inset: -12px -4px; }
+}

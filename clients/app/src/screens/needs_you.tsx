@@ -28,13 +28,15 @@ import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
 import { acceptedLast } from "../notification_rows";
-import { asksToAnswer, browserNeeds, cardKey, cardToShow, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AskedAbout, type BrowserNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
+import { asksToAnswer, browserNeeds, cardKey, cardToShow, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
 import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
 import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
 import { changeLine, isTalk, setTitle, tuning } from "../needs_titles";
 import { answerInChannel, answerQuestion, hasWords, replyTo, type Answered } from "../question_reply";
 import { channelsOf, GENERAL, type Reply as ChannelReply } from "../channels";
 import { askWord, QuestionCard } from "./channel_question";
+import { planItem, workItem } from "../channel_sets";
+import { cardIds, WaitingCard } from "./channel_cards";
 import { dropReply, replyInTray, stopReplying, trayReplying } from "../unsent_replies";
 import { conversationOf, loadConversation } from "../reply_send";
 import { todayDraft } from "../tray_draft";
@@ -267,8 +269,9 @@ function Waiting(props: NeedsProps) {
   // The card of an agent's question in a channel is drawn from what is known of
   // it there. While there is one, or its line with Undo, news of channels is heard.
   const inChannels = createMemo(() => remote().flatMap((q) => q.channel_question ?? []));
-  createComputed(() => { for (const q of inChannels()) untrack(() => channelsOf(props.store).hear(q)); });
-  const hears = createMemo((was: boolean) => was || !!inChannels().length, false);
+  const ofChannels = createMemo(() => (store(), channelNeeds(props.store)));
+  createComputed(() => { for (const q of [...inChannels(), ...ofChannels().flatMap((n) => n.plans ?? [])]) untrack(() => channelsOf(props.store).hear(q)); });
+  const hears = createMemo((was: boolean) => was || !!inChannels().length || !!ofChannels().length, false);
   createEffect(() => { if (hears()) untrack(() => channelsOf(props.store).watch()); });
   const ownQuestion = (run: AiRun): RemoteQuestion => ({ id: run.id, at: run.created_at, workflow_name: null, question: { text: run.question!.text, options: run.question!.options }, conversation_id: run.conversation_id });
   const askedAs = (id: string) => { const run = asked().find((r) => r.id === id); return run ? ownQuestion(run) : remote().find((q) => q.id === id); };
@@ -724,6 +727,7 @@ function Waiting(props: NeedsProps) {
       case "stuck": { const item = stuckTasks(props.store).find((s) => cardKey.stuck(s) === key)!; return <Stuck store={props.store} nav={props.nav} item={item} />; }
       case "follow_up": { const item = followUps(props.store).find((f) => cardKey.followUp(f) === key)!; return <FollowUp store={props.store} nav={props.nav} item={item} />; }
       case "question": return questionCard(id);
+      case "plans": case "check": return <OfChannel store={props.store} nav={props.nav} id={key} />;
       case "browser": return <BrowserAsk store={props.store} nav={props.nav} id={id} />;
       case "offer": return <Offer store={props.store} id={key} />;
       case "start": return small(key, () => workflowsToStart(props.store).find((w) => laterKey.start(w) === key), "Workflow to run", {
@@ -1266,6 +1270,31 @@ function AskedInChannel(props: { store: Store; question: RemoteQuestion; go: Pic
       where: <p class="ask-where"><Button variant="link" tone="quiet" onClick={() => props.go.go(`channels/${question().channel}/thread/${question().thread ?? id}`)}>{where()}</Button></p>,
       gone, discard: () => { reply.drop(); dropRemoteQuestion(id); },
       said: () => trayAnswering()?.id === id, boxed: () => !needs.compact(), answer
+    }} />
+  );
+}
+
+// A channel's plans or its finished work: the card that the channel has.
+function OfChannel(props: { store: Store; nav: Nav; id: string }) {
+  const needs = useNeeds();
+  const store = useStore(props.store);
+  const channels = channelsOf(props.store);
+  const find = () => (store(), channelNeeds(props.store).find((n) => cardKey.channel(n) === props.id));
+  const first = untrack(find)!;
+  // Empty once nothing of it waits, while words are still typed in it.
+  const now = createMemo<ChannelNeed>((was) => find() ?? { ...was, ...(was.plans && { plans: [] }), ...(was.checks && { checks: [] }) }, first);
+  const items = createMemo(() => [
+    ...(now().plans ?? []).flatMap((p) => { const q = channels.question(p.id) ?? p; return q.state === "waiting" ? [planItem(q)] : []; }),
+    ...(now().checks ?? []).map(workItem)
+  ]);
+  const [card, setCard] = createSignal<HTMLElement>();
+  createPlace(CARD, card, () => cardIds(items()), () => setCardToShow(props.id));
+  return (
+    <WaitingCard store={props.store} channels={channels} kind={first.plans ? "plans" : "check"} channel={first.channel} items={items()} onThread={(id) => props.nav.go(`channels/${first.channel}/thread/${id}`)} need={{
+      ref: (el) => { keyed(props.id)(el); setCard(el); },
+      get where() { return first.channel === GENERAL ? "General" : store().projects.get(first.channel)?.name ?? "Channel"; },
+      get primary() { return !needs.compact(); },
+      done: ({ text, undo, undoes }) => needs.decided(props.id)(text, undo, undoes)
     }} />
   );
 }

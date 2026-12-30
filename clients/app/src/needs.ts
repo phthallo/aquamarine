@@ -6,7 +6,7 @@ import { ApiError } from "./api";
 import type { Store } from "./store";
 import type { TrayAnswer } from "./screens/today_tray";
 import type { TrayOffer } from "./extensions/host";
-import type { Question } from "./channels";
+import type { Finished, Question } from "./channels";
 import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
 import { followUps, refreshAgentCards, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
@@ -88,7 +88,8 @@ export const cardKey = {
   changes: ([first]: AiAction[]) => `changes:${first.reply ? first.id : setKey(first)}`,
   stuck: (s: StuckTask) => `stuck:${s.task_id}`,
   followUp: (f: FollowUp) => `follow_up:${f.id}`,
-  browser: (b: { id: string }) => `browser:${b.id}`
+  browser: (b: { id: string }) => `browser:${b.id}`,
+  channel: (n: ChannelNeed) => `${n.plans ? "plans" : "check"}:${n.id}`
 };
 
 // The key Tomorrow is stored under. A suggestion's own key has its title,
@@ -149,6 +150,10 @@ export interface Saved { text: string; undo: () => Promise<unknown>; undoes?: ()
 export const typedReplies = new Map<string, { owner: string | null; question: RemoteQuestion; text: string; why?: string }>();
 export const replyOwner = (store: Store) => store.keptKey("replies");
 
+// The plans that wait in a channel for this member's yes, or the finished work that
+// does, as one card. `id` is the channel's row, `channel` its project or "general".
+export interface ChannelNeed { kind: "channel_plans" | "channel_check"; id: string; at: string; channel: string; plans?: Question[]; checks?: Finished[] }
+
 // A workflow the server paused after 3 failed runs in a row, with its last
 // run's error; `id` is the workflow's, `agent` the agent's that owns it.
 export interface PausedWorkflow { id: string; at: string; workflow_name: string; error: string | null; failure?: RunFailure | null; agent?: AgentRef }
@@ -164,8 +169,8 @@ export interface ToStart { id: string; at: string; workflow_id: string; workflow
 // With the store generation they were fetched in, so another workspace's
 // questions never show. `capped`: workflows the member's monthly token or
 // daily run limit stopped, shaped as paused ones, with the limit's message.
-interface Remote { generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[] }
-const [remote, setRemote] = createSignal<Remote>({ generation: -1, items: [], paused: [], capped: [], browser: [], toStart: [], leftOff: [] });
+interface Remote { generation: number; items: RemoteQuestion[]; channels: ChannelNeed[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[] }
+const [remote, setRemote] = createSignal<Remote>({ generation: -1, items: [], channels: [], paused: [], capped: [], browser: [], toStart: [], leftOff: [] });
 
 // An answer older than the one shown is dropped. One asked for before a
 // change made here is still used, as a newer request may fail, with that
@@ -253,12 +258,17 @@ export function browserNeeds(store: Store): BrowserNeed[] {
   return store.stale(generation) ? [] : browser.filter((b) => awake(store, cardKey.browser(b)));
 }
 
+export function channelNeeds(store: Store): ChannelNeed[] {
+  const { generation, channels } = remote();
+  return store.stale(generation) ? [] : channels.filter((n) => awake(store, cardKey.channel(n)));
+}
+
 // Fetched when Today shows and after an answer; a failure keeps the last.
 export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   const mine = ++asked;
   try {
-    type Page = { items: ({ kind: "question" | "channel_question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes"; at: string })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[]; next?: string | null };
+    type Page = { items: ({ kind: "question" | "channel_question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | ChannelNeed | { kind: "to_start" } & ToStart | { kind: "changes"; at: string })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[]; next?: string | null };
     const page = await store.api.get<Page>("/needs", { limit: "50" });
     // The server lists the newest first, and the longest waiting is on top here.
     let whole = true;
@@ -280,14 +290,16 @@ export async function refreshNeeds(store: Store) {
       generation,
       leftOff: page.left_off ?? [],
       browser: older(known.browser, page.items.filter((i) => i.kind === "browser")),
+      channels: older(known.channels, page.items.filter((i): i is ChannelNeed => i.kind === "channel_plans" || i.kind === "channel_check")),
       toStart: older(known.toStart, page.items.filter((i) => i.kind === "to_start")),
       items: older(known.items, page.items.filter((i): i is { kind: "question" } & RemoteQuestion => i.kind.endsWith("question"))),
       paused: older(known.paused, page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused")),
       capped: older(known.capped, page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped"))
     }));
-    // Asked again as the oldest question runs out. This device's clock can be
+    // Asked again as the oldest question or plan runs out. This device's clock can be
     // ahead of the server's, or so far behind that a timer can't hold the wait.
-    const oldest = remote().items.at(-1);
+    const { items, channels } = remote();
+    const oldest = [...items, ...channels.flatMap((n) => n.plans ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
     clearTimeout(runsOut);
     if (oldest) runsOut = setTimeout(() => void refreshNeeds(store), Math.min(Math.max(Date.parse(oldest.at) + 7 * 864e5 - Date.now(), 6e4), 6048e5));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
@@ -367,7 +379,8 @@ export function rankedCards(store: Store): RankedCard[] {
   const waits = [
     ...openQuestions(store).map((run) => ({ key: laterKey.question(run.id), at: Date.parse(run.created_at) })),
     ...remoteQuestions(store).map((q) => ({ key: laterKey.question(q.id), at: Date.parse(q.at) })),
-    ...browserNeeds(store).map((b) => ({ key: cardKey.browser(b), at: Date.parse(b.at) }))
+    ...browserNeeds(store).map((b) => ({ key: cardKey.browser(b), at: Date.parse(b.at) })),
+    ...channelNeeds(store).map((n) => ({ key: cardKey.channel(n), at: Date.parse(n.at) }))
   ];
   const first = (list: { key: string; at: number }[]) => list.sort((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map((c) => c.key);
   // The assistant's own and those of MCP clients, then each agent's and

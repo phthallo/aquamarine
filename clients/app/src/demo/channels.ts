@@ -113,7 +113,7 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
   const question = (key: string, m: Kept): Question => {
     const { due: _, given, answer = null, ...asks } = m.asked!;
     const task = s.tasks.find((t) => t.id === m.task_id);
-    return { ...asks, id: m.id, channel: key, thread: m.thread, task: task ? { id: task.id, title: task.title } : null, agent: m.author.name, for_you: true, answer, undo: !!answer && !given };
+    return { ...asks, id: m.id, at: m.at, channel: key, thread: m.thread, task: task ? { id: task.id, title: task.title } : null, agent: m.author.name, for_you: true, answer, undo: !!answer && !given };
   };
   if (key === "questions") {
     const all = Object.entries(s.channels).flatMap(([key, c]) => c.messages.filter((m) => m.asked).map((m) => ({ key, m })));
