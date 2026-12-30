@@ -10,12 +10,15 @@
 //! runner with coding on can read GitHub, so its run is driven there: the
 //! runner is offered the addresses ([`open_pulls`]), reads each and sends
 //! what it read with the step's one call ([`follow_pulls`]).
+//!
+//! What I shipped lists the week's finished work in the weekly note, or in
+//! today's daily note when the week has none ([`shipped`]).
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use aquamarine_core::markdown::escaped;
 use aquamarine_core::note_write::journal;
-use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
@@ -24,18 +27,23 @@ use uuid::Uuid;
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
 use super::study_agents::{earlier, own_tool};
+use super::task_agents::plain;
 use crate::routes::journal::{author, clock};
 use crate::routes::tasks::{self, Ws};
-use crate::{ApiError, time};
+use crate::{ApiError, preferences, time};
 
 pub(crate) const DEV_LOG: &str = "dev_log";
 
 /// Its name in the runner is `coding::PULLS_TOOL`.
 pub(crate) const PULLS: &str = "dev_pull_requests";
 
-pub(crate) const SCANS: &[&str] = &[DEV_LOG, PULLS];
+pub(crate) const SHIPPED: &str = "dev_shipped";
+
+pub(crate) const SCANS: &[&str] = &[DEV_LOG, PULLS, SHIPPED];
 
 const APPEND: &str = "notes_append";
+/// What a dev log line starts with, after its stamp.
+const DONE: &str = "Done: ";
 /// The line the coding runner adds to a task's notes.
 pub(crate) const PR_LINE: &str = "Draft PR:";
 /// Tasks completed this far back are read.
@@ -43,6 +51,7 @@ const DONE_HOURS: i64 = 48;
 const TASKS_READ: i64 = 100;
 /// Open tasks whose pull request one run follows.
 const PULLS_READ: usize = 10;
+const SHIPPED_HEADING: &str = "What I shipped";
 const NEEDS_RUNNER: &str = "This needs a runner set up for code changes.";
 
 pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
@@ -64,6 +73,10 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
             PULLS,
             "For each open task whose notes have a \"Draft PR: <address>\" line, at most 10, complete it once the pull request is merged, and propose a \"Fix CI on <branch>\" task while its checks fail. Only a runner set up for code changes can read the pull requests.",
         ),
+        pass(
+            SHIPPED,
+            "List the tasks finished this week and this week's dev log lines under \"What I shipped\" in the weekly note, or in today's daily note when the week has no note. Once a week, and nothing for a week with nothing finished.",
+        ),
     ]
 }
 
@@ -77,6 +90,7 @@ pub(crate) async fn scan(
     match name {
         DEV_LOG => dev_log(pool, by, saves, ws).await,
         PULLS => Ok(Ok(NEEDS_RUNNER.to_string())),
+        SHIPPED => shipped(pool, by, saves, ws).await,
         _ => Ok(Err(format!("{name} is not a Dev agent's pass."))),
     }
 }
@@ -96,9 +110,13 @@ pub(crate) fn pull_request(notes: &str) -> Option<&str> {
 
 /// The dev log's line for a task: what was done and the pull request.
 fn log_text(title: &str, url: &str) -> String {
+    format!("{DONE}{}", link(title, url))
+}
+
+fn link(title: &str, url: &str) -> String {
     let title = title.replace(['[', ']'], " ");
     let title: Vec<&str> = title.split_whitespace().collect();
-    format!("Done: [{}]({url})", title.join(" "))
+    format!("[{}]({url})", title.join(" "))
 }
 
 /// What `notes_append` is given to add `entry` to a daily note's Journal
@@ -212,6 +230,160 @@ async fn dev_log(
         1 => "1 finished pull request for the dev log.".to_string(),
         n => format!("{n} finished pull requests for the dev log."),
     }))
+}
+
+/// The links of the dev log lines in a daily note's `body` that `author`
+/// signed, or of all of them where nobody signs, each with its address.
+fn logged_links<'a>(body: &'a str, author: Option<&str>) -> Vec<(&'a str, &'a str)> {
+    body.lines()
+        .filter_map(|line| {
+            let line = line.trim_end();
+            journal::anchor(line)?;
+            let (stamp, text) = line.strip_prefix("**")?.split_once("**")?;
+            let theirs = |name: &str| stamp.ends_with(&format!(" · {}", name.trim()));
+            if !author.is_none_or(theirs) {
+                return None;
+            }
+            let link = text.trim_start().strip_prefix(DONE)?;
+            let (_, url) = link.strip_suffix(')')?.rsplit_once("](https://")?;
+            let plain = link.starts_with('[') && !url.contains(['(', ')', ' ']);
+            plain.then(|| (link, &link[link.len() - url.len() - 9..link.len() - 1]))
+        })
+        .collect()
+}
+
+fn has_heading(body: &str, heading: &str) -> bool {
+    body.lines().any(|line| {
+        line.starts_with('#')
+            && line
+                .trim_start_matches('#')
+                .trim()
+                .eq_ignore_ascii_case(heading)
+    })
+}
+
+/// G39 Dev: the member's tasks finished this week, theirs or no one's, each
+/// with its pull request, then the week's dev log lines of other pull
+/// requests, as one section of the weekly note, or of today's daily note when
+/// the week has none. A week has one such section, whichever note holds it,
+/// and one that was dismissed is not proposed again.
+async fn shipped(
+    pool: &PgPool,
+    by: (Uuid, Uuid, Uuid),
+    saves: bool,
+    ws: &Ws,
+) -> Result<Result<String, String>, ApiError> {
+    let (run, user, account) = by;
+    let mut conn = pool.acquire().await?;
+    if crate::routes::sealed::current_version(&mut conn, account, "pages")
+        .await?
+        .is_some()
+    {
+        return Ok(Ok(
+            "Notes are encrypted, so what you shipped waits for a device.".to_string(),
+        ));
+    }
+    let prefs = preferences::of_member(&mut conn, account, user).await?;
+    let today = time::today(ws.zone);
+    let sunday = preferences::get(&prefs, "week_start").as_str() == Some("sunday");
+    let back = match sunday {
+        true => today.weekday().num_days_from_sunday(),
+        false => today.weekday().num_days_from_monday(),
+    };
+    let first = today - TimeDelta::days(back.into());
+    let days: Vec<String> = first
+        .iter_days()
+        .take(7)
+        .map(|day| day.to_string())
+        .collect();
+    // The ISO week of the Monday among its days, as `weekTitle` in the client.
+    let monday = first + TimeDelta::days(sunday.into());
+    let week = monday.format("%G-W%V").to_string();
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT title, notes FROM tasks WHERE account_id = $1 AND status = 'done' \
+         AND (assignee_id = $2 OR assignee_id IS NULL) AND parent_id IS NULL \
+         AND completed_at >= $3 ORDER BY completed_at, id LIMIT $4",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(tasks::day_range(first, ws.zone).0)
+    .bind(TASKS_READ)
+    .fetch_all(&mut *conn)
+    .await?;
+    let notes: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, title, COALESCE(body, '') FROM pages WHERE account_id = $1 \
+         AND archived_at IS NULL AND kind = 'page' AND NOT template \
+         AND (title = ANY($2) OR lower(title) = lower($3)) ORDER BY title, created_at",
+    )
+    .bind(account)
+    .bind(&days)
+    .bind(&week)
+    .fetch_all(&mut *conn)
+    .await?;
+    let author = author(&mut conn, account, user).await?;
+    let mut urls: Vec<&str> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    for (title, notes) in &rows {
+        match pull_request(notes.as_deref().unwrap_or_default()) {
+            Some(url) => {
+                urls.push(url);
+                lines.push(format!("- {}", link(title, url)));
+            }
+            None => lines.push(format!("- {}", plain(title))),
+        }
+    }
+    for (_, title, body) in &notes {
+        if !days.contains(title) {
+            continue;
+        }
+        for (link, url) in logged_links(body, author.as_deref()) {
+            if !urls.contains(&url) {
+                urls.push(url);
+                lines.push(format!("- {link}"));
+            }
+        }
+    }
+    if lines.is_empty() {
+        return Ok(Ok("Nothing finished this week.".to_string()));
+    }
+    let heading = match &author {
+        Some(name) => format!("{SHIPPED_HEADING} · {}", plain(name)),
+        None => SHIPPED_HEADING.to_string(),
+    };
+    let weekly = notes.iter().find(|(_, title, _)| !days.contains(title));
+    let proposed = earlier(&mut conn, account, run, APPEND).await?;
+    let written = notes.iter().any(|(_, _, body)| has_heading(body, &heading))
+        || proposed.iter().any(|(_, a)| {
+            let to_week = weekly.is_some_and(|(id, ..)| a["id"] == json!(id.to_string()))
+                || days.iter().any(|day| a["date"] == json!(day));
+            let text = a["text"].as_str().unwrap_or_default();
+            to_week && has_heading(text, &heading)
+        });
+    if written {
+        return Ok(Ok("This week is written already.".to_string()));
+    }
+    let Some(append) = own_tool(&mut conn, account, APPEND).await? else {
+        return Ok(Err("Notes can't be changed here.".to_string()));
+    };
+    drop(conn);
+    let mut args = Map::new();
+    let note = match weekly {
+        Some((id, title, _)) => {
+            args.insert("id".into(), json!(id.to_string()));
+            title.clone()
+        }
+        None => {
+            args.insert("date".into(), json!(today.to_string()));
+            today.to_string()
+        }
+    };
+    args.insert(
+        "text".into(),
+        json!(format!("## {heading}\n\n{}", lines.join("\n"))),
+    );
+    let said = format!("Add “{SHIPPED_HEADING}” to {note}");
+    let conn = pool.acquire().await?;
+    fixed_step::record_as(pool, conn, by, &append, args, saves, ws, Some(said)).await
 }
 
 /// The open tasks `user` follows, theirs or no one's, that name a pull
@@ -417,6 +589,35 @@ mod tests {
         ];
         for (notes, want) in cases {
             assert_eq!(pull_request(notes), want, "{notes}");
+        }
+    }
+
+    #[test]
+    fn dev_log_lines_are_read_back_with_their_address() {
+        let url = "https://github.com/a/b/pull/7";
+        let link = format!("[Fix login]({url})");
+        let signed = format!("**14:05 · Kim** Done: {link}");
+        let plain = format!("**14:05:09** Done: {link}  ");
+        let cases = [
+            (plain.as_str(), None, true),
+            (signed.as_str(), Some("Kim"), true),
+            (signed.as_str(), Some("Lee"), false),
+            (plain.as_str(), Some("Kim"), false),
+            ("**14:05** Done: the dishes", None, false),
+            (
+                "Done: [Fix login](https://github.com/a/b/pull/7)",
+                None,
+                false,
+            ),
+            ("**14:05** Done: [a](https://x.y/(z)) or b)", None, false),
+        ];
+        for (line, author, read) in cases {
+            let want = if read {
+                vec![(link.as_str(), url)]
+            } else {
+                vec![]
+            };
+            assert_eq!(logged_links(line, author), want, "{line} {author:?}");
         }
     }
 

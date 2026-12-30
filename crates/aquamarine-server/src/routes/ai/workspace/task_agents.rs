@@ -312,7 +312,7 @@ fn close_out_lines(done: i64, moved: &[String], slipped: &[String], first: Optio
 }
 
 /// Markdown that would format, link or tag in a task title, escaped.
-fn plain(title: &str) -> String {
+pub(crate) fn plain(title: &str) -> String {
     let mut out = String::with_capacity(title.len());
     for c in title.chars().filter(|c| !c.is_control()) {
         if "\\`*_[]#<>|!~".contains(c) {
