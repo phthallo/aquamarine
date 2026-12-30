@@ -35,6 +35,7 @@ import { discardDraft } from "./tasks";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { handwritingOn } from "../ink/setting";
 import { Facts } from "~/ui/facts";
+import { SourceLine } from "~/ui/source-line";
 
 // Handwriting over a task's notes, only once the setting is on.
 const InkSurface = lazy(() => import("../ink/surface"));
@@ -617,6 +618,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               />
             </Field>
           </div>
+          <SourceLine store={props.store} source={existing?.source} open whole />
           <Show when={!duration() && estimate()}>{(m) => (
             <div class="te-suggest">
               <Chip onClick={() => typed("duration_minutes", setDuration)(String(m()))}><Facts of={[`Tasks like this took about ${fmtMinutes(m())}`, `Use ${fmtMinutes(m())}`]} /></Chip>

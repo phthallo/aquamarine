@@ -37,7 +37,8 @@ function focusVisible(el: HTMLElement) {
 // pane, menu or dialog around it takes a second one. It is drawn on the body,
 // so a parent that clips doesn't cut it. Screen readers skip it: put the same
 // words in the control's accessible name. Empty `text` shows nothing.
-// Call it from the control's ref.
+// Call it from the control's ref. Answers how to show and hide it, for a
+// control that also shows it on a held finger.
 export function tip(el: HTMLElement, text: () => string, placement: Placement = "bottom") {
   let timer: ReturnType<typeof setTimeout> | undefined
   const cancel = () => clearTimeout(timer)
@@ -68,7 +69,8 @@ export function tip(el: HTMLElement, text: () => string, placement: Placement = 
     if (shown || performance.now() - hiddenAt < WARM) show()
     else timer = setTimeout(show, DELAY)
   }
-  function leave() {
+  function leave(e: PointerEvent) {
+    if (e.pointerType === "touch") return
     cancel()
     if (shown?.el === el) timer = setTimeout(() => hide(el), LINGER)
   }
@@ -102,4 +104,5 @@ export function tip(el: HTMLElement, text: () => string, placement: Placement = 
     el.removeEventListener("blur", off)
     document.removeEventListener("keydown", key, true)
   })
+  return { show, hide: off }
 }

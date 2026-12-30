@@ -192,6 +192,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl > .tl-quiet:not(.tl-free) > .tl-gap { grid-column: 2; }
   .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
   .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
+  .tl-main > .tl > .tl-row > .task-source { grid-column: 2 / -1; }
   .tl-main .tl-now { padding: 10px 12px; }
   .tl-main .tl-now-title { font-size: var(--text-xl); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
@@ -266,6 +267,17 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-3xl); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
 .tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
 .tl-now .tl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-sm); }
+.tl-row.now time > small { display: block; font-size: var(--text-xs); font-weight: 400; color: var(--ink-3); }
+/* The end is under the start beside the card. Without that column, or once it
+   has passed, it is under the title. */
+.tl-ends { font-size: var(--text-sm); color: var(--ink-3); }
+.tl-ends:not([data-missed]) { display: none; }
+.tl-now > .tl-meta:empty { display: none; }
+.tl-now-title + .tl-ends { margin-top: -4px; }
+.tl-now > .task-source { font-size: var(--text-sm); }
+.tl-row > .task-source { grid-column: 3 / -1; padding-left: 8px; }
+.tl-item { flex-wrap: wrap; }
+.tl-item > .task-source { flex: 1 0 100%; }
 .tl-now-when { display: none; color: var(--accent-text); font-size: var(--text-sm); }
 /* The event going on now: the Now card's size with an event's tint, and no accent. */
 .tl-running > .tl-now { background: var(--surface); box-shadow: none; }
@@ -277,7 +289,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-row.now { grid-template-columns: minmax(0, 1fr); }
   .tl-row.now > :is(time, i), .tl-now .tl-until { display: none; }
   .tl-now { grid-column: 1 / -1; margin-left: 0; }
-  .tl-now-when { display: block; }
+  .tl-now-when, .tl-ends:not([data-missed]) { display: block; }
 }
 .tl-due { display: inline-flex; align-items: center; gap: 4px; }
 .tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }

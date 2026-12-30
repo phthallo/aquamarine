@@ -692,7 +692,11 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .meta-line, .vcard .vmeta.meta-line { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); align-items: center; gap: 2px 12px; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .meta-line > * { min-width: 0; }
 .meta-line > :last-child:nth-child(odd) { grid-column: 1 / -1; }
-.meta-line .due.late, .meta-line .vday.late { color: var(--ink); font-weight: 600; }
+/* The right end of a task row: its days, and the arrow under them. */
+.row-end { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: var(--text-xs); line-height: 20px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row-end .late { color: var(--ink); font-weight: 600; }
+/* What a task was made from (ui/source-line.tsx, task_source.css). */
+.task-source { container: task-source / inline-size; display: flex; align-items: flex-start; gap: 8px; min-height: 18px; font-size: var(--text-xs); line-height: 18px; color: var(--ink-3); }
 /* A long project name ends in an ellipsis; the title has it whole. */
 .project-link { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .project-link > .dot { flex: none; width: 7px; height: 7px; margin-right: 5px; }
@@ -842,7 +846,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   :is(.compact-views, .gview-widget) .vcard .vtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :is(.compact-views, .gview-widget) .vcard .check-btn { margin-top: 0; }
   /* No room for a proposed task: Needs you has its buttons (one_place.ts). */
-  :is(.compact-views, .gview-widget) .vcol :is(.vmeta, .vextra, .vnone, .ai-pending-group) { display: none; }
+  :is(.compact-views, .gview-widget) .vcol :is(.vmeta, .task-source, .vextra, .vnone, .ai-pending-group) { display: none; }
 }
 /* A narrow box: wider cards with smaller titles, so a long word is not broken in two. */
 @container box (width < 180px) {
@@ -871,7 +875,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 :is(.compact-views, .gview-widget) .vcal-day { min-height: 0; padding: 2px 4px; gap: 2px; overflow-y: auto; }
 :is(.compact-views, .gview-widget) .vcal-day > * { flex: none; }
 :is(.compact-views, .gview-widget) .vcal-day .vcard { padding-block: 1px; }
-:is(.compact-views, .gview-widget) .vcal-day .vmeta { display: none; }
+:is(.compact-views, .gview-widget) .vcal-day :is(.vmeta, .task-source) { display: none; }
 :is(.compact-views, .gview-widget) .vcal-day .vtitle { display: flex; }
 :is(.compact-views, .gview-widget) .vcal-day .vtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
