@@ -619,6 +619,15 @@ fn shared(before: Option<(&str, &str)>, part: &str, title: &str, s: &Settings) -
     let verb = words(done);
     // "Ana lee" in "email ana lee friday" is a person too.
     let someone = match verb.as_slice() {
+        // "Call dentist friday, plumber monday".
+        [_, who]
+            if matches!(
+                who.lower.as_str(),
+                "dentist" | "doctor" | "doctors" | "gp" | "vet"
+            ) =>
+        {
+            true
+        }
         [_, a, b] if !is_thing(&a.lower) && !is_thing(&b.lower) => true,
         [_, who, ..] => is_person(&done[who.start..]),
         _ => false,
@@ -3378,6 +3387,13 @@ mod tests {
             (
                 "call mum friday, parkrun monday",
                 &[("call mum", "2026-12-25"), ("parkrun", "2026-12-28")],
+            ),
+            (
+                "call dentist friday, plumber monday",
+                &[
+                    ("call dentist", "2026-12-25"),
+                    ("call plumber", "2026-12-28"),
+                ],
             ),
             // These colons end no label.
             (
