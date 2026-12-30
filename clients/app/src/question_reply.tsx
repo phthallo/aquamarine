@@ -152,12 +152,19 @@ export function replyTo(store: Store, q: RemoteQuestion): Reply {
     setTyped(false);
     if (untrack(answering)) setTrayAnswering(null);
   };
+  // The channel knows why an answer wasn't sent, also one that the card sent.
+  const notSent = () => {
+    const channels = q.channel_question && channelsOf(store);
+    if (!channels) return refused();
+    const now = channels.notSent(id)[0]();
+    return now && "text" in now.reply ? `Not sent: ${refusedWords(store, channels.question(id) ?? q.channel_question!, now)}` : null;
+  };
   const box: TrayAnswer = {
     get question() { return <>{title}<Show when={shared}><br />{shared}</Show></>; },
     label: `Reply: ${title} ${shared}`.trim(),
     placeholder: `Reply to ${q.workflow_name ?? "AI"}`,
     text: [words, type],
-    error: () => gone() ?? refused() ?? (unsaved() && <>Not saved. {unsaved()!.why}<Show when={unsaved()!.page}>{(page) => <>{" "}<Button variant="link" size="sm" class="h-auto p-0" onClick={() => { location.hash = `#/page/${page()}`; }}>Open it</Button></>}</Show></>),
+    error: () => gone() ?? notSent() ?? (unsaved() && <>Not saved. {unsaved()!.why}<Show when={unsaved()!.page}>{(page) => <>{" "}<Button variant="link" size="sm" class="h-auto p-0" onClick={() => { location.hash = `#/page/${page()}`; }}>Open it</Button></>}</Show></>),
     async send(text) {
       if (busy() || gone()) return false;
       const { generation } = store;
