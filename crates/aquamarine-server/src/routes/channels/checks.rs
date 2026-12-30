@@ -577,22 +577,27 @@ async fn tell_of(conn: &mut PgConnection, account: Uuid, brief: &Brief) -> Resul
 }
 
 /// Once a minute: gives the member the work whose checker said nothing for two
-/// hours, or can't check it any more.
+/// hours, or can't check it any more, and the work that a check gave back and that
+/// its agent didn't take again for two hours.
 pub(crate) async fn hand_over_due(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let since = time::now() - CHECKS_FOR;
     let waiting: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT b.id, b.account_id FROM task_checks c JOIN task_briefs b ON b.id = c.brief_id \
-         WHERE c.ended_at IS NULL AND b.state = 'checking' ORDER BY c.asked_at LIMIT 1000",
+         WHERE (c.ended_at IS NULL AND b.state = 'checking') \
+         OR (b.state = 'given' AND b.changed_at <= $1) ORDER BY c.asked_at LIMIT 1000",
     )
+    .bind(since)
     .fetch_all(pool)
     .await?;
     for (id, account) in waiting {
         let mut tx = pool.begin().await?;
         // Without the task's lock, so one that somebody has is left for the next minute.
         let free: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM task_briefs WHERE id = $1 AND state = 'checking' \
-             FOR UPDATE SKIP LOCKED",
+            "SELECT id FROM task_briefs WHERE id = $1 AND (state = 'checking' \
+             OR state = 'given' AND changed_at <= $2) FOR UPDATE SKIP LOCKED",
         )
         .bind(id)
+        .bind(since)
         .fetch_optional(&mut *tx)
         .await?;
         if free.is_none() {
@@ -601,7 +606,15 @@ pub(crate) async fn hand_over_due(pool: &PgPool) -> Result<(), sqlx::Error> {
         let Some((brief, check)) = last(&mut tx, account, id).await? else {
             continue;
         };
-        if let Some(why) = due(&mut tx, account, &brief, &check).await? {
+        if brief.state == "given" {
+            // Its agent isn't told to go on any more.
+            sqlx::query("UPDATE task_checks SET doer_told = true WHERE id = $1")
+                .bind(check.id)
+                .execute(&mut *tx)
+                .await?;
+            briefs::to_state(&mut tx, brief.id, "yours").await?;
+            tell_of(&mut tx, account, &brief).await?;
+        } else if let Some(why) = due(&mut tx, account, &brief, &check).await? {
             hand_over(&mut tx, account, &brief, &check, why).await?;
         }
         tx.commit().await?;

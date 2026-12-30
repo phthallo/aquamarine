@@ -558,7 +558,10 @@ pub(super) async fn for_claim(
         return Ok(Some(brief.id));
     }
     let choice = orchestrator::choice(conn, brief.channel_id).await?;
-    let kept = brief.claim_id.is_none() && time::now() < brief.created_at + claims::LASTS;
+    let kept = brief.claim_id.is_none()
+        && (time::now() < brief.created_at + claims::LASTS
+            // Finished work, which goes to the member when its agent doesn't go on.
+            || checks::wrong(conn, brief.id).await?.is_some());
     if kept && choice.is(brief.by_user, &brief.by_client) {
         return Err(refused(format!(
             "Nothing was changed. The orchestrator gave this task to {}. Take another one.",

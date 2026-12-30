@@ -1853,7 +1853,7 @@ fn who_checks(env: &Env) -> Outcome {
 }
 
 /// Work whose checker says nothing for two hours, or is signed out, waits for the
-/// member.
+/// member, and so does work that a check gave back when its agent never goes on.
 fn never_checked(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let led = led(&ws)?;
@@ -1888,6 +1888,22 @@ fn never_checked(env: &Env) -> Outcome {
     let (card, version) = led.card(&ws)?;
     let back = json!({ "text": "Again", "version": version, "request_id": "back" });
     ws.post(&card, back)?.same("/why", json!("silent"))?;
+    led.finish(&ws)?;
+    tool(&ws, &led.lead, "tasks_claim", led.check(false))?;
+    look()?;
+    led.is(&ws, "given", "inbox")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE task_briefs SET changed_at = changed_at - interval '2 hours', \
+             created_at = created_at - interval '2 hours' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    look()?;
+    led.is(&ws, "yours", "inbox")?;
+    let (card, version) = led.card(&ws)?;
+    let back = json!({ "text": "Again", "version": version, "request_id": "back 2" });
+    ws.post(&card, back)?.same("/why", json!("failed"))?;
     led.finish(&ws)?;
     env.exec(sqlx::query("DELETE FROM sessions WHERE token = $1").bind(token_digest(&led.lead)))?;
     look()?;
