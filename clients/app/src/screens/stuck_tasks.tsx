@@ -8,6 +8,7 @@ import { attempt, notice } from "../notify";
 import { agentsFor, dropStuck, giveToAgent, keepStuck, markSent, splitStuck } from "../task_agents";
 import { Button } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { SourceLine } from "~/ui/source-line";
 
 // The line under a stuck task's title: why the Stuck detector flagged it.
 export function stuckWhy(item: StuckTask, today: string): string {
@@ -36,6 +37,7 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
     <section class="needs-card stuck-card" data-need data-stuck={props.item.task_id} tabindex="-1" aria-label={props.item.title} ref={props.ref}>
       <Show when={props.item.agent}>{(agent) => <p class="needs-from">{agent().name}</p>}</Show>
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
+      <SourceLine store={props.store} source={store().tasks.get(props.item.task_id)?.source} open />
       <p class="needs-why">{stuckWhy(props.item, props.today)}</p>
       <div class="needs-actions">
         <Show when={(store(), props.store.aiEnabled && !props.item.parent_id)}>
@@ -62,6 +64,7 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
 // never sent from here. Copy (filled when `primary`), then Mark sent once
 // it went.
 export function FollowUpCard(props: { store: Store; item: FollowUp; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void; done?: (text: string) => void }) {
+  const store = useStore(props.store);
   const done = props.done;
   const title = props.item.title || "Untitled";
   const copy = async () => {
@@ -71,6 +74,7 @@ export function FollowUpCard(props: { store: Store; item: FollowUp; today: strin
     <section class="needs-card stuck-card" data-need data-follow-up={props.item.id} tabindex="-1" aria-label={props.item.title} ref={props.ref}>
       <Show when={props.item.agent}>{(agent) => <p class="needs-from">{agent().name}</p>}</Show>
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
+      <SourceLine store={props.store} source={store().tasks.get(props.item.task_id)?.source} open />
       <p class="needs-why">{props.item.person ? `Waiting on ${props.item.person}` : "Waiting on a reply"}</p>
       <p class="follow-up-text">{props.item.text}</p>
       <div class="needs-actions">

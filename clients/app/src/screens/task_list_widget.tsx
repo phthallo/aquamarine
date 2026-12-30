@@ -21,6 +21,7 @@ import { atLeast, useBox, type TileSize } from "~/ui/responsive";
 import { fitsMonthOfCards } from "./month_fit";
 import { OpenButton, WidgetMenu, type WidgetProps } from "./widgets";
 import "../styles/task_list_widget.css";
+import { SourceLine, SourceOpen } from "~/ui/source-line";
 
 const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
 const TaskViewsMenuItems = lazy(() => import("./views").then((m) => ({ default: m.TaskViewsMenuItems })));
@@ -152,8 +153,8 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: 
   const Row = (p: { row: ReturnType<typeof rows>[number]; when: JSX.Element }) => (
     <div class="task" tabIndex={-1} data-task-id={p.row.task.id} onClick={() => props.nav.task(p.row.task.id)} {...draggable({ type: "task", task_id: p.row.task.id }, p.row.task.title)}>
       <CheckButton done={false} label={p.row.task.title} onCheck={(e) => toggle(e, p.row.task)} />
-      <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button><DraftNotice store={props.store} id={p.row.task.id} /></div>
-      <span class="when" classList={{ overdue: !!p.row.day && p.row.day < today() }}>{p.when}</span>
+      <div class="body"><button type="button" class="title open-task">{p.row.task.title}</button><SourceLine store={props.store} source={p.row.task.source} /><DraftNotice store={props.store} id={p.row.task.id} /></div>
+      <div class="row-end"><span class="when" classList={{ overdue: !!p.row.day && p.row.day < today() }}>{p.when}</span><SourceOpen store={props.store} source={p.row.task.source} /></div>
     </div>
   );
   const time = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");

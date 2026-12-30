@@ -7,7 +7,8 @@ import { Button } from "~/ui/button";
 import { todayOf } from "../needs";
 import { openBlockers, taskMeta } from "../views/task_meta";
 import { isClosed, isWontDo } from "../task_status";
-import { TaskMetaLine, type MetaItem } from "../views/task_meta_line";
+import { RowEnd, TaskMetaLine, type MetaItem } from "../views/task_meta_line";
+import { SourceLine } from "~/ui/source-line";
 import { attempt, deleteNote, finishTask } from "../notify";
 import { draggable } from "../dnd";
 import { noteOpened } from "../recent";
@@ -62,6 +63,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
       <CheckButton done={done()} wontDo={isWontDo(live())} label={live().title} onCheck={toggle} />
       <div class="body">
         <button type="button" class="title open-task">{live().title}</button>
+        <SourceLine store={props.store} source={live().source} />
         <TaskMetaLine parts={meta()} />
         <DraftNotice store={props.store} id={live().id} />
         <Suspense><TaskChanges store={props.store} task={live()} /></Suspense>
@@ -69,6 +71,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
       <Show when={(live().priority || 0) >= 2}>
         <span class="flag" role="img" aria-label={live().priority === 3 ? "High priority" : "Medium priority"} title={live().priority === 3 ? "High priority" : "Medium priority"}>{"!".repeat(live().priority! - 1)}</span>
       </Show>
+      <RowEnd store={props.store} parts={meta()} source={live().source} />
     </div>
   );
 }

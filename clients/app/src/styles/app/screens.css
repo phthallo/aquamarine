@@ -178,8 +178,8 @@
   .page.lists-page .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
   /* The day stays beside the title while the title keeps 60% of the row, and wraps under it after. */
   .page.lists-page .vcard .vtitle { flex: 1 0 60%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .page.lists-page .vcard .vmeta { display: flex; flex: none; margin-top: 0; }
-  .page.lists-page .vcard .vbody > .vmeta > :not(.vday), .page.lists-page .vcard .vbody > .vextra { display: none; }
+  .page.lists-page .vcard .vbody > .vmeta, .page.lists-page .vcard .vbody > .vextra { display: none; }
+  .page.lists-page .vcard .vbody > .task-source { flex: 1 0 100%; }
   /* The Undo in .vextra is hidden, so the row needs no room for it. */
   .page.lists-page .view-list .vlist .vcard:has(.ai-change.applied) { padding-right: 2px; }
   .page.lists-page .vcard .vbody > .draft-error { flex-basis: 100%; }

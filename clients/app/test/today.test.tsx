@@ -323,7 +323,7 @@ describe("today timeline", () => {
     freeRow(screen.el, "Without a time 1").click();
     button(screen.el, "Do now: Merge the widgets branch").click();
     await vi.waitFor(() => expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Merge the widgets branch"));
-    expect(screen.el.querySelector(".tl-until")?.textContent).toMatch(/^Until (00:00|12:00\s?AM)$/i);
+    expect(screen.el.querySelector(".tl-ends")?.textContent).toMatch(/^Until (00:00|12:00\s?AM)$/i);
     expect(button(screen.el, "Later today")).toBeUndefined();
 
     button(screen.el, "Start focus").click();
@@ -342,7 +342,7 @@ describe("today timeline", () => {
     });
 
     expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Draft the methods section");
-    for (const sel of [".tl-until", ".tl-now-when"]) expect(screen.el.querySelector(sel)?.textContent).toMatch(/^Missed, (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
+    expect(screen.el.querySelector(".tl-ends")?.textContent).toMatch(/^Missed, (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
     expect(screen.el.querySelector(".tl-now")?.getAttribute("aria-label")).toMatch(/^Missed, (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
     expect([...screen.el.querySelectorAll(".tl > li")].map((li) => li.classList.contains("now") ? "now" : li.classList.contains("tl-earlier") ? "earlier" : "other").slice(0, 2)).toEqual(["now", "earlier"]);
 

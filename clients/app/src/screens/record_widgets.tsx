@@ -12,6 +12,7 @@ import { CheckButton } from "~/ui/check-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { atLeast } from "~/ui/responsive";
 import { OpenButton, type WidgetProps } from "./widgets";
+import { SourceLine } from "~/ui/source-line";
 
 // The task's title as the widget's heading, with its date and tags under it;
 // a medium or full tile adds its notes and subtasks. The tab says "Task",
@@ -41,6 +42,7 @@ export function TaskWidget(props: WidgetProps) {
               <CheckButton done={isClosed(t())} wontDo={isWontDo(t())} label={t().title} onCheck={(e) => check(e, t())} />
               <button type="button" class="task-title" onClick={() => props.nav.task(t().id)} {...draggable({ type: "task", task_id: t().id }, t().title)}>{t().title}</button>
             </div>
+            <SourceLine store={props.store} source={t().source} open />
             <Show when={day() || (t().tags || []).length}>
               <div class="task-meta">
                 <Show when={day()}>{(d) => <span classList={{ overdue: d() < today() }}>{dayLabel(d(), today())}</span>}</Show>

@@ -29,7 +29,7 @@ export interface ListSelection extends Selection {
 
 const ROWS = "[data-task-id], [data-page-id], a[href^='#/page/']";
 // A click here belongs to the control, not the row: its tick, star, ⋯ or a chip.
-const OWN = "button:not(.open-task), input, select, textarea, [role=checkbox], [data-tag], [data-project], .chip";
+const OWN = "button:not(.open-task), a[target], input, select, textarea, [role=checkbox], [data-tag], [data-project], .chip";
 const TYPING = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
 
 export function refOf(row: Element): RecordRef | null {
@@ -100,6 +100,8 @@ export function createListSelection(options: { skip?: string } = {}): ListSelect
     if (!ref) return;
     const mod = e.ctrlKey || e.metaKey;
     const own = (e.target as Element).closest(OWN);
+    // A link out of the app is no part of its row, whatever key is held.
+    if (own?.matches("a[target]")) return;
     if (!mod && !e.shiftKey && (!refs().length || (own && own !== row))) return;
     e.preventDefault();
     e.stopPropagation();
