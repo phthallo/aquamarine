@@ -56,14 +56,28 @@ fn lock_file(name: &str) -> io::Result<File> {
 }
 
 /// Has the changes of two `aq` to these files follow each other.
-fn alone() -> io::Result<File> {
+pub fn alone() -> io::Result<File> {
     let file = lock_file("files")?;
     file.lock()?;
     Ok(file)
 }
 
+/// The subagents of the agent that has the wait `id` (`subagents.rs`).
+pub fn subagents(id: &str) -> PathBuf {
+    dir().join(format!("{id}.subagents"))
+}
+
+fn forget_subagents(id: &str) -> io::Result<()> {
+    match fs::remove_file(subagents(id)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Without the subagents that were reported with an earlier key.
 pub fn write(saved: &Saved) -> io::Result<()> {
     let _alone = alone()?;
+    forget_subagents(&saved.id)?;
     let bytes = serde_json::to_vec_pretty(saved).map_err(io::Error::other)?;
     private_file::replace(&file(&saved.id), bytes)
 }
@@ -83,6 +97,7 @@ pub fn read(id: &str) -> io::Result<Option<Saved>> {
 pub fn forget(saved: &Saved) -> io::Result<()> {
     let _alone = alone()?;
     if read(&saved.id)?.is_some_and(|now| now.key == saved.key) {
+        forget_subagents(&saved.id)?;
         fs::remove_file(file(&saved.id))?;
     }
     Ok(())
@@ -113,7 +128,16 @@ pub fn of_session(session: &str) -> io::Result<Vec<String>> {
 
 /// The lock of the wait `id`, or `None` while another `aq wait` has it.
 pub fn hold(id: &str) -> io::Result<Option<File>> {
-    let file = lock_file(id)?;
+    try_lock(id)
+}
+
+/// The lock of the one `aq hook` that reports the subagents of the wait `id`.
+pub fn hold_reports(id: &str) -> io::Result<Option<File>> {
+    try_lock(&format!("{id}.subagents"))
+}
+
+fn try_lock(name: &str) -> io::Result<Option<File>> {
+    let file = lock_file(name)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),

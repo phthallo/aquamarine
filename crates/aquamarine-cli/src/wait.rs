@@ -12,6 +12,7 @@ use tokio::time::sleep;
 
 use crate::args::{On, Wait};
 use crate::frame::{self, line};
+use crate::subagents;
 use crate::waits::{self, Saved};
 
 const MINUTES: u64 = 480;
@@ -257,6 +258,7 @@ async fn look(
             }
             return Err(Stop(TIME_OVER, text));
         }
+        subagents::catch_up(api, saved).await;
         let body = json!({ "seconds": left.min(HELD) });
         let began = Instant::now();
         let path = "/channel_waits/look";

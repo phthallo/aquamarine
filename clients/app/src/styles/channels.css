@@ -64,6 +64,8 @@
 .channel-thread > .ask-standing { flex: 0 1 auto; min-height: 64px; max-height: 30%; overflow-y: auto; padding: 0 20px 8px; line-height: var(--text-line); }
 .channel-thread > .ask-standing:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
+/* Has its height also when it is empty, so that the messages don't move with it. */
+.channel-waiting { flex: none; box-sizing: content-box; min-height: 1lh; margin: 0; padding: 0 24px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); line-height: var(--text-line); color: var(--ink-3); }
 .channel-write { flex: none; min-width: 0; margin: 0; padding: 0 16px 16px; border: 0; }
 .channel-write:disabled .composer-box { cursor: default; }
 .channel-offline { display: flex; align-items: center; gap: 8px; }
