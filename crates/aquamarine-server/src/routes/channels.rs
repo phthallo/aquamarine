@@ -1678,8 +1678,9 @@ async fn messages(
 
 /// `GET /channels/:id/people`: `mention`, whom a message of the member may
 /// name, `recent`, the members and agents that used the channel in the last
-/// 30 days, the last one first, an agent with when it did, and the channel's
-/// `orchestrator`.
+/// 30 days, the last one first, an agent with when it did, `waiting`, the agents
+/// that wait, `running`, the subagents of each, `asked_first`, the questions that
+/// an orchestrator has before the member, and the channel's `orchestrator`.
 async fn people(
     ctx: ChannelsCtx,
     State(state): State<AppState>,
@@ -1718,6 +1719,19 @@ async fn people(
     .fetch_all(&mut *tx)
     .await?;
     let waiting = waiters::waiting_in(&mut tx, account, channel.id).await?;
+    let running = waiters::running_in(&mut tx, channel.id).await?;
+    let first: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT q.message_id, q.for_client FROM channel_questions q \
+         JOIN channel_messages m ON m.id = q.message_id WHERE m.channel_id = $1 \
+         AND q.for_client <> '' AND q.answer_id IS NULL AND q.ended_at IS NULL",
+    )
+    .bind(channel.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let first: Vec<Value> = first
+        .iter()
+        .map(|(question, agent)| json!({ "question": question, "agent": agent }))
+        .collect();
     let orchestrator = orchestrator::choice(&mut tx, channel.id).await?;
     let orchestrator = orchestrator.json(&mut tx, account).await?;
     tx.commit().await?;
@@ -1735,9 +1749,10 @@ async fn people(
             }
         })
         .collect();
-    Ok(Json(
-        json!({ "mention": mention, "recent": recent, "waiting": waiting, "orchestrator": orchestrator }),
-    ))
+    Ok(Json(json!({
+        "mention": mention, "recent": recent, "waiting": waiting, "running": running,
+        "asked_first": first, "orchestrator": orchestrator,
+    })))
 }
 
 /// `POST /channels/:id/messages` with `text` and optionally `thread`, `task`
