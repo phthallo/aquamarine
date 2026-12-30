@@ -128,6 +128,7 @@ This is optional. With it, Claude Code and Codex also look for messages each tim
     "Stop": [{ "hooks": [{ "type": "command", "command": "aq hook", "timeout": 5 }] }],
     "SubagentStart": [{ "hooks": [{ "type": "command", "command": "aq hook", "async": true }] }],
     "SubagentStop": [{ "hooks": [{ "type": "command", "command": "aq hook", "async": true }] }],
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "aq hook", "async": true }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "aq hook", "timeout": 3 }] }]
   }
 }

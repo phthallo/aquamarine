@@ -40,6 +40,9 @@ struct Event {
     agent_id: Option<String>,
     #[serde(default)]
     agent_type: Option<String>,
+    /// Of a session that starts: "compact" when it only goes on.
+    #[serde(default)]
+    source: Option<String>,
 }
 
 pub fn run() -> ExitCode {
@@ -82,6 +85,8 @@ fn hear(began: Instant, at: u64) -> Option<()> {
         },
         "SubagentStop" => Change::Ended { id: agent? },
         "SessionEnd" => Change::SessionEnded,
+        // One that crashed and is resumed has none of its subagents any more.
+        "SessionStart" if event.source.as_deref() != Some("compact") => Change::SessionEnded,
         _ => return None,
     };
     runtime.block_on(report(&event.session_id, change, at))
