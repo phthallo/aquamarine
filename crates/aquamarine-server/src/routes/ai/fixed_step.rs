@@ -132,6 +132,7 @@ const LABELS: &[(&str, &str)] = &[
         super::workspace::dev_agents::DEV_LOG,
         "Log finished pull requests",
     ),
+    (super::workspace::dev_agents::PULLS, "Follow pull requests"),
 ];
 
 /// Arguments of the workspace's tools that the form leaves out unless the
