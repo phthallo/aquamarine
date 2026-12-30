@@ -206,7 +206,11 @@ fn mention(
     name: &Name,
     kept: &[Range<usize>],
 ) -> Option<(Range<usize>, bool)> {
-    let clear = |r: &Range<usize>| whole_word(line, r) && !overlaps(r, kept);
+    let clear = |r: &Range<usize>| {
+        whole_word(line, r)
+            && !overlaps(r, kept)
+            && (name.target.record.is_none() || !joined(line, r))
+    };
     if !name.shared
         && let Some(range) = line
             .match_indices(name.text.as_str())
@@ -235,6 +239,21 @@ fn mention(
         }
     }
     None
+}
+
+/// Whether `range` in `line` is part of a longer name, address or path:
+/// "Priya Shah-Jones", "BIO214.pdf".
+fn joined(line: &str, range: &Range<usize>) -> bool {
+    let joins = |c: char| "-\u{2010}\u{2011}_.:+&@/\\".contains(c);
+    let next_to = |near: Option<char>, beyond: Option<char>| {
+        near.is_some_and(joins) && beyond.is_some_and(char::is_alphanumeric)
+    };
+    let mut before = line[..range.start].chars().rev();
+    let mut after = line[range.end..].chars();
+    let near = before.next();
+    near.is_some_and(|c| "@/\\".contains(c))
+        || next_to(near, before.next())
+        || next_to(after.next(), after.next())
 }
 
 /// Whether `written` reads as `name` with a different case, a plural, or a
