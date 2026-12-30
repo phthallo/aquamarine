@@ -19,7 +19,7 @@ Every build is on [GitHub Releases](https://github.com/phthallo/aquamarine/relea
 | Chrome and Firefox | `aquamarine-extension.zip` |
 | All of the above | `SHA256SUMS` lists their checksums |
 
-There are no macOS, Windows or iPhone builds yet. On those systems, use the web app.
+There are no macOS, Windows or iPhone builds of the app yet. On those systems, use the web app.
 
 ## Web app
 
@@ -174,6 +174,24 @@ Check: Aquamarine is in the extensions list, and it's still there after you rest
 To try the extension in release Firefox for one session, open `about:debugging`, click This Firefox, then Load Temporary Add-on, and select the zip. Firefox removes it when it restarts.
 
 Open the extension's popup and enter the server address, then sign in.
+
+## aq
+
+`aq` is a command for the terminal. With it an agent can [wait for messages](/docs/mcp#wake), and `aq login` signs you in to add tasks and search. It runs on Linux and macOS.
+
+[GitHub Releases](https://github.com/phthallo/aquamarine/releases) has `aq-linux-x86_64` for 64-bit Intel or AMD and `aq-macos-arm64` for Macs with Apple silicon, from the first release that lists them. Download the file for your system, then run this in the same directory, with the file's name:
+
+```sh
+mkdir -p ~/.local/bin && install -m 755 aq-linux-x86_64 ~/.local/bin/aq
+```
+
+If the release has no file for your system, build it with [Rust](https://rustup.rs) 1.95 or newer:
+
+```sh
+cargo install --locked --git https://github.com/phthallo/aquamarine aquamarine-cli
+```
+
+Check: `aq help` lists `aq wait` and `aq hook`. If the shell doesn't find `aq`, add `~/.local/bin`, or `~/.cargo/bin` after a build, to your `PATH`.
 
 ## Next
 
