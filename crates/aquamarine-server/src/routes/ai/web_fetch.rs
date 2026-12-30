@@ -328,7 +328,6 @@ pub(crate) fn html_text(html: &str) -> String {
             .take_while(char::is_ascii_alphanumeric)
             .collect();
         let opens = !rest.starts_with("</");
-        let tag_len = rest.find('>').map(|found| found + 1);
         let end = if rest.starts_with("<!--") {
             rest.find("-->").map(|found| found + 3)
         } else if opens && matches!(name.as_str(), "script" | "style") {
@@ -339,6 +338,7 @@ pub(crate) fn html_text(html: &str) -> String {
             text.push('<');
             Some(1)
         } else {
+            let tag_len = rest.find('>').map(|found| found + 1);
             if BLOCKS.contains(&name.as_str()) {
                 text.push('\n');
             } else if matches!(name.as_str(), "td" | "th") {
