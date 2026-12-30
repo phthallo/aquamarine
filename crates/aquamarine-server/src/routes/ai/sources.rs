@@ -773,9 +773,16 @@ pub(super) async fn about(
         // link of their own, so the message is known by the link that the
         // model named, once Slack was read. It is one item, whatever else is
         // in its thread.
+        let read = message.is_some() && read_slack(conn, by).await?;
         if let Some((message, at)) = message
-            && (!found.is_empty() || read_slack(conn, by).await?)
+            && (!found.is_empty() || read)
         {
+            // The thread's key is that of the message it starts with, and
+            // would hide a reply or put it in that one's place.
+            let reply = message != key;
+            if reply && read {
+                found.clear();
+            }
             let copy = synced(conn, by.account, &message).await?;
             let (record_type, record_id) = copy.unzip();
             let now = time::now();

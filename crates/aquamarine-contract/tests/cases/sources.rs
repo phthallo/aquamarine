@@ -24,6 +24,7 @@ pub const CASES: &[Case] = &[
     case("sources/accept-failed", accept_failed),
     case("sources/several-items", several_items),
     case("sources/slack-message-once", slack_message_once),
+    case("sources/slack-thread", slack_thread),
     case("sources/one-thread", one_thread),
     case("sources/apart", apart),
     case("sources/three-services", three_services),
@@ -1080,6 +1081,48 @@ fn slack_message_once(env: &Env) -> Outcome {
     run(search(), "Room for Priya", REPLY)?;
     waiting(&ws, "dismissed", 0)?;
     expect(&ws, "all runs", &[], &["Look at the login"])
+}
+
+/// A workspace whose runs may search Slack, and the calls of such a search.
+fn searching(env: &Env) -> Result<(Services, Workspace<'_>, Servers, Calls), String> {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    ws.patch(
+        &format!("/ai/servers/{}", servers.slack),
+        json!({ "allowed_tools": ["slack_search_public", "slack_read_thread"] }),
+    )?
+    .ok()?;
+    let name = Servers::tool(servers.slack, "slack", "slack_search_public");
+    Ok((
+        services,
+        ws,
+        servers,
+        vec![(name, json!({ "query": "to:me" }))],
+    ))
+}
+
+/// A reply in a thread that the run read is an item of its own: it neither
+/// counts as known with the message it answers nor takes the place of its
+/// task, in the same run and in the next one.
+fn slack_thread(env: &Env) -> Outcome {
+    let (services, ws, servers, search) = searching(env)?;
+    services.change(|w| {
+        w.said = "\n--- Reply ---\nFrom: Priya (U0PRIYA)\nMessage TS: 1766350600.000200\nAnd book the room?"
+            .into();
+    });
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let first = vec![adds("Look at the login", &[MESSAGE])];
+    let second = vec![adds("Book the room", &[REPLY])];
+    let turns = vec![search, first, servers.message(), second];
+    services.run(&ws, &morning, turns)?;
+    waiting(&ws, "a message and a reply to it", 2)?;
+    for (title, link) in [("Help Sam", MESSAGE), ("Room for Priya", REPLY)] {
+        let again = vec![servers.message(), vec![adds(title, &[link])]];
+        services.run(&ws, &morning, again)?;
+        waiting(&ws, title, 2)?;
+    }
+    Ok(())
 }
 
 /// A task about a pull request, a Slack message that links it and Linear's
