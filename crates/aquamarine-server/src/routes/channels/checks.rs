@@ -591,7 +591,12 @@ pub(crate) async fn hand_over_due(pool: &PgPool) -> Result<(), sqlx::Error> {
     .await?;
     for (id, account) in waiting {
         let mut tx = pool.begin().await?;
-        // Without the task's lock, so one that somebody has is left for the next minute.
+        // Held, so that removing the member and archiving the project wait: both pass
+        // over a brief that is locked. Without the task's lock, so all that somebody
+        // has is left for the next minute.
+        if !held(&mut tx, account, id).await? {
+            continue;
+        }
         let free: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM task_briefs WHERE id = $1 AND (state = 'checking' \
              OR state = 'given' AND changed_at <= $2) FOR UPDATE SKIP LOCKED",
@@ -620,6 +625,30 @@ pub(crate) async fn hand_over_due(pool: &PgPool) -> Result<(), sqlx::Error> {
         tx.commit().await?;
     }
     Ok(())
+}
+
+/// Locks the workspace and the project of `brief`, unless somebody has them.
+async fn held(conn: &mut PgConnection, account: Uuid, brief: Uuid) -> Result<bool, sqlx::Error> {
+    let workspace = sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE SKIP LOCKED")
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    let project: Option<Uuid> = sqlx::query_scalar(
+        "SELECT c.project_id FROM task_briefs b JOIN channels c ON c.id = b.channel_id \
+         WHERE b.id = $1",
+    )
+    .bind(brief)
+    .fetch_optional(&mut *conn)
+    .await?
+    .flatten();
+    let Some(project) = project else {
+        return Ok(workspace.rows_affected() == 1);
+    };
+    let project = sqlx::query("SELECT 1 FROM projects WHERE id = $1 FOR SHARE SKIP LOCKED")
+        .bind(project)
+        .execute(conn)
+        .await?;
+    Ok(workspace.rows_affected() == 1 && project.rows_affected() == 1)
 }
 
 async fn due(
