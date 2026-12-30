@@ -39,12 +39,13 @@ export interface Brief { agent: string; goal: string; settled: string; check: st
 // Where an agent's work stands, by what it said with a question.
 export interface Standing { text: string; done: string[]; left: string[] }
 export interface Answer { id: string; name: string; user_id: string | null; text: string; picked: boolean; dismissed: boolean; at: string }
-// What an agent asked. `suggested`: its place in `choices`. `version` changes with
-// each answer, undo and end. `undo`: this member can take the answer back.
+// What an agent asked. `suggested`: its place in `choices`. `facts`: one for each of
+// them, or empty text. `version` changes with each answer, undo and end. `undo`:
+// this member can take the answer back.
 // `kind`: a plan is one too, with the step in `reason` that its agent leaves out
 // until its own member approves it. An older server says nothing.
 export interface Question {
-  id: string; kind?: "question" | "plan"; at: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; text: string; reason: string; choices: string[]; suggested: number | null;
+  id: string; kind?: "question" | "plan"; at: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; text: string; reason: string; choices: string[]; facts?: string[] | null; suggested: number | null;
   standing: Standing | null; blocked: boolean; state: "waiting" | "answered" | "withdrawn" | "left" | "expired" | "deleted" | "archived" | "off"; version: number;
   for_you: boolean; undo: boolean; answer: Answer | null;
 }

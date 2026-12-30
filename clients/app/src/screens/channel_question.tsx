@@ -12,6 +12,7 @@ import type { Store } from "../store";
 import { columnOf } from "../task_status";
 import type { Task } from "../types";
 import { COLUMNS } from "../views/task_views";
+import "../styles/channel_cards.css";
 import "../styles/channel_question.css";
 
 const OVER: Partial<Record<Question["state"], string>> = {
@@ -109,6 +110,14 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
   // The places of the choices, the suggested one first: a button stays the same
   // one, with its focus, when the question is heard of again.
   const order = () => q().choices.map((_, n) => n).sort((a, b) => Number(b === q().suggested) - Number(a === q().suggested));
+  const facts = () => (q().facts?.some(Boolean) ? q().facts! : null);
+  // Beside the timeline Needs you fills no button, and one that was pressed shows
+  // that instead.
+  const filled = (n: number) => n === q().suggested && !chosen(n) && (!need || need.boxed());
+  const named = (n: number) => (n === q().suggested ? `${q().choices[n]} (suggested)` : q().choices[n]);
+  const choose = (n: number, i: number, factId?: string) => (
+    <Button variant={filled(n) ? "default" : "outline"} size="sm" {...off()} data-key={i === 0 ? "a" : undefined} aria-pressed={chosen(n) ? "true" : undefined} aria-label={factId && `Choose ${named(n)}`} aria-describedby={factId} onClick={() => send({ choice: n })}>{factId ? "Choose" : named(n)}</Button>
+  );
   const chosen = (n: number) => { const r = refused()?.reply; return r && "choice" in r && r.choice === n; };
   const off = () => (need ? {} : { disabled: store().offline, ...(store().offline && { title: "Needs a connection" }) });
   // Who else was first, when an answer came too late.
@@ -137,10 +146,22 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
         {need?.where}
         <Show when={!props.inThread && q().standing}>{(standing) => <WhereItStands standing={standing()} />}</Show>
         <Show when={!(need?.said() && "text" in (refused()?.reply ?? {})) && refused()}>{(refused) => line(() => refusedWords(store(), q(), refused()))}</Show>
+        <Show when={facts()}>{(facts) => (
+          <ul class="card-rows ask-rows">
+            <For each={order()}>{(n, i) => {
+              const factId = createUniqueId();
+              const fact = () => facts()[n];
+              return (
+                <li class="card-row">
+                  <div class="card-text"><p class="card-main"><bdi>{q().choices[n]}</bdi><Show when={n === q().suggested}> (suggested)</Show></p><Show when={fact()}><p id={factId}><bdi>{fact()}</bdi></p></Show></div>
+                  {choose(n, i(), factId)}
+                </li>
+              );
+            }}</For>
+          </ul>
+        )}</Show>
         <div class={need ? "needs-actions" : "ask-actions"}>
-          <For each={order()}>{(n, i) => (
-            <Button variant="outline" size="sm" {...off()} data-key={i() === 0 ? "a" : undefined} aria-pressed={chosen(n) ? "true" : undefined} onClick={() => send({ choice: n })}>{n === q().suggested ? `${q().choices[n]} (suggested)` : q().choices[n]}</Button>
-          )}</For>
+          <Show when={!facts()}><For each={order()}>{(n, i) => choose(n, i())}</For></Show>
           <Show when={refused()?.changes}><Button variant="outline" size="sm" {...off()} onClick={() => void during(anyway)}>Send anyway</Button></Show>
           <Button variant="ghost" size="sm" {...off()} data-key="e" hidden={need?.boxed()} onClick={() => props.onReply()}>Reply</Button>
           <Show when={q().for_you}><Button variant="ghost" size="sm" {...off()} data-key="d" aria-describedby={titleId} onClick={() => send({ dismiss: true })}>Dismiss</Button></Show>

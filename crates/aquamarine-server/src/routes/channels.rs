@@ -325,7 +325,7 @@ fn select(rest: &str) -> String {
            AS mentions, \
          NOT ({OWN}) AND {CONCERNS} AS concerns, \
          CASE WHEN asks.message_id IS NOT NULL THEN jsonb_build_object('text', asks.question, \
-           'reason', asks.reason, 'choices', asks.choices, \
+           'reason', asks.reason, 'choices', asks.choices, 'facts', asks.facts, \
            'suggested', asks.choices[asks.suggested + 1], 'standing', asks.standing) END \
            AS question, \
          answered.message_id AS answers, COALESCE(answered.picked, false) AS picked, \

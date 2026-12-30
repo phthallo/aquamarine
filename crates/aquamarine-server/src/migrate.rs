@@ -809,6 +809,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20270111000000_tie_replies_to_their_tasks.sql"),
     ),
     (
+        "20270112000000",
+        include_str!("../migrations/20270112000000_add_facts_to_channel_questions.sql"),
+    ),
+    (
         "20270117000000",
         include_str!("../migrations/20270117000000_add_visits_to_channel_places.sql"),
     ),
