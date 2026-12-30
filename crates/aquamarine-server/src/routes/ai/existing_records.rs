@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use aquamarine_core::identity::{self, Kind, Record, Shared};
+use aquamarine_core::own_collections;
 use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -13,6 +14,7 @@ use super::extension_tools::Declared;
 use super::toolbox::quoted;
 use super::workspace::people_pages;
 use crate::routes::extension_records::contains;
+use crate::routes::extensions;
 use crate::routes::identity::{RECORD_SHOWN, standing};
 use crate::routes::tasks::fold;
 use crate::{ApiError, encryption, params};
@@ -410,11 +412,18 @@ pub(super) async fn readable(
     .await?;
     let merges = standing(conn, account).await?;
     let key = encryption::key()?;
+    let own = match own_collections::own(extension) {
+        true => extensions::find(conn, account, extension).await?,
+        false => None,
+    };
     Ok(rows
         .into_iter()
         .filter_map(|(id, data)| {
             let clear = key.decrypt(&data?).ok()?;
             let mut data = serde_json::from_str(&clear).ok()?;
+            if let Some(install) = &own {
+                install.hide_removed(collection, &mut data);
+            }
             merges.follow(&id.to_string(), &mut data);
             Some((id, data))
         })

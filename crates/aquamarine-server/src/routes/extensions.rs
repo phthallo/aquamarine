@@ -3,6 +3,7 @@
 //! manifests declare (`ExtensionInstall`). Removing one keeps its records.
 use std::collections::HashSet;
 
+use aquamarine_core::own_collections::{self, Shape};
 use aquamarine_core::record_links;
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::StatusCode;
@@ -84,7 +85,7 @@ impl FromRequestParts<AppState> for ExtensionId {
 }
 
 const COLUMNS: &str =
-    "id, extension_id, name, version, declaration, encrypted_collections, updated_at";
+    "id, extension_id, name, version, declaration, encrypted_collections, updated_at, made_by";
 
 #[derive(Clone, sqlx::FromRow)]
 pub(crate) struct Install {
@@ -95,9 +96,34 @@ pub(crate) struct Install {
     pub(crate) declaration: Value,
     encrypted_collections: Value,
     updated_at: NaiveDateTime,
+    /// Who made an own collection.
+    pub(crate) made_by: Option<Uuid>,
 }
 
 impl Install {
+    /// A collection made without an extension's code (`routes::collections`).
+    pub(crate) fn own(&self) -> bool {
+        own_collections::own(&self.extension_id)
+    }
+
+    /// The fields of an own collection; `None` for an extension.
+    pub(crate) fn shape(&self) -> Option<Shape> {
+        Shape::of(&self.name, &self.declaration).filter(|_| self.own())
+    }
+
+    /// Takes out of a record's `data` what an own collection keeps of removed
+    /// fields. Everything that shows or searches a record reads it after this.
+    pub(crate) fn hide_removed(&self, collection: &str, data: &mut Value) {
+        if self.own()
+            && let Some(data) = data.as_object_mut()
+        {
+            let declared = self
+                .schema_for(collection)
+                .and_then(|schema| schema["properties"].as_object());
+            data.retain(|field, _| declared.is_some_and(|fields| fields.contains_key(field)));
+        }
+    }
+
     fn collections(&self) -> Option<&Map<String, Value>> {
         self.declaration
             .get("collections")
@@ -166,7 +192,7 @@ impl Install {
     }
 
     pub(crate) fn json(&self, zone: Tz) -> Value {
-        json!({
+        let mut json = json!({
             "extension_id": self.extension_id,
             "name": self.name,
             "version": self.version,
@@ -174,7 +200,11 @@ impl Install {
             "encrypted_collections": self.encrypted_collections,
             "collections": self.collection_names(),
             "tools": self.tool_names(),
-        })
+        });
+        if self.own() {
+            json["own"] = json!(true);
+        }
+        json
     }
 }
 
@@ -197,6 +227,67 @@ pub(crate) async fn find(
     .bind(account_id)
     .bind(extension_id)
     .fetch_optional(&mut *conn)
+    .await?)
+}
+
+/// [`find`], with the row locked by `lock`.
+pub(crate) async fn find_locked(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    extension_id: &str,
+    lock: &'static str,
+) -> Result<Option<Install>, ApiError> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM extension_installs WHERE account_id = $1 AND extension_id = $2 {lock}"
+    ))
+    .bind(account_id)
+    .bind(extension_id)
+    .fetch_optional(&mut *conn)
+    .await?)
+}
+
+/// Stores an own collection: its row's id, its id and its name, then its
+/// declaration and which collections are encrypted.
+pub(crate) async fn insert(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    (id, extension_id, name): (Uuid, &str, &str),
+    (declaration, encrypted): (&Value, &Value),
+    made_by: Option<Uuid>,
+) -> Result<Install, ApiError> {
+    Ok(sqlx::query_as(&format!(
+        "INSERT INTO extension_installs (id, account_id, extension_id, name, version, declaration, \
+         encrypted_collections, made_by, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, '1.0.0', $5, $6, $7, $8, $8) RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(account_id)
+    .bind(extension_id)
+    .bind(name)
+    .bind(declaration)
+    .bind(encrypted)
+    .bind(made_by)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+/// Replaces what an own collection is called and declares.
+pub(crate) async fn declare(
+    conn: &mut PgConnection,
+    id: Uuid,
+    name: &str,
+    declaration: &Value,
+) -> Result<Install, ApiError> {
+    Ok(sqlx::query_as(&format!(
+        "UPDATE extension_installs SET name = $2, declaration = $3, updated_at = $4 \
+         WHERE id = $1 RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(name)
+    .bind(declaration)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
     .await?)
 }
 
@@ -237,13 +328,21 @@ async fn index(
     ))
 }
 
-/// `refuse_core`.
-fn refuse_core(id: &str) -> Result<(), ApiError> {
+/// `refuse_core`, and the ids of own collections, which `/collections`
+/// makes, changes and deletes. An extension that had such an id before it
+/// was reserved can still be removed.
+fn refuse_reserved(id: &str, new: bool) -> Result<(), ApiError> {
     if id == CORE {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("{CORE} is reserved for the app itself"),
         ));
+    }
+    if own_collections::own(id) || new && id.starts_with(own_collections::PREFIX) {
+        return Err(ApiError::unprocessable(format!(
+            "{}* is reserved for collections made without an extension",
+            own_collections::PREFIX
+        )));
     }
     Ok(())
 }
@@ -266,7 +365,7 @@ async fn update(
 ) -> Result<Json<Value>, ApiError> {
     // Declared tools reach every member's AI runs and MCP clients.
     super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
-    refuse_core(&extension_id)?;
+    refuse_reserved(&extension_id, true)?;
     let name = string_param(&params, "name");
     let version = string_param(&params, "version");
     let or = |key: &str, default: Value| match params.get(key) {
@@ -433,7 +532,7 @@ async fn destroy(
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
     super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
-    refuse_core(&extension_id)?;
+    refuse_reserved(&extension_id, false)?;
     match destroy_once(&ctx, &state, &extension_id).await {
         Err(error) if error.deadlock() => {
             super::goal_keeper::again(destroy_once(&ctx, &state, &extension_id).await)
@@ -520,8 +619,12 @@ fn breaks_line(c: char) -> bool {
 
 /// Whether the member turned the extension on: its id is in their
 /// `extensions` preference, which the app writes as it turns extensions on
-/// and off. A member whose app never wrote it counts every registered one.
+/// and off. A member whose app never wrote it counts every registered one, and
+/// nobody turns an own collection on.
 pub(crate) fn enabled_for(preferences: &Value, extension_id: &str) -> bool {
+    if own_collections::own(extension_id) {
+        return true;
+    }
     match preferences.get("extensions") {
         Some(Value::Object(approvals)) => approvals.contains_key(extension_id),
         _ => true,
@@ -552,8 +655,11 @@ pub(crate) fn visible(
 
 /// The prompt's list of `installs`, with their descriptions, or nothing
 /// when there are none. A capture run's list is followed by their capture
-/// notes.
+/// notes. Own collections are no extensions, and 20 of them would leave no
+/// room for one.
 pub(crate) fn listing(installs: &[&Install], capture: bool) -> String {
+    let installs: Vec<&Install> = installs.iter().copied().filter(|i| !i.own()).collect();
+    let installs = installs.as_slice();
     let lines = lines_within(installs, MAX_LISTING, |install| {
         Some(match install.description() {
             Some(description) => format!("- {}: {}\n", plain(&install.name), plain(description)),
@@ -614,7 +720,7 @@ fn plain(text: &str) -> String {
 
 /// `ExtensionInstall`'s validations, in the order Rails runs them, as full
 /// messages.
-async fn validate(
+pub(crate) async fn validate(
     conn: &mut PgConnection,
     account_id: Uuid,
     id: Option<Uuid>,
@@ -878,6 +984,7 @@ mod tests {
             declaration,
             encrypted_collections: json!({}),
             updated_at: NaiveDateTime::default(),
+            made_by: None,
         }
     }
 
@@ -962,6 +1069,10 @@ mod tests {
         assert!(!enabled_for(
             &json!({ "extensions": { "people": {} } }),
             "personal"
+        ));
+        assert!(enabled_for(
+            &json!({ "extensions": { "people": {} } }),
+            "own-3f2a91c4"
         ));
     }
 }

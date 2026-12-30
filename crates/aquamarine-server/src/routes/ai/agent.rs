@@ -6843,17 +6843,25 @@ async fn link_new_images(
         .fetch_all(&mut *conn)
         .await?;
         stored.extend(texts.into_iter().flatten());
-        let data: Option<String> = sqlx::query_scalar(
-            "SELECT data FROM extension_records WHERE account_id = $1 AND id = $2",
+        let found: Option<(Option<String>, Option<Value>)> = sqlx::query_as(
+            "SELECT r.data, CASE WHEN starts_with(r.extension_id, 'own-') \
+             THEN COALESCE(i.declaration #> ARRAY['collections', r.collection, 'schema', 'properties'], \
+             '{}') END FROM extension_records r LEFT JOIN extension_installs i \
+             ON i.account_id = r.account_id AND i.extension_id = r.extension_id \
+             WHERE r.account_id = $1 AND r.id = $2",
         )
         .bind(account)
         .bind(record)
         .fetch_optional(&mut *conn)
-        .await?
-        .flatten();
-        let fields = data
+        .await?;
+        let (data, shown) = found.unwrap_or_default();
+        let mut fields = data
             .and_then(|data| encryption::decrypt(&data).ok())
             .and_then(|clear| serde_json::from_str::<Value>(&clear).ok());
+        // An own collection's records keep what its removed fields held.
+        if let (Some(shown), Some(Value::Object(fields))) = (&shown, &mut fields) {
+            fields.retain(|field, _| shown.get(field).is_some());
+        }
         if let Some(mut fields) = fields {
             each_string(&mut fields, false, &mut |text, _| {
                 stored.push(std::mem::take(text));

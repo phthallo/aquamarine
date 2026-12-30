@@ -346,7 +346,8 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   };
   const id = text("id", 64);
   if (!ID.test(id)) throw new Error('manifest.json "id" must be lowercase letters, digits and dashes');
-  if (id === "aquamarine") throw new Error('manifest.json "id" cannot be "aquamarine", which the app keeps for itself');
+  // own-…: collections made without an extension's code.
+  if (id === "aquamarine" || id.startsWith("own-")) throw new Error(`manifest.json "id" cannot be "${id}", which the app keeps for itself`);
   const name = text("name", 60);
   const version = text("version", 20);
   if (!SEMVER.test(version)) throw new Error('manifest.json "version" must be like 1.0.0');

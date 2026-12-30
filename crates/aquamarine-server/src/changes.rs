@@ -13,6 +13,9 @@ const SYNCED: &[&str] = &["Task", "Project", "CalendarEvent"];
 /// `changes.record_type` of an extension's record, whose row also keeps its
 /// `extension_id` and `collection`.
 pub const EXTENSION_RECORD: &str = "ExtensionRecord";
+/// `changes.record_type` of an own collection (`routes::collections`): its
+/// name or fields changed, or it was made, deleted or put back.
+pub const COLLECTION: &str = "Collection";
 
 /// Whether anything but a member in the app made the change `c`: a run, a
 /// service, an extension, another app or a token with scopes.
