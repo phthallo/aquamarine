@@ -428,7 +428,9 @@ aquamarine.views.register({
       const before = Object.fromEntries(Object.keys(next).map((k) => [k, card.data[k] ?? null]));
       await aquamarine.records.update(CARDS, id, next);
       const [first, second] = path.split("/");
-      const base = second && second !== id ? `${first}/${second}` : "review";
+      // Only "review/<card>" has the card there; a deck without a note is
+      // "deck/<card>", which can be this one.
+      const base = second && (first !== "review" || second !== id) ? `${first}/${second}` : "review";
       const undo = aquamarine.ui.undo(async () => {
         await aquamarine.records.update(CARDS, id, before);
         return { go: `${base}/${id}` };
