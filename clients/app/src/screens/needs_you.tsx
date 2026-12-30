@@ -1022,10 +1022,12 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   // conversation that it follows from.
   // Nor has a change that a nightly look at the notes suggests.
   const told = (a: AiAction) => !!a.memory || !a.run_id && !!a.client && (hasDetails(a, props.store) || !!heldReason(a));
+  // What goes to another service is read here before it is accepted.
+  const sent = (a: AiAction) => a.remote && hasDetails(a, props.store);
   const refused = (a: AiAction) => (store(), props.store.ai.bulks.get(bulkKey)?.failed.find((f) => f.action.id === a.id)?.error);
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
-  const rows = () => here().length > 1 || (there().length > 0 && here().length > 0) || burst() || !!refused(first()) || !!first().booking || ["workflows_tune", "notes_add_results", TOOL_OFFER].includes(first().tool) || told(actions()[0]) || timePassed(props.store, actions()[0], now());
+  const rows = () => here().length > 1 || (there().length > 0 && here().length > 0) || burst() || !!refused(first()) || !!first().booking || ["workflows_tune", "notes_add_results", TOOL_OFFER].includes(first().tool) || told(actions()[0]) || sent(actions()[0]) || timePassed(props.store, actions()[0], now());
   const whyLink = () => (
     <Show when={explains()}>
       <Show when={first().run_id}>
@@ -1047,10 +1049,8 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
             <span class="needs-change-text">{(props.actions.length > 1 || burst()) && !a.memory ? changeLine(props.store, a) : null}
               <Show when={refused(a)}>{(why) => <span class="wait-reason">{why()}</span>}</Show>
               <TimePassed store={props.store} action={a} />
-              <Show when={told(a)}>
-                <Show when={heldReason(a)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
-                <div class="ai-args"><ActionArgs store={props.store} action={a} /></div>
-              </Show>
+              <Show when={told(a) && heldReason(a)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
+              <Show when={told(a) || sent(a)}><div class="ai-args"><ActionArgs store={props.store} action={a} /></div></Show>
               <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
               <Show when={a.tool === TOOL_OFFER}><p class="needs-why">{acceptedLast(a)}</p></Show>
               <Show when={a.tool === "workflows_tune"}>
