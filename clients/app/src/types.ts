@@ -1076,6 +1076,8 @@ export interface ReplyThread {
   person: string | null;
   messages: { id: string | null; name: string; mine: boolean; at: string | null; text: string }[];
   total: number;
+  // The names people show in the service can be asked for.
+  names?: boolean;
   link: string;
   seen: string;
 }

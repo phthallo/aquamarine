@@ -5,6 +5,7 @@ import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { loadConversation } from "../src/reply_send";
 import NeedsYou from "../src/screens/needs_you";
 import type { Nav } from "../src/screens/shell";
 import type { AiAction, ReplyThread } from "../src/types";
@@ -37,11 +38,12 @@ async function open(answer: (n: number) => Response | Promise<Response>, mail = 
   const ai = fakeAi(server, [action], { saved: true });
   const sends: { text: string; seen: string; again?: string }[] = [];
   const edits: Record<string, unknown>[] = [];
-  const service: { thread: ReplyThread; refusal?: { error: string; code: string } | undefined } = { thread: mail ? MAIL : thread("s1", said("1", "Does Friday work?")) };
+  const service: { thread: ReplyThread; refusal?: { error: string; code: string } | undefined; named?: () => Promise<Response> } = { thread: mail ? MAIL : thread("s1", said("1", "Does Friday work?")) };
   const update = (next: Partial<AiAction>) => (action = { ...action, ...next });
   const unconfirm = (started_at: string) => update({ reply: { ...action.reply!, state: "unconfirmed", started_at } });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: (async (url: string, init: RequestInit = {}) => {
     const path = new URL(String(url)).pathname.replace(/^\/api\/v1/, "");
+    if (path === `/ai/actions/${id}/thread` && String(url).endsWith("?names=true")) return service.named?.() ?? json({}, 500);
     if (path === `/ai/actions/${id}/thread`) return service.refusal ? json(service.refusal, 409) : json(service.thread);
     if (path === `/ai/actions/${id}/send`) {
       sends.push(JSON.parse(String(init.body)));
@@ -66,7 +68,7 @@ async function open(answer: (n: number) => Response | Promise<Response>, mail = 
   // Another card can have come first.
   await vi.waitFor(() => [...el.querySelectorAll<HTMLElement>(".needs-row")].find((r) => r.dataset.needRow!.startsWith("changes:"))!.click());
   await vi.waitFor(() => expect(button(el, mail ? "Save draft" : "Send").disabled).toBe(false));
-  return { store, el, sends, edits, service, show, leave, json, update, unconfirm, sent: () => json(update({ status: "applied", result: { link: service.thread.link } })) };
+  return { id, store, el, sends, edits, service, show, leave, json, update, unconfirm, sent: () => json(update({ status: "applied", result: { link: service.thread.link } })) };
 }
 
 const button = (node: Element, label: string) => [...node.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
@@ -249,6 +251,31 @@ describe("A reply in Needs you", () => {
     page.show();
     await vi.waitFor(() => expect(page.el.querySelector(".reply-status")!.textContent).toBe("Slack didn’t say who this goes to."));
     expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Open in Slack", "Edit", "Dismiss"]);
+  });
+
+  it("shows at once, then with the names people show, in the card and the notices, and keeps the first ones when that fails", async () => {
+    const full = { ...thread("s2", said("1", "Does Friday work?")), names: true };
+    const shown = { ...full, person: "priyaprints", names: false, messages: [{ ...full.messages[0], name: "priyaprints" }] };
+    for (const answered of [true, false]) {
+      const t = await open(() => t.sent());
+      let answer!: (r: Response) => void;
+      t.service.named = () => new Promise((done) => { answer = done; });
+      t.leave();
+      t.service.thread = full;
+      await loadConversation(t.store, t.id);
+      t.show();
+      await vi.waitFor(() => expect(t.el.querySelector(".reply-title")!.textContent).toBe("Reply to Priya in #studio"));
+      await vi.waitFor(() => expect(button(t.el, "Send").disabled).toBe(false));
+      answer(answered ? t.json(shown) : t.json({}, 500));
+      const name = answered ? "priyaprints" : "Priya";
+      await vi.waitFor(() => expect(t.el.querySelector(".reply-title")!.textContent).toBe(`Reply to ${name} in #studio`));
+      expect(t.el.querySelector(".reply-said b")!.textContent).toBe(name);
+      // Read again, it keeps them without another request.
+      if (answered) t.service.named = () => { throw new Error("asked twice"); };
+      await loadConversation(t.store, t.id);
+      expect(t.el.querySelector(".reply-title")!.textContent).toBe(`Reply to ${name} in #studio`);
+      t.leave();
+    }
   });
 
   it("offers to read the conversation again when that failed, without sending, also after an unconfirmed send", async () => {

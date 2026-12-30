@@ -1076,7 +1076,7 @@ export class Api {
   }
   editAiAction(id: string, args: Record<string, unknown>) { return this.patch<AiAction>(`/ai/actions/${id}`, { arguments: args }); }
   // The conversation a held message answers, read from its service now.
-  aiReplyThread(id: string) { return this.send<ReplyThread>("GET", `/ai/actions/${id}/thread`, { timeout: SERVICE_TIMEOUT }); }
+  aiReplyThread(id: string, names?: boolean) { return this.send<ReplyThread>("GET", `/ai/actions/${id}/thread${names ? "?names=true" : ""}`, { timeout: SERVICE_TIMEOUT }); }
   // Sends a held message as its card showed it: `seen` is the thread's.
   // `again`: the `started_at` of a send without an answer, to repeat it.
   sendAiReply(id: string, body: { text: string; seen: string; again?: string | undefined }) {
