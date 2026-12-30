@@ -924,7 +924,8 @@ fn candidates(rows: &[(String, Data)]) -> Vec<Candidate> {
                 found.push(rule(Scope::Title, Some(about), Map::new()));
             }
         }
-        if about.record.is_some() {
+        // What is not right of the member themselves is no record of a kind.
+        if about.record.is_some() && !data.of.is_empty() {
             let same = |other: &Data| {
                 other
                     .about
