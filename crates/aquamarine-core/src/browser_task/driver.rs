@@ -28,7 +28,7 @@ struct Start {
     run: Uuid,
     title: String,
     sites: Vec<Site>,
-    /// The addresses of the member's server, which a task never opens.
+    /// The member's server as [`State::own`] has it, which a task never opens.
     own: Vec<String>,
 }
 
@@ -86,8 +86,7 @@ impl Driver {
         };
         task.state.title = start.title;
         task.state.sites = start.sites;
-        let own = start.own.iter().filter_map(|url| protocol::address(url));
-        task.state.own = own.map(|url| protocol::authority(&url)).collect();
+        task.state.own = start.own;
         task.pause("start", now);
         Some(Self {
             task,
@@ -202,7 +201,7 @@ mod tests {
     /// checked against it, and a message sent twice counts once.
     #[test]
     fn a_task_runs_from_its_first_message_to_its_cards() {
-        let start = json!({ "run": Uuid::nil(), "title": "Lamp", "own": ["https://notes.example"],
+        let start = json!({ "run": Uuid::nil(), "title": "Lamp", "own": ["notes.example"],
             "sites": [{ "url": SHOP, "ticked": true }] });
         let mut driver = Driver::new(&start.to_string(), 0).unwrap();
         let ready = json!({ "id": "1", "type": "ready", "sites": ["shop.example"], "permissions": {
@@ -272,6 +271,24 @@ mod tests {
         );
         assert_eq!(out["end"]["reason"], "stopped");
         assert_eq!(out["cards"].as_array().unwrap().len(), 1);
+    }
+
+    /// The Task tab's browser is signed in there.
+    #[test]
+    fn the_members_own_server_is_never_opened() {
+        let start = json!({ "run": Uuid::nil(), "title": "Lamp", "own": ["notes.example"],
+            "sites": [{ "url": SHOP, "ticked": true }] });
+        let mut driver = Driver::new(&start.to_string(), 0).unwrap();
+        let ready = json!({ "id": "1", "type": "ready", "sites": ["shop.example"], "permissions": {
+            "sites": "any", "send": "ask", "commit": "ask", "sign_in": "ask", "delete": "ask", "pay": "never" } });
+        let opened = json!({ "connected": true, "messages": [ready] });
+        step(&mut driver, opened, 1);
+        let open =
+            json!({ "id": "a", "name": "open", "arguments": { "url": "https://notes.example/" } });
+        let answer = json!({ "connected": true, "answer": { "text": "", "calls": [open] } });
+        let out = step(&mut driver, answer, 2);
+        assert_eq!(out["events"], json!([]));
+        assert_eq!(out["results"][0]["error"], true);
     }
 
     #[test]
