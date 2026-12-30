@@ -136,6 +136,8 @@ function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: str
 function deviceSentence(w: Workflow, waits: boolean) {
   // With a live copy the server also runs it, and the hint names the copy.
   if (!w.enabled || !onDevice(w) || (w.key && !w.key.expired)) return null;
+  // The server lists its due runs for runners only.
+  if (w.tool === "dev_pull_requests") return "Runs on a runner set up for code changes.";
   if (waits) return "Runs on your devices until your desktop app is next open.";
   return w.due && w.last_run?.status !== "running" ? "Runs the next time the app is open." : "Runs when the app is open.";
 }
@@ -1397,7 +1399,7 @@ export function Workflows(props: {
           <Show when={sealed() && !runsOnDevice() && !(!noKey() && ((copy() && !copy()!.expired) || granting()))}>
             <div class="hint">It can't read encrypted notes.</div>
           </Show>
-          <Show when={runsOnDevice() && !keyLive()}>
+          <Show when={usesAi() && runsOnDevice() && !keyLive()}>
             <div class="hint">Sends decrypted notes to your AI model.</div>
           </Show>
           <Show when={usesAi()}>
