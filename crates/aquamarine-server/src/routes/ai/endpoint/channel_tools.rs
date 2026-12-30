@@ -2,6 +2,7 @@
 //! here and not through `Ai::Executor`: a message and a claim have no undo,
 //! and what a claim does to its task is an ordinary change by this client.
 use aquamarine_core::untrusted::invisible;
+use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 
 use super::{Caller, waits};
@@ -277,6 +278,34 @@ fn with_answers(answer: &mut Value, answers: Vec<Value>) {
     }
 }
 
+/// Refuses a question without a channel, or with the id of none, and says which of
+/// `on`, the channels that are on, it could go to.
+fn no_channel(on: Value, sent: &str) -> ApiError {
+    let on = on["channels"].as_array().cloned().unwrap_or_default();
+    let on: Vec<String> = on
+        .iter()
+        .filter(|channel| channel["read_only"] != true)
+        .map(|channel| match channel["name"].as_str() {
+            Some(name) if channel["channel"] != "general" => {
+                format!("{} ({name:?})", channel["channel"])
+            }
+            _ => channel["channel"].to_string(),
+        })
+        .collect();
+    let why = if sent.is_empty() {
+        "Send `channel`: where to ask."
+    } else {
+        "There is no channel with this id."
+    };
+    refused(if on.is_empty() {
+        format!(
+            "Nothing was asked. {why} No channel is on. A member can turn one on in Aquamarine."
+        )
+    } else {
+        format!("Nothing was asked. {why} These are on: {}.", on.join(", "))
+    })
+}
+
 async fn ask(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
     may_write(caller)?;
     let account = caller.account.id;
@@ -304,7 +333,16 @@ async fn ask(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Va
         question,
         zone,
     );
-    let mut answer = asked.await?;
+    let mut answer = match asked.await {
+        Err(error) if error.status() == StatusCode::NOT_FOUND => {
+            let names = caller.allowed("read:projects");
+            return Err(no_channel(
+                channels::on(&mut tx, account, who, names).await?,
+                channel.trim(),
+            ));
+        }
+        asked => asked?,
+    };
     let id = channels::id_in(answer.get("question"), "question")?;
     let answers = questions::went_on(&mut tx, account, who, id, zone).await?;
     tx.commit().await?;

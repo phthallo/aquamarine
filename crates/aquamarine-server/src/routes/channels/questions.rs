@@ -17,6 +17,7 @@ use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgConnection};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use super::{ChannelsCtx, Draft, Message, Who, app_only, claims, key, listed, lock, open, post};
@@ -421,14 +422,62 @@ pub(crate) async fn went_on(
 // ---------------------------------------------------------------------------
 // Asking
 
-/// `text` on one line, without the characters that show nothing.
+/// `text` on one line, without the characters that show nothing. The empty Braille
+/// pattern and the null notehead are drawn as a space.
 fn line(text: &str) -> String {
+    let blank = |c: char| c.is_whitespace() || matches!(c, '\u{2800}' | '\u{1D159}');
     let shown: String = text
         .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .map(|c| if blank(c) { ' ' } else { c })
         .filter(|c| !invisible(*c))
         .collect();
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A letter as the Latin one that it is drawn like, for the Cyrillic and Greek
+/// letters that most fonts draw the same.
+fn latin(c: char) -> char {
+    match c {
+        'А' | 'Α' => 'A',
+        'В' | 'Β' => 'B',
+        'С' | 'Ϲ' => 'C',
+        'Е' | 'Ε' => 'E',
+        'Н' | 'Η' => 'H',
+        'І' | 'Ӏ' | 'Ι' => 'I',
+        'Ј' => 'J',
+        'К' | 'Κ' => 'K',
+        'М' | 'Μ' => 'M',
+        'Ν' => 'N',
+        'О' | 'Ο' => 'O',
+        'Р' | 'Ρ' => 'P',
+        'Ѕ' => 'S',
+        'Т' | 'Τ' => 'T',
+        'У' | 'Υ' => 'Y',
+        'Х' | 'Χ' => 'X',
+        'Ζ' => 'Z',
+        'а' => 'a',
+        'с' | 'ϲ' => 'c',
+        'ԁ' => 'd',
+        'е' => 'e',
+        'һ' => 'h',
+        'і' => 'i',
+        'ј' => 'j',
+        'ӏ' => 'l',
+        'о' | 'ο' => 'o',
+        'р' => 'p',
+        'ѕ' => 's',
+        'ν' => 'v',
+        'у' => 'y',
+        'х' => 'x',
+        '\u{2010}' => '-',
+        '’' => '\'',
+        c => c,
+    }
+}
+
+/// `choice` as the eye reads it, whatever its case.
+fn looks(choice: &str) -> String {
+    super::folded(&line(&choice.nfkc().map(latin).collect::<String>()))
 }
 
 fn nothing(why: &str) -> ApiError {
@@ -446,9 +495,7 @@ fn short(text: String, what: &str, most: usize) -> Result<String, ApiError> {
 
 fn lines(sent: Option<&Value>) -> Vec<String> {
     let all = sent.and_then(Value::as_array).into_iter().flatten();
-    all.map(|one| line(&params::to_s(one)))
-        .filter(|one| !one.is_empty())
-        .collect()
+    all.map(|one| line(&params::to_s(one))).collect()
 }
 
 /// A question as an agent sent it.
@@ -480,13 +527,16 @@ impl Ask {
         }
         let reason = short(reason, "`reason`", MAX_REASON)?;
         let choices = lines(args.get("choices"));
-        let mut different: Vec<String> = choices.iter().map(|c| super::folded(c)).collect();
+        let mut different: Vec<String> = choices.iter().map(|c| looks(c)).collect();
         different.sort();
         different.dedup();
-        if !(2..=4).contains(&choices.len()) || different.len() < choices.len() {
+        if !(2..=4).contains(&choices.len())
+            || different.len() < choices.len()
+            || different.iter().any(String::is_empty)
+        {
             return Err(nothing(
-                "Send 2 to 4 different `choices`, each a full answer. The person can always type \
-                 another.",
+                "Send 2 to 4 `choices` that look different, each a full answer. The person can \
+                 always type another.",
             ));
         }
         for choice in &choices {
@@ -505,7 +555,11 @@ impl Ask {
         let standing = match args.get("standing") {
             Some(sent) => {
                 let said = short(text(sent.get("text")), "`standing.text`", MAX_STANDING)?;
-                let (done, left) = (lines(sent.get("done")), lines(sent.get("left")));
+                let steps = |name| -> Vec<String> {
+                    let all = lines(sent.get(name)).into_iter();
+                    all.filter(|step| !step.is_empty()).collect()
+                };
+                let (done, left) = (steps("done"), steps("left"));
                 for (name, steps) in [("done", &done), ("left", &left)] {
                     if steps.len() > STEPS {
                         return Err(nothing(&format!(
@@ -842,7 +896,8 @@ pub(super) async fn member_left(
 /// `GET /channels/questions` with `since`, the `at` of an earlier answer: the
 /// questions that wait or whose answer the member can undo, and those that
 /// changed after `since`. A minute more is looked back, so that one saved
-/// slowly isn't missed.
+/// slowly isn't missed. The newest change comes first, so that the limit never
+/// leaves out an answer behind others that wait.
 async fn index(
     ctx: ChannelsCtx,
     State(state_of): State<AppState>,
@@ -861,7 +916,7 @@ async fn index(
     let found: Vec<Question> = sqlx::query_as(&rows(&format!(
         "WHERE q.account_id = $1 AND {} AND ({waiting} OR q.changed_at > $3 \
            OR (a.author_id = $2 AND q.given_at IS NULL)) \
-         ORDER BY {waiting} DESC, q.changed_at DESC LIMIT {LISTED}",
+         ORDER BY q.changed_at DESC LIMIT {LISTED}",
         shown()
     )))
     .bind(ctx.account.id)
