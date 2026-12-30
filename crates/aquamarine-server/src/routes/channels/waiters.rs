@@ -445,15 +445,22 @@ async fn look_once(pool: &PgPool, digest: &str) -> Result<(Value, bool), ApiErro
     let (tasks, claims) = claims::changed(&mut tx, account, &who, None).await?;
     let mut found = unheard(&mut tx, account, &who, HEARD + 1).await?;
     // Also one that the agent heard over MCP since, and one that is still unheard
-    // behind the messages in `found`.
+    // behind the messages in `found`. A task that it was given and an answer to its
+    // question count as a member's: there is one of each task and question.
     let wakes = match row.woken_at {
         Some(at) if row.agent_wakes > 0 && !found.is_empty() => {
-            let member: bool = sqlx::query_scalar(&format!(
+            let waited_for: bool = sqlx::query_scalar(&format!(
                 "SELECT EXISTS (SELECT 1 FROM channel_messages m \
                  JOIN channels c ON c.id = m.channel_id \
                  LEFT JOIN channel_places r ON r.channel_id = m.channel_id AND r.reader_id = $1 \
                    AND r.client = $2 AND r.session = $3 \
-                 WHERE c.account_id = $4 AND m.author_kind = 'member' \
+                 WHERE c.account_id = $4 AND (m.author_kind = 'member' \
+                   OR EXISTS (SELECT 1 FROM task_briefs b WHERE b.message_id = m.id \
+                     AND b.state = 'given' AND b.by_user = $1 AND b.to_client = $2 \
+                     AND COALESCE(b.to_session, $3) = $3) \
+                   OR EXISTS (SELECT 1 FROM channel_questions q JOIN channel_messages o \
+                     ON o.id = q.message_id WHERE q.answer_id = m.id \
+                     AND (o.author_id, o.client, o.session) = ($1, $2, $3))) \
                  AND (m.created_at > $5 OR (m.number > GREATEST(r.read_to, r.heard_to) AND {})) \
                  AND {CONCERNS})",
                 shown()
@@ -465,7 +472,7 @@ async fn look_once(pool: &PgPool, digest: &str) -> Result<(Value, bool), ApiErro
             .bind(at)
             .fetch_one(&mut *tx)
             .await?;
-            if member { 0 } else { row.agent_wakes }
+            if waited_for { 0 } else { row.agent_wakes }
         }
         _ => row.agent_wakes,
     };

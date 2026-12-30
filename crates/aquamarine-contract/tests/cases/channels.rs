@@ -43,6 +43,7 @@ pub const CASES: &[Case] = &[
         orchestrator_change_seen,
     ),
     case("channels/a-given-task-is-kept-two-hours", given_not_taken),
+    case("channels/a-given-task-wakes-its-agent", given_heard),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -1384,4 +1385,52 @@ fn given_not_taken(env: &Env) -> Outcome {
         .bind(ws.account_id),
     )?;
     tool(&ws, &other, "tasks_claim", claim()).map(|_| ())
+}
+
+/// Agents alone stop waking an agent, but the task it is given and the answer to
+/// its question still do, and no other session.
+fn given_heard(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let read = |session: &str| {
+        let args = json!({ "channel": led.garden, "session": session });
+        tool(&ws, &led.doer, "channel_read", args).map(|_| ())
+    };
+    read("a")?;
+    read("b")?;
+    let (key, other) = (
+        wait_key(&ws, &led.doer, "a")?,
+        wait_key(&ws, &led.doer, "b")?,
+    );
+    let tired = || {
+        env.exec(
+            sqlx::query(
+                "UPDATE channel_waiters SET agent_wakes = 20, \
+                 woken_at = now() AT TIME ZONE 'UTC' WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )
+    };
+    let hears = |message: &Value| -> Outcome {
+        let heard = looked(env, &key)?;
+        if heard.at("/messages/0/id") != message {
+            return Err(format!("the key heard {}", excerpt(&heard.body)));
+        }
+        mark_seen(env, &key, heard.at("/seen"))?;
+        looked(env, &other)?.same("/messages", json!([]))
+    };
+    tired()?;
+    let give = with(led.give(), json!({ "agent": "Doer/a" }));
+    hears(&tool(&ws, &led.lead, LEAD, give)?["message_id"])?;
+    tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    let question = ask(&ws, &led.doer, &led.garden, Some(&led.task))?;
+    tired()?;
+    let answer = json!({ "action": "answer", "channel": led.garden, "session": "lead",
+        "question": question, "text": "Friday" });
+    tool(&ws, &led.lead, LEAD, answer)?;
+    let message: Uuid = env.scalar(
+        sqlx::query_scalar("SELECT answer_id FROM channel_questions WHERE message_id = $1::uuid")
+            .bind(question),
+    )?;
+    hears(&json!(message))
 }
