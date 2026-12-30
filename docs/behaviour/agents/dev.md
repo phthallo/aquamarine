@@ -37,7 +37,7 @@ A pull request whose address any earlier line of the agent holds is never logged
 
 The reply reads "1 pull request merged. 1 pull request with failing checks. 1 pull request could not be read.", or "Nothing new on pull requests." A task it proposed to complete once is not proposed again. On a runner without coding the run changes nothing and replies "This needs a runner set up for code changes.". "Run now" waits for a runner that was seen in the last 30 minutes; with none, an open app takes the run and it gives that reply.
 
-What GitHub answers is used only as names in a task: one line each, with Markdown escaped, cut to 200 characters for a branch and 80 for a check.
+What GitHub answers is used only as names in a task: one line each, the branch in the title, which shows no Markdown, and each check as code in the notes, cut to 200 characters for a branch and 80 for a check.
 
 An installed Pull requests agent moved to the tool with the update. One whose instructions its owner had changed, or that holds a key copy, stays as it was: a workflow with instructions, which needs a model and `pull_request_status`.
 

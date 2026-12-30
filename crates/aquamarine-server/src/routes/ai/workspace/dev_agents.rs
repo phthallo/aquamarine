@@ -16,7 +16,6 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use aquamarine_core::markdown::escaped;
 use aquamarine_core::note_write::journal;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
 use serde::Deserialize;
@@ -532,8 +531,10 @@ pub(crate) async fn follow_pulls(
                     .failing_checks
                     .iter()
                     .take(5)
-                    .map(|check| escaped(&one_line(check, 80)))
+                    .map(|check| one_line(&check.replace('`', " "), 80))
                     .filter(|check| !check.is_empty())
+                    // As code, since an address or a tag in words would link.
+                    .map(|check| format!("`{check}`"))
                     .collect();
                 let mut notes = format!("Pull request: {url}");
                 if !checks.is_empty() {

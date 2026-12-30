@@ -221,7 +221,7 @@ fn pull_requests(env: &Env) -> Outcome {
     if complete["arguments"] != json!({ "id": merged })
         || create["arguments"]
             != json!({ "title": "Fix CI on docs",
-                "notes": "Pull request: https://github.com/owner/repo/pull/2\n\nFailing: lint # \\*all\\*" })
+                "notes": "Pull request: https://github.com/owner/repo/pull/2\n\nFailing: `lint # *all*`" })
     {
         return Err(format!("not the changes: {complete} {create}"));
     }
