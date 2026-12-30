@@ -3,6 +3,7 @@
 //! list splits into task lines. Pure: the caller supplies today, the
 //! workspace's projects, and turns the wall-clock time into its own zone.
 //! Days and times are read by `phrases`, which note suggestions use too.
+use std::cell::OnceCell;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -226,14 +227,16 @@ impl Marked {
         }
         let line = &*line;
         let first_day = recurrence::first_day(line, today).unwrap_or(today);
+        let dates = OnceCell::new();
         for caps in NOT_A_DATE.captures_iter(line) {
             let word = caps.get(0).expect("group 0");
             if recurrence::in_days(line, word.start()) {
                 continue;
             }
             // Some rules take the word into the phrase.
-            let Some((found, date)) = phrases::adjacent(line, today, order)
-                .into_iter()
+            let Some((found, date)) = dates
+                .get_or_init(|| phrases::adjacent(line, today, order))
+                .iter()
                 .filter(|found| (word.start()..=word.end()).contains(&found.from))
                 .find_map(|found| found.date.map(|date| (found, date)))
             else {
