@@ -1,16 +1,17 @@
 // A waiting change or question can show in several places on one screen, and
 // only one of them has its buttons: the record's own row or slot, else the
-// open conversation it belongs to, else its card in Needs you, else an entry of
-// the day's note or the history. The others link to that one. A place counts
-// only while its buttons are drawn.
+// open conversation it belongs to, else its card in Needs you, else its thread,
+// else its place above a channel's writing box, else an entry of the day's note
+// or the history. The others link to that one. A place counts only while its
+// buttons are drawn.
 import { createContext, createEffect, createMemo, createSignal, on, onCleanup, useContext, type Accessor } from "solid-js";
 import type { Store } from "./store";
 
 // An extension's frame draws its rows' buttons itself, so it comes before the
 // app's own rows, which can draw a link instead.
 // TALK: the latest answer of a conversation that has its write box under it.
-export const FRAME = 0, ROW = 1, TALK = 2, CARD = 3, PAST = 4, LAST = 5;
-type Rank = typeof FRAME | typeof ROW | typeof TALK | typeof CARD | typeof PAST | typeof LAST;
+export const FRAME = 0, ROW = 1, TALK = 2, CARD = 3, PAST = 4, ABOVE = 5, LAST = 6;
+type Rank = typeof FRAME | typeof ROW | typeof TALK | typeof CARD | typeof PAST | typeof ABOVE | typeof LAST;
 // `at`: the box with the buttons of a change, where a row or a bar drew them.
 export interface Spot { el: Element; rank: Rank; ids: () => readonly string[]; at: (id: string) => Element | undefined; go?: ((id: string) => void) | undefined }
 
@@ -28,7 +29,7 @@ function look() {
   const dialog = [...document.querySelectorAll("dialog[open], [role=dialog]:not([data-nonmodal])")].at(-1);
   const seen = [...spots].filter(({ el }) => el.isConnected && isDrawn(el) && !el.closest("[inert]")
     && (!full || full.contains(el) || !el.closest(".workspace")));
-  const order = (s: Spot) => (dialog?.contains(s.el) ? 0 : 5) + s.rank;
+  const order = (s: Spot) => (dialog?.contains(s.el) ? 0 : 9) + s.rank;
   seen.sort((a, b) => order(a) - order(b) || (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   const next = new Map<string, Spot>();
   for (const spot of seen) for (const id of spot.ids()) if (!next.has(id)) next.set(id, spot);

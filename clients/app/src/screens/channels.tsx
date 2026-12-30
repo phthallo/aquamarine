@@ -28,6 +28,7 @@ import { dayOf } from "../zone";
 import { CaretMenu, stepIndex } from "./caret_menu";
 import { askWord, QuestionCard, standingFrom, WhereItStands } from "./channel_question";
 import { deckOf, planItem, workItem, type Item, type Kind } from "../channel_sets";
+import { AskedAbove } from "./channel_asked";
 import { DecidedInChannel, PlanView, WaitingCard } from "./channel_cards";
 import { AgentsButton } from "./channel_agents";
 import { SinceYouLeft } from "./channel_left";
@@ -227,6 +228,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
           <Show when={board()} fallback={
             <Show when={props.channel.on} fallback={off()}>
               <Talk store={props.store} channels={props.channels} channel={props.id} thread={null} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} onConnect={props.channel.read_only ? undefined : connect} />
+              <AskedAbove store={props.store} channels={props.channels} channel={props.id} onThread={openThread} />
               <p class="channel-waiting">{!props.channel.read_only && !store().offline && people()?.waiting?.map((a) => waitsText(a, store())).join(". ")}</p>
               <Write store={props.store} channels={props.channels} channel={props.channel} thread={null} mention={people()?.mention ?? []} />
             </Show>
