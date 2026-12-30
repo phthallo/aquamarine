@@ -443,6 +443,7 @@ fn bare(tools: Vec<Tool>, pool: &PgPool, user: Uuid) -> Toolbox {
         outside: Default::default(),
         relied: Default::default(),
         slack_hosts: Default::default(),
+        named: Default::default(),
         rules: Default::default(),
         workflow_rules: Value::Null,
     }
@@ -1115,6 +1116,7 @@ mod tests {
             outside: Default::default(),
             relied: Default::default(),
             slack_hosts: Default::default(),
+            named: Default::default(),
             rules: Default::default(),
             workflow_rules: Value::Null,
         };

@@ -667,6 +667,8 @@ pub(super) struct Toolbox {
     relied: std::sync::Mutex<Relied>,
     /// The hosts of the messages that Slack's searches linked.
     slack_hosts: std::sync::Mutex<BTreeSet<String>>,
+    /// The Slack threads read for a task's source.
+    named: std::sync::Mutex<HashSet<String>>,
     /// The member's send settings, or the workflow's override of them.
     rules: SendRules,
     /// The workflow's own send settings, which a receipt names in place of
@@ -688,6 +690,9 @@ const SERVER_ID: &str = "server:";
 fn lock<T>(of: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+/// How long a new task waits for the message it is from.
+const NAMED_WAIT: Duration = Duration::from_secs(10);
 
 /// Where the outside text a run has read came from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1084,6 +1089,7 @@ impl Toolbox {
             outside: Default::default(),
             relied: Default::default(),
             slack_hosts: Default::default(),
+            named: Default::default(),
             rules,
             workflow_rules: Value::Null,
         })
@@ -2127,9 +2133,16 @@ impl Toolbox {
         let calls = origins::unread_messages(&mut conn, by, args).await?;
         drop(conn);
         for args in calls {
+            // Once a run: an answer that didn't have it won't have it later.
+            if !lock(&self.named).insert(args["message_ts"].to_string()) {
+                continue;
+            }
             let sent = Value::Object(args.clone());
-            let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
-            self.remember(by, tool, &args, &called).await?;
+            let called = servers::call_tool(&self.author.pool, server, remote, sent);
+            // Without an answer the task only has no source.
+            if let Ok(Ok(called)) = tokio::time::timeout(NAMED_WAIT, called).await {
+                self.remember(by, tool, &args, &called).await?;
+            }
         }
         Ok(())
     }
