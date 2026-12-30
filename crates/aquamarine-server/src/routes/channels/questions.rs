@@ -40,6 +40,7 @@ pub(super) const FIRST_FOR: TimeDelta = TimeDelta::minutes(10);
 const MAX_QUESTION: usize = 300;
 const MAX_REASON: usize = 500;
 const MAX_CHOICE: usize = 80;
+const MAX_FACT: usize = 80;
 const MAX_STANDING: usize = 300;
 const MAX_STEP: usize = 120;
 const STEPS: usize = 10;
@@ -161,6 +162,8 @@ pub(super) struct Question {
     question: String,
     reason: String,
     choices: Vec<String>,
+    /// As many as `choices`, some of them empty; none when no choice has one.
+    facts: Option<Vec<String>>,
     suggested: Option<i16>,
     standing: Option<Value>,
     pub(super) task: Option<Value>,
@@ -185,7 +188,7 @@ fn rows(rest: &str) -> String {
     format!(
         "SELECT m.id, m.channel_id, c.project_id, m.thread_id, m.task_id, t.title, \
          m.author_name AS member, m.client, m.session, q.for_id, q.claim_id, q.question, \
-         q.reason, q.choices, q.suggested, q.standing, q.task, q.version, q.asked_at, \
+         q.reason, q.choices, q.facts, q.suggested, q.standing, q.task, q.version, q.asked_at, \
          q.blocked AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id) AS blocked, \
          {} AS state, q.answer_id, a.body AS answer, a.number AS answer_number, \
          CASE WHEN a.author_kind = 'member' THEN a.author_id END AS answered_by, \
@@ -235,6 +238,7 @@ impl Question {
             "text": self.question,
             "reason": self.reason,
             "choices": self.choices,
+            "facts": self.facts,
             "suggested": self.suggested,
             "standing": self.standing,
             "blocked": self.blocked,
@@ -302,6 +306,7 @@ pub(super) async fn first_of(
                 "text": q.question,
                 "reason": q.reason,
                 "choices": q.choices,
+                "facts": q.facts,
                 "until": time::json(q.asked_at + FIRST_FOR, zone),
             })
         })
@@ -677,6 +682,7 @@ pub(crate) struct Ask {
     question: String,
     reason: String,
     choices: Vec<String>,
+    facts: Option<Vec<String>>,
     suggested: Option<i16>,
     standing: Option<Value>,
     blocked: bool,
@@ -717,6 +723,22 @@ impl Ask {
         for choice in &choices {
             short(choice.clone(), "Each of `choices`", MAX_CHOICE)?;
         }
+        let facts = match args.get("facts") {
+            None | Some(Value::Null) => None,
+            sent => {
+                let facts = lines(sent);
+                if facts.len() != choices.len() {
+                    return Err(nothing(
+                        "Send `facts` as a list as long as `choices`, in the same order: a short \
+                         text for each choice, and \"\" for one without.",
+                    ));
+                }
+                for fact in &facts {
+                    short(fact.clone(), "Each of `facts`", MAX_FACT)?;
+                }
+                facts.iter().any(|fact| !fact.is_empty()).then_some(facts)
+            }
+        };
         let suggested = match text(args.get("suggested")) {
             none if none.is_empty() => None,
             one => {
@@ -755,6 +777,10 @@ impl Ask {
         let mut body = format!("{question}\n\n{reason}\n");
         for (n, choice) in choices.iter().enumerate() {
             body.push_str(&format!("\n{}. {choice}", n + 1));
+            let fact = facts.as_ref().map_or("", |facts| &facts[n]);
+            if !fact.is_empty() {
+                body.push_str(&format!(": {fact}"));
+            }
         }
         let mut draft = Draft::new(
             &body,
@@ -769,6 +795,7 @@ impl Ask {
             question,
             reason,
             choices,
+            facts,
             suggested,
             standing,
             blocked: args.get("blocked").and_then(params::boolean) == Some(true),
@@ -951,8 +978,8 @@ pub(crate) async fn ask(
     sqlx::query(
         "INSERT INTO channel_questions (message_id, account_id, for_id, sign_in_id, claim_id, \
          question, reason, choices, suggested, standing, task, blocked, asked_at, changed_at, \
-         for_client, first_user, first_session) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
-         $11, $12, $13, $13, COALESCE($14, ''), CASE WHEN $14 IS NOT NULL THEN $3 END, $15)",
+         for_client, first_user, first_session, facts) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
+         $11, $12, $13, $13, COALESCE($14, ''), CASE WHEN $14 IS NOT NULL THEN $3 END, $15, $16)",
     )
     .bind(id)
     .bind(account)
@@ -969,6 +996,7 @@ pub(crate) async fn ask(
     .bind(now)
     .bind(first_client)
     .bind(first_session)
+    .bind(ask.facts)
     .execute(&mut *conn)
     .await?;
     asked(conn, account, id, zone).await
