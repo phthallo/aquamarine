@@ -378,7 +378,9 @@ async function syncReminder(record, wanted) {
     if (open) await aquamarine.tasks.delete(open.id);
     return { reminder_task_id: null, reminder_for: null, reminder_due: null };
   }
-  const attrs = { title: wanted.title, due_on: wanted.due_on, notes: wanted.notes, record_id: record.id };
+  const url = /^https:\/\//i.test(data.website || "") ? data.website : undefined;
+  const source = { date: wanted.for, date_kind: "renews", ...(url && { url }) };
+  const attrs = { title: wanted.title, due_on: wanted.due_on, notes: wanted.notes, record_id: record.id, source };
   const fields = (id) => ({ reminder_task_id: id, reminder_for: wanted.for, reminder_due: wanted.planned });
   const sameRenewal = data.reminder_for === wanted.for;
   // The due date is set again only when the renewal or remind_days changes,
@@ -387,7 +389,7 @@ async function syncReminder(record, wanted) {
   if (open) {
     const planned = sameRenewal && (data.reminder_due ?? wanted.planned) === wanted.planned;
     const patch = changes(open, { ...(!planned && { due_on: attrs.due_on }), notes: currentNotes(open.notes, attrs.notes) });
-    if (Object.keys(patch).length) await aquamarine.tasks.update(open.id, { ...patch, record_id: record.id });
+    if (Object.keys(patch).length) await aquamarine.tasks.update(open.id, { ...patch, record_id: record.id, source });
     return fields(open.id);
   }
   // This renewal's reminder was done or deleted: it is answered. reminder_due

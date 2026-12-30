@@ -91,11 +91,29 @@ server refuses the same writes to a plain collection.
 | --- | --- | --- | --- |
 | `tasks.list()` | `read:tasks` | Task[] | The tasks the app has synced, open ones first. |
 | `tasks.get(id)` | `read:tasks` | Task | One task. |
-| `tasks.create({ title, notes, due_on, scheduled_at, duration_minutes, priority, project_id, tags, record_id })` | `write:tasks` | Task | Makes a task on the server. `duration_minutes` is how long Autoplan blocks out for it. `record_id` links the task to one of the extension's own records, so the task opens it; write dates in `notes` as words, since `aquamarine.ui.date` gives markup for a view. |
+| `tasks.create({ title, notes, due_on, scheduled_at, duration_minutes, priority, project_id, tags, record_id, source })` | `write:tasks` | Task | Makes a task on the server. `duration_minutes` is how long Autoplan blocks out for it. `record_id` links the task to one of the extension's own records, so the task opens it; write dates in `notes` as words, since `aquamarine.ui.date` gives markup for a view. |
 | `tasks.update(id, attrs)` | `write:tasks` | Task | Changes a task on the server. `record_id: null` removes the link. If the task changed on another device after the extension last read or wrote it, `notes` are merged with its notes, so the returned task can hold other notes than the ones sent. Before you remove or change text in returned notes, read the task with `tasks.get`; without that, text that another device added comes back. |
 | `tasks.complete(id)` | `write:tasks` | Task | Marks a task done. |
 | `tasks.reopen(id)` | `write:tasks` | Task | Reopens a done or won't-do task. A task's `status` is `inbox`, `planned`, `done` or `wont_do`; `wont_do` is closed without being finished. |
 | `tasks.delete(id)` | `write:tasks` |  | Deletes a task the extension made, with its subtasks. The server refuses any other task, and the call fails with "<extension> has no task". |
+
+`source` is the line under the task's title, on every screen that shows the
+task: `{ place, date, date_kind, url }`, each optional. The app puts the
+extension's own icon before it, and a press opens the record in `record_id`.
+
+- `place` is the record in a few words, such as the course or the person. It is
+  shown as plain text on one line and cut after 120 characters. Without it the
+  line has the extension's name.
+- `date` is a day as `YYYY-MM-DD` or a time in ISO 8601, and `date_kind` says
+  what it is: `opened`, `added`, `set`, `renews` or `last_spoke`. Without both,
+  no date shows.
+- `url` is the record's own web page. The task then has an arrow that opens it,
+  after the person has seen the address. Only an `https` address is kept.
+
+`tasks.update` with a `source` replaces the whole of it, and `source: null`
+removes it. Send `record_id` with it. Only the extension that made the task can
+change it. A source can't name a service such as Slack: those are read from the
+service's own answers by the server.
 
 ### `aquamarine.calendar`
 
