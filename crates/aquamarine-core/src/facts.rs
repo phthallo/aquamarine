@@ -2,9 +2,11 @@
 //! say about whoever wrote it, a person or a project ([`Reader`]).
 use serde_json::Value;
 
+mod outdated;
 mod period;
 mod read;
 
+pub use outdated::{Dated, outdated_by, upsets};
 pub use read::{Fact, Reader, Subject, key_of, words_of};
 
 pub const VALUE_CHARS: usize = 200;
