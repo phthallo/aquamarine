@@ -621,7 +621,7 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
         <Composer placeholder={label()} label={props.thread ? label() : `Message ${nameOf(store(), props.channel)}`} text={draft} onSend={send as (text: string) => Promise<boolean>} onChange={changed}
           ref={(el) => { input = el; el.addEventListener("keydown", keys); el.addEventListener("blur", () => setTyped(null)); }}
           onEscape={answering() && stop}
-          context={context(store().offline, count()) ?? <Show when={answering()}>{(question) => <><p>{question().text}</p><IconButton label="Stop answering" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>}</Show>} />
+          context={context(store().offline, count()) ?? (answering() && <><p>{answering()?.text}</p><IconButton label="Stop answering" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>)} />
       </fieldset>
       <Show when={choices().length}>
         <Portal>
