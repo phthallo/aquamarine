@@ -1898,12 +1898,13 @@ pub(super) async fn lock_undone(
 }
 
 /// `undo!`. A refusal or failure leaves the whole transaction to roll back.
-/// Also answers how many fields it left alone, as they were edited since.
+/// Also answers the fields it left alone, as they were edited since
+/// ([`fields::narrow`]).
 pub(super) async fn undo(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
-) -> Result<(Events, usize), Failure> {
+) -> Result<(Events, Vec<String>), Failure> {
     if !action.undoable() {
         return Err(refused("This change cannot be undone."));
     }
@@ -1914,7 +1915,7 @@ pub(super) async fn undo(
         return Err(refused("This change cannot be undone."));
     }
     lock_undone(conn, ws, std::slice::from_ref(&undo)).await?;
-    let mut left = 0;
+    let mut left = Vec::new();
     let mut reverts = true;
     if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
         let Some(current) = stamp(conn, ws, &undo).await? else {
@@ -1922,7 +1923,7 @@ pub(super) async fn undo(
         };
         if expected.as_str() != Some(current.as_str()) {
             let (narrowed, kept) = fields::narrow(conn, ws, &undo).await?;
-            if narrowed.is_none() && kept > 0 {
+            if narrowed.is_none() && !kept.is_empty() {
                 return Err(refused(tasks::EDITED_SINCE));
             }
             left = kept;

@@ -1136,21 +1136,21 @@ async fn decide_in<C: Controller>(
         halves.reverse();
     }
     let mut events = crate::webhooks::Events::new(ctx.account.id);
-    let mut left = 0;
+    let mut left = Vec::new();
     for (half, step) in halves {
         match decide_half(conn, ctx, half, step).await? {
             Outcome::Done(body, _) if accepts && body["status"] != "applied" => {
                 return Ok(Outcome::Refused(params::to_s(&body["error"])));
             }
             Outcome::Done(body, sent) => {
-                left += body["left"].as_u64().unwrap_or(0);
+                left.extend(body["left"].as_array().into_iter().flatten().cloned());
                 events.extend(sent);
             }
             refused => return Ok(refused),
         }
     }
     let mut body = reload(conn, action.id).await?.json(ctx.zone);
-    if left > 0 {
+    if !left.is_empty() {
         body["left"] = json!(left);
     }
     Ok(Outcome::Done(body, events))
@@ -1217,7 +1217,7 @@ async fn decide_half<C: Controller>(
         let body = reload(conn, action.id).await?.json(ctx.zone);
         return Ok(Outcome::Kept(STALE.into(), body));
     }
-    let mut left = 0;
+    let mut left = Vec::new();
     let outcome = match step {
         Step::Apply { sealed, again } => {
             if proposed
@@ -1292,7 +1292,7 @@ async fn decide_half<C: Controller>(
         Ok(events) => {
             let mut body = reload(conn, action.id).await?.json(ctx.zone);
             // The fields that Undo left as they were edited since.
-            if left > 0 {
+            if !left.is_empty() {
                 body["left"] = json!(left);
             }
             Ok(Outcome::Done(body, events))

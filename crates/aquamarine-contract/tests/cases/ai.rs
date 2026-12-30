@@ -3398,7 +3398,10 @@ fn undo_keeps_newer_edits(env: &Env) -> Outcome {
             let undone = decide("undo")?;
             undone.ok()?;
             undone.same("/status", json!("undone"))?;
-            undone.same("/left", json!(1))?;
+            undone.same("/left/1", Value::Null)?;
+            if !undone.at("/left/0").is_string() {
+                return Err("it names no field it left".into());
+            }
             let now = ws.get(&path)?;
             stands
                 .into_iter()
@@ -3423,7 +3426,7 @@ fn undo_keeps_newer_edits(env: &Env) -> Outcome {
     )?
     .ok()?;
     ws.post(&format!("/ai/actions/{merge}/undo"), json!({}))?
-        .same("/left", json!(1))?;
+        .same("/left", json!([format!("{kept} due_on")]))?;
     let now = ws.get(&path)?;
     now.same("/due_on", json!("2030-05-07"))?;
     now.same("/title", json!("Buy oats and milk"))?;

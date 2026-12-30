@@ -555,7 +555,8 @@ export const NOTHING = Symbol("nothing undone");
 export const exceptText = (done: "Undone" | "Redone", kept: number, unit = "task") => `${done}, except ${kept === 1 ? `1 ${unit}` : `${kept} ${unit}s`} edited since.`;
 
 // What the undo of AI changes, given as the server answered it, left alone.
-export const partly = (actions: AiAction[], text = "") => new Partly(actions.reduce((n, a) => n + (a.left ?? 0), 0), text, "field");
+// A field that several of them set counts once.
+export const partly = (actions: AiAction[], text = "") => new Partly(new Set(actions.flatMap((a) => a.left ?? [])).size, text, "field");
 export function noticePartly(actions: AiAction[]) {
   const { kept, unit } = partly(actions);
   if (kept) notice({ text: exceptText("Undone", kept, unit) });

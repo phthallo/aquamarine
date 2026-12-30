@@ -149,19 +149,19 @@ pub(super) async fn mark(
     Ok(())
 }
 
-/// `undo` without the fields that were edited since, and how many it leaves
-/// alone; no undo when none of its fields is left to put back. Its records are
+/// `undo` without the fields that were edited since, and those it leaves
+/// alone, each as its record's id and its name; no undo when none of its fields is left to put back. Its records are
 /// locked. Refused where what was edited isn't a field, or where the undo
 /// record is from before [`mark`].
 pub(super) async fn narrow(
     conn: &mut PgConnection,
     ws: &Ws,
     undo: &Value,
-) -> Result<(Option<Value>, usize), Failure> {
+) -> Result<(Option<Value>, Vec<String>), Failure> {
     let edited = || refused(tasks::EDITED_SINCE);
     if undo["kind"] == merges::MANY {
         let mut steps = Vec::new();
-        let mut left = 0;
+        let mut left = Vec::new();
         for step in undo["steps"].as_array().into_iter().flatten() {
             if !stamped_kind(step) {
                 steps.push(step.clone());
@@ -176,7 +176,7 @@ pub(super) async fn narrow(
             }
             let (step, kept) = Box::pin(narrow(conn, ws, step)).await?;
             steps.extend(step);
-            left += kept;
+            left.extend(kept);
         }
         let mut out = undo.clone();
         out["steps"] = json!(steps);
@@ -197,7 +197,7 @@ pub(super) async fn narrow(
     let value = |of: &Map<String, Value>, name: &str| of.get(name).cloned().unwrap_or_default();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut back: Vec<&str> = Vec::new();
-    let mut left = 0;
+    let mut left = Vec::new();
     for name in set.keys().map(String::as_str) {
         if !seen.insert(name) {
             continue;
@@ -223,7 +223,7 @@ pub(super) async fn narrow(
             .iter()
             .any(|name| value(&was, name) != value(&is, name))
         {
-            left += 1;
+            left.push(format!("{} {}", field(undo, "id"), group[0]));
         }
     }
     // Without its task open again, the next occurrence stays too.
@@ -231,7 +231,7 @@ pub(super) async fn narrow(
         return Err(edited());
     }
     // Undo of a handoff also stops the run it started.
-    let stops = left == 0 && undo.get("run").is_some();
+    let stops = left.is_empty() && undo.get("run").is_some();
     if back.is_empty() && !spawned && !stops {
         return Ok((None, left));
     }
