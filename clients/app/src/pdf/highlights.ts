@@ -112,9 +112,10 @@ export async function listHighlights(store: Store, file: string): Promise<Highli
 
 export interface ListedHighlight extends Highlight { tags: string[]; at: string }
 
-// Every highlight of the workspace.
+// Every highlight of the workspace. Only an owner or admin can turn the
+// extension on, so for others a workspace that never had it has none.
 export async function allHighlights(store: Store): Promise<ListedHighlight[]> {
-  const rows = await using(store, true, async (host) => {
+  const rows = await using(store, store.manager, async (host) => {
     // An encrypted collection is read whole for each page asked for.
     const size = keysFor(store).encrypted(EXTENSION, HIGHLIGHTS) ? COLLECTION_LIMIT : LIST_LIMIT;
     const out: StoredRecord[] = [];

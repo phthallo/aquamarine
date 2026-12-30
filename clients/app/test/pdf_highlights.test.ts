@@ -9,7 +9,7 @@ const { keys, host } = vi.hoisted(() => ({
 }));
 vi.mock("../src/collection_keys", () => ({ CORE: "aquamarine", keysFor: () => keys }));
 vi.mock("../src/extensions/hosts", () => ({ hostFor: () => host }));
-const { addHighlight, HighlightError, listHighlights } = await import("../src/pdf/highlights");
+const { addHighlight, allHighlights, HighlightError, listHighlights } = await import("../src/pdf/highlights");
 
 describe("highlight anchors", () => {
   // "cat sat on the" is there twice; the highlight is the second one.
@@ -57,5 +57,13 @@ describe("reading a file's highlights", () => {
     host.ensureOfficial.mockImplementation(async () => { host.running.set("highlights", {}); });
     host.collectionRecords.mockResolvedValue([{ id: "h1", data: { file: "f", page: 1, quote: "kept", rects: [[0, 0, 1, 1]] } }]);
     expect((await listHighlights({} as never, "f")).map((h) => h.quote)).toEqual(["kept"]);
+  });
+
+  it("finds none for a member who can't turn the extension on, where nobody has used it", async () => {
+    host.running.clear();
+    host.ensureOfficial.mockReset();
+    keys.registered.mockReturnValueOnce(false);
+    expect(await allHighlights({ manager: false } as never)).toEqual([]);
+    expect(host.ensureOfficial).not.toHaveBeenCalled();
   });
 });
