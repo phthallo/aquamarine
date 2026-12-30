@@ -767,7 +767,8 @@ async fn destroy(
 
 /// `POST /ai/servers/:id/refresh` (`Ai::RemoteSession#refresh_tools!`):
 /// lists the server's tools and caches them. A tool keeps its permission
-/// only while it is listed with the same input schema. A failure is saved
+/// only while it is listed with the same input schema, and for a service that
+/// `follows_descriptions` the same description. A failure is saved
 /// as the server's last error and answered with the server.
 async fn refresh(
     ctx: Ctx<ServersController>,
@@ -844,6 +845,7 @@ pub(super) async fn refresh_tools(
         .filter(|tool| server.may_allow(&tool["name"]))
         .collect();
     let may_stay = json!(may_stay);
+    let descriptions = server.reached().is_some_and(|s| s.follows_descriptions);
     // Only at the listed address: a server standing in for GitHub in a test
     // has no token that GitHub knows.
     let on_github = server
@@ -863,7 +865,8 @@ pub(super) async fn refresh_tools(
          (SELECT COALESCE(jsonb_agg(tool), '[]') FROM jsonb_array_elements(allowed_tools) \
          AS kept (tool) WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(tools) AS a (was), \
          jsonb_array_elements($3) AS b (stays) WHERE was -> 'name' = tool \
-         AND stays -> 'name' = tool AND was -> 'input_schema' = stays -> 'input_schema')), \
+         AND stays -> 'name' = tool AND was -> 'input_schema' = stays -> 'input_schema' \
+         AND (NOT $6 OR was -> 'description' = stays -> 'description'))), \
          tools_refreshed_at = $4, last_error = NULL, updated_at = $4, \
          account = COALESCE(account, '{}') || $5 WHERE id = $1",
     )
@@ -872,6 +875,7 @@ pub(super) async fn refresh_tools(
     .bind(may_stay)
     .bind(now)
     .bind(account)
+    .bind(descriptions)
     .execute(pool)
     .await?;
     Ok(Ok(()))

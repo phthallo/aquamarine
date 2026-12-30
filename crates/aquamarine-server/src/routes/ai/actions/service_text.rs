@@ -39,8 +39,7 @@ pub(in crate::routes::ai) fn strip(transcript: &mut [Value], question: Option<&m
     let mut called = false;
     let mut unstored: HashSet<String> = HashSet::new();
     for (id, name) in service_calls(transcript) {
-        let tool = name.split_once("__").map_or("", |(_, tool)| tool);
-        if let Some(service) = catalog::with_tool(tool) {
+        if let Some((service, tool)) = catalog::called(&name) {
             called = true;
             if service.unstored.contains(&tool) {
                 unstored.insert(id.to_string());
