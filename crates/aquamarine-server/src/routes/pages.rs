@@ -22,7 +22,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::ai::agent;
+use super::ai::{agent, left_off};
 use super::{client_ids, facts, identity, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::{Changes, Maker};
@@ -1378,9 +1378,12 @@ async fn find_for_update(
 
 /// Locks page `id` before a change reads it: `set` and `Save` write every
 /// column back, so a save from another member waits rather than being
-/// undone by what was read here.
+/// undone by what was read here. The workspace's row comes first, as a save
+/// holds it for the note's versions, and deleting the workspace or encrypting
+/// its notes locks it before the notes.
 pub(crate) async fn lock(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<(), ApiError> {
     if let Ok(id) = Uuid::parse_str(id) {
+        left_off::lock_accounts(conn, &[account]).await?;
         sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
             .bind(account)
             .bind(id)
