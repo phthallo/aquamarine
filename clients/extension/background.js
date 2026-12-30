@@ -137,11 +137,19 @@ async function readTab(tabId) {
   }
 }
 // Runs in the page. Leaves out what is no text of the page, so that a long
-// one fits, and fields, which hold what the member typed.
+// one fits, what the page hides, and fields, which hold what the member typed.
 function readPage() {
   if (!/html/.test(document.contentType)) return null;
   const page = document.implementation.createHTMLDocument("").importNode(document.documentElement, true);
-  for (const element of page.querySelectorAll("script:not([type='application/ld+json' i]), style, noscript, template, svg, img, picture, video, audio, canvas, iframe, object, input, textarea, select")) element.remove();
+  const copies = page.querySelectorAll("body *");
+  const hidden = [];
+  for (const [ i, element ] of document.documentElement.querySelectorAll("body *").entries()) {
+    const { display, visibility } = getComputedStyle(element);
+    if (display === "none" && element.localName !== "script") hidden.push(copies[i]);
+    else if (visibility !== "visible") hidden.push(...[ ...copies[i].childNodes ].filter((node) => node.nodeType === Node.TEXT_NODE));
+  }
+  for (const node of hidden) node.remove();
+  for (const element of page.querySelectorAll("script:not([type='application/ld+json' i]), style, noscript, template, svg, img, picture, video, audio, canvas, iframe, object, input, textarea, select, [contenteditable]:not([contenteditable='false' i]), [role='textbox' i]")) element.remove();
   return { url: location.href, title: document.title, html: page.outerHTML };
 }
 
