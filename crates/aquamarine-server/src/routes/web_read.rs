@@ -12,6 +12,7 @@
 //! text: every string answered is cleaned with `untrusted::clean`, answers
 //! say `"untrusted": true`, and a clipped note says `untrusted: true` in its
 //! frontmatter. Only a clip is stored.
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -561,16 +562,6 @@ fn absolute(base: &str, href: &str) -> Option<String> {
     matches!(url.scheme(), "http" | "https").then(|| url.to_string())
 }
 
-/// Where each `<name …>` opening tag in `lower` (`html` lowercased) starts.
-fn opens(lower: &str, name: &str) -> Vec<usize> {
-    let pattern = format!("<{name}");
-    lower
-        .match_indices(&pattern)
-        .map(|(at, _)| at)
-        .filter(|at| ends_name(&lower[at + pattern.len()..]))
-        .collect()
-}
-
 /// Whether a tag name ends where `after` starts.
 fn ends_name(after: &str) -> bool {
     after
@@ -594,10 +585,16 @@ fn next_open(lower: &str, name: &str, from: usize) -> Option<usize> {
 
 /// The opening `<name …>` tags of `html`, as written.
 fn tags<'a>(html: &'a str, lower: &str, name: &str) -> Vec<&'a str> {
-    opens(lower, name)
-        .into_iter()
-        .filter_map(|open| Some(&html[open..open + lower[open..].find('>')? + 1]))
-        .collect()
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(open) = next_open(lower, name, at) {
+        let Some(end) = lower[open..].find('>').map(|end| open + end + 1) else {
+            break;
+        };
+        found.push(&html[open..end]);
+        at = end;
+    }
+    found
 }
 
 /// The value of attribute `name` in the opening tag `tag`, as written.
@@ -641,22 +638,40 @@ fn close_of(lower: &str, name: &str, from: usize) -> Option<usize> {
     let close = format!("</{name}");
     let mut depth = 1;
     let mut at = from;
+    let mut next_close = at + lower[at..].find(&close)?;
     loop {
-        let next_close = at + lower[at..].find(&close)?;
-        match next_open(&lower[..next_close], name, at) {
-            Some(o) => {
-                depth += 1;
-                at = o + open.len();
-            }
-            None => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(next_close);
-                }
-                at = next_close + close.len();
-            }
+        if let Some(o) = next_open(&lower[..next_close], name, at) {
+            depth += 1;
+            at = o + open.len();
+            continue;
         }
+        depth -= 1;
+        if depth == 0 {
+            return Some(next_close);
+        }
+        at = next_close + close.len();
+        next_close = at + lower[at..].find(&close)?;
     }
+}
+
+/// Where each `name` element that closes opens, and where its close begins.
+fn closes(lower: &str, name: &str) -> HashMap<usize, usize> {
+    let close = format!("</{name}");
+    let mut found = HashMap::new();
+    let mut waiting = Vec::new();
+    let mut open = next_open(lower, name, 0);
+    let mut at = 0;
+    while let Some(end) = lower[at..].find(&close).map(|end| at + end) {
+        while let Some(start) = open.filter(|start| *start < end) {
+            waiting.push(start);
+            open = next_open(lower, name, start + 1);
+        }
+        if let Some(start) = waiting.pop() {
+            found.insert(start, end);
+        }
+        at = end + close.len();
+    }
+    found
 }
 
 /// `html` without the elements named in `names` and what they hold. One
@@ -666,6 +681,7 @@ fn without(html: &str, names: &[&str]) -> String {
     let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
     let mut at = 0;
+    let closes: Vec<HashMap<usize, usize>> = names.iter().map(|n| closes(&lower, n)).collect();
     // Where each name opens next, from `at`; `None` once it never does.
     let mut next: Vec<Option<usize>> = names.iter().map(|n| next_open(&lower, n, 0)).collect();
     loop {
@@ -676,10 +692,10 @@ fn without(html: &str, names: &[&str]) -> String {
         }
         let first = next
             .iter()
-            .zip(names)
-            .filter_map(|(open, name)| open.map(|open| (open, *name)))
+            .zip(&closes)
+            .filter_map(|(open, closes)| open.map(|open| (open, closes)))
             .min_by_key(|(open, _)| *open);
-        let Some((open, name)) = first else {
+        let Some((open, closes)) = first else {
             out.push_str(&html[at..]);
             return out;
         };
@@ -690,8 +706,9 @@ fn without(html: &str, names: &[&str]) -> String {
         at = if lower[..tag_end].ends_with("/>") {
             tag_end
         } else {
-            close_of(&lower, name, tag_end)
-                .and_then(|close| Some(close + lower[close..].find('>')? + 1))
+            closes
+                .get(&open)
+                .and_then(|close| Some(close + lower[*close..].find('>')? + 1))
                 .unwrap_or(tag_end)
         };
     }
@@ -702,16 +719,18 @@ fn without(html: &str, names: &[&str]) -> String {
 fn ld_json(html: &str) -> Vec<Value> {
     let lower = html.to_ascii_lowercase();
     let mut found = Vec::new();
-    for open in opens(&lower, "script") {
+    let mut at = 0;
+    while let Some(open) = next_open(&lower, "script", at) {
         let Some(tag_end) = lower[open..].find('>').map(|end| open + end + 1) else {
-            continue;
+            break;
         };
+        let Some(close) = lower[tag_end..].find("</script").map(|c| tag_end + c) else {
+            break;
+        };
+        at = close;
         if !lower[open..tag_end].contains("ld+json") {
             continue;
         }
-        let Some(close) = lower[tag_end..].find("</script").map(|c| tag_end + c) else {
-            continue;
-        };
         match serde_json::from_str::<Value>(html[tag_end..close].trim()) {
             Ok(Value::Array(items)) => found.extend(items),
             Ok(value) => found.push(value),
@@ -976,6 +995,27 @@ mod tests {
             kind: Kind::Html,
             body: body.into(),
         }
+    }
+
+    #[test]
+    fn a_page_of_tags_that_never_close_is_read_in_time() {
+        let started = std::time::Instant::now();
+        for html in [
+            "<".repeat(900_000),
+            "<meta ".repeat(160_000),
+            "<nav>".repeat(190_000),
+            format!("{}</nav>", "<nav>".repeat(190_000)),
+            format!(
+                "{}{}</article>",
+                "<article>".repeat(50_000),
+                "x".repeat(500_000)
+            ),
+            "<script type=\"application/ld+json\">".repeat(28_000),
+        ] {
+            let body = format!("<main><p>x</p>{html}");
+            save(&sent("https://e.org/", body).unwrap());
+        }
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 
     #[test]
