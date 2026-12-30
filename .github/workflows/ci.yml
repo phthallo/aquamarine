@@ -51,7 +51,7 @@ jobs:
 
       - name: Test aquamarine-core
         if: ${{ !cancelled() }}
-        run: cargo test -p aquamarine-core --features dates,client
+        run: cargo test -p aquamarine-core --features dates,client,browser
 
       - name: Test the aq command line
         if: ${{ !cancelled() }}
@@ -321,8 +321,10 @@ jobs:
         id: wasm
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: clients/app/src/wasm
-          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
+          path: |
+            clients/app/src/wasm
+            clients/app/src/wasm_runs
+          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm*/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
 
       - name: Set up Rust
         if: steps.wasm.outputs.cache-hit != 'true'
@@ -407,8 +409,10 @@ jobs:
         id: wasm
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: clients/app/src/wasm
-          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
+          path: |
+            clients/app/src/wasm
+            clients/app/src/wasm_runs
+          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm*/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
 
       - name: Set up wasm-bindgen
         if: steps.wasm.outputs.cache-hit != 'true'

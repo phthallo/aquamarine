@@ -76,13 +76,38 @@ function plainPage(row: Row) {
   return "links" in row && "aliases" in row && !("ciphertext" in row) && !("collection" in row) && (text(row.title) || text(row.body));
 }
 
-function collect(value: unknown, out: Row[], plain: Row[]) {
-  if (Array.isArray(value)) for (const v of value) collect(v, out, plain);
+// A change the app proposed, and a browser task it runs, whose text the
+// server has only as `sealed: { id, ciphertext, key_version }`, a `{data}`
+// under the pages key that holds the fields it stands for.
+const nested = (row: Row): row is Row & { sealed: Row } => typeof row.sealed?.id === "string" && typeof row.sealed.ciphertext === "string" && typeof row.sealed.key_version === "number";
+// What a change, a task and a task's summary may say there.
+const SAID = ["arguments", "summary", "state", "sites", "steps", "waiting", "paused_by", "reply"];
+
+// The fields go in place. What the server says stays: the note that an
+// accepted change made, and that a task has ended.
+function unfold(row: Row, data: Row | null) {
+  if (!data) { row.locked = true; return; }
+  delete row.sealed;
+  if (data.arguments) data.arguments = { ...data.arguments, ...row.arguments };
+  if (row.state === "ended") { delete data.state; delete data.waiting; }
+  for (const field of SAID) if (field in data) row[field] = data[field];
+}
+
+// `within` is null inside what an extension or a model wrote, where a field
+// that looks sealed is only data: opened, it would tell them what it says.
+function collect(value: unknown, out: Row[], plain: Row[], within: (Row & { sealed: Row })[] | null) {
+  if (Array.isArray(value)) for (const v of value) collect(v, out, plain, within);
   else if (value && typeof value === "object") {
     const row = value as Row;
     if (collectionOf(row)) out.push(row);
     else if (plainPage(row)) plain.push(row);
-    else for (const v of Object.values(row)) collect(v, out, plain);
+    else {
+      const task = row.runs_in_app === true;
+      if (within && (task || typeof row.tool === "string") && nested(row)) within.push(row);
+      if (within && task && row.reply && nested(row.reply)) within.push(row.reply);
+      const written = "collection" in row;
+      for (const key of Object.keys(row)) collect(row[key], out, plain, written || key === "arguments" || key === "data" ? null : within);
+    }
   }
 }
 
@@ -190,11 +215,18 @@ export class Sealing {
   async open<T>(json: T): Promise<T> {
     const rows: Row[] = [];
     const plain: Row[] = [];
-    collect(json, rows, plain);
+    const within: (Row & { sealed: Row })[] = [];
+    collect(json, rows, plain, within);
     // In an encrypted workspace a plain page can only come from the server
     // itself, so its text is not shown as if a member wrote it.
     if (plain.length && (await this.encrypts("pages"))) {
       for (const row of plain) Object.assign(row, { title: "", body: null, locked: true });
+    }
+    if (within.length) {
+      const opened = await Promise.all(within.map((row) => this.keys.ready()
+        .then(() => this.keys.open({ id: row.sealed.id, extension_id: CORE, collection: "pages", created_at: "", updated_at: "", ciphertext: row.sealed.ciphertext, key_version: row.sealed.key_version }))
+        .then((o) => o.data?.data ?? null, () => null)));
+      within.forEach((row, i) => unfold(row, opened[i] as Row | null));
     }
     if (!rows.length) return json;
     for (const row of rows) if (collectionOf(row) === "calendar_events" && typeof row.id === "string") this.sealedEvent(row.id);

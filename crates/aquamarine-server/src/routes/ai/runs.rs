@@ -20,8 +20,8 @@ use uuid::Uuid;
 use super::agent::{self, AGREED_HOST, ANSWERS, SELECTION_LIMIT};
 use super::toolbox::Outside;
 use super::{
-    actions, blocks, browser, fixed_step, left_off, line_changes, member_memory, member_questions,
-    providers, require_ai_enabled, sign_in_offer, whats_new,
+    actions, blocks, browser, browser::suggest, fixed_step, left_off, line_changes, member_memory,
+    member_questions, providers, require_ai_enabled, sign_in_offer, whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -1399,6 +1399,8 @@ async fn create(
         after_sign_in: Option<Value>,
         #[serde(deserialize_with = "super::flag")]
         seals_left_off: bool,
+        #[serde(deserialize_with = "super::flag")]
+        runs_browser_tasks: bool,
     }
     let Sent {
         prompt,
@@ -1407,6 +1409,7 @@ async fn create(
         retries,
         after_sign_in,
         seals_left_off,
+        runs_browser_tasks,
     } = params.parse()?;
     let retry_of = may_repeat(
         &mut tx,
@@ -1499,6 +1502,10 @@ async fn create(
     }
     if ctx.session.app() {
         context.insert(agent::IN_APP.into(), json!(true));
+    }
+    context.remove(suggest::RUNS_IN_APP);
+    if runs_browser_tasks && ctx.session.app() {
+        context.insert(suggest::RUNS_IN_APP.into(), json!(true));
     }
     if local {
         context.insert("device_loop".into(), json!(true));

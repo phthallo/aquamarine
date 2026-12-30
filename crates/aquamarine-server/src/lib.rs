@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use aquamarine_core::json_schema;
 use axum::Router;
 use axum::http::{HeaderValue, Request, header};
 use axum::response::Response;
@@ -31,7 +32,6 @@ mod google_sign_in;
 mod instance_stats;
 mod integrations;
 mod jobs;
-mod json_schema;
 mod key_ring;
 mod launch_signups;
 mod link_preview;

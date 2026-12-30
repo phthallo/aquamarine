@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::executor::{self, Failure};
 use super::moved_dates::{self, SHOWN};
+use super::sealed_changes;
 use super::workspace::{
     self, SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions,
 };
@@ -73,7 +74,7 @@ pub fn router() -> Router<AppState> {
 
 fn columns() -> String {
     format!(
-        "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
+        "{} AS sealed, a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
          a.page_updated_at, a.suggested, a.burst_id, a.read_on_device, a.wait_reason, a.depends_on, \
          a.send_started_at, a.moved_with, a.goal, a.memory, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
@@ -89,6 +90,7 @@ fn columns() -> String {
             'merged_into', h.merged_into, 'receipt_id', h.receipt_id) \
           FROM review_holds h WHERE h.ai_run_id = a.ai_run_id) AS review, \
          {} AS auto_apply",
+        sealed_changes::SEALED,
         moved_dates::MOVES,
         crate::public_form::booking::RUN_KEY,
         agent::auto_apply_sql()
@@ -174,6 +176,8 @@ pub(super) struct Action {
     pub(super) goal: Option<Value>,
     /// What a nightly look suggests a change of a line from (`line_changes.rs`).
     pub(super) memory: Option<Value>,
+    /// The change's arguments and summary, as the app sealed them.
+    sealed: Option<Value>,
 }
 
 impl Action {
@@ -265,6 +269,9 @@ impl Action {
             "depends_on": self.depends_on.iter().map(Uuid::to_string).collect::<Vec<_>>(),
             "created_id": self.created_id(),
         });
+        if let Some(sealed) = &self.sealed {
+            out["sealed"] = sealed.clone();
+        }
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
         }
@@ -2420,7 +2427,8 @@ async fn reopen_action(
     .bind(time::now() - UNDO_KEPT)
     .fetch_one(&mut *conn)
     .await?;
-    if !kept || sealed_write(conn, action, account).await?.is_some() {
+    let stripped = action.sealed.is_none() && sealed_write(conn, action, account).await?.is_some();
+    if !kept || stripped {
         return Err(Failure::Refused(NOT_REOPENED.into()));
     }
     let goal = (action.goal.as_ref(), &action.arguments);
@@ -2479,7 +2487,8 @@ pub(crate) async fn reject_old_sealed_notes(conn: &mut PgConnection) -> Result<(
         .collect();
     let old: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT a.id FROM ai_actions a WHERE a.status = 'proposed' AND a.created_at <= $1 \
-         AND a.remote_mcp_server_id IS NULL AND a.tool IN ({}) AND {} FOR UPDATE OF a",
+         AND a.remote_mcp_server_id IS NULL AND a.tool IN ({}) AND {} \
+         AND NOT EXISTS (SELECT 1 FROM sealed_changes x WHERE x.action_id = a.id) FOR UPDATE OF a",
         tools.join(", "),
         agent::sealed_notes_sql("a.account_id")
     ))

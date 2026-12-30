@@ -174,7 +174,7 @@ describe("a browser task under an answer", () => {
   });
 });
 
-// The Markdown is the server's (routes/ai/browser/results.rs).
+// The Markdown is the server's (aquamarine-core's browser_task/results.rs).
 describe("a result card", () => {
   it("reads the name, total, parts and page, without their sources", () => {
     expect(resultCard("**Laptop \\*A\\***\nTotal, added up: **49.90 EUR**\n\n- Price: 45.00 EUR (\"45,00 €\")\n- Shipping: not found. The page \\[old\\] hides it\n\n[shop-a.example](<https://shop-a.example/a>), read 2026-12-22 10:00 UTC")).toEqual({

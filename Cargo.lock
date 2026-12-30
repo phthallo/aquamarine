@@ -215,6 +215,8 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "unicode-normalization",
+ "url",
+ "uuid",
  "zeroize",
 ]
 
@@ -308,6 +310,17 @@ dependencies = [
  "chrono",
  "getrandom 0.4.3",
  "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "aquamarine-wasm-runs"
+version = "0.1.11"
+dependencies = [
+ "aquamarine-core",
+ "getrandom 0.4.3",
+ "serde_json",
+ "uuid",
  "wasm-bindgen",
 ]
 

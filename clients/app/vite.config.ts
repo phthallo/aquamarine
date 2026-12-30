@@ -82,7 +82,7 @@ function preloadWasm(): Plugin {
     transformIndexHtml: {
       order: "post",
       handler(_html, ctx) {
-        const wasm = Object.keys(ctx.bundle ?? {}).find((f) => f.endsWith(".wasm"));
+        const wasm = Object.keys(ctx.bundle ?? {}).find((f) => /aquamarine_wasm_bg[^/]*\.wasm$/.test(f));
         if (!ctx.filename.endsWith("/index.html") || !wasm) return;
         return [{ tag: "link", attrs: { rel: "preload", href: `./${wasm}`, as: "fetch", type: "application/wasm", crossorigin: "" }, injectTo: "head" }];
       }

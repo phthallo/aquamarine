@@ -3,15 +3,17 @@
 //! extension's Task tab as server-sent events; the Task tab posts each
 //! result, and only it can answer a question or allow a site.
 //!
-//! `actions.json` holds the messages, [`task`] decides what each one changes
-//! without a database, [`turn`] is the job that asks the model, and
-//! [`results`] checks and proposes the cards. Message bodies and the task's
+//! `aquamarine_core::browser_task` holds the messages and what each one
+//! changes, [`turn`] is the job that asks the model, and [`results`] proposes
+//! the cards. Where notes are end-to-end encrypted the member's app does all
+//! three, and [`relay`] passes on what it encrypted. Message bodies and the task's
 //! key are never logged.
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::time::Duration;
 
 use aquamarine_core::agent::{BROWSER_MINUTES, BROWSER_STEPS, tool_result_messages};
+use aquamarine_core::browser_task::{protocol, task};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -42,11 +44,9 @@ use crate::routes::workflows;
 use crate::routes::{live, sealed};
 use crate::{ApiError, AppState, site, time};
 
-mod progress;
-mod protocol;
+mod relay;
 pub(super) mod results;
 pub(super) mod suggest;
-mod task;
 mod turn;
 
 use task::{Ending, Phase, Reason, Site, Taken, Task, Todo};
@@ -62,7 +62,7 @@ impl Controller for BrowserTasksController {
     const PATH: &'static str = "browser/tasks";
     const READ: Rule = Rule::Refused;
     const WRITE: Rule = Rule::Refused;
-    // `create` refuses a workspace whose notes are encrypted itself.
+    // `create` leaves such a task to the app that asks (`relay`).
     const STORAGE: Storage = Storage::Sealed;
 }
 
@@ -81,6 +81,7 @@ pub fn router() -> Router<AppState> {
         .route("/browser/tasks", post(create))
         .route("/browser/tasks/{id}", get(look))
         .route("/browser/tasks/{id}/pause", post(pause))
+        .route("/browser/tasks/{id}/drive", post(relay::drive))
         .route("/browser/tasks/{id}/start", post(start))
         .route("/browser/tasks/{id}/resume", get(resume))
         .route("/browser/tasks/{id}/events", get(events))
@@ -117,13 +118,23 @@ fn gone() -> ApiError {
 const SELECT: &str = "SELECT t.*, r.user_id, r.account_id FROM browser_tasks t \
      JOIN ai_runs r ON r.id = t.run_id";
 
-impl Task {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+/// A task and who may use it.
+trait Stored: Sized {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error>;
+
+    /// Whether it is the member's, in the workspace of the request.
+    fn of<C: Controller>(&self, ctx: &Ctx<C>) -> bool;
+}
+
+impl Stored for Task {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        let phase: String = row.try_get("phase")?;
         Ok(Self {
             run: row.try_get("run_id")?,
             user: row.try_get("user_id")?,
             account: row.try_get("account_id")?,
-            phase: row.try_get("phase")?,
+            phase: Phase::parse(&phase)
+                .ok_or_else(|| sqlx::Error::Decode(format!("{phase} is no phase").into()))?,
             session: row.try_get("session_id")?,
             key_digest: row.try_get("key_digest")?,
             start_expires_at: row.try_get("start_expires_at")?,
@@ -136,7 +147,6 @@ impl Task {
         })
     }
 
-    /// Whether it is the member's, in the workspace of the request.
     fn of<C: Controller>(&self, ctx: &Ctx<C>) -> bool {
         self.user == ctx.user.id && self.account == ctx.account.id
     }
@@ -154,7 +164,7 @@ async fn lock(
         .bind(run)
         .fetch_optional(&mut *conn)
         .await?;
-    let mut task = row.as_ref().map(Task::from).transpose()?;
+    let mut task = row.as_ref().map(Task::from_row).transpose()?;
     if let Some(task) = &mut task {
         task.stop_clock(now);
     }
@@ -167,7 +177,9 @@ async fn settle(
     task: &mut Task,
     now: NaiveDateTime,
 ) -> Result<(), ApiError> {
-    match task.due(now).or_else(|| task.advance(now)) {
+    let ending = task.due(now).or_else(|| relay::due(task, now));
+    let runs_here = task.state.relay.is_none();
+    match ending.or_else(|| runs_here.then(|| task.advance(now)).flatten()) {
         Some(ending) => end(conn, task, ending, now).await,
         None => save(conn, task, now).await,
     }
@@ -178,6 +190,10 @@ async fn save(
     task: &mut Task,
     now: NaiveDateTime,
 ) -> Result<(), ApiError> {
+    if task.state.relay.is_some() {
+        // The app keeps the events and the clock.
+        return Ok(store(conn, task, now).await?);
+    }
     let todo = std::mem::take(&mut task.todo);
     if todo.drop_pauses {
         sqlx::query("DELETE FROM browser_task_events WHERE run_id = $1 AND name = 'pause'")
@@ -314,7 +330,10 @@ async fn end(
         return Ok(());
     }
     let never_started = task.phase != Phase::Active;
-    let kept = results::propose(conn, task, now).await?;
+    let kept = match task.state.relay {
+        Some(_) => relay::propose(conn, task, now).await?,
+        None => results::propose(conn, task, now).await?,
+    };
     for table in [
         "browser_task_events",
         "browser_task_messages",
@@ -352,10 +371,19 @@ async fn end(
         _ => (RunStatus::Done, ending.said, None),
     };
     let sealed = (!kept).then(|| {
-        "Its results were not kept, because notes in this workspace are now encrypted.".to_string()
+        if task.state.relay.is_some() {
+            "Its results were not kept, because the notes moved to a new key.".to_string()
+        } else {
+            "Its results were not kept, because notes in this workspace are now encrypted."
+                .to_string()
+        }
     });
     let parts: Vec<String> = [said, because, sealed].into_iter().flatten().collect();
     let reply = match (status, parts.is_empty()) {
+        // The app opens the summary in its place.
+        (RunStatus::Done, true) if task.state.relay.as_ref().is_some_and(|r| r.reply.is_some()) => {
+            None
+        }
         (RunStatus::Done, true) => Some("The task is done.".to_string()),
         (_, true) => None,
         _ => Some(parts.join("\n\n")),
@@ -406,8 +434,10 @@ pub(crate) async fn infos(
         .await?;
     rows.iter()
         .map(|row| {
-            let task = Task::from(row)?;
-            Ok((task.run, task.info(now)))
+            let task = Task::from_row(row)?;
+            let mut info = task.info(now);
+            relay::show(&task, &mut info);
+            Ok((task.run, info))
         })
         .collect()
 }
@@ -446,6 +476,8 @@ struct Sent {
     sites: Vec<String>,
     canvas_id: Option<String>,
     page_id: Option<String>,
+    /// The app that asks will run it, as it must where notes are encrypted.
+    runs_in_app: bool,
 }
 
 /// What a task is asked to do, or why it can't be asked that.
@@ -480,15 +512,17 @@ fn listed_site(named: &str) -> Option<url::Url> {
 }
 
 /// The provider a task of the member would use in this workspace, or why
-/// one can't start.
+/// one can't start. Where notes are encrypted only the app runs one.
 async fn setup(
     conn: &mut PgConnection,
     user: Uuid,
     account: Uuid,
+    runs_in_app: bool,
 ) -> Result<Result<Uuid, ApiError>, ApiError> {
-    if sealed::current_version(conn, account, "pages")
-        .await?
-        .is_some()
+    if !runs_in_app
+        && sealed::current_version(conn, account, "pages")
+            .await?
+            .is_some()
     {
         return Ok(Err(coded(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -542,7 +576,14 @@ async fn create(
     runs::rate_limited(&state, ctx.user.id)?;
 
     let mut tx = state.pool.begin().await?;
-    let provider = setup(&mut tx, ctx.user.id, ctx.account.id).await??;
+    let encrypted = sealed::current_version(&mut tx, ctx.account.id, "pages")
+        .await?
+        .is_some();
+    let provider = setup(&mut tx, ctx.user.id, ctx.account.id, sent.runs_in_app).await??;
+    let in_app = encrypted && ctx.session.app();
+    if encrypted && !in_app {
+        return Err(ApiError::forbidden("Only the app runs a task."));
+    }
     let canvas_id = page(&mut tx, ctx.account.id, sent.canvas_id.as_deref(), true).await?;
     let page_id = page(&mut tx, ctx.account.id, sent.page_id.as_deref(), false).await?;
 
@@ -564,6 +605,7 @@ async fn create(
     .await?;
     let token = Uuid::new_v4();
     let mut planned = task::State::default();
+    planned.relay = in_app.then(|| relay::begun(now));
     planned.sites = sites;
     planned.canvas_id = canvas_id;
     planned.page_id = page_id;
@@ -707,12 +749,17 @@ async fn start(
     if !fits {
         return Err(params::invalid(&["The message does not fit".to_string()]));
     }
+    let seals = serde_json::from_slice::<Value>(&body).is_ok_and(|body| body["seals"] == true);
     let now = time::now();
     let mut tx = state.pool.begin().await?;
     let mut task = mine(&mut tx, &ctx, &id, now).await?;
     if over(&mut tx, &mut task, now).await? {
         tx.commit().await?;
         return Err(gone());
+    }
+    // One from before encrypted tasks would send page text as it is.
+    if task.state.relay.is_some() && !seals {
+        return Err(relay::plain_refused());
     }
     match task.phase {
         Phase::Ready => {}
@@ -801,7 +848,10 @@ async fn pause(
         if task.phase != Phase::Active {
             return Err(params::invalid(&["The task has not started".to_string()]));
         }
-        task.pause_here(now);
+        match &mut task.state.relay {
+            Some(relay) => relay.pause = true,
+            None => task.pause_here(now),
+        }
         save(&mut tx, &mut task, now).await?;
         touch(&mut tx, task.run, now).await?;
     }
@@ -830,6 +880,11 @@ async fn messages(
     let wrong = || params::invalid(&["The message does not fit".to_string()]);
     let mut message: Value = serde_json::from_slice(&body).map_err(|_| wrong())?;
     protocol::drop_nul(&mut message);
+    if task.state.relay.is_some() {
+        relay::take(&mut tx, &mut task, &message, now).await?;
+        tx.commit().await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let message_id = message["id"]
         .as_str()
         .and_then(|id| Uuid::parse_str(id).ok())

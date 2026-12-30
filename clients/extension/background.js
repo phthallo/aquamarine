@@ -39,10 +39,12 @@ ext.tabs.onUpdated.addListener(async (tabId, change) => {
   const { server } = await AquamarineApi.settings();
   if (!server || !change.url.startsWith(`${server}/browser/start/`)) return;
   const id = change.url.slice(`${server}/browser/start/`.length).split(/[?#]/)[0];
+  // A sealed task's key, which the app puts in the fragment.
+  const [ secret = "" ] = change.url.match(/(?<=#)[A-Za-z0-9_-]{43}$/) ?? [];
   if (!AquamarineTasks.TASK_ID.test(id)) return;
   const task = await AquamarineTasks.look(id).catch((e) => e);
   if (task.code !== "scope_required" && (task.kind !== "browser_task" || task.state === "ended")) return;
-  await ext.tabs.update(tabId, { url: `${ext.runtime.getURL("task.html")}#${id}` });
+  await ext.tabs.update(tabId, { url: `${ext.runtime.getURL("task.html")}#${id}${secret && `.${secret}`}` });
 });
 
 ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
