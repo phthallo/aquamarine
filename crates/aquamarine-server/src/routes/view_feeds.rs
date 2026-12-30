@@ -14,7 +14,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use chrono::{Days, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
@@ -319,19 +319,6 @@ async fn task_events(
     zone: Tz,
     filter: &TaskFilter,
 ) -> Result<Vec<Event>, ApiError> {
-    let rows = sqlx::query(&format!(
-        "SELECT {} FROM tasks WHERE account_id = $1 \
-         AND (due_on IS NOT NULL OR scheduled_at IS NOT NULL) \
-         ORDER BY coalesce(scheduled_at::date, due_on), id LIMIT {FEED_LIMIT}",
-        tasks::COLUMNS
-    ))
-    .bind(account.id)
-    .fetch_all(&mut *conn)
-    .await?;
-    let stored = rows
-        .iter()
-        .map(tasks::Stored::from)
-        .collect::<Result<Vec<_>, _>>()?;
     let merges = identity::standing(conn, account.id).await?;
     let filter = &TaskFilter {
         project_id: merges.kept(&filter.project_id).to_string(),
@@ -345,6 +332,8 @@ async fn task_events(
     let only_mine = shared > 1
         && preferences::get(&account.preferences, "task_owner").as_str() != Some("everyone");
     let clock = clock_of(&account.preferences, zone, time::now());
+    let mine = only_mine.then_some(user);
+    let stored = matching(conn, account.id, mine, filter, &clock).await?;
     let me = user.to_string();
     let found = tasks::serialize(conn, &ws, &stored).await?;
     Ok(found
@@ -352,6 +341,80 @@ async fn task_events(
         .filter(|t| !only_mine || t.assignee_id.as_deref().is_none_or(|a| a == me))
         .filter_map(|t| passing_event(t, filter, &clock))
         .collect())
+}
+
+/// The tasks with a day that `filter` may pass at `clock`, by day: with `mine`,
+/// that member's and unassigned ones. None that passes is left out.
+/// [`passing_event`] decides on those that SQL can't: a day in the workspace's
+/// zone, and text that isn't ASCII, which SQL may lower otherwise.
+async fn matching(
+    conn: &mut PgConnection,
+    account: Uuid,
+    mine: Option<Uuid>,
+    filter: &TaskFilter,
+    clock: &Clock,
+) -> Result<Vec<tasks::Stored>, sqlx::Error> {
+    let mut statuses = match filter.status.as_str() {
+        "open" => vec!["inbox", "planned"],
+        "all" => vec!["inbox", "planned", "done", "wont_do"],
+        "done" => vec!["done", "wont_do"],
+        status => vec![status],
+    };
+    if filter.when == "overdue" {
+        statuses.retain(|status| !["done", "wont_do"].contains(status));
+    }
+    let priority: i64 = filter.priority.trim().parse().unwrap_or(0);
+    // Tasks answer their times to the millisecond.
+    let awake = clock.now.naive_utc() + TimeDelta::seconds(1);
+    let (from, to) = filter.days(clock);
+    let day = |text: String| {
+        let day = NaiveDate::parse_from_str(&text, "%Y-%m-%d").ok()?;
+        (day.to_string() == text).then_some(day)
+    };
+    // A time is stored in UTC, where its day can be the one before or after.
+    let from = day(from).and_then(|day| day.pred_opt());
+    let to = day(to).and_then(|day| day.succ_opt());
+    let by = match filter.by.as_str() {
+        "due" => "due_on",
+        _ => "coalesce(scheduled_at::date, due_on)",
+    };
+    let tags = "FROM taggings tg JOIN tags t ON t.id = tg.tag_id \
+                WHERE tg.taggable_type = 'Task' AND tg.taggable_id = tasks.id";
+    let rows = sqlx::query(&format!(
+        "SELECT {} FROM tasks WHERE account_id = $1 \
+         AND (due_on IS NOT NULL OR scheduled_at IS NOT NULL) \
+         AND ($2::uuid IS NULL OR assignee_id IS NULL OR assignee_id = $2) \
+         AND status = ANY($3) \
+         AND ($4 = 'all' OR status IN ('done', 'wont_do') OR snoozed_until IS NULL \
+              OR snoozed_until <= $5) \
+         AND ($6 = '' OR EXISTS (SELECT 1 {tags} AND t.name = $6)) \
+         AND ($7 = '' OR project_id::text = $7) \
+         AND ($8::bigint = 0 OR coalesce(priority, 0) >= $8) \
+         AND (NOT $9 OR created_by IS NOT NULL) \
+         AND ($10::date IS NULL OR {by} >= $10) AND ($11::date IS NULL OR {by} <= $11) \
+         AND ($12 = '' OR (SELECT strpos(lower(words COLLATE \"C\"), $12) > 0 \
+              OR octet_length(words) > char_length(words) \
+              FROM concat_ws(E'\\n', nullif(title, ''), nullif(notes, ''), nullif(location, ''), \
+                   nullif(category, ''), (SELECT string_agg(t.name, E'\\n' ORDER BY tg.created_at, \
+                   tg.id) {tags})) words)) \
+         ORDER BY coalesce(scheduled_at::date, due_on), id LIMIT {FEED_LIMIT}",
+        tasks::COLUMNS
+    ))
+    .bind(account)
+    .bind(mine)
+    .bind(statuses)
+    .bind(&filter.status)
+    .bind(awake)
+    .bind(&filter.tag)
+    .bind(&filter.project_id)
+    .bind(priority)
+    .bind(filter.made_by == "agents")
+    .bind(from)
+    .bind(to)
+    .bind(filter.text.trim().to_lowercase())
+    .fetch_all(&mut *conn)
+    .await?;
+    tasks::rows(&rows)
 }
 
 /// What the view's filter reads the time by at `now`, a UTC time.
@@ -411,7 +474,6 @@ fn event_of(mut e: Value, tag: &str, home: Tz) -> Option<Event> {
 mod tests {
     use super::*;
     use aquamarine_core::ics::When;
-    use chrono::NaiveDate;
 
     const SYDNEY: Tz = Tz::Australia__Sydney;
 
