@@ -2083,8 +2083,17 @@ pub(super) async fn undo(
     Ok((events, left))
 }
 
+/// The state of each task that undoing `undo` deletes.
+pub(super) async fn task_stamps(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    undo: &Value,
+) -> Result<Vec<Value>, sqlx::Error> {
+    stamped(conn, ws, "tasks", "Task", &removed(undo)).await
+}
+
 /// Takes back what [`meeting_links`] answered an undo for, of a change that
-/// is no action.
+/// is no action. Its `stamps` are the [`task_stamps`] right after the change.
 pub(super) async fn undo_meeting_tasks(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -2092,6 +2101,11 @@ pub(super) async fn undo_meeting_tasks(
     undo: &Value,
 ) -> Result<(), Failure> {
     lock_undone(conn, ws, std::slice::from_ref(undo)).await?;
+    let made = undo["stamps"].as_array().map_or(&[][..], Vec::as_slice);
+    let now = task_stamps(conn, ws, undo).await?;
+    if now.iter().any(|task| !made.contains(task)) {
+        return Err(refused(tasks::EDITED_SINCE));
+    }
     revert(conn, ws, changes, &mut Vec::new(), undo).await
 }
 

@@ -217,7 +217,6 @@ export interface WebReading {
 // `workflow`: whether the workflow it asked for started as the run
 // `workflow_run_id`, waits to start by itself, waits for Run, or needs nothing
 // more. Null when it asked for none or that wasn't saved.
-export interface ActionItemsUndo { ids: string[]; lines: unknown[] }
 export interface TakenEntry { written: boolean; page_id: string | null; anchor: string | null; left_note: boolean; ai_run_id: string | null; workflow: "started" | "queued" | "asks" | "answered" | null; workflow_run_id: string }
 
 // JSON client for /api/v1. Device tokens come from the sign-in flow; the
@@ -690,8 +689,8 @@ export class Api {
   favoritePage(id: string) { return this.post<Page>(`/pages/${id}/favorite`); }
   // The tasks `meetings_tasks` makes from the note's open action items, and
   // what `undoActionItems` takes back; null when it made none.
-  makeActionItems(id: string) { return this.post<{ created: Task[]; skipped: string[]; undo: ActionItemsUndo | null }>(`/pages/${id}/action_items`); }
-  undoActionItems(id: string, undo: ActionItemsUndo) { return this.post<null>(`/pages/${id}/action_items/undo`, { ids: undo.ids, lines: undo.lines }); }
+  makeActionItems(id: string) { return this.post<{ created: Task[]; skipped: string[]; undo: string | null }>(`/pages/${id}/action_items`); }
+  undoActionItems(id: string, undo: string) { return this.post<null>(`/pages/${id}/action_items/undo`, { undo }); }
   duplicatePage(id: string) { return this.post<Page>(`/pages/${id}/duplicate`); }
   pageVersions(id: string) { return this.get<PageVersion[]>(`/pages/${id}/versions`); }
   pageVersion(id: string, versionId: string) { return this.get<PageVersionText>(`/pages/${id}/versions/${versionId}`); }

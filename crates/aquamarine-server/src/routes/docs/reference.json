@@ -630,7 +630,7 @@
             "write:notes",
             "write:tasks"
           ],
-          "description": "Deletes the tasks and takes out the links that `undo` of `/pages/:id/action_items` names as `ids` and `lines`. 409 when one of the tasks has a subtask since."
+          "description": "Takes back what `/pages/:id/action_items` made for the same member: send its `undo` as it was answered. Deletes the tasks and takes out their links. 409 when one of the tasks was changed or has a subtask since."
         },
         {
           "verbs": [

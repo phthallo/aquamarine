@@ -36,7 +36,7 @@ The chip "Meeting notes" is with the event sheet's other chips ([calendar events
 - **Two devices** that make the notes of one event at the same time make one note, as its id comes from the event.
 - **A connected calendar's event** can have meeting notes, as its links are kept here. One from a [calendar feed](../calendar/feeds.md) can't.
 
-Under the note are its open action items, each with the name before the colon and its day. An item that has its task shows "Task", which opens it. "Make 3 tasks" is there while there is something to make. It makes the tasks that `meetings_tasks` makes, by the same code, with AI on or off, and needs a connection. "Made 3 tasks" has Undo, which removes all of them and their links in the note. Undo is refused once one of them has a subtask. The list scrolls when it is long.
+Under the note are its open action items, each with the name before the colon and its day. An item that has its task shows "Task", which opens it. "Make 3 tasks" is there while there is something to make. It makes the tasks that `meetings_tasks` makes, by the same code, with AI on or off, and needs a connection. "Made 3 tasks" has Undo, which removes all of them and their links in the note. Undo is refused once one of them was changed or has a subtask. The list scrolls when it is long.
 
 This device reads the items itself. An encrypted note shows them too, but has no "Make tasks", since a task isn't encrypted. Where events are encrypted and notes aren't, the note is titled "Meeting" and the day, so the event's title isn't stored in plain text.
 

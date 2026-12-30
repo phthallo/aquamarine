@@ -158,8 +158,37 @@ fn tasks_from_the_event(env: &Env) -> Outcome {
     made.same("/created/1/title", json!("Ana: send the slides"))?;
     call(&ws, &page)?.same("/result/structuredContent/created", json!([]))?;
 
-    let undo = ws.post(&format!("{path}/undo"), made.at("/undo").clone())?;
-    undo.status(204)?;
+    // Undo deletes nothing but what the button made, and only while it is
+    // as it was made.
+    let undo = |note: &str, sent: Value| {
+        ws.post(
+            &format!("/pages/{note}/action_items/undo"),
+            json!({ "undo": sent }),
+        )
+    };
+    let sent = made.at("/undo").clone();
+    let other = ws.create("/tasks", json!({ "title": "Water the fern" }))?;
+    let named = json!({ "ids": [other], "lines": [] });
+    ws.post(&format!("{path}/undo"), named.clone())?
+        .status(400)?;
+    undo(&page, json!(format!("{named}.00")))?.status(400)?;
+    let second = ws.create(
+        "/pages",
+        json!({ "title": "Other", "body": "- [ ] rest\n" }),
+    )?;
+    undo(&second, sent.clone())?.status(400)?;
+    let done = ws.post(&format!("/pages/{second}/action_items"), json!({}))?;
+    let task = done
+        .at("/created/0/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    ws.post(&format!("/tasks/{task}/complete"), json!({}))?
+        .status(200)?;
+    undo(&second, done.at("/undo").clone())?.status(409)?;
+    ws.get(&format!("/tasks/{task}"))?.status(200)?;
+
+    undo(&page, sent)?.status(204)?;
     let after = ws.get(&format!("/pages/{page}"))?;
     after.same("/body", json!(body))?;
 
@@ -170,8 +199,8 @@ fn tasks_from_the_event(env: &Env) -> Outcome {
     let count: i64 = env.scalar(
         sqlx::query_scalar("SELECT count(*) FROM tasks WHERE account_id = $1").bind(ws.account_id),
     )?;
-    if count != 2 {
-        return Err(format!("the note has {count} tasks"));
+    if count != 4 {
+        return Err(format!("there are {count} tasks"));
     }
     Ok(())
 }

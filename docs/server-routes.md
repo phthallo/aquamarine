@@ -475,7 +475,7 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
 - [x] POST /api/v1/pages/:id/restore (Rust only: with `publish: false` a page that the archive took offline stays offline, until a restore with `publish: true` or a new publish; case `pages/archive-takes-publication-down`)
 - [x] POST /api/v1/pages/:id/favorite
 - [x] POST /api/v1/pages/:id/duplicate
-- [x] POST /api/v1/pages/:id/action_items and /api/v1/pages/:id/action_items/undo (Rust only: the tasks of a note's open action items, as the tool `meetings_tasks` makes them, for the button on a calendar event; answers `{ created, skipped, undo }`, and `undo` goes back as `{ ids, lines }`; case `meetings/tasks-from-the-event`)
+- [x] POST /api/v1/pages/:id/action_items and /api/v1/pages/:id/action_items/undo (Rust only: the tasks of a note's open action items, as the tool `meetings_tasks` makes them, for the button on a calendar event; answers `{ created, skipped, undo }`, and `undo` goes back as it is, signed for that member and note; case `meetings/tasks-from-the-event`)
 - [x] GET and POST /api/v1/pages/:id/versions, GET and PATCH
   /api/v1/pages/:id/versions/:version_id (Rust only: earlier text of a page;
   POST names the text it holds now, with 409 when the page was saved after
