@@ -46,13 +46,27 @@ pub struct Fact {
 const OPEN: char = '\u{E000}';
 const CLOSE: char = '\u{E001}';
 
-struct Mention {
-    id: String,
-    name: String,
-    project: bool,
+pub(super) struct Mention {
+    pub(super) id: String,
+    pub(super) name: String,
+    /// The words of the line for it.
+    pub(super) written: String,
+    pub(super) project: bool,
     /// A link, or a name of several words. One word can be any thing: "Dinner
     /// is done".
-    clear: bool,
+    pub(super) clear: bool,
+}
+
+/// A line that can be a statement, with all that says of what.
+pub(super) struct Opened {
+    /// The line without its marks, with places in `mentions` for the names.
+    pub(super) text: String,
+    pub(super) mentions: Vec<Mention>,
+    /// "I" is whoever wrote the line.
+    pub(super) mine: bool,
+    pub(super) said: NaiveDate,
+    /// The day of a daily note, where the line was written on it.
+    day: Option<NaiveDate>,
 }
 
 /// Reads lines, with the people and projects they may name. The first of a
@@ -111,7 +125,7 @@ const ELSEWHERE: &str = "lyrics lyric song songs playlist album book books readi
     surveys respondent respondents participants testimonial testimonials answers screenplay scene \
     monologue sketch cover_letter memories childhood timeline";
 /// A date, or a part of one, that says of when the lines below it are.
-static DATED: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static DATED: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r"(?ix)\b(?:
         (?:19|20)\d\d(?:s|-\d\d(?:-\d\d)?)?
@@ -135,7 +149,7 @@ const SIGNS: [&str; 26] = [
     "😜", "😉", "🙃", "😝", ":P", ";)", ":D", ";-)", "/s",
 ];
 
-fn words(text: &str) -> HashSet<String> {
+pub(super) fn words(text: &str) -> HashSet<String> {
     let split = text.split(|c: char| c.is_whitespace() || ",;!()[]*_=".contains(c));
     let trimmed = split.map(|word| word.trim_matches([':', '.', '\'', '#']).to_string());
     trimmed.filter(|word| !word.is_empty()).collect()
@@ -143,7 +157,7 @@ fn words(text: &str) -> HashSet<String> {
 
 /// Whether one of `list`, words with `_` for a space, is in `text`. `low` is
 /// `text` in lower case.
-fn has(list: &str, low: &str, words: &HashSet<String>) -> bool {
+pub(super) fn has(list: &str, low: &str, words: &HashSet<String>) -> bool {
     list.split_whitespace()
         .any(|word| match word.contains('_') {
             true => format!(" {low} ").contains(&format!(" {} ", word.replace('_', " "))),
@@ -406,7 +420,7 @@ const SMALL: &str = "of the de la le les du del della di da dos das do & on upon
 
 /// Whether `value` is a name: up to five words with a capital, and small ones
 /// between them. A `place` can have its region after it, and no number in it.
-fn is_name(value: &str, place: bool) -> bool {
+pub(super) fn is_name(value: &str, place: bool) -> bool {
     let words: Vec<&str> = value.split(' ').collect();
     let bare = |word: &str| word.trim_end_matches([',', '.']).to_string();
     let named = |word: &str| {
@@ -437,7 +451,7 @@ fn is_name(value: &str, place: bool) -> bool {
 const SCHOOL: &str = "university college school institute tafe academy uni polytechnic conservatorium \
     conservatory universiteit université universität hochschule";
 
-fn is_school(value: &str) -> bool {
+pub(super) fn is_school(value: &str) -> bool {
     let low = value.to_lowercase();
     let acronym = !value.contains(' ')
         && (2..=6).contains(&value.chars().count())
@@ -448,7 +462,7 @@ fn is_school(value: &str) -> bool {
             .any(|word| SCHOOL.split_whitespace().any(|s| s == word))
 }
 
-fn is_job(value: &str) -> bool {
+pub(super) fn is_job(value: &str) -> bool {
     const NO_JOB: &str = "team group pair couple whole unit charm treat joke gift bridge backup last \
         first one kind sort way result reminder in at on for to with of and or";
     let words: Vec<&str> = value.split(' ').collect();
@@ -496,14 +510,17 @@ impl<'a> Reader<'a> {
                 r"\b(?:lives?|living|based|moved|relocated|works?|started|got|left|quit|study|studies|studying|gym|club|library|joined|commutes?|goe?s?|gets?|takes?|cycles?|bikes?|drives?|walks?|scooters?|do|does|plays?|have|has|swims?|runs?|climbs?|rows?|dances?|teachs?|volunteers?|trains?|paints?|away|leave|holiday|vacation|office|overseas|birthday|born|leads?|leading|led|due|is)\b",
             )
         });
+        VERBS.is_match(line) && Self::may_tell(line)
+    }
+
+    /// Whether `line` has no mark or word that makes it something other than a
+    /// statement, whatever its words are.
+    pub fn may_tell(line: &str) -> bool {
         let text = without_lead(line).trim();
         // A checkbox, a quote, a heading or a picture, and not a link.
         let marked = text.starts_with(['[', '>', '#', '!'])
             && LINK.find(text).is_none_or(|link| link.start() != 0);
-        !marked
-            && line.chars().count() <= LINE_CHARS
-            && VERBS.is_match(line)
-            && !doubtful(&without_links(line))
+        !marked && line.chars().count() <= LINE_CHARS && !doubtful(&without_links(line))
     }
 
     /// The facts that line `at` of `lines`, those of a whole note, states.
@@ -517,40 +534,19 @@ impl<'a> Reader<'a> {
         said: NaiveDate,
         day: Option<NaiveDate>,
     ) -> Vec<Fact> {
-        let line = lines[at].text;
-        let journal = |title: &&str| title.trim().eq_ignore_ascii_case("journal");
-        let entry = match lines[at].path.last().is_some_and(journal) {
-            true => STAMP.find(line),
-            false => None,
-        };
-        let lead = entry
-            .or_else(|| LEAD.find(line))
-            .map_or(0, |lead| lead.end());
-        let text = line[lead..].trim();
-        if !Self::may_state(line)
-            || text.contains([OPEN, CLOSE])
-            || text.chars().any(untrusted::invisible)
-            || taken_back(lines, at)
-        {
+        if !Self::may_state(lines[at].text) {
             return Vec::new();
         }
-        let Some((text, mentions)) = self.named(text) else {
+        let Some(opened) = self.opened(title, lines, at, said, day) else {
             return Vec::new();
         };
-        let path: Vec<&str> = [title].into_iter().chain(lines[at].path.clone()).collect();
-        // Above an entry is another entry, which says nothing about this one.
-        let under: &[&str] = if entry.is_some() {
-            &[]
-        } else {
-            &lines[at].under
-        };
-        let Some(mine) = self.context(&path, under, said, day.is_some()) else {
-            return Vec::new();
-        };
-        // An entry can be text that was shared from another app.
-        let mine = mine && entry.is_none();
-        let said = day.filter(|day| *day <= said).unwrap_or(said);
-        let day = day.filter(|day| *day == said);
+        let Opened {
+            text,
+            mentions,
+            mine,
+            said,
+            day,
+        } = opened;
         let mut found: Vec<Fact> = Vec::new();
         for text in sentences(&text) {
             let facts = statement(&text, &mentions, said, day);
@@ -566,6 +562,54 @@ impl<'a> Reader<'a> {
         }
         found.truncate(MOST);
         found
+    }
+
+    /// Line `at` of `lines` as [`Self::read`] is given it, unless where it
+    /// stands or whom it names keeps it from stating anything.
+    pub(super) fn opened(
+        &self,
+        title: &str,
+        lines: &[Line],
+        at: usize,
+        said: NaiveDate,
+        day: Option<NaiveDate>,
+    ) -> Option<Opened> {
+        let line = lines[at].text;
+        let journal = |title: &&str| title.trim().eq_ignore_ascii_case("journal");
+        let entry = match lines[at].path.last().is_some_and(journal) {
+            true => STAMP.find(line),
+            false => None,
+        };
+        let lead = entry
+            .or_else(|| LEAD.find(line))
+            .map_or(0, |lead| lead.end());
+        let text = line[lead..].trim();
+        if text.contains([OPEN, CLOSE])
+            || text.chars().any(untrusted::invisible)
+            || taken_back(lines, at)
+        {
+            return None;
+        }
+        let (text, mentions) = self.named(text)?;
+        let path: Vec<&str> = [title].into_iter().chain(lines[at].path.clone()).collect();
+        // Above an entry is another entry, which says nothing about this one.
+        let under: &[&str] = if entry.is_some() {
+            &[]
+        } else {
+            &lines[at].under
+        };
+        let mine = self.context(&path, under, said, day.is_some())?;
+        // An entry can be text that was shared from another app.
+        let mine = mine && entry.is_none();
+        let said = day.filter(|day| *day <= said).unwrap_or(said);
+        let day = day.filter(|day| *day == said);
+        Some(Opened {
+            text,
+            mentions,
+            mine,
+            said,
+            day,
+        })
     }
 
     /// Whether "I" is the writer in a line that stands there, or `None` where
@@ -644,7 +688,7 @@ impl<'a> Reader<'a> {
                 let known = if project { self.projects } else { self.people };
                 let kept = self.merges.link(record);
                 let one = known.iter().find(|one| one.id == kept)?;
-                out.push_str(&place(&mut mentions, one, record, project, true));
+                out.push_str(&place(&mut mentions, one, record, label, project, true));
             } else if all.len() == text.len() {
                 // The words are the title of a page, such as one that was saved.
                 return None;
@@ -669,7 +713,7 @@ impl<'a> Reader<'a> {
             let person = &self.people[person];
             let written = &text[name.from..name.to];
             let written = written.strip_suffix("'s").unwrap_or(written);
-            let at = place(&mut mentions, person, &person.id, false, false);
+            let at = place(&mut mentions, person, &person.id, written, false, false);
             out.replace_range(name.from..name.from + written.len(), &at);
         }
         for project in self.projects {
@@ -687,7 +731,7 @@ impl<'a> Reader<'a> {
                     })
                 {
                     let clear = name.contains(' ');
-                    let place = place(&mut mentions, project, &project.id, true, clear);
+                    let place = place(&mut mentions, project, &project.id, name, true, clear);
                     out.replace_range(at..at + name.len(), &place);
                 }
             }
@@ -708,12 +752,14 @@ fn place(
     mentions: &mut Vec<Mention>,
     one: &Person,
     id: &str,
+    written: &str,
     project: bool,
     clear: bool,
 ) -> String {
     mentions.push(Mention {
         id: id.to_string(),
         name: one.names.first().cloned().unwrap_or_default(),
+        written: written.to_string(),
         project,
         clear,
     });
@@ -1014,7 +1060,7 @@ pub fn key_of(value: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
-fn way(text: &str) -> &str {
+pub(super) fn way(text: &str) -> &str {
     match text {
         "bicycle" | "cycle" | "cycles" | "bikes" => "bike",
         "drive" | "drives" => "car",
@@ -1027,7 +1073,7 @@ fn way(text: &str) -> &str {
 
 /// The everyday activities that a habit can be about. Any other could be a
 /// treatment, a faith or something else that is nobody's business.
-const ACTIVITIES: &str = "gym yoga pilates sport sports training swimming running jogging climbing \
+pub(super) const ACTIVITIES: &str = "gym yoga pilates sport sports training swimming running jogging climbing \
     bouldering cycling rowing football soccer rugby cricket tennis squash badminton basketball \
     netball volleyball hockey golf karate judo boxing fencing athletics gymnastics skating surfing \
     hiking dance dancing ballet salsa music choir band orchestra guitar piano violin cello drums \
@@ -1035,7 +1081,8 @@ const ACTIVITIES: &str = "gym yoga pilates sport sports training swimming runnin
     arabic craft crafts pottery ceramics knitting sewing painting drawing woodwork chess \
     volunteering work school university uni office library";
 /// What can stand with one of them.
-const OF_ACTIVITY: &str = "to the class classes lesson lessons practice rehearsal club match";
+pub(super) const OF_ACTIVITY: &str =
+    "to the class classes lesson lessons practice rehearsal club match";
 
 /// `text` as anyone's habit: "goes to yoga every Monday" is "go to yoga on
 /// Mondays".
@@ -1068,7 +1115,7 @@ fn habit(text: &str) -> Option<String> {
 
 /// `text` as People keeps a birthday: `YYYY-MM-DD`, or `--MM-DD` when the year
 /// isn't said, or is the one it is next celebrated in.
-fn birthday(text: &str, said: NaiveDate, born: bool) -> Option<String> {
+pub(super) fn birthday(text: &str, said: NaiveDate, born: bool) -> Option<String> {
     let on = day(text, said, Way::Before)?;
     if !text.contains(|c: char| c.is_ascii_digit()) {
         return None;

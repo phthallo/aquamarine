@@ -2,7 +2,7 @@
 
 ## Summary
 
-When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked. The rules can be wrong, so each of these facts is unsure, and none changes or hides another. One that a newer line may have made untrue [has a mark](#possibly-out-of-date) for the assistant, and with "Contradicting notes" on the member can be asked about it: ["Still true?"](contradicting-notes.md#facts). The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. The app lists them as "From your notes", where the member can take out one that is wrong with "Not right". There is no setting. Nothing here changes a note, a record or a task.
+When a note says "I moved to Hobart" or "Ana Ruiz works at Acme", the assistant can later say that a note from that day says so. The server finds such lines by fixed rules, in English, and no model is asked unless the member turns on ["Find facts in my notes"](#with-a-model). Both can be wrong, so each of these facts is unsure, and none changes or hides another. One that a newer line may have made untrue [has a mark](#possibly-out-of-date) for the assistant, and with "Contradicting notes" on the member can be asked about it: ["Still true?"](contradicting-notes.md#facts). The facts are part of the answer of [`about`](about.md), for the assistant, workflows and MCP clients. The app lists them as "From your notes", where the member can take out one that is wrong with "Not right". The rules have no setting. Nothing here changes a note, a record or a task.
 
 ## The simple case
 
@@ -64,6 +64,34 @@ A project with a name of one word has to be linked or called a project, as "Dinn
 
 **Lines that disagree.** All are given, the newest first. "I live in Sydney" in one note and "I moved to Hobart" in a later one are two facts, and neither ends the other. Lines that say the same with the same dates are one fact, with the newest line as its source. A fact whose own last day has passed has `earlier`: "Away until Monday" has it on Tuesday. One that begins later has `coming`.
 
+### With a model
+
+The rules read "I moved to Hobart" and not "My new home is in Hobart". With the switch "Find facts in my notes", in Settings, Behaviour, under "Contradicting notes", the member's own model is asked about such lines at night. It is off by default, also for those who have "Contradicting notes" on. Its hint reads "Sends your notes to your model, about 12 requests a month.", with the server's own count for this member, and "Sends your notes to your model." while that loads or when it fails.
+
+**When.** Once a night at most, between 02:00 and 08:00 on the workspace's clock, in one request of at most 40 lines and about 6,000 tokens, with at most 2,000 back. No request is made when no line is left to send, while "Pause all" is on, or once an AI limit is used up.
+
+**What is sent.** Of each line its words, without the addresses of its links, whether "I" is the member, and the words in it for the one person and the one project it names. No title, no heading, no date and no other line of the note. A line is sent only when all of this holds:
+
+- the rules have read its note and read nothing from it;
+- it says "I" or "my", or names a person or project, as in [What counts as a fact](#finishing);
+- it was written since 30 days before the switch was last turned on;
+- it could be a statement. What the rules never take for one isn't sent: a question, a negation, a plan, a joke, a quote, a line under "Ideas" and the like. Neither is a line that speaks to someone ("you", "please", "ignore", "assistant") or starts a sentence with an order such as "Save" or "Answer";
+- a line with the same words was never sent. So each line goes once, also when it is moved, copied to another note, or the switch is turned off and on again.
+
+**Never sent.** All that [contradicting notes](contradicting-notes.md#starting) never sends, and lines that an AI run or anything else but a member wrote, by the same check as for the rules. "I" is never the member in a workspace that had a second member.
+
+**What comes back** are facts of the relations above, each with the words of the line that say so. The server keeps one only when those words are in the line, name whom it is about, and have the value and its dates, and when the value is one that the rules would take: a place, an employer or a school with a capital letter, an everyday activity on a weekday. The line also needs a word for the relation, such as "home", "hired", "deadline" or "runs", said of that person or project: "I met Ana Ruiz at Acme" gives no `works_at`. What is over or only coming, a visit, "my brother", and a line with a date that the model left out give nothing. The server reads the dates itself. A fact is saved if its line is still there as it was sent, and if the switch is still on.
+
+From then on it is a fact like those of the rules: in [the list](#the-list), in `about`, with ["Possibly out of date"](#possibly-out-of-date), "Still true?" and "Not right". It goes when its line is changed or deleted, and stays when the line only moves in its note. When the rules read the same relation from the line later, theirs takes its place.
+
+**Two that can't both be true.** When the model says so of two facts of one request, about the same record and with the same relation, and not both have a start, `about` gives both with `disagrees_with`. The app doesn't show it, and nobody is asked.
+
+**Off.** Turning the switch off keeps the facts that were found. When that happens while the model is asked, nothing is saved, and the lines count as sent.
+
+**When it fails.** After an error, no answer or one that ran out of tokens, nothing is saved and no line counts as sent. The model is asked again on the third night after, or on the next one when the member changes the provider.
+
+**Limits.** The request counts toward "Monthly token limit" and "Runs a day". When a limit has no room for all nightly looks, the one whose last night is longest ago goes first.
+
 ### Possibly out of date
 
 A fact from an older line can stop being true when something else changes. `about` then gives it with [`maybe_outdated`](about.md#facts): since when, and because of what. It is worked out from the lines each time, with no model, and the app doesn't show it.
@@ -118,17 +146,18 @@ Only the member in the app can answer, never a token, an extension, an MCP clien
 
 ### Undoing
 
-"Undo" after "Not right" brings the fact back for everyone, as it was before, so one that was kept or ended is that again, also when the note was read again or a merge was made or undone meanwhile. After an edit, a note gives no facts until it was read again, two minutes after the last edit. Deleting the note deletes its facts. Archiving it hides them at once, and they are deleted within a minute or so. Restoring it brings them back if it was edited in the last 90 days.
+"Undo" after "Not right" brings the fact back for everyone, as it was before, so one that was kept or ended is that again, also when the note was read again or a merge was made or undone meanwhile. After an edit, a note gives no facts until it was read again, two minutes after the last edit. Deleting the note deletes its facts. Archiving it hides them at once, and those of the rules are deleted within a minute or so. Restoring it brings them back if it was edited in the last 90 days.
 
 ## Modifiers
 
 | Variant | Effect |
 |---|---|
-| Several members | Facts about a person or project are for everyone who can read the notes, and what one member takes out is out for all. There are none about "I". |
+| Several members | Facts about a person or project are for everyone who can read the notes, and what one member takes out is out for all. There are none about "I". No model is asked: "Off because this workspace has other members." |
 | Only one member is left | There are still none about "I". |
-| End-to-end encrypted notes | There are no facts, and no list. |
+| End-to-end encrypted notes | There are no facts, and no list. No model is asked: "Off because your notes are encrypted." |
 | End-to-end encrypted people | There are no facts about people, and no list. |
-| No AI provider, or "Use AI" off | Facts are found as well, for MCP clients. |
+| No AI provider, or "Use AI" off | The rules find facts as well, for MCP clients. No model is asked. |
+| A local model | No model is asked, as only the member's devices reach it. |
 | Merged people or projects | Facts about each are facts about the one that was kept. Undo of the merge gives them back. |
 
 ## Cancel and interrupt
@@ -151,17 +180,17 @@ Only the member in the app can answer, never a token, an extension, an MCP clien
 
 **Permissions.** Facts from notes need `read:notes`, and the record they are about needs its own scope.
 
-**Encryption.** When notes become encrypted, the server deletes all facts and answers, the questions about them, and what the model said of them, and runs that were told a fact lose it, as they do with [other records](about.md#interactions-with-other-systems). When it is turned off again, the notes are read as any others.
+**Encryption.** When notes become encrypted, the server deletes all facts and answers, the questions about them, what the model said of them, and which lines were sent, and runs that were told a fact lose it, as they do with [other records](about.md#interactions-with-other-systems). When it is turned off again, the notes are read as any others, and lines are sent only if they are written from then on.
 
 **Offline and sync.** The server does the reading. Offline, the app shows a list that it had since it was opened, and "Not right" doesn't work.
 
 **Other devices and members.** See Modifiers. A list that is open elsewhere changes when its page is next opened.
 
-**History and undo.** Not in note history or AI history, as no model is asked.
+**History and undo.** Not in note history. A night that asked the model is a row "Facts in my notes" in [AI history](ai-history.md).
 
 **Containers.** A note counts wherever it is filed.
 
-**Archived and locked state.** An archived note gives no facts, and none are kept of it. An archived person or project keeps theirs.
+**Archived and locked state.** An archived note gives no facts, and only those that a model found are kept, hidden, for when it is restored. An archived person or project keeps theirs.
 
 **Workspace folder.** An edit there counts as the member's, whichever program made it.
 
@@ -190,8 +219,13 @@ Only the member in the app can answer, never a token, an extension, an MCP clien
 - The link finds its line for 3 seconds after the note opened. In a very long note in the source editor, a line far down isn't found, and the note opens at the top.
 - A note without a name is "Untitled", and a day's note is "Daily note".
 - Two members who take out the same fact at once leave one answer. The "Undo" of either brings it back.
+- A line that is moved to another note loses what a model found in it, as it isn't sent again.
+- A heading above a line that makes it no statement, such as "Ideas", takes away what a model found in it, also after the heading is gone.
+- While a server from before the switch runs beside this one, it drops what a model found in a note that it reads again.
+- At most 20 facts that a model found are kept of a note, and 3 of a line.
 - Saving a note never waits for the rules. They run without a lock on the note.
 
 ## Open questions and verification
 
-- Contract cases: `about/facts-about-a-member-are-only-theirs`, `about/a-runs-line-beside-a-captured-one`, `about/encryption-forgets-the-facts`, `about/a-line-gone-elsewhere-is-no-fact` and `about/a-hidden-fact-stays-hidden` in `crates/aquamarine-contract/tests/cases/about.rs`.
+- Contract cases: `about/facts-about-a-member-are-only-theirs`, `about/a-runs-line-beside-a-captured-one`, `about/encryption-forgets-the-facts`, `about/a-line-gone-elsewhere-is-no-fact` and `about/a-hidden-fact-stays-hidden` in `crates/aquamarine-contract/tests/cases/about.rs`, and `fact-look/sends-a-line-once` in `fact_look.rs`.
+- How often a real model is right was not checked.

@@ -131,7 +131,7 @@ const REMOVED_QUOTE: &str = "Removed: this answer read an earlier conversation, 
 /// Which runs `r` of member `$1` in workspace `$2` are searched.
 const SEARCHED: &str = "r.user_id = $1 AND r.account_id = $2 AND r.workflow_id IS NULL \
      AND r.status <> 'running' AND r.prompt <> '' AND NOT r.context ?| \
-     array['member_question', 'memory_tidy', 'note_conflicts', 'goal_keeper', 'booking']";
+     array['member_question', 'memory_tidy', 'note_conflicts', 'fact_look', 'goal_keeper', 'booking']";
 
 /// Where run `r` had read outside text from, as [`marked`] reads it.
 const MARKS: &str = "jsonb_build_object('untrusted_read', r.context -> 'untrusted_read', \

@@ -26,6 +26,7 @@ mod diagnostics;
 mod existing_records;
 mod extensions;
 mod fact_doubts;
+mod fact_look;
 mod focus;
 mod goal_keeper;
 mod identity;
@@ -121,6 +122,7 @@ pub fn all() -> Vec<Case> {
         note_conflicts::CASES,
         old_instructions::CASES,
         fact_doubts::CASES,
+        fact_look::CASES,
         goal_keeper::CASES,
         ink::CASES,
         attachments::CASES,
