@@ -12,7 +12,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
-        <!-- "Record video": wry opens the camera only when it can see a camera app. -->
+        <!-- "Take photo" and "Record video": wry opens the camera only when it can see a camera app. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
         <intent>
             <action android:name="android.media.action.VIDEO_CAPTURE" />
         </intent>
