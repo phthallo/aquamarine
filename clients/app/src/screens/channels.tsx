@@ -10,7 +10,7 @@ import { IconButton } from "~/ui/icon-button";
 import { MemberPicker } from "~/ui/member-picker";
 import { COARSE, useMedia } from "~/ui/responsive";
 import { Tabs } from "~/ui/tabs";
-import { WhoPicture, WhoStack } from "~/ui/who";
+import { WhoPicture } from "~/ui/who";
 import { channelPanel } from "../channel_panel";
 import { channelsOf, GENERAL, MAX_CHARS, type Author, type Brief, type Channel, type Channels, type Mentionable, type Message, type MessageTask, type Question, type Row, type Unsent, type Waiting, type WaitingAgent } from "../channels";
 import { claimOf, timeOf, watchClaims } from "../claims";
@@ -27,6 +27,7 @@ import { COLUMNS } from "../views/task_views";
 import { dayOf } from "../zone";
 import { CaretMenu, stepIndex } from "./caret_menu";
 import { askWord, QuestionCard, standingFrom, WhereItStands } from "./channel_question";
+import { AgentsButton } from "./channel_agents";
 import { LoadState } from "./load_state";
 import type { Nav } from "./shell";
 import { GivenLine, moveWithUndo, TaskViews } from "./views";
@@ -35,7 +36,6 @@ import "../styles/channels.css";
 const ARCHIVED = "This project is archived, so its channel is read only.";
 // How near the top, in pixels, older messages start to load.
 const NEAR_TOP = 400;
-const PICTURES = 4;
 // The most characters that the server takes for a task's title.
 const TITLE_CHARS = 300;
 
@@ -201,7 +201,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
             <Show when={project()}>
               <Button variant="outline" size="sm" class="channel-to" aria-label="Open in Lists" title="Open in Lists" onClick={() => props.nav.open("tasks/list", { filter: { project_id: props.id } })}><ListChecks aria-hidden="true" /><span>Open in Lists</span></Button>
             </Show>
-            <Show when={people()}>{(p) => <WhoStack label="Used lately" max={PICTURES} people={p().recent.map((r) => ({ name: r.name, agent: r.kind === "agent" }))} />}</Show>
+            <Show when={people()}>{(people) => <AgentsButton store={props.store} channels={props.channels} channel={props.channel} people={people()} onConnect={connect} />}</Show>
             <Show when={props.channel.on && !props.channel.read_only}>
               <DropdownMenu>
                 <DropdownMenuTrigger as={IconButton} label="Channel options"><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>

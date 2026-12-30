@@ -7,7 +7,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroup
 // The radio value for nobody; a user id is a UUID, so it never matches one.
 const NONE = "none"
 
-export type PickedMember = { user_id: string; name: string; you?: boolean }
+// `disabled`: shown while it is the value, but not to choose.
+export type PickedMember = { user_id: string; name: string; you?: boolean; disabled?: boolean }
 
 // Picks one member of a workspace, one of its agents, or nobody. `value` is
 // a user id, or "" for nobody, which needs the words `none`; someone no longer in the lists shows as
@@ -23,12 +24,12 @@ export const MemberPicker = (props: { id: string; label: string; none?: string; 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as={Button} id={props.id} type="button" size="sm" variant="outline" class="member-picker" aria-label={`${props.label}: ${current()}`}>
-        <span>{current()}</span>
+        <span class="min-w-0 truncate">{current()}</span>
         <ChevronDown size={12} aria-hidden="true" class="chev" />
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuRadioGroup value={props.value || NONE} onChange={(v: string) => props.onChange(v === NONE ? "" : v)}>
-          <For each={props.members}>{(m) => <DropdownMenuRadioItem value={m.user_id} closeOnSelect>{nameOf(m)}</DropdownMenuRadioItem>}</For>
+          <For each={props.members}>{(m) => <DropdownMenuRadioItem value={m.user_id} disabled={!!m.disabled} closeOnSelect>{nameOf(m)}</DropdownMenuRadioItem>}</For>
           <Show when={agents().length}>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
@@ -37,7 +38,7 @@ export const MemberPicker = (props: { id: string; label: string; none?: string; 
             </DropdownMenuGroup>
           </Show>
           <Show when={props.none}>
-            <DropdownMenuSeparator />
+            <Show when={props.members.length || agents().length}><DropdownMenuSeparator /></Show>
             <DropdownMenuRadioItem value={NONE} closeOnSelect>{props.none}</DropdownMenuRadioItem>
           </Show>
         </DropdownMenuRadioGroup>

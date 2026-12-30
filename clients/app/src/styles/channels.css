@@ -23,6 +23,27 @@
 .channel-head > h1 { grid-area: title; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-head > .tab-row { grid-area: tabs; min-width: 0; }
 .channel-head > .actions { grid-area: actions; display: flex; align-items: center; gap: 8px; }
+.channel-agents-button { padding-inline: 6px; }
+.channel-agents { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; outline: none; line-height: var(--text-line); font-size: var(--text-base); }
+.channel-agents-popover .channel-agents { max-height: min(480px, var(--kb-popper-content-available-height, 480px)); }
+.channel-agents > ul { flex: 0 1 auto; min-height: 60px; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.channel-agents > ul:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.channel-agents > ul > li { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; gap: 0 12px; padding: 8px 16px; }
+.channel-agents > ul > li + li, .channel-agents > ul + .channel-lead { border-top: 1px solid var(--line); }
+.channel-agents .channel-agent-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.channel-agents .channel-agent-name > b { min-width: 0; font-weight: 600; }
+.channel-agents .channel-agent-name > span { flex: 0 3 auto; min-width: 4ch; max-width: 45%; font-size: var(--text-sm); color: var(--ink-3); }
+.channel-agents :is(.channel-agent-name > *, .channel-agent-line) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-agents .channel-agent-line { font-size: var(--text-sm); color: var(--ink-2); }
+.channel-agents .channel-agent-name > .channel-agent-leads { flex: none; }
+.channel-lead { display: grid; flex: none; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 12px; min-width: 0; margin: 0; padding: 12px 16px; border: 0; }
+.channel-lead > :is(.member-picker, .channel-agent-chosen) { justify-self: end; max-width: 100%; }
+.channel-lead > .channel-agent-line { grid-column: 1 / -1; }
+.channel-lead > .channel-agent-chosen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.channel-agents > .empty-line { padding: 12px 16px; }
+.channel-agents-sheet > .uc-sheet-body { display: flex; }
+.uc-sheet-panel.channel-agents-sheet .channel-agents > * { padding-inline: 0; }
+.uc-sheet-panel.channel-agents-sheet .channel-agents > ul > li { padding-inline: 0; }
 .channel-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .channel-line { margin: 0; padding: 12px 24px; color: var(--ink-2); }
 .channel-panel > .empty-line { padding: 16px 24px; }
@@ -119,7 +140,6 @@
 :root[data-phone="on"] .channel-head { grid-template: "back tabs actions" auto / auto minmax(0, 1fr) auto; gap: 0 4px; padding: 4px 8px 0; }
 :root[data-phone="on"] .channel-head > .channel-back { margin: 0; }
 :root[data-phone="on"] .channel-head > .actions { gap: 4px; }
-:root[data-phone="on"] .channel-head .who-stack > .who:nth-child(n + 3) { display: none; }
 :root[data-phone="on"] .channel-new { display: none; }
 :root[data-phone="on"] .channel-thread > header { padding-top: 4px; }
 :root[data-phone="on"] .channel-log { padding: 8px 4px; }
