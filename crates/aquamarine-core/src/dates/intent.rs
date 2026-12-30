@@ -428,6 +428,14 @@ fn goes_on(before: &str, done: &str, part: &str, s: &Settings) -> bool {
         || title.first().is_some_and(joins) && on_day(part) && !on_day(before)
 }
 
+/// "Leaving monday" of "mum is coming friday and leaving monday".
+fn leaves(part: &str, s: &Settings) -> bool {
+    matches!(
+        task(part, s).title.to_lowercase().as_str(),
+        "arriving" | "coming" | "going" | "leaving"
+    )
+}
+
 fn has_day_ahead(task: &Task, s: &Settings) -> bool {
     task.due_on.as_ref().is_some_and(|due| *due >= ymd(s.today))
 }
@@ -725,7 +733,7 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
             let same = |(_, last, task): &(String, Range<usize>, Task)| {
                 goes_on(&text[last.clone()], &task.title, own, s)
             };
-            if i > 0 && (tied(own, s) || out.last().is_some_and(same)) {
+            if i > 0 && (tied(own, s) || leaves(own, s) || out.last().is_some_and(same)) {
                 break;
             }
             let Some(next) = after(out.last(), at) else {
@@ -3537,6 +3545,7 @@ mod tests {
             "call mum friday, sam's flight is monday",
             "gym mon, wed, fri 7am with ana",
             "gym mon, wed and fri with ana",
+            "mum is coming friday and leaving monday",
             "`essay friday, quiz monday`",
             "run `git log friday`, quiz monday",
             "read https://example.com/friday, quiz monday",
