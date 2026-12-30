@@ -35,6 +35,7 @@ const D: &str = "[0-9]";
 struct Patterns {
     repeat: Regex,
     midnight: Regex,
+    length_for: Regex,
     minutes: Regex,
     hours: Regex,
     priority_word: Regex,
@@ -54,6 +55,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
             r"(?mi)\b(?:every{S}+(day|week ?day|week|month)|(daily|weekdays|weekly|monthly))\b"
         )),
         midnight: re(format!(r"(?mi)\bat{S}+24:00\b")),
+        length_for: re(format!(r"(?mi)(?:^|{S})for\b")),
         minutes: re(format!(
             r"(?mi)(?:^|{S})({D}{{1,3}}){S}?(m|min|mins|minutes?)\b"
         )),
@@ -388,6 +390,16 @@ fn parse_rest(
         }
         valid
     };
+    let source = title;
+    let title = remove(&source, &p.length_for, |c| {
+        let word = c.get(0).expect("group 0");
+        leads_to_length(
+            &source[word.end()..],
+            blank(&source[..word.start()]),
+            today,
+            order,
+        )
+    });
     let title = remove(&title, &p.minutes, |c| length(number(&c[1]).into()));
     let title = remove(&title, &p.hours, |c| {
         let hours: f64 = c[1].parse().unwrap_or(0.0);
@@ -493,6 +505,36 @@ fn parse_rest(
         r.title = trimmed.to_string();
     }
     r
+}
+
+/// Whether the "for" before `after` goes with a length that a task can have:
+/// "for 45 min", "for 45 min with sam", but not "for 2 hours parking", where
+/// it belongs to "parking". `first` says that it starts the line ("for 45 min
+/// gym"), so it has no words to join.
+fn leads_to_length(after: &str, first: bool, today: NaiveDate, order: Option<DateOrder>) -> bool {
+    static NO_NOUN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^(?:about|after|alone|and|around|at|before|by|during|each|every|from|in|inside|last|max|near|next|on|online|or|outside|per|then|this|to|today|together|tonight|total|until|w|while|with)\b",
+        )
+        .expect("a valid pattern")
+    });
+    let length = |re: &Regex, unit: f64| {
+        let caps = re.captures(after)?;
+        let whole = caps.get(0).filter(|whole| whole.start() == 0)?;
+        Some((whole.end(), caps[1].parse().unwrap_or(0.0) * unit))
+    };
+    let p = &*PATTERNS;
+    let Some((end, minutes)) = length(&p.minutes, 1.0).or_else(|| length(&p.hours, 60.0)) else {
+        return false;
+    };
+    let rest = after[end..].trim_start();
+    let noun = !first
+        && rest.starts_with(|c: char| c.is_alphabetic())
+        && !NO_NOUN.is_match(rest)
+        && !phrases::adjacent(rest, today, order)
+            .iter()
+            .any(|found| found.from == 0);
+    (1.0..=1440.0).contains(&minutes) && !noun
 }
 
 /// `title` without the words that ask for a reminder, once its day and time
@@ -2111,6 +2153,8 @@ mod tests {
             ("Every Wednesday, Friday: gym", "gym"),
             ("every monday, gym", "gym"),
             ("daily: meds", "meds"),
+            ("gym every tue 7pm for 45 min", "gym"),
+            ("study mon-fri 7pm for 2 hours", "study"),
         ] {
             let r = parsed(line);
             if r.title != title || r.recurrence.is_none() {
@@ -2495,6 +2539,34 @@ mod tests {
             assert_eq!((r.title.as_str(), r.duration_minutes), (line, None));
         }
         assert_eq!(parsed("tomorrow").title, "tomorrow");
+    }
+
+    #[test]
+    fn a_for_before_a_length_stays_only_for_the_words_after_it() {
+        let mut wrong = Vec::new();
+        for (line, title, minutes) in [
+            ("pay for 2 hours parking", "pay for parking", 120),
+            ("wait for 45 min bus", "wait for bus", 45),
+            ("gym for 45 min", "gym", 45),
+            ("gym for 45 min #fit", "gym", 45),
+            ("gym for 45 min with sam", "gym with sam", 45),
+            ("gym for 45 min, bring mat", "gym, bring mat", 45),
+            ("gym for 45 min friday 7am", "gym", 45),
+            ("gym for 45 min tomorrow", "gym", 45),
+            ("gym for 45 min every monday", "gym", 45),
+            ("gym for 45 min @ PureGym", "gym", 45),
+            ("for 45 min gym", "gym", 45),
+        ] {
+            let r = parsed(line);
+            if (r.title.as_str(), r.duration_minutes) != (title, Some(minutes)) {
+                wrong.push(format!("{line}: {r:?}"));
+            }
+        }
+        let r = parsed("rent van for 48 hours");
+        if (r.title.as_str(), r.duration_minutes) != ("rent van for 48 hours", None) {
+            wrong.push(format!("{r:?}"));
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
