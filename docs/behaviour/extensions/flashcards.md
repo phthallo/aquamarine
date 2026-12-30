@@ -123,6 +123,7 @@ B grades spelling rather than recall. C shows the next answers while the person 
 
 - Kept tests: `clients/app/test/extensions/flashcards.test.ts`. It covers:
   - Flashcards becoming a part of Study: who gets Study turned on, who is asked, and that no record changes;
+  - that Study gets no text of sealed cards, and that neither part comes back when an older app turned it off;
   - a deck's course after its note is renamed and after the course is deleted;
   - parsing, including code and cloze;
   - keeping a schedule across an answer edit;

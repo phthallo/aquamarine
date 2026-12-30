@@ -67,13 +67,13 @@ An extension whose code throws while it loads, or whose registration is invalid,
 
 ### Parts
 
-An extension can be a part of another: Flashcards ("Study cards") is a part of Study. The part's manifest and its entry in the index name the whole in `partOf`, and the whole's manifest names the part in `parts`, with the scopes the part may ask for. Both must come from the same place. The part has its own code, token, records, AI tools, widgets and commands, but no place of its own: its views count as the whole's in the sidebar and tab titles, it isn't in "Available" or in the gallery, and its row in Settings is the whole's.
+An extension can be a part of another: Flashcards ("Study cards") is a part of Study. The part's manifest and its entry in the index name the whole in `partOf`, and the whole's manifest names the part in `parts`, with the scopes the part may ask for. Both must come from the same place. A part never replaces a copy of the same extension from another place, and an extension that names a whole which doesn't name it keeps a row of its own. The part has its own code, token, records, AI tools, widgets and commands, but no place of its own: its views count as the whole's in the sidebar and tab titles, it isn't in "Available" or in the gallery, and its row in Settings is the whole's.
 
-- **Access.** The scopes shown for the whole, in the install prompt, in Details, in an update and in the gallery, are its own and its part's. Each token gets only its own.
+- **Access.** The scopes shown for the whole, in the install prompt, in Details, in an update and in the gallery, are its own and its part's. Each token gets only its own. A part is not turned on while the whole waits for "Allow access".
 - **On and off.** Turning the whole on or off, uninstalling it and reconnecting it do the same to its part.
 - **An error** of the part shows in the whole's row.
 - **Becoming a part.** With the update check, on a manager's device and with the server's own index, a member who has the part on and the whole off gets the whole turned on, with no question, and the whole's sidebar link opens the part's tab the first time. Where both are on, the whole updates by itself, because the part's access was given already. Where only the whole is on, its update waits for "Update to X", which lists the scopes the part adds. Where neither is on, nothing changes. No record is moved or changed.
-- **Older versions of the app** read the same records and show the part as an extension of its own. Turning off only the whole there leaves the part on, and a newer app then turns the whole on again.
+- **Older versions of the app** read the same records and show the part as an extension of its own. Turning off only the whole there turns the part off too, on the next sync of a newer app that has the whole on. Turning off only the part there leaves the part off until the whole is turned off and on again.
 
 ## Modifiers
 

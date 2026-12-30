@@ -15,7 +15,7 @@ Study is a community extension (`community/study`) with a "Study" tab for course
 | Widget | Coming up |
 | Part | `community/flashcards`, which may `read:notes` and `write:notes` ([parts](manage-extensions.md#parts)) |
 
-Study's own token has no `read:notes`. An extension that holds it loses tasks and calendar writes while notes are end-to-end encrypted, and Study needs both. Its part reads the notes, with a token of its own. The member is asked for both together, so Settings, the install prompt and the gallery list "read notes" with Study's access.
+Study's own token has no `read:notes`. An extension that holds it loses tasks and calendar writes while notes are end-to-end encrypted, and Study needs both. Its part reads the notes, with a token of its own. While notes or cards are end-to-end encrypted, Study gets no text of the cards ([extension records](extension-records.md#summary)). The member is asked for both together, so Settings, the install prompt and the gallery list "read notes" with Study's access.
 
 ## The simple case
 
