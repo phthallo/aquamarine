@@ -145,7 +145,7 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
         <div {...panel("runs")}><RunsTab store={props.store} workflows={workflows.value() ?? []} onOpen={showWorkflow} onChanged={() => void workflows.load()} /></div>
       </Show>
       <Show when={props.tab === "ready-made"}>
-        <div {...panel("ready-made")}><PacksTab store={props.store} list={agents} onChanged={reload} /></div>
+        <div {...panel("ready-made")}><PacksTab store={props.store} list={agents} workflows={workflows} onChanged={reload} /></div>
       </Show>
     </>
   );

@@ -1050,7 +1050,7 @@ async fn run_workspace(
 /// Links each task a `meetings_tasks` run made in its note, where the
 /// task's title occurs once, and answers the undo that removes the tasks and
 /// the links; `None` when the run made none.
-async fn meeting_links(
+pub(super) async fn meeting_links(
     conn: &mut PgConnection,
     account: Uuid,
     writes: &mut Writes,
@@ -2081,6 +2081,18 @@ pub(super) async fn undo(
         events.extend(announce(conn, ws.account_id, page, &maker).await?);
     }
     Ok((events, left))
+}
+
+/// Takes back what [`meeting_links`] answered an undo for, of a change that
+/// is no action.
+pub(super) async fn undo_meeting_tasks(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    changes: &mut Changes,
+    undo: &Value,
+) -> Result<(), Failure> {
+    lock_undone(conn, ws, std::slice::from_ref(undo)).await?;
+    revert(conn, ws, changes, &mut Vec::new(), undo).await
 }
 
 fn gone() -> Failure {

@@ -8,6 +8,36 @@ use std::collections::HashMap;
 
 use crate::typo;
 
+/// Lower case, without accents, so "José" and "jose" are one name.
+pub fn fold(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    use unicode_normalization::char::is_combining_mark;
+    text.nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The member `name` names: the one with that full name, or else the one
+/// with that first name. A name two members share names nobody.
+pub fn member_named<'a, M>(
+    members: &'a [M],
+    name_of: impl Fn(&M) -> &str,
+    name: &str,
+) -> Option<&'a M> {
+    let words = |name: &str| fold(&name.split_whitespace().collect::<Vec<_>>().join(" "));
+    let name = words(name);
+    if name.is_empty() {
+        return None;
+    }
+    let only = |matches: &dyn Fn(&M) -> bool| {
+        let mut found = members.iter().filter(|m| matches(m));
+        found.next().filter(|_| found.next().is_none())
+    };
+    let first = |m: &M| fold(name_of(m).split_whitespace().next().unwrap_or_default());
+    only(&|m| words(name_of(m)) == name).or_else(|| only(&|m| first(m) == name))
+}
+
 /// A person a line may name: their id and the names they go by (full
 /// name, nickname).
 #[derive(Debug, Clone, serde::Deserialize)]
