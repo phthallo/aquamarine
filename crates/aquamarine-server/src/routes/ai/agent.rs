@@ -5588,8 +5588,9 @@ async fn handle(
     }
     if own_tool && action_tool == "tasks_create" {
         let named = input.as_object();
+        let by = written_by(&mut tx, run).await?;
         if let Some(named) = named
-            && let Some(source) = boxed(|| origins::find(&mut tx, reader, named)).await?
+            && let Some(source) = boxed(|| origins::find(&mut tx, reader, named, Some(&by))).await?
         {
             origins::set(&mut tx, action, &source).await?;
         }

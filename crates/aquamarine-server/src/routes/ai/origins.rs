@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use super::actions::reply::{self, ChatMessage};
 use super::sources::{self, By, Key};
+use super::written::Written;
 use super::{catalog, mail, servers};
 use crate::task_source::{self, Host};
 use crate::{params, time};
@@ -55,11 +56,12 @@ pub(super) fn of_answer(
     server: &servers::Stored,
     args: &Map<String, Value>,
     text: &str,
+    slack_host: Option<&str>,
 ) -> Vec<Origin> {
     let answer = || serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
     let mut found = Vec::new();
     match server.reached().map(|service| service.key) {
-        Some("slack") => return of_slack(args, text),
+        Some("slack") => return of_slack(args, text, slack_host),
         Some("gmail") => {
             let answer = answer();
             let threads = match answer.get("messages") {
@@ -192,8 +194,21 @@ fn slack_name(full: &str, _id: Option<&str>) -> (Option<String>, bool) {
     (task_source::name(full), false)
 }
 
-/// The messages of a channel or thread that was read.
-fn of_slack(args: &Map<String, Value>, text: &str) -> Vec<Origin> {
+/// The hosts of the links that a Slack search gives with its messages. Anyone
+/// can write such a line in a message, so they count only when all agree.
+pub(super) fn hosts(text: &str) -> Vec<String> {
+    static PERMALINK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^\W*Permalink\W.*?https://([a-z0-9.-]+\.slack\.com)/archives/").unwrap()
+    });
+    PERMALINK
+        .captures_iter(text)
+        .map(|link| link[1].to_string())
+        .collect()
+}
+
+/// The messages of a channel or thread that was read. `host` is that of the
+/// workspace's own links.
+fn of_slack(args: &Map<String, Value>, text: &str, host: Option<&str>) -> Vec<Origin> {
     let arg = |name: &str| args.get(name).map(params::to_s).unwrap_or_default();
     let (channel, thread) = (arg("channel_id"), arg("message_ts"));
     let read = reply::chat(text, &channel);
@@ -211,7 +226,7 @@ fn of_slack(args: &Map<String, Value>, text: &str) -> Vec<Origin> {
     let of_message = |message: ChatMessage| {
         let key = Key::slack(&channel, &message.id)?;
         let within = Some(&thread).filter(|t| !t.is_empty() && **t != message.id);
-        let url = read.host.as_ref().and_then(|host| {
+        let url = host.and_then(|host| {
             let mut url = format!(
                 "https://{host}/archives/{channel}/p{}",
                 message.id.replace('.', "")
@@ -376,11 +391,12 @@ fn named(text: &str) -> Vec<Key> {
 
 /// What the task of a call with `args` is made from: the first item that the
 /// model named and an answer of this conversation told of. A mail about an
-/// issue gives way to the issue.
+/// issue gives way to the issue. `written` is what the person wrote.
 pub(super) async fn find(
     conn: &mut PgConnection,
     by: By,
     args: &Map<String, Value>,
+    written: Option<&Written>,
 ) -> Result<Option<TaskSource>, sqlx::Error> {
     let mut mail = None;
     for text in sources::in_order(args) {
@@ -399,8 +415,10 @@ pub(super) async fn find(
         let Some((service, Json(mut source))) = found.into_iter().next() else {
             continue;
         };
+        // The model's link has no address to trust unless the person wrote it.
         if source.url.is_none() && service == "slack" {
-            source.url = task_source::address(&text, Host::Listed("slack"));
+            let link = written.and_then(|written| written.address(&text));
+            source.url = link.and_then(|l| task_source::address(&l, Host::Listed("slack")));
         }
         match service == "gmail" {
             true => mail = mail.or(Some(source)),
@@ -424,7 +442,7 @@ pub(super) async fn unread_messages(
             continue;
         };
         let one = Map::from_iter([(sources::ABOUT.to_string(), Value::from(text.as_str()))]);
-        if find(conn, by, &one).await?.is_some() {
+        if find(conn, by, &one, None).await?.is_some() {
             continue;
         }
         let thread = Key::of_link(&text).unwrap_or(message);
@@ -569,7 +587,8 @@ mod tests {
     #[test]
     fn a_slack_message_gives_its_sender_channel_and_time() {
         let call = args(json!({ "channel_id": "C0STUDIO", "message_ts": "1766350000.000100" }));
-        let found = of_slack(&call, THREAD);
+        let host = Some("studio.slack.com");
+        let found = of_slack(&call, THREAD, host);
         assert_eq!(found.len(), 2);
         assert_eq!(
             serde_json::to_value(&found[0].source).unwrap(),
@@ -585,9 +604,9 @@ mod tests {
         let reply = &found[1].source;
         assert_eq!((&reply.date, &reply.date_kind), (&None, &None));
         assert_eq!(reply.thread_id.as_deref(), Some("1766350000.000100"));
-        let direct = of_slack(&args(json!({ "channel_id": "D0PRIYA" })), THREAD);
+        let direct = of_slack(&args(json!({ "channel_id": "D0PRIYA" })), THREAD, None);
         assert_eq!(direct[0].source.place.as_deref(), Some("Direct message"));
-        // The link in the text is of another conversation.
+        // A link in the text is its writer's.
         assert_eq!(direct[0].source.url, None);
     }
 

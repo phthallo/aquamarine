@@ -665,6 +665,8 @@ pub(super) struct Toolbox {
     outside: std::sync::Mutex<Outside>,
     /// The records the run has read; only ever added to.
     relied: std::sync::Mutex<Relied>,
+    /// The hosts of the messages that Slack's searches linked.
+    slack_hosts: std::sync::Mutex<BTreeSet<String>>,
     /// The member's send settings, or the workflow's override of them.
     rules: SendRules,
     /// The workflow's own send settings, which a receipt names in place of
@@ -682,6 +684,10 @@ const UNTRUSTED_FROM: &str = "untrusted_from";
 const ELSEWHERE: &str = "other";
 const SERVER: &str = "server";
 const SERVER_ID: &str = "server:";
+
+fn lock<T>(of: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Where the outside text a run has read came from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1077,6 +1083,7 @@ impl Toolbox {
             links: None,
             outside: Default::default(),
             relied: Default::default(),
+            slack_hosts: Default::default(),
             rules,
             workflow_rules: Value::Null,
         })
@@ -2122,7 +2129,7 @@ impl Toolbox {
         for args in calls {
             let sent = Value::Object(args.clone());
             let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
-            remember(&self.author.pool, by, tool, &args, &called).await?;
+            self.remember(by, tool, &args, &called).await?;
         }
         Ok(())
     }
@@ -2160,7 +2167,7 @@ impl Toolbox {
         let args = tool.sent_args(input);
         let sent = Value::Object(args.clone());
         let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
-        remember(&self.author.pool, by, tool, &args, &called).await?;
+        self.remember(by, tool, &args, &called).await?;
         Ok(Some(mail::read(server, called)))
     }
 
@@ -2192,7 +2199,7 @@ impl Toolbox {
         } else if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
             let sent = Value::Object(args.clone());
             let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
-            remember(&self.author.pool, by, tool, &args, &called).await?;
+            self.remember(by, tool, &args, &called).await?;
             called.unwrap_or_else(|message| (message, true))
         } else if let Some(declared) = &tool.extension {
             // Reads only: whatever a read logs is dropped.
@@ -2297,36 +2304,46 @@ impl Toolbox {
             read.push(kind);
         }
     }
-}
 
-/// Keeps what a service's answer was about (`sources`, `origins`).
-async fn remember(
-    pool: &PgPool,
-    by: sources::By,
-    tool: &Tool,
-    args: &Map<String, Value>,
-    called: &Result<(String, bool), String>,
-) -> Result<(), sqlx::Error> {
-    let (Some(server), Some(remote), Ok((text, false))) = (&tool.server, &tool.remote_name, called)
-    else {
-        return Ok(());
-    };
-    // Slack allows nothing of a search to be kept.
-    let service = server.reached();
-    if service.is_some_and(|s| !s.mail() && s.unstored.contains(&remote.as_str())) {
-        return Ok(());
+    /// Keeps what a service's answer was about (`sources`, `origins`).
+    async fn remember(
+        &self,
+        by: sources::By,
+        tool: &Tool,
+        args: &Map<String, Value>,
+        called: &Result<(String, bool), String>,
+    ) -> Result<(), sqlx::Error> {
+        let (Some(server), Some(remote), Ok((text, false))) =
+            (&tool.server, &tool.remote_name, called)
+        else {
+            return Ok(());
+        };
+        // Slack allows nothing of a search to be kept. The host of its links
+        // stays in memory, for the addresses of messages.
+        let service = server.reached();
+        if service.is_some_and(|s| !s.mail() && s.unstored.contains(&remote.as_str())) {
+            lock(&self.slack_hosts).extend(origins::hosts(text));
+            return Ok(());
+        }
+        let origins = origins::of_answer(server, args, text, self.slack_host().as_deref());
+        if service.is_none() && origins.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.author.pool.acquire().await?;
+        boxed(|| origins::remember(&mut conn, by, origins)).await;
+        let Some(service) = service else {
+            return Ok(());
+        };
+        sources::remember(&mut conn, by, sources::of_answer(service.key, args, text)).await;
+        Ok(())
     }
-    let origins = origins::of_answer(server, args, text);
-    if service.is_none() && origins.is_empty() {
-        return Ok(());
+
+    /// The host of the Slack workspace, when every link that its searches
+    /// answered with names the same one.
+    fn slack_host(&self) -> Option<String> {
+        let hosts = lock(&self.slack_hosts);
+        hosts.first().filter(|_| hosts.len() == 1).cloned()
     }
-    let mut conn = pool.acquire().await?;
-    boxed(|| origins::remember(&mut conn, by, origins)).await;
-    let Some(service) = service else {
-        return Ok(());
-    };
-    sources::remember(&mut conn, by, sources::of_answer(service.key, args, text)).await;
-    Ok(())
 }
 
 /// Runs `WEB_SEARCH` with the member's `search`.

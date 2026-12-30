@@ -758,7 +758,7 @@ async fn add(
         let named = Map::from_iter([(sources::ABOUT.to_string(), json!([named]))]);
         let about = sources::about(&mut tx, by, None, &named).await?;
         sources::made(&mut tx, by, Kind::Task, &about, action).await;
-        if let Some(source) = boxed(|| origins::find(&mut tx, by, &named)).await? {
+        if let Some(source) = boxed(|| origins::find(&mut tx, by, &named, None)).await? {
             origins::set(&mut tx, action, &source).await?;
         }
     }
