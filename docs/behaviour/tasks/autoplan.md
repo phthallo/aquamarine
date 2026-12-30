@@ -71,6 +71,7 @@ The rules, per request:
 
 8. A task with a due date is never placed on a day after it. An overdue task can only be placed today, when today is in the range. A task that has no gap on those days is left out with "no room before its due date".
 9. A task that blocks an open task with a time still to come is placed so it ends before that task starts, or left out with "no room before a task it blocks".
+10. Last, a long task goes into the member's best hours ([below](#best-hours)).
 
 The work window is the "Work start" and "Work end" preferences in the workspace time zone (09:00 to 17:00 unless changed). Only the days in the preference "Work days" are planned: a Saturday is skipped unless it is a work day.
 
@@ -152,6 +153,12 @@ After any of these the user is on the same screen and no task is half-scheduled.
 - **Recurring tasks** are planned like any other, and their next occurrences too once they exist ([recurrence](recurrence.md)).
 - **Blocked tasks on Today's timeline.** The unscheduled tasks that Today's timeline offers in its free gaps leave out every task with an open blocker. Autoplan places such a task when all its open blockers have a time, so it can plan a task that Today did not offer. This is known and left as it is.
 
+### Best hours
+
+When [Best hours](../agents/tasks.md#best-hours) has found the 2 best hours of the member who plans, a day's best hours go to the first task, in the order above, that is placed on that day, takes 60 minutes or more and is that member's or no one's. A task longer than the best hours starts with them. The day's other tasks are fitted around it in their order.
+
+Only times within a day change. Every task stays on the day it had, and rules 1 to 9 still hold. A day whose tasks don't all fit that way stays as it was, and so does one whose best hours already hold a long task. A time kept from a preview never moves, so saving a preview saves the times it showed. With no best hours, the plan is that of rules 1 to 9. Nothing on a task says that it needs focus, so only its length counts.
+
 ### Replan
 
 "Replan" sits under "Autoplan" in the header menu of Today and Lists. It plans again the member's open tasks (theirs or no one's) that the day has left behind: tasks due before today, tasks scheduled on an earlier day, and today's blocks that ended before now. Subtasks, snoozed tasks and tasks still blocked by an open task are left out. With none, the note "Nothing is overdue." shows and nothing opens.
@@ -168,7 +175,7 @@ Saving sends the kept times in one request; the server checks each again in one 
 
 ## Open questions and verification
 
-- Replan kept tests: contract case `tasks/autoplan-replan` (seven days with two full, a time taken before saving); the scheduler's scenario "with overdue_later, an overdue task lands on day 3, a task due tomorrow never later"; `multi_select.test.tsx` "replans slipped tasks over seven days with the day in each row, skips snoozed and blocked ones, leaves what doesn't fit, keeps due dates, and undoes the times" and "puts a task left for later on Someday from the sheet".
+- Replan kept tests: contract case `tasks/autoplan-replan` (seven days with two full, a time taken before saving); the scheduler's test "best_hours_change_times_within_a_day_and_nothing_else"; the scheduler's scenario "with overdue_later, an overdue task lands on day 3, a task due tomorrow never later"; `multi_select.test.tsx` "replans slipped tasks over seven days with the day in each row, skips snoozed and blocked ones, leaves what doesn't fit, keeps due dates, and undoes the times" and "puts a task left for later on Someday from the sheet".
 
 - Kept tests: contract cases `tasks/autoplan`, `tasks/autoplan-preview`, `tasks/autoplan-apply-times`, `tasks/autoplan-limits`, `tasks/autoplan-skips-snoozed-and-blocked`, `tasks/autoplan-estimates`, `tasks/autoplan-realistic`, `tasks/autoplan-after-blocker` and `tasks/autoplan-blocker-first`; the scheduler's scenario table in `cargo test -p aquamarine-core schedule` (a full day, a blocker chain, due dates, missing estimates, a weekend, a clock change, a task too long for any day); `autoplan.test.tsx` for the dialog and the Calendar. No kept test covers the offline state.
 - Why one set of changes in the dialog: Replan and the AI's proposals already decide changes this way, so Autoplan uses the same card and the same words instead of its own checkbox list and "Add N blocks" button. The Calendar keeps its dashed blocks, because there the blocks are seen in place on the grid.

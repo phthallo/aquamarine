@@ -772,6 +772,7 @@ async fn book_sessions(
         &stored,
         today,
         to,
+        user,
         Some(Only {
             ids: &ids,
             replan: false,

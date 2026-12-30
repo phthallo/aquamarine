@@ -2558,6 +2558,7 @@ async fn autoplan(
         &ctx.account.preferences,
         from,
         to,
+        ctx.user.id,
         only.as_deref().map(|ids| Only { ids, replan }),
         &fixed,
         realistic,
@@ -2863,18 +2864,20 @@ pub(crate) struct Only<'a> {
 /// `aquamarine_core::schedule`, which sets the order and the times. With
 /// `only`, the other tasks are left out. With `fixed` times, only those
 /// tasks are planned: each keeps its time while it is free, the rest are
-/// placed after. Takes nothing from the request, so a workflow step can
-/// call it as the route does.
+/// placed after. The best hours are those of `member`. Takes nothing from
+/// the request, so a workflow step can call it as the route does.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn plan(
     conn: &mut PgConnection,
     ws: &Ws,
     preferences: &Value,
     from: NaiveDate,
     to: NaiveDate,
+    member: Uuid,
     only: Option<Only<'_>>,
     fixed: &[(Uuid, NaiveDateTime)],
 ) -> Result<Proposal, ApiError> {
-    plan_with(conn, ws, preferences, from, to, only, fixed, false).await
+    plan_with(conn, ws, preferences, from, to, member, only, fixed, false).await
 }
 
 /// [`plan`], with `realistic` lengths: a length the person set is scaled
@@ -2886,6 +2889,7 @@ async fn plan_with(
     preferences: &Value,
     from: NaiveDate,
     to: NaiveDate,
+    member: Uuid,
     only: Option<Only<'_>>,
     fixed: &[(Uuid, NaiveDateTime)],
     realistic: bool,
@@ -2895,10 +2899,28 @@ async fn plan_with(
     let mut days = Vec::new();
     if first <= to {
         let busy = Busy::load(conn, ws, first, to).await?;
+        let best: Option<(i32, i32)> = sqlx::query_as(
+            "SELECT start_minute, end_minute FROM best_hours \
+             WHERE account_id = $1 AND user_id = $2",
+        )
+        .bind(ws.account_id)
+        .bind(member)
+        .fetch_optional(&mut *conn)
+        .await?;
         let mut date = first;
         while date <= to {
             if preferences::work_day(preferences, date) {
-                days.push(open_day(ws, preferences, &busy, date, today));
+                let at = |minute: i32| {
+                    let clock = date.and_time(chrono::NaiveTime::MIN);
+                    micros(time::local(
+                        ws.zone,
+                        clock + TimeDelta::minutes(minute.into()),
+                    ))
+                };
+                days.push(schedule::Day {
+                    best: best.map(|(start, end)| (at(start), at(end))),
+                    ..open_day(ws, preferences, &busy, date, today)
+                });
             }
             date = date + Days::new(1);
         }
@@ -2984,6 +3006,10 @@ async fn plan_with(
                     .iter()
                     .find(|(id, _)| *id == task.id)
                     .map(|(_, at)| micros(*at)),
+                // Best hours are the member's, so another member's task
+                // doesn't go into them.
+                long: task.f.assignee_id.is_none_or(|id| id == member)
+                    && proposal.minutes(task, ws) >= schedule::LONG_MINUTES,
             })
             .collect(),
         horizon: Some(micros(day_range(to, ws.zone).1)),
@@ -3219,6 +3245,7 @@ pub(crate) fn open_day(
             .into_iter()
             .map(|(s, e)| (micros(s), micros(e)))
             .collect(),
+        best: None,
     }
 }
 
