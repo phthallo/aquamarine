@@ -5,7 +5,7 @@
 import { createSignal, Show } from "solid-js";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import { deleteNote, notice } from "../notify";
+import { deleteNote, notice, partly } from "../notify";
 import { noteTitle } from "../format";
 import { hostFor } from "../extensions/hosts";
 import { openRecord } from "./open_reference";
@@ -82,7 +82,7 @@ export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | n
   const [refused] = await store.ai.bulk(key, plan.actions, "undo");
   const undone = plan.actions.filter((a) => store.ai.latest(a).status === "undone").length;
   if (refused) notice({ kind: "failed", text: undone ? `${undone} of ${plan.actions.length} undone. ${refused.error}` : refused.error });
-  else if (undone) notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
+  else if (undone && !partly(plan.actions.map((a) => store.ai.latest(a))).kept) notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
   return { ...r, actions: r.actions.map((a) => store.ai.latest(a)) };
 }
 

@@ -12,7 +12,7 @@ import { TIME_PASSED, timePassed } from "~/event_times"
 import { UsesPassed } from "~/linked_changes"
 import { openNeeds } from "~/needs"
 import { pressAccept } from "~/keep_focus"
-import { NOTHING, Partly, Refused, silentUndo } from "~/notify"
+import { NOTHING, partly, Refused, silentUndo } from "~/notify"
 import { createPlace, drawsIn, PlaceProvider, ROW, usePlaced } from "~/one_place"
 import { useNow, useStore } from "~/solid"
 import { Button } from "~/ui/button"
@@ -89,7 +89,7 @@ function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>
       throw e
     }
     forget()
-    return left.length && here() ? new Partly(0, namesOf(left)) : NOTHING
+    return left.length && here() ? partly(left.map((a) => store.ai.latest(a)), namesOf(left)) : NOTHING
   }, undefined, { dropped: forget, stale: () => ended && !applied().length })
   return running
 }

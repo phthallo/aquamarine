@@ -9,7 +9,7 @@ import { LOCAL_IDS } from "./store/shared";
 import type { AiAction, AiBlock, AiContext, AiRun, CalendarEvent, Moves, RunAgain, Task } from "./types";
 import type { CanvasSpot } from "./point_context";
 import { saysDay } from "./ai_refs";
-import { notice } from "./notify";
+import { notice, noticePartly } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
 import { fmtDate, fmtFullDate, localDay, noteTitle, quotedDays, titleDay, workspaceTimeOfDay, workspaceToday } from "./format";
@@ -874,6 +874,7 @@ export class AiSession {
       if (!(e instanceof Superseded)) notice({ kind: "failed", text: (e as Error).message || "That didn't work. Try again." });
       return false;
     }
+    noticePartly([this.latest(action)]);
     if (verb !== "reject" && !action.remote) await this.reload([action]);
     return true;
   }
@@ -1167,6 +1168,7 @@ export class AiSession {
     }
     await send();
     update({ running: false });
+    noticePartly(actions.map((a) => this.latest(a)));
     if ((verb === "apply" || verb === "undo") && state.done && here()) await this.reload(actions.filter((a) => !a.remote));
     return state.failed;
   }

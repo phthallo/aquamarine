@@ -70,6 +70,7 @@ Pressing the button counts the note's changes as seen for this member (`POST /re
 - "Undo", in the popover or on a sheet's row, undoes that change. First it undoes, newest first, the applied changes that depend on it. Each one succeeds or fails on its own. The notice reads "Undone", or "Undid N changes" when others went with it.
 - "Add" accepts a suggestion and the notice reads "Added". The change it makes counts as seen and is not in "Undo N new". "Dismiss" discards it and the notice reads "Dismissed".
 - In the sheet, "Undo N new" undoes the N changes that were unseen when the note opened or landed since, newest first, in requests of up to 100. One that fails doesn't stop the others. It leaves the older changes in the list alone, and shows only for two or more new ones, since a single one has "Undo" on its row.
+- When a field was edited since, it stays and the notice reads "Undone, except 1 field edited since.".
 - When only some changes could be undone, the notice says how many and why: "3 of 5 changes undone. …".
 - After any of these the focus goes to the "Changes" button, to the note's text when nothing is left to show, or to the sheet when it was there.
 - Escape closes the popover and returns focus to the mark. The marks stay until the button is pressed again.

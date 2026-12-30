@@ -6,7 +6,7 @@ import { Button } from "~/ui/button";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { ApiError } from "../../api";
 import { dropped } from "../../keep_focus";
-import { attempt, errorText, notice } from "../../notify";
+import { attempt, errorText, notice, noticePartly } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
 import { shownSummary } from "../../ai_session";
 import { CORE, keysFor } from "../../collection_keys";
@@ -352,6 +352,7 @@ export function McpAccess(props: { store: Store }) {
     const ok = await attempt(async () => {
       const undone = await api().undoAiAction(change.id);
       setChanges(changes().map((c) => c.id === undone.id ? undone : c));
+      noticePartly([undone]);
     });
     if (!ok) loadChanges();
   }

@@ -30,7 +30,7 @@ import { onDevice, startWorkflowRun } from "../device_workflows";
 import { SYSTEM_FOLDER, ExtensionNotReady, RECORD_READ_STALE, sameInstant, type ExtensionRecordSender, type ExtensionRecordWrite, type Store } from "../store";
 import { RecordCopy } from "./record_copy";
 import type { LocalFs } from "../platform";
-import type { AiRun, CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, UndoLastResult, Workflow } from "../types";
+import type { AiAction, AiRun, CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, UndoLastResult, Workflow } from "../types";
 import { CORE, keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import { VIEW_ICONS } from "../screens/nav";
@@ -50,7 +50,7 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
 import { cleanSaved, LOOK_KEYS } from "../theme";
 import { uploadError } from "../attachments";
-import { attempt, notice, undoNote, undoWindow } from "../notify";
+import { attempt, notice, noticePartly, undoNote, undoWindow } from "../notify";
 import { noteTitle } from "../format";
 import { wordCount } from "../markdown";
 import { isNoteOrCanvas } from "../page_kind";
@@ -2991,9 +2991,10 @@ const HANDLERS: Record<string, Handler> = {
     const runs: AiRun[] = await this.store.api.workflowRuns(found.id);
     const run = runs.find((r) => r.id === last.id);
     const actions = (run?.actions ?? []).filter((a) => a.status === "applied" && a.undoable).reverse();
+    const undone: AiAction[] = [];
     for (const action of actions) {
       try {
-        await this.store.api.undoAiAction(action.id);
+        undone.push(await this.store.api.undoAiAction(action.id));
         result.undone++;
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
@@ -3002,6 +3003,7 @@ const HANDLERS: Record<string, Handler> = {
         result.failed.push({ note_id: noteId, title, reason: e.message });
       }
     }
+    noticePartly(undone);
     if (result.undone) void this.store.sync();
     return result;
   },
