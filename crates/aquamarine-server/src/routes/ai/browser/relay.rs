@@ -7,6 +7,7 @@
 use aquamarine_core::browser_task::task::Relay;
 use serde::Deserialize;
 
+use super::super::left_off;
 use super::super::sealed_changes::{self, Sealed};
 use super::task::ms;
 use super::{
@@ -201,6 +202,8 @@ pub(super) async fn drive(
     }
     let now = time::now();
     let mut tx = state.pool.begin().await?;
+    // Removing a member locks the workspace before its runs.
+    left_off::lock_accounts(&mut tx, &[ctx.account.id]).await?;
     let mut task = mine(&mut tx, &ctx, &id, now).await?;
     let Some(mut relay) = task.state.relay.clone() else {
         return Err(params::invalid(&["The server runs this task".to_string()]));

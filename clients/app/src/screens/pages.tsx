@@ -1438,7 +1438,7 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
       const pageId = props.pageId;
       const range = selectedBlocks(props.body, text);
       if (!pageId || isLocal(pageId) || !range) { notice({ kind: "failed", text: "Save the note first, then ask again." }); return; }
-      void askInPlace(props.store.api, agent.id, pageId, range, words).then((run) => {
+      void askInPlace(props.store, agent.id, { id: pageId, title: props.title, body: props.body }, range, words).then((run) => {
         props.onAsked();
         if (!run) return;
         if (run.status !== "done") notice({ kind: "failed", text: run.error || `${agent.title} couldn't answer. Try again.` });

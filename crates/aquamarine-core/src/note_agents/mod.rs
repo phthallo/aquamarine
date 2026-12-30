@@ -8,6 +8,7 @@
 use std::ops::Range;
 
 mod distil;
+pub mod in_place;
 pub(crate) mod inline;
 mod links;
 mod merge;
