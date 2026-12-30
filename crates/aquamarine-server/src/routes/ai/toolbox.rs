@@ -30,8 +30,8 @@ use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workspace::found::conversations;
 use super::workspace::{self, Writes};
 use super::{
-    existing_records, github, internal, mail, meeting_notes, near_tasks, servers, sources,
-    web_fetch, web_search,
+    changes_since, existing_records, github, internal, mail, meeting_notes, near_tasks, servers,
+    sources, web_fetch, web_search,
 };
 use crate::auth::{self, Session};
 use crate::changes::Maker;
@@ -70,6 +70,7 @@ const RESERVED: &[&str] = &[
     OFFER_SIGN_IN,
     left_off::TOOL,
     conversations::TOOL,
+    changes_since::TOOL,
 ];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
@@ -1236,7 +1237,7 @@ impl Toolbox {
     /// Whether the run may read what `scope` covers: everything, unless it
     /// is limited to an extension's scopes, which always reach the
     /// extension's own records, or to those of a client that sent it input.
-    fn allows(&self, scope: &str) -> bool {
+    pub(super) fn allows(&self, scope: &str) -> bool {
         let covered = |scopes: &[String]| auth::holds(scopes, scope);
         self.limited.as_ref().is_none_or(|(extension, scopes)| {
             scope == auth::extension_scope("read:extensions", extension) || covered(scopes)
@@ -1740,6 +1741,23 @@ impl Toolbox {
             remote_name: None,
             extension: None,
         });
+    }
+
+    /// Adds `changes_since`, for a workflow's run.
+    pub(super) fn reading_changes(&mut self) {
+        self.tools.push(Tool {
+            name: changes_since::TOOL.into(),
+            description: changes_since::DESCRIPTION.into(),
+            input_schema: changes_since::input_schema(),
+            write: false,
+            server: None,
+            remote_name: None,
+            extension: None,
+        });
+    }
+
+    pub(super) fn preferences(&self) -> &Value {
+        &self.author.preferences
     }
 
     pub(super) fn suggesting_browser(&mut self) {

@@ -764,6 +764,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261231233000",
         include_str!("../migrations/20261231233000_create_channel_subagents.sql"),
     ),
+    (
+        "20270101000000",
+        include_str!("../migrations/20270101000000_add_read_changes_to_workflows.sql"),
+    ),
 ];
 
 /// Any key for `pg_advisory_xact_lock`, so two processes starting together

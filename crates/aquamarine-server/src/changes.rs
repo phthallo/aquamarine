@@ -185,6 +185,8 @@ struct Entry {
     fields: Vec<&'static str>,
     /// Every save so far left the record as it was.
     unchanged: bool,
+    /// What a deleted record was called, as `changes.title` keeps it.
+    title: Option<String>,
 }
 
 impl Changes {
@@ -328,6 +330,15 @@ impl Changes {
         }
     }
 
+    /// What the record, already noted as deleted, was called. An extension
+    /// record's is encrypted at rest. Never that of an end-to-end encrypted one.
+    pub fn was_called(&mut self, record_type: &'static str, id: Uuid, title: Option<String>) {
+        let mut entries = self.entries.iter_mut();
+        if let Some(entry) = entries.find(|e| e.record_type == record_type && e.id == id) {
+            entry.title = title;
+        }
+    }
+
     /// The record's last save, already noted, changed its status.
     pub fn status_changed(&mut self, record_type: &'static str, id: Uuid) {
         if let Some(entry) = self
@@ -362,6 +373,7 @@ impl Changes {
                 collection: None,
                 fields: Vec::new(),
                 unchanged: false,
+                title: None,
             }),
         }
     }
@@ -429,9 +441,9 @@ impl Changes {
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
                  origin, client, finished, extension_id, collection, writer_id, \
                  writer_identity_id, writer_scopes, fields, call_id, caller, \
-                 added_tags, run_id, imported) \
+                 added_tags, run_id, imported, title) \
                  SELECT $1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, r.extension_id), \
-                 COALESCE($10, r.collection), $12, $13, $14, $15, $16, $17, $18, $19, $20 \
+                 COALESCE($10, r.collection), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21 \
                  FROM (SELECT 1) one \
                  LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3 AND r.account_id = $1",
             )
@@ -458,6 +470,7 @@ impl Changes {
             .bind(tagged.then_some(&added_tags))
             .bind(self.run.filter(|_| tagged && agent))
             .bind(self.imported.then_some(true))
+            .bind(entry.title.filter(|_| entry.action == "deleted"))
             .execute(&mut *conn)
             .await?;
             events.push_changed(entry.record_type, entry.action, entry.id);
