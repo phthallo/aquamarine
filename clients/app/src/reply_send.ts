@@ -175,11 +175,42 @@ export async function loadConversation(store: Store, id: string) {
   setConversation(id, { ...conversationOf(id), loading: true });
   let next: Conversation;
   try {
-    next = { thread: await store.api.aiReplyThread(id) };
+    const thread = await store.api.aiReplyThread(id);
+    next = { thread: withNames(thread, conversationOf(id)?.thread) };
   } catch (e) {
     next = { thread: conversationOf(id)?.thread, error: errorText(e), code: e instanceof ApiError ? e.data?.code : undefined };
   }
   setConversation(id, store.stale(generation) ? null : next);
+  void showNames(store, id);
+}
+
+// `thread` with the names in `named`, another reading of the same messages.
+function withNames(thread: ReplyThread, named: ReplyThread | undefined): ReplyThread {
+  if (named?.names !== false || named.seen !== thread.seen) return thread;
+  return { ...thread, names: false, person: named.person, messages: thread.messages.map((m, i) => ({ ...m, name: named.messages[i]?.name ?? m.name })) };
+}
+
+// The names people show in the service take longer to read: the card shows
+// with the ones it has until then, and keeps them when this fails.
+const naming = new Set<string>();
+async function showNames(store: Store, id: string) {
+  if (naming.has(id) || !conversationOf(id)?.thread?.names) return;
+  naming.add(id);
+  const asked = conversationOf(id)!.thread!.seen;
+  const named = await store.api.aiReplyThread(id, true).catch(() => null);
+  naming.delete(id);
+  const now = conversationOf(id);
+  // Failed, or sent meanwhile.
+  if (!named || !now?.thread) return;
+  const thread = withNames(now.thread, named);
+  if (thread === now.thread) {
+    // Another message was read meanwhile, so its people are asked for.
+    if (thread.seen !== asked) void showNames(store, id);
+    return;
+  }
+  setConversation(id, { ...now, thread });
+  const p = pending.get(id), action = store.ai.actions.get(id);
+  if (p && action?.reply) p.name = nameOf(action, thread);
 }
 
 // A card came on screen; the function answered says that it left.
@@ -336,6 +367,7 @@ async function refused(p: Pending, e: unknown) {
       setConversation(id, { thread: data.thread as ReplyThread });
       setFlow(id, { at: "newer", from: before?.[before.length - 1]?.id ?? null, text: p.text });
     });
+    void showNames(store, id);
     return tell(p, `${notSentTo(p)}. There’s a newer message.`);
   }
   if (now) store.ai.set(now);

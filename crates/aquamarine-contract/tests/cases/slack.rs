@@ -22,6 +22,7 @@ pub const CASES: &[Case] = &[
     case("slack/search-results-not-kept", search_not_kept),
     case("slack/old-text-emptied", old_text_emptied),
     case("slack/earlier-reply-sources", earlier_reply_sources),
+    case("slack/names-shown", names_shown),
 ];
 
 const DRAFT: &str = "Friday works.";
@@ -81,6 +82,7 @@ impl Slack {
                 "slack_search_public",
                 "slack_read_thread",
                 "slack_send_message",
+                "slack_read_user_profile",
             ]
             .map(|name| json!({ "name": name, "inputSchema": { "type": "object" } }));
             let result = match body["params"]["name"].as_str() {
@@ -106,6 +108,9 @@ impl Slack {
                     ))
                 }
                 Some("slack_search_public") => text(FOUND.into()),
+                Some("slack_read_user_profile") => {
+                    text("Real Name: Priya\nDisplay Name: priyaprints".into())
+                }
                 Some(_) => text("ok".into()),
                 None => json!({
                     "protocolVersion": "2025-06-18",
@@ -572,6 +577,65 @@ fn old_text_emptied(env: &Env) -> Outcome {
         )?;
         if full != kept {
             return Err(format!("message {action}: text kept {full}"));
+        }
+    }
+    Ok(())
+}
+
+/// Signs the connection in as U0ME and lets runs use `tools`.
+fn signed_in(ws: &Workspace, server: Uuid, tools: &Value) -> Outcome {
+    // The server encrypts the header's value as it does the tokens.
+    ws.patch(
+        &format!("/ai/servers/{server}"),
+        json!({ "allowed_tools": tools }),
+    )?
+    .ok()?;
+    let other = ws.create(
+        "/ai/servers",
+        json!({ "name": "Tokens", "url": "http://127.0.0.1:9/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": json!({ "user_id": "U0ME" }).to_string() }),
+    )?;
+    let other = Uuid::parse_str(&other).map_err(|e| e.to_string())?;
+    ws.env.exec(
+        sqlx::query(
+            "UPDATE remote_mcp_servers SET oauth_tokens = \
+             (SELECT header_value FROM remote_mcp_servers WHERE id = $2) WHERE id = $1",
+        )
+        .bind(server)
+        .bind(other),
+    )?;
+    Ok(())
+}
+
+/// The card has the thread's names at once, and with `names` those people
+/// show in Slack, while the member lets it look people up.
+fn names_shown(env: &Env) -> Outcome {
+    let slack = Slack::start()?;
+    let ws = enabled(env)?;
+    let server = slack.connect(&ws)?;
+    let (run, _) = conversation(&ws)?;
+    let action = drafted(&ws, server, run)?;
+    let path = format!("/ai/actions/{action}/thread");
+    for (tools, name) in [
+        (json!([]), "Priya"),
+        (json!(["slack_read_user_profile"]), "priyaprints"),
+    ] {
+        let off = name == "Priya";
+        signed_in(&ws, server, &tools)?;
+        let first = ws.get(&path)?;
+        first.same("/person", json!("Priya"))?;
+        first.same("/names", json!(!off))?;
+        let named = ws.get(&format!("{path}?names=true"))?;
+        named.same("/person", json!(name))?;
+        named.same("/messages/0/name", json!(name))?;
+        named.same("/names", json!(false))?;
+        named.same("/seen", first.at("/seen").clone())?;
+        let looked = slack.called("slack_read_user_profile");
+        let expected = match off {
+            true => Vec::new(),
+            false => vec![json!({ "user_id": "U0PRIYA" })],
+        };
+        if looked != expected {
+            return Err(format!("people were looked up with {looked:?}"));
         }
     }
     Ok(())
