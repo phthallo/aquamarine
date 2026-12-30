@@ -248,8 +248,11 @@ pub(crate) async fn claim(
     }
     let brief = briefs::for_claim(conn, account, who, sign_in, before.id).await?;
     let given = brief.is_some() || who.kind == "agent" && before.f.assignee_id == Some(who.user);
-    if brief.is_none() && before.f.assignee_id.is_some_and(|id| id != who.user) {
-        briefs::refuse_reassigned(conn, account, who, before.id).await?;
+    if brief.is_none() {
+        briefs::refuse_given_back(conn, account, who, before.id).await?;
+        if before.f.assignee_id.is_some_and(|id| id != who.user) {
+            briefs::refuse_reassigned(conn, account, who, before.id).await?;
+        }
     }
     let next = before.f.board_column == Some(NEXT);
     if before.closed() || !(next || given || lapsed) {

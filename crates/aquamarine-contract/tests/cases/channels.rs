@@ -1937,7 +1937,7 @@ fn reassigned(env: &Env) -> Outcome {
 }
 
 /// An agent that was given a task can't close it another way than with a finish,
-/// which is checked. The member can.
+/// which is checked, also not after it gave the task back. The member can.
 fn needs_finish(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let led = led(&ws)?;
@@ -1952,8 +1952,16 @@ fn needs_finish(env: &Env) -> Outcome {
             .status(422)
     };
     close()?;
-    tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    let claim = tool(&ws, &led.doer, "tasks_claim", led.claim())?["claim"].clone();
     close()?;
+    let back = json!({ "action": "give_back", "claim": claim, "session": "a" });
+    tool(&ws, &led.doer, "tasks_claim", back)?;
+    for session in ["a", "b"] {
+        let claim = with(led.claim(), json!({ "session": session }));
+        refused(&ws, &led.doer, "tasks_claim", claim, "gave this task back")?;
+    }
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    tool(&ws, &led.doer, "tasks_claim", led.claim())?;
     led.is(&ws, "working", "inbox")?;
     ws.post(&format!("/tasks/{}/complete", led.task), json!({}))?
         .ok()?;

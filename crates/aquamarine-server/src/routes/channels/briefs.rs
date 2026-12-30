@@ -744,6 +744,40 @@ pub(super) async fn refuse_reassigned(
     Ok(())
 }
 
+/// Refuses the app of `who` a task that it was given last and gave back, while the
+/// agent that gave it is the orchestrator: as an ordinary task nobody would check it.
+pub(super) async fn refuse_given_back(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    task: Uuid,
+) -> Result<(), ApiError> {
+    let last: Option<Brief> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM (SELECT * FROM task_briefs WHERE account_id = $1 AND task_id = $2 \
+           ORDER BY created_at DESC LIMIT 1) b \
+         WHERE b.end_reason = 'given_back' AND b.by_user = $3 AND b.to_client = $4"
+    ))
+    .bind(account)
+    .bind(task)
+    .bind(who.user)
+    .bind(&who.client)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(brief) = last else {
+        return Ok(());
+    };
+    let choice = orchestrator::choice(conn, brief.channel_id).await?;
+    if !choice.is(brief.by_user, &brief.by_client)
+        || brief.givers(conn, account).await?.is_empty()
+    {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "Nothing was changed. You gave this task back. {} can give it to you again.",
+        brief.by_client
+    )))
+}
+
 /// Ends the brief of `claim`, whose holder finished the task or gave it back.
 pub(super) async fn claim_ended(
     conn: &mut PgConnection,
