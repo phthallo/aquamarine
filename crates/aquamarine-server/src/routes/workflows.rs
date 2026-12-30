@@ -7842,7 +7842,7 @@ async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), s
          conversation_id, workflow_id, status, transcript, created_at, updated_at, started_by, \
          started_soon, session_id, steps_done) \
          SELECT $1, user_id, account_id, ai_provider_id, prompt, \
-         (context - 'retrying') || jsonb_build_object('retry_of', $2::text) || $4, $1, \
+         (context - 'retrying' - 'read_well') || jsonb_build_object('retry_of', $2::text) || $4, $1, \
          workflow_id, 'running', $5, $3, $3, started_by, started_soon, session_id, steps_done \
          FROM ai_runs WHERE id = $2",
     )

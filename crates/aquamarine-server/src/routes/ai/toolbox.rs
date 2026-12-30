@@ -26,6 +26,7 @@ use super::extension_tools::{self, Declared};
 use super::history;
 use super::left_off;
 use super::relied::{self, Relied};
+use super::servers::Stored;
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workspace::found::conversations;
 use super::workspace::{self, Writes};
@@ -1740,6 +1741,25 @@ impl Toolbox {
 
     pub(super) fn sign_ins(&self) -> Option<&[Offer]> {
         self.sign_ins.as_deref()
+    }
+
+    /// The connected services, by id and the name the run is
+    /// given, with its prefix where two share it.
+    pub(super) fn connected(&self) -> Vec<(Uuid, String)> {
+        let mut found: Vec<&Stored> = Vec::new();
+        for server in self.remote.iter().filter_map(|tool| tool.server.as_ref()) {
+            if !found.iter().any(|known| known.id == server.id) {
+                found.push(server);
+            }
+        }
+        let shared = |name: &str| found.iter().filter(|s| s.name() == name).count() > 1;
+        found
+            .iter()
+            .map(|s| match shared(s.name()) {
+                true => (s.id, format!("{} ({})", s.name(), s.slug())),
+                false => (s.id, s.name().to_string()),
+            })
+            .collect()
     }
 
     /// The tool that adds what the run reports with `left_off`, when it is
