@@ -16,7 +16,7 @@ Five standing agents in `community/agents/research/` look things up for the memb
 
 A line in a note that starts with `?` or "look up" (after any list or checkbox marker, outside code blocks) is a question. Each night the agent:
 
-1. Lists up to 10 questions from plain notes changed since its last run that ended well, or in the last 7 days for the first one (`notes_questions`). With more than 10, the next run lists again. A question that it found no answer to comes back when its note changes. A question with a draft callout under it, one drafted or discarded before, or one whose draft waits for review is left out.
+1. Lists up to 10 questions from plain notes changed since its last run that ended well, or in the last 7 days for the first one (`notes_questions`). With more than 10, the next run lists again. A question that it found no answer to comes back, for a week after its note last changed, when that note changes or when another note, task, event or record changes that has one of its telling words. A question with a draft callout under it, one drafted or discarded before, or one whose draft waits for review is left out.
 2. Looks each one up on the web.
 3. Puts the answer under the question as a draft callout (`notes_draft_answer`):
 

@@ -4711,7 +4711,7 @@ async fn handle(
         && tool.name == "notes_questions"
         && tools.find(changes_since::TOOL).is_some()
     {
-        let answer = workspace::research::new_questions(conn, ws, run.id).await?;
+        let answer = workspace::research::new_questions(conn, ws, run.id, tools).await?;
         return Ok(result(&call.id, answer.to_string(), false));
     }
     if !tool.write && !asks_first {

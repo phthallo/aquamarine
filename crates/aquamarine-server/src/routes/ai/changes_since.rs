@@ -12,8 +12,9 @@
 //!   Records go in the order of their first change, so that those not given
 //!   have none before the place.
 //! - What a changed note gives can hold more than what changed, never less.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+use aquamarine_core::note_search::telling;
 use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, Row};
@@ -44,6 +45,7 @@ const ANSWER_CHARS: usize = 17_000;
 const RECORD_CHARS: usize = 4_000;
 /// Of one field of a task, an event or a record.
 const FIELD_CHARS: usize = 1_000;
+const CUT: &str = " … (cut)";
 /// The most records looked at for one answer.
 const RECORDS: i64 = 200;
 
@@ -479,9 +481,55 @@ fn brief(value: &Value) -> Value {
                 .collect::<Map<_, _>>(),
         ),
         Value::String(text) if text.chars().count() > FIELD_CHARS => {
-            json!(format!("{} … (cut)", first(text, FIELD_CHARS)))
+            json!(format!("{}{CUT}", first(text, FIELD_CHARS)))
         }
         other => other.clone(),
+    }
+}
+
+/// The words of what changed after `from`, for a reader that only looks at some
+/// of it again. `None` when there is too much of it to say.
+pub(super) async fn words(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    tools: &Toolbox,
+    from: i64,
+) -> Result<Option<BTreeSet<String>>, ApiError> {
+    let mut words = BTreeSet::new();
+    for kind in Kind::ALL.into_iter().filter(|kind| kind.allowed(tools)) {
+        let changed = changed(conn, ws.account_id, kind, from, from).await?;
+        if changed.len() as i64 == RECORDS {
+            return Ok(None);
+        }
+        for found in given(conn, ws, tools, kind, from, &changed).await?.values() {
+            let Given::Changed(value) = found else {
+                continue;
+            };
+            if !add_words(value, &mut words) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(words))
+}
+
+/// Adds the words of the texts in `value`; answers false when one was cut.
+fn add_words(value: &Value, words: &mut BTreeSet<String>) -> bool {
+    match value {
+        Value::Object(fields) => {
+            let mut fields = fields.iter();
+            fields.all(|(key, v)| match key.as_str() {
+                "cut" => false,
+                "change" | "changed_fields" => true,
+                _ => add_words(v, words),
+            })
+        }
+        Value::Array(items) => items.iter().all(|item| add_words(item, words)),
+        Value::String(text) => {
+            words.extend(telling(text));
+            !text.ends_with(CUT)
+        }
+        _ => true,
     }
 }
 
