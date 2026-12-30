@@ -277,10 +277,21 @@ export abstract class StoreSaved extends StoreViews {
   private withoutBody = new WeakMap<Page, Page>();
   private pagesToKeep(): Page[] {
     const pages = [...this.pages.values()];
-    if (!this.textsKept.size) return pages;
+    if (!this.textsKept.size && this._textRoom === Infinity) return pages;
     const waiting = new Set(this.outbox.flatMap((e) => ("id" in e ? [e.id] : [])));
+    const mayDrop = (page: Page) => page.body != null && !page.locked && !waiting.has(page.id);
+    const drop = new Set(pages.filter((page) => mayDrop(page) && this.textsKept.get(page.id) === page.updated_at));
+    if (this._textRoom < Infinity) {
+      const loaded = new Map([...this._loaded].map((id, i) => [id, i + 1]));
+      const at = (page: Page) => loaded.get(page.id) ?? 0;
+      let room = this._textRoom;
+      for (const page of pages.filter((p) => mayDrop(p) && !drop.has(p))
+        .sort((a, b) => at(b) - at(a) || (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))) {
+        if ((room -= page.body!.length) < 0) drop.add(page);
+      }
+    }
     return pages.map((page) => {
-      if (page.body == null || page.locked || this.textsKept.get(page.id) !== page.updated_at || waiting.has(page.id)) return page;
+      if (!drop.has(page)) return page;
       let short = this.withoutBody.get(page);
       if (!short) {
         const { body: _, ...rest } = page;
@@ -288,6 +299,54 @@ export abstract class StoreSaved extends StoreViews {
       }
       return short;
     });
+  }
+
+  // The notes whose text the server gave since the workspace opened, the last
+  // one at the end.
+  private _loaded = new Set<string>();
+  // How much note text the copy may hold, once a whole one didn't fit.
+  private _textRoom = Infinity;
+
+  // Keeps the text just loaded for a note in the copy on this device, written
+  // once for a run of notes.
+  protected keepLoaded(id: string) {
+    this._loaded.delete(id);
+    this._loaded.add(id);
+    const generation = this._generation;
+    this._recordsDue = () => {
+      if (this.stale(generation)) return;
+      void this.snapshot();
+      this.writeRecords();
+    };
+    this.recordsLater();
+  }
+
+  // Halves the note text in the next copy. False when it holds none already.
+  private lessText(account: string) {
+    if (account !== this.accountId || !this.sessionCurrent || !this._textRoom) return false;
+    const kept = Math.min(this._textRoom, this.pagesToKeep().reduce((sum, page) => sum + (page.body?.length ?? 0), 0));
+    this._textRoom = kept < 100_000 ? 0 : Math.floor(kept / 2);
+    return true;
+  }
+
+  // `pages` with the text that another tab wrote to the copy since this one
+  // did, for the notes this tab has not loaded. It has them loaded from then
+  // on, so that its later saves keep the text too.
+  private withOthersText(account: string | null, pages: Page[]): Page[] {
+    const copy = account && this._textRoom === Infinity ? this.read(this.copyKey("snapshot", account)) : null;
+    if (!copy || copy === this._snapshot) return pages;
+    try {
+      const theirs = new Map((JSON.parse(copy).pages as Page[]).map((page) => [page.id, page]));
+      return pages.map((page) => {
+        const { body, updated_at } = (page.body == null && !page.locked && theirs.get(page.id)) || {};
+        if (body == null || updated_at !== page.updated_at) return page;
+        const known = this.pages.get(page.id);
+        if (account === this.accountId && known && known.body == null && known.updated_at === updated_at) this.pages.set(page.id, { ...known, body });
+        return { ...page, body };
+      });
+    } catch {
+      return pages;
+    }
   }
 
   // Writes the workspace's records and outbox to storage. Page and event
@@ -330,6 +389,8 @@ export abstract class StoreSaved extends StoreViews {
     const store = (text: string | null) => {
       if (!account) return;
       if (text != null && (text === this._snapshot || this.saveCopy(account, text))) this.writeCopy("cursor", cursor, account);
+      // Too large: made again with the text of fewer notes.
+      else if (text != null && this.lessText(account)) void this.snapshot();
       else this.writeCopy("refreshed_at", null, account);
     };
     // Which text to seal is not known: a workspace this device has never
@@ -348,7 +409,7 @@ export abstract class StoreSaved extends StoreViews {
       // changes, after the last, or at once by writeRecords (saveNow,
       // leaving the workspace, stop).
       // Not over the copy before once another window recorded the encryption.
-      this._recordsDue = () => store(keys.recordedSealed(account) ? null : this.savedText(data, new Map()));
+      this._recordsDue = () => store(keys.recordedSealed(account) ? null : this.savedText({ ...data, pages: this.withOthersText(account, data.pages) }, new Map()));
       this.recordsLater();
       this._savedSeq = seq;
       return this._outboxWrites;
@@ -1104,6 +1165,8 @@ export abstract class StoreSaved extends StoreViews {
     this.answeredEvents.clear();
     this._unopened = new Map();
     this._sealedEvents.clear();
+    this._loaded.clear();
+    this._textRoom = Infinity;
     this._savedSeq = ++this._saveSeq;
     for (const map of [this.tasks, this.projects, this.pages, this.routines, this.focusSessions, this.notifications, this.notices] as Map<string, unknown>[]) map.clear();
     this._snapshot = null;
