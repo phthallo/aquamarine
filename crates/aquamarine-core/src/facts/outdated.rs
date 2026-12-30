@@ -122,7 +122,12 @@ impl Dated<'_> {
     /// The start `day` as exactly as the line has it: "in 2024" starts on
     /// 1 January.
     fn when(&self, day: NaiveDate, today: NaiveDate) -> String {
-        let low = self.quote.to_lowercase();
+        // Another statement of the line can have a date too, and "Jane Street"
+        // has none.
+        let (low, value) = (self.quote.to_lowercase(), self.value.to_lowercase());
+        let mut parts = low.split(" and ").flat_map(|part| part.split(". "));
+        let part = parts.find(|part| part.contains(&value)).unwrap_or(&low);
+        let low = part.replacen(&value, "", 1);
         let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).collect();
         let has = |word: &str| words.contains(&word);
         let month = day.format("%b").to_string().to_lowercase();
