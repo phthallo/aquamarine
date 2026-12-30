@@ -543,17 +543,25 @@ const REACH: &[&str] = &[
 /// One word that is something to do, and no one to reach.
 #[rustfmt::skip]
 const THINGS: &[&str] = &[
-    "admin", "assignment", "ballet", "band", "bbq", "beach", "bike", "bills", "bins", "bread",
-    "budget", "cake", "car", "card", "chess", "choir", "chores", "church", "cinema", "cricket",
-    "crossfit", "dance", "deadline", "demo", "dishes", "draft", "eggs", "errands", "essay",
-    "exams", "flowers", "football", "form", "forms", "garden", "gift", "golf", "groceries",
-    "guitar", "gym", "hockey", "homework", "hoover", "invoice", "invoices", "judo", "karate",
-    "kitchen", "lab", "laundry", "lawn", "lesson", "library", "meds", "milk", "mow", "netball",
-    "netflix", "paper", "parcel", "park", "passport", "photos", "physio", "piano", "pilates",
-    "practice", "present", "presentation", "project", "pub", "quiz", "read", "rehearsal", "relax",
-    "rent", "report", "rest", "revise", "revision", "rugby", "run", "school", "shops", "sleep",
-    "slides", "soccer", "study", "swim", "tax", "taxes", "tennis", "test", "tests", "travel",
-    "uni", "vacuum", "visa", "vote", "walk", "work", "workout", "write", "yoga", "zumba",
+    "admin", "art", "assignment", "athletics", "badminton", "ballet", "band", "barber",
+    "basketball", "bbq", "beach", "beavers", "bike", "bills", "bingo", "bins", "bio", "biology",
+    "bread", "brownies", "budget", "cake", "car", "card", "cello", "chem", "chemistry", "chess",
+    "choir", "chores", "church", "cinema", "circuits", "compost", "coursework", "cricket",
+    "crochet", "crossfit", "cubs", "dance", "darts", "daycare", "deadline", "demo", "dishes",
+    "draft", "drama", "drums", "eggs", "english", "errands", "essay", "exams", "facial", "final",
+    "flowers", "football", "form", "forms", "french", "garden", "geography", "gift", "golf",
+    "groceries", "guitar", "gym", "hairdresser", "hiit", "history", "hockey", "homework", "hoover",
+    "invoice", "invoices", "jab", "judo", "karate", "kickoff", "kitchen", "lab", "laundry", "lawn",
+    "lesson", "library", "lunchbox", "massage", "math", "maths", "meds", "milk", "mot", "mow",
+    "museum", "nails", "netball", "netflix", "nursery", "optician", "oven", "paper", "parcel",
+    "park", "parkrun", "passport", "payday", "payroll", "photos", "physics", "physio", "piano",
+    "pilates", "poker", "pottery", "practice", "present", "presentation", "project", "pub", "qa",
+    "quiz", "read", "rehearsal", "relax", "renew", "rent", "report", "rest", "retro", "revise",
+    "revision", "rubbish", "rugby", "run", "sauna", "school", "scouts", "shops", "shower", "sleep",
+    "slides", "soccer", "spanish", "spin", "squash", "study", "swim", "tax", "taxes", "tennis",
+    "test", "tests", "theater", "theatre", "timesheet", "trash", "travel", "uni", "vacuum", "vet",
+    "vets", "violin", "visa", "volleyball", "vote", "walk", "windows", "work", "workout", "write",
+    "yoga", "zoo", "zumba",
 ];
 
 /// Whether `word` names something to do: "laundry", "gardening", "check-in".
@@ -663,7 +671,14 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
     // "Ana" in "book sam friday and ana monday" is no task.
     let alone = |two: &[(String, Range<usize>, Task)]| {
         let [a, b] = [&two[0].2.title, &two[1].2.title].map(|t| words(unlabelled(t, s)));
-        a.len() < 2 || b.len() > 1 || b.iter().all(|w| is_thing(&w.lower))
+        let due = words(&text[two[1].1.clone()])
+            .iter()
+            .any(|w| w.lower == "due");
+        a.len() < 2
+            || b.len() > 1
+            || due
+            || b.iter()
+                .all(|w| is_thing(&w.lower) || past::to_do(&w.lower))
     };
     // In "cancel gym friday and yoga monday" yoga is cancelled too.
     let cancelled = |two: &[(String, Range<usize>, Task)]| {
@@ -3347,6 +3362,22 @@ mod tests {
             (
                 "friday at gym, monday at work",
                 &[("at gym", "2026-12-25"), ("at work", "2026-12-28")],
+            ),
+            (
+                "essay draft friday, final monday",
+                &[("essay draft", "2026-12-25"), ("final", "2026-12-28")],
+            ),
+            (
+                "order cake friday, collect saturday",
+                &[("order cake", "2026-12-25"), ("collect", "2026-12-26")],
+            ),
+            (
+                "pay rent friday, poster due monday",
+                &[("pay rent", "2026-12-25"), ("poster", "2026-12-28")],
+            ),
+            (
+                "call mum friday, parkrun monday",
+                &[("call mum", "2026-12-25"), ("parkrun", "2026-12-28")],
             ),
             // These colons end no label.
             (
