@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aquamarine_contract::{Env, Outcome, Resp, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -852,6 +852,18 @@ fn always_allow(env: &Env) -> Outcome {
             .ok()
     };
     decide("apply")?;
+    // A token can't accept it, also one with full access.
+    let token = env.session(ws.identity_id, None, Some(ws.account_id))?;
+    let account = ws.account();
+    let path = format!("/ai/actions/{id}/apply");
+    env.call(
+        "POST",
+        &path,
+        Some(&token),
+        Some(&account),
+        Body::Json(&json!({})),
+    )?
+    .refused(409, "Allow a tool from the app, signed in.")?;
     for chat in [true, false] {
         expect("allowed", status(chat)?, "applied")?;
         saved.push(draft(REPLY));

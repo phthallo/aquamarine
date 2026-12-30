@@ -1227,6 +1227,11 @@ async fn decide_half<C: Controller>(
                 return Ok(Outcome::Refused(refusal));
             }
             let action = &reload(conn, action.id).await?;
+            // Not a token either, also one with full access.
+            if action.tool == super::tool_offer::TOOL && !ctx.session.app() {
+                let refusal = "Allow a tool from the app, signed in.";
+                return Ok(Outcome::Refused(refusal.into()));
+            }
             if proposed && action.remote() {
                 let again = again.is_some() && again == action.unconfirmed_at(ctx.zone);
                 return match executor::claim_remote(conn, action, action.ai_run_id, again).await {
