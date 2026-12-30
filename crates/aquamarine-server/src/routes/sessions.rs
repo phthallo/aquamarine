@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::ai::actions;
 use crate::auth::{self, Controller, Rule, Signed, Visitor};
 use crate::params::{self, Params};
 use crate::queue::{self, Job};
@@ -755,13 +756,16 @@ async fn destroy(
     ctx: Signed<SessionsController>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    actions::lock_of_session(&mut tx, ctx.session.id).await?;
     sqlx::query(
         "DELETE FROM sessions WHERE id = $1 \
          OR id = (SELECT browser_session_id FROM sessions WHERE id = $1)",
     )
     .bind(ctx.session.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
