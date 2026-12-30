@@ -214,7 +214,7 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
       .map((a) => (a.kind === "agent" ? { ...a, at: messages.filter((m) => m.author.name === a.name).at(-1)!.at } : a));
     const lead = channel.lead ?? { client: s.lead, version: 0 };
     return ok({ orchestrator: { agent: chosen(lead.client), picked: !!channel.lead, version: lead.version }, mention: [MARA, CLAUDE, CODEX, GEMINI].map((a) => ({ name: a.name, user_id: a.user_id, member: a.member ?? null })), recent,
-      waiting: key === "general" ? [] : [{ name: CLAUDE.name, member: CLAUDE.member!, user_id: YOU, subagents: ["Explore", "reviewer"] }],
+      waiting: key === "general" ? [] : [{ name: CLAUDE.name, member: CLAUDE.member!, user_id: YOU }],
       running: key === "general" ? [] : [{ name: CLAUDE.name, user_id: YOU, subagents: [{ kind: "Explore", description: "Read the 48 replies to the invitation" }, { kind: "reviewer", description: "" }] }] });
   }
   if (part === "read") {

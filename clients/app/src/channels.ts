@@ -68,9 +68,8 @@ export type Reply = { choice: number } | { text: string } | { dismiss: true };
 // question was asked.
 export interface Refused { reply: Reply; why?: string; changes?: TaskChange[]; seen?: string }
 export interface Mentionable { name: string; user_id: string; member: string | null }
-// An agent that waits now, and the kinds of the subagents it runs. Several can be
-// of one kind, and a kind can be empty.
-export interface WaitingAgent { name: string; member: string; user_id: string; subagents: string[] }
+// An agent that waits now.
+export interface WaitingAgent { name: string; member: string; user_id: string }
 // The subagents that an agent runs now. Both texts can be empty, and are others' words.
 export interface Subagent { kind: string; description: string }
 export interface RunningAgent { name: string; user_id: string; subagents: Subagent[] }
