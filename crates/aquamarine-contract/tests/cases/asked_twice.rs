@@ -36,11 +36,11 @@ pub const CASES: &[Case] = &[
     ),
 ];
 
-fn says(text: &str) -> Value {
+pub(super) fn says(text: &str) -> Value {
     json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": text } }] })
 }
 
-fn calls(name: &str, arguments: &Value) -> Value {
+pub(super) fn calls(name: &str, arguments: &Value) -> Value {
     json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
         { "id": format!("call_{name}"), "type": "function", "function": { "name": name, "arguments": arguments.to_string() } },
     ] } }] })
@@ -48,7 +48,7 @@ fn calls(name: &str, arguments: &Value) -> Value {
 
 /// Runs `prompt` in a conversation of its own with a model that gives
 /// `answers` in turn. Answers the run and the body of each request.
-fn ask(
+pub(super) fn ask(
     ws: &Workspace,
     prompt: &str,
     context: Value,
@@ -89,7 +89,7 @@ fn ask(
 }
 
 /// Suggests one change in a conversation of its own and answers its id.
-fn suggest(ws: &Workspace, tool: &str, arguments: &Value) -> Result<String, String> {
+pub(super) fn suggest(ws: &Workspace, tool: &str, arguments: &Value) -> Result<String, String> {
     let (run, _) = ask(ws, "Do it", json!({}), &[calls(tool, arguments), says("")])?;
     let [action] = &run["actions"].as_array().cloned().unwrap_or_default()[..] else {
         return Err(format!("{tool} {arguments} left {}", run["actions"]));

@@ -1,6 +1,7 @@
 // The end-of-day look through the journal: the day's entries that no task
 // links to go to the suggestion model once, and the tasks it finds are
 // listed in the capture chat to add with one click.
+import { dismissedElsewhere } from "./suggest_decisions";
 import { isLocal, type Store } from "./store";
 import type { AiSuggestion } from "./types";
 import { journalEntries } from "./journal";
@@ -95,7 +96,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
       if (!wanted(s, quote, candidates) || openTwin(store, s.fields.title!)) continue;
       const key = `ai|task|${quote.toLowerCase()}`;
       const about = planSubject(s.fields, entry.sent, s.span[0], s.span[1]);
-      if (seen.has(key) || isDismissed(decided, [], { key, kind: "task", text: quote, about }, () => entries.filter((e) => e !== entry).map((e) => e.sent))) continue;
+      if (seen.has(key) || isDismissed(decided, dismissedElsewhere(store)(), { key, kind: "task", text: quote, about }, () => entries.filter((e) => e !== entry).map((e) => e.sent))) continue;
       seen.add(key);
       items.push({ key, pageId: page.id, anchor: entry.anchor, quote, title: withoutBox(s.fields.title!), due_on: s.fields.due_on || null, scheduled_at: s.fields.scheduled_at || null });
     }

@@ -1439,7 +1439,8 @@ fn section_again(env: &Env) -> Outcome {
     let room = room.map_err(|e| e.to_string())?;
     ws.env.exec(sqlx::query(query).bind(room))?;
     services.run(&ws, &morning, vec![again("Sort the post")])?;
-    waiting(&ws, "a run after one on Auto", 3)?;
+    // The dismissed demo is left out.
+    waiting(&ws, "a run after one on Auto", 2)?;
     let query = "SELECT string_agg(status, ' ' ORDER BY status) FROM ai_actions \
                  WHERE id = $1 OR id::text = $2";
     let decided: String = ws

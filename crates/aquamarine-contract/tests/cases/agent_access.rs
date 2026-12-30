@@ -199,7 +199,12 @@ fn decided(env: &Env) -> Outcome {
         return Err("a dismissed change was applied".into());
     }
 
-    let id = suggest(&ws, &agent, "tasks_update", rename)?;
+    // It stays dismissed when the agent asks again, until that is undone.
+    refusal(
+        &call(&ws, &agent, "tasks_update", rename)?,
+        "doesn't want this suggestion",
+    )?;
+    decide(&id, "reopen")?.same("/status", json!("proposed"))?;
     // The agent runs without the app's AI, so a member without it decides too.
     env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
     decide(&id, "apply")?.same("/status", json!("applied"))?;

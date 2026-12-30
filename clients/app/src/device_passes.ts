@@ -13,6 +13,7 @@ import { derivedFields } from "./markdown";
 import { titleDay } from "./format";
 import { dayOf } from "./zone";
 import { nextTask } from "./next_task";
+import { wasRefused } from "./sealed_corrections";
 import { notePass, runsJson } from "./wasm_runs";
 
 export type Pass = NonNullable<DueWorkflow["pass"]>;
@@ -120,7 +121,12 @@ export async function runPass(store: Store, due: DueWorkflow, pass: Pass) {
   if (pass.earlier.some((e) => e.locked)) return;
   const { api, generation } = store;
   if (!(await store.everyNoteOpen()) || store.stale(generation)) return;
-  const found = await findings(store, due, pass);
+  const found = [];
+  for (const one of await findings(store, due, pass)) {
+    // The server can't read what the member refused of such a change.
+    if (!(await wasRefused(store, { tool: one.tool, arguments: one.args, summary: one.summary }, ""))) found.push(one);
+  }
+  if (store.stale(generation)) return;
   if (!found.length) { had(pass.run_id); return; }
   const changes = [];
   let size = 0;

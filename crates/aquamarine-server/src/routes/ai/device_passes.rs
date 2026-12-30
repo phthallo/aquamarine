@@ -22,11 +22,13 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::actions::{self, ActionsController};
+use super::corrections;
 use super::left_off::lock_accounts;
 use super::rule_passes::{
     CHECK_LINES, DISTIL, FIND_HOMES, GARDEN_LINKS, REPLACE_LINE, SPOT_TEMPLATES, reply,
 };
 use super::sealed_changes::{self, Sealed};
+use super::toolbox;
 use crate::auth::Ctx;
 use crate::params;
 use crate::routes::sealed;
@@ -336,6 +338,14 @@ async fn take(
         }
         if creates {
             args["template"] = json!(true);
+        }
+        // Of a move the ids say all, and the app leaves out the others itself.
+        if change.parent_id.is_some() {
+            let tool = toolbox::workspace_tool(&mut tx, account, &change.tool, false, true).await?;
+            let tool = tool.ok_or_else(ApiError::internal)?;
+            if corrections::was_refused(&mut tx, (account, user), (&tool, &args, "")).await? {
+                continue;
+            }
         }
         let may_save = change.may_save && name != CHECK_LINES;
         let saved = saves && may_save;

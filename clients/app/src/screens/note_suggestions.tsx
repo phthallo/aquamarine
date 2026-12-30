@@ -14,7 +14,7 @@ import { cellPipes, clauseBounds, CODE_CHAR, dayIsFor, hideCode, isRepeat, likel
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countDismissal, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, savedAiSuggestions, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
 import { offerOff, turnOff, type OffOffer, type SwitchedKind } from "../suggest_off";
 import { keepAskLater, openAskLater, type AskItem } from "../ask_later";
-import { decidedValues, dismissedPeople, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
+import { decidedValues, dismissedElsewhere, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { forgetDecision, isDismissed, namesDiffer, planSubject, type Proposed } from "../suggest_subject";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { notice, undoNote } from "../notify";
@@ -80,6 +80,9 @@ export interface SuggestSource {
   // Counts the decision and keeps it with the note. `key` is the
   // suggestion's dismissal key, `about` what a dismissed one proposed.
   count: (kind: PolicyKind, decision: SuggestionVerdict, of: { key: string; text: string; about?: SuggestionSubject }) => void;
+  // After a proposal was added with other values than it had: those are
+  // refused for the record that it made.
+  edited: (key: string, made: Made, was: Fields, now: Fields) => void;
   // The trust ladder: whether "Do this without asking" is offered for the
   // kind, taking it (the kind becomes Auto), and Auto dropping to Ask after
   // an Undo of something it applied. `last`: what the person last
@@ -416,6 +419,14 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       if (id) recordDecision(store, id, kind, decision, { key: of.key, text: of.text.slice(0, 500), ...(of.about ? { about: of.about } : {}) }, account);
     },
     off: { offer: (kinds) => (moved() ? null : offerOff(store, kinds)), take: (kind) => turnOff(store, kind) },
+    edited(key, made, was, now) {
+      const id = page.pageId();
+      const record = store.serverId(made.id);
+      const about = { title: was.title, ...(isLocal(record) ? {} : { record: `aquamarine/${made.type}-${record}` }) };
+      for (const [field, value] of Object.entries(was)) {
+        if (id && value && value !== now[field]) recordDecision(store, id, "change", "dismissed", { key, text: was.title ?? "", about, fields: { [field]: value }, of: made.type }, account);
+      }
+    },
     trust: {
       offer: (kind) => trustOffer(store, kind),
       shown: (kind) => markTrustOffered(store, kind),
@@ -426,7 +437,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     askLater: (pageId, items) => keepAskLater(store, store.serverId(pageId), items, sealed(), account),
     decisions() {
       const id = page.pageId();
-      return { note: id ? noteDecisions(store, id, account)() : [], people: dismissedPeople(store, account)() };
+      return { note: id ? noteDecisions(store, id, account)() : [], people: dismissedElsewhere(store, account)() };
     },
     saved(dismissed) {
       const id = page.pageId();
@@ -2874,17 +2885,24 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (same && linkWins(kind, sug.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, same: true, run: run(() => linkItem(() => linkTo(item.from, item.to, item.text, same.record), "link")) });
       const all = batchFor(item);
       if (all) actions.push({ label: `${all.summary}…`, batch: true, run: () => { setIndex(0); showBatch(all); const o = open(); if (menuEl && o) place(menuEl, o); } });
-      actions.push({ label: kind === "task" ? "Create task…" : "Create event…", card: kind, run: () => showCard({
+      const proposed = {
         kind,
         title: blank("title") ? "" : f.title || localTitle(item.from, item.to),
         when: kind === "event" ? (blank("starts_at") ? "" : f.starts_at || "") : tf.scheduled_at || tf.due_on || "",
-        end: kind === "event" && !blank("ends_at") ? f.ends_at || "" : "",
+        end: kind === "event" && !blank("ends_at") ? f.ends_at || "" : ""
+      };
+      actions.push({ label: kind === "task" ? "Create task…" : "Create event…", card: kind, run: () => showCard({
+        ...proposed,
         at: item.at,
         same,
         from: item.from,
         to: item.to,
         text: item.text,
-        done: (made) => { accepted(kind); accept(src, item.text, made, day); },
+        done: (made) => {
+          accepted(kind);
+          const now = accept(src, item.text, made, day);
+          if (now) src.edited(item.key, made, cardFields(proposed), now);
+        },
         linked
       }, sug.confidence) });
     } else {

@@ -258,6 +258,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/questions-about-you.md: the one question a day at most that the AI asks about the member, and where the answer is saved.
 - ai/memory-tidy-ups.md: the changes the AI suggests to the "Memory" note: repeated lines, and lines that a newer note contradicts.
 - ai/contradicting-notes.md: the change the AI suggests to a line of any other note that a newer note contradicts.
+- ai/corrections.md: what the member refused of the assistant's proposals, checked before the next one on every surface, and the rules made of it.
 - ai/facts.md: what lines in notes say about the member, a person or a project, found by rules, given by `about` always as unsure, and listed as "From your notes".
 - ai/ai-history.md: past conversations and their records.
 - ai/note-suggestions.md: records the AI proposes from note paragraphs, with blanks for what the text does not say.
@@ -423,6 +424,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/models-and-servers | drafted |
 | ai/questions-about-you | drafted |
 | ai/memory-tidy-ups | drafted |
+| ai/corrections | drafted |
 | ai/contradicting-notes | drafted |
 | ai/facts | drafted |
 | ai/ai-history | drafted |

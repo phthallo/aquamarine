@@ -29,7 +29,8 @@ use super::rule_passes::{REPLACE_LINE, replace_line};
 use super::suggestions::structured_counted;
 use super::workspace::versions::version_of;
 use super::{
-    agent, fact_doubts, fact_look, left_off, note_conflicts, old_instructions, toolbox, usage,
+    agent, corrections, fact_doubts, fact_look, left_off, note_conflicts, old_instructions,
+    toolbox, usage,
 };
 use crate::auth::hex;
 use crate::queue::{self, Failure, Job};
@@ -929,7 +930,7 @@ pub(super) async fn start(
     if !still_on(&mut tx, pass, member).await? {
         return Ok(None);
     }
-    let kept = fitting(&mut tx, pass, member, repeats).await?;
+    let (kept, left_out) = fitting(&mut tx, pass, member, repeats).await?;
     let mut run = None;
     if provider.is_some() || !kept.is_empty() {
         let id = Uuid::new_v4();
@@ -949,7 +950,11 @@ pub(super) async fn start(
         } else {
             "done"
         })
-        .bind((!kept.is_empty()).then_some(pass.found))
+        .bind((!kept.is_empty()).then(|| {
+            format!("{} {}", pass.found, corrections::left_out(left_out))
+                .trim_end()
+                .to_string()
+        }))
         .bind(now)
         .execute(&mut *tx)
         .await?;
@@ -985,16 +990,18 @@ pub(super) async fn finish(
     let (questions, found) = found
         .into_iter()
         .partition(|proposal| old_instructions::is_one(&proposal.memory));
-    let kept = fitting(&mut tx, pass, member, found).await?;
+    let (kept, left_out) = fitting(&mut tx, pass, member, found).await?;
     propose(&mut tx, member, run, &kept).await?;
     let reply = match (&error, kept.is_empty()) {
         (Some(_), _) => None,
         (None, true) => Some(pass.nothing),
         (None, false) => Some(pass.found),
     };
+    let left_out = corrections::left_out(left_out);
     // The reply is there already when the run has repeats.
     sqlx::query(
-        "UPDATE ai_runs SET status = $2, error = $3, reply = COALESCE(reply, $4), updated_at = $5 \
+        "UPDATE ai_runs SET status = $2, error = $3, \
+           reply = NULLIF(btrim(concat(COALESCE(reply, $4), ' ', $6::text)), ''), updated_at = $5 \
          WHERE id = $1",
     )
     .bind(run)
@@ -1002,6 +1009,7 @@ pub(super) async fn finish(
     .bind(&error)
     .bind(reply)
     .bind(time::now())
+    .bind(left_out)
     .execute(&mut *tx)
     .await?;
     ask_about(&mut tx, pass, member, questions).await?;
@@ -1074,32 +1082,48 @@ pub(super) async fn still_on(
     Ok(now.first().is_some_and(|member| on(member, pass)))
 }
 
-/// Those of `found` that still fit, as many as may wait.
+/// Those of `found` that still fit, as many as may wait, and how many of the
+/// others the member refused before.
 async fn fitting(
     conn: &mut PgConnection,
     pass: &Pass,
     member: &Member,
     found: Vec<Proposal>,
-) -> Result<Vec<Proposal>, ApiError> {
+) -> Result<(Vec<Proposal>, usize), ApiError> {
     let room = pass
         .most
         .saturating_sub(waiting(conn, pass, member.account, member.user).await?);
-    let mut kept = Vec::new();
+    let (mut kept, mut left_out) = (Vec::new(), 0);
     for proposal in found {
-        if kept.len() < room
-            && !stale(
-                conn,
-                member.account,
-                member.user,
-                &proposal.args,
-                &proposal.memory,
-            )
-            .await?
+        let (account, user) = (member.account, member.user);
+        if kept.len() == room
+            || stale(conn, account, user, &proposal.args, &proposal.memory).await?
         {
+            continue;
+        }
+        if refused_before(conn, member, &proposal).await? {
+            left_out += 1;
+        } else {
             kept.push(proposal);
         }
     }
-    Ok(kept)
+    Ok((kept, left_out))
+}
+
+/// Whether the member refused the same change of a line that something else
+/// proposed. An answer to a question is no refusal.
+async fn refused_before(
+    conn: &mut PgConnection,
+    member: &Member,
+    proposal: &Proposal,
+) -> Result<bool, ApiError> {
+    if asks(&proposal.memory) {
+        return Ok(false);
+    }
+    let tool = toolbox::workspace_tool(conn, member.account, REPLACE_LINE, false, true).await?;
+    let tool = tool.ok_or_else(ApiError::internal)?;
+    let by = (member.account, member.user);
+    corrections::was_refused(conn, by, (&tool, &proposal.args, "")).await
 }
 
 /// Where a line stands, for the words of its change: the nearest heading and

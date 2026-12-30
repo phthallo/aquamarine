@@ -5,6 +5,8 @@ pub mod api;
 pub mod browser_task;
 #[cfg(feature = "dates")]
 pub mod commitments;
+#[cfg(feature = "dates")]
+pub mod corrections;
 pub mod crypto;
 pub mod csv;
 #[cfg(feature = "dates")]

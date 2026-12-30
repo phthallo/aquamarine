@@ -159,6 +159,9 @@ function entry(store: Store, pageId: string, account = store.accountId ?? ""): E
   return e;
 }
 
+// After a refusal was taken back by its id.
+export const readAgain = () => void setRound((n) => n + 1);
+
 // The note's decisions, newest first.
 export function noteDecisions(store: Store, pageId: string, account?: string): Accessor<SuggestionDecision[]> {
   return () => entry(store, pageId, account).list();
@@ -174,19 +177,26 @@ export async function decisionsRead(store: Store, pageId: string): Promise<Sugge
 // A person with no entry in People, whose dismissal holds in every note.
 const isNewPerson = (d: SuggestionDecision) => d.kind === "person" && d.decision === "dismissed" && !!d.data?.about?.names?.length && !d.data.about.record;
 
-// The people not in People that were dismissed in any note, newest first:
-// such a dismissal holds in every note.
+// The people not in People that were dismissed in any note, and what was
+// refused on none, newest first: these hold in every note.
 const everywhere = new Map<string, Entry>();
 
 function peopleEntry(store: Store, key = store.accountId ?? ""): Entry {
   let e = everywhere.get(key);
   if (!e) everywhere.set(key, (e = newEntry("")));
-  if (key === (store.accountId ?? "")) read(store, e, () => store.api.get<SuggestionDecision[]>("/suggestion_decisions/people"), (list) => list.filter(isNewPerson));
+  if (key === (store.accountId ?? "")) read(store, e, () => store.api.get<SuggestionDecision[]>("/suggestion_decisions/people"), (list) => list.filter((d) => isNewPerson(d) || d.page_id === null));
   return e;
 }
 
-export function dismissedPeople(store: Store, account?: string): Accessor<SuggestionDecision[]> {
+export function dismissedElsewhere(store: Store, account?: string): Accessor<SuggestionDecision[]> {
   return () => peopleEntry(store, account).list();
+}
+
+// The same once the server's list is in, or can't be read.
+export async function elsewhereRead(store: Store): Promise<SuggestionDecision[]> {
+  const e = peopleEntry(store);
+  await e.reading;
+  return e.list();
 }
 
 type Data = NonNullable<SuggestionDecision["data"]>;
@@ -195,7 +205,7 @@ type Data = NonNullable<SuggestionDecision["data"]>;
 // Apart from a dismissal by hand, which capturing the words again must leave.
 export const UNDONE_LINE = "undone|task|";
 
-export function recordDecision(store: Store, pageId: string, kind: PolicyKind | "check" | "value", decision: SuggestionVerdict, data: Data, account?: string): SuggestionDecision {
+export function recordDecision(store: Store, pageId: string, kind: SuggestionDecision["kind"], decision: SuggestionVerdict, data: Data, account?: string): SuggestionDecision {
   const e = entry(store, pageId, account);
   // A line keeps one value row, changed in place, so editing a value again
   // and again does not add rows.

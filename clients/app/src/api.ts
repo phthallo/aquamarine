@@ -632,10 +632,11 @@ export class Api {
   }
   suggestionDecisions(pageId: string) { return this.get<SuggestionDecision[]>(`/pages/${pageId}/suggestion_decisions`); }
   // The device picks the id, which a sealed decision's ciphertext is bound to.
-  async createSuggestionDecision(pageId: string, row: Pick<SuggestionDecision, "id" | "kind" | "decision" | "data">) {
+  // Without a note, only one that is sealed.
+  async createSuggestionDecision(pageId: string | null, row: Pick<SuggestionDecision, "id" | "kind" | "decision" | "data">) {
     const { data, ...rest } = row;
     const body = this.sealing && (await this.sealing.encrypts("pages")) ? { ...rest, ...(await this.sealing.wrapped(row.id, data)) } : row;
-    return this.post<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions`, body);
+    return this.post<SuggestionDecision>(pageId ? `/pages/${pageId}/suggestion_decisions` : "/suggestion_decisions", body);
   }
   async updateSuggestionDecision(pageId: string, row: Pick<SuggestionDecision, "id" | "decision" | "data">) {
     const { data, decision } = row;
