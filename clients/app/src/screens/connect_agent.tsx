@@ -18,7 +18,7 @@ export function connectAgent(store: Store, channel: string, name: string) {
     codex: { code: `codex mcp add aquamarine --url ${address}\ncodex mcp login aquamarine`, copy: "Copy commands", then: "Choose Change when you sign in." },
     other: { code: address, copy: "Copy address", then: "Add it as an HTTP MCP server, sign in and choose Change." }
   };
-  const tell = `Read the Aquamarine channel "${name}" with channel_read (channel: "${channel}"), then keep calling channel_wait. Answer messages that name you with channel_post, and use the same session name in every call.`;
+  const tell = `Read the Aquamarine channel "${name}" with channel_read (channel: "${channel}"), then call channel_wait with command: true and run the command it gives you in the background. When it ends, read what it printed and run it again. If aq isn't installed, keep calling channel_wait without command instead. Answer messages that name you with channel_post, and use the same session name in every call.`;
   const [app, setApp] = createSignal<App>("claude-code");
   const step = () => steps[app()];
   return openDialog((close) => (

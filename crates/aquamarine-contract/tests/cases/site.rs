@@ -96,6 +96,7 @@ const DOCS: &[&str] = &[
     "/docs/api",
     "/docs/mcp",
     "/docs/publishing",
+    "/docs/install",
     "/docs/self-hosting",
     "/docs/extension-quickstart",
     "/docs/extensions",

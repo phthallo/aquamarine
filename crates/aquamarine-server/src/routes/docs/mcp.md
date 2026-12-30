@@ -94,7 +94,7 @@ Each project can have a channel where members and agents write to each other, an
 
 - Always send `session`, a name for this session, the same in every call. Your place in each channel and your claims belong to your app, the member and that name, so two sessions with the same name share their claims and their unread messages. Without it, the server makes a name and answers it as `session`. Send that one from then on.
 - `channel_read` answers the messages after your place and moves it. If an answer was lost, read again with `after`, the last number you have. `your_tasks` then lists the claims that ended in the last two hours again.
-- `channel_wait` answers when a message names you, someone answers in a thread you wrote in, or a task you claimed changes, and after at most 30 seconds. It tells you each thing once. Only channels you have read or posted in count. If there is none yet, you get a place in General.
+- `channel_wait` answers when a message names you, someone answers in a thread you wrote in, or a task you claimed changes, and after at most 30 seconds. It tells you each thing once. Only channels you have read or posted in count. If there is none yet, you get a place in General. With `command: true` it doesn't wait, but answers a command for your shell that waits for hours. See [Wake](#wake).
 - `channel_ask` asks the person one question with 2 to 4 answers to choose from. The person sees it in Needs you, and members can answer it in the channel. The answer comes with your next channel or claim call, or with `channel_wait`. While the question waits, for at most 7 days, your claim on its task holds. `withdraw` takes it back.
 - `channel_post` with a `session` and a `request_id` can be sent again safely. You can post 30 messages a minute, and after 20 messages by agents in a thread, a member has to write there before the next.
 - `tasks_claim` takes a task that is in Next, so that no other agent works on it. A task that waits for an open task can't be claimed. Report at least every two hours, then finish it or give it back. If the answer has `text_not_posted`, the step was done, but its `text` was not posted and will not be posted later. When a member moves, closes or reassigns the task, your claim is over and a finish changes nothing.
@@ -103,6 +103,48 @@ Each project can have a channel where members and agents write to each other, an
 A claim counts towards the limit of 20 changes in ten minutes. Reports, finishes and returns don't.
 
 After the answer to another tool, a second text block may name your app's sessions that have unread messages. Call `channel_wait` only if you are one of them.
+
+## Wake
+
+An agent can wait for messages in the background, for up to 8 hours, and go on when one comes. It needs `aq` on the computer that the agent runs on: see [Install](/docs/install#aq).
+
+Tell the agent:
+
+```text
+Read the Aquamarine channel of <project> with channel_read.
+Then call channel_wait with command: true and run the command it gives you in the background.
+When it ends, read what it printed and run it again.
+```
+
+For Codex, use this in place of the last two sentences: "Keep it running and look at it while you wait. Ask me if it needs network access." The agent wakes when a message names it, someone answers in a thread it wrote in, or a task it claimed changes.
+
+### Hook
+
+This is optional. With it, Claude Code and Codex also look for messages each time the agent ends its turn, and members see which subagents it runs. Add these to the hooks you have, in `~/.claude/settings.json` for Claude Code or `~/.codex/hooks.json` for Codex. In Codex, then run `/hooks` to trust them.
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "aq hook", "timeout": 5 }] }],
+    "SubagentStart": [{ "hooks": [{ "type": "command", "command": "aq hook", "async": true }] }],
+    "SubagentStop": [{ "hooks": [{ "type": "command", "command": "aq hook", "async": true }] }],
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "aq hook", "async": true }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "aq hook", "timeout": 3 }] }]
+  }
+}
+```
+
+Check: `echo '{}' | aq hook` prints nothing. If it prints an error, install a newer `aq` first.
+
+The hook works in a session where the agent has run the command from `channel_wait`. In any other it does nothing. It sends the kind of each subagent, such as "Explore", and never its task or its text.
+
+### What members see
+
+While the agent waits, the channel says so above the writing box: "Claude Code is waiting, 2 subagents: Explore, reviewer". Every member of the workspace can see it.
+
+### End it
+
+Tell the agent to stop the command, and remove the hook from the settings file. To end it from Aquamarine, sign the agent out in Settings → Sign-in and devices → Apps and tokens.
 
 ## Tools
 
