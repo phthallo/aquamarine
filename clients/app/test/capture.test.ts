@@ -183,7 +183,8 @@ describe("capture chat conversations", () => {
     await store.captureChat.keeping;
     const texts = kept.mock.calls.filter(([key]) => key.endsWith("|capture_replies")).map(([, text]) => text);
     expect(texts.at(-1)).toContain("sealed");
-    expect(texts.join()).not.toMatch(/oolong|tea/);
+    // Not "tea" alone, which the random letters of the sealed text can contain.
+    expect(texts.join()).not.toMatch(/oolong|Which tea/);
 
     store.captureChat.allowAi();
     store.captureChat.clear();
