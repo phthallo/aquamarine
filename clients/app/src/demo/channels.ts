@@ -1,8 +1,8 @@
 // The demo's channels: General and one for each project, with what a member and
 // three agents would have written and the tasks the agents have. Answers as
 // routes/channels.rs does.
-import type { Answer, Author, Message, Question, TaskChange } from "../channels";
-import type { Claim } from "../claims";
+import type { Answer, Author, Brief, Message, Question, TaskChange } from "../channels";
+import type { Claim, Given } from "../claims";
 import { isClosed } from "../task_status";
 import type { Project, Task } from "../types";
 
@@ -10,14 +10,18 @@ type Kept = Omit<Message, "replies" | "last_reply_at" | "task" | "question"> & {
 // What the server keeps of a question. `due`: the task's when it was asked.
 type Asked = Pick<Question, "text" | "reason" | "choices" | "suggested" | "standing" | "blocked" | "state" | "version"> & { due?: string | null; answer?: Answer | null; given?: boolean };
 // `last`: the last number given, also to an answer that was undone.
-export interface DemoChannel { on: boolean; read_to: number; messages: Kept[]; last: number }
+// `lead`: the app that is the orchestrator.
+export interface DemoChannel { on: boolean; read_to: number; messages: Kept[]; last: number; lead?: { client: string | null; version: number } }
 type Taken = Omit<Claim, "report">;
-interface State { tasks: Task[]; projects: Project[]; channels: Record<string, DemoChannel>; claims: Taken[] }
+interface State { tasks: Task[]; projects: Project[]; channels: Record<string, DemoChannel>; claims: Taken[]; given?: Given[]; lead?: string | null }
 
 const YOU = "demo-user";
 const MARA: Author = { kind: "member", name: "Mara", user_id: "demo-mara" };
 const agent = (name: string): Author => ({ kind: "agent", name, member: "You", user_id: YOU });
 const [CLAUDE, CODEX, GEMINI] = ["Claude Code", "Codex", "Gemini CLI"].map(agent) as [Author, Author, Author];
+const OWN = [CLAUDE, CODEX, GEMINI];
+const outside = (client: string) => ({ user_id: YOU, client, name: client, member: "You" });
+const chosen = (client: string | null | undefined) => (client ? { ...outside(client), signed_in: true } : null);
 const AQUAMARINE: Author = { kind: "agent", name: "Aquamarine", user_id: "demo-agent" };
 const CLAIM_MS = 2 * 3_600_000;
 const PAGE = 50;
@@ -35,6 +39,7 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
   const form = add("Build the sign-up form", 2);
   const mail = add("Write the confirmation email", 2);
   const sponsors = add("Write the sponsor page", 2);
+  const shifts = add("Plan the volunteer shifts", 1);
   add("Try the form with a screen reader", 1, { blocked_by: [form] });
   add("Add a map of the venue", 0);
 
@@ -43,6 +48,8 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
     ({ id: id(), number: 0, author, text, thread, task_id: thread, mentions, at: before(minutes) });
   const asked = (minutes: number, author: Author, thread: string | null, asks: Pick<Asked, "text" | "reason" | "choices"> & Partial<Asked>): Kept =>
     ({ ...said(minutes, author, `${asks.text}\n\n${asks.reason}\n\n${asks.choices.map((c, n) => `${n + 1}. ${c}`).join("\n")}`, thread), asked: { suggested: 0, standing: null, blocked: false, state: "waiting", version: 1, due: null, ...asks } });
+  const gave = (minutes: number, author: Author, task: string, brief: Brief): Kept =>
+    ({ ...said(minutes, author, `@${brief.agent}\n\n${Object.values(brief).slice(1).join("\n\n")}`, task, [brief.agent]), brief });
   const channel = (on: boolean, messages: Kept[], read_to = messages.length): DemoChannel => ({ on, read_to, last: messages.length, messages: messages.map((m, n) => ({ ...m, number: n + 1 })) });
   state.channels = {
     general: channel(true, [said(130, AQUAMARINE, "Try the form with a screen reader is in Next and has no due date.")], 0),
@@ -55,12 +62,19 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
         text: "What should the sponsor page show while the bakery’s logo is missing?", reason: "Their designer sends it on Friday, and the page has to be live by Thursday.",
         choices: ["The bakery’s name as text", "Nothing until the logo is here"], blocked: true, standing: { text: "The page is ready but for one logo.", done: ["Layout", "Four logos"], left: ["The bakery’s logo"] }
       }),
+      gave(31, CLAUDE, shifts, {
+        agent: CODEX.name, goal: "A list of shifts for Saturday, with two volunteers at the door and one at the food table at all times.",
+        settled: "Doors open at 9:00 and close at 22:00. A shift is three hours. Mara takes the first one at the door.",
+        check: "Every hour from 9:00 to 22:00 has three names, and nobody has two shifts in a row.", stop: "Ask before you write to a volunteer."
+      }),
       said(25, CODEX, "I sent test emails to three mail apps. Outlook shows the date on two lines, and I’m fixing that next.\n\n| Mail app | Result |\n|---|---|\n| Gmail | Fine |\n| Apple Mail | Fine |\n| Outlook | Date wraps |", mail)
     ])
   };
   const took = (task_id: string, who: Author, minutes: number): Taken => ({
     task_id, agent: who.name, member: who.member!, user_id: YOU, reported_at: before(minutes), until: new Date(Date.now() - minutes * 60_000 + CLAIM_MS).toISOString()
   });
+  state.channels[project]!.lead = { client: CLAUDE.name, version: 1 };
+  state.given = [{ task_id: shifts, agent: CODEX.name, member: CODEX.member!, user_id: YOU, state: "given", checker: CLAUDE.name }];
   state.claims = [took(form, CLAUDE, 56), took(mail, CODEX, 25), took(sponsors, GEMINI, 38)];
 }
 
@@ -89,7 +103,12 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
     // As the server's triggers do, a task that left Doing ends its claim.
     s.claims = s.claims.filter((c) => s.tasks.some((t) => t.id === c.task_id && !isClosed(t) && t.board_column === 2 && !t.assignee_id));
     const all = Object.values(s.channels).flatMap((c) => c.messages);
-    return ok(s.claims.map((c): Claim => ({ ...c, report: all.filter((m) => m.thread === c.task_id && m.author.name === c.agent).map((m) => m.asked?.text ?? m.text).at(-1) ?? null })));
+    const given = (s.given ?? []).filter((g) => s.tasks.some((t) => t.id === g.task_id && !isClosed(t)));
+    return ok([...given, ...s.claims.map((c): Claim => ({ ...c, report: all.filter((m) => m.thread === c.task_id && m.author.name === c.agent).map((m) => m.asked?.text ?? m.text).at(-1) ?? null }))]);
+  }
+  if (key === "orchestrator") {
+    if (method === "PUT") s.lead = body.agent?.client ?? null;
+    return ok({ agent: chosen(s.lead), agents: OWN.map((a) => outside(a.name)) });
   }
   const question = (key: string, m: Kept): Question => {
     const { due: _, given, answer = null, ...asks } = m.asked!;
@@ -123,6 +142,11 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
   }
   const project = s.projects.find((p) => p.id === key);
   if (key !== "general" && !project) return refuse(404, "Not found");
+  if (method === "PUT" && part === "orchestrator") {
+    const lead = { client: body.agent?.client ?? null, version: (held(key).lead?.version ?? 0) + 1 };
+    s.channels[key] = { ...held(key), lead };
+    return ok({ agent: chosen(lead.client), picked: true, version: lead.version });
+  }
   if (method === "PUT") {
     s.channels[key] = { ...held(key), on: !!body.on };
     return ok(listed(key, project));
@@ -131,8 +155,10 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
   if (!channel.on) return refuse(422, "This project's channel is off. A member can turn it on in Aquamarine.");
   const { messages } = channel;
   if (part === "people") {
-    const recent = [...messages].reverse().map((m) => m.author).filter((a, n, all) => all.findIndex((b) => b.name === a.name) === n);
-    return ok({ mention: [MARA, CLAUDE, CODEX, GEMINI].map((a) => ({ name: a.name, user_id: a.user_id, member: a.member ?? null })), recent,
+    const recent = [...messages].reverse().map((m) => m.author).filter((a, n, all) => all.findIndex((b) => b.name === a.name) === n)
+      .map((a) => (a.kind === "agent" ? { ...a, at: messages.filter((m) => m.author.name === a.name).at(-1)!.at } : a));
+    const lead = channel.lead ?? { client: s.lead, version: 0 };
+    return ok({ orchestrator: { agent: chosen(lead.client), picked: !!channel.lead, version: lead.version }, mention: [MARA, CLAUDE, CODEX, GEMINI].map((a) => ({ name: a.name, user_id: a.user_id, member: a.member ?? null })), recent,
       waiting: key === "general" ? [] : [{ name: CLAUDE.name, member: CLAUDE.member!, user_id: YOU, subagents: ["Explore", "reviewer"] }] });
   }
   if (part === "read") {
