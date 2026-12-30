@@ -24,7 +24,13 @@
 .page-bar > :last-child { justify-self: end; }
 .page-bar-count { font-size: var(--text-base); text-align: center; }
 .page-bar > :last-child { margin-right: var(--ai-pill-room, 0px); }
-.scroll-page-bar { flex: none; padding: 8px 16px; background: var(--bg); }
+.scroll-page-bar { flex: none; padding: 8px 16px; background: var(--bg); container-type: inline-size; }
+/* No room for the words beside the count: the arrows keep their names. */
+.page-bar-count { white-space: nowrap; }
+@container (width < 360px) { .scroll-page-bar > button { min-width: var(--btn-h); padding: 0; gap: 0; font-size: 0; } }
+/* A sheet or dialog over the page: the page can't be turned under it. */
+.app:has(> .today-tray.docked) .scroll-page-bar { display: none; }
+body:has(.app > .today-tray.docked, [role="alertdialog"], [role="dialog"]:not([data-popover-content])) .app .page-bar { visibility: hidden; }
 /* Paged: the bar sits at the bottom of the pane and nothing scrolls. */
 .note-gallery.paged { min-height: 0; }
 .note-gallery.paged .page-bar { margin-top: auto; }
