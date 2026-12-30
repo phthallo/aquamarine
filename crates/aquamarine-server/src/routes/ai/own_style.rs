@@ -173,8 +173,17 @@ impl Styles {
             }
             Some(_) => {
                 let same = |h: &Held| h.of == of && h.thread == place.thread;
-                let at = (self.held.iter().position(same))
-                    .or_else(|| self.held.iter().position(|h| h.of == of));
+                // The model can add the thread or leave it out. A reply in
+                // another thread is another draft.
+                let moved = |h: &Held| {
+                    let none =
+                        |thread: &Option<String>| thread.as_deref().is_none_or(str::is_empty);
+                    h.of == of
+                        && h.call.name == call.name
+                        && (none(&h.thread) || none(&place.thread))
+                };
+                let at =
+                    (self.held.iter().position(same)).or_else(|| self.held.iter().position(moved));
                 if let Some(at) = at {
                     self.held.remove(at);
                 }

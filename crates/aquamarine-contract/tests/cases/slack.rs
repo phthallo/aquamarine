@@ -25,6 +25,7 @@ pub const CASES: &[Case] = &[
     case("slack/earlier-reply-sources", earlier_reply_sources),
     case("slack/reply-in-own-style", own_style),
     case("slack/names-shown", names_shown),
+    case("slack/held-drafts-kept", held_drafts_kept),
 ];
 
 const DRAFT: &str = "Friday works.";
@@ -36,10 +37,10 @@ const FOUND: &str = "Budget is forty thousand";
 
 /// What the stand-in answers its next calls with.
 #[derive(Default)]
-struct Answers {
+pub(super) struct Answers {
     newer: bool,
     /// Answers a search with messages of the member and of someone else.
-    own: bool,
+    pub(super) own: bool,
     /// Closes the connection on a send without an answer.
     drop_sends: bool,
     /// Answers a send with an error.
@@ -50,7 +51,7 @@ struct Answers {
 
 pub(super) struct Slack {
     port: u16,
-    answers: Arc<Mutex<Answers>>,
+    pub(super) answers: Arc<Mutex<Answers>>,
     requests: Arc<Mutex<Vec<Delivery>>>,
     stop: Arc<AtomicBool>,
     listener: Option<std::thread::JoinHandle<()>>,
@@ -590,7 +591,7 @@ fn old_text_emptied(env: &Env) -> Outcome {
 }
 
 /// Signs the connection in as U0ME and lets runs use `tools`.
-fn signed_in(ws: &Workspace, server: Uuid, tools: &Value) -> Outcome {
+pub(super) fn signed_in(ws: &Workspace, server: Uuid, tools: &Value) -> Outcome {
     // The server encrypts the header's value as it does the tokens.
     ws.patch(
         &format!("/ai/servers/{server}"),
@@ -693,6 +694,58 @@ fn own_style(env: &Env) -> Outcome {
         }
     }
     Ok(())
+}
+
+/// A draft for another thread takes the place of no draft that is held. Where
+/// nothing is sent after a read, no examples are read, as they would stop it.
+fn held_drafts_kept(env: &Env) -> Outcome {
+    for blocked in [false, true] {
+        let slack = Slack::start()?;
+        slack.answers.lock().unwrap().own = true;
+        let ws = enabled(env)?;
+        let server = slack.connect(&ws)?;
+        signed_in(&ws, server, &json!(["slack_search_public"]))?;
+        if blocked {
+            let preferences = json!({ "ai_after_outside_send": "block" });
+            ws.patch("/me", json!({ "preferences": preferences }))?
+                .ok()?;
+        }
+        let name = send_tool(server);
+        let _model = Model::start(&ws, move |at, _| {
+            let send = |thread: &str, text: &str| {
+                let arguments =
+                    json!({ "channel_id": "C0STUDIO", "thread_ts": thread, "message": text });
+                vec![(name.clone(), arguments)]
+            };
+            match at {
+                0 => vec![("find_tools".into(), json!({ "query": "slack message" }))],
+                1 => send(TS, "Yes, Priya."),
+                2 => send("1766350001.000100", "nah"),
+                _ => Vec::new(),
+            }
+        })?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "Answer Slack." }))?;
+        let id = started.at("/id").as_str().ok_or("no run id")?.to_string();
+        let mut drafts: Vec<String> = finished(&ws, &id)?
+            .pluck("/actions", "reply")
+            .iter()
+            .map(|reply| reply["text"].as_str().unwrap_or_default().to_string())
+            .collect();
+        drafts.sort();
+        if drafts != ["Yes, Priya.", "nah"] {
+            return Err(format!("blocked {blocked}: the drafts are {drafts:?}"));
+        }
+        if blocked != slack.called("slack_search_public").is_empty() {
+            return Err(format!("blocked {blocked}: the wrong searches were made"));
+        }
+    }
+    Ok(())
+}
+
+/// The name a run calls the tool by that sends.
+pub(super) fn send_tool(server: Uuid) -> String {
+    let short: String = server.simple().to_string().chars().take(4).collect();
+    format!("slack_{short}__slack_send_message")
 }
 
 /// The card has the thread's names at once, and with `names` those people
