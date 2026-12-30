@@ -459,6 +459,34 @@ describe("sync", () => {
     expect(storage.getItem("refreshed_at:https://s|a1")).toBeNull();
   });
 
+  it("keeps the text of each opened note on this device, written once for a run of them, and the last opened when not all fit", async () => {
+    const note = (id) => ({ id, title: id, body: `${id} ${"x".repeat(200_000)}`, updated_at: "2026-11-01T10:00:00Z", tags: [], links: [] });
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const server = fakeServer({ pages: ["p1", "p2", "p3"].map(note) });
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    await store.saveNow();
+    let writes = 0;
+    const setItem = storage.setItem;
+    let room = Infinity;
+    storage.setItem = (k, v) => {
+      if (k.startsWith("snapshot:")) {
+        if (v.length > room) throw new DOMException("full", "QuotaExceededError");
+        writes++;
+      }
+      setItem(k, v);
+    };
+    const kept = () => JSON.parse(storage.getItem("snapshot:https://s|a1")).pages.filter((p) => p.body).map((p) => p.id).sort();
+    for (const id of ["p3", "p1"]) await store.loadPage(id);
+    await vi.waitFor(() => expect(kept()).toEqual(["p1", "p3"]), { timeout: 5000 });
+    expect(writes).toBe(1);
+    room = 450_000;
+    await store.loadPage("p2");
+    await vi.waitFor(() => expect(kept()).toEqual(["p2"]), { timeout: 5000 });
+    expect(storage.getItem("refreshed_at:https://s|a1")).not.toBeNull();
+    store.stop();
+  });
+
   it("starts from what an earlier version kept: one offline copy, one outbox and its count", async () => {
     for (const full of [false, true]) {
       const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Plan", updated_at: "2026-11-01T10:00:00Z" }] });

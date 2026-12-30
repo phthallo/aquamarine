@@ -66,6 +66,22 @@ async function twoTabs() {
   return { server, storage, a, b };
 }
 
+describe("the copy on this device", () => {
+  it("keeps the text of a note that only the other tab opened", async () => {
+    const { server, storage, a, b } = await twoTabs();
+    server.change("Page", { id: "p9", title: "Trip", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
+    server.state.pages.push({ id: "p9", title: "Trip", body: "Pack the tent", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
+    await Promise.all([a.sync(), b.sync()]);
+    await a.loadPage("p9");
+    await a.saveNow();
+    b.createTask({ title: "Buy milk" });
+    await b.saveNow();
+    const copy = JSON.parse(storage.getItem("snapshot:https://s|a1")!);
+    expect(copy.pages.find((p: { id: string }) => p.id === "p9").body).toBe("Pack the tent");
+    expect(copy.tasks.map((t: { title: string }) => t.title)).toContain("Buy milk");
+  });
+});
+
 const made = (server: ReturnType<typeof fakeServer>, title: string) => server.state.tasks.filter((t: { title: string }) => t.title === title);
 
 describe("two tabs", () => {
