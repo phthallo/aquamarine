@@ -1723,10 +1723,15 @@ The queue:
   Attempts: webhooks 4; provider pushes, push notifications and the retry of
   a workflow run 5; sign-in codes, invitation mails, the count of a workflow's
   notifications and the turns of a browser task 3; the rest 1.
-- On SIGTERM or ctrl-c the server stops claiming, waits up to 10 seconds for
+- On SIGTERM or ctrl-c the server stops claiming, waits up to 8 seconds for
   running jobs, and releases the rest without spending an attempt, except
   `Ai::RunJob`, which it fails along with its run. When the database refuses
   that, the job keeps its claim and is failed like that of a dead server.
+  Meanwhile it goes on answering requests, for up to 8 seconds while a
+  request waits for its answer, and in production for at least 3 seconds
+  after SIGTERM, since a proxy sends to the old server for a moment during a
+  deploy. Then it closes its
+  port and ends once the requests it has are answered.
 - Recurring slots are checked every 10 seconds. Each slot runs once across
   processes (`queue_recurring_runs`), and a slot missed while the server was
   down is not run later. Production runs all four tasks; development runs
@@ -2922,7 +2927,7 @@ one-connection pool, reads them and passes them to the open streams; a run's
 reply is read from `ai_runs` only for a member with a stream that takes run
 text. After the listener's connection drops it connects again and every
 stream gets `missed`. Streams end on SIGTERM and ctrl-c like
-`/live_reload`, and send `x-accel-buffering: no`.
+`/live_reload`, new ones get 503 from then on, and all send `x-accel-buffering: no`.
 
 - [x] GET /api/v1/live (`text/event-stream`; `ready` `{working}`, whether this session gets `working` events; `working` `{}` for a full token when what `/working` answers its member changed (triggers in migrations `20261222190000` and `20261225093000`); `needs` `{}` for a full token when its member put a card of Needs you off or took that back; `changes` `{cursor, types}` filtered by the token's read scopes, `run` `{id, status, error, actions, step, at, text}` for a full token whose user has AI on, where `step` is what the run is doing now or null (`routes/ai/step.rs`) and `text` is the reply from UTF-16 offset `at`, and `missed`; a comment every 15 s; ends after 5 min; 4 streams per session (429), 200 per process (503))
 - [x] POST /api/v1/ai/runs with a `local` provider: 422 outside the app's own session; otherwise no job is queued and the answer has `device_loop` (`agent::device_offer` plus `run_id`)

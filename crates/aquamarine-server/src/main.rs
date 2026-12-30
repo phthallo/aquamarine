@@ -1,10 +1,15 @@
 use std::net::SocketAddr;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use aquamarine_server::{
-    Config, app, check, meaning, migrate, queue, sweep_files, warn_of_private_hosts,
-    warn_of_push_settings,
+    Config, app, check, close_streams, meaning, migrate, production, queue, sweep_files,
+    warn_of_private_hosts, warn_of_push_settings,
 };
+use axum::extract::Request;
+use axum::middleware::{Next, from_fn};
+use axum::response::Response;
 use sqlx::Executor;
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -69,26 +74,61 @@ async fn run() -> Result<(), String> {
     sweep_files(pool.clone(), config.files.clone());
     meaning::start(pool.clone(), config.meaning);
     tracing::info!(address = %config.bind, "listening");
-    let served = axum::serve(
+    let site = app(pool, config.at_rest, config.files).layer(from_fn(count));
+    axum::serve(
         listener,
-        app(pool, config.at_rest, config.files).into_make_service_with_connect_info::<SocketAddr>(),
+        site.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        use tokio::signal::unix::{SignalKind, signal};
-        match signal(SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = terminate.recv() => {}
-                }
-            }
-            Err(_) => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
+    .with_graceful_shutdown(async move {
+        let linger = stop_signal().await;
+        let asked = Instant::now();
+        close_streams();
+        // The jobs stop first: a request that takes long must not keep them
+        // from being released before the host kills the process.
+        tokio::join!(worker.stop(), tokio::time::sleep(linger));
+        while IN_FLIGHT.load(Ordering::Relaxed) > 0 && asked.elapsed() < queue::STOP_GRACE {
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await
-    .map_err(|e| e.to_string());
-    worker.stop().await;
-    served
+    .map_err(|e| e.to_string())
+}
+
+/// How long the server goes on answering after SIGTERM: during a deploy the
+/// proxy sends requests to the old server for a moment after the new one runs.
+const LINGER: Duration = Duration::from_secs(3);
+
+/// Waits for the signal to stop, and answers how long to linger after it:
+/// not after ctrl-c, which a person presses, nor outside production, where
+/// no proxy is in front and a restart or a test waits for the end.
+async fn stop_signal() -> Duration {
+    use tokio::signal::unix::{SignalKind, signal};
+    if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => if production() { return LINGER },
+        }
+    } else {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+    Duration::ZERO
+}
+
+/// The requests whose answer has not started. While there are some, the port
+/// stays open, so that others sent meanwhile are not refused.
+static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+/// Counted until dropped, also when the client goes away.
+struct Counted;
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        IN_FLIGHT.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+async fn count(request: Request, next: Next) -> Response {
+    IN_FLIGHT.fetch_add(1, Ordering::Relaxed);
+    let _counted = Counted;
+    next.run(request).await
 }
