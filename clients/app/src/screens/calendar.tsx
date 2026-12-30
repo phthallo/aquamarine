@@ -28,7 +28,7 @@ import { isClosed, isWontDo } from "../task_status";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
 import { RepeatField } from "./repeat_field";
-import { firstMeeting, formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, startingOn, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
+import { firstMeeting, formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, shiftDay, startingOn, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { focusOnOpen, grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
@@ -1598,11 +1598,22 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (showMove()) return false;
     const a = plain && !external() ? changes() : attrs();
     const note = toMake() && refs().includes(coreRef("note", toMake()!.id)) ? toMake()! : null;
-    const makeNote = () => note?.make(savedTitle(), startDay());
+    const others = note ? { ...a, record_refs: refs().filter((ref) => ref !== coreRef("note", note.id)) } : a;
+    const makeNote = (_on: string, day = startDay()) => note?.make(savedTitle(), day);
+    // The notes are for one occurrence of the repeating event `id`: the one on
+    // the form's day, or else the next that its rule has.
+    const noteOnOne = (id: string, event: Partial<CalendarEvent>) => {
+      const series = { ...event, id, series_starts_at: event.starts_at, series_ends_at: event.ends_at } as CalendarEvent;
+      const day = (one: CalendarEvent) => occurrenceDate(one, props.store.timezone);
+      const next = (days: number) => occurrencesIn(series, startDay(), shiftDay(startDay(), days), props.store.timezone).find((one) => day(one) >= startDay());
+      const one = next(14) ?? next(400);
+      if (one) applySeries(props.store, id, seriesChange(one, { record_refs: refs() }, "one", props.store.timezone), note!.event);
+      else props.store.updateEvent(id, { record_refs: refs() });
+      makeNote(one ? note!.event : id, one && day(one));
+    };
     if (existing && wasRepeating) {
       // A changed rule cannot apply to one occurrence.
       const changedRule = ruleText() !== formatRule(parseRule(existing.recurrence)!);
-      const others = note ? { ...a, record_refs: refs().filter((ref) => ref !== coreRef("note", note.id)) } : a;
       // New meeting notes are for this occurrence, so they alone ask nothing.
       const scope = note && JSON.stringify([others, ruleText()]) === openedAs ? "one" : await choose("Save repeating event", [...(changedRule ? [] : [ONE]), FOLLOWING, ALL], { action: "Save" });
       if (!scope) { setStatus(""); return false; }
@@ -1612,28 +1623,22 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         ? (await changedOccurrences(props.store, existing.id)).filter((e) => (e.original_date || "") >= occurrenceDate(existing, props.store.timezone))
         : [];
       if (moved()) { setStatus(""); return false; }
-      makeNote();
       const whole = note && (scope === "one" || !ruleText()) ? a : others;
       const writes = seriesChange(existing, changedRule ? { ...whole, recurrence: ruleText() } : whole, scope, props.store.timezone);
       const made = applySeries(props.store, existing.id, writes, scope === "one" ? note?.event : undefined);
       if (made) for (const one of later) props.store.updateEvent(one.id, { series_id: made });
-      if (whole !== a) {
-        // The change is for more occurrences than the notes are.
-        const now = { ...existing, ...(writes.create ?? writes.update) };
-        const occurrence: CalendarEvent = { ...now, id: made ?? existing.id, series_starts_at: now.starts_at, series_ends_at: now.ends_at, starts_at: a.starts_at!, ends_at: a.ends_at! };
-        applySeries(props.store, occurrence.id, seriesChange(occurrence, { record_refs: refs() }, "one", props.store.timezone), note!.event);
-      }
+      if (whole === a) makeNote(made ?? existing.id);
+      else noteOnOne(made ?? existing.id, { ...existing, ...(writes.create ?? writes.update) });
     } else if (plain) {
-      makeNote();
       if (Object.keys(a).length) props.store.updateEvent(existing!.id, a, existing);
-    } else if (existing) {
-      makeNote();
-      props.store.updateEvent(existing.id, withRule(a, repeat()));
+      makeNote(existing!.id);
     } else {
-      makeNote();
-      // Outside the optional call, whose arguments are skipped without a callback.
-      const id = props.store.createEvent(withRule(a, repeat()));
-      props.options.onCreated?.("event", id);
+      const whole = withRule(note && repeat() ? others : a, repeat());
+      if (existing) props.store.updateEvent(existing.id, whole);
+      const id = existing?.id ?? props.store.createEvent(whole);
+      if (note && repeat()) noteOnOne(id, { ...existing, ...whole });
+      else makeNote(id);
+      if (!existing) props.options.onCreated?.("event", id);
     }
     props.options.onSaved?.(a);
     props.onClose(true);

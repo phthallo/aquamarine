@@ -877,6 +877,33 @@ describe("repeating events", () => {
     store.stop();
   });
 
+  // The notes in `server`, and the event that links each.
+  const meetingNotes = (server: ReturnType<typeof fakeServer>) => server.state.pages
+    .filter((p: { kind: string; title: string }) => p.kind === "page" && p.title.startsWith("CS101"))
+    .map((p: { id: string; title: string }) => [p.title, server.state.events.filter((e: CalendarEvent) => e.record_refs?.includes(`aquamarine/note-${p.id}`)).map((e: CalendarEvent) => e.original_date)]);
+  const addNotes = async () => {
+    button(".event-editor .te-add", "Meeting notes").click();
+    await vi.waitFor(() => expect(document.querySelector("#event-meeting")).not.toBeNull());
+  };
+
+  it.each([
+    ["has another day", "", "CS101 every friday", "2026-11-13"],
+    ["is new", null, "CS101 every tuesday", "2026-11-10"]
+  ])("puts the meeting notes on one class of a rule that %s", async (_, was, words, day) => {
+    const { server, store, closed } = await open(was === null ? { ...tenth, recurrence: null, series_starts_at: undefined, series_ends_at: undefined } : tenth);
+    await addNotes();
+    type("event-title", words);
+    await vi.waitFor(() => expect(document.querySelector(".event-editor")!.textContent).toContain("Saved as"));
+    button(".event-editor", "Save").click();
+    if (was !== null) await pick("All events");
+    await closed;
+    await store.flush();
+    expect(server.state.events[0].excluded_dates).toContain(day);
+    expect(server.state.events.slice(2).map((e: CalendarEvent) => e.original_date)).toEqual([day]);
+    expect(meetingNotes(server)).toEqual([[expect.any(String), [day]]]);
+    store.stop();
+  });
+
   it("gives meeting notes made again after a delete another id", async () => {
     const { meetingNote } = await import("../src/meeting_notes");
     const { store, closed } = await open(tenth);
