@@ -62,8 +62,8 @@ const ASKED: &str = "The person sees this in Needs you. Go on with work that doe
 const ASKED_FIRST: &str = "The agent that gave you this task gets the question first, and the \
      person after 10 minutes. Go on with work that doesn't depend on it. The answer comes with \
      your next channel or claim call, or with channel_wait. No answer is not a yes.";
-/// The one choice of a plan.
-const APPROVED: &str = "Approved";
+/// The one choice of a plan, beside the whole plan.
+const APPROVED: &str = "Approved for this step only";
 const NOT_YOURS: &str = "Nothing was withdrawn. You have no waiting question with this id.";
 const UNREADABLE: &str = "Nothing was asked. You may not read channels, so the answer could not \
      reach you. Ask the member to let you read tasks.";
