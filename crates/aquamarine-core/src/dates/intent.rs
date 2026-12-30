@@ -450,6 +450,11 @@ fn unsure(part: &str, s: &Settings) -> bool {
     });
     static CAPITAL: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\s+\p{Lu}").expect("a valid pattern"));
+    // "Lunch Friday With Sam" names no one.
+    static JOIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\s+(?:with|at|in|on|for|by|and|from|to|morning|afternoon|evening|night|noon|am|pm|eod)\b")
+            .expect("a valid pattern")
+    });
     const SHORT: &[&str] = &[
         "dr", "mr", "mrs", "ms", "st", "prof", "no", "vs", "a.m", "p.m",
     ];
@@ -463,11 +468,19 @@ fn unsure(part: &str, s: &Settings) -> bool {
     goes_on
         || adjacent(part, s.today, s.order).iter().any(|day| {
             let after = &part[day.to..];
+            let name = part[..day.to]
+                .rsplit(char::is_whitespace)
+                .next()
+                .is_some_and(|day| day.starts_with(char::is_uppercase));
             day.date.is_some()
                 && (literal.iter().any(|at| at.contains(&day.from))
                     || BEFORE.is_match(&part[..day.from])
-                    || STREET.is_match(after)
-                    || day.day == Some(DayKind::Weekday) && day.from > 0 && CAPITAL.is_match(after))
+                    || day.from > 0 && STREET.is_match(after)
+                    || day.day == Some(DayKind::Weekday)
+                        && day.from > 0
+                        && name
+                        && CAPITAL.is_match(after)
+                        && !JOIN.is_match(after))
         })
 }
 
@@ -3394,6 +3407,18 @@ mod tests {
                     ("call dentist", "2026-12-25"),
                     ("call plumber", "2026-12-28"),
                 ],
+            ),
+            (
+                "friday drive to york, monday work",
+                &[("drive to york", "2026-12-25"), ("work", "2026-12-28")],
+            ),
+            (
+                "Essay Friday With Sam, Gym Monday",
+                &[("Essay With Sam", "2026-12-25"), ("Gym", "2026-12-28")],
+            ),
+            (
+                "essay friday Room 4, gym monday",
+                &[("essay Room 4", "2026-12-25"), ("gym", "2026-12-28")],
             ),
             // These colons end no label.
             (
