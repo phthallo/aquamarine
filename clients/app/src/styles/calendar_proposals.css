@@ -9,7 +9,6 @@
 .col .block.short.ai-pending .ai-decide .icon-btn { height: 100%; min-height: 0; }
 .col .block.ai-pending .ai-decide .icon-btn:focus-visible { outline-offset: -2px; }
 .col .block.proposed.ai-pending .open { width: calc(100% - var(--decide)); }
-@container (max-width: 139px) { .col .block.short.ai-pending .t { display: none; } }
 @container (max-width: 91px) {
   :is(.col, .allday) .block.ai-pending .ai-decide { display: none; }
   .col .block.proposed.ai-pending .open { width: 100%; }

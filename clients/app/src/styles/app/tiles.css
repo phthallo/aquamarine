@@ -59,6 +59,7 @@
 .calendar-page .week-wrap { display: flex; flex-direction: column; flex: 1; min-height: 120px; overflow: hidden auto; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .calendar-page .week { flex: none; border: 0; border-radius: 0; overflow: visible; }
 .calendar-page .week > .head { position: sticky; top: 0; z-index: var(--z-sticky); }
+.calendar-page .week > .head:first-child { border-left: 0; }
 /* A day with a daily note: a small link in the head's corner, quiet until pointed at. */
 :where(.week .head) { position: relative; }
 .week .head .day-note { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; background: none; border-radius: var(--radius); color: var(--ink-3); }
@@ -71,7 +72,6 @@
 :root[data-phone="on"] .widget-body.screen > .page.calendar-page, :root[data-phone="on"] .main > .page.wide.calendar-page { padding-inline: 0; }
 :root[data-phone="on"] .calendar-page > :not(.week-wrap) { margin-inline: 16px; }
 :root[data-phone="on"] .calendar-page .week-wrap { border: 0; border-radius: 0; }
-:root[data-phone="on"] .calendar-page .week > .head:first-child { border-left: 0; }
 /* Focus on phones: the offer and the running task sit on the page, not in a card. */
 :root[data-phone="on"] .focus-card { border: 0; border-radius: 0; background: none; }
 :root[data-phone="on"] .focus-offer { padding-inline: 0; }
