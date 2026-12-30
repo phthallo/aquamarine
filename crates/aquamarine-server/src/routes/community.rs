@@ -128,6 +128,10 @@ fn entries(index: &Value, manifest: impl Fn(&str) -> Option<Value>) -> Vec<Entry
             if !routable(&id) || name.is_empty() {
                 return None;
             }
+            // A part of the app, which turns it on by itself.
+            if raw.get("built_in") == Some(&Value::Bool(true)) {
+                return None;
+            }
             let folder = folder_of(raw)?;
             let screenshot = Some(text(raw, "screenshot"))
                 .filter(|s| safe_path(s) && s.to_ascii_lowercase().ends_with(".png"));
@@ -431,6 +435,7 @@ mod tests {
             { "id": "recipes", "name": "Recipes", "description": "Cook <well>.", "author": "Aquamarine",
               "version": "1.2.0", "url": "recipes/", "screenshot": "recipes/shot.png" },
             { "id": "personal", "name": "Personal", "description": "Notes.", "author": "A", "version": "2.0.0", "url": "personal" },
+            { "id": "highlights", "name": "Highlights", "url": "highlights/", "built_in": true },
             { "id": "../etc", "name": "Bad", "url": "x/" },
             { "id": "away", "name": "Away", "url": "../away/" },
             { "id": "odd", "name": "Odd", "url": "odd/", "screenshot": "https://example.com/a.png" }

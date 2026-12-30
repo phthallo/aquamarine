@@ -4,12 +4,12 @@ import { anchorOf, findAnchor } from "../src/pdf/anchor";
 // The Highlights extension is running; the collection keys are the
 // workspace's, with notes encrypted.
 const { keys, host } = vi.hoisted(() => ({
-  keys: { encrypted: vi.fn(), moveToNewKey: vi.fn(), ready: vi.fn(async () => {}) },
-  host: { running: new Map([["highlights", {}]]), ensureOfficial: vi.fn(), createRecord: vi.fn(async () => "h1") }
+  keys: { encrypted: vi.fn(), moveToNewKey: vi.fn(), ready: vi.fn(async () => {}), registered: vi.fn(() => true) },
+  host: { running: new Map([["highlights", {}]]), ensureOfficial: vi.fn(), createRecord: vi.fn(async () => "h1"), arriving: () => false, canReconnect: () => false, collectionRecords: vi.fn() }
 }));
 vi.mock("../src/collection_keys", () => ({ CORE: "aquamarine", keysFor: () => keys }));
 vi.mock("../src/extensions/hosts", () => ({ hostFor: () => host }));
-const { addHighlight, HighlightError } = await import("../src/pdf/highlights");
+const { addHighlight, allHighlights, HighlightError, listHighlights } = await import("../src/pdf/highlights");
 
 describe("highlight anchors", () => {
   // "cat sat on the" is there twice; the highlight is the second one.
@@ -48,5 +48,22 @@ describe("adding a highlight", () => {
     keys.moveToNewKey.mockImplementation(async () => { sealed = true; });
     expect((await addHighlight({} as never, data)).id).toBe("h1");
     expect(host.createRecord).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reading a file's highlights", () => {
+  it("turns the extension on for a person who had turned it off, as no list has its switch", async () => {
+    host.running.clear();
+    host.ensureOfficial.mockImplementation(async () => { host.running.set("highlights", {}); });
+    host.collectionRecords.mockResolvedValue([{ id: "h1", data: { file: "f", page: 1, quote: "kept", rects: [[0, 0, 1, 1]] } }]);
+    expect((await listHighlights({} as never, "f")).map((h) => h.quote)).toEqual(["kept"]);
+  });
+
+  it("finds none for a member who can't turn the extension on, where nobody has used it", async () => {
+    host.running.clear();
+    host.ensureOfficial.mockReset();
+    keys.registered.mockReturnValueOnce(false);
+    expect(await allHighlights({ manager: false } as never)).toEqual([]);
+    expect(host.ensureOfficial).not.toHaveBeenCalled();
   });
 });

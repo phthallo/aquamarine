@@ -2,7 +2,7 @@
 // `listing` names, and the tabs of one collection.
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Check, ChevronDown, Ellipsis, Eye, EyeOff, PanelTop, Plus } from "lucide-solid";
+import { Check, ChevronDown, Ellipsis, Eye, EyeOff, Highlighter, PanelTop, Plus } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -55,6 +55,9 @@ export const collectionPanel = (id: string, value = ALL) => viewPanel(id, value)
 export interface ListTab { path: string; label: string; icon: string; count: string; disabled: boolean }
 const PATH = "path/";
 export const listTabId = (path: string) => (path ? PATH + path : ALL);
+// The tab the app adds to Saved's list, and draws (pdf/highlights_tab.tsx).
+export const HIGHLIGHTS_TAB = "highlights";
+export const hasHighlights = (extensionId: string) => extensionId === "saved";
 
 // The row with the tabs of the list itself, which one of them opens. A row in
 // a record's page has no tab for the list.
@@ -132,7 +135,10 @@ export function CollectionTabs(props: { store: Store; nav: Nav; id: string; exte
   const store = useStore(props.store);
   const source = (): ViewSource => ({ kind: "records", extension: props.extensionId, collection: props.collection });
   const views = createMemo(() => (store(), savedViews(props.store).filter((v) => sameSource(v.source, source()))));
-  const own = (): OwnTab[] => (props.tabs?.length ? props.tabs.map((t) => ({ id: listTabId(t.path), label: t.label, icon: Object.hasOwn(EXTENSION_ICONS, t.icon) ? EXTENSION_ICONS[t.icon] : undefined, count: t.count, disabled: t.disabled })) : [{ id: ALL, label: "All", icon: COLLECTIONS.icon }]);
+  const own = (): OwnTab[] => [
+    ...(props.tabs?.length ? props.tabs.map((t) => ({ id: listTabId(t.path), label: t.label, icon: Object.hasOwn(EXTENSION_ICONS, t.icon) ? EXTENSION_ICONS[t.icon] : undefined, count: t.count, disabled: t.disabled })) : [{ id: ALL, label: "All", icon: COLLECTIONS.icon }]),
+    ...(props.tabs && hasHighlights(props.extensionId) ? [{ id: listTabId(HIGHLIGHTS_TAB), label: "Highlights", icon: Highlighter }] : [])
+  ];
   const pathOf = (id: string) => (id === ALL ? "" : id.startsWith(PATH) ? id.slice(PATH.length) : null);
   const routeOf = (id: string) => {
     const path = pathOf(id);
