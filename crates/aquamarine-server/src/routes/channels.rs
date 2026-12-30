@@ -1672,7 +1672,8 @@ async fn messages(
 
 /// `GET /channels/:id/people`: `mention`, whom a message of the member may
 /// name, `recent`, the members and agents that used the channel in the last
-/// 30 days, the last one first, and the channel's `orchestrator`.
+/// 30 days, the last one first, an agent with when it did, and the channel's
+/// `orchestrator`.
 async fn people(
     ctx: ChannelsCtx,
     State(state): State<AppState>,
@@ -1701,8 +1702,8 @@ async fn people(
             json!({ "name": h.name, "user_id": h.user, "member": member.map(|m| &m.name) })
         })
         .collect();
-    let recent: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
-        "SELECT r.reader_id, r.client, u.name, u.is_agent FROM channel_places r \
+    let recent: Vec<(Uuid, String, String, bool, NaiveDateTime)> = sqlx::query_as(
+        "SELECT r.reader_id, r.client, u.name, u.is_agent, max(r.used_at) FROM channel_places r \
          JOIN users u ON u.id = r.reader_id WHERE r.channel_id = $1 AND r.used_at > $2 \
          GROUP BY 1, 2, 3, 4 ORDER BY max(r.used_at) DESC, 1, 2 LIMIT 50",
     )
@@ -1716,12 +1717,15 @@ async fn people(
     tx.commit().await?;
     let recent: Vec<Value> = recent
         .into_iter()
-        .map(|(user, client, name, agent)| {
-            if client.is_empty() {
-                let kind = if agent { "agent" } else { "member" };
-                json!({ "kind": kind, "name": name, "user_id": user })
+        .map(|(user, client, name, agent, at)| {
+            let at = time::json(at, ctx.zone);
+            if !client.is_empty() {
+                json!({ "kind": "agent", "name": client, "member": name, "user_id": user, "at": at })
+            } else if agent {
+                json!({ "kind": "agent", "name": name, "user_id": user, "at": at })
             } else {
-                json!({ "kind": "agent", "name": client, "member": name, "user_id": user })
+                // When a member was here is not for the others.
+                json!({ "kind": "member", "name": name, "user_id": user })
             }
         })
         .collect();

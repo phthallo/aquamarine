@@ -21,7 +21,8 @@ const WAITS_MS = 45_000;
 
 // `id`: the project's, or "general".
 export interface Channel { id: string; project_id: string | null; name: string; on: boolean; read_only: boolean; last_number: number; unread: number }
-export interface Author { kind: "member" | "agent"; name: string; user_id: string | null; member?: string }
+// `at`: when an agent last used the channel, in `recent`.
+export interface Author { kind: "member" | "agent"; name: string; user_id: string | null; member?: string; at?: string }
 // `title` is null once the task is deleted.
 export type MessageTask = { id: string; title: string | null } & Partial<Pick<Task, "status" | "board_column">>;
 // `thread`: its thread's first message, or a task. The last three are only in
@@ -53,8 +54,14 @@ export interface Mentionable { name: string; user_id: string; member: string | n
 // An agent that waits now, and the kinds of the subagents it runs. Several can be
 // of one kind, and a kind can be empty.
 export interface WaitingAgent { name: string; member: string; user_id: string; subagents: string[] }
-// `waiting`: not from an older server.
-export interface People { mention: Mentionable[]; recent: Author[]; waiting?: WaitingAgent[] }
+// An outside agent: the app `client`, signed in for the member `user_id`.
+export interface OutsideAgent { user_id: string; client: string; name: string; member: string }
+// `version`: what a change of the choice was made on.
+export interface Orchestrator { agent: OutsideAgent & { signed_in: boolean } | null; picked: boolean; version: number }
+// The member's default, and those of their agents that they can choose.
+export interface OwnOrchestrators { agent: Orchestrator["agent"]; agents: OutsideAgent[] }
+// `waiting` and `orchestrator`: not from an older server.
+export interface People { mention: Mentionable[]; recent: Author[]; waiting?: WaitingAgent[]; orchestrator?: Orchestrator }
 // A message whose thread has replies that the member hasn't read, and the numbers
 // of the first and the last of them.
 export interface Waiting { id: string; number: number; first: number; last: number }
@@ -199,6 +206,8 @@ export class Channels {
   readonly refused = createSignal<string | null>(null);
   private logs = new Map<string, Log>();
   private people = new Map<string, Signal<People | null>>();
+  // The choices of an orchestrator that are on their way, and what the server had last.
+  private choosing = new Map<string, { saved: Orchestrator; left: number; failed: boolean; queue: Promise<void> }>();
   private asksAgain = new Map<string, ReturnType<typeof setTimeout>>();
   // Each with a way to set it that isn't a change by this window.
   private drafts = new Map<string, { draft: Signal<string>; put: (text: string) => void }>();
@@ -398,9 +407,42 @@ export class Channels {
     const found = await this.store.api.get<People>(`/channels/${channel}/people`).catch(() => null);
     if (this.store.stale(this.generation)) return;
     const [now, set] = this.people.get(channel)!;
-    if (found) set(found);
+    // A choice that is on its way, or that an earlier answer doesn't have yet, stays.
+    if (found) set((had) => (had?.orchestrator && found.orchestrator && (this.choosing.has(channel) || found.orchestrator.version < had.orchestrator.version) ? { ...found, orchestrator: had.orchestrator } : found));
     clearTimeout(this.asksAgain.get(channel));
     if (untrack(now)?.waiting?.length) this.asksAgain.set(channel, setTimeout(() => { if (this.watchers) void this.askPeople(channel); }, WAITS_MS));
+  }
+
+  // Shows the choice at once. When it can't be saved, it shows what the server
+  // has and throws, and choices made after it aren't sent.
+  async choose(channel: string, agent: OutsideAgent | null) {
+    const set = this.people.get(channel)![1];
+    const show = (orchestrator: Orchestrator) => set((people) => people && { ...people, orchestrator });
+    const now = untrack(this.people.get(channel)![0])!.orchestrator!;
+    let turn = this.choosing.get(channel);
+    if (!turn) this.choosing.set(channel, turn = { saved: now, left: 0, failed: false, queue: Promise.resolve() });
+    const { queue } = turn;
+    turn.left++;
+    show({ ...now, picked: true, agent: agent && { ...agent, signed_in: true } });
+    const save = async () => {
+      try {
+        if (!turn.failed) turn.saved = await this.store.api.put<Orchestrator>(`/channels/${channel}/orchestrator`, { agent: agent && { user_id: agent.user_id, client: agent.client }, version: turn.saved.version });
+      } catch (e) {
+        turn.failed = true;
+        if (e instanceof ApiError && e.data?.orchestrator) turn.saved = e.data.orchestrator;
+        throw e;
+      } finally {
+        if (!--turn.left) {
+          this.choosing.delete(channel);
+          if (!this.store.stale(this.generation)) show(turn.saved);
+          // It may have been saved though the answer was lost.
+          if (turn.failed) void this.askPeople(channel);
+        }
+      }
+    };
+    const saving = queue.then(save);
+    turn.queue = saving.catch(() => undefined);
+    return saving;
   }
 
   // What is typed for a channel, or for one of its threads.
