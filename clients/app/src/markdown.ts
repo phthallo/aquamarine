@@ -1,9 +1,5 @@
-import { Lexer, marked, type Token, type Tokens, type TokenizerAndRendererExtension } from "marked";
-import { parseAnyRef } from "./references";
-import { isRawLabel, urlLabel } from "./link_label";
-import { calloutType } from "./callout";
-import { linkText, mergeDateWords, pathLinkName } from "./note_links";
-import { imageSize } from "./image_size";
+import { Lexer, marked, type Token } from "marked";
+import { linkText, pathLinkName } from "./note_links";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
 // %%comments%%, footnotes, #tags and > [!type] callouts on top of GitHub
@@ -18,7 +14,7 @@ const WIKILINK = /(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g;
 const WIKILINK_AT = /(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/y;
 const HIGHLIGHT_AT = /==[^=\n]+==/y;
 const EDGE_SPACE = /^[ \t\n\v\f\r\0]+|[ \t\n\v\f\r\0]+$/g;
-const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"];
+export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"];
 
 export type Range = [number, number];
 
@@ -168,7 +164,7 @@ export interface WikiMatch {
 
 // What a reader sees: the alias, or the title when there is none, a daily
 // note's as a date.
-function wikiText(link: WikiMatch) {
+export function wikiText(link: WikiMatch) {
   return linkText(link.title, stripEdges(link.alias ?? ""));
 }
 
@@ -275,7 +271,7 @@ export function namesImage(title: string) {
   return ext != null && IMAGE_EXTENSIONS.includes(ext);
 }
 
-function fileExtension(title: string) {
+export function fileExtension(title: string) {
   const m = title.match(/\.([a-z0-9]{1,5})$/i);
   return m && m[1].toLowerCase() !== "md" ? m[1].toLowerCase() : null;
 }
@@ -354,8 +350,8 @@ export function setProperties(source: string, patch: Record<string, string | str
 // Each wikilink is replaced by one character from the private-use planes
 // while the Markdown is parsed, and drawn once the HTML is safe. A note's
 // own characters from those planes are replaced first.
-const TOKEN_BASE = 0xf0000;
-const TOKEN_CHARS = /[\u{F0000}-\u{10FFFF}]/gu;
+export const TOKEN_BASE = 0xf0000;
+export const TOKEN_CHARS = /[\u{F0000}-\u{10FFFF}]/gu;
 
 // The body as Markdown for marked: comments outside code removed, each
 // wikilink outside code a token, each highlight outside code a <mark>.
@@ -412,233 +408,6 @@ export function fileSize(bytes: number) {
   while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
   return `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)} ${units[i]}`;
 }
-
-// An embedded image, or a link that opens the file.
-function attachmentNode(l: WikiMatch, found: { name: string; url: string | null; size?: number }, image: boolean): Node {
-  if (image && found.url) {
-    const img = document.createElement("img");
-    img.src = found.url;
-    // Obsidian's `![[photo.png|300]]` or `![[photo.png|a dog|300]]` sets the width.
-    const size = imageSize(stripEdges(l.alias ?? ""), true);
-    if (size) img.width = size.width;
-    // A file name says nothing about the picture.
-    img.alt = size ? size.alt : wikiText(l) === l.title ? "" : wikiText(l);
-    img.setAttribute("loading", "lazy");
-    img.setAttribute("decoding", "async");
-    img.className = "attachment-image";
-    img.dataset.attachment = found.name;
-    return img;
-  }
-  if (image) {
-    const span = document.createElement("span");
-    span.className = "embed-off";
-    span.textContent = "Loading image";
-    return span;
-  }
-  const a = document.createElement("a");
-  a.href = "#";
-  a.className = "attachment-link";
-  a.dataset.attachment = found.name;
-  a.title = `Download ${found.name}`;
-  a.textContent = wikiText(l);
-  if (found.size != null) {
-    const size = document.createElement("span");
-    size.className = "attachment-size";
-    size.textContent = ` · ${fileSize(found.size)}`;
-    a.append(size);
-  }
-  return a;
-}
-
-// Draws the wikilink tokens: in text as links (or, for a file embed, the
-// file, or the note that it is not available), in code and attributes as
-// their text.
-export function placeLinks(root: DocumentFragment, links: WikiMatch[], exists: (title: string) => boolean, attachment?: AttachmentLookup) {
-  const link = (i: number) => links[i - TOKEN_BASE];
-  const plain = (s: string) => s.replace(TOKEN_CHARS, (c) => { const l = link(c.codePointAt(0)!); return l ? wikiText(l) : ""; });
-  const texts: Text[] = [];
-  // Elements and text (NodeFilter.SHOW_ELEMENT | SHOW_TEXT, which the
-  // fixture script's Node lacks as globals).
-  const walker = document.createTreeWalker(root, 0x1 | 0x4);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.nodeType === 3) {
-      if (/[\u{F0000}-\u{10FFFF}]/u.test((node as Text).data)) texts.push(node as Text);
-      continue;
-    }
-    for (const attr of [...(node as Element).attributes]) {
-      if (/[\u{F0000}-\u{10FFFF}]/u.test(attr.value)) attr.value = plain(attr.value);
-    }
-  }
-  for (const text of texts) {
-    if (text.parentElement?.closest("code, a")) {
-      text.data = plain(text.data);
-      continue;
-    }
-    const parts: (string | Node)[] = [];
-    let at = 0;
-    for (const m of text.data.matchAll(TOKEN_CHARS)) {
-      parts.push(text.data.slice(at, m.index));
-      at = m.index + m[0].length;
-      const l = link(m[0].codePointAt(0)!);
-      if (!l) continue;
-      const file = fileExtension(l.title);
-      const found = file != null && attachment ? attachment(l.title) : null;
-      if (found) {
-        parts.push(attachmentNode(l, found, l.embed && IMAGE_EXTENSIONS.includes(file!)));
-        continue;
-      }
-      const ext = l.embed ? file : null;
-      if (ext != null) {
-        const span = document.createElement("span");
-        span.className = "embed-off";
-        span.textContent = `${IMAGE_EXTENSIONS.includes(ext) ? "Image" : "File"} not available`;
-        parts.push(span);
-        continue;
-      }
-      const a = document.createElement("a");
-      a.href = "#";
-      a.className = exists(l.title) ? "wikilink" : "wikilink missing";
-      a.dataset.wiki = l.title;
-      a.textContent = wikiText(l);
-      const before = parts[parts.length - 1];
-      const merged = l.alias == null && typeof before === "string" ? mergeDateWords(before, l.title) : null;
-      if (merged) {
-        parts[parts.length - 1] = merged.before;
-        a.textContent = merged.words;
-      }
-      parts.push(a);
-    }
-    parts.push(text.data.slice(at));
-    text.replaceWith(...parts);
-  }
-}
-
-// Footnotes as aquamarine-core (comrak) writes them: a reference is
-// numbered by the first time its note is referenced, notes nobody refers
-// to are left out, and a reference to no note is text.
-const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/;
-const NONBLANK = "(?=[ \\t]*\\S)[^\\n]*";
-// A line that continues the note's paragraph without indent: not another
-// note, nor a line that starts a block a paragraph cannot hold (heading,
-// quote, fence, rule, list item, HTML).
-const LAZY = "(?!\\[\\^[^\\]\\s]+\\]:)(?! {0,3}(?:#{1,6}(?:[ \\t]|$)|>|```|~~~|(?:[-*_][ \\t]*){3,}(?=\\n|$)|[-*+][ \\t]+\\S|1[.)][ \\t]+\\S|<))";
-const FOOTNOTE_DEF = new RegExp(`^\\[\\^([^\\]\\s]+)\\]:[ \\t]*([^\\n]*(?:\\n${LAZY}${NONBLANK})*(?:\\n+(?: {4}|\\t)[^\\n]*(?:\\n${LAZY}${NONBLANK})*)*)(?:\\n|$)`);
-
-interface FootnoteRef extends Tokens.Generic { label: string; ix?: number; refNum?: number }
-interface FootnoteDef extends Tokens.Generic { label: string; tokens: Token[]; ix?: number; refs: number }
-
-const footnoteDef: TokenizerAndRendererExtension = {
-  name: "footnoteDef",
-  level: "block",
-  start: (src) => { const m = src.match(/(?:^|\n)\[\^[^\]\s]+\]:/); return m ? m.index! + (m[0].startsWith("\n") ? 1 : 0) : undefined; },
-  tokenizer(src) {
-    const m = FOOTNOTE_DEF.exec(src);
-    if (!m) return undefined;
-    const body = m[2].replace(/\n(?: {4}|\t)/g, "\n");
-    return { type: "footnoteDef", raw: m[0], label: m[1], tokens: this.lexer.blockTokens(body, []), refs: 0 } as FootnoteDef;
-  },
-  renderer: () => ""
-};
-
-const footnoteRef: TokenizerAndRendererExtension = {
-  name: "footnoteRef",
-  level: "inline",
-  start: (src) => { const i = src.indexOf("[^"); return i < 0 ? undefined : i; },
-  tokenizer(src) {
-    const m = FOOTNOTE_REF.exec(src);
-    return m ? { type: "footnoteRef", raw: m[0], label: m[1] } as FootnoteRef : undefined;
-  },
-  renderer(token) {
-    const t = token as FootnoteRef;
-    if (t.ix == null) return escapeAttr(t.raw);
-    const id = `fnref-${t.label}${t.refNum! > 1 ? `-${t.refNum}` : ""}`;
-    return `<sup class="footnote-ref"><a href="#fn-${escapeAttr(t.label)}" id="${escapeAttr(id)}" data-footnote-ref>${t.ix}</a></sup>`;
-  }
-};
-
-const footnotes: TokenizerAndRendererExtension = {
-  name: "footnotes",
-  level: "block",
-  tokenizer: () => undefined,
-  renderer(token) {
-    let out = "<section class=\"footnotes\" data-footnotes>\n<ol>\n";
-    for (const def of token.items as FootnoteDef[]) {
-      const back = Array.from({ length: def.refs }, (_, i) => {
-        const suffix = i ? `-${i + 1}` : "";
-        return `<a href="#fnref-${escapeAttr(def.label)}${suffix}" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="${def.ix}${suffix}" aria-label="Back to reference ${def.ix}${suffix}">↩${i ? `<sup class="footnote-ref">${i + 1}</sup>` : ""}</a>`;
-      }).join(" ");
-      let inner = this.parser.parse(def.tokens);
-      inner = /<\/p>\n?$/.test(inner) ? inner.replace(/<\/p>\n?$/, ` ${back}</p>\n`) : `${inner}${back}\n`;
-      out += `<li id="fn-${escapeAttr(def.label)}">\n${inner}</li>\n`;
-    }
-    return `${out}</ol>\n</section>\n`;
-  }
-};
-
-function withFootnotes(tokens: Token[]) {
-  // Notes written in a quote or list count too; each renders as nothing where it stands.
-  const defs = new Map<string, FootnoteDef>();
-  marked.walkTokens(tokens, (t) => {
-    const key = t.type === "footnoteDef" ? (t as FootnoteDef).label.toLowerCase() : null;
-    if (key != null && !defs.has(key)) defs.set(key, t as FootnoteDef);
-  });
-  if (!defs.size) return tokens;
-  const order: FootnoteDef[] = [];
-  // References are numbered in document order, those in a definition where
-  // the definition stands.
-  marked.walkTokens(tokens, (t) => {
-    if (t.type !== "footnoteRef") return;
-    const def = defs.get((t as FootnoteRef).label.toLowerCase());
-    if (!def) return;
-    if (def.ix == null) { order.push(def); def.ix = order.length; }
-    Object.assign(t, { label: def.label, ix: def.ix, refNum: ++def.refs });
-  });
-  if (order.length) tokens.push({ type: "footnotes", raw: "", items: order } as Tokens.Generic);
-  return tokens;
-}
-
-marked.use({
-  gfm: true,
-  breaks: false,
-  extensions: [footnoteDef, footnoteRef, footnotes],
-  hooks: { processAllTokens: withFootnotes },
-  renderer: {
-    link({ href, text, tokens }: Tokens.Link) {
-      const ref = parseAnyRef(href);
-      if (ref) return `<a href="#" class="ref" data-ref="${escapeAttr(`${ref.extensionId}/${ref.recordId}`)}">${this.parser.parseInline(tokens)}</a>`;
-      const note = pathLinkName(href);
-      // A link to a daily note whose words are its title reads as the day.
-      const words = text.trim() === note?.trim() ? escapeAttr(linkText(note)) : this.parser.parseInline(tokens);
-      if (note) return `<a href="#" class="wikilink" data-wiki="${escapeAttr(note)}">${words}</a>`;
-      const label = isRawLabel(text, href) && urlLabel(href);
-      return label ? `<a href="${escapeAttr(href)}" title="${escapeAttr(href)}">${escapeAttr(label)}</a>` : false;
-    },
-    // Obsidian's `![a dog|300](x.png)` sets the width.
-    image({ href, title, text }: Tokens.Image) {
-      const size = imageSize(text, false);
-      if (!size) return false;
-      return `<img src="${escapeAttr(href)}" alt="${escapeAttr(size.alt)}" width="${size.width}"${size.height ? ` height="${size.height}"` : ""}${title ? ` title="${escapeAttr(title)}"` : ""}>`;
-    },
-    blockquote({ tokens }: Tokens.Blockquote) {
-      const html = this.parser.parse(tokens);
-      // The title is the rest of the first line, with its markup.
-      const callout = html.match(/^<p>\[!([^\]\n<]+)\][+-]?(?=[ \t\n]|<\/p>|<br>)[ \t]*((?:[^\n<]|<(?!\/p>|br>))*)/);
-      if (!callout) return `<blockquote>\n${html}</blockquote>\n`;
-      const kind = calloutType(unescapeAttr(callout[1]));
-      const title = callout[2].trim() || escapeAttr(kind.charAt(0).toUpperCase() + kind.slice(1));
-      const after = html.slice(callout[0].length);
-      // The first paragraph goes on under the title unless the title ended it.
-      const rest = after.startsWith("</p>") ? after.replace(/^<\/p>\s*/, "") : `<p>${after.replace(/^(<br>)?\n?/, "")}`;
-      return `<div class="callout" data-callout="${escapeAttr(kind)}"><p class="callout-title">${title}</p>${rest}</div>\n`;
-    },
-    listitem(item: Tokens.ListItem) {
-      if (!item.task) return false;
-      const inner = this.parser.parse(item.tokens, !!item.loose);
-      const box = `<input type="checkbox" disabled${item.checked ? " checked" : ""}> `;
-      return `<li class="todo">${box}${inner.replace(/^<p>/, "").replace(/<\/p>\n?$/, "")}</li>\n`;
-    }
-  }
-});
 
 // Same rule as Page::TAG on the server.
 const TAG = /(?<![\w/&#])#(?=[\w/-]*[^\d\W])([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu;
@@ -706,12 +475,4 @@ export function outline(source: string) {
     if (m) out.push({ level: m[1].length, text: m[2] });
   }
   return out;
-}
-
-function escapeAttr(s: string) {
-  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-}
-
-function unescapeAttr(s: string) {
-  return s.replace(/&quot;/g, "\"").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
 }
