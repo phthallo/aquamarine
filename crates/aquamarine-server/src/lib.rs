@@ -53,6 +53,7 @@ mod routes;
 mod signups;
 mod site;
 mod tags;
+mod task_source;
 mod time;
 mod token;
 mod verifier;

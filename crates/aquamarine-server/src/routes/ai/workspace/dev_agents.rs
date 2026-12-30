@@ -23,8 +23,8 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
+use super::super::{fixed_step, origins};
 use super::study_agents::{SAME_AGENT, earlier, own_tool};
 use super::task_agents::plain;
 use crate::routes::journal::{author, clock};
@@ -546,7 +546,11 @@ pub(crate) async fn follow_pulls(
             _ => continue,
         };
         let args = args.as_object().cloned().unwrap_or_default();
-        let done = fixed_step::record(pool, pool.acquire().await?, by, tool, args, saves, ws);
+        // The runner reads no date of the pull request.
+        let link = Map::from_iter([("html_url".to_string(), json!(url))]);
+        let source = origins::of_github(&link).map(|origin| Box::new(origin.source));
+        let conn = pool.acquire().await?;
+        let done = fixed_step::record_from(pool, conn, by, tool, args, saves, ws, source);
         if done.await?.is_ok() {
             match pull.state.as_str() {
                 "merged" => merged += 1,

@@ -5,7 +5,7 @@
 //! `extension_tools.rs`.
 use std::collections::{HashMap, HashSet};
 
-use aquamarine_core::api::tasks::Status;
+use aquamarine_core::api::tasks::{Status, TaskSource};
 use aquamarine_core::dates::DateOrder;
 use aquamarine_core::meetings::{self, Made};
 use aquamarine_core::note_search::Query;
@@ -96,6 +96,8 @@ pub(super) struct Writes {
     pub(super) outdated: bool,
     /// Goes into the answer's [`Reply::replaced`].
     pub(super) replaced: Option<String>,
+    /// What the task that `tasks_create` makes is from.
+    pub(super) source: Option<Box<TaskSource>>,
 }
 
 impl Writes {
@@ -114,6 +116,7 @@ impl Writes {
             },
             outdated: false,
             replaced: None,
+            source: None,
         }
     }
 
@@ -2224,6 +2227,11 @@ pub(super) async fn serialized(
     let mut found: HashMap<Uuid, Value> = records::by_ids(conn, ws, None, record_type, ids)
         .await?
         .unwrap_or_default();
+    // What other people wrote in a service is not for a model or a client.
+    if record_type == "Task" {
+        let tasks = found.values_mut().filter_map(Value::as_object_mut);
+        tasks.for_each(|task| drop(task.remove("source")));
+    }
     let found = ids.iter().filter_map(|id| found.remove(id));
     Ok(if record_type == "CalendarEvent" {
         found.map(|event| on_own_clock(event, ws)).collect()
@@ -2958,6 +2966,7 @@ async fn result(
                     task.f.assignee_id = tasks::default_assignee(conn, ws.account_id, user).await?;
                 }
                 task.f.created_by = writes.author.clone();
+                task.f.source = writes.source.take();
                 tasks::insert(conn, &mut writes.changes, ws, task, tag_names).await?
             } else {
                 let before = tasks::find_for_update(conn, ws, &id).await?;
@@ -3143,7 +3152,10 @@ async fn task_values(
     ws: &Ws,
     stored: &[tasks::Stored],
 ) -> Result<Value, ApiError> {
-    Ok(json!(tasks::serialize(conn, ws, stored).await?))
+    let mut found = tasks::serialize(conn, ws, stored).await?;
+    // As in `serialized`.
+    found.iter_mut().for_each(|task| task.source = None);
+    Ok(json!(found))
 }
 
 const MEETING_SEALED: &str = "This note is end-to-end encrypted, so its action items can only be \

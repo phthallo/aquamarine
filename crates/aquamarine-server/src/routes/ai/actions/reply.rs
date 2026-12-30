@@ -518,6 +518,37 @@ fn messages(text: &str) -> Vec<Message> {
     found
 }
 
+/// A message of an answer that says when it was sent.
+pub(in crate::routes::ai) struct ChatMessage {
+    pub(in crate::routes::ai) id: String,
+    pub(in crate::routes::ai) user: Option<String>,
+    pub(in crate::routes::ai) name: String,
+}
+
+/// What an answer says about the conversation `id`.
+pub(in crate::routes::ai) struct ChatAnswer {
+    pub(in crate::routes::ai) channel: Option<String>,
+    /// The host of a link to a message there.
+    pub(in crate::routes::ai) host: Option<String>,
+    pub(in crate::routes::ai) messages: Vec<ChatMessage>,
+}
+
+pub(in crate::routes::ai) fn chat(text: &str, id: &str) -> ChatAnswer {
+    let text = unwrapped(text.to_string());
+    let named = |m: Message| {
+        Some(ChatMessage {
+            id: m.id?,
+            user: m.user,
+            name: m.name,
+        })
+    };
+    ChatAnswer {
+        channel: channel(&text, id),
+        host: link(&text, id).and_then(|link| Some(link.split('/').nth(2)?.to_string())),
+        messages: messages(&text).into_iter().filter_map(named).collect(),
+    }
+}
+
 /// When the messages of an answer were sent. A message can copy the lines
 /// that start another one, so a time still to come is left out.
 pub(in crate::routes::ai) fn sent_at(text: &str) -> impl Iterator<Item = NaiveDateTime> {
