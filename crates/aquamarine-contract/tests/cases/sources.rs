@@ -23,6 +23,11 @@ pub const CASES: &[Case] = &[
     case("sources/dismissed", dismissed),
     case("sources/accept-failed", accept_failed),
     case("sources/several-items", several_items),
+    case("sources/slack-message-once", slack_message_once),
+    case("sources/slack-thread", slack_thread),
+    case("sources/slack-reply-after-reading", slack_reply_after),
+    case("sources/slack-same-title", slack_same_title),
+    case("sources/slack-read-in-part", slack_read_in_part),
     case("sources/one-thread", one_thread),
     case("sources/apart", apart),
     case("sources/three-services", three_services),
@@ -41,6 +46,8 @@ const OTHER_PULL: &str = "https://github.com/mona/notes/pull/13";
 /// An issue that no run reads.
 const ISSUE: &str = "https://linear.app/studio/issue/ENG-5";
 const MESSAGE: &str = "https://studio.slack.com/archives/C0STUDIO/p1766350000000100";
+/// Another message in its thread.
+const REPLY: &str = "https://studio.slack.com/archives/C0STUDIO/p1766350600000200?thread_ts=1766350000.000100&cid=C0STUDIO";
 /// The event `lunch1` of mona@example.com.
 const LUNCH: &str = "https://www.google.com/calendar/event?eid=bHVuY2gxIG1vbmFAZXhhbXBsZS5jb20";
 const NOTICE: &str = "workflow_notice";
@@ -280,6 +287,7 @@ impl World {
             "get_thread",
             "create_draft",
             "slack_read_thread",
+            "slack_search_public",
         ]
         .map(|name| json!({ "name": name, "inputSchema": { "type": "object" } }));
         match params["name"].as_str() {
@@ -300,6 +308,12 @@ impl World {
                 let thread = arguments["threadId"].as_str().unwrap_or("");
                 answer(self.threads.get(thread).cloned().unwrap_or(json!({})))
             }
+            Some("slack_search_public") if arguments["query"] == "fails" => {
+                json!({ "isError": true, "content": [{ "type": "text", "text": "rate_limited" }] })
+            }
+            Some("slack_search_public") => json!({ "content": [{ "type": "text", "text": format!(
+                "# Search Results\nFrom: Sam (U0SAM)\nPermalink: [link]({MESSAGE})\nCan someone look?\n---\nFrom: Priya (U0PRIYA)\nPermalink: [link]({REPLY})\nAnd book the room?"
+            ) }] }),
             Some("slack_read_thread") => json!({ "content": [{ "type": "text", "text": format!(
                 "Channel: #studio (C0STUDIO)\n=== THREAD PARENT MESSAGE ===\nFrom: Sam (U0SAM)\nMessage TS: 1766350000.000100\nCan someone look at {PULL}?{}",
                 self.said
@@ -1014,6 +1028,179 @@ fn apart(env: &Env) -> Outcome {
             &format!("Answer Lee about {PULL}"),
         ],
     )
+}
+
+/// A Slack message that a run found with a search, of which nothing is kept,
+/// makes one task: the next run makes no second one while the first waits,
+/// once it is accepted or done, or when it was dismissed, also when it reads
+/// the thread instead. Another message in the thread is another item. Each
+/// run is told when the last one read Slack.
+fn slack_message_once(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    ws.patch(
+        &format!("/ai/servers/{}", servers.slack),
+        json!({ "allowed_tools": ["slack_search_public", "slack_read_thread"] }),
+    )?
+    .ok()?;
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let search = || {
+        let name = Servers::tool(servers.slack, "slack", "slack_search_public");
+        vec![(name, json!({ "query": "to:me" }))]
+    };
+    let run = |read: Calls, title: &str, link: &str| {
+        services.run(&ws, &morning, vec![read, vec![adds(title, &[link])]])
+    };
+    let told = |words: &str| match services.last_asked().to_string() {
+        asked if asked.contains(words) => Ok(()),
+        asked => Err(format!("the run was not told {words:?}: {asked}")),
+    };
+    let decide = |change: &Value, how: &str| {
+        let id = change["id"].as_str().unwrap_or("");
+        ws.post(&format!("/ai/actions/{id}/{how}"), json!({}))?.ok()
+    };
+
+    run(search(), "Look at the login", MESSAGE)?;
+    told("No earlier run of this workflow has read \\\"Slack\\\"")?;
+    let first = waiting(&ws, "the first run", 1)?;
+    run(search(), "Help Sam", MESSAGE)?;
+    told("The last run of this workflow that read \\\"Slack\\\" started on")?;
+    let still = waiting(&ws, "while it waits", 1)?;
+    if still[0]["id"] != first[0]["id"] {
+        return Err(format!("{} took the place of {}", still[0], first[0]));
+    }
+    decide(&first[0], "apply")?;
+    run(search(), "Help Sam", MESSAGE)?;
+    waiting(&ws, "accepted", 0)?;
+    ws.env.exec(
+        sqlx::query("UPDATE tasks SET status = 'done', completed_at = now() WHERE account_id = $1")
+            .bind(ws.account_id),
+    )?;
+    run(search(), "Help Sam", MESSAGE)?;
+    run(servers.message(), "Help Sam", MESSAGE)?;
+    waiting(&ws, "done", 0)?;
+
+    run(search(), "Book the room", REPLY)?;
+    let other = waiting(&ws, "another message in the thread", 1)?;
+    decide(&other[0], "reject")?;
+    run(search(), "Room for Priya", REPLY)?;
+    waiting(&ws, "dismissed", 0)?;
+    expect(&ws, "all runs", &[], &["Look at the login"])
+}
+
+/// A workspace whose runs may search Slack, and the calls of such a search.
+fn searching(env: &Env) -> Result<(Services, Workspace<'_>, Servers, Calls), String> {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    ws.patch(
+        &format!("/ai/servers/{}", servers.slack),
+        json!({ "allowed_tools": ["slack_search_public", "slack_read_thread"] }),
+    )?
+    .ok()?;
+    let name = Servers::tool(servers.slack, "slack", "slack_search_public");
+    Ok((
+        services,
+        ws,
+        servers,
+        vec![(name, json!({ "query": "to:me" }))],
+    ))
+}
+
+/// A reply in a thread that the run read is an item of its own: it neither
+/// counts as known with the message it answers nor takes the place of its
+/// task, in the same run and in the next one.
+fn slack_thread(env: &Env) -> Outcome {
+    let (services, ws, servers, search) = searching(env)?;
+    services.change(|w| {
+        w.said = "\n--- Reply ---\nFrom: Priya (U0PRIYA)\nMessage TS: 1766350600.000200\nAnd book the room?"
+            .into();
+    });
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let first = vec![adds("Look at the login", &[MESSAGE])];
+    let second = vec![adds("Book the room", &[REPLY])];
+    let turns = vec![search, first, servers.message(), second];
+    services.run(&ws, &morning, turns)?;
+    waiting(&ws, "a message and a reply to it", 2)?;
+    for (title, link) in [("Help Sam", MESSAGE), ("Room for Priya", REPLY)] {
+        let again = vec![servers.message(), vec![adds(title, &[link])]];
+        services.run(&ws, &morning, again)?;
+        waiting(&ws, title, 2)?;
+    }
+    Ok(())
+}
+
+/// A reply sent after Slack was read, and before the task was made, still
+/// brings its thread up.
+fn slack_reply_after(env: &Env) -> Outcome {
+    let (services, ws, servers, search) = searching(env)?;
+    let read = services.ask(&ws, json!({ "prompt": "What is new?" }), vec![search])?;
+    let sent = chrono::Utc::now();
+    let told = finished(&ws, &read)?;
+    let asked = json!({ "prompt": "Make tasks", "conversation_id": told.at("/conversation_id") });
+    let adds_first = vec![adds("Look at the login", &[MESSAGE])];
+    services.ask(&ws, asked, vec![adds_first])?;
+    let first = waiting(&ws, "the task", 1)?;
+    let id = first[0]["id"].as_str().unwrap_or("");
+    ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?
+        .ok()?;
+    services.change(|w| {
+        let at = sent.format("%s%.6f");
+        w.said = format!(
+            "\n--- Reply ---\nFrom: Sam (U0SAM)\nMessage TS: {at}\nThe signup too, please."
+        );
+    });
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let turns = vec![
+        servers.message(),
+        vec![adds("Look at the signup", &[MESSAGE])],
+    ];
+    services.run(&ws, &morning, turns)?;
+    waiting(&ws, "a reply after Slack was read", 1).map(drop)
+}
+
+/// A dismissed task says nothing about another message whose task has the
+/// same title, but still stands for its own message and for a task that no
+/// message asks for.
+fn slack_same_title(env: &Env) -> Outcome {
+    let (services, ws, servers, search) = searching(env)?;
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let run = |links: &[&str]| {
+        let turns = vec![search.clone(), vec![adds("Reply to Sam", links)]];
+        services.run(&ws, &morning, turns)
+    };
+    run(&[MESSAGE])?;
+    let first = waiting(&ws, "the first message", 1)?;
+    let id = first[0]["id"].as_str().unwrap_or("");
+    ws.post(&format!("/ai/actions/{id}/reject"), json!({}))?
+        .ok()?;
+    run(&[MESSAGE])?;
+    run(&[])?;
+    waiting(&ws, "dismissed", 0)?;
+    run(&["https://studio.slack.com/archives/C0STUDIO/p1766436400000300"])?;
+    waiting(&ws, "another message", 1).map(drop)
+}
+
+/// A run that failed, or in which a read of the service failed, does not
+/// count as the last one that read it.
+fn slack_read_in_part(env: &Env) -> Outcome {
+    let (services, ws, servers, search) = searching(env)?;
+    let told = |words: &str| match services.last_asked().to_string() {
+        asked if asked.contains(words) => Ok(()),
+        asked => Err(format!("the run was not told {words:?}: {asked}")),
+    };
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    services.run(&ws, &morning, vec![search.clone()])?;
+    ws.env.exec(
+        sqlx::query("UPDATE ai_runs SET status = 'failed' WHERE account_id = $1")
+            .bind(ws.account_id),
+    )?;
+    let fails = vec![(search[0].0.clone(), json!({ "query": "fails" }))];
+    services.run(&ws, &morning, vec![servers.message(), fails])?;
+    told("The first one started on")?;
+    services.run(&ws, &morning, vec![search])?;
+    told("No earlier run of this workflow has read \\\"Slack\\\"")
 }
 
 /// A task about a pull request, a Slack message that links it and Linear's
