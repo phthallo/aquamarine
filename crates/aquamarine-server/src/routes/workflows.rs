@@ -23,6 +23,7 @@ use uuid::Uuid;
 use super::ai::moved_dates::SHOWN;
 use super::ai::runs::RunStatus;
 use super::ai::usage::{ANY_UNREPORTED, COUNTED_TOKENS};
+use super::ai::workspace::dev_agents;
 use super::ai::workspace::handoff::{self, HandOff};
 use super::ai::workspace::in_place::InPlace;
 use super::ai::{
@@ -3008,7 +3009,10 @@ fn fallback(now: &str) -> String {
 /// time has come or whose run the member asked for ([`workflow_requests`]),
 /// and that no device has claimed, each as `{ id, name, since }`. An open
 /// app asks on start and then again and again. A due one that its clock
-/// conditions hold back now is left out, and its due starts move on.
+/// conditions hold back now is left out, and its due starts move on. The
+/// Pull requests agent is listed for a runner only, as no app reads GitHub; a
+/// run the member asked for is listed for an app too while no runner was seen
+/// in `DEVICE_SEEN_WITHIN`, so that the run says what it needs.
 async fn due(
     ctx: Ctx<DeviceRunsController>,
     State(state): State<AppState>,
@@ -3018,16 +3022,34 @@ async fn due(
     let rows: Vec<(Uuid, String, Option<Value>)> = sqlx::query_as(&format!(
         "SELECT w.id, w.name, w.conditions FROM workflows w WHERE w.account_id = $1 \
          AND w.user_id = $2 AND w.enabled AND {DUE_BY} AND {ON_DEVICE} AND {CLAIMABLE} \
+         AND ($4 OR w.tool IS DISTINCT FROM '{}') \
          ORDER BY (SELECT min(s.next_run_at) FROM workflow_starts s WHERE s.workflow_id = w.id), \
-         w.id"
+         w.id",
+        dev_agents::PULLS
     ))
     .bind(ctx.account.id)
     .bind(ctx.user.id)
     .bind(now)
+    .bind(ctx.session.runner())
     .fetch_all(&mut *conn)
     .await?;
     let paused = paused_all(&mut conn, ctx.account.id, ctx.user.id).await?;
     let mut found = workflow_requests::waiting(&mut conn, ctx.account.id, ctx.user.id, now).await?;
+    if !ctx.session.runner() {
+        let kept: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT w.id FROM workflows w WHERE w.id = ANY($1) AND w.tool = $2 \
+             AND EXISTS (SELECT 1 FROM sessions s WHERE s.identity_id = $3 AND s.kind = $4 \
+             AND s.last_used_at > $5)",
+        )
+        .bind(found.iter().map(|(id, _)| *id).collect::<Vec<_>>())
+        .bind(dev_agents::PULLS)
+        .bind(ctx.session.identity_id)
+        .bind(crate::auth::RUNNER)
+        .bind(now - DEVICE_SEEN_WITHIN)
+        .fetch_all(&mut *conn)
+        .await?;
+        found.retain(|(id, _)| !kept.contains(id));
+    }
     let requested = found.len();
     for (id, name, conditions) in rows {
         if found[..requested].iter().any(|(asked, _)| *asked == id) {
@@ -4888,8 +4910,12 @@ async fn begin(
             context["driver"] = json!(driver);
         }
         // The device reads and sends decrypted text to the provider itself,
-        // so the run's changes are cleaned up as a device run's are.
-        context["device_read"] = json!(true);
+        // so the run's changes are cleaned up as a device run's are. The Pull
+        // requests agent's run sends nothing it decrypted, and its changes
+        // must be known again once they were dismissed.
+        if tool.as_deref() != Some(dev_agents::PULLS) {
+            context["device_read"] = json!(true);
+        }
         if !driven.memory_notes.is_empty() {
             let ids: Vec<String> = driven.memory_notes.iter().map(Uuid::to_string).collect();
             context["memory_notes"] = json!(ids);

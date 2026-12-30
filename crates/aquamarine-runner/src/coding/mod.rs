@@ -26,6 +26,9 @@ use github::{Git, GitHub, Repo};
 pub const TOOL: &str = "code_change";
 /// Read-only: a pull request's state and checks, for the Dev agents.
 pub const STATUS_TOOL: &str = "pull_request_status";
+/// The server's tool for the Pull requests agent, whose one step takes what
+/// this runner read of the pull requests (`dev_agents::PULLS` there).
+const PULLS_TOOL: &str = "dev_pull_requests";
 /// The clone and the coding loop. The run makes no request to the server
 /// meanwhile, and the server fails a device run after 15 idle minutes, so
 /// this leaves time to commit and check the run before pushing.
@@ -131,7 +134,7 @@ async fn pull_request_status(
     hub: &GitHub<'_>,
     repos: &[String],
     args: &Value,
-) -> Result<String, String> {
+) -> Result<Value, String> {
     let url = args.get("url").and_then(Value::as_str).unwrap_or("");
     let Some((name, number)) = github::pull_address(url) else {
         return Err(
@@ -145,9 +148,50 @@ async fn pull_request_status(
             repos.join(", ")
         ));
     }
-    hub.pull_status(&name, number, repos)
-        .await
-        .map(|status| status.to_string())
+    hub.pull_status(&name, number, repos).await
+}
+
+/// A run of steps on this runner. The Pull requests agent's step is sent with
+/// the state of the pull requests the run's offer names, `pulls`, read here;
+/// without coding it is sent as it is, and the server says what it needs.
+pub struct WithPulls<'a> {
+    pub runner: Runner<'a>,
+    pub coding: Option<&'a Coding>,
+    pub pulls: &'a Value,
+}
+
+impl Device for WithPulls<'_> {
+    async fn turn(&mut self, body: &Value) -> Result<Turn, Stop> {
+        self.runner.turn(body).await
+    }
+
+    async fn read(&mut self, body: &Value) -> Result<Turn, Stop> {
+        self.runner.read(body).await
+    }
+
+    async fn tool_calls(&mut self, mut calls: Vec<Value>) -> Result<Vec<Value>, Stop> {
+        if let (Some(coding), [call]) = (self.coding, calls.as_mut_slice())
+            && call.get("name").and_then(Value::as_str) == Some(PULLS_TOOL)
+        {
+            let hub = GitHub {
+                client: self.runner.client,
+                token: &coding.github_token,
+            };
+            let mut read = Vec::new();
+            for url in self.pulls.as_array().into_iter().flatten() {
+                match pull_request_status(&hub, &coding.repos, &json!({ "url": url })).await {
+                    // As the task gives it, which the server matches.
+                    Ok(mut status) => {
+                        status["url"] = url.clone();
+                        read.push(status);
+                    }
+                    Err(error) => eprintln!("aquamarine-runner: {error}"),
+                }
+            }
+            call["pull_requests"] = json!(read);
+        }
+        self.runner.tool_calls(calls).await
+    }
 }
 
 /// The run's device with `code_change` and `pull_request_status` answered
@@ -191,7 +235,7 @@ impl Device for WithCoding<'_> {
                 };
                 let (content, error) =
                     match pull_request_status(&hub, &self.coding.repos, &args).await {
-                        Ok(text) => (text, false),
+                        Ok(status) => (status.to_string(), false),
                         Err(text) => (text, true),
                     };
                 results.push(json!({ "id": id, "content": content, "is_error": error }));

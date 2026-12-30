@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("audience-agents/studio-image-palettes", image_palettes),
     case("audience-agents/studio-moodboard-offers", moodboard_offers),
     case("audience-agents/dev-log", dev_log),
+    case("audience-agents/pull-requests", pull_requests),
     case("audience-agents/ai-off-passes-call-no-model", ai_off),
 ];
 
@@ -79,6 +80,91 @@ fn waiting(ws: &Workspace, tool: &str) -> Result<Vec<Value>, String> {
         .flat_map(|item| item["actions"].as_array().cloned().unwrap_or_default())
         .filter(|a| a["tool"] == json!(tool))
         .collect())
+}
+
+/// The Pull requests step as a runner sends it, with AI off: a merged pull
+/// request completes its task, one with failing checks gets one "Fix CI on"
+/// task, and neither is proposed twice, also once it was dismissed or while
+/// an open task has the title. Without what a runner reads nothing changes.
+fn pull_requests(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = |title: &str, number: u32| {
+        let notes = format!("Draft PR: https://github.com/owner/repo/pull/{number}");
+        ws.create("/tasks", json!({ "title": title, "notes": notes }))
+    };
+    let merged = task("Fix login", 1)?;
+    task("Tidy docs", 2)?;
+    task("Tidy more docs", 2)?;
+    task("Speed up", 3)?;
+    task("Elsewhere", 4)?;
+    ws.create("/tasks", json!({ "title": "fix ci on speed" }))?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Pull requests", "instructions": null, "level": "ask", "runs_on": "device",
+            "tool": "dev_pull_requests", "tool_arguments": {} }),
+    )?;
+    let step = |read: Value| -> Result<String, String> {
+        let started = ws.post(
+            &format!("/workflows/{workflow}/run"),
+            json!({ "asked": true, "loop": "device" }),
+        )?;
+        started.status(201)?;
+        let offered = started.at("/pull_requests").as_array().map(Vec::len);
+        if offered != Some(4) {
+            return Err(format!("not each address once: {}", started.body));
+        }
+        let run = started.at("/run_id").as_str().ok_or("no run_id")?;
+        let done = ws.post(
+            &format!("/ai/runs/{run}/tool_calls"),
+            json!({ "calls": [{ "id": "step-1", "name": "dev_pull_requests", "arguments": {},
+                "step": 0, "outputs": [], "pull_requests": read }] }),
+        )?;
+        done.same("/results/0/is_error", json!(false))?;
+        let reply = done.at("/results/0/content").as_str().unwrap_or_default();
+        ws.post(&format!("/ai/runs/{run}/finish"), json!({ "reply": reply }))?
+            .same("/status", json!("done"))?;
+        Ok(reply.to_string())
+    };
+    let without = step(Value::Null)?;
+    if without != "This needs a runner set up for code changes." || proposed(env, &workflow)? != 0 {
+        return Err(format!("without a runner's read it answered {without}"));
+    }
+    let pull = |number: u32, state: &str, branch: &str, checks: &str| {
+        json!({ "url": format!("https://github.com/owner/repo/pull/{number}"), "state": state,
+            "draft": true, "branch": branch, "checks": checks, "failing_checks": ["lint\n# *all*"] })
+    };
+    let read = json!([
+        pull(1, "merged", "login", "failing"),
+        pull(2, "open", "docs", "failing"),
+        pull(3, "open", "speed", "failing"),
+        pull(9, "merged", "other", "none"),
+    ]);
+    let reply = step(read.clone())?;
+    if reply
+        != "1 pull request merged. 1 pull request with failing checks. 1 pull request could not be read."
+    {
+        return Err(format!("the step answered {reply}"));
+    }
+    let completes = waiting(&ws, "tasks_complete")?;
+    let creates = waiting(&ws, "tasks_create")?;
+    let ([complete], [create]) = (completes.as_slice(), creates.as_slice()) else {
+        return Err(format!("not one of each: {completes:?} {creates:?}"));
+    };
+    if complete["arguments"] != json!({ "id": merged })
+        || create["arguments"]
+            != json!({ "title": "Fix CI on docs",
+                "notes": "Pull request: https://github.com/owner/repo/pull/2\n\nFailing: lint # \\*all\\*" })
+    {
+        return Err(format!("not the changes: {complete} {create}"));
+    }
+    for when in ["while it waits", "once dismissed"] {
+        step(read.clone())?;
+        if proposed(env, &workflow)? != 2 {
+            return Err(format!("a change was proposed again {when}"));
+        }
+        dismiss(&ws, create)?;
+    }
+    Ok(())
 }
 
 /// The change line Needs you shows for `action`.
