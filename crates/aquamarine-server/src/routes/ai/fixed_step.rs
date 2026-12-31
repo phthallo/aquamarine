@@ -935,6 +935,7 @@ async fn record_held(
     if !replies.is_empty() {
         origins::replace_replies(&mut tx, &replies, action).await?;
     }
+    let made_from = source.is_some();
     if let Some(source) = source {
         origins::set(&mut tx, action, &source).await?;
     }
@@ -948,6 +949,9 @@ async fn record_held(
         return Ok(Ok(format!("Waiting: {summary}. {why}")));
     }
     tx.commit().await?;
+    if made_from {
+        origins::slack_name(pool, action);
+    }
     if saves && matches!(tool.kind(), Kind::Offered(_)) {
         drop(conn);
         return Ok(Ok(
