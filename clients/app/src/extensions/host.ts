@@ -2838,11 +2838,11 @@ export class ExtensionHost extends EventTarget {
 
   // What a deleted record of an own collection held of removed fields, for the
   // Undo that makes it again: `kept` as the server gave it, which only the
-  // server reads, or for an encrypted one its sealed row and the fields it had
-  // then. In memory only.
-  private deletedRows = new Map<string, { kept: string } | { row: StoredRecord; fields: string[] }>();
+  // server reads, or for an encrypted one the values, as its key can be gone
+  // by then. In memory, and `kept` in the outbox while the Undo waits there.
+  private deletedRows = new Map<string, { kept: string } | { hidden: Record<string, unknown> }>();
 
-  private keepDeleted(record: string, was: { kept: string } | { row: StoredRecord; fields: string[] }) {
+  private keepDeleted(record: string, was: { kept: string } | { hidden: Record<string, unknown> }) {
     this.deletedRows.delete(record);
     this.deletedRows.set(record, was);
     if (this.deletedRows.size > DELETED_KEPT) this.deletedRows.delete(this.deletedRows.keys().next().value!);
@@ -2853,11 +2853,9 @@ export class ExtensionHost extends EventTarget {
     return was && "kept" in was ? { kept: was.kept } : {};
   }
 
-  private async hiddenOf(record: string, keys: CollectionKeys): Promise<Record<string, unknown>> {
+  private hiddenOf(record: string) {
     const was = this.deletedRows.get(record);
-    if (!was || !("row" in was)) return {};
-    const { data } = await keys.open(was.row);
-    return Object.fromEntries(Object.entries(data ?? {}).filter(([field]) => !was.fields.includes(field)));
+    return was && "hidden" in was ? was.hidden : {};
   }
 
   // An encrypted record is replaced whole, and the server refuses the
@@ -3655,7 +3653,7 @@ const HANDLERS: Record<string, Handler> = {
     if (ext.manifest.id === "study" && name === "terms") await this.sealTerms();
     const keys = await this.collectionKeys(ext, name);
     const fields = this.fieldsOf(ext.manifest.id);
-    const whole = keys && ext.own ? await this.merged(ext, { id: recordId, data: await this.hiddenOf(recordId, keys) }, values) : values;
+    const whole = keys && ext.own ? await this.merged(ext, { id: recordId, data: this.hiddenOf(recordId) }, values) : values;
     const body = keys ? { ...await keys.seal(ext.manifest.id, String(name), recordId, whole), ...tags, ...fields } : { data: values, ...tags, id: recordId, ...this.keptOf(recordId) };
     const now = new Date().toISOString();
     const local: StoredRecord = { id: recordId, extension_id: ext.manifest.id, collection: String(name), created_at: now, updated_at: now, tags: tags.tags ?? [], ...(keys ? { ciphertext: body.ciphertext as string, key_version: body.key_version as number } : { data: values }) };
@@ -3709,7 +3707,11 @@ const HANDLERS: Record<string, Handler> = {
   async "records.delete"(ext, [name, recordId]) {
     recordsPath(ext, name);
     const row = ext.own && await this.records.row(ext.manifest.id, String(name), id(recordId));
-    if (row && row.ciphertext != null) this.keepDeleted(row.id, { row: { ...row, extension_id: ext.manifest.id, collection: String(name) }, fields: ext.own!.order });
+    if (row && row.ciphertext != null) {
+      const opened = await keysFor(this.store).open({ ...row, extension_id: ext.manifest.id, collection: String(name) }).catch(() => null);
+      const { order } = ext.own!;
+      this.keepDeleted(row.id, { hidden: Object.fromEntries(Object.entries(opened?.data ?? {}).filter(([field]) => !order.includes(field))) });
+    }
     await this.writeRecord(ext, { ext: ext.manifest.id, collection: String(name), record: id(recordId), op: "delete" }, () => null);
   },
   async "files.put"(ext, [image, options]) {

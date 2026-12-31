@@ -21,7 +21,7 @@ export const sourceKey = (s: ViewSource) => (s.kind === "records" ? `${s.extensi
 
 export function sourceFields(store: Store, source: ViewSource): ViewField[] {
   if (source.kind !== "records") return OWN_FIELDS[source.kind];
-  return recordFields(hostFor(store)?.collections().find((c) => c.extensionId === source.extension && c.collection === source.collection)?.schema);
+  return recordFields(hostFor(store)?.collections().find((c) => c.extensionId === source.extension && c.collection === source.collection));
 }
 
 // Each field with the settings it can be used for, by the rules that Display
