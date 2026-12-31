@@ -75,6 +75,10 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .today-timeline:not([data-low], [data-needs]) > .tl-needs > .tl-needs-list { display: flex; flex-direction: column; overflow: hidden; }
   .page > .today-timeline[data-note]:not([data-low]) { grid-template-rows: minmax(0, 1fr) auto; }
   .today-timeline[data-note] > .today-tray > .tray-more, .today-timeline[data-note] .tray-log:not(:has(> .failed, > .waiting)), .today-timeline[data-note] .tray-log > .tray-entry:not(.failed, .waiting), .today-timeline[data-note="box"] > .today-tray > .tray-head { display: none; }
+  /* Under a card, a note with no entries is its heading and its box. */
+  .page > .today-timeline:not([data-low], [data-needs], [data-note]):has(> .tl-needs [data-need]):has(> .today-tray > .tray-log:empty) { grid-template-rows: minmax(0, 1fr) auto; }
+  .today-timeline:has(> .tl-needs [data-need]) > .today-tray > .tray-log:empty + .tray-more { display: none; }
+  .today-timeline:not([data-low], [data-needs], [data-note]):has(> .tl-needs [data-need]) > .today-tray:has(> .tray-log:empty) { max-height: max(36cqh, 226px); }
   /* The page of Needs you takes the pane; the open card's column ends above
      the box that answers its question. */
   .page > .today-timeline[data-needs]:not([data-low]) { grid-template: minmax(0, 1fr) auto / var(--needs-list) minmax(0, 1fr); gap: 0; }
