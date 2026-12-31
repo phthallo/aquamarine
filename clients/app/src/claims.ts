@@ -10,9 +10,10 @@ import { dayOf } from "./zone";
 // task's thread. After `until` another agent can take the task.
 export interface Claim { task_id: string; agent: string; member: string | null; user_id: string; report: string | null; reported_at: string; until: string }
 
-// A task that a channel's orchestrator gave to `agent`, and that nobody works on
-// now: it waits for the agent, for `checker` or for the member.
-export interface Given { task_id: string; agent: string; member: string; user_id: string; state: "given" | "checking" | "yours"; checker: string }
+// A task that was given to `agent`, and that nobody works on now: it waits for the
+// agent, for `checker` or for the member. `agent_id`: the agent, when it is an own one
+// of that member. `away`: it neither waits nor was here lately. An older server has neither.
+export interface Given { task_id: string; agent: string; agent_id?: string | null; member: string; user_id: string; state: "given" | "checking" | "yours"; checker: string; away?: boolean }
 
 const [claims, setClaims] = createSignal<ReadonlyMap<string, Claim | Given>>(new Map());
 export function claimOf(task: string) {
@@ -21,12 +22,21 @@ export function claimOf(task: string) {
 }
 export const allClaims = () => [...claims().values()].filter((c): c is Claim => !("state" in c));
 
+// The agent that has a task, by a claim or because it was given to it. `app`: an
+// outside one, signed in for the member `user_id`, else that is the agent itself.
+export function holderOf(task: string) {
+  const c = claims().get(task);
+  if (!c) return undefined;
+  const own = "state" in c ? c.agent_id : c.member ? null : c.user_id;
+  return { name: c.agent, app: !own, user_id: own || c.user_id };
+}
+
 // Where a given task stands, in words, and the agent that it is about.
 export function givenOf(task: string, store: Store) {
   const given = claims().get(task);
   if (!given || !("state" in given)) return undefined;
   switch (given.state) {
-    case "given": return { agent: given.agent, text: `Given to ${given.agent}` };
+    case "given": return { agent: given.agent, text: `Given to ${given.agent}`, away: given.away };
     case "checking": return { agent: given.checker, text: `${given.checker} is checking` };
     case "yours": return { agent: given.agent, text: `Waits for ${given.user_id === store.me?.user.id ? "you" : given.member}` };
     default: return undefined;

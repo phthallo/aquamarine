@@ -146,6 +146,7 @@ impl Claim {
             (_, Some("closed")) => "someone closed the task",
             (_, Some("moved")) => "someone moved the task",
             (_, Some("assigned")) => "someone gave the task to somebody else",
+            (_, Some("taken_back")) => "a member took the task back",
             (_, Some("project")) => "the task left the project",
             (_, Some("archived")) => "the project was archived",
             (_, Some("left")) => "its member left the workspace",
@@ -251,6 +252,7 @@ pub(crate) async fn claim(
     let given = brief.is_some() || who.kind == "agent" && before.f.assignee_id == Some(who.user);
     if brief.is_none() {
         briefs::refuse_given_back(conn, account, who, before.id).await?;
+        briefs::refuse_taken_back(conn, account, who, before.id).await?;
         if before.f.assignee_id.is_some_and(|id| id != who.user) {
             briefs::refuse_reassigned(conn, account, who, before.id).await?;
         }
@@ -294,7 +296,7 @@ pub(crate) async fn claim(
     Ok(answer)
 }
 
-/// Adds what the orchestrator wrote with the task, if one gave it.
+/// Adds what the task was given with, if it was.
 async fn with_brief(
     conn: &mut PgConnection,
     answer: &mut Value,
@@ -650,8 +652,8 @@ pub(super) async fn changed(
 /// where the claim ran out and nobody took the task since. `reported_at` is
 /// when the claim was last made longer, and `report` the agent's last message
 /// in the task's thread, where the channel is on. With `all` also the tasks that
-/// an orchestrator gave and that nobody works on, with their `state` and `checker`,
-/// each in place of a claim that ran out.
+/// were given and that nobody works on, with their `state` and `checker`, each in
+/// place of a claim that ran out.
 pub(super) async fn index(
     ctx: ChannelsCtx,
     State(state): State<AppState>,
