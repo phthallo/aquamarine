@@ -1,7 +1,8 @@
 // The home page: tab lists for the sections that switch between copies of
 // the app, the audience heading that cycles through its tabs, and the hero's
-// app window. The copies themselves are drawn by the client's site script
-// (src/home_preview.tsx); everything in them is sample data. The one thing
+// app window, which the buttons over it hand to a sample agent. The copies
+// themselves are drawn by the client's site script (src/home_preview.tsx);
+// everything in them is sample data. The one thing
 // sent anywhere is the launch list's "Notify me" form, at the end.
 
 const still = matchMedia("(prefers-reduced-motion: reduce)")
@@ -44,6 +45,8 @@ for (const section of document.querySelectorAll("[data-tabs]")) {
     words.forEach((w, k) => w.classList.toggle("is-on", k === i))
     // Once a visitor picks an audience it stays picked.
     if (byUser) stopped = true
+    // A scene of the day starts again when it is picked.
+    if (byUser) document.getElementById(tab.getAttribute("aria-controls")).querySelector(".home-day [data-replica]")?.dispatchEvent(new Event("home-reset"))
   })
   if (!section.hasAttribute("data-cycle")) continue
 
@@ -78,7 +81,12 @@ const app = document.querySelector("[data-app]")
 if (app) {
   const $ = (s) => app.querySelector(s)
   const tabs = [...app.querySelectorAll("[role=tab]")]
-  const showTab = tablist(tabs, (tab) => { $("[data-tab-name]").textContent = tab.textContent })
+  // Today's pane holds the timeline, or a Needs you page in its place.
+  const showToday = (name) => app.querySelectorAll("[data-today]").forEach((el) => { el.hidden = el.dataset.today !== name })
+  const showTab = tablist(tabs, (tab) => {
+    showToday("")
+    $("[data-tab-name]").textContent = tab.textContent
+  })
   const byId = (id) => showTab(document.getElementById(id), true)
 
   // The Notes screen lists the notes; the tree and the list open one.
@@ -111,6 +119,91 @@ if (app) {
     showPerson(null)
     peopleList.querySelector(`[data-person="${from}"]`).focus()
   }))
+
+  // The buttons over the window. Each shows an agent's session beside it and
+  // what the agent left in it: a Needs you page, a note, or an edit waiting
+  // in a note. The scenes say what was decided with "home-decided"
+  // (clients/app/src/home_replicas/scenes.tsx).
+  const agent = document.querySelector("[data-agent]")
+  const after = agent.querySelector("[data-after]")
+  const runs = [...document.querySelectorAll("[data-run]")]
+  const edit = $("[data-edit]")
+  const deckLine = $("[data-deck-line]")
+  const showEdit = (on) => { edit.hidden = !on; deckLine.hidden = on }
+  const scene = (slot) => {
+    slot.dispatchEvent(new Event("home-reset"))
+    return slot
+  }
+  const needs = (name) => {
+    byId("home-t-today")
+    scene($(`[data-today="${name}"]`))
+    showToday(name)
+  }
+  const open = (id) => {
+    byId("home-t-notes")
+    openDoc(id)
+  }
+  const RUNS = {
+    away: () => needs("sorted"),
+    ask: () => open("priya"),
+    tasks: () => needs("tasks"),
+    edit: () => {
+      open("deck")
+      scene(edit)
+      showEdit(true)
+    }
+  }
+  const run = (button) => {
+    runs.forEach((b) => b.setAttribute("aria-pressed", String(b === button)))
+    agent.querySelectorAll("[data-log]").forEach((log) => { log.hidden = log.dataset.log !== button.dataset.run })
+    after.textContent = ""
+    showEdit(false)
+    RUNS[button.dataset.run]()
+  }
+  runs.forEach((b) => b.addEventListener("click", () => run(b)))
+  agent.querySelectorAll("[data-again]").forEach((b) => b.addEventListener("click", () => run(runs.find((r) => r.dataset.run === b.closest("[data-log]").dataset.log))))
+
+  // Puts what was accepted into Lists, once: new rows show, moved ones get
+  // their project.
+  const fill = (ids) => {
+    for (const id of ids) {
+      const row = $(`[data-task="${id}"]`)
+      row.hidden = false
+      if (row.dataset.to && !row.querySelector("[data-project]")) {
+        const project = document.createElement("em")
+        project.dataset.project = ""
+        project.textContent = row.dataset.to
+        row.querySelector("small").prepend(project)
+      }
+    }
+    app.querySelectorAll("[data-group]").forEach((group) => {
+      const count = group.querySelectorAll(".home-trow:not([hidden])").length
+      group.hidden = count === 0
+      group.querySelector(".home-app-label > span").textContent = count
+    })
+    $(`[data-task="${ids[0]}"]`).scrollIntoView?.({ block: "nearest", inline: "nearest" })
+  }
+  app.addEventListener("home-decided", (e) => {
+    const { accepted, focused } = e.detail
+    const n = accepted.length
+    if (e.target === edit) {
+      showEdit(false)
+      $("[data-deck-where]").textContent = n ? "at the end" : "after the problem slide"
+      after.textContent = n ? "Accepted. Launch deck is up to date." : "Dismissed. The note stayed as it was."
+      if (focused) $('[data-doc="deck"] .home-app-h1').focus({ preventScroll: true })
+      return
+    }
+    const moved = e.target.dataset.today === "sorted"
+    if (!n) {
+      after.textContent = moved ? "Dismissed. Nothing changed." : "Dismissed. Nothing was added."
+      return
+    }
+    byId("home-t-lists")
+    fill(accepted)
+    after.textContent = `${moved ? "Moved" : "Added"} ${n}. ${n === 1 ? "It’s" : "They’re"} in Lists.`
+    if (focused) $("#home-t-lists").focus({ preventScroll: true })
+  })
+  app.inert = false
 }
 
 // The launch list's forms. Without this script they post as usual and the

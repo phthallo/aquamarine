@@ -323,6 +323,11 @@ static STANDING: std::sync::LazyLock<Vec<Standing>> = std::sync::LazyLock::new(|
         .unwrap_or_default()
 });
 
+/// How many agents the "Ready-made" tab offers.
+pub(crate) fn standing_count() -> usize {
+    STANDING.len()
+}
+
 /// The standing agent `slug` was installed from.
 pub(crate) fn standing(slug: &str) -> Option<&'static Standing> {
     STANDING.iter().find(|s| s.slug == slug)

@@ -1,4 +1,4 @@
-<div class="home-app home-win" data-app>
+<div class="home-app home-win" data-app inert>
   <!-- The desktop header row of clients/app/src/screens/shell.tsx: the logo
        and path, the search field over the content, the next event, Widgets
        and the bell. Then its sidebar: a
@@ -39,40 +39,40 @@
   <div class="home-main">
     <p class="home-tabs" aria-hidden="true" data-sync="tabs"><span class="home-sidebar-toggle" data-label="Collapse sidebar"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M16 15l-3-3 3-3"/></svg></span><span data-label="Back"><svg viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg></span><span data-label="Forward"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></span><span class="home-tab"><b data-tab-name>Today</b><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></span><span data-label="New tab"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span><span class="home-icons"><span data-label="Full screen"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></span></span></p>
 
-    <!-- The app's own Today screen, drawn by the client's site script (src/home_preview.tsx). -->
-    <div class="home-view" role="tabpanel" id="home-v-today" aria-labelledby="home-t-today" data-app-preview></div>
+    <!-- The app's own Today screen, and the Needs you page that it opens, drawn
+         by the client's site script (src/home_preview.tsx). -->
+    <div class="home-view" role="tabpanel" id="home-v-today" aria-labelledby="home-t-today">
+      <div class="home-slot" data-today data-app-preview></div>
+      <div class="home-slot" data-today="sorted" data-replica="sorted" role="group" aria-label="Needs you" hidden></div>
+      <div class="home-slot" data-today="tasks" data-replica="tasks" role="group" aria-label="Needs you" hidden></div>
+    </div>
 
     <div class="home-view" role="tabpanel" id="home-v-cal" aria-labelledby="home-t-cal" hidden>
       <div class="home-pane is-flush">
-        <p class="home-pane-h" aria-hidden="true"><b>30 Nov to 6 Dec 2026</b></p>
+        <p class="home-pane-h" aria-hidden="true"><b>30 Nov to 2 Dec 2026</b></p>
         <p class="home-bar-row" data-toolbar aria-hidden="true" data-sync="calendar">
-          <span class="home-seg"><span data-label="Day">Day</span><span data-label="3 days">3 days</span><span class="is-on" data-label="Week">Week</span></span>
+          <span class="home-seg"><span data-label="Day">Day</span><span class="is-on" data-label="3 days">3 days</span></span>
           <span class="home-abtn" data-label="View"><svg viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>View</span><span class="home-vsep"></span>
           <span class="home-icons is-more" data-label="More actions"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span><span class="home-abtn is-p" data-label="New event"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New event</span>
-          <span class="home-icons" data-label="Previous week"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></span><span class="home-abtn is-tight" data-label="Today">Today</span><span class="home-icons" data-label="Next week"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></span>
+          <span class="home-icons" data-label="Previous 3 days"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></span><span class="home-abtn is-tight" data-label="Today">Today</span><span class="home-icons" data-label="Next 3 days"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></span>
         </p>
         <div class="home-cal" data-cal>
-          <span style="grid-row: 1"></span><span class="home-cal-d">Mon<small>30</small></span><span class="home-cal-d">Tue<small>1</small></span><span class="home-cal-d is-today">Wed<small>2</small></span><span class="home-cal-d is-wide">Thu<small>3</small></span><span class="home-cal-d is-wide">Fri<small>4</small></span><span class="home-cal-d is-wide">Sat<small>5</small></span><span class="home-cal-d is-wide">Sun<small>6</small></span>
+          <span style="grid-row: 1"></span><span class="home-cal-d">Mon<small>30</small></span><span class="home-cal-d">Tue<small>1</small></span><span class="home-cal-d is-today">Wed<small>2</small></span>
           <span class="home-cal-today" style="grid-area: 2 / 4 / span 8"></span>
           <span class="home-cal-h" style="grid-row: 2">09</span><span class="home-cal-h" style="grid-row: 3">10</span><span class="home-cal-h" style="grid-row: 4">11</span><span class="home-cal-h" style="grid-row: 5">12</span><span class="home-cal-h" style="grid-row: 6">13</span><span class="home-cal-h" style="grid-row: 7">14</span><span class="home-cal-h" style="grid-row: 8">15</span><span class="home-cal-h" style="grid-row: 9">16</span>
           <span class="home-cal-now" style="grid-area: 6 / 4"></span>
-          <span class="home-ev is-wide" style="grid-area: 3 / 7 / span 2">Farmers market</span>
-          <span class="home-ev" style="grid-area: 2 / 2">Standup</span><span class="home-ev" style="grid-area: 2 / 3">Standup</span><span class="home-ev" style="grid-area: 2 / 4">Standup</span><span class="home-ev is-wide" style="grid-area: 2 / 5">Standup</span><span class="home-ev is-wide" style="grid-area: 2 / 6">Standup</span>
+          <span class="home-ev" style="grid-area: 2 / 2">Standup</span><span class="home-ev" style="grid-area: 2 / 3">Standup</span><span class="home-ev" style="grid-area: 2 / 4">Standup</span>
           <span class="home-ev" style="grid-area: 4 / 3 / span 2">Call with Priya</span>
           <span class="home-ev is-now" style="grid-area: 6 / 4 / span 2">Write the report</span>
           <span class="home-ev" style="grid-area: 8 / 4">Dentist</span>
-          <span class="home-ev is-task is-wide" style="grid-area: 3 / 5 / span 2">Release notes</span>
-          <span class="home-ev is-wide" style="grid-area: 5 / 6">Lunch with Sam</span>
           <span class="home-ev" style="grid-area: 7 / 2 / span 2">Design review</span>
-          <span class="home-ev is-task is-wide" style="grid-area: 7 / 6 / span 2">Draft the Q1 plan</span>
         </div>
       </div>
     </div>
-
     <div class="home-view" role="tabpanel" id="home-v-lists" aria-labelledby="home-t-lists" hidden>
       <div class="home-pane">
         <p class="home-pane-h" data-toolbar aria-hidden="true" data-sync="lists"><b>Lists</b><span class="home-gbtn is-wide" data-label="Autoplan"><svg viewBox="0 0 24 24"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5"/><circle cx="16" cy="16" r="6"/><path d="M16 14v2.2l1.6 1"/></svg>Autoplan</span><span class="home-icons is-more" data-label="More actions"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span><span class="home-abtn is-p is-tight" data-label="New task"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New task</span></p>
-        <p class="home-chips" aria-hidden="true" data-sync="lists-tabs"><span class="is-on">All</span><span>Unscheduled <small>2</small></span><span class="is-dot">Work</span><span class="is-dot">Home</span><span class="is-dot is-wide">Health</span><i data-label="Add a view"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></i><b class="home-abtn is-wide" data-label="Filters"><svg viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>Filter</b><b class="home-abtn is-wide" data-label="Display"><svg viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>Display</b></p>
+        <p class="home-chips" aria-hidden="true" data-sync="lists-tabs"><span class="is-on">All</span><span>Unscheduled <small>2</small></span><span class="is-dot">Work</span><span class="is-dot">Home</span><i data-label="Add a view"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></i><b class="home-abtn is-wide" data-label="Filters"><svg viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>Filter</b><b class="home-abtn is-wide" data-label="Display"><svg viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>Display</b></p>
         <div data-group="overdue">
           <p class="home-app-label">Overdue <span>1</span></p>
           <div class="home-trow"><button type="button" aria-pressed="false" aria-label="Done"></button><div><span>Renew the car insurance</span><small><em class="is-warn">3 Nov</em><em>20 min</em></small></div></div>
@@ -85,11 +85,14 @@
         </div>
         <div data-group="upcoming" hidden>
           <p class="home-app-label">Upcoming <span data-count>0</span></p>
+          <div class="home-trow" data-task="pricing" data-new hidden><button type="button" aria-pressed="false" aria-label="Done"></button><div><span>Move pricing to the last slide</span><small><em>Thu 3 Dec</em></small></div></div>
+          <div class="home-trow" data-task="draft" data-new hidden><button type="button" aria-pressed="false" aria-label="Done"></button><div><span>Send Priya the draft</span><small><em>Fri 4 Dec</em></small></div></div>
         </div>
         <div data-group="nodate">
           <p class="home-app-label">No date <span data-count>2</span></p>
-          <div class="home-trow"><button type="button" aria-pressed="false" aria-label="Done"></button><div><span>Draft the Q1 plan</span><small><em>1 h 30 min</em></small></div></div>
-          <div class="home-trow"><button type="button" aria-pressed="false" aria-label="Done"></button><div><span>Order new desk lamp</span><small><em>15 min</em></small></div></div>
+          <div class="home-trow" data-task="plan" data-to="Work"><button type="button" aria-pressed="false" aria-label="Done"></button><div><span>Draft the Q1 plan</span><small><em>1 h 30 min</em></small></div></div>
+          <div class="home-trow" data-task="lamp" data-to="Home"><button type="button" aria-pressed="false" aria-label="Done"></button><div><span>Order new desk lamp</span><small><em>15 min</em></small></div></div>
+          <div class="home-trow" data-task="clip" data-new hidden><button type="button" aria-pressed="false" aria-label="Done"></button><div><span>Ask Alex for the demo clip</span><small></small></div></div>
         </div>
       </div>
     </div>
@@ -105,13 +108,14 @@
         </div>
       </div>
       <div class="home-doc" data-doc="deck" hidden>
-        <p class="home-app-h1">Launch deck</p>
-        <p>Notes from the <span class="home-app-wl">Call with Priya</span>. Pricing moves to the end, and the draft is due <b>Fri 4 Dec</b>.</p>
+        <p class="home-app-h1" tabindex="-1">Launch deck</p>
+        <div data-edit data-replica="edit" role="group" aria-label="Edit from Claude Code" hidden></div>
+        <p data-deck-line>Notes from the <span class="home-app-wl">Call with Priya</span>. Pricing goes <span data-deck-where>after the problem slide</span>, and the draft is due <b>Fri 4 Dec</b>.</p>
         <table>
           <tr><th>Slide</th><th>Owner</th><th>Status</th></tr>
           <tr><td>Problem</td><td>Sam</td><td>Done</td></tr>
           <tr><td>Demo</td><td>Alex</td><td>Draft</td></tr>
-          <tr><td>Pricing</td><td>Priya</td><td>Moved</td></tr>
+          <tr><td>Pricing</td><td>Priya</td><td>Draft</td></tr>
         </table>
         <p><span class="home-app-tag">#work</span></p>
         <div class="home-backlinks"><p class="home-app-label">Links here</p><p>Call with Priya</p><p>Weekly review</p></div>

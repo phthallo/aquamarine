@@ -481,7 +481,11 @@ fn generated_html(name: &str, base_url: &str, regions: &HashMap<&str, String>) -
         "endpoints" => endpoints_html(),
         "tools" => vec![Piece::Html(tools_html())],
         "resources" => vec![Piece::Html(resources_html())],
-        "connect" => vec![Piece::Html(connect_agent(base_url, &region("token")))],
+        "connect" => vec![Piece::Html(connect_agent(
+            base_url,
+            &region("token"),
+            "claude",
+        ))],
         "tabs" => vec![Piece::Html(self_host(base_url))],
         _ => Vec::new(),
     }

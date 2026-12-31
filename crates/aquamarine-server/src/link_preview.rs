@@ -16,10 +16,10 @@ use crate::routes::site_assets::app_tokens;
 
 pub(crate) const WIDTH: u32 = 1200;
 pub(crate) const HEIGHT: u32 = 630;
-pub(crate) const SITE_ALT: &str = "Aquamarine: a free, open source second brain you host yourself";
+pub(crate) const SITE_ALT: &str = "Aquamarine: one memory for you and your agents";
 
-const HEADLINE: &str = "A free, open source second brain you host yourself";
-const TAGLINE: &str = "Notes, tasks and calendar, saved as Markdown, with an optional AI model.";
+const HEADLINE: &str = "One memory for you and your agents";
+const TAGLINE: &str = "Notes, tasks, calendar and people. Free, open source, and yours to host.";
 const WORDMARK: &str = "aquamarine";
 /// Longer titles cannot fit four lines at the smallest size anyway.
 const MAX_TITLE_CHARS: usize = 300;
