@@ -512,7 +512,7 @@ fn buttons(signed_in: bool, host_outlined: bool) -> String {
 /// The hero's buttons and the line under them: see [`buttons`], or with the
 /// launch list on, "Notify me" as the filled button and the rest as links.
 /// The line names the latest release, if any, and links /download; signed
-/// out it starts with "No account needed." for the demo.
+/// out it starts with "The demo needs no account."
 fn cta(release: Option<&str>, signed_in: bool, launch: Option<&Launch>) -> String {
     let release = match release {
         Some(tag) => format!(
@@ -524,7 +524,7 @@ fn cta(release: Option<&str>, signed_in: bool, launch: Option<&Launch>) -> Strin
     let meta = if signed_in {
         release
     } else {
-        format!("No account needed. {release}")
+        format!("The demo needs no account. {release}")
     };
     let actions = match launch {
         Some(launch) => format!("{}\n        {}", notify("hero", launch), links(signed_in)),
