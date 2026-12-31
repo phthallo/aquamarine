@@ -1,0 +1,461 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Move and resize panes</title>
+<meta name="claude:search" content="A working mockup of moving and resizing panes in the Aquamarine app, like a tiling window layout. Drag a pane by its title or drag the space between two panes, and undo it. A table lists the keys."><style>:root{color-scheme:light;
+--bg:#f7f7f5;--surface:#eeeeeb;--surface-2:#e2e2de;--line:#d9d9d5;--line-strong:#75787e;--ink:#1c1d20;--ink-2:#4a4d53;--ink-3:#5d6067;
+--case:#c7c7c3;--case-ink:#1c1d20;--case-ink-3:#535354;--case-line:#6d6e6e;--case-fill:#dbdbd8;--case-key:#acaca9;
+--now-bg:#fff;--accent:#c4520f;--accent-text:#a3450e;--gap-fill:#dccdc3;
+--shadow:0 1px 2px rgba(10,22,51,.08),0 4px 16px rgba(10,22,51,.07)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;
+--case:#0e0e10;--case-ink:#ececea;--case-ink-3:#a3a6ad;--case-line:#6b6e75;--case-fill:#2f3237;--case-key:#323233;
+--now-bg:#26292d;--accent-text:#ef9f6a;--gap-fill:#30241e;
+--shadow:0 1px 2px rgba(4,6,10,.45),0 6px 20px rgba(4,6,10,.4)}}
+:root[data-theme="dark"]{color-scheme:dark;
+--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;
+--case:#0e0e10;--case-ink:#ececea;--case-ink-3:#a3a6ad;--case-line:#6b6e75;--case-fill:#2f3237;--case-key:#323233;
+--now-bg:#26292d;--accent-text:#ef9f6a;--gap-fill:#30241e;
+--shadow:0 1px 2px rgba(4,6,10,.45),0 6px 20px rgba(4,6,10,.4)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/20px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-text-size-adjust:100%}
+h1,h2,h3,p,ul,table{margin:0;padding:0}ul{list-style:none}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;display:block}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0;text-align:left}
+:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* the page around the drawings */
+.wrap{max-width:1432px;margin:0 auto;padding:36px 32px 72px}
+.intro{display:flex;flex-wrap:wrap;align-items:end;gap:8px 24px;margin-bottom:16px}
+.intro>div{flex:1 1 300px}
+h1{font-size:28px;line-height:34px;letter-spacing:-.01em}
+.intro p,.s p{font-size:16px;line-height:24px;color:var(--ink-2);max-width:72ch;margin-top:4px}
+h2{font-size:22px;line-height:28px}
+.again{border:1px solid var(--line-strong);border-radius:10px;padding:0 14px;min-height:36px;font-weight:500}
+@media(pointer:coarse){.again{min-height:44px}}
+.scroll{overflow-x:auto;border-radius:14px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 390px;gap:24px 48px;align-items:start;margin-top:32px}
+.s+.s{margin-top:40px}
+.keys{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px;line-height:20px}
+.keys th,.keys td{text-align:left;vertical-align:top;font-weight:400;padding:11px 16px 11px 0;border-top:1px solid var(--line)}
+.keys tr:first-child>*{border-top:0}
+.keys th{width:42%;font-weight:600}
+.said{margin:12px 0 0;min-height:20px;color:var(--ink-2)}
+.said b{font-weight:600;color:var(--ink)}
+@media(max-width:1000px){.wrap{padding:28px 16px 56px}.two{grid-template-columns:minmax(0,1fr)}}
+
+/* the app */
+.f{position:relative;overflow:hidden;background:var(--case);color:var(--ink);border-radius:14px}
+.dt{width:100%;min-width:954px;height:680px;display:grid;grid-template:44px minmax(0,1fr) 30px/56px minmax(0,1fr)}
+.head{grid-column:1/-1;display:flex;align-items:center;gap:12px;color:var(--case-ink);padding-right:14px}
+.logo{width:18px;height:18px;border-radius:4px;margin:0 16px 0 19px;flex:none;background:linear-gradient(180deg,#0a1633 0%,#1e3d6e 45%,#8294a8 68%,#ebae7e 84%,#e66c27 100%)}
+.ws{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px}.ws svg{width:12px;height:12px}
+.find{margin:0 auto;width:320px;height:30px;border-radius:8px;background:var(--case-fill);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:13px;color:var(--case-ink-3)}
+.icons{display:flex;flex-direction:column;align-items:center;color:var(--case-ink-3);padding-top:4px}
+.icons>i{display:grid;place-items:center;width:44px;height:44px;border-radius:50%}
+.icons>i.on{background:var(--case-fill);color:var(--case-ink)}.icons svg{width:20px;height:20px}
+.foot{grid-column:1/-1;display:flex;align-items:center;gap:6px;padding:0 14px;font-size:12px;color:var(--case-ink-3)}
+.foot svg{width:13px;height:13px}
+
+.panes{position:relative;margin-right:8px;--ease:cubic-bezier(.23,1,.32,1)}
+.leaf{position:absolute;background:var(--bg);border-radius:18px;display:flex;flex-direction:column;overflow:hidden;transition:left .15s var(--ease),top .15s var(--ease),width .15s var(--ease),height .15s var(--ease),background-color .15s var(--ease)}
+.leaf>*{transition:opacity .15s var(--ease)}
+.panes.still .leaf{transition:none}
+.leaf.gap{background:var(--gap-fill)}.leaf.gap>*{opacity:0!important}
+.leaf.home>.body{opacity:.5}
+.strip{height:40px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px 0 12px;color:var(--ink-2)}
+.strip b{font-size:13px;font-weight:600;color:var(--ink);padding:4px 0 3px;border-bottom:2px solid var(--ink);margin-left:8px}
+.body{position:relative;flex:1;min-height:0;container:pane/size}
+.w{position:absolute;inset:0;overflow:auto;padding:18px 20px}
+.w.off{visibility:hidden}
+.main .w{padding:20px 24px}
+
+.bar{display:flex;align-items:center;height:28px;flex:none;padding:0 4px 0 6px;background:var(--surface);font-size:12px;font-weight:500;color:var(--ink-2)}
+.wtabs{display:flex;flex:1;min-width:0;height:100%;align-items:center}
+.wtab{position:relative;height:24px;padding:0 10px 0 8px;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.many .wtab[aria-selected=true]{color:var(--ink);font-weight:600;background:var(--surface-2)}
+.leaf:not(.many) .wtab{flex:1;height:100%}
+.wtab:focus-visible{outline-offset:-2px}
+.wtab.src{opacity:.5}
+.wtab.line::before,.wtab.end::after{content:"";position:absolute;top:2px;bottom:2px;left:0;width:2px;background:var(--accent)}
+.wtab.end::after{left:auto;right:0}
+.shut{display:grid;place-items:center;width:24px;height:24px;flex:none;color:var(--ink-3);border-radius:8px}.shut:hover{color:var(--ink)}
+.into>.bar{background:color-mix(in srgb,var(--accent) 12%,var(--surface))!important}
+/* One widget: the title lies over it, clipped to a chevron until the pointer rests there. */
+@media(hover:hover) and (pointer:fine){
+.leaf:not(.many)>.bar{position:absolute;inset:0 0 auto;z-index:2;background:transparent;clip-path:inset(0 calc(50% - 24px) calc(100% - 8px));transition:clip-path 0s .22s,background-color .07s .15s}
+.leaf:not(.many)>.bar>*{opacity:0;transition:opacity .07s .15s}
+.leaf:not(.many)>.bar::after{content:"";position:absolute;top:0;left:calc(50% - 3px);width:6px;height:6px;border:solid var(--ink-3);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);opacity:0;pointer-events:none}
+.leaf:hover>.bar::after{opacity:1}
+/* The first line of a widget starts below the bar, so an open bar covers nothing. */
+.leaf:not(.many):not(.main) .w{padding-top:34px}
+.panes:not(.dragging) .leaf:not(.many)>.bar:is(:hover,:has(:focus-visible)){background:var(--surface);clip-path:none;transition:clip-path 0s .12s,background-color .07s .12s}
+.panes:not(.dragging) .leaf:not(.many)>.bar:is(:hover,:has(:focus-visible))>*{opacity:1;transition:opacity .07s .12s}
+.leaf:not(.many)>.bar:is(:hover,:has(:focus-visible))::after,.dragging .leaf>.bar::after{opacity:0!important}
+/* In a drag, only the pane whose title bar is the target shows it. */
+.dragging .leaf:not(.many)>.bar,.dragging .leaf:not(.many)>.bar>*{transition:none}
+.dragging .into:not(.many)>.bar{clip-path:none}
+.dragging .into:not(.many)>.bar>*{opacity:1}
+}
+@media(pointer:coarse){.bar{height:44px;font-size:13px}.wtab{height:44px}.shut{width:44px;height:44px}}
+
+.div{position:absolute;z-index:3;border-radius:18px;touch-action:none;transition:background-color .07s}
+.div::before{content:"";position:absolute;inset:0}
+.div.v{cursor:col-resize}.div.h{cursor:row-resize}
+.div:is(.on,:focus-visible){background:color-mix(in srgb,var(--accent) 60%,transparent)}
+.div>span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none}
+.div.snap{background:var(--accent)}.div.snap>span:not(:empty){display:block}
+.div>span,.ghost{background:var(--ink);color:var(--bg);border-radius:8px;padding:4px 10px;font-size:13px;line-height:18px;font-weight:500;white-space:nowrap;box-shadow:var(--shadow)}
+@media(pointer:coarse){.div.v::before{inset:0 -18px}.div.h::before{inset:-18px 0}}
+.dragging .div{visibility:hidden}
+html.grab,html.grab *{cursor:grabbing!important;user-select:none;-webkit-user-select:none}
+html.v,html.v *{cursor:col-resize!important;user-select:none}html.h,html.h *{cursor:row-resize!important;user-select:none}
+.ghost{position:fixed;left:0;top:0;z-index:9;pointer-events:none}
+
+.note{position:absolute;z-index:6;left:50%;bottom:44px;transform:translateX(-50%);display:flex;align-items:center;gap:4px;background:var(--ink);color:var(--bg);border-radius:10px;padding:4px 4px 4px 14px;box-shadow:var(--shadow);transition:opacity .15s,transform .15s;white-space:nowrap}
+.note[hidden]{display:none}
+.note button{font-weight:600;min-height:32px;padding:0 10px;border-radius:8px}.note button:last-child{padding:0 8px}
+.note :focus-visible{outline-color:var(--bg);outline-offset:-2px}
+@media(pointer:coarse){.note button{min-height:44px;min-width:44px}}
+
+/* what is in the panes */
+.w h3{font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.side h3{font-size:16px;line-height:22px;letter-spacing:0}
+.now{display:flex;gap:12px;align-items:flex-start;background:var(--now-bg);border-radius:14px;box-shadow:var(--shadow);padding:14px 16px;margin:14px 0 6px}
+.now strong{display:block;font-size:16px;line-height:22px;font-weight:600}.now small,.rows small{display:block;font-size:13px;line-height:18px;color:var(--ink-3)}
+.now time{margin-left:auto;font-size:13px;color:var(--accent-text);font-weight:600;white-space:nowrap}
+.tick{appearance:none;width:18px;height:18px;margin:2px 0 0;flex:none;border:1.5px solid var(--line-strong);border-radius:5px;cursor:pointer;display:grid;place-items:center}
+.tick:checked{background:var(--ink-2);border-color:var(--ink-2)}
+.tick:checked::after{content:"";width:9px;height:5px;margin-top:-3px;border:solid var(--bg);border-width:0 0 2px 2px;transform:rotate(-45deg)}
+:checked~div strong{text-decoration:line-through;color:var(--ink-3)}
+.rows li{display:flex;gap:12px;align-items:flex-start;padding:10px 0}.rows li+li{border-top:1px solid var(--line)}
+.rows strong{display:block;font-weight:500}.rows li>div{min-width:0;flex:1}
+.rows time{font-size:13px;color:var(--ink-3);font-variant-numeric:tabular-nums;flex:none}
+.rows{margin-top:6px}
+.text{outline:0;font-size:14px;line-height:22px;max-width:70ch}.text h3{margin-bottom:8px}.text p+p{margin-top:8px}
+.text h4{margin:14px 0 2px;font-size:14px;line-height:20px;font-weight:600}
+.mon{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));margin:6px -6px 8px;text-align:center;font-size:13px}
+.mon span{font-size:12px;color:var(--ink-3);line-height:24px}
+.mon button{height:28px;display:grid;place-items:center;position:relative}
+.mon i{font-style:normal;width:26px;max-width:100%;height:26px;border-radius:50%;display:grid;place-items:center}
+.mon button:hover i{background:var(--surface-2)}
+.mon [aria-pressed=true] i{background:var(--ink);color:var(--bg);font-weight:600}
+.mon .has i::after{content:"";position:absolute;bottom:3px;width:4px;height:4px;border-radius:50%;background:currentColor}
+@media(pointer:coarse){.mon button{height:44px}}
+@container pane (max-width:260px){.w{padding:14px 12px}.now time{display:none}.mon{margin-inline:-4px}}
+
+.ph{max-width:390px;height:600px;display:grid;grid-template-rows:52px minmax(0,1fr) 64px;margin-top:14px}
+.top{display:flex;align-items:center;gap:4px;padding:0 6px 0 16px;color:var(--case-ink)}
+.pick{display:flex;align-items:center;gap:4px;min-height:44px;font-size:16px;font-weight:600;margin:0 auto 0 14px}
+.top .ic{display:grid;place-items:center;width:44px;height:44px}
+.screen{position:relative;background:var(--bg);overflow:hidden}
+.menu{position:absolute;z-index:4;top:4px;left:44px;width:210px;background:var(--bg);border-radius:14px;box-shadow:0 0 0 1px var(--line),var(--shadow);padding:6px}
+.menu[hidden]{display:none}
+.menu button{display:flex;align-items:center;width:100%;min-height:44px;padding:0 12px;border-radius:10px}
+.menu button:hover{background:var(--surface)}.menu [aria-checked=true]{font-weight:600}.menu [aria-checked=true] svg{margin-left:auto}.menu [aria-checked=false] svg{display:none}
+.nav{display:flex;justify-content:space-around;align-items:center;font-size:12px;color:var(--case-ink-3)}
+.nav>span{display:flex;flex-direction:column;align-items:center;gap:2px;width:60px}.nav .on{color:var(--case-ink);font-weight:600}
+.nav svg{width:20px;height:20px}.nav .cap{width:52px;height:40px;border-radius:10px;background:var(--case-key);color:var(--case-ink);justify-content:center}
+.ph .tick{width:22px;height:22px;margin-top:0}.ph .mon button{height:44px}
+
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+</style></head><body><svg class="sr" aria-hidden="true"><symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol><symbol id="cal" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01"/></symbol><symbol id="list" viewBox="0 0 24 24"><path d="m4 6 1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8"/></symbol><symbol id="chat" viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1z"/></symbol><symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol><symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol><symbol id="bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7zM10 20.5h4"/></symbol><symbol id="grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></symbol><symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="al" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol><symbol id="ar" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol><symbol id="panel" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16M15 9l-3 3 3 3"/></symbol><symbol id="sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.500-3.500L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 3.500L20 15M20 20v-5h-5"/></symbol><symbol id="burger" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="ok" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol></svg>
+<main class="wrap">
+<div class="intro"><div><h1>Move and resize panes</h1><p>Drag a pane by the title at its top edge, or drag the space between two panes.</p></div><button class="again" id="again">Start again</button></div>
+<div class="scroll" role="region" aria-label="Desktop"><div class="f dt" id="app">
+<div class="head" inert><span class="logo"></span><span class="ws">Home <svg><use href="#down"/></svg></span><span class="find"><svg><use href="#search"/></svg>Search or run a command</span><svg><use href="#grid"/></svg><svg><use href="#bell"/></svg></div>
+<div class="icons" inert><i class="on"><svg><use href="#sun"/></svg></i><i><svg><use href="#cal"/></svg></i><i><svg><use href="#list"/></svg></i><i><svg><use href="#chat"/></svg></i></div>
+<div class="panes" id="panes"></div>
+<div class="foot" inert><svg><use href="#sync"/></svg>Synced just now</div>
+<div class="note" id="note" role="region" aria-label="Message" hidden></div>
+</div></div>
+<p class="said" id="said"></p>
+<div class="two"><div>
+<section class="s"><h2>Keys</h2><table class="keys"><tbody>
+<tr><th scope="row">Shift while you drag between panes</th><td>No snapping, and only that one moves</td></tr>
+<tr><th scope="row">Double-click between panes</th><td>Both sides the same size</td></tr>
+<tr><th scope="row">Escape</th><td>Cancels a drag</td></tr>
+<tr><th scope="row">Ctrl+Z</th><td>Undoes the last change</td></tr>
+<tr><th scope="row">M, arrows, Space on a title</th><td>Picks the pane up, chooses a place, drops it</td></tr>
+<tr><th scope="row">Shift+arrow on a title</th><td>Moves the pane to that edge of the window</td></tr>
+<tr><th scope="row">Arrows between panes</th><td>Resize by 5%, or by 1% with Shift</td></tr>
+</tbody></table></section>
+<section class="s"><h2>Tabs stay loaded</h2><p>When you go back to a tab, it opens where you left it, without loading again.</p></section>
+</div>
+<section class="s"><h2>On a phone</h2><p>Nothing changes: one pane at a time, chosen from the title.</p><div class="f ph" id="phone"></div></section>
+</div></main><div class="sr" role="status" aria-live="polite" id="live"></div>
+<script>{
+const $=i=>document.getElementById(i),I=n=>`<svg aria-hidden="true"><use href="#${n}"/></svg>`;
+const NAME={today:'Today',note:'Stall plan',cal:'Calendar',needs:'Needs you'};
+
+/* ---- what the panes show ---- */
+const DAYS={14:[['13:00','Lunch with Maya','']],16:[['10:00','Library bake sale','Until 14:00']],23:[['9:00','Driftwood Hack','All day at the town hall']]};
+const HTML={
+today:()=>`<h3>Thursday 14 January</h3><div class="now"><input class="tick" type="checkbox" aria-label="Done"><div><strong>Print the price signs</strong><small>Library bake sale</small></div><time>Until 10:00</time></div><ul class="rows">${[['10:30','Call Theo Lindqvist about the tables','Library bake sale'],['13:00','Lunch with Maya',''],['15:00','Book the projector','Driftwood Hack'],['17:00','Buy flour and eggs','Library bake sale']].map(([t,a,b])=>`<li>${b?'<input class="tick" type="checkbox" aria-label="Done">':'<span style="width:18px;flex:none"></span>'}<div><strong>${a}</strong>${b?`<small>${b}</small>`:''}</div><time>${t}</time></li>`).join('')}</ul>`,
+note:()=>`<div class="text" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Stall plan"><h3>Stall plan</h3><p>Two tables by the front door, one inside near the desk. Theo brings the cloths.</p><h4>Prices</h4><p>Slices are $3 and whole cakes are $18. Coffee is $2 until noon.</p><h4>People</h4><p>Maya opens at 10:00. Theo takes over at 12:00 and counts the cash box with her at 14:00.</p><h4>Still to find</h4><p>A second extension lead, a sign for the gate and somebody with a trolley.</p><h4>If it rains</h4><p>Everything moves into the reading room. The library needs to know by 8:00.</p></div>`,
+cal:(d=14)=>`<h3>January 2027</h3><div class="mon">${['M','T','W','T','F','S','S'].map(x=>`<span aria-hidden="true">${x}</span>`).join('')}${'<b></b>'.repeat(4)}${[...Array(31)].map((_,i)=>`<button data-day="${i+1}" class="${DAYS[i+1]?'has':''}" aria-pressed="${i+1===d}" aria-label="${i+1} January"><i>${i+1}</i></button>`).join('')}</div><ul class="rows">${(DAYS[d]||[['','Nothing planned','']]).map(([t,a,b])=>`<li><div><strong>${a}</strong>${b?`<small>${b}</small>`:''}</div><time>${t}</time></li>`).join('')}</ul>`,
+needs:()=>`<h3>3 need you</h3><ul class="rows">${[['Choose a start time','Driftwood Hack'],['Reply to Theo Lindqvist','Library bake sale'],['Set a date for the cake tins','Library bake sale']].map(([a,b])=>`<li><div><strong>${a}</strong><small>${b}</small></div></li>`).join('')}</ul>`};
+const make=(k,at)=>{const e=document.createElement('div');e.className='w '+(k==='today'?'':'side');e.dataset.w=k;e.innerHTML=HTML[k]();e.querySelectorAll('input,[contenteditable]').forEach((f,i)=>{f.id=`${at}-${k}-${i+1}`;if(f.type==='checkbox')f.setAttribute('aria-label',f.parentNode.querySelector('strong').textContent)});return e};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-day]');if(!b)return;const w=b.closest('.w'),d=+b.dataset.day;w.innerHTML=HTML.cal(d);w.querySelector(`[data-day="${d}"]`).focus({preventScroll:true})});
+
+/* ---- the layout: main, leaf and split, as in layout.ts ---- */
+const GAP=8,MOVED=16,SNAP=8,MIN={main:[320,180],leaf:[180,120]};
+let seq=0;
+const leaf=(...w)=>({t:'leaf',id:'l'+(++seq),w,a:0}),split=(dir,k,s)=>({t:'split',id:'s'+(++seq),dir,k,s});
+const first=()=>({root:split('col',[split('row',[{t:'main',id:'main',w:['today'],a:0},leaf('cal')],[.62,.38]),split('row',[leaf('note'),leaf('needs')],[.62,.38])],[.6,.4])});
+const copy=t=>structuredClone(t);
+const walk=(n,f,p=null)=>{f(n,p);if(n.t==='split')[...n.k].forEach(c=>walk(c,f,n))};
+const leaves=t=>{const o=[];walk(t.root,n=>n.t!=='split'&&o.push(n));return o};
+const byId=(t,id)=>{let r=null;walk(t.root,(n,p)=>{if(n.id===id)r={n,p}});return r};
+const holder=(t,w)=>leaves(t).find(l=>l.w.includes(w));
+const sig=n=>n.t==='split'?n.dir+'('+n.k.map(sig).join()+')':'['+n.w.join()+']';
+const min=(n,ax)=>n.t!=='split'?MIN[n.t][ax]:(n.dir==='row')===(ax===0)?n.k.reduce((s,c)=>s+min(c,ax),GAP*(n.k.length-1)):Math.max(...n.k.map(c=>min(c,ax)));
+const swap=(t,p,a,b)=>{if(p)p.k[p.k.indexOf(a)]=b;else t.root=b};
+function dock(t,node,side,lf){
+ const dir=side==='left'||side==='right'?'row':'col',before=side==='left'||side==='top',p=byId(t,node.id).p;
+ if(node.t==='split'&&node.dir===dir){const was=[...node.s],take=Math.min(.3,1/(node.s.length+1));node.s=node.s.map(s=>s*(1-take));node.k[before?'unshift':'push'](lf);node.s[before?'unshift':'push'](take);lf.dock={from:0,before:was,after:[...node.s]};return}
+ if(p&&p.dir===dir){const was=[...p.s],i=p.k.indexOf(node),take=p.s[i]/2;p.s[i]-=take;p.k.splice(before?i:i+1,0,lf);p.s.splice(before?i:i+1,0,take);lf.dock={from:before?1:-1,before:was,after:[...p.s]};return}
+ const s=split(dir,before?[lf,node]:[node,lf],[.5,.5]);if(node.dock){s.dock=node.dock;delete node.dock}swap(t,p,node,s);
+}
+function take(t,node){
+ const p=byId(t,node.id).p;if(!p)return;const i=p.k.indexOf(node),d=node.dock,giver=d&&d.from?p.k[i+d.from]:null;delete node.dock;
+ if(d&&p.s.length===d.after.length&&p.s.every((s,j)=>Math.abs(s-d.after[j])<1e-6)){p.k.splice(i,1);p.s=[...d.before]}
+ else{if(giver)p.s[i+d.from]+=p.s[i];p.k.splice(i,1);p.s.splice(i,1);const sum=p.s.reduce((a,b)=>a+b,0);p.s=p.s.map(s=>s/sum)}
+ if(p.k.length===1){const only=p.k[0],g=byId(t,p.id).p;delete only.dock;if(p.dock)only.dock=p.dock;swap(t,g,p,only)}
+}
+/* The tree with widget `w` at `to`, or null where that changes nothing or has no room. */
+function moved(from,w,to){
+ const t=copy(from),src=holder(t,w);let lf=src;
+ if(to.at!=null){const dst=byId(t,to.id).n;let at=to.at;if(dst===src){const i=src.w.indexOf(w);if(at>i)at--;src.w.splice(i,1)}else if(src.w.length===1)take(t,src);else drop(src,w);dst.w.splice(at,0,w);dst.a=at}
+ else{
+  if(src.w.length===1){if(to.id===src.id)return null;take(t,src)}else{drop(src,w);lf=leaf(w)}
+  dock(t,to.id==='root'?t.root:byId(t,to.id).n,to.side,lf);
+ }
+ if(sig(t.root)===sig(from.root)||min(t.root,0)>W||min(t.root,1)>H)return null;
+ return t;
+}
+const drop=(l,w)=>{l.w.splice(l.w.indexOf(w),1);l.a=Math.min(l.a,l.w.length-1)};
+
+/* Where everything is, in pixels. Shares are kept; a pane under its minimum takes from the others. */
+let W=0,H=0;
+function lay(t){
+ const rects=new Map(),divs=[];
+ const go=(n,x,y,w,h)=>{
+  rects.set(n.id,{x,y,w,h});if(n.t!=='split')return;
+  const row=n.dir==='row',L=row?w:h,room=L-GAP*(n.k.length-1),m=n.k.map(c=>min(c,row?0:1)),px=[],set=new Set();
+  for(;;){let left=room,sh=0;n.k.forEach((_,i)=>set.has(i)?left-=m[i]:sh+=n.s[i]);let more=false;
+   n.k.forEach((_,i)=>{px[i]=set.has(i)?m[i]:left*n.s[i]/sh;if(!set.has(i)&&px[i]<m[i]-.01){set.add(i);more=true}});if(!more||set.size===n.k.length)break}
+  let at=row?x:y;n.k.forEach((c,i)=>{row?go(c,at,y,px[i],h):go(c,x,at,w,px[i]);at+=px[i];
+   if(i<n.k.length-1){const pos=at+GAP/2;divs.push({key:n.id+':'+i,s:n.id,a:i,row,px:[...px],pos,from:row?x:y,len:L,lo:pos-px[i]+m[i],hi:pos+px[i+1]-m[i+1],x:row?at:x,y:row?y:at,w:row?GAP:w,h:row?h:GAP,names:[n.k[i],n.k[i+1]].map(label)});at+=GAP}});
+ };
+ go(t.root,0,0,W,H);return{rects,divs};
+}
+const label=n=>n.t==='split'?n.k.map(label).join(' and '):NAME[n.w[n.a]];
+
+/* ---- drawing ---- */
+const box=$('panes'),els=new Map(),divEls=new Map(),content=Object.fromEntries(Object.keys(NAME).map(k=>[k,make(k,'desk')]));
+let T,shown,G,hist=[];
+function draw(t,{gap=null,home=null,still=false}={}){
+ shown=t;G=lay(t);box.classList.toggle('still',still);
+ const live=leaves(t),ids=new Set(live.map(l=>l.id));
+ for(const l of live){
+  let e=els.get(l.id);
+  if(!e){e=document.createElement('section');e.className='leaf'+(l.t==='main'?' main':'');e.innerHTML=(l.t==='main'?`<div class="strip" inert>${I('panel')}${I('al')}${I('ar')}<b>Today</b>${I('plus')}</div>`:'<header class="bar"></header>')+'<div class="body"></div>';els.set(l.id,e);box.append(e);e.dataset.id=l.id}
+  const r=G.rects.get(l.id);for(const[k,v]of[['left',r.x],['top',r.y],['width',r.w],['height',r.h]])e.style[k]=v.toFixed(2)+'px';
+  e.classList.toggle('many',l.w.length>1);e.classList.toggle('gap',l.id===gap);e.classList.toggle('home',l.id===home);e.setAttribute('aria-label',NAME[l.w[l.a]]);
+  const head=l.w.join()+l.a;
+  if(l.t!=='main'&&e.dataset.head!==head){e.dataset.head=head;e.firstChild.innerHTML=`<div class="wtabs" role="tablist">${l.w.map((w,i)=>`<button class="wtab" role="tab" data-tab="${w}" aria-selected="${i===l.a}" aria-keyshortcuts="M Delete">${NAME[w]}</button>`).join('')}</div><button class="shut" data-shut aria-label="Close pane">${I('x')}</button>`}
+  l.w.forEach((w,i)=>{const c=content[w];if(c.parentNode!==e.lastChild){const y=c.scrollTop;e.lastChild.append(c);c.scrollTop=y}c.classList.toggle('off',i!==l.a)});
+ }
+ for(const[id,e]of els)if(!ids.has(id)){e.remove();els.delete(id)}
+ const keys=new Set(G.divs.map(d=>d.key));
+ for(const d of G.divs){
+  let e=divEls.get(d.key);if(!e){e=document.createElement('div');e.innerHTML='<span></span>';e.tabIndex=0;e.setAttribute('role','separator');e.setAttribute('aria-label','Resize panes');e.dataset.div=d.key;divEls.set(d.key,e);box.append(e)}
+  e.classList.add('div',d.row?'v':'h');e.setAttribute('aria-orientation',d.row?'vertical':'horizontal');
+  for(const[k,v]of[['left',d.x],['top',d.y],['width',d.w],['height',d.h]])e.style[k]=v+'px';
+  e.setAttribute('aria-valuenow',Math.round((d.pos-d.from)/d.len*100));e.setAttribute('aria-valuetext',sizes(d));
+ }
+ for(const[k,e]of divEls)if(!keys.has(k)){e.remove();divEls.delete(k)}
+}
+const sizes=d=>{const a=d.px[d.a],b=d.px[d.a+1],p=Math.round(a/(a+b)*100);return`${d.names[0]} ${p}%, ${d.names[1]} ${100-p}%`};
+const order=()=>leaves(T).sort((a,b)=>{const p=G.rects.get(a.id),q=G.rects.get(b.id);return Math.round(p.y-q.y)||p.x-q.x});
+/* Tab follows the screen. moveBefore keeps scroll and focus. */
+function sort(){if(box.moveBefore)[...order().map(l=>els.get(l.id)),...divEls.values()].forEach((e,i)=>{if(box.children[i]!==e)box.moveBefore(e,box.children[i]||null)})}
+const focusOn=w=>box.querySelector(`[data-tab="${w}"]`)?.focus();
+function echo(x){$('said').innerHTML='Screen reader: <b></b>';$('said').lastChild.textContent=x}
+function say(x){$('live').textContent=x;echo(x)}
+
+let timer,burst=0;
+function note(text){
+ const n=$('note');clearTimeout(timer);n.hidden=!text;if(!text)return;
+ n.innerHTML=`<span></span><button data-undo>Undo</button><button data-hide aria-label="Close message">${I('x')}</button>`;n.firstChild.textContent=text;wait();
+}
+const wait=()=>{clearTimeout(timer);timer=setTimeout(()=>note(''),8000)};
+$('note').addEventListener('pointerenter',()=>clearTimeout(timer));$('note').addEventListener('pointerleave',wait);
+$('note').addEventListener('focusin',()=>clearTimeout(timer));$('note').addEventListener('focusout',wait);
+function commit(t,text,said,o={}){
+ const now=performance.now();if(!(o.merge&&now-burst<2000))hist.push(T);burst=o.merge?now:0;
+ T=t;draw(T,o);sort();note(text);if(said)say(said);
+}
+function undo(){if(D||R||!hist.length)return false;burst=0;T=hist.pop();draw(T);sort();note('');say('Undone');return true}
+
+/* ---- moving a pane ---- */
+let D=null,R=null;
+const SIDE={left:'Left of',right:'Right of',top:'Above',bottom:'Below'};
+const nameAt=(t,to)=>to.id==='root'?`At the ${to.side} edge`:(n=>to.at!=null?`In the tabs of ${n}`:`${SIDE[to.side]} ${n}`)(label(byId(t,to.id).n));
+const near=(r,x,y)=>[['left',(x-r.x)/r.w],['right',1-(x-r.x)/r.w],['top',(y-r.y)/r.h],['bottom',1-(y-r.y)/r.h]].reduce((a,b)=>b[1]<a[1]?b:a)[0];
+function lift(w,x,y,keys){
+ const src=holder(T,w);D={w,src:src.id,one:src.w.length===1,x,y,armed:false,to:null,key:'',tree:null,keys,rects:G.rects};
+ $('said').textContent='';const g=document.createElement('div');g.className='ghost';g.textContent=NAME[w];document.body.append(g);D.ghost=g;
+ box.classList.add('dragging');document.documentElement.classList.toggle('grab',!keys);point(null);
+}
+/* Places are read from the layout as it was at the press, so panes that move aside don't change the answer. */
+function under(x,y){
+ const e=[x,W-x,y,H-y],m=Math.min(...e);if(m<-24)return null;
+ if(m>=MOVED)D.armed=true;
+ if(m<MOVED&&D.armed)return{id:'root',side:['left','right','top','bottom'][e.indexOf(m)]};
+ x=Math.max(0,Math.min(W-1,x));y=Math.max(0,Math.min(H-1,y));
+ const l=leaves(T).find(l=>{const r=D.rects.get(l.id);return x>=r.x-GAP/2&&x<r.x+r.w+GAP/2&&y>=r.y-GAP/2&&y<r.y+r.h+GAP/2});if(!l)return null;
+ const r=D.rects.get(l.id);
+ if(l.id===D.src&&D.one)return null;
+ if(l.t!=='main'&&y<r.y+els.get(l.id).firstChild.offsetHeight){
+  const tabs=[...els.get(l.id).querySelectorAll('.wtab')],bx=box.getBoundingClientRect().left;
+  const i=l.w.length>1||l.id===D.src?tabs.findIndex(b=>{const q=b.getBoundingClientRect();return x+bx<q.left+q.width/2}):x<r.x+r.w/2?0:1;return{id:l.id,at:i<0?l.w.length:i}}
+ return{id:l.id,side:near(r,x,y)};
+}
+function point(to){
+ const t=to&&moved(T,D.w,to);D.to=t?to:null;D.tree=t;
+ box.querySelectorAll('.into,.line,.end').forEach(e=>e.classList.remove('into','line','end'));
+ if(t&&to.at==null)draw(t,{gap:holder(t,D.w).id});
+ else{draw(T,{home:D.one?D.src:null});
+  if(t){const e=els.get(to.id),b=[...e.querySelectorAll('.wtab')];e.classList.add('into');if(b[to.at])b[to.at].classList.add('line');else b.at(-1).classList.add('end')}}
+ box.querySelectorAll('.wtab').forEach(b=>b.classList.toggle('src',b.dataset.tab===D.w));
+}
+function track(x,y){
+ const b=box.getBoundingClientRect(),to=under(x-b.left,y-b.top),key=JSON.stringify(to);
+ const g=D.ghost,vw=document.documentElement.clientWidth;g.style.transform=`translate(${Math.min(x+14,vw-g.offsetWidth-4)}px,${Math.min(y+14,innerHeight-g.offsetHeight-4)}px)`;
+ if(key===D.key||Math.hypot(x-D.x,y-D.y)<MOVED)return;
+ D.key=key;D.x=x;D.y=y;point(to);
+}
+function land(ok){
+ const d=D;if(!d)return;D=null;d.ghost.remove();box.classList.remove('dragging');document.documentElement.classList.remove('grab');
+ box.querySelectorAll('.into,.line,.end,.src').forEach(e=>e.classList.remove('into','line','end','src'));
+ if(ok&&d.tree)commit(d.tree,`${NAME[d.w]} moved`,`${NAME[d.w]} moved. ${nameAt(T,d.to)}.`);
+ else{draw(T);say(`${NAME[d.w]} put back. Nothing moved.`)}
+ if(d.keys)focusOn(d.w);
+}
+function places(){
+ const seen=new Set(),o=[],add=to=>{const t=moved(T,D.w,to);if(!t)return;const s=sig(t.root);if(!seen.has(s)){seen.add(s);o.push(to)}};
+ const all=order();for(const l of all)for(const side of['left','right','top','bottom'])add({id:l.id,side});
+ for(const l of all)if(l.t!=='main'&&l.id!==D.src)add({id:l.id,at:l.w.length});return o;
+}
+function step(i){
+ const p=D.list;D.i=Math.max(0,Math.min(p.length-1,i));const to=p[D.i];point(to);const name=nameAt(T,to);
+ const r=G.rects.get(to.at!=null?to.id:holder(D.tree,D.w).id),b=box.getBoundingClientRect(),g=D.ghost;g.textContent=`${NAME[D.w]}: ${name[0].toLowerCase()+name.slice(1)}`;
+ g.style.transform=`translate(${b.left+r.x+r.w/2-g.offsetWidth/2}px,${b.top+r.y+(to.at!=null?40:r.h/2-13)}px)`;
+ say(`${name}, ${D.i+1} of ${p.length}`);
+}
+function close(w){const t=copy(T),l=holder(t,w);if(l.w.length>1)drop(l,w);else take(t,l);commit(t,`${NAME[w]} closed`,`${NAME[w]} closed`)}
+
+/* ---- resizing ---- */
+const inLine=(g,d)=>g.divs.filter(o=>o.row===d.row&&Math.abs(o.pos-d.pos)<2);
+const STOPS=[[1/2,'1/2'],[1/3,'1/3'],[2/3,'2/3']];
+/* `base` with the divider at `pos`, and the ones in line with it unless `alone`. */
+function resized(base,g,d,pos,alone,snap){
+ const set=alone?[d]:inLine(g,d),lo=Math.max(...set.map(o=>o.lo)),hi=Math.min(...set.map(o=>o.hi));let name='';
+ if(snap&&!alone){const s=STOPS.map(([f,n])=>[d.from+d.len*f,n]).filter(([p])=>p>=lo&&p<=hi&&Math.abs(p-pos)<=SNAP).sort((a,b)=>Math.abs(a[0]-pos)-Math.abs(b[0]-pos))[0];if(s)[pos,name]=s}
+ pos=Math.max(lo,Math.min(hi,pos));const t=copy(base);
+ for(const o of set){const n=byId(t,o.s).n,px=[...o.px];px[o.a]+=pos-o.pos;px[o.a+1]-=pos-o.pos;const sum=px.reduce((a,b)=>a+b,0);n.s=px.map(v=>v/sum)}
+ return{t,set,name};
+}
+const light=(set,name='',at)=>{for(const[k,e]of divEls){const on=set.some(o=>o.key===k);e.classList.toggle('on',on);e.classList.toggle('snap',on&&!!name);e.firstChild.textContent=on&&k===at?.key?name:''}};
+function pull(e){
+ const r=R,p=r.d.row?e.clientX:e.clientY;r.last={clientX:e.clientX,clientY:e.clientY};
+ if(!r.go&&Math.abs(p-r.at)<3)return;r.go=true;
+ const o=resized(r.base,r.g,r.d,r.d.pos+p-r.at,e.shiftKey,true);r.t=o.t;draw(o.t,{still:true});light(o.set,o.name,r.d);
+}
+function release(ok){
+ const r=R;if(!r)return;R=null;document.documentElement.classList.remove('v','h');light([]);
+ if(ok&&r.go&&JSON.stringify(r.t)!==JSON.stringify(r.base)){commit(r.t,'Panes resized','',{still:true});$('said').textContent=''}
+ else draw(T,{still:ok});
+}
+
+/* ---- pointer ---- */
+let press=null;
+box.addEventListener('pointerdown',e=>{
+ if(e.button||D||R)return;
+ const dv=e.target.closest('[data-div]'),tb=e.target.closest('.wtab');
+ if(dv){e.preventDefault();const d=G.divs.find(o=>o.key===dv.dataset.div);R={d,g:G,base:T,at:d.row?e.clientX:e.clientY,id:e.pointerId};document.documentElement.classList.add(d.row?'v':'h');light(e.shiftKey?[d]:inLine(G,d))}
+ else if(tb)press={w:tb.dataset.tab,x:e.clientX,y:e.clientY,id:e.pointerId};
+});
+addEventListener('pointermove',e=>{
+ if(R)return e.pointerId===R.id&&pull(e);
+ if(press&&e.pointerId===press.id){if(!D&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>=5)lift(press.w,press.x,press.y,false);if(D)track(e.clientX,e.clientY)}
+});
+addEventListener('pointerup',e=>{
+ if(R)return e.pointerId===R.id&&release(true);
+ if(!press||e.pointerId!==press.id)return;const p=press;press=null;
+ if(D&&!D.keys)land(true);else if(!D){const l=holder(T,p.w);if(l&&l.w[l.a]!==p.w){T=copy(T);const n=holder(T,p.w);n.a=n.w.indexOf(p.w);draw(T);focusOn(p.w)}}
+});
+const stop=()=>{press=null;release(false);land(false)};
+addEventListener('pointercancel',stop);addEventListener('blur',()=>{if(D||R)stop()});
+box.addEventListener('pointerover',e=>{if(D||R)return;const k=e.target.closest('[data-div]')?.dataset.div,d=k&&G.divs.find(o=>o.key===k);light(d?inLine(G,d):[])});
+box.addEventListener('pointerleave',()=>{if(!R)light([])});
+box.addEventListener('dblclick',e=>{
+ const k=e.target.closest('[data-div]')?.dataset.div;if(!k)return;const d=G.divs.find(o=>o.key===k),t=copy(T);
+ for(const o of e.shiftKey?[d]:inLine(G,d)){const n=byId(t,o.s).n;n.s[o.a]=n.s[o.a+1]=(n.s[o.a]+n.s[o.a+1])/2}
+ if(JSON.stringify(t)!==JSON.stringify(T)){commit(t,'Panes resized','');$('said').textContent=''}
+});
+box.addEventListener('click',e=>{const b=e.target.closest('[data-shut]');if(b){const l=byId(T,b.closest('.leaf').dataset.id).n;close(l.w[l.a])}});
+$('note').addEventListener('click',e=>{if(e.target.closest('[data-undo]'))undo();else if(e.target.closest('[data-hide]'))note('')});
+
+/* ---- keyboard ---- */
+addEventListener('keydown',e=>{
+ if(R){if(e.key==='Escape'){e.preventDefault();release(false)}else if(e.key==='Shift')pull({...R.last||{clientX:R.at,clientY:R.at},shiftKey:true});return}
+ if(D){
+  if(['Shift','Control','Alt','Meta'].includes(e.key))return;
+  if(e.key==='Tab'){land(false);return}
+  e.preventDefault();e.stopPropagation();
+  if(e.key==='Escape'){press=null;land(false)}
+  else if(D.keys){if(/Down|Right/.test(e.key))step(D.i+1);else if(/Up|Left/.test(e.key))step(D.i<0?D.list.length-1:D.i-1);else if(e.key==='Home')step(0);else if(e.key==='End')step(D.list.length-1);else if(e.key===' '||e.key==='Enter')land(true)}
+  return;
+ }
+ const el=document.activeElement;
+ if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&!el.closest('input:not([type=checkbox]),textarea,[contenteditable]')){if(undo())e.preventDefault();return}
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ const arrow={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'top',ArrowDown:'bottom'}[e.key],w=el.dataset?.tab,k=el.dataset?.div;
+ if(w){
+  if(e.key.toLowerCase()==='m'){
+   e.preventDefault();lift(w,0,0,true);D.i=-1;D.list=places();const r=el.getBoundingClientRect();D.ghost.style.transform=`translate(${r.left+4}px,${r.bottom+4}px)`;
+   if(!D.list.length){land(false);say(`Nowhere to move ${NAME[w]}.`)}else say(`Moving ${NAME[w]}. ${D.list.length} places: arrow keys pick one, Space drops, Escape cancels.`);
+  }else if(arrow&&e.shiftKey){e.preventDefault();const t=moved(T,w,{id:'root',side:arrow});if(t){commit(t,`${NAME[w]} moved`,`${NAME[w]} moved. At the ${arrow} edge.`);focusOn(w)}else say(`${NAME[w]} is already at the ${arrow} edge`)}
+  else if(arrow){e.preventDefault();const all=[...box.querySelectorAll('.wtab')];all[(all.indexOf(el)+(/left|top/.test(arrow)?-1:1)+all.length)%all.length].focus()}
+  else if(e.key==='Delete'){e.preventDefault();close(w);box.querySelector('.wtab')?.focus()}
+ }else if(k&&arrow){
+  const d=G.divs.find(o=>o.key===k);if(d.row!==/left|right/.test(arrow))return;e.preventDefault();
+  const by=(/left|top/.test(arrow)?-1:1)*d.len*(e.shiftKey?.01:.05);let to=d.pos+by;
+  if(!e.shiftKey)for(const[f]of STOPS){const s=d.from+d.len*f;if((s-d.pos)*by>.5&&Math.abs(s-d.pos)>.5&&Math.abs(s-d.pos)<Math.abs(to-d.pos))to=s}
+  const o=resized(T,G,d,to,e.shiftKey,false),had=JSON.stringify(T);
+  if(JSON.stringify(o.t)!==had){commit(o.t,'Panes resized','',{merge:true,still:true});divEls.get(k)?.focus()}
+  echo(sizes(G.divs.find(o=>o.key===k)));
+ }
+},true);
+addEventListener('keyup',e=>{if(R&&e.key==='Shift')pull({...R.last||{clientX:R.at,clientY:R.at},shiftKey:false})});
+
+/* ---- phone ---- */
+{const p=$('phone'),mine=Object.fromEntries(Object.keys(NAME).map(k=>[k,make(k,'phone')]));let cur='today',list=Object.keys(NAME);
+p.innerHTML=`<div class="top">${I('burger')}<button class="pick" id="pick" aria-haspopup="menu" aria-expanded="false"><span></span>${I('down')}</button><button class="ic" id="pshut" aria-label="Close pane">${I('x')}</button><span class="ic" inert>${I('search')}</span></div><div class="screen"><div class="menu" id="menu" role="menu" hidden></div></div><div class="nav" inert>${[['sun','Today'],['list','Lists'],0,['cal','Calendar'],['file','Notes']].map(n=>n?`<span class="${n[1]==='Today'?'on':''}">${I(n[0])}${n[1]}</span>`:`<span class="cap">${I('plus')}</span>`).join('')}</div>`;
+const scr=p.querySelector('.screen'),menu=$('menu'),pick=$('pick');for(const k in mine)scr.append(mine[k]);
+const open=on=>{menu.hidden=!on;pick.setAttribute('aria-expanded',on)};
+const show=()=>{pick.firstChild.textContent=NAME[cur];$('pshut').style.visibility=cur==='today'?'hidden':'';for(const k in mine)mine[k].classList.toggle('off',k!==cur);menu.innerHTML=list.map(k=>`<button role="menuitemradio" aria-checked="${k===cur}" data-go="${k}">${NAME[k]}${I('ok')}</button>`).join('')};
+pick.onclick=()=>{open(menu.hidden);if(!menu.hidden)menu.querySelector('[aria-checked=true]').focus()};
+menu.onclick=e=>{const k=e.target.closest('[data-go]')?.dataset.go;if(k){cur=k;show();open(false);pick.focus()}};
+menu.onkeydown=e=>{const b=[...menu.children],i=b.indexOf(document.activeElement);if(e.key==='Escape'){open(false);pick.focus()}else if(/Down|Up/.test(e.key)){e.preventDefault();b[(i+(e.key==='ArrowDown'?1:-1)+b.length)%b.length].focus()}};
+document.addEventListener('click',e=>{if(!menu.hidden&&!e.target.closest('#menu,#pick'))open(false)});
+$('pshut').onclick=()=>{list=list.filter(k=>k!==cur);cur='today';show();pick.focus()};
+p.reset=()=>{list=Object.keys(NAME);cur='today';show()};show()}
+
+function start(){stop();hist=[];note('');T=first();draw(T);sort();$('said').textContent='';for(const k in content)content[k].scrollTop=0}
+$('again').onclick=()=>{start();$('phone').reset()};
+new ResizeObserver(()=>{W=box.clientWidth;H=box.clientHeight;if(R||D)stop();draw(T,{still:true})}).observe(box);
+W=box.clientWidth;H=box.clientHeight;start();
+window.__panes={get T(){return T},get G(){return G},get D(){return D},sig:()=>sig(T.root),hist:()=>hist.length};
+}</script></body></html>
