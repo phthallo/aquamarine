@@ -1,6 +1,7 @@
 import { addDays } from "./calendar";
 import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
 import { convertsTime } from "./line_values/zones";
+import { listBlocks } from "./live_list";
 import { wasmLoaded } from "./wasm";
 import { isoDate } from "./format";
 import { typoDistance, typoName } from "./fuzzy";
@@ -713,9 +714,12 @@ export function sourceBlocks(doc: string): Block[] {
   // In a table below its line of dashes, whose rows may have no outer pipes.
   let table = false;
   const read = journalReader();
+  // The lines of a live list are its filter, not the member's text.
+  const lists = /^>.*\[!/m.test(doc) ? listBlocks(lines) : [];
   lines.forEach((line, i) => {
     const from = at;
     at += line.length + 1;
+    if (lists.some((l) => i >= l.from && i < l.to)) return;
     if (front) {
       if (i > 0 && /^(---|\.\.\.)\s*$/.test(line)) front = false;
       return;

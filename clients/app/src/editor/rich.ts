@@ -912,6 +912,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     nodeViews: {
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
       raw: (node) => new RawView(node, options.renderRaw),
+      live_list: (node) => new RawView(node, options.renderRaw),
       table: (_node, v, getPos) => new TableView(v, getPos),
       table_cell: (node) => new CellView(node),
       callout: (node, v, getPos) => (isDraft(node) ? new DraftCalloutView(node, v, getPos, options.onDraftDiscard) : new CalloutView(node, v, getPos)),

@@ -9,6 +9,7 @@ import { linkText, noteLinkParts } from "../note_links";
 import { BREAK, END, FENCE, START, marker, regions, skipFence, type Marker } from "../columns";
 import { calloutHeader, calloutType, isCalloutKind } from "../callout";
 import { imageSize, sizeText } from "../image_size";
+import { listText } from "../live_list";
 
 // Markdown to and from the rich editor's document. A page body is cut into
 // its blocks and each block remembers the text it came from; a block the
@@ -32,6 +33,12 @@ const pastedTight = (dom: HTMLElement) => {
   if (said != null) return said !== "false";
   return ![...dom.children].some((li) => li.querySelectorAll(":scope > p").length > 1);
 };
+
+// Pasted HTML can carry any text as a live list's; it must be one list.
+function pastedList(source: string): { source: string } | false {
+  const list = fromMarkdown(source).doc.firstChild;
+  return list?.type.name === "live_list" && list.attrs.source === source && { source };
+}
 
 // A paragraph or heading on the page or in a column may be aligned. Its
 // Markdown is wrapped in `<div align="…">` with blank lines inside, so the
@@ -136,6 +143,18 @@ const nodes = base.spec.nodes
     group: "block", atom: true, selectable: true, defining: true,
     attrs: { source: {} },
     toDOM: () => ["div", { class: "raw-block" }]
+  })
+  // A live list (../live_list.ts), as its Markdown. It stands on the page or
+  // in a column; one in a quote, callout or list item is a callout.
+  .addToEnd("live_list", {
+    group: "layout", atom: true, selectable: true, defining: true,
+    attrs: { source: {} },
+    leafText: (node) => node.attrs.source,
+    toDOM: (node) => {
+      const list = listText(node.attrs.source);
+      return ["div", { class: "live-list", "data-source": node.attrs.source }, ["p", list?.heading ?? ""], ["ul", ...(list ? [list.source, ...list.lines.map((l) => l.words ?? l.raw)] : []).map((words) => ["li", words])]];
+    },
+    parseDOM: [{ tag: "div.live-list[data-source]", getAttrs: (dom) => pastedList((dom as HTMLElement).dataset.source!) }]
   })
   // A GFM table. The first row is the header row; `align` is a column's
   // alignment, read from its header cell.
@@ -588,6 +607,10 @@ const serializer = new MarkdownSerializer({
     writeLines(state, node.attrs.source);
     state.closeBlock(node);
   },
+  live_list(state, node) {
+    writeLines(state, node.attrs.source);
+    state.closeBlock(node);
+  },
   table(state, node) {
     writeLines(state, tableText(node));
     state.closeBlock(node);
@@ -813,7 +836,7 @@ function build(level: Level, parsed: Parsed, references: References, parent: Gro
       const aligned = item.aligned;
       group.nodes = aligned
         ? build(aligned.level, parsed, references, group).flatMap((g) => g.nodes).map((node) => node.type.create({ ...node.attrs, align: aligned.align }, node.content, node.marks))
-        : quoteNodes(item, lines, parsed, references, group) ?? blockNodes(item.token!, lines[item.start], source, references);
+        : listNodes(item, lines, prefixes) ?? quoteNodes(item, lines, parsed, references, group) ?? blockNodes(item.token!, lines[item.start], source, references);
       // A repaired block is written afresh on the next save.
       if (markerRepairs !== repairs) {
         parsed.all.push(group);
@@ -907,6 +930,14 @@ function aroundLists(item: Node, m: ItemMemory): string | null {
   if (at !== item.childCount) return null;
   out.push(...lines.slice(line));
   return out.join("\n").replace(/(\n[ \t]*)+$/, "");
+}
+
+// A live list, which stands in no quote.
+function listNodes(item: Item, lines: string[], prefixes: string[]): Node[] | null {
+  const { tokens, at } = item.token!;
+  if (prefixes.length || tokens[at].type !== "blockquote_open") return null;
+  const source = lines.slice(item.start, item.end).join("\n");
+  return listText(source) && [schema.nodes.live_list.create({ source })];
 }
 
 // A quote or callout whose blocks each remember their text, or null when
