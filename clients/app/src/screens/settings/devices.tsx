@@ -13,8 +13,11 @@ import { CORE, keysFor } from "../../collection_keys";
 import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
 import { openExternal } from "../../platform";
+import { openedAgent, setOpenedAgent } from "../../access_words";
+import { useNow } from "../../solid";
 import { AgentInstructions } from "./agent_instructions";
-import { AccessFields, accessWords, edited, LevelControl, reachesNothing } from "./agent_access";
+import { AccessFields, accessWords, edited, LevelControl, levelIn, reachesNothing } from "./agent_access";
+import { AllowedRows, allowedLines } from "./agent_allowed";
 import { removeItem, Row, Secret, SettingsList, SwitchRow, undoAdd, useLoad, usePaging } from "./row";
 
 const SHARES = "Lets an MCP client with this token see the screen you are on, your Now task and what changed since you were last here";
@@ -193,6 +196,13 @@ export function Devices(props: { store: Store }) {
     }
   }
 
+  // What was answered for each agent, read again after a change of it: the device keeps
+  // its object, as above.
+  const now = useNow();
+  const [allowed, setAllowed] = createSignal<Record<string, Device["allowed"]>>({});
+  const shownOf = (d: Device): Device => ({ ...d, allowed: d.id in allowed() ? allowed()[d.id] : d.allowed });
+  const readAllowed = () => attempt(async () => setAllowed(Object.fromEntries((await api().devices()).map((d) => [d.id, d.allowed]))));
+
   // Each row's own control: an agent's line, or the Sign out of a plain row.
   const controls = new Map<Device, HTMLElement>();
   const own = (d: Device) => (el: HTMLElement) => { controls.set(d, el); };
@@ -253,15 +263,16 @@ export function Devices(props: { store: Store }) {
         <h2>Apps and tokens</h2>
         <AgentInstructions store={props.store} />
         <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => d.access ? (
-          <details class="agent">
+          <details class="agent" ref={(el) => { if (openedAgent() === d.id) { el.open = true; setOpenedAgent(null); onMount(() => requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest" }))); } }}>
             <summary ref={own(d)}>
               <span class="agent-name">
                 <span class="agent-label">{label(d)}</span>
                 <span class="hint">{d.last_used_at ? `used ${fmtRelative(d.last_used_at)}` : "never used"}</span>
               </span>
-              <span class="hint">{accessWords(accessOf(d))}</span>
+              <span class="hint">{accessWords(accessOf(d), allowedLines(shownOf(d), now()).length)}</span>
             </summary>
             <AccessFields access={accessOf(d)} full={d.access.level === "full" || accessOf(d).level === "full"} keys={d.carries_keys} extension={(id) => extensionName(props.store, id)} onChange={(access) => change({ device: d, access })} />
+            <AllowedRows store={props.store} device={shownOf(d)} own={(area) => levelIn(accessOf(d), area)} reload={readAllowed} />
             <Show when={idleDays(d) != null}>
               <Row label="Sign out when unused for" for={`idle-${d.id}`}>
                 <select id={`idle-${d.id}`} value={idleDays(d)} onChange={(e) => change({ device: d, idleDays: Number(e.currentTarget.value) })}>

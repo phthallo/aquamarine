@@ -30,6 +30,8 @@ import { askWord, QuestionCard, standingFrom, WhereItStands } from "./channel_qu
 import { deckOf, planItem, workItem, type Item, type Kind } from "../channel_sets";
 import { AskedAbove } from "./channel_asked";
 import { DecidedInChannel, PlanView, WaitingCard } from "./channel_cards";
+import type { AccessAnswered, AccessCard as Card } from "../access_words";
+import AccessCard, { AccessDone } from "./access_card";
 import { AgentsButton, AgentsLine } from "./channel_agents";
 import { SinceYouLeft } from "./channel_left";
 import { LoadState } from "./load_state";
@@ -58,6 +60,8 @@ function placeOf(route: string): Place {
 const routeOf = (p: Place) => ["channels", p.id, p.board && "board", p.thread && `thread/${p.thread}`].filter(Boolean).join("/");
 
 const threadOf = (m: Message) => m.thread ?? m.id;
+// What an agent asks access for in the chat, or what became of it.
+interface Ask { under: string; card?: Card; done?: AccessAnswered }
 const nameOf = (store: Store, c: Channel) => (c.project_id && store.projects.get(c.project_id)?.name) || c.name;
 // An archived project's channel is only there to be read.
 const isListed = (c: Channel) => !c.read_only || (c.on && c.last_number > 0);
@@ -499,6 +503,28 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
     </Show>
   );
 
+  // What agents ask more access for stands where it was asked, also once answered:
+  // under the last message before it, or under "" where there is none.
+  const access = props.thread ? null : props.channels.accessIn(props.channel);
+  const asks = createMemo(() => {
+    const { waiting, answered } = access?.() ?? { waiting: [], answered: [] };
+    const under = (at: string) => rows().filter((r) => Date.parse(r.message[0]().at) <= Date.parse(at)).at(-1)?.id ?? "";
+    const all = new Map<string, Ask>();
+    for (const done of answered) all.set(`done:${done.id}`, { under: under(done.at), done });
+    for (const card of waiting) all.set(card.id, { under: under(card.at), card });
+    return all;
+  });
+  const asksUnder = (row: string) => (
+    <For each={[...asks()].filter(([, ask]) => ask.under === row).map(([key]) => key)}>{(key) => {
+      const ask = createMemo((was: Ask) => asks().get(key) ?? was, untrack(asks).get(key)!);
+      return (
+        <Show when={ask().card} fallback={<AccessDone store={props.store} answered={ask().done!} touched={() => void props.channels.touched(props.channel)} />}>
+          {(card) => <AccessCard store={props.store} card={card()} />}
+        </Show>
+      );
+    }}</For>
+  );
+
   createEffect(on(rows, (now, before) => {
     if (first) list.scrollTop += (find(first.id)?.offsetTop ?? first.top) - first.top;
     const last = before?.at(-1);
@@ -544,8 +570,9 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
       <div class="sr-only" role="status">{said()}</div>
       <div class="channel-log" ref={(el) => { list = el; follow.watch(el); }} onScroll={scrolled} role="group" aria-label={props.thread ? "Thread" : "Messages"} tabIndex={0}>
         <Show when={log.loaded[0]()} fallback={<LoadState error={log.error[0]()} retry={() => void log.load()} />}>
-          <Show when={rows().length || unsent().length} fallback={<EmptyState size="line" title="No messages yet" action={props.onConnect && <Button variant="link" tone="quiet" size="sm" onClick={props.onConnect}>Connect an agent</Button>} />}>
+          <Show when={rows().length || unsent().length || asks().size} fallback={<EmptyState size="line" title="No messages yet" action={props.onConnect && <Button variant="link" tone="quiet" size="sm" onClick={props.onConnect}>Connect an agent</Button>} />}>
             <Show when={leftUnder() === null}>{lines()}</Show>
+            {asksUnder("")}
             <For each={rows()}>{(row) => (
               <>
                 <Show when={days().get(row.id)}>{(day) => <p class="channel-day">{dayLabel(day(), dayOf(new Date(), store().timezone))}</p>}</Show>
@@ -553,6 +580,7 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
                 <Show when={leftUnder() === row.id}>{lines()}</Show>
                 {cardOf("plans", row.id)}
                 {cardOf("check", row.id)}
+                {asksUnder(row.id)}
               </>
             )}</For>
           </Show>

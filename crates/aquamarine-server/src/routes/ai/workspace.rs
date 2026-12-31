@@ -39,7 +39,7 @@ pub(super) use found::search;
 use versions::{Overwrite, VERSION, version_of};
 
 use super::browser::results;
-use super::endpoint::channel_tools;
+use super::endpoint::{access, channel_tools};
 use super::history;
 use super::toolbox::RESULT_LIMIT;
 use crate::changes::Changes;
@@ -99,6 +99,9 @@ pub(super) struct Writes {
     pub(super) replaced: Option<String>,
     /// What the task that `tasks_create` makes is from.
     pub(super) source: Option<Box<TaskSource>>,
+    /// The projects whose tasks `tasks_list` answers, for a caller that may read no
+    /// others (`endpoint/access.rs`).
+    pub(super) within: Option<Vec<Uuid>>,
 }
 
 impl Writes {
@@ -118,6 +121,7 @@ impl Writes {
             outdated: false,
             replaced: None,
             source: None,
+            within: None,
         }
     }
 
@@ -180,6 +184,7 @@ pub(super) const MCP_TOOLS: &[&str] = &[
     channel_tools::WAIT,
     channel_tools::CLAIM,
     channel_tools::ORCHESTRATE,
+    access::TOOL,
 ];
 /// Tools only the app's own AI is given; MCP clients never see them.
 pub(super) const AI_TOOLS: &[&str] = &[
@@ -1050,6 +1055,7 @@ pub(super) fn tools() -> Vec<Tool> {
     ]
     .into_iter()
     .chain(channel_tools::tools())
+    .chain([access::tool()])
     .collect()
 }
 
@@ -2919,6 +2925,7 @@ async fn result(
                       WHEN 'unassigned' THEN assignee_id IS NULL \
                       ELSE true END \
                  AND ($10::timestamp IS NULL OR snoozed_until IS NULL OR snoozed_until <= $10) \
+                 AND ($11::uuid[] IS NULL OR project_id = ANY($11)) \
                  ORDER BY position, created_at LIMIT $5",
                 tasks::COLUMNS
             ))
@@ -2932,6 +2939,7 @@ async fn result(
             .bind(member)
             .bind(whose)
             .bind((!flag(args, "include_snoozed")).then(time::now))
+            .bind(&writes.within)
             .fetch_all(&mut *conn)
             .await?;
             task_values(conn, ws, &tasks::rows(&rows)?).await?

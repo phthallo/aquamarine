@@ -19,6 +19,7 @@ pub mod access_requests;
 pub mod accounts;
 pub mod activity;
 pub mod admin;
+pub mod agent_access;
 pub mod agent_instructions;
 pub mod agent_report;
 pub mod agents;

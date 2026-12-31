@@ -39,9 +39,10 @@ export function LevelControl(props: { label: string; levels?: AgentLevel[]; valu
   return <Segmented label={props.label} options={(props.levels ?? ORDER).map((level) => [level, NAMES[level]] as const)} value={props.value} onChange={props.onChange} />;
 }
 
-export function accessWords(access: AgentAccess) {
-  const n = Object.keys(access.areas).length;
-  if (n && access.level === "none") return `Limited to ${n} ${n === 1 ? "area" : "areas"}`;
+// `more`: the rows of what the member answered its requests.
+export function accessWords(access: AgentAccess, more = 0) {
+  const n = Object.keys(access.areas).length + more;
+  if (n > more && access.level === "none") return `Limited to ${n} ${n === 1 ? "area" : "areas"}`;
   return n ? `${NAMES[access.level]}, ${n} ${n === 1 ? "exception" : "exceptions"}` : NAMES[access.level];
 }
 
@@ -53,6 +54,15 @@ export function edited(access: AgentAccess, edit: AccessEdit): AgentAccess {
   return { level: edit.level ?? access.level, areas: Object.fromEntries(areas) };
 }
 
+// The level of one of the areas, as `under` in crates/aquamarine-server/src/access.rs.
+export function levelIn(access: AgentAccess, key: string): AgentLevel {
+  const area = AREAS.find((a) => a.key === key);
+  if (access.level === "full") return "full";
+  if (!area || area.asked) return access.areas[key] ?? "none";
+  const main = ORDER.indexOf(access.level);
+  return access.areas[key] ?? area.levels.filter((level) => ORDER.indexOf(level) <= main).at(-1) ?? "none";
+}
+
 // What an outside agent may do: its level, then the areas that differ.
 // `full`: offer the access of a token without a list, which also reaches
 // every workspace. `extension`: an extension's name from its id.
@@ -60,12 +70,7 @@ export function AccessFields(props: { access: AgentAccess; full?: boolean; keys?
   // Exceptions added here whose level isn't picked yet.
   const [added, setAdded] = createSignal<string[]>([]);
   const areas = () => AREAS.filter((a) => !props.keys || KEY_AREAS.includes(a.key));
-  const base = (key: string): AreaLevel => {
-    const area = AREAS.find((a) => a.key === key);
-    if (!area || area.asked || props.access.level === "full") return "none";
-    const main = ORDER.indexOf(props.access.level);
-    return area.levels.filter((level) => ORDER.indexOf(level) <= main).at(-1) ?? "none";
-  };
+  const base = (key: string) => (props.access.level === "full" ? "none" : levelIn({ level: props.access.level, areas: {} }, key));
   const shown = () => {
     if (props.access.level === "full") return [];
     const keys = new Set([...Object.keys(props.access.areas), ...added()]);

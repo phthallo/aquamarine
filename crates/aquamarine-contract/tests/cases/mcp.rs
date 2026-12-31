@@ -116,6 +116,7 @@ const ALL_TOOLS: &[&str] = &[
     "channel_wait",
     "tasks_claim",
     "channel_orchestrate",
+    "access_request",
 ];
 
 pub(super) fn post(
@@ -467,6 +468,7 @@ fn scopes(env: &Env) -> Outcome {
             json!("activity_list"),
             json!("channel_read"),
             json!("channel_wait"),
+            json!("access_request"),
         ]
     {
         return Err(format!("a read:tasks token lists {listed:?}"));
@@ -2502,6 +2504,7 @@ fn extension_tools(env: &Env) -> Outcome {
     let narrow = ws.scoped(&["read:extensions:people"])?;
     let names = rpc(&ws, &narrow, "tools/list", json!({}))?.pluck("/result/tools", "name");
     let reads = [
+        "access_request",
         "people_find",
         "people_get",
         "people_interactions",

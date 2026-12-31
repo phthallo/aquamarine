@@ -44,6 +44,10 @@ pub struct Session {
     /// out, 0 for never; left out for a session this never applies to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_days: Option<i32>,
+    /// What the member answered the agent's requests for more access, one for each
+    /// area and project (`/agent_access`); left out where there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed: Vec<Value>,
 }
 
 /// `POST /settings/devices` (201): a new token. Only a token that does not

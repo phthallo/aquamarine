@@ -1,5 +1,6 @@
 // Records as the API serializes them. Fields the client never reads are
 // left to the index signature.
+import type { Allowed } from "./screens/settings/agent_allowed";
 import type { Level } from "./workflow_levels";
 
 // What a task was made from, as the server read it from the service or the
@@ -690,6 +691,8 @@ export interface Device {
   // After how many days without use it is signed out, 0 for never. Missing
   // where that never happens.
   idle_days?: number | undefined;
+  // What the member answered its requests for more access (settings/agent_allowed.tsx).
+  allowed?: Allowed[] | undefined;
   current: boolean;
   token?: string;
 }

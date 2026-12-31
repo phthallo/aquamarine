@@ -175,6 +175,8 @@ pub(super) async fn add(
                 }
                 "channel_question" => item["channel_question"]["channel"].as_str()?,
                 "channel_plans" | "channel_check" => item["channel"].as_str()?,
+                // The title of one names it.
+                "access" => return None,
                 "question" => match about(item, "project") {
                     Some(id) => id,
                     None => tasks.get(about(item, "task")?)?,
