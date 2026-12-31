@@ -73,6 +73,8 @@ pub const CASES: &[Case] = &[
     ),
     case("channels/a-reassigned-task-is-not-taken", reassigned),
     case("channels/a-given-task-needs-a-finish", needs_finish),
+    case("channels/a-member-gives-only-their-agents", given_to_own),
+    case("channels/a-task-that-a-member-gave", given_by_member),
     case(
         "channels/a-check-while-notes-are-encrypted",
         check_encrypted,
@@ -2315,6 +2317,102 @@ fn needs_finish(env: &Env) -> Outcome {
     ws.post(&format!("/tasks/{}/complete", led.task), json!({}))?
         .ok()?;
     led.is(&ws, "ended", "done")
+}
+
+/// Gives `task` to the app `client`, as the member does in the app.
+fn hand(ws: &Workspace, task: &str, client: &str) -> Result<Resp, String> {
+    ws.put(
+        &format!("/channels/given/{task}"),
+        json!({ "client": client }),
+    )
+}
+
+/// A member gives a task only to an agent signed in for them that may change tasks,
+/// and never in a channel that is off. A token gives nothing, and a refusal takes the
+/// task from nobody.
+fn given_to_own(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let task = next_task(&ws, &garden, "Weed")?;
+    let doer = app(env, ws.identity_id, "Doer")?;
+    let (identity, lee, _, _) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    app(env, identity, "Theirs")?;
+    let reader = env.session(ws.identity_id, Some(&["read:tasks"]), None)?;
+    env.exec(
+        sqlx::query("UPDATE sessions SET name = 'Reader' WHERE token = $1")
+            .bind(token_digest(&reader)),
+    )?;
+    hand(&ws, &task, "Doer")?.ok()?;
+    for client in ["Theirs", "Reader", ""] {
+        hand(&ws, &task, client)?.status(422)?;
+    }
+    let (path, account) = (format!("/channels/given/{task}"), ws.account());
+    for method in ["PUT", "DELETE"] {
+        let body = json!({ "client": "Doer" });
+        let body = aquamarine_contract::Body::Json(&body);
+        env.call(method, &path, Some(&doer), Some(&account), body)?
+            .status(403)?;
+    }
+    ws.get("/channels/claims?all=true")?
+        .same("/0/agent", json!("Doer"))?;
+    ws.put(&format!("/channels/{garden}"), json!({ "on": false }))?
+        .ok()?;
+    let other = next_task(&ws, &garden, "Dig")?;
+    let off = hand(&ws, &other, "Doer")?;
+    off.status(422)?;
+    off.same("/code", json!("channel_off"))
+}
+
+/// The agent hears of the task in a channel that it never used, with the member's words
+/// as the goal. No other agent takes it, and it can't once it was taken back. What it
+/// finishes waits for the member.
+fn given_by_member(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let other = app(env, ws.identity_id, "Other")?;
+    let path = format!("/tasks/{}", led.task);
+    let notes = json!({ "notes": "All of it. @Other", "board_column": 1 });
+    ws.made("PATCH", &path, notes)?;
+    for _ in 0..2 {
+        hand(&ws, &led.task, "Doer")?.same("/state", json!("given"))?;
+    }
+    let wait = json!({ "session": "a", "seconds": 1 });
+    let heard = tool(&ws, &led.doer, "channel_wait", wait.clone())?;
+    if heard["messages"].as_array().map(Vec::len) != Some(1) {
+        return Err(format!("the agent heard {}", excerpt(&heard)));
+    }
+    let from = with(led.give(), json!({ "from": heard["messages"][0]["id"] }));
+    refused(&ws, &led.lead, LEAD, from, "Your member gave this task")?;
+    let none = tool(&ws, &other, "channel_wait", wait)?;
+    if none["messages"] != json!([]) {
+        return Err(format!("another agent heard {}", excerpt(&none)));
+    }
+    let gave = "gave this task to Doer";
+    refused(&ws, &other, "tasks_claim", led.claim(), gave)?;
+
+    let given = format!("/channels/given/{}", led.task);
+    ws.delete(&given)?.status(204)?;
+    let back = "took this task back";
+    refused(&ws, &led.doer, "tasks_claim", led.claim(), back)?;
+    hand(&ws, &led.task, "Doer")?.ok()?;
+    let mine = tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    if mine["brief"]["goal"] != json!("Weed\n\nAll of it. @Other") {
+        return Err(format!("the claim answered {}", excerpt(&mine)));
+    }
+    hand(&ws, &led.task, "Doer")?.ok()?;
+    led.is(&ws, "working", "inbox")?;
+    ws.delete(&given)?.status(204)?;
+    let finish = json!({ "action": "finish", "claim": mine["claim"], "session": "a" });
+    refused(&ws, &led.doer, "tasks_claim", finish, "took the task back")?;
+
+    hand(&ws, &led.task, "Doer")?.ok()?;
+    let mine = tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    let finish = json!({ "action": "finish", "claim": mine["claim"], "session": "a" });
+    tool(&ws, &led.doer, "tasks_claim", finish)?;
+    led.is(&ws, "yours", "inbox")?;
+    ws.get("/needs")?
+        .same("/items/0/kind", json!("channel_check"))
 }
 
 /// A check that ends while notes are encrypted keeps nothing of what its checker

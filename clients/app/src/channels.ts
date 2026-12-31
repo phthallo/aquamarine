@@ -40,7 +40,8 @@ export interface Message {
 // `answers` that agent's answer to such a one. `name`: others' words. `ended`: before
 // the agent got the message.
 export interface ForSubagent { id: string; name: string; agent: string; user_id: string; answers: string | null; ended: boolean }
-// The message gives its task to `agent`. All of it is an agent's words.
+// The message gives its task to `agent`. All of it is an agent's words, or only `goal`,
+// a task's title and notes, when a member gave it.
 export interface Brief { agent: string; goal: string; settled: string; check: string; stop: string }
 // Where an agent's work stands, by what it said with a question.
 export interface Standing { text: string; done: string[]; left: string[] }
