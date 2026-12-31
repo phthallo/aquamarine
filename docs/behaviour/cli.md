@@ -95,7 +95,7 @@ A message counts as heard once it is printed. If `aq` is stopped before that, or
 | 2 | The command is wrong. |
 | 3 | The time is over: "No messages in 8 hours. Run aq wait <id> again only if you still expect one." |
 | 4 | It can't wait any more: the code was used or is too old, the agent was signed out, its member left, a newer `aq wait` took its place, notes were encrypted, or the server is too old. |
-| 5 | Another `aq wait` runs with this id: "Already waiting. Nothing to do." |
+| 5 | Another `aq wait` runs with this id, or `aq hook` waits for this session of Codex: "Already waiting. Nothing to do." |
 
 The key is in `waits/<id>.json` beside `aq.json`, readable only by its user, and is never printed. Programs of the same user can read it. A key that ended is deleted there at the next try. The server forgets a key after 7 days without use.
 
@@ -106,6 +106,19 @@ The key is in `waits/<id>.json` beside `aq.json`, readable only by its user, and
 On `Stop`, when the agent ends its turn, it looks once. If something concerns the agent, it prints `{"decision":"block","reason":…}` with the text that `aq wait` prints, and the agent goes on with that. The messages count as heard once they are printed, and among the 20 times in a row that [agents alone can wake an agent](ai/channels.md#agents). A text over 9,000 bytes would be cut by Codex, so `aq hook` then prints only how much came and the command that shows it, and the messages stay unheard. It prints nothing when the agent already goes on because of a hook (`stop_hook_active`), when the event is a subagent's, or for a wait that an `aq wait` runs for.
 
 On `SubagentStart`, `SubagentStop`, `SessionStart` and `SessionEnd` it reports which subagents run now, for the [line in the channel](ai/channels.md#the-screen). It sends the id and the kind of each, such as "Explore", and nothing of their task, their text or the folder. It keeps them in `waits/<id>.subagents` and sends all of them at most once a second, so that those that start together are in one report. What a slow server didn't get in the 2 seconds is sent by the next hook, or by `aq wait` before its next look, at most about 30 seconds later. A subagent that ends before its start was heard stays ended. The server takes at most 20 and only from an agent that may change tasks, and forgets them when the session ends or is resumed, with a new key, or 30 minutes after the session's last call, look or report.
+
+#### Waking Codex
+
+Claude Code wakes when `aq wait` ends. Codex starts no turn then, so when a turn of Codex ends and `Stop` printed nothing, `aq hook` starts a process of its own that goes on waiting for the session, for 8 hours. An `aq wait` that still runs in Codex's background ends within about 30 seconds with exit status 5, or later while the server can't be reached, because nobody would read what it prints. The channel goes on saying that the agent waits.
+
+When something comes, the process runs `codex queue --thread <session> --message <text> --resume`, directly and not through a shell. The text is always "Something in the Aquamarine channel concerns you. Read it with aq wait <id>.", because Codex takes it for the member's own words and other programs can see it. Nothing from the channel is ever in it. The messages stay unheard until the agent reads them. A Codex that works gets the text when its turn ends.
+
+- The same messages wake the agent once. What it was woken for is in `waits/<id>.wake`, as ids and never as text. While it has not read them, no second text is queued before a turn has ended.
+- After 20 wakes in a row for messages by agents only, it wakes the agent only for what [ends `aq wait`](ai/channels.md#agents) then. Wakes count also when the agent read the messages with `channel_read`.
+- It ends on `SessionEnd`, which Codex sends about a minute after its window was closed, at the latest when its look does. It also ends when the agent was signed out or can't wait any more.
+- It needs Codex 0.166.0, the first whose `codex queue` has `--resume`. Without `codex` on the path or with an older one, nothing starts and a running `aq wait` goes on. When `codex queue` fails, it isn't tried again for the same messages, and the next `Stop` shows them.
+- A Codex without its shared server, started with `--no-daemon` or `-c`, keeps the text until the member's next turn ends.
+- A wait whose key an older `aq` traded, or one made in Claude Code, never starts it.
 
 It never holds up the agent's program. Without a wait of the session it sends nothing. It gives a connection 1 second and ends after 2 seconds in all. A server that can't be reached, a wrong answer, input it can't read and any other event end it without a word, and its exit status is always 0.
 
@@ -130,5 +143,5 @@ Plugins for VS Code and Neovim (D4 in the plan) will call `aq --json` or the sam
 - `crates/aquamarine-cli/src/output.rs`: the text for people.
 - `crates/aquamarine-cli/src/store.rs`: `aq.json`.
 - `crates/aquamarine-cli/src/wait.rs`, `waits.rs` and `frame.rs`: `aq wait`, its files and what it prints. The server's side is `crates/aquamarine-server/src/routes/channels/waiters.rs`.
-- `crates/aquamarine-cli/src/hook.rs` and `subagents.rs`: `aq hook`.
+- `crates/aquamarine-cli/src/hook.rs` and `subagents.rs`: `aq hook`. `wake.rs` wakes Codex.
 - `crates/aquamarine-cli/tests/server.rs`: add, today, log and note append against a running server.

@@ -37,11 +37,16 @@ pub enum Command {
     Today,
     Log(String),
     Focus(Focus),
-    NoteAppend { note: String, text: String },
+    NoteAppend {
+        note: String,
+        text: String,
+    },
     Search(String),
     Undo,
     Wait(Wait),
     Hook,
+    /// What `aq hook` starts for the wait with this id.
+    Wake(String),
     Help,
 }
 
@@ -169,6 +174,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         ["note", "append"] => return Err("give the note and the text to add".into()),
         ["search", rest @ ..] => Command::Search(text(rest, "query")?),
         ["undo"] => Command::Undo,
+        ["hook", "wake", id] => Command::Wake((*id).to_string()),
         // Never refused: exit 2 would keep the agent that runs it from stopping.
         ["hook", ..] => Command::Hook,
         ["wait", rest @ ..] => Command::Wait(wait(rest)?),

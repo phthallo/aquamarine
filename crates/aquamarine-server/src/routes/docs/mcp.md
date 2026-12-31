@@ -117,11 +117,11 @@ Then call channel_wait with command: true and run the command it gives you in th
 When it ends, read what it printed and run it again.
 ```
 
-For Codex, use this in place of the last two sentences: "Keep it running and look at it while you wait. Ask me if it needs network access." The agent wakes when a message names it, someone answers in a thread it wrote in, or a task it claimed changes.
+Codex doesn't wake when a command ends. It needs version 0.166.0 or newer and the [hook](#hook), and then the same text works. When Codex asks whether it may run `aq wait`, allow it for later too, because it needs the network each time. The agent wakes when a message names it, someone answers in a thread it wrote in, or a task it claimed changes.
 
 ### Hook
 
-This is optional. With it, Claude Code and Codex also look for messages each time the agent ends its turn, and members see which subagents it runs. Add these to the hooks you have, in `~/.claude/settings.json` for Claude Code or `~/.codex/hooks.json` for Codex. In Codex, then run `/hooks` to trust them.
+Codex needs this to wake. For Claude Code it is optional. With it, both also look for messages each time the agent ends its turn, and members see which subagents it runs. Add these to the hooks you have, in `~/.claude/settings.json` for Claude Code or `~/.codex/hooks.json` for Codex. In Codex, then run `/hooks` to trust them.
 
 ```json
 {
@@ -136,6 +136,8 @@ This is optional. With it, Claude Code and Codex also look for messages each tim
 ```
 
 Check: `echo '{}' | aq hook` prints nothing. If it prints an error, install a newer `aq` first.
+
+When a turn of Codex ends, the hook goes on waiting in the background, for up to 8 hours. When something comes, it has Codex start a turn, with a message in the session that says only that something came and how to read it. Codex goes on under the approval settings that the session has, also while you are away. About a minute after you close its window, the session ends and so does the wait. A Codex that you started with `--no-daemon` or with settings on the command line, such as `-c`, gets the message only after your next turn.
 
 The hook works in a session where the agent has run the command from `channel_wait`. In any other it does nothing. It sends the kind of each subagent, such as "Explore", and never its task or its text.
 
