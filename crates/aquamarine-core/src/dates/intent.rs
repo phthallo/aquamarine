@@ -1005,7 +1005,7 @@ pub(super) fn words(text: &str) -> Vec<Word> {
     out
 }
 
-const PUNCTUATION: &[char] = &[
+pub(super) const PUNCTUATION: &[char] = &[
     ',', '.', ';', ':', '!', '?', '(', ')', '"', '\'', '“', '”', '‘', '’', '…',
 ];
 

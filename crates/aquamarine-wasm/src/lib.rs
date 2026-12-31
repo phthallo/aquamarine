@@ -16,7 +16,8 @@ use std::rc::Rc;
 use aquamarine_core::api::crash;
 use aquamarine_core::corrections;
 use aquamarine_core::dates::{
-    DateOrder, DatePhrase, daily_title_matches, day_patterns, intent, phrases, run_line,
+    DateOrder, DatePhrase, daily_title_matches, day_patterns, filter_words, intent, phrases,
+    run_line,
 };
 use aquamarine_core::estimate;
 use aquamarine_core::ink;
@@ -102,6 +103,23 @@ pub fn intent_line(text: &str, today: &str, order: &str, projects: &str, kind: &
     } else {
         json!(intent::task(text, &s)).to_string()
     }
+}
+
+/// `text` read as the filter of a list (filter_words.ts), as the JSON of
+/// `source`, `filter` and `unread`, the places of the words that are in
+/// neither. `names` is the JSON of `filter_words::Names`.
+#[wasm_bindgen]
+pub fn filter_words(text: &str, today: &str, order: &str, names: &str) -> String {
+    let Some(today) = day(today) else {
+        return bad_day();
+    };
+    let names = serde_json::from_str(names).unwrap_or_default();
+    let read = filter_words::filter_words(text, today, DateOrder::of_format(order), &names);
+    let units = Utf16Offsets::new(text);
+    let unread: Vec<Value> = (read.unread.iter())
+        .map(|run| json!({"from": units.at(run.start), "to": units.at(run.end)}))
+        .collect();
+    json!({"source": read.source, "filter": read.filter, "unread": unread}).to_string()
 }
 
 /// The workflows of `names`, a JSON array of strings, that `text` names, as
