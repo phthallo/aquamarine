@@ -971,6 +971,8 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .prose th, .prose td { border: 0; padding: 8px 12px; text-align: left; vertical-align: top; }
 .prose :is(thead tr, tbody tr:not(:last-child)) > :is(th, td) { border-bottom: 2px solid var(--bg); }
 .prose th { font-weight: 500; }
+/* Drawn inside the cell, so no column gets wider. */
+:root:not([data-eink="on"]) .prose table:not([data-stacked]) :is(th, td):not(:last-child) { box-shadow: inset -2px 0 var(--bg); }
 :root[data-eink="on"] .prose :is(th, td) { border: 1px solid var(--line); }
 /* A callout's type sets its colour, background and icon. The icons are
    Lucide's, drawn as masks so that they take the type's colour. */
