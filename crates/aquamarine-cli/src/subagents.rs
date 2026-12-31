@@ -260,7 +260,8 @@ impl Noted {
             let sure = made.at.max(one.started).saturating_add(LATE);
             if sure <= now {
                 pairs.push((n, one.id.clone()));
-            } else {
+            } else if sure - now <= LATE {
+                // Else the clock went back, and nothing waits for it.
                 wait = Some(wait.map_or(sure - now, |wait| wait.min(sure - now)));
             }
         }
