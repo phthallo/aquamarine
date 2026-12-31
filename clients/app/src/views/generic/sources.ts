@@ -135,14 +135,18 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
 }
 
 function noteSource(nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>): Source {
-  const folders = () => (s().pageList as Page[]).filter((p) => (s().pageList as Page[]).some((c) => c.parent_id === p.id)).map((p) => ({ value: p.id, label: noteTitle(p) }));
-  const fields = OWN_FIELDS.notes.map((f): ViewField => (f.id === "folder" ? { ...f, get options() { return folders(); } } : f));
+  // Every page that holds a note, by id.
+  const folders = createMemo(() => {
+    const holds = new Set((s().pageList as Page[]).map((p) => p.parent_id));
+    return new Map(([...s().pages.values()] as Page[]).filter((p) => holds.has(p.id) && !p.archived_at).map((p) => [p.id, noteTitle(p)]));
+  });
+  const fields = OWN_FIELDS.notes.map((f): ViewField => (f.id === "folder" ? { ...f, get options() { return [...folders()].map(([value, label]) => ({ value, label })); } } : f));
   const all = createMemo(() => (s().pageList as Page[])
     .filter((p) => !p.archived_at && !p.template && !/^\d{4}-\d{2}-\d{2}$/.test(p.title))
     .map((p): ViewItem => ({
       id: p.id,
       title: noteTitle(p),
-      values: { title: noteTitle(p), folder: p.parent_id ?? "", tags: p.tags || [], edited: p.edited_at || p.updated_at || null }
+      values: { title: noteTitle(p), folder: p.parent_id && folders().has(p.parent_id) ? p.parent_id : "", tags: p.tags || [], edited: p.edited_at || p.updated_at || null }
     })));
   return {
     name: "Notes", fields, items: createMemo(() => filterItems(all(), view().filter)), tags: () => tagsOf(all()), loading: always, missing: none,
