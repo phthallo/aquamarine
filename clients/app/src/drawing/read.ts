@@ -1,5 +1,6 @@
 import type { DiagramPart, DrawingPart, GraphPart, QuizPart } from "../types";
 import { type Formula, readFormula } from "./formula";
+import { HUGE } from "./lines";
 
 // The parts this app can draw, checked once more before it does: a later
 // version can have stored one with other fields. Any other shows its text.
@@ -9,7 +10,7 @@ export type Readable =
   | { kind: "quiz"; part: QuizPart };
 
 const text = (v: unknown): v is string => typeof v === "string";
-const number = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const number = (v: unknown): v is number => typeof v === "number" && Math.abs(v) < HUGE;
 const list = (v: unknown, most: number): v is unknown[] => Array.isArray(v) && v.length <= most;
 const span = (v: { min?: unknown; max?: unknown }) => number(v?.min) && number(v?.max) && v.min < v.max;
 
