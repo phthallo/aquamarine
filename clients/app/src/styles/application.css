@@ -870,7 +870,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .tl-head .q-link { min-width: 44px; min-height: 44px; }
   :root :is(.task-editor, .event-editor) :is(input:not([type="checkbox"], [type="radio"]), select, .tz-trigger) { min-height: 44px; }
   :root :is(.tz-trigger, .preset) { min-height: 44px; }
-  :root .erow .pick .box { padding-block: 0; }
   :root button.more { min-width: 44px; }
   :root .format-menu :is(button, .link-form input) { min-width: 44px; height: 44px; }
   :root .tag-menu .open { min-height: 44px; }
@@ -928,7 +927,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .vfilter :is(input, select) { min-height: 44px; }
   :root .search-filters .chip button { align-self: stretch; }
   :root :is(.palette li, .tz-list li, .tz-search) { min-height: 44px; }
-  :root :is(.task-editor, .event-editor) .te-add button { min-height: 44px; }
   :root :is(.vselect, .page > header .vselect) { min-height: 44px; }
   :root .segment button { min-width: 44px; }
   :root .side button.workspace { min-height: 44px; }
@@ -942,7 +940,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .task .open-task { margin-block: -12px; padding-block: 12px; }
   :root .tl-row > .tl-title { min-height: 44px; margin-block: -6px; }
   :root .task { gap: 12px; }
-  :root .sheet .make-task { min-height: 44px; }
   :root .settings .group > .hint a { padding-block: 14px; }
   :root .settings form :is(input[type="text"], select) { min-height: var(--btn-h); }
   :root :is(label.check, .settings form label.row:has(> input:is([type="checkbox"], [type="radio"]))) { min-height: 44px; }

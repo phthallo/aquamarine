@@ -37,6 +37,7 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { handwritingOn } from "../ink/setting";
 import { Facts } from "~/ui/facts";
 import { SourceLine, WithReply } from "~/ui/source-line";
+import "../styles/later/task_editor.css";
 
 // Handwriting over a task's notes, only once the setting is on.
 const InkSurface = lazy(() => import("../ink/surface"));
