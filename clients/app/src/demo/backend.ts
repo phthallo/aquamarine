@@ -133,7 +133,19 @@ export function seededState(today: Date, zone: string): DemoState {
   seedStudy(state, today, { task: taskRow, page: pageRow });
   state.pages.push(pageRow({ title: "Judges", body: "Dear judge,\n\nDriftwood Hack is on Saturday, in the hall at the harbour. We ask you to look at the projects from 18:00 and to choose three.\n" }));
   seedChannels(state, taskRow);
+  state.actions.push(callRequest(today));
   return state;
+}
+
+// What a visitor of a booking page asked for (public_form/booking.rs). Needs
+// you shows it before the questions of programs.
+function callRequest(today: Date): AiAction {
+  const title = "Mentor call with Priya", day = [4, 5, 6].map((n) => addDays(today, n)).find((d) => d.getDay() % 6)!;
+  return {
+    id: id(), tool: "events_create", summary: `Create event “${title}”`, booking: "Booking request from Priya",
+    arguments: { title, starts_at: at(day, "17:00"), ends_at: at(day, "17:30"), description: "Requested by Priya.\n\n> I can help with the soldering workshop. Could we go through the kit list?\n" },
+    status: "proposed", error: null, result: null, remote: false, server: null, undoable: true, client: null, created_at: now()
+  };
 }
 
 function addSet(state: DemoState, set: StarterSet, today: Date) {
@@ -336,7 +348,7 @@ export class DemoBackend extends EventTarget {
       const { id: _id, ...attrs } = args;
       result = this.changeTask(task, attrs, undo);
     } else if (action.tool === "events_create") {
-      result = this.write("CalendarEvent", { id: id(), title: args.title, starts_at: args.starts_at, ends_at: args.ends_at, location: args.location ?? null, all_day: false, source: "aquamarine", tags: [], updated_at: now() } as CalendarEvent, "created", undo);
+      result = this.write("CalendarEvent", { id: id(), title: args.title, starts_at: args.starts_at, ends_at: args.ends_at, location: args.location ?? null, description: args.description ?? null, all_day: false, source: "aquamarine", tags: [], updated_at: now() } as CalendarEvent, "created", undo);
     }
     this.state.undo[action.id] = undo;
     return { ...action, status: "applied", result: result ? { id: result.id } : null };
