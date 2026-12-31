@@ -1031,7 +1031,26 @@ fn agent_removes_values(env: &Env) -> Outcome {
         "collection": id, "remove": ["back_by", "shelf"], "why": "Nobody uses it",
         "records": [["Ivanhoe", "Lee"]],
     });
+    // The app says it once to the member whose agent it was, and to nobody else.
+    let added = json!([{ "op": "add", "name": "Shelf" }]);
+    let listed = ws.get("/collections")?;
+    listed.same("/0/last/0/parts", added)?;
+    let other = super::notifications::second_member(env, &ws)?;
+    let theirs = other.get("/collections")?;
+    theirs.same("/0/name", json!("Lent books"))?;
+    theirs.same("/0/last", Value::Null)?;
     let waits = suggest(&ws, &token, "collections_change", args)?;
+    // The question names the fields as they are now, with what goes.
+    ws.patch(
+        &path,
+        json!({ "change": [{ "field": "back_by", "name": "Due" }] }),
+    )?
+    .ok()?;
+    let asked = ws.get("/ai/actions?status=proposed")?;
+    asked.same("/0/summary", json!("Make 3 changes to “Lent books”"))?;
+    asked.same("/0/collection/parts/0/name", json!("Due"))?;
+    asked.same("/0/collection/parts/0/values", json!(1))?;
+    asked.same("/0/collection/parts/0/titles", json!(["Dune"]))?;
     ws.get("/collections")?.same(
         "/0/order",
         json!(["title", "who_has_it", "back_by", "shelf"]),
@@ -1042,8 +1061,25 @@ fn agent_removes_values(env: &Env) -> Outcome {
         json!({ "change": [{ "field": "back_by", "type": "text", "after": null }] }),
     )?
     .ok()?;
-    let applied = ws.post(&format!("/ai/actions/{waits}/apply"), json!({}))?;
-    applied.same("/status", json!("applied"))?;
+    // Accept from a card that shows less than what goes now is refused once.
+    ws.create(
+        &records(&id),
+        json!({ "data": { "title": "Kim", "back_by": "2027-03-01" } }),
+    )?;
+    let accept = |shown: &Value| {
+        let path = format!("/ai/actions/{waits}/apply");
+        ws.post(&path, json!({ "shown": shown["collection"]["parts"] }))
+    };
+    let stale = accept(&asked.body[0])?;
+    stale.status(409)?;
+    stale.same("/action/collection/parts/0/values", json!(2))?;
+    // Needs you sends it as a set of one.
+    let applied = ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [waits], "decision": "accept", "together": true,
+            "shown": { waits.as_str(): stale.at("/action/collection/parts") } }),
+    )?;
+    applied.same("/results/0/action/status", json!("applied"))?;
     ws.get("/collections")?
         .same("/0/order", json!(["title", "who_has_it"]))?;
     ws.get(&records(&id))?.same(

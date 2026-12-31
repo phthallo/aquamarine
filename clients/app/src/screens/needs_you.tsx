@@ -16,7 +16,7 @@ import { hostFor } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { attempt, notice } from "../notify";
 import { causeOf, fixOf } from "../run_result";
-import { isOffer, kindSummary, summaryText, TOOL_OFFER, type BulkVerb } from "../ai_session";
+import { isOffer, kindSummary, ownVerbs, summaryText, TOOL_OFFER, type BulkVerb } from "../ai_session";
 import { hideUntilSent } from "../later_dismissed";
 import { noteTitle } from "../format";
 import { pageOf } from "../filing";
@@ -55,6 +55,7 @@ import { InstructionsDiff } from "~/ui/instructions-diff";
 import { Stepper } from "~/ui/stepper";
 import { WRITERS } from "~/ui/work-row";
 import { timePassed } from "../event_times";
+import { ownTitle } from "../own_changes";
 import { heldReason, TimePassed } from "~/ui/proposal-row";
 import { CARD, createPlace, flash, holderOf, isDrawn, placesMoved, questionKey, TALK, talkCards } from "../one_place";
 import { Leads } from "../one_place_links";
@@ -1003,6 +1004,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   const title = () => setTitle(props.store, actions());
   const burst = () => !!first().burst_id;
   const asks = () => askedLine(first());
+  const alone = () => props.actions.length === 1 && !burst();
   // An offer says why itself.
   const [card, setCard] = createSignal<HTMLElement>();
   const place = createPlace(CARD, card, () => actions().filter((a) => a.status === "proposed").map((a) => a.id), () => focusCard(card()!));
@@ -1042,7 +1044,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   // An outside agent's suggestion says all it would write: the member has no
   // conversation that it follows from.
   // Nor has a change that a nightly look at the notes suggests.
-  const told = (a: AiAction) => !!a.memory || !a.run_id && !!a.client && (hasDetails(a, props.store) || !!heldReason(a));
+  const told = (a: AiAction) => !!a.memory || !!a.collection || !a.run_id && !!a.client && (hasDetails(a, props.store) || !!heldReason(a));
   // Its row can say which project it goes to.
   const project = () => (actions().some((a) => told(a) && a.arguments?.project_id) ? undefined : projectOfSet(store(), actions()));
   // What goes to another service is read here before it is accepted.
@@ -1062,8 +1064,8 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   return (
     <section class="needs-card needs-set" data-need data-asks={asks() ? "" : undefined} tabindex="-1" aria-busy={busy()} ref={(el) => { keyed(key)(el); setCard(el); }}>
       <Show when={!burst()}><p class="needs-from">{first().booking ?? sourceOf(first())}</p></Show>
-      <ChangeSet label={setLabel(props.store, actions())} under={<ProjectLine name={project()} />} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={!needs.compact()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
-        verbs={asks() ? { accept: first().tool === "facts_end" ? "Not any more" : "Remove", dismiss: "Keep", dismissFirst: true } : first().tool === TOOL_OFFER ? { accept: "Always allow", dismiss: "Keep asking" } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
+      <ChangeSet label={(alone() && ownTitle(actions()[0])) || setLabel(props.store, actions())} under={<ProjectLine name={project()} />} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={!needs.compact()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
+        verbs={alone() && ownVerbs(actions()[0]) ? ownVerbs(actions()[0]) : asks() ? { accept: first().tool === "facts_end" ? "Not any more" : "Remove", dismiss: "Keep", dismissFirst: true } : first().tool === TOOL_OFFER ? { accept: "Always allow", dismiss: "Keep asking" } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}
@@ -1074,7 +1076,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
               <Show when={refused(a)}>{(why) => <span class="wait-reason">{why()}</span>}</Show>
               <TimePassed store={props.store} action={a} />
               <Show when={told(a) && heldReason(a)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
-              <Show when={told(a) || sent(a)}><div class="ai-args"><ActionArgs store={props.store} action={a} /></div></Show>
+              <Show when={told(a) || sent(a)}><div class="ai-args"><ActionArgs store={props.store} action={a} named={!alone()} /></div></Show>
               <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
               <Show when={a.tool === TOOL_OFFER}><p class="needs-why">{acceptedLast(a)}</p></Show>
               <Show when={a.tool === "workflows_tune"}>
