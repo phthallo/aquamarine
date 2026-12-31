@@ -10,8 +10,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use aquamarine_core::own_collections::{COLLECTION, Kind, Shape, Step, own};
-use axum::extract::{Path, State};
+use aquamarine_core::own_collections::{COLLECTION, Kind, Shape, Step, own, stamp};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
@@ -21,9 +21,11 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::extension_encryptions as encryptions;
 use super::extension_records::{self, Records};
 use super::extensions::{self, Install};
-use crate::auth::{Controller, Ctx, Rule};
+use super::sealed;
+use crate::auth::{Controller, Ctx, Rule, reads_decrypted_notes};
 use crate::changes::{COLLECTION as CHANGED, Changes};
 use crate::params::{self, Params, Patch};
 use crate::public_form::form;
@@ -43,7 +45,13 @@ impl Controller for CollectionsController {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/collections", get(index).post(create))
-        .route("/collections/{id}", patch(update).delete(destroy))
+        .route(
+            "/collections/{id}",
+            patch(update)
+                .delete(destroy)
+                // A change of a type carries every sealed record.
+                .layer(DefaultBodyLimit::max(encryptions::MAX_BODY_BYTES)),
+        )
         .route("/collections/{id}/restore", post(restore))
 }
 
@@ -91,6 +99,8 @@ fn json(install: &Install, ctx: &Ctx<CollectionsController>, manager: bool) -> V
         "tools": install.declaration["tools"],
         "references": install.declaration["references"],
         "removed": declared["removed"],
+        // Null when it is not end-to-end encrypted, 0 while it waits for a key.
+        "key_version": install.key_version(COLLECTION),
         "can_delete": manager || install.made_by == Some(ctx.user.id),
     })
 }
@@ -159,6 +169,27 @@ struct Ops {
     records: Vec<Vec<Value>>,
     /// Changes nothing, and answers what would no longer be seen.
     dry: bool,
+    sealed: Option<Converted>,
+}
+
+/// The records of an end-to-end encrypted collection after a change of its
+/// fields' types, which only a device that has the key can make.
+#[derive(Deserialize)]
+struct Converted {
+    key_version: i64,
+    /// The field that the values of each changed one are in now, in the order
+    /// that [`apply`] changes them.
+    into: Vec<String>,
+    /// Every record, with the `updated_at` the device read.
+    records: Vec<ConvertedRecord>,
+}
+
+#[derive(Deserialize)]
+struct ConvertedRecord {
+    id: Uuid,
+    updated_at: String,
+    /// Absent where nothing changed.
+    ciphertext: Option<String>,
 }
 
 /// What a change of the fields takes out of sight.
@@ -312,8 +343,16 @@ async fn create(
     lock_count(&mut tx, account).await?;
     let id = new_id(&mut tx, account).await?;
     let declaration = check(&mut tx, account, None, &id, &shape).await?;
-    // Plain, as an extension's new collection is.
-    let encrypted = json!({});
+    // End-to-end encrypted where the notes are. The server can't make a key,
+    // so it takes no record until a device has.
+    let waits = sealed::current_version(&mut tx, account, "pages")
+        .await?
+        .is_some();
+    let encrypted = if waits {
+        json!({ COLLECTION: 0 })
+    } else {
+        json!({})
+    };
     let install = extensions::insert(
         &mut tx,
         account,
@@ -324,20 +363,30 @@ async fn create(
     .await?;
     let mut changes = Changes::new(account);
     changes.created(CHANGED, install.id);
-    add_records(
-        &mut tx,
-        &ctx,
-        &state,
-        &install,
-        &shape,
-        &mut changes,
-        &sent.records,
-    )
-    .await?;
+    if !waits {
+        add_records(
+            &mut tx,
+            &ctx,
+            &state,
+            &install,
+            &shape,
+            &mut changes,
+            &sent.records,
+        )
+        .await?;
+    }
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok((StatusCode::CREATED, Json(json(&install, &ctx, true))))
+    let mut made = json(&install, &ctx, true);
+    if waits && !sent.records.is_empty() {
+        made["records_added"] = json!(0);
+        made["note"] = json!(format!(
+            "The records were not added. Notes are end-to-end encrypted here, so this collection is too. {}.",
+            install.waiting()
+        ));
+    }
+    Ok((StatusCode::CREATED, Json(made)))
 }
 
 /// The own collection `id`, its row locked against changes of its fields and
@@ -386,9 +435,12 @@ async fn update_once(
     let steps = apply(&mut shape, ops).map_err(refused)?;
     let sealed = install.encrypted(COLLECTION);
     let writes = steps.iter().any(Step::writes);
-    if sealed && writes {
-        return Err(refused(format!(
-            "{} is end-to-end encrypted, so the server can't change the type of a field with its values",
+    if !sealed
+        && !ops.records.is_empty()
+        && reads_decrypted_notes(&mut tx, &ctx.session, account).await?
+    {
+        return Err(ApiError::forbidden(format!(
+            "notes are end-to-end encrypted, so {} must be encrypted before this token writes to it",
             install.name
         )));
     }
@@ -398,7 +450,18 @@ async fn update_once(
             json!({ "values": null, "titles": [], "encrypted": true }),
         ));
     }
-    if writes || ops.dry {
+    if sealed && writes {
+        // One that waits for its key has no records.
+        if !install.waits_for_key(COLLECTION) {
+            let converted = ops.sealed.as_ref().ok_or_else(|| {
+                refused(format!(
+                    "{} is end-to-end encrypted, so only the app can change the type of a field with its values",
+                    install.name
+                ))
+            })?;
+            save_converted(&mut tx, account, &install, &steps, converted).await?;
+        }
+    } else if writes || ops.dry {
         let loses = run(&mut tx, state, account, &install, steps, !ops.dry).await?;
         if ops.dry {
             return Ok(Json(
@@ -554,6 +617,64 @@ async fn run(
     )
     .await?;
     Ok(loses)
+}
+
+/// Stores the records that a device converted for `steps`, or none: 409 when
+/// one was saved, added or deleted since it read them, or when the fields
+/// changed so that the values belong elsewhere. A record moves by a
+/// millisecond, by which a device that merges into an earlier copy of it finds
+/// out, and which leaves the order in every list as it was.
+async fn save_converted(
+    conn: &mut PgConnection,
+    account: Uuid,
+    install: &Install,
+    steps: &[Step],
+    converted: &Converted,
+) -> Result<(), ApiError> {
+    let into: Vec<&str> = steps.iter().filter_map(Step::into).collect();
+    let sent: HashMap<Uuid, &ConvertedRecord> =
+        converted.records.iter().map(|r| (r.id, r)).collect();
+    let stored: Vec<(Uuid, NaiveDateTime)> = sqlx::query_as(
+        "SELECT id, updated_at FROM extension_records WHERE account_id = $1 \
+         AND extension_id = $2 AND collection = $3 ORDER BY id FOR UPDATE",
+    )
+    .bind(account)
+    .bind(&install.extension_id)
+    .bind(COLLECTION)
+    .fetch_all(&mut *conn)
+    .await?;
+    let read = |(id, at): &(Uuid, NaiveDateTime)| {
+        sent.get(id).is_some_and(|record| {
+            encryptions::parse_millis(&record.updated_at) == Some(at.and_utc().timestamp_millis())
+        })
+    };
+    if into != converted.into || stored.len() != sent.len() || !stored.iter().all(read) {
+        return Err(encryptions::conflict());
+    }
+    let (mut ids, mut texts) = (Vec::new(), Vec::new());
+    for record in &converted.records {
+        let Some(ciphertext) = &record.ciphertext else {
+            continue;
+        };
+        let version = converted.key_version;
+        if let Some(problem) =
+            extension_records::ciphertext_problems((install, COLLECTION), ciphertext, version)
+        {
+            return Err(refused(problem));
+        }
+        ids.push(record.id);
+        texts.push(ciphertext.as_str());
+    }
+    sqlx::query(
+        "UPDATE extension_records r SET data = NULL, ciphertext = x.ciphertext, \
+         updated_at = r.updated_at + interval '1 millisecond' \
+         FROM unnest($1::uuid[], $2::text[]) x(id, ciphertext) WHERE r.id = x.id",
+    )
+    .bind(&ids)
+    .bind(&texts)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Gives `change` the data of each record in a plain own collection, with the
@@ -741,8 +862,9 @@ async fn forget_fields(
     if fields.is_empty() {
         return Ok(());
     }
-    // The server can't take a field out of a sealed record: that goes with the
-    // record's next save on a device, which leaves out what isn't declared.
+    // The server can't take a field out of a sealed record. A device keeps it
+    // there until the field is forgotten here, and the record's next save after
+    // that leaves it out (`Shape::settle`).
     if encrypted.get(COLLECTION).is_none() {
         each_batch(
             &mut tx,
@@ -862,11 +984,6 @@ async fn forget_kept(
     .execute(&mut *conn)
     .await?;
     Ok(())
-}
-
-/// A time as a declaration keeps it. Texts of this form sort by time.
-fn stamp(at: NaiveDateTime) -> String {
-    at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
 }
 
 /// Takes the values of removed `fields` out of what the AI's earlier changes

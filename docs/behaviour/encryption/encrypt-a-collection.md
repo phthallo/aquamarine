@@ -4,6 +4,17 @@
 
 Encryption is turned on per collection, from Settings, Encryption: the "Notes and calendar" rows under "Account key" (pages and calendar events) and "Extension data encryption" (each extension collection, desktop only). A collection has its own key, wrapped to the [account key](account-key.md). After it is on, this device seals records before sending, the server stores ciphertext, and devices without the key see [locked records](locked-records.md). A collection can later be moved to a new key. The same keys can be given to an MCP client in a key token. A member can also give the server a copy of a collection's key for one workflow (a key copy); while it exists, the server can read that collection during that workflow's runs ([workflows](../workflows.md#key-copies)).
 
+## A new collection where notes are encrypted
+
+A [collection made without an extension](../extensions/collections.md#collections-made-without-an-extension) in a workspace whose notes are end-to-end encrypted is encrypted from the start. The server can't make its key, so it takes no record until a device has: an agent that sent records with the new collection is told that they weren't added and why.
+
+- **A computer with the whole account key** gives it the key by itself when it hears of the collection, with no question. When two do so at once the first one's key counts and the other loads it. Nothing is left half done if one stops: it is one request, tried again when the collection is next read or the app next starts.
+- **A phone, or a browser,** that doesn't hold the whole key can't. Until a computer has, the collection's records say "Lent books takes no records yet: it waits for its encryption key. Open Aquamarine on a computer that has your account key.", and so does an attempt to add one. Settings, Encryption says "Waits for its encryption key".
+- **Offline** nothing happens until the connection is back.
+- **Members:** the key goes to the members that the computer's user has verified. A member without an account key, one who joins meanwhile, or one not verified gets it once a member who has it verifies them or shares it with them in Settings, as for the notes' key. Until then they read "This device has no key for Lent books."
+
+**The type of a field** in an encrypted collection changes on a device that has the key: it opens every record, converts it by the server's rules, and sends the fields and the sealed records in one request, which is saved whole or not at all. When a record was saved meanwhile it reads them all again, up to four times. What doesn't fit is counted before anything is saved. Values of removed fields stay in the sealed records for the 30 days in which the field can be put back, and go at a record's next save after that. Turning encryption on for a collection that had plain records still drops them.
+
 ## The simple case
 
 On the desktop, with an approved account key, the user opens "Notes and calendar" and chooses "Encrypt end to end" on the Notes row. After a confirm, the app sends any waiting edits, makes a collection key, re-encrypts every note and shows "End-to-end encrypted, key 1". Notes open as before. A second device that is not approved shows them as locked.

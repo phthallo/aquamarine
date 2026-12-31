@@ -4,9 +4,8 @@
 // names and icons are kept: no code runs from here. Kept apart from host.ts
 // so the app's first screen does not load the host with it.
 import type { ViewEntry } from "./host";
-import { VIEW_ICONS } from "../screens/nav";
 
-interface Storage { accountId: string | null; read(key: string): string | null; copyKey?(part: "own_collections"): string }
+interface Storage { accountId: string | null; read(key: string): string | null; copyKey(part: "own_collections"): string }
 
 export const keptViewsKey = (account: string | null) => `ext_views:${account}`;
 
@@ -29,15 +28,10 @@ const isListing = (l: any): l is NonNullable<ViewEntry["listing"]> =>
 // An own collection (own.ts): made without an extension, so none is installed
 // and no setting turns it on.
 export const isOwn = (extensionId: string) => extensionId.startsWith("own-");
-export const OWN_VIEW = "list";
-export const ownView = (c: { id: string; name: string; icon: string }): ViewEntry => {
-  const icon = Object.hasOwn(VIEW_ICONS, c.icon) ? c.icon : "box";
-  return { extensionId: c.id, id: OWN_VIEW, name: c.name, icon, wide: true, listing: { collection: "records", name: c.name, icon } };
-};
 
 // The kept tabs, own collections last.
 export const keptViews = (store: Storage): ViewEntry[] =>
-  [...keptExtensionViews(store), ...(list(store, store.copyKey?.("own_collections") ?? "") as Parameters<typeof ownView>[0][]).map(ownView)];
+  [...keptExtensionViews(store), ...(list(store, store.copyKey("own_collections")) as { tab: ViewEntry }[]).map((c) => c.tab)];
 
 // The kept tabs of extensions still installed and turned on here.
 export function keptExtensionViews(store: Storage): ViewEntry[] {
