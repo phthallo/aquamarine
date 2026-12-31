@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, on, Show, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
 import type { Channels, Question, Refused, Reply, Standing, TaskChange } from "../channels";
 import { timeOf } from "../claims";
@@ -112,6 +112,13 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
       if (had && (!at || at === document.body || at.matches("h1"))) (card.querySelector<HTMLElement>(".ask-done button") ?? card).focus({ preventScroll: true });
     }
   };
+  // The same when it ends on another device, or its buttons go to another place.
+  if (!need) {
+    const drawn = () => `${q().state} ${!!elsewhere()}`;
+    let had = false;
+    createComputed(on(drawn, () => { had = !!card?.contains(document.activeElement); }));
+    createEffect(on(drawn, () => { if (had && document.activeElement === document.body) (card.querySelector<HTMLElement>(".ask-done button") ?? card).focus({ preventScroll: true }); }));
+  }
   const answer = (reply: Reply, seen?: string) => (above ? above.answer(reply, seen) : props.channels.answer(q(), reply, seen));
   const send = (reply: Reply) => void during(() => (need ? need.answer(reply) : answer(reply)));
   const anyway = async () => {
