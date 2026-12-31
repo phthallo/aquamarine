@@ -51,17 +51,24 @@ class NeedsWidget : AppWidgetProvider() {
 
     private const val ROW = 48f
     private const val HEADER = 52f
+    // Below this width in dp only the count shows.
+    private const val LISTED = 180f
+    // They turn the text around them.
+    private val TURNS = Regex("[\\u202A-\\u202E\\u2066-\\u2069]")
 
     private val LABELS = mapOf(
       "question" to R.string.widget_question, "paused" to R.string.widget_paused, "limit" to R.string.widget_limit,
       "follow_up" to R.string.widget_follow_up, "stuck" to R.string.widget_stuck, "blocked" to R.string.widget_blocked,
-      "overdue" to R.string.widget_overdue, "today" to R.string.widget_today_name
+      "overdue" to R.string.widget_overdue, "today" to R.string.widget_today_name,
+      "plans" to R.string.widget_plans, "check" to R.string.widget_check, "browser" to R.string.widget_browser
     )
-    private val CHANGES = mapOf(
+    // By what is counted: a tool's changes, a channel's plans or its finished tasks.
+    private val COUNTED = mapOf(
       "tasks_create" to R.plurals.widget_tasks_create, "tasks_complete" to R.plurals.widget_tasks_complete,
       "tasks_reopen" to R.plurals.widget_tasks_reopen, "tasks_pause" to R.plurals.widget_tasks_pause,
       "tasks_resume" to R.plurals.widget_tasks_resume, "tasks_unschedule" to R.plurals.widget_tasks_unschedule,
-      "projects_create" to R.plurals.widget_projects_create
+      "projects_create" to R.plurals.widget_projects_create,
+      "plans" to R.plurals.widget_plans_count, "checks" to R.plurals.widget_checks_count
     )
 
     fun redraw(context: Context) {
@@ -69,7 +76,7 @@ class NeedsWidget : AppWidgetProvider() {
         val manager = AppWidgetManager.getInstance(context) ?: return
         val state = NeedsStore.state(context)
         for (id in manager.getAppWidgetIds(ComponentName(context, NeedsWidget::class.java))) {
-          manager.draw(context, id) { if (state == null) signedOut(context, it) else if (it.width < NARROW) count(context, state, it) else Drawing(context, state, it).views }
+          manager.draw(context, id) { if (state == null) signedOut(context, it) else if (it.width < LISTED) count(context, state, it) else Drawing(context, state, it).views }
         }
       }
     }
@@ -151,7 +158,7 @@ class NeedsWidget : AppWidgetProvider() {
         views.addView(R.id.widget_list, view)
       }
 
-      val status = status(context, state, state.optInt("count") - shown, running.size - listed)
+      val status = status(context, state, state.optInt("all", state.optInt("count")) - shown, running.size - listed)
       views.show(R.id.widget_note, if (short) status else null)
       views.show(R.id.widget_more, if (short) null else status)
     }
@@ -159,18 +166,19 @@ class NeedsWidget : AppWidgetProvider() {
     // Adds the row if there is room for it. `others`: more rows follow, so a
     // set of changes with full buttons leaves room for one of them.
     private fun add(row: NeedsRow, others: Boolean): Boolean {
+      val short = maxOf(ROW, lineHeight(context, 15f) + small)
       if (row.kind == NeedsRow.SET) {
         val title = changesTitle(row)
         // The names of several changes are in the note.
-        val note = if (row.count > 0) row.note else ""
+        val note = if (row.count > 0) detail(row) else ""
         val wide = size.width - 40
         val lines = lines(title, 15f, wide)
         val noteLines = lines(note, 13f, wide)
         val full = lineHeight(context, 15f) * lines + small * noteLines + ROW + 16
-        val short = maxOf(ROW, lineHeight(context, 15f) + small)
-        // No buttons where a part of what they decide would be cut off.
+        // No buttons where a part of what they decide, or their own words, would be cut off.
+        val named = listOf(R.string.widget_accept, R.string.widget_dismiss).all { lines(context.getString(it), 14f, (wide - 8) / 2) == 1 }
         val buttons = when {
-          lines <= 2 && noteLines <= 2 && space >= full + if (others) ROW else 0f -> true
+          named && lines <= 2 && noteLines <= 2 && space >= full + if (others) ROW else 0f -> true
           lines(title, 15f, wide - 2 * ROW) == 1 && lines(note, 13f, wide - 2 * ROW) == 1 && space >= short -> false
           else -> null
         }
@@ -180,9 +188,8 @@ class NeedsWidget : AppWidgetProvider() {
           return true
         }
       }
-      val height = maxOf(ROW, lineHeight(context, 15f))
-      if (space < height) return false
-      space -= height
+      if (space < short) return false
+      space -= short
       views.addView(R.id.widget_list, line(row))
       return true
     }
@@ -199,10 +206,30 @@ class NeedsWidget : AppWidgetProvider() {
       if (row.count > 0 && NeedsStore.failed(state, row.id)) "${context.getString(R.string.widget_failed)}: ${title(row)}" else title(row)
 
     private fun title(row: NeedsRow) = when {
+      row.title.isNotEmpty() && row.label == "start" -> context.getString(R.string.widget_run, row.title)
       row.title.isNotEmpty() -> row.title
-      row.count > 0 -> context.resources.getQuantityString(CHANGES[row.tool] ?: R.plurals.widget_changes, row.count, row.count)
-      else -> LABELS[row.label]?.let { context.getString(it) }.orEmpty()
+      row.count > 0 -> context.resources.getQuantityString(COUNTED[row.tool] ?: R.plurals.widget_changes, row.count, row.count)
+      else -> context.getString(LABELS[row.label] ?: R.string.widget_needs_name)
     }
+
+    // The quiet line: the project, the reason, then the service and the person,
+    // "Garden, Overdue, Slack, Priya in #studio". Its end is cut first.
+    private fun detail(row: NeedsRow): String {
+      val reason = when {
+        row.note.isNotEmpty() -> row.note
+        // The title says it.
+        row.title.isEmpty() && row.count == 0 -> ""
+        row.at > 0 -> clock(context, row.at)
+        else -> LABELS[row.label]?.let { context.getString(it) }.orEmpty()
+      }
+      val inPlace = row.person.isNotEmpty() && row.place.isNotEmpty()
+      val names = listOf(row.project, reason, row.service, if (inPlace) "" else row.person + row.place).filter { it.isNotEmpty() }.map { isolated(it) }
+      val person = if (inPlace) context.getString(R.string.widget_person_in, isolated(row.person), isolated(row.place)) else null
+      return (names + listOfNotNull(person)).joinToString(", ")
+    }
+
+    // Names are other people's text: none may turn what stands beside it.
+    private fun isolated(name: String) = "\u2068${name.replace(TURNS, "")}\u2069"
 
     // What the server made of a tap, or null.
     private fun outcome(row: NeedsRow) = when {
@@ -214,14 +241,8 @@ class NeedsWidget : AppWidgetProvider() {
     private fun line(row: NeedsRow): RemoteViews {
       val task = row.kind == NeedsRow.TASK
       val view = RemoteViews(context.packageName, if (task) R.layout.widget_needs_task else R.layout.widget_needs_open)
-      val label = when {
-        row.note.isNotEmpty() -> row.note
-        row.title.isEmpty() -> null
-        row.at > 0 -> clock(context, row.at)
-        else -> LABELS[row.label]?.let { context.getString(it) }
-      }
       view.setTextViewText(R.id.widget_text, title(row))
-      view.show(R.id.widget_at, outcome(row) ?: label)
+      view.show(R.id.widget_at, outcome(row) ?: detail(row))
       view.opens(context, R.id.widget_row, if (row.open.isEmpty()) appIntent(context) else MainActivity.openIntent(context, row.open))
       if (!task) return view
       val sending = NeedsStore.sending(state, row.id)
@@ -235,7 +256,9 @@ class NeedsWidget : AppWidgetProvider() {
       val view = RemoteViews(context.packageName, if (buttons) R.layout.widget_needs_set else R.layout.widget_needs_set_short)
       view.setTextViewText(R.id.widget_text, title)
       val failed = NeedsStore.failed(state, row.id)
-      view.setTextViewText(R.id.widget_at, if (failed && row.count > 0) row.note else outcome(row) ?: row.note)
+      view.setTextViewText(R.id.widget_at, if (failed && row.count > 0) detail(row) else outcome(row) ?: detail(row))
+      // Only the names of several changes may take two lines.
+      if (buttons) view.setInt(R.id.widget_at, "setMaxLines", if (row.count > 0) 2 else 1)
       view.opens(context, R.id.widget_row, appIntent(context))
       if (NeedsStore.sending(state, row.id)) {
         view.setViewVisibility(R.id.widget_buttons, View.INVISIBLE)

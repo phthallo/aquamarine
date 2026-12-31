@@ -15,8 +15,8 @@ const DAY = "\\d{4}-\\d{2}-\\d{2}";
 const CALENDAR = new RegExp(`^calendar/(${DAY})$`);
 const TASK = new RegExp(`^task/(${UUID})$`);
 const EVENT = new RegExp(`^event/(${UUID})/(${DAY})$`);
-// An agent's question, in its thread (NeedsRows.kt).
-const THREAD = new RegExp(`^channels/(?:general|${UUID})/thread/${UUID}$`);
+// A channel, or a thread in it (NeedsRows.kt).
+const CHANNEL = new RegExp(`^channels/(?:general|${UUID})(?:/thread/${UUID})?$`);
 // A notification's own path, the same shapes as Notice.kt `PATH`.
 const NOTICE = new RegExp(`^/${UUID}/(?:today|activity|tasks/${UUID}|settings/ai\\?workflow=${UUID}(?:&run=${UUID})?)$`);
 
@@ -33,7 +33,7 @@ function openRoute(store: Store, route: string) {
   if (NOTICE.test(route)) return navEntry.send((nav) => void attempt(async () => (await import("./screens/notifications")).followClicked(store, nav, route)));
   const task = TASK.exec(route)?.[1];
   if (task) return navEntry.send((nav) => nav.task(task));
-  if (THREAD.test(route)) return navEntry.send((nav) => nav.go(route));
+  if (CHANNEL.test(route)) return navEntry.send((nav) => nav.go(route));
   const [, id, day] = EVENT.exec(route) ?? [];
   const date = day ?? CALENDAR.exec(route)?.[1];
   if (!date || !realDay(date)) return;

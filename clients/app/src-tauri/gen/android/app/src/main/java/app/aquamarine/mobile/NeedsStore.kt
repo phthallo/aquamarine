@@ -41,7 +41,7 @@ object NeedsStore {
   fun placed(context: Context): Boolean =
     AppWidgetManager.getInstance(context)?.getAppWidgetIds(ComponentName(context, NeedsWidget::class.java))?.isNotEmpty() == true
 
-  // Null when no sign-in is stored. {rows, count, running, updated} of the
+  // Null when no sign-in is stored. {rows, count, all, running, updated} of the
   // last answers, `taps` being sent, `failed` ones, and whether the last
   // round is still `refreshing` or was `unreachable`.
   @Synchronized
@@ -237,8 +237,11 @@ object NeedsStore {
       if (!after(context, asked) {
         if (answer?.body != null) {
           child("taps").remove(id)
-          put("rows", JSONArray(rows(this).filter { it.id != id }.map { it.json }))
-          put("count", maxOf(0, optInt("count") - 1))
+          val (gone, left) = rows(this).partition { it.id == id }
+          put("rows", JSONArray(left.map { it.json }))
+          put("count", maxOf(0, optInt("count") - gone.sumOf { it.cards }))
+          // Not in the state of an earlier version.
+          if (has("all")) put("all", maxOf(0, optInt("all") - gone.size))
         } else fail(id)
       }) return
     }
@@ -258,6 +261,7 @@ object NeedsStore {
       val waiting = NeedsRows.waiting(answers[0], answers[1], answers[2], answers[3])
       put("rows", waiting.getJSONArray("rows"))
       put("count", waiting.getInt("count"))
+      put("all", waiting.getInt("all"))
       put("running", NeedsRows.running(answers[4]))
       put("updated", System.currentTimeMillis())
       // Another tap can start a round at once, so a failure shows for a while.
