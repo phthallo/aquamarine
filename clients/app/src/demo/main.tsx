@@ -18,6 +18,9 @@ import { watchErrors } from "../diagnostics";
 import { watchKeyboardInset } from "../ui/keyboard-inset";
 import { markDemo } from "../extensions/hosts";
 import { keptViewsKey } from "../extensions/kept_views";
+import { description as people } from "../../../../community/people/manifest.json";
+import { description as recipes } from "../../../../community/recipes/manifest.json";
+import { description as study } from "../../../../community/study/manifest.json";
 import { DEMO_EXTENSIONS, DemoBackend } from "./backend";
 import { keptCollections } from "./collections";
 import { DemoShell } from "./demo_bar";
@@ -60,9 +63,9 @@ if (!local.getItem(keptViewsKey(backend.account))) {
   local.setItem(`ext_installed:${backend.account}`, ids);
   local.setItem(`ext_enabled:${backend.account}`, ids);
   local.setItem(keptViewsKey(backend.account), JSON.stringify([
-    { extensionId: "people", id: "people", name: "People", icon: "users", wide: false, listing: { collection: "people", name: "People", icon: "users", form: { singular: "person", path: "new" } } },
-    { extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat", wide: false, listing: { collection: "recipes", name: "Recipes", icon: "chef-hat", form: { singular: "recipe", path: "new" } } },
-    { extensionId: "study", id: "study", name: "Study", icon: "graduation-cap", wide: false }
+    { about: people, extensionId: "people", id: "people", name: "People", icon: "users", wide: false, listing: { collection: "people", name: "People", icon: "users", form: { singular: "person", path: "new" } } },
+    { about: recipes, extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat", wide: false, listing: { collection: "recipes", name: "Recipes", icon: "chef-hat", form: { singular: "recipe", path: "new" } } },
+    { about: study, extensionId: "study", id: "study", name: "Study", icon: "graduation-cap", wide: false }
   ]));
 }
 if (!local.getItem(store.copyKey("own_collections"))) local.setItem(store.copyKey("own_collections"), keptCollections());
