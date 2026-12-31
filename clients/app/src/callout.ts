@@ -1,4 +1,4 @@
-// Callout headers as aquamarine-core reads them (comrak 0.59,
+// Callout headers as aquamarine-core reads them (comrak 1.4,
 // `parser/callouts.rs`): `[!`, a payload up to the first `]`, an optional
 // `+` or `-`, then the end of the line or one whitespace character before
 // the title. `line` is the first line of the quote without its `>` and the

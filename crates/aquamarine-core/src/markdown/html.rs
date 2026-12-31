@@ -6,8 +6,8 @@ use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, create_formatter, parse_document};
 
 use super::{
-    Kept, Settle, Token, WikiLink, columns, highlight, options, replace_tokens, scan, settle,
-    token_at,
+    Kept, LineStarts, Settle, Token, WikiLink, columns, highlight, options, replace_tokens, scan,
+    settle, token_at,
 };
 
 /// How one wikilink is drawn.
@@ -71,6 +71,7 @@ fn render_body(body: String, opts: &RenderOptions<'_>) -> String {
     let arena = Arena::new();
     let options = options();
     let root = parse_document(&arena, &text, &options);
+    without_decoded_marks(root, &text);
     unwrap_unsafe_urls(root);
     plain_tokens_where_no_html(root, &plain);
     let sizes = image_sizes(root);
@@ -88,6 +89,28 @@ fn render_body(body: String, opts: &RenderOptions<'_>) -> String {
     )
     .expect("writing to a String");
     out
+}
+
+/// Replaces [`columns::MARK`] in text that got it from a character
+/// reference. Only the paragraphs `mark_columns` wrote have it in the source
+/// itself, and `columns_html` reads it only at the start of a paragraph's
+/// text, so it does no harm in an address or a title.
+fn without_decoded_marks<'a>(root: &'a AstNode<'a>, source: &str) {
+    let mut lines = None;
+    for node in root.descendants() {
+        if !matches!(&node.data().value, NodeValue::Text(t) if t.contains(columns::MARK)) {
+            continue;
+        }
+        let lines = lines.get_or_insert_with(|| LineStarts::new(source));
+        let written = node.parent().is_some_and(|p| {
+            let p = p.data();
+            matches!(p.value, NodeValue::Paragraph)
+                && source[lines.range(p.sourcepos)].starts_with(columns::MARK)
+        });
+        if !written && let NodeValue::Text(t) = &mut node.data_mut().value {
+            *t = t.replace(columns::MARK, "\u{fffd}").into();
+        }
+    }
 }
 
 /// A node's identity, for the formatter to look up what was found about it.
