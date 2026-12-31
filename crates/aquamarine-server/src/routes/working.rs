@@ -326,8 +326,8 @@ async fn finished(
     let today = time::today(ctx.zone);
     let waiting = format!(
         "{} AND {}",
-        needs::waiting_sql(),
-        needs::awake_sql("changes", "a.ai_run_id", today)
+        needs::cards_sql(),
+        needs::awake_sql("changes", &format!("({})", needs::card_sql()), today)
     );
     let asks = format!(
         "{} AND {}",

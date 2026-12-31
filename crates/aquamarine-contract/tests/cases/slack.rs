@@ -446,11 +446,19 @@ fn of_task(env: &Env) -> Outcome {
     let seen = seen(&ws, action)?;
     let body = json!({ "text": "Monday works.", "seen": seen });
 
+    // A card of its own, beside a question of the same conversation.
+    let needs = ws.get("/needs")?;
+    needs.same("/count", json!(2))?;
+    let cards = needs.pluck("/items", "id");
+    if !cards.contains(&json!(action)) {
+        return Err(format!("Needs you has {cards:?}, without the reply"));
+    }
     ws.post(&format!("/tasks/{task}/wont_do"), json!({}))?
         .status(200)?;
     if waits()? != Value::Null {
         return Err("the reply of a closed task still waits".into());
     }
+    ws.get("/needs")?.same("/count", json!(1))?;
     send(&ws, action, body.clone())?.refused(409, "The task of this reply is already closed.")?;
     slack.sent_exactly(&[])?;
     ws.post(&format!("/tasks/{task}/reopen"), json!({}))?

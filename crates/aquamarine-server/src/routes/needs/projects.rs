@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use super::waiting_sql;
+use super::{card_sql, cards_sql};
 use crate::routes::identity::PROJECT_SHOWN;
 
 /// What a waiting change of the set `of` names, by its arguments.
@@ -16,6 +16,10 @@ use crate::routes::identity::PROJECT_SHOWN;
 struct Change {
     of: Uuid,
     tool: String,
+    /// It goes to another service, whose arguments name nothing here.
+    remote: bool,
+    /// For a message to a person, the member's task that it belongs to.
+    reply_of: Option<String>,
     id: Option<String>,
     from_id: Option<String>,
     parent_id: Option<String>,
@@ -24,17 +28,18 @@ struct Change {
 
 impl Change {
     fn is_of_project(&self) -> bool {
-        self.tool.starts_with("projects_")
+        !self.remote && self.tool.starts_with("projects_")
     }
 
     /// The tasks that it names. The parent of a new one counts where the new one
     /// has no project of its own.
     fn tasks(&self) -> impl Iterator<Item = &String> {
-        let task = self.tool.starts_with("tasks_");
+        let task = !self.remote && self.tool.starts_with("tasks_");
         let adds = self.tool == "tasks_create" && self.project_id.is_none();
         let own = [&self.id, &self.from_id].into_iter().flatten();
         own.chain(self.parent_id.iter().filter(move |_| adds))
             .filter(move |_| task)
+            .chain(&self.reply_of)
     }
 
     /// Its one project, by those of `tasks`. One that moves a task from a
@@ -43,10 +48,10 @@ impl Change {
         if self.is_of_project() {
             return self.id.as_ref();
         }
-        if !self.tool.starts_with("tasks_") {
+        if !self.remote && !self.tool.starts_with("tasks_") {
             return None;
         }
-        let named = self.project_id.iter();
+        let named = self.project_id.iter().filter(|_| !self.remote);
         only(
             named
                 .chain(self.tasks().filter_map(|id| tasks.get(id)))
@@ -118,17 +123,22 @@ pub(super) async fn add(
         .filter(|item| item["kind"] == "changes")
         .filter_map(|item| item["id"].as_str()?.parse().ok())
         .collect();
+    let card = format!("({})", card_sql());
     // All of a set's changes, as an item lists only the first of many.
     let changes: Vec<Change> = if sets.is_empty() {
         Vec::new()
     } else {
         sqlx::query_as(&format!(
-            "SELECT COALESCE(a.ai_run_id, a.burst_id, a.id) AS of, a.tool, \
+            "SELECT {card} AS of, a.tool, \
+             (a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%') AS remote, \
+             (SELECT t.id::text FROM tasks t WHERE t.reply_action_id = a.id \
+               AND COALESCE(t.assignee_id, a.user_id) = a.user_id \
+               ORDER BY t.status IN ('done', 'wont_do'), t.created_at, t.id LIMIT 1) AS reply_of, \
              NULLIF(a.arguments ->> 'id', '') AS id, NULLIF(a.arguments ->> 'from', '') AS from_id, \
              NULLIF(a.arguments ->> 'parent_id', '') AS parent_id, \
              NULLIF(a.arguments ->> 'project_id', '') AS project_id \
-             FROM ai_actions a WHERE {} AND COALESCE(a.ai_run_id, a.burst_id, a.id) = ANY($3)",
-            waiting_sql()
+             FROM ai_actions a WHERE {} AND {card} = ANY($3)",
+            cards_sql()
         ))
         .bind(account)
         .bind(user)
