@@ -1,15 +1,16 @@
-# whisper.cpp (src/speech) for any x86-64 processor with SSE4.2: whisper-rs-sys
-# hands GGML_* to its CMake build. Without these it uses all that the building
-# machine has, and the app then stops on an older computer. build.rs checks
+# whisper.cpp (src/speech) for x86-64 processors with AVX2, FMA and F16C, which
+# speech/whisper.rs checks before it touches it. Nothing else is built with
+# them. whisper-rs-sys hands GGML_* to its CMake build. Without these it uses
+# all that the building machine has, which that check doesn't cover. build.rs checks
 # that they are set, because cargo reads this file only when it runs in or
 # below this folder.
 [env]
 GGML_NATIVE = { value = "OFF", force = true }
 GGML_SSE42 = { value = "ON", force = true }
-GGML_AVX = { value = "OFF", force = true }
-GGML_AVX2 = { value = "OFF", force = true }
+GGML_AVX = { value = "ON", force = true }
+GGML_AVX2 = { value = "ON", force = true }
 GGML_BMI2 = { value = "OFF", force = true }
-GGML_FMA = { value = "OFF", force = true }
-GGML_F16C = { value = "OFF", force = true }
+GGML_FMA = { value = "ON", force = true }
+GGML_F16C = { value = "ON", force = true }
 # The crate's own bindings, so that a build needs no libclang.
 WHISPER_DONT_GENERATE_BINDINGS = "1"

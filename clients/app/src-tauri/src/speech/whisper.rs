@@ -17,7 +17,9 @@ const TOKENS_A_SECOND: usize = 12;
 // The processor instructions that .cargo/config.toml builds whisper.cpp with.
 pub fn supported() -> bool {
     #[cfg(target_arch = "x86_64")]
-    return std::arch::is_x86_feature_detected!("sse4.2");
+    return std::arch::is_x86_feature_detected!("avx2")
+        && std::arch::is_x86_feature_detected!("fma")
+        && std::arch::is_x86_feature_detected!("f16c");
     #[cfg(not(target_arch = "x86_64"))]
     true
 }
