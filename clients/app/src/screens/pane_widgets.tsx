@@ -30,6 +30,7 @@ import { isClosed } from "../task_status";
 import { atLeast, COARSE, rowsThatFit, useBox, useMedia } from "~/ui/responsive";
 import { monthLayout } from "./month_fit";
 import { einkOn, onDisplayChange } from "../eink";
+import "../styles/later/pane_widgets.css";
 
 const CalendarView = lazy(() => import("./calendar").then((m) => ({ default: m.CalendarView })));
 const CalendarWidgetItems = lazy(() => import("./calendar").then((m) => ({ default: m.CalendarWidgetItems })));

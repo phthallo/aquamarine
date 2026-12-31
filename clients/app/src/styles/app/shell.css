@@ -294,10 +294,6 @@
 [data-tile] > .widget-body:is(:has(> .empty), :has(> .fill-rows)) { display: flex; flex-direction: column; }
 /* An empty line under a section heading ("Linked from 0 / None") stays with it. */
 [data-tile] > .widget-body:not(:has(> .widget-heading)) > .empty { margin-block: auto; justify-content: center; text-align: center; }
-/* The grid takes the room left and no more: its automatic height already
-   counts the grown rows, which would push a short tile into scrolling. Rows
-   taller than the room overflow it and the body scrolls. */
-[data-tile] > .widget-body > .fill-rows { flex: 1 0 0; min-height: 0; align-content: start; }
 /* A whole screen in a pane: its own page padding, scaled down, in place of the widget's. */
 .widget-body.screen { padding: 0; font-size: inherit; container-type: size; scrollbar-gutter: stable; }
 .widget-body.screen > .page { padding: 16px 16px 48px; }

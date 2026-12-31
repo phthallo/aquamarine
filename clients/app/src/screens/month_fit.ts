@@ -39,7 +39,7 @@ const WEEKDAYS = 18;
 const AGENDA_ROW = 32;
 const TOUCH_ROW = 44;
 const AGENDA_GAP = 8;
-// From this width the coming items fit beside a short month. styles/app/widgets.css
+// From this width the coming items fit beside a short month. styles/later/pane_widgets.css
 // gives the month the same share.
 const BESIDE_WIDTH = 390;
 const BESIDE_HEIGHT = 300;
