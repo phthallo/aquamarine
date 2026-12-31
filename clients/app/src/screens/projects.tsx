@@ -177,8 +177,9 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
         return null;
       }
     }
-    props.onClose(saved.id);
-    return saved.id;
+    const made = props.store.serverId(saved.id);
+    props.onClose(made);
+    return made;
   }
 
   async function openPage() {

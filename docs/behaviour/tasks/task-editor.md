@@ -31,7 +31,7 @@ stateDiagram-v2
 The dialog opens when the user:
 
 - clicks a task row or card, or presses Enter on a focused one;
-- chooses "New task" from the Lists header (its menu, when the pane is narrow) or the palette, or uses an add control in a task view ([task views](task-views.md#starting)); the control gives the new task its starting fields, for example a due date;
+- chooses "New task" from the Lists header (its menu, when the pane is narrow) or the palette, or uses an add control in a task view ([task views](task-views.md#starting)); the control gives the new task its starting fields, for example a due date, and in a project's tab, or with a project in the filter, that project;
 - opens a task from Focus, from a link to a task, or from a task widget.
 
 Ctrl+N (Cmd+N, desktop app) does not open this dialog. It docks Today's tray for capture ([quick capture](../shell/quick-capture.md), [unscheduled tasks](inbox.md)).
