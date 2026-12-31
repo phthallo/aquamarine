@@ -64,8 +64,19 @@ export function matches(a: string[], b: string[]): Map<number, number> | null {
 
 export const same = (x: string[], y: string[]) => x.length === y.length && x.every((line, i) => line === y[i]);
 
+// A paragraph that only one side added right above or below lines that the
+// other side changed, with the changed ones. Null when `added` isn't that: a
+// line added without a blank one between may belong with the line it is at.
+const beside = (was: string[], changed: string[], added: string[]) => {
+  const more = added.length - was.length;
+  if (!was.length || more <= 0) return null;
+  if (!added[more - 1].trim() && same(added.slice(more), was)) return [...added.slice(0, more), ...changed];
+  if (!added[was.length].trim() && same(added.slice(0, was.length), was)) return [...changed, ...added.slice(was.length)];
+  return null;
+};
+
 export const mergeLines = (base: string, mine: string, theirs: string) =>
-  merge(lines(base), lines(mine), lines(theirs), ([, m, t]) => (same(m, t) ? m : null));
+  merge(lines(base), lines(mine), lines(theirs), ([was, m, t]) => (same(m, t) ? m : beside(was, m, t) ?? beside(was, t, m)));
 
 // `both` settles a run that both sides changed: it takes the run in `b`, `m`
 // and `t` and where each starts, and returns the merged run, or null to give up.

@@ -1,6 +1,7 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import type { AttachmentSource, KeptEditors } from "./page_editor_common";
+import type { AttachmentSource, KeptEditors, TakesText } from "./page_editor_common";
+import { mergeLines } from "../text_merge";
 import { watchItem } from "../web_watches";
 import { canvasLinkTitle } from "../note_links";
 import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, CircleDot, Download, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, TextSearch, Trash2 } from "lucide-solid";
@@ -413,11 +414,29 @@ function PageEditor(props: PageViewProps) {
 
   // A body changed elsewhere (the workspace folder, another device) replaces
   // the one shown, unless there is an unsaved local edit.
-  createEffect(on(() => page()?.body, (latest) => {
-    if (latest == null || latest === body() || state() === "Editing" || state() === "Not saved" || saving) return;
+  // With one, the edit's lines and the new ones are put together, unless both
+  // changed the same line: then the save settles it (outbox.ts).
+  let takes: TakesText | null = null;
+  let taking: ReturnType<typeof setTimeout> | undefined;
+  function takeLatest() {
+    clearTimeout(taking);
+    const latest = page()?.body;
+    if (disposed || latest == null || latest === body() || state() === "Not saved" || saving) return;
+    const from = state() === "Editing" ? base?.body : undefined;
+    if (state() === "Editing" && (from == null || latest === from || page()?.kind === "canvas")) return;
+    let next: string | null = latest;
+    if (from != null) {
+      // The source editor writes every line break as \n.
+      const plain = (text: string) => (body().includes("\r") ? text : text.replace(/\r\n/g, "\n"));
+      next = mergeLines(plain(from), body(), plain(latest));
+      if (next == null) return;
+    }
+    if (takes && !takes.ready(next)) { taking = setTimeout(takeLatest, 300); return; }
+    if (from != null) base = { body: latest };
     shown = latest;
-    setBody(latest);
-  }, { defer: true }));
+    if (next !== body()) setBody(next);
+  }
+  createEffect(on(() => page()?.body, takeLatest, { defer: true }));
 
   // The editor hides behind the diff, so an edit in progress is saved first.
   createEffect(on(proposed, (now) => { if (now) flush(); }, { defer: true }));
@@ -586,6 +605,7 @@ function PageEditor(props: PageViewProps) {
       setState(!ok ? "Not saved" : base ? "Editing" : "Saved");
       if (dirty) { dirty = false; save(); }
       else if (disposed) discardIfBlank();
+      else takeLatest();
     });
   }
 
@@ -1188,6 +1208,7 @@ function PageEditor(props: PageViewProps) {
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
           findRef={setFinder}
           suggestRef={(open) => { openSuggestion = open; }}
+          takeRef={(next) => { takes = next; }}
           onAsked={() => void marks.load()}
         />
       </Show></Show>
@@ -1399,7 +1420,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; account: string; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; kept: KeptEditors; onTop: () => void; ref: (focus: (start?: boolean) => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; account: string; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; kept: KeptEditors; onTop: () => void; ref: (focus: (start?: boolean) => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; takeRef: (takes: TakesText | null) => void; onAsked: () => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = () => hostFor(props.store);
@@ -1509,9 +1530,9 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
         </Show>}>
           <Show
             when={props.source}
-            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} onDraftDiscard={discardDraft} />}
+            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} takeRef={props.takeRef} onDraftDiscard={discardDraft} />}
           >
-            <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} />
+            <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} takeRef={props.takeRef} />
           </Show>
         </Suspense>
       </ErrorBoundary>
