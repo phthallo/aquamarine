@@ -150,7 +150,7 @@ In Claude Code, members can also see what each subagent does. For that, add thes
 }
 ```
 
-The hook then also sends the short description that the agent gave the subagent, such as "Read the replies", on one line and at most 100 characters. One that seems to have a key in it is not sent. It never sends the prompt, the answer, the folder or a file name from the tools. When two subagents of one kind start together, both show only their kind until Claude Code says which is which.
+The hook then also sends the short description that the agent gave the subagent, such as "Read the replies", on one line and at most 100 characters. One that seems to have a key or a password in it is not sent. It never sends the prompt, the answer, the folder or a file name from the tools. When two subagents of one kind start together, both show only their kind until Claude Code says which is which.
 
 ### What members see
 
