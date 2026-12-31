@@ -157,13 +157,14 @@ fn own_shape(collection: &str) -> Result<Shape, JsError> {
         .ok_or_else(|| JsError::new("The collection could not be read"))
 }
 
-fn own_names(names: &str) -> Result<HashMap<String, String>, JsError> {
+/// By reference, what each person is called and when they were last saved.
+fn own_names(names: &str) -> Result<HashMap<String, (String, String)>, JsError> {
     Ok(serde_json::from_str(names)?)
 }
 
 /// `Shape::settle`: what a write of `sent` leaves in a record of an
 /// end-to-end encrypted own collection that holds `stored`. `names` is what
-/// each person is called, by reference. Fails with why it can't be saved.
+/// [`own_names`] reads. Fails with why it can't be saved.
 #[wasm_bindgen]
 pub fn own_settle(
     collection: &str,
@@ -176,7 +177,7 @@ pub fn own_settle(
         .settle(
             &serde_json::from_str(stored)?,
             serde_json::from_str(sent)?,
-            &|reference| names.get(reference).cloned(),
+            &|reference| Some(names.get(reference)?.0.clone()),
         )
         .map(|data| json!(data).to_string())
         .map_err(|wrong| JsError::new(&wrong.join(". ")))
@@ -226,16 +227,25 @@ pub fn own_convert(
     let into: Vec<&str> = steps.iter().filter_map(Step::into).collect();
     let (mut values, mut titles) = (0, Vec::new());
     let mut changed = Map::new();
+    let time = |text: &str| {
+        DateTime::parse_from_rfc3339(text)
+            .map(|at| own_collections::stamp(at.naive_utc()))
+            .unwrap_or_default()
+    };
+    // As the server's `run` tells it: somebody who isn't found may have been.
+    let renamed = |reference: &str, at: &str| {
+        names
+            .get(reference)
+            .is_none_or(|(_, saved)| time(saved).as_str() > at)
+    };
     for record in &records {
         let before = record["data"].as_object().cloned().unwrap_or_default();
-        let saved = DateTime::parse_from_rfc3339(record["updated_at"].as_str().unwrap_or_default())
-            .map(|at| own_collections::stamp(at.naive_utc()))
-            .unwrap_or_default();
+        let saved = time(record["updated_at"].as_str().unwrap_or_default());
         let mut data = before.clone();
         let mut unseen = 0;
         for step in &steps {
-            let names = |reference: &str| names.get(reference).cloned();
-            unseen += usize::from(step.run(&mut data, &saved, &names));
+            let names = |reference: &str| Some(names.get(reference)?.0.clone());
+            unseen += usize::from(step.run(&mut data, &saved, &names, &renamed));
         }
         if unseen > 0 {
             values += unseen;
@@ -248,4 +258,35 @@ pub fn own_convert(
         }
     }
     Ok(json!({ "into": into, "records": changed, "values": values, "titles": titles }).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_renamed_since_the_type_changed_stays_linked() {
+        let field = |kind: Value| json!({ "property": kind, "at": "2027-01-10T00:00:00.000000Z", "after": "title", "into": "who_2" });
+        let own = json!({
+            "name": "Lent books", "listing": { "singular": "book", "icon": "book", "title": "title" },
+            "schema": { "properties": { "title": { "type": "string", "title": "Book" }, "who_2": { "type": "string", "title": "Who" } } },
+            "order": ["title", "who_2"],
+            "removed": { "who": field(json!({ "type": "string", "title": "Who", "x-ref": "people" })) },
+        });
+        let record = json!([{ "id": "r", "updated_at": "2027-01-12T00:00:00.000Z",
+            "data": { "title": "Dune", "who": "people/1", "who_2": "Lee" } }]);
+        let convert = |saved: &str| -> Value {
+            let names = json!({ "people/1": ["Leo", saved] });
+            let done = own_convert(
+                &own.to_string(),
+                r#"{"restore":["who"]}"#,
+                &record.to_string(),
+                &names.to_string(),
+            );
+            serde_json::from_str(&done.unwrap_or_default()).expect("JSON")
+        };
+        assert_eq!(convert("2027-01-11T00:00:00.000Z")["records"], json!({}));
+        let edited = convert("2027-01-09T00:00:00.000Z");
+        assert_eq!(edited["records"]["r"]["who"], json!("Lee"));
+    }
 }

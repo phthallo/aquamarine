@@ -60,16 +60,17 @@ export function followKeys(store: Store, list: OwnCollection[]): Promise<void> {
   return mine;
 }
 
-// What people are called, by the reference that a field holds. Asked for only
-// where a value of `records` can turn into a name.
-async function names(host: ExtensionHost, own: OwnCollection, records: Data[]): Promise<Record<string, string>> {
+// What people are called and when each was last saved, by the reference that a
+// field holds. Asked for only where a value of `records` can turn into a name.
+async function names(host: ExtensionHost, own: OwnCollection, records: Data[]): Promise<Record<string, [string, string]>> {
   const fields = [...Object.entries(own.schema.properties), ...Object.entries(own.removed).map(([id, gone]) => [id, gone.property] as const)]
     .flatMap(([id, property]) => (property?.["x-ref"] ? [id] : []));
   const wanted = new Set(records.flatMap((data) => fields.flatMap((id) => (typeof data[id] === "string" && (data[id] as string).startsWith(`${PEOPLE}/`) ? [data[id] as string] : []))));
-  const found: Record<string, string> = {};
+  const found: Record<string, [string, string]> = {};
   for (const reference of wanted) {
-    const name = (await host.record(PEOPLE, PEOPLE, reference.slice(PEOPLE.length + 1)).catch(() => null))?.data?.name;
-    if (typeof name === "string") found[reference] = name;
+    const person = await host.record(PEOPLE, PEOPLE, reference.slice(PEOPLE.length + 1)).catch(() => null);
+    const name = person?.data?.name;
+    if (typeof name === "string") found[reference] = [name, person!.updated_at];
   }
   return found;
 }
