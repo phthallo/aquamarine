@@ -968,8 +968,13 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
   let shift = false;
   let modified = false;
   let caretFrame = 0;
+  // When a whole block was selected last. Between two that hold no text, Chrome
+  // then moves its own selection to the start of the note, which ProseMirror
+  // would take for the member's.
+  let chosen = 0;
   const view: EditorView = new EditorView(parent, {
     state,
+    createSelectionBetween: (v) => (Date.now() - chosen < 50 ? v.state.selection : null),
     nodeViews: {
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
       raw: (node) => new RawView(node, options.renderRaw),
@@ -1096,9 +1101,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     },
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
-      // Between two blocks that hold no text, Chrome moves the selection to the
-      // start of the note, which ProseMirror would take for the member's own.
-      if (tr.selectionSet && next.selection instanceof NodeSelection && next.selection.node.isBlock) (view as unknown as { domObserver: { suppressSelectionUpdates(): void } }).domObserver.suppressSelectionUpdates();
+      if (tr.selectionSet) chosen = next.selection instanceof NodeSelection && next.selection.node.isBlock ? Date.now() : 0;
       view.updateState(next);
       if (tr.selectionSet) openDraftAt(view, view.state.selection.from);
       if (tr.docChanged) options.onChange(next.doc);
