@@ -5,6 +5,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::integrations::google;
+use crate::routes::ai::blocks;
 use crate::time;
 use crate::webhooks::{self, Events};
 
@@ -13,6 +14,9 @@ const SYNCED: &[&str] = &["Task", "Project", "CalendarEvent"];
 /// `changes.record_type` of an extension's record, whose row also keeps its
 /// `extension_id` and `collection`.
 pub const EXTENSION_RECORD: &str = "ExtensionRecord";
+
+/// The record types that a stored answer of the AI can quote.
+const QUOTED: &[&str] = &["Task", "CalendarEvent", "Page", EXTENSION_RECORD];
 
 /// Whether anything but a member in the app made the change `c`: a run, a
 /// service, an extension, another app or a token with scopes.
@@ -424,6 +428,16 @@ impl Changes {
     pub async fn save(self, conn: &mut PgConnection) -> Result<Events, sqlx::Error> {
         let now = time::now();
         let mut events = Events::new(self.account_id);
+        // Before the lock below, as a run that ends takes its row first.
+        let deleted: Vec<Uuid> = self
+            .entries
+            .iter()
+            .filter(|e| e.action == "deleted" && QUOTED.contains(&e.record_type))
+            .map(|e| e.id)
+            .collect();
+        if !deleted.is_empty() {
+            blocks::forget_deleted(conn, self.account_id, &deleted).await?;
+        }
         if !self.entries.is_empty() {
             // `GET /changes` reads `id > since`. Without the lock a later id
             // can commit first, and a reader that moves past it never sees

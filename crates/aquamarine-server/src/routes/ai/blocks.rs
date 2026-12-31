@@ -861,6 +861,41 @@ pub(super) async fn forget_sealed_titles(
     store(conn, &stored, &left).await
 }
 
+/// Removes from the workspace's stored answers the quotes of `records`, which
+/// were just deleted for good.
+pub(crate) async fn forget_deleted(
+    conn: &mut PgConnection,
+    account: Uuid,
+    records: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    let ids: Vec<String> = records.iter().map(Uuid::to_string).collect();
+    let stored: Vec<(Uuid, Value)> = sqlx::query_as(
+        "SELECT id, blocks FROM ai_runs WHERE account_id = $1 AND EXISTS (SELECT 1 \
+         FROM jsonb_path_query(blocks, '$[*].*[*] ? (exists (@.quote)).id') quoted (id) \
+         WHERE quoted.id #>> '{}' = ANY($2)) ORDER BY id FOR UPDATE",
+    )
+    .bind(account)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut left = stored.clone();
+    let parts = left
+        .iter_mut()
+        .filter_map(|(_, blocks)| blocks.as_array_mut())
+        .flatten();
+    for part in parts {
+        for key in ["items", "notes"] {
+            let items = part.get_mut(key).and_then(Value::as_array_mut);
+            for item in items.into_iter().flatten().filter_map(Value::as_object_mut) {
+                if ids.iter().any(|id| item.get("id") == Some(&json!(id))) {
+                    item.remove("quote");
+                }
+            }
+        }
+    }
+    store(conn, &stored, &left).await
+}
+
 /// Clears the titles, reasons and quotes of one collection's records in the blocks
 /// of `runs`. A record that is still plain, such as an event from Google
 /// Calendar, keeps them.

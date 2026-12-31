@@ -373,7 +373,17 @@ fn device_run_lists(env: &Env) -> Outcome {
     done.same(
         "/blocks/1/items/1/quote",
         json!("The pump broke on Monday."),
-    )
+    )?;
+    // The words go with the note when it is deleted for good.
+    ws.post(&format!("/pages/{note}/archive"), json!({}))?;
+    ws.delete(&format!("/pages/{note}"))?.status(204)?;
+    let stored: Value = env.scalar(
+        sqlx::query_scalar("SELECT blocks FROM ai_runs WHERE id::text = $1").bind(run.clone()),
+    )?;
+    match stored.to_string().contains("pump") {
+        true => Err(format!("a deleted note's words stay: {stored}")),
+        false => Ok(()),
+    }
 }
 
 /// A workflow's run lists what it read, with words of it only.
