@@ -1097,7 +1097,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .settings .row .more { min-width: 44px; }
   :root :is(.settings .subpage-link, .settings .row.block > .link, .tag-open) { min-height: 44px; }
   :root .settings .row > a:not(.row) { display: inline-flex; align-items: center; min-height: 44px; }
-  :root .token-group > summary { padding-block: 12px; }
   :root .checks.letters label::after { content: ""; position: absolute; inset: -3px; }
   /* Words in a line: the padding takes the tap and moves nothing. */
   :root :is(.uc-open, .uc-record) { margin: -12px -2px; padding: 12px 2px; }
@@ -1108,8 +1107,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .sheet .make-task { min-height: 44px; }
   :root .settings .group > .hint a { padding-block: 14px; }
   :root .settings form :is(input[type="text"], select) { min-height: var(--btn-h); }
-  :root .wf-card :is(select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
-  :root .wf-card .checks label { min-height: 44px; min-width: 44px; }
   :root :is(label.check, .settings form label.row:has(> input:is([type="checkbox"], [type="radio"]))) { min-height: 44px; }
   /* Extension views. Text buttons, links and tag chips keep their drawn
      size and take an invisible area grown to 44px each way. */

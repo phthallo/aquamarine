@@ -47,6 +47,7 @@ import { Progress } from "~/ui/progress";
 import { tabForKey } from "~/ui/tab_row";
 
 import { SETTINGS_GROUPS, SETTINGS_TABS, confirmSignOut, settingsTabSlug, type SettingsTab } from "./settings_tabs";
+import "../styles/later/settings_screen.css";
 
 const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
 const KEYS_PAGE = "keyboard-shortcuts";
