@@ -73,7 +73,8 @@
         "last_error": "Todoist: Invalid token (retry after 5s)",
         "settings": {
           "push_tasks": true
-        }
+        },
+        "offers_jobs": false
       }
     }
   ]

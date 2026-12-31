@@ -28,7 +28,7 @@ use super::ai::workspace::handoff::{self, HandOff};
 use super::ai::workspace::in_place::InPlace;
 use super::ai::{
     DeviceContext, actions, agent, device_reach, fixed_step, meeting_notes, providers,
-    require_ai_enabled, runs, whats_new,
+    require_ai_enabled, runs, service_jobs, whats_new,
 };
 use super::channels::own::{self, Wake};
 use super::client_ids;
@@ -1725,6 +1725,70 @@ pub(crate) async fn add_for_agent(
     let id = workflow.id;
     add_in(tx, account, owner, zone, workflow).await?;
     Ok(id)
+}
+
+/// Adds the job `job` of a connected service (`ai::service_jobs`): the
+/// workflow `sent`, as `POST /workflows` takes it.
+pub(crate) async fn add_job(
+    tx: &mut PgConnection,
+    (account, user, zone): (Uuid, Uuid, Tz),
+    job: &str,
+    sent: Value,
+) -> Result<Uuid, ApiError> {
+    let mut workflow = Workflow::blank();
+    workflow.assign(&Params(sent.as_object().cloned().unwrap_or_default()))?;
+    let id = workflow.id;
+    add_in(tx, account, user, zone, workflow).await?;
+    sqlx::query("UPDATE workflows SET service_job = $2 WHERE id = $1")
+        .bind(id)
+        .bind(job)
+        .execute(tx)
+        .await?;
+    Ok(id)
+}
+
+/// Turns a job of a connected service on again, at the level it had and with
+/// what the member changed in it, on the connection `server`.
+pub(crate) async fn resume_job(
+    tx: &mut PgConnection,
+    (account, user, zone): (Uuid, Uuid, Tz),
+    id: Uuid,
+    server: Uuid,
+) -> Result<(), ApiError> {
+    let now = time::now();
+    sqlx::query(
+        "UPDATE workflows SET enabled = true, failures = 0, may_loop_client = NULL, \
+         resumed_at = $3, updated_at = $3, remote_server_ids = \
+         array_append(array_remove(remote_server_ids, $2), $2) WHERE id = $1",
+    )
+    .bind(id)
+    .bind(server)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    let (mut workflow, _) = find_in(tx, account, user, zone, None, &id.to_string()).await?;
+    let (before, clock) = (workflow.starts.clone(), workflow.clock().to_vec());
+    let starts = &mut workflow.starts;
+    workflow_starts::save(tx, id, &before, starts, &clock, zone, now, true).await?;
+    if !workflow_starts::watched(starts).is_empty() {
+        read_from_now(tx, id).await?;
+    }
+    Ok(())
+}
+
+/// The first run of a job that was just turned on, with the error of one that
+/// was saved as failed. `None` while a run of it goes.
+pub(crate) async fn start_job(
+    tx: &mut PgConnection,
+    id: Uuid,
+) -> Result<(Option<Uuid>, Option<String>), ApiError> {
+    Ok(
+        match start(tx, id, time::now(), FromDevice::Nothing, None).await? {
+            Started::Run(run) => (Some(run), None),
+            Started::AlreadyRunning => (None, None),
+            Started::Failed { run, error } => (Some(run), Some(error)),
+        },
+    )
 }
 
 /// What an agent's first workflow tells it; the agent's own instructions
@@ -4538,7 +4602,7 @@ async fn begin(
          extension_scopes, (SELECT i.declaration -> 'scopes' FROM extension_installs i \
          WHERE i.account_id = workflows.account_id AND i.extension_id = workflows.extension_id), \
          '[]'))) END AS held_scopes, \
-         proposed_by IS NOT NULL AS proposed, session_id, session_next_at, \
+         proposed_by IS NOT NULL AS proposed, session_id, session_next_at, service_job, \
          {} AS background_paused \
          FROM workflows WHERE id = $1 FOR UPDATE",
         MODEL_FREE.replace("w.", "workflows."),
@@ -5058,6 +5122,10 @@ async fn begin(
     });
     if budget == Budget::Limited {
         context["budget"] = json!("limited");
+    }
+    // Whatever started it, and whatever the member wrote in it since.
+    if let Some(job) = row.try_get::<Option<String>, _>("service_job")? {
+        context[service_jobs::CONTEXT] = json!(job);
     }
     // The changes of one look share the state now; `from` is the first's.
     if let Trigger::Presence([change, ..]) = trigger {

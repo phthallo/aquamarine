@@ -859,6 +859,8 @@ export class Api {
   }
   syncConnection(provider: string) { return this.post(`/settings/connections/${provider}/sync`); }
   disconnect(provider: string) { return this.delete(`/settings/connections/${provider}`); }
+  // Its page asks this member no more what it does.
+  providerJobsChosen(provider: string) { return this.post<null>(`/settings/connections/${provider}/jobs`); }
   googleCalendars() { return this.get<GoogleCalendars>("/settings/connections/google_calendar/calendars"); }
   earlierEvents() { return this.get<EarlierEvents>("/settings/connections/google_calendar/events"); }
   sendEarlierEvents() { return this.post<EarlierEvents>("/settings/connections/google_calendar/events"); }
@@ -879,6 +881,9 @@ export class Api {
   testAiWebSearch() { return this.post<{ ok: boolean; count: number }>("/ai/web_search/test"); }
   testAiDecision() { return this.post<{ ok: boolean }>("/ai/decision/test"); }
   aiServices() { return this.get<AiService[]>("/ai/services"); }
+  // Turns jobs of a service on, with a first run of each, or off. `offer`
+  // takes back what turning them on allowed.
+  setServiceJobs(service: string, set: { jobs: string[]; on: boolean; offer?: boolean }) { return this.post<{ runs: { job: string; run_id: string; error: string | null }[] }>(`/ai/services/${service}/jobs`, set); }
   createAiServer(attrs: Partial<AiServer> & { header_value?: string | undefined; oauth_client_secret?: string }) { return this.post<AiServer>("/ai/servers", attrs); }
   updateAiServer(id: string, attrs: Partial<AiServer> & { header_value?: string | undefined; oauth_client_secret?: string; allowed_tools?: string[] }) { return this.patch<AiServer>(`/ai/servers/${id}`, attrs); }
   deleteAiServer(id: string) { return this.delete(`/ai/servers/${id}`); }
