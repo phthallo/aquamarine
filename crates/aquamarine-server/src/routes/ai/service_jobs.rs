@@ -201,6 +201,24 @@ impl Job {
         self.makes == ADD_TO_EVENT
     }
 
+    /// The fields that its change may set. A message can ask for any other,
+    /// such as an agent to give the task to, and the line that the member
+    /// accepts doesn't show them.
+    pub(super) fn sets(&self) -> &'static [&'static str] {
+        match self.makes {
+            TASK => &["title", "due_on"],
+            EVENT => &[
+                "title",
+                "starts_at",
+                "ends_at",
+                "all_day",
+                "location",
+                "description",
+            ],
+            _ => &[],
+        }
+    }
+
     /// The workflow it is, as `POST /workflows` takes one.
     fn workflow(&self, service: &Service, server: Uuid) -> Value {
         let mut steps = Vec::new();
