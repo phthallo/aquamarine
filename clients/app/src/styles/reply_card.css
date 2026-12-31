@@ -19,9 +19,29 @@
 .reply-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .reply-sending { padding-inline: 4px 8px; font-size: var(--text-sm); color: var(--ink-2); }
 .reply-after { margin-left: auto; font-size: var(--text-sm); }
-.reply-sheet .reply-form { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; margin: 0; }
-.reply-sheet .reply-field { flex: 1; min-height: 120px; resize: none; }
+/* On its task's card (Today and the task's sheet): the message is a quote
+   under its sender, and the draft a field of its own under that. */
+.reply-on-task { display: flex; flex-direction: column; gap: 8px; min-width: 0; outline: none; }
+.reply-on-task:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
+.reply-on-task .task-source { font-size: var(--text-sm); }
+.reply-on-task .reply-said { padding: 0 32px 4px 20px; }
+/* The first mark hangs, inside the padding, as cut text hides what is outside. */
+.reply-on-task blockquote { margin: 0 0 0 -0.42em; padding-left: 0.42em; text-indent: -0.42em; }
+.reply-on-task .reply-text:not([data-open]) { -webkit-line-clamp: 3; }
+.reply-on-task .reply-draft { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: start; }
+.tl-row.now .reply-by time { padding: 0; color: inherit; font-weight: inherit; }
+/* Without its fill, an edge says where the draft starts. */
+:root[data-eink="on"] .reply-on-task .reply-draft { padding: 8px 10px; border: 1px solid var(--line-strong); }
+.reply-words { cursor: text; }
+.reply-words:not([data-open]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.reply-draft .reply-more { justify-self: start; }
+.reply-field { field-sizing: content; max-height: 50vh; }
+.reply-on-task .reply-field { min-height: 0; }
+.te-main > .reply-on-task { margin: 0 32px 8px 36px; }
+/* In line with the notes under it. */
+.te-main > .reply-on-task > :is(.reply-draft, .reply-field, .reply-foot, .reply-status) { margin-left: -28px; }
+.te-main > .reply-on-task > .reply-field { width: calc(100% + 28px); }
 @media (pointer: coarse) {
-  .reply-card [data-variant="link"], .reply-sheet [data-variant="link"], .needs-done [data-variant="link"] { min-height: 44px; }
+  .reply-card [data-variant="link"], .needs-done [data-variant="link"] { min-height: 44px; }
   .reply-card .reply-more { margin-block: -8px; }
 }

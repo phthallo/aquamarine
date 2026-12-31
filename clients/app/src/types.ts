@@ -1019,7 +1019,8 @@ export interface AiAction {
   // made. An accept that sends it back calls the service again.
   unconfirmed_at?: string;
   // The record the change made or changed, once accepted.
-  result?: { id?: string; link?: string | null } | null;
+  // `task`: the one that a sent reply finished.
+  result?: { id?: string; link?: string | null; task?: string } | null;
   // What the task it makes is from.
   source?: TaskSource;
   // Set when the change sends a message to another person.
@@ -1085,6 +1086,10 @@ export interface AiReply {
   draft: boolean;
   field: string;
   text: string;
+  // The AI's words, once the member saved others. Missing from an older server.
+  original?: string;
+  // The task that the message was made into.
+  task_id?: string | null;
   limit: number;
   direct: boolean;
   state: "waiting" | "sending" | "unconfirmed";

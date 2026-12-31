@@ -43,7 +43,7 @@ import { nearestDuration } from "../task_choices";
 import { isTyping, overlayOpen } from "../keys";
 import { fetchBestHours, type BestHours } from "../best_hours";
 import { slippedTasks } from "../views/slipped";
-import { SourceLine } from "~/ui/source-line";
+import { SourceLine, WithReply } from "~/ui/source-line";
 
 export const HOUR = 3_600_000;
 
@@ -133,7 +133,9 @@ export function keepRows<T extends { kind: string; at: number }>(rows: () => (T 
     const next: typeof kept = new Map();
     for (const row of rows()) {
       const gap = row.kind === "gap" ? row as Gap : null;
-      const key = gap ? `gap ${gap.until}` : JSON.stringify(row);
+      // The Now card reads its row where it is drawn: a reply being typed in it
+      // stays through a change of its task.
+      const key = gap ? `gap ${gap.until}` : row.kind === "now" ? `now ${(row as unknown as Row & { kind: "now" }).task.id}` : JSON.stringify(row);
       const same = kept.get(key) ?? (gap ? { kind: "free" as const, at: gap.at, until: gap.until } : row as Exclude<T, Gap>);
       same.at = row.at;
       next.set(key, same);
@@ -253,7 +255,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
           <section class="tl-main" id="today-panel" hidden={full()} {...(wide() ? { "aria-label": "Timeline" } : { role: "tabpanel", "aria-labelledby": "today-tab-timeline" })}>
             <Switch>
               <Match when={isToday()}>
-                <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} best={props.best} />
+                <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} best={props.best} hidden={full()} />
               </Match>
               <Match when={offset() < 0}><Suspense><OtherDay store={props.store} nav={props.nav} date={date()} past /></Suspense></Match>
               <Match when={offset() > 0}><Suspense><OtherDay store={props.store} nav={props.nav} date={date()} past={false} /></Suspense></Match>
@@ -467,11 +469,14 @@ export function dayTasks(s: Store, now = Date.now()) {
   return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && s.mine(t) && (isClosed(t) || !isSnoozed(t, now)));
 }
 
-function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number | undefined; best?: BestHours | undefined }) {
+function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number | undefined; best?: BestHours | undefined; hidden?: boolean }) {
   const store = useStore(props.store);
   const [now, setNow] = createSignal(props.at ?? Date.now());
+  // While a reply is typed the clock waits, so the next task doesn't take its
+  // card.
+  let typing = false;
   if (props.at == null) {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    const timer = setInterval(() => { if (!typing) setNow(Date.now()); }, 60_000);
     onCleanup(() => clearInterval(timer));
     // Keeps "<writer> is on it" fresh. Loaded apart from the startup scripts.
     let stop: (() => void) | undefined;
@@ -608,6 +613,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     for (let at = start + (Math.floor((last - start) / step) + 1) * step; at < dayEnd(); at += step) hours.push(at);
     return hours;
   });
+  const nowRow = createMemo(() => timeline().rows.find((r) => r.kind === "now"));
   const bandOf = createMemo(() => {
     const b = band();
     const marks = new Map<object, "only" | "first" | "mid" | "last">();
@@ -670,38 +676,50 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           </li>
         ) : (
           <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} band={bandOf().get(row)} running={row.at <= now() && rowEnd(row as Row) > now()} />}>
-            <Match when={row.kind === "now" && row}>{(r) => {
+            <Match when={row.kind === "now" && nowRow()}>{(r) => {
               const end = () => r().at + r().minutes * 60_000;
               // The earliest missed task takes the Now row when nothing runs.
               const missed = () => end() <= now();
               const span = () => `${clock(r().at, tf(), tz())} to ${clock(end(), tf(), tz())}`;
               const label = () => missed() ? `Missed, ${span()}` : `Now, until ${clock(end(), tf(), tz())}`;
               const [moving, setMoving] = createSignal(false);
+              const about = () => <>
+                <div class="tl-meta">
+                  <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
+                  <Show when={blockedMeta(r().task, (id) => store().tasks.get(id))}>{(text) => <span>{text()}</span>}</Show>
+                  <Show when={workingMeta(r().task.id)}>{(text) => <span>{text()}</span>}</Show>
+                </div>
+                <RelatedStrip store={props.store} kind="task" id={r().task.id} open={(id) => props.nav.page(id)} />
+                <DraftNotice store={props.store} id={r().task.id} />
+              </>;
+              const reschedule = () => (
+                <ScheduleMenu store={props.store} task={r().task} date={today()} gaps={gaps()} now={now()} tick={tick} open={moving()} setOpen={setMoving} done="Rescheduled"
+                  first={tooLateForLater(now(), dayEnd()) ? undefined : { label: "Later today", run: () => skip(r().task.id) }}
+                  trigger={<PopoverTrigger as={Button} variant="ghost" size="sm">Reschedule</PopoverTrigger>} />
+              );
               return (
               <li class="tl-row now" data-band={bandOf().get(row)} data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}<small>to {clock(end(), tf(), tz())}</small></time><i />
                 <div class="tl-now" role="group" aria-label={label()}>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
                   <span class="tl-ends" data-missed={missed() ? "" : undefined}>{missed() ? label() : `Until ${clock(end(), tf(), tz())}`}</span>
-                  <SourceLine store={props.store} source={r().task.source} open whole />
-                  <div class="tl-meta">
-                    <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
-                    <Show when={blockedMeta(r().task, (id) => store().tasks.get(id))}>{(text) => <span>{text()}</span>}</Show>
-                    <Show when={workingMeta(r().task.id)}>{(text) => <span>{text()}</span>}</Show>
-                  </div>
-                  <RelatedStrip store={props.store} kind="task" id={r().task.id} open={(id) => props.nav.page(id)} />
-                  <DraftNotice store={props.store} id={r().task.id} />
-                  <div class="tl-actions">
-                    <Button size="sm" onClick={() => focus(r())}>Start focus</Button>
-                    <Button variant="outline" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task.id, e.detail > 0)}>Done</Button>
-                    {/* Missed, "Later today" leads the Reschedule menu so the actions keep one row. */}
-                    <Show when={missed()} fallback={
-                      <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
-                    }>
-                      <ScheduleMenu store={props.store} task={r().task} date={today()} gaps={gaps()} now={now()} tick={tick} open={moving()} setOpen={setMoving} done="Rescheduled"
-                        first={tooLateForLater(now(), dayEnd()) ? undefined : { label: "Later today", run: () => skip(r().task.id) }}
-                        trigger={<PopoverTrigger as={Button} variant="ghost" size="sm">Reschedule</PopoverTrigger>} />
-                    </Show>
-                  </div>
+                  <WithReply store={props.store} task={props.hidden || props.at != null ? undefined : r().task} before={about()} typing={(on) => { typing = on; if (!on) setNow(Date.now()); }} after={<>
+                    <Button variant="ghost" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task.id, e.detail > 0)}>Done</Button>
+                    <Show when={missed()}>{reschedule()}</Show>
+                    <OverflowMenu actions={[{ label: "Start focus", run: () => void focus(r()) }, ...(missed() || tooLateForLater(now(), dayEnd()) ? [] : [{ label: "Later today", run: () => skip(r().task.id) }])].map((a) => ({ ...a, collapse: "full" }))} />
+                  </>}>
+                    <SourceLine store={props.store} source={r().task.source} open whole />
+                    {about()}
+                    <div class="tl-actions">
+                      <Button size="sm" onClick={() => focus(r())}>Start focus</Button>
+                      <Button variant="outline" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task.id, e.detail > 0)}>Done</Button>
+                      {/* Missed, "Later today" leads the Reschedule menu so the actions keep one row. */}
+                      <Show when={missed()} fallback={
+                        <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
+                      }>
+                        {reschedule()}
+                      </Show>
+                    </div>
+                  </WithReply>
                 </div></li>
               );
             }}</Match>

@@ -29,7 +29,7 @@ use crate::params::{self, Params};
 use crate::routes::ai::catalog::{self, Chat, Sends, Service};
 use crate::routes::ai::mail::{self, Conversation, Problem};
 use crate::routes::ai::toolbox::Outside;
-use crate::routes::ai::{servers, slack_names, tool_offer};
+use crate::routes::ai::{origins, servers, slack_names, tool_offer};
 use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, AppState, preferences, time};
 
@@ -277,6 +277,8 @@ struct Read {
     own: Option<NaiveDateTime>,
     /// What sending or saving the reply calls the service with.
     arguments: Value,
+    /// The names looked up now, by id.
+    named: HashMap<String, String>,
 }
 
 /// The mail thread a draft answers.
@@ -310,16 +312,19 @@ async fn read_mail(
         seen: conversation.seen(),
         own: conversation.own(),
         arguments: conversation.draft(&target.text),
+        named: HashMap::new(),
     }))
 }
 
-/// The conversation `target` answers. With `names`, people have the names
-/// they show in the service, which takes a request for each of them.
+/// The conversation `target` answers, with the names in `of_tasks`. With
+/// `names`, other people have the names they show in the service too, which
+/// takes a request for each of them.
 async fn read(
     pool: &PgPool,
     server: &servers::Stored,
     sends: &Sends,
     target: &Target,
+    of_tasks: &HashMap<String, String>,
     names: bool,
 ) -> Result<Result<Read, Unread>, ApiError> {
     let Some(chat) = &sends.chat else {
@@ -365,12 +370,15 @@ async fn read(
         .chain(&messages[..from])
         .filter_map(|m| m.user.as_deref())
         .filter(|user| slack_names::is_person(user) && Some(*user) != me.as_deref())
+        .filter(|user| !of_tasks.contains_key(*user))
         .collect();
     let can_look_up = !others.is_empty() && slack_names::allowed(server);
-    let known = match names {
+    let named = match names {
         true => slack_names::display_names(pool, server, &others).await,
         false => HashMap::new(),
     };
+    let mut known = named.clone();
+    known.extend(of_tasks.clone());
     name_people(&mut messages, &known, me.as_deref());
     let shown = &messages[from..];
     let own = |m: &&Message| me.is_some() && m.user == me;
@@ -391,7 +399,26 @@ async fn read(
         seen,
         own,
         arguments: target.arguments(sends, chat),
+        named,
     }))
+}
+
+/// The names that the tasks of the reply `id` have from Slack, by id: one
+/// person has one name on a card.
+async fn names_of_tasks(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<HashMap<String, String>, sqlx::Error> {
+    let names: Vec<(String, String)> = sqlx::query_as(
+        "SELECT source ->> 'person_id', source ->> 'person' FROM tasks WHERE reply_action_id = $1 \
+         AND source ->> 'service' = 'slack' AND source ->> 'person_id' IS NOT NULL \
+         AND source ->> 'person' IS NOT NULL \
+         AND COALESCE(source -> 'person_unconfirmed' <> 'true'::jsonb, true)",
+    )
+    .bind(id)
+    .fetch_all(conn)
+    .await?;
+    Ok(names.into_iter().collect())
 }
 
 /// Gives each author but the member, `me`, their name in `known`, and tells
@@ -743,22 +770,28 @@ async fn thread(
     let (action, service, sends) = find(&mut conn, &ctx, &id).await?;
     let target = Target::of(sends, &action.arguments);
     let server = server_of(&mut conn, &action, service).await?;
+    let of_tasks = names_of_tasks(&mut conn, action.id).await?;
     drop(conn);
     let answer = match server {
-        Ok(server) => read(&state.pool, &server, sends, &target, asked.names).await?,
+        Ok(server) => read(&state.pool, &server, sends, &target, &of_tasks, asked.names).await?,
         Err(why) => Err(why),
     };
+    // A task whose own look-up got no answer has the full name until now.
+    for (person, name) in answer.iter().flat_map(|read| &read.named) {
+        origins::save_name(&state.pool, ctx.user.id, ctx.account.id, person, name).await?;
+    }
     Ok(match answer {
         // Its task was closed and is open again, and the member wrote there
-        // since the draft was made.
+        // since the draft was made. Words of their own are kept.
         Ok(read)
             if action.closed_at.is_some()
+                && action.drafted.is_none()
                 && action.send_started_at.is_none()
                 && read.own > Some(action.created_at) =>
         {
             sqlx::query(
                 "UPDATE ai_actions SET status = 'replaced', closed_at = NULL, updated_at = $2 \
-                 WHERE id = $1 AND status = 'proposed' AND send_started_at IS NULL",
+                 WHERE id = $1 AND status = 'proposed' AND send_started_at IS NULL AND drafted IS NULL",
             )
             .bind(action.id)
             .bind(time::now())
@@ -819,8 +852,9 @@ async fn send(
         Ok(server) => server,
         Err(why) => return Ok(unsent(why)),
     };
+    let of_tasks = names_of_tasks(&mut conn, action.id).await?;
     drop(conn);
-    let now = match read(&state.pool, &server, sends, &target, false).await? {
+    let now = match read(&state.pool, &server, sends, &target, &of_tasks, false).await? {
         Ok(now) => now,
         Err(why) => return Ok(unsent(why)),
     };
@@ -996,7 +1030,7 @@ pub(in crate::routes::ai) async fn save_allowed(pool: &PgPool, id: Uuid) -> Resu
         return Ok(false);
     };
     drop(conn);
-    let Ok(now) = read(pool, &server, sends, &target, false).await? else {
+    let Ok(now) = read(pool, &server, sends, &target, &HashMap::new(), false).await? else {
         return Ok(false);
     };
     // The switch may have been turned off since the run read its tools.

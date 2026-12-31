@@ -76,8 +76,10 @@ const DialogContent = <T extends ValidComponent = "div">(
     if (button) button.click()
     else form?.requestSubmit()
   }
-  // The header action is disabled whenever the form's own submit button is.
+  // The header action is disabled whenever the form's own submit button is,
+  // and filled only when that is.
   const [blocked, setBlocked] = createSignal(false)
+  const [outline, setOutline] = createSignal(false)
   const watchSubmit = (el: HTMLElement) => {
     let observer: MutationObserver | undefined
     let disposed = false
@@ -85,10 +87,14 @@ const DialogContent = <T extends ValidComponent = "div">(
     queueMicrotask(() => {
       const dialog = el.closest("[role=dialog]")
       if (disposed || !dialog) return
-      const read = () => setBlocked(!!dialog.querySelector<HTMLButtonElement>("form button[type=submit]")?.disabled)
+      const read = () => {
+        const button = dialog.querySelector<HTMLButtonElement>("form button[type=submit]")
+        setBlocked(!!button?.disabled)
+        setOutline(button?.dataset.variant === "outline")
+      }
       read()
       observer = new MutationObserver(read)
-      observer.observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] })
+      observer.observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled", "data-variant"] })
     })
     onCleanup(() => { disposed = true; observer?.disconnect() })
   }
@@ -135,7 +141,7 @@ const DialogContent = <T extends ValidComponent = "div">(
               {local.sheetAction ? "Cancel" : "Close"}
             </DialogPrimitive.CloseButton>
             <Show when={local.sheetAction}>
-              <Button class="sheet-action" onClick={submit} disabled={blocked()} ref={watchSubmit}>{local.sheetAction}</Button>
+              <Button class="sheet-action" variant={outline() ? "outline" : "default"} onClick={submit} disabled={blocked()} ref={watchSubmit}>{local.sheetAction}</Button>
             </Show>
           </div>
         </Show>
