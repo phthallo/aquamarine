@@ -39,6 +39,7 @@ use super::clock_words;
 use super::existing_records::Waiting;
 use super::moved_dates;
 use super::near_tasks::Near;
+use super::own_collections::Trial;
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
@@ -55,8 +56,9 @@ use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
     actions, ask, changes_since, corrections, executor, existing_records, extension_tools,
-    fixed_step, left_off, mail, meeting_notes, member_memory, member_rules, near_tasks, relied,
-    same_section, servers, sign_in_offer, step, whats_new, workflow_draft, workspace,
+    fixed_step, left_off, mail, meeting_notes, member_memory, member_rules, near_tasks,
+    own_collections, relied, same_section, servers, sign_in_offer, step, whats_new, workflow_draft,
+    workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -4938,13 +4940,15 @@ async fn handle(
         return Ok(answer);
     }
     let mut args = tool.sent_args(&input);
-    // In the assistant, only a new note saves at once, as a draft the
-    // member keeps or discards; every other change is proposed.
+    // In the assistant, only a new note saves at once, as a draft the member
+    // keeps or discards, and a collection made without an extension, all of
+    // which one Undo takes back; every other change is proposed.
     let draft = makes_draft(&run.context, tool, &args);
     let save = if mode(&run.context).saves {
         save
     } else {
-        save.filter(|_| draft || notifies_now(&run.context, &tool.action_tool()))
+        let collection = own_collections::is(tool) && drafts(&run.context);
+        save.filter(|_| draft || collection || notifies_now(&run.context, &tool.action_tool()))
     };
     // A record an earlier change of the conversation proposes is named as
     // `new:<that change's id>`: written in at once when that change is
@@ -5154,7 +5158,9 @@ async fn handle(
     let separate = tool
         .extension
         .as_ref()
-        .is_some_and(|declared| existing_records::separate(declared, &input));
+        .is_some_and(|declared| existing_records::separate(declared, &input))
+        || own_collections::is(tool)
+            && existing_records::says_separate(input.get(existing_records::SEPARATE));
     if tool.server.is_none()
         && !separate
         && tool.action_tool().ends_with("_create")
@@ -5167,6 +5173,25 @@ async fn handle(
             ),
             false,
         ));
+    }
+    // Why the change waits whoever makes it, by what it would do.
+    let mut loses = None;
+    if own_collections::is(tool) {
+        let mut tx = conn.begin().await?;
+        let tried = own_collections::trial(&mut tx, ws, run.user_id, &tool.name, &mut args).await;
+        tx.rollback().await?;
+        match tried {
+            Ok(Trial::Goes(why)) => loses = why,
+            Ok(Trial::Same(as_it_is)) => {
+                let told = format!("Nothing changed, as it is like this already: {as_it_is}");
+                return Ok(result(&call.id, told, false));
+            }
+            Err(error) => {
+                let sent = (tool.name.as_str(), &args);
+                let told = own_collections::told(conn, run.account_id, sent, error).await?;
+                return Ok(result(&call.id, told, true));
+            }
+        }
     }
     // A record that the extension already has, or that waits for the member.
     let action_tool = tool.action_tool();
@@ -5368,6 +5393,9 @@ async fn handle(
         let same = same_section::waiting(conn, ws, by, &tool.name, &args).await?;
         twins.extend(same.iter().filter(|id| !apart.changes.contains(id)));
     }
+    if tool.name == own_collections::CHANGE && own_tool {
+        twins.extend(covered_changes(conn, run, &args).await?);
+    }
     let sealed_note =
         tool.server.is_none() && toolbox::seals_note(conn, run.account_id, &tool.name).await?;
     // A version is a hash of the text, which the server must not keep of an
@@ -5403,6 +5431,10 @@ async fn handle(
         && saves_at_once(tool)
         && seen.fetched
         && mode(&run.context).capture;
+    // Text from outside may have steered what a collection is called and holds.
+    let after_outside =
+        save.is_some() && !held && own_collections::is(tool) && tools.outside().any();
+    let loses = loses.filter(|_| save.is_some() && !held && !after_outside);
     // A list is sent whole, so an item the model left out by mistake would
     // be lost unseen.
     let drops = save.is_some() && !held && !after_fetch && effect == Effect::DropsItems;
@@ -5412,6 +5444,8 @@ async fn handle(
         !waits
             && !held
             && !after_fetch
+            && !after_outside
+            && loses.is_none()
             && !drops
             && !sealed_record
             && !waits_on_earlier
@@ -5449,7 +5483,7 @@ async fn handle(
     let updates = tool.extension.as_ref().is_some_and(|d| d.updates());
     let same = match action_tool.as_str() {
         "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
-        "projects_create" => Some(("name", args.get("name"))),
+        "projects_create" | own_collections::CREATE => Some(("name", args.get("name"))),
         name if updates || name.ends_with("_update") => Some(("id", args.get("id"))),
         _ if !twins.is_empty() || !older.is_empty() => Some(("id", Some(&Value::Null))),
         _ => None,
@@ -5612,7 +5646,10 @@ async fn handle(
         ));
     }
     // A later change names what this one makes as `new:<id>`.
-    let use_it = if tool.server.is_none() && tool.action_tool().ends_with("_create") {
+    let use_it = if own_collections::is(tool) {
+        // What waits has no id that a later change could name.
+        String::new()
+    } else if tool.server.is_none() && tool.action_tool().ends_with("_create") {
         format!(
             " To use what it makes in a later change, such as a task's page_id, write new:{action} in place of the id."
         )
@@ -5635,6 +5672,13 @@ async fn handle(
             FETCH_WAIT_REASON,
             "this run read a web page, so its changes are not saved at once.",
         ))
+    } else if after_outside {
+        Some((
+            own_collections::OUTSIDE_WAIT_REASON,
+            "this run read text from outside, so this is not saved at once.",
+        ))
+    } else if let Some(reason) = loses {
+        Some((reason, "it would take values out of sight."))
     } else if drops {
         Some((
             DROPS_WAIT_REASON,
@@ -5779,18 +5823,19 @@ async fn handle(
                     // Another section can have changed since `check_version`.
                     let knows_whole = read_whole.is_some()
                         && reply.is_some_and(|reply| reply.replaced == read_whole);
-                    return Ok(result(
-                        &call.id,
-                        saved_text(
-                            action,
-                            &summary,
-                            &row,
-                            draft,
-                            knows_whole,
-                            mode(&run.context).capture,
-                        ),
-                        false,
-                    ));
+                    let mut told = saved_text(
+                        action,
+                        &summary,
+                        &row,
+                        draft,
+                        knows_whole,
+                        mode(&run.context).capture,
+                    );
+                    // The fields in their order, and which records were there.
+                    if let Some(made) = row.result.filter(|_| own_collections::is(tool)) {
+                        told = format!("{told} {made}");
+                    }
+                    return Ok(result(&call.id, told, false));
                 }
                 let failed = reply.filter(|reply| reply.error);
                 if let Some(refused) = failed.as_ref().filter(|failed| failed.outdated)
@@ -6515,6 +6560,29 @@ async fn repeats_waiting(
             }
         })
         .min_by_key(|repeat| !repeat.adds.is_empty()))
+}
+
+/// The waiting changes of this conversation or workflow to the collection of
+/// `args` that `args` holds whole, such as those of an earlier run of a workflow
+/// that found the same records.
+async fn covered_changes(
+    conn: &mut PgConnection,
+    run: &Run,
+    args: &Map<String, Value>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT a.id FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+         WHERE a.user_id = $1 AND a.tool = $2 AND a.status = 'proposed' \
+         AND (r.conversation_id = $3 OR r.workflow_id = $4) \
+         AND $5::jsonb @> (a.arguments - 'why')",
+    )
+    .bind(run.user_id)
+    .bind(own_collections::CHANGE)
+    .bind(run.conversation_id)
+    .bind(run.workflow_id)
+    .bind(Value::Object(args.clone()))
+    .fetch_all(conn)
+    .await
 }
 
 /// Whether a change of `tool` to the record `id` waits from this conversation

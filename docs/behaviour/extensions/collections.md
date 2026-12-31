@@ -88,7 +88,7 @@ What was asked for is kept in memory only, for the workspace that is open: it is
 
 ## Collections made without an extension
 
-A member or an agent can also make a collection with no extension behind it (`own-…`, [server routes](../../server-routes.md)). No screen makes one yet. Any member can change its fields. It belongs to the workspace, so nobody installs it or turns it on. It is in this menu after the extensions' collections, on All, in the sidebar, in the picker for links, as a source of saved views and widgets, and under Settings, Encryption; never under Settings, Extensions or in the gallery, and its "⋯" menu has no "Extension settings".
+A member or an agent can also make a collection with no extension behind it (`own-…`, [server routes](../../server-routes.md)). No screen makes one yet; an agent does ([below](#made-by-an-agent)). Any member can change its fields. It belongs to the workspace, so nobody installs it or turns it on. It is in this menu after the extensions' collections, on All, in the sidebar, in the picker for links, as a source of saved views and widgets, and under Settings, Encryption; never under Settings, Extensions or in the gallery, and its "⋯" menu has no "Extension settings".
 
 - **Its own page** has the heading, the tabs, "New book" and, under "All", a search field over its records. In a pane 640 px wide or more they are a table with every field in its order, the first under its own name; the table scrolls in itself. In a narrower one they are a list of the titles, each with the first 7 fields. The first four lines of a long text show. With no records it says "No books yet". The search looks in every field, a linked person's name too, on this device. "Filter" and "Display" are those of a [saved view](../tasks/saved-views.md); what is chosen there, and the search, stay while a record is open and are gone once the page closes. "Add a view" keeps a view.
 - **A record** has a page of its own with a field for each of the collection's, what links to it, and "Delete" under "⋯". A field is saved as it is left, on Enter, and when the page closes or is hidden, and only that field is sent. "Saved “Back by”" has Undo, which refuses once somebody changed the field after it. When somebody else changed the field while it was typed in, it says "Saved “Back by” in place of “2027-02-01”", and Undo puts that value back. Escape puts back what was saved. Shift+Enter adds a line to a text.
@@ -114,6 +114,23 @@ A member or an agent can also make a collection with no extension behind it (`ow
 - **Offline** the collections this device last heard of are there with their records. Signing out or leaving the workspace removes them from the device.
 - **Where notes are end-to-end encrypted** a new one is too ([encrypt a collection](../encryption/encrypt-a-collection.md#a-new-collection-where-notes-are-encrypted)).
 - **An older server** without such collections is asked once after each start.
+
+### Made by an agent
+
+The app's AI and MCP clients have two tools, `collections_create` and `collections_change` (`crates/aquamarine-server/src/routes/ai/own_collections.rs`). They go through the same functions as `POST` and `PATCH /collections`, so what those refuse, the tools refuse in the same words. A single record is changed or deleted with the collection's own tools.
+
+- **One call is one change** with one Undo: the collection with its fields and up to 100 records, or the fields and records of a later change. When one record has a bad value, nothing is made, and the agent is told which records are wrong and why, at most 5 at a time ("Record 2: Back by must be a date like 2027-01-31").
+- **At once or not.** A chat, a capture, a workflow on "Auto" and an MCP client that may change extensions save at once. The server tries every call first and takes that back, and the change waits in Needs you, when:
+  - it removes a field that has values, or gives one a type that some values don't fit;
+  - it removes a field of an encrypted collection, whose values the server can't count;
+  - the run has read text from outside, or encrypted data where its workflow doesn't save after that;
+  - the client may only suggest, or has made 20 changes in 10 minutes.
+- **The same again.** A create with the name of a collection that is there, or with a name of which one holds every word of the other, makes nothing; the agent is told of the one that is there, and has to say `separate` for another. A record whose title is there already isn't added again, so a workflow that runs each hour adds only what is new. A call that would change nothing makes no change.
+- **While it waits** others can change the fields. Accept then puts each value in the field it was meant for: under a new name or place, converted where the field got another type, and out of sight with a field that was removed. Where the change can't be made, such as in a deleted collection or in a workspace with 20 collections, Accept says why and the change goes on waiting.
+- **Undo** of a create deletes the collection as "Delete" does, with the records that were added since, and it can be put back for 30 days. Undo of a change takes back each part that nobody changed since and says how many it left. A record that was edited since stays.
+- **Records that an agent added after it read text from outside** are marked as such text, also once the member accepted them.
+- **An encrypted collection** can be renamed and get fields, but no records and no other type for a field, from these tools. Where the notes are encrypted a new collection is made without its records, which the server doesn't keep either, and the answer says so. Its key comes from a computer that has the whole account key, the next time the app runs there.
+- **What the AI is told** of the collections in each run is their id, name and fields, the last changed first, in at most 1,500 characters, as data and not as instructions. A workflow with a key copy is told nothing of them.
 
 ## Cancel and interrupt
 
@@ -153,7 +170,7 @@ A member or an agent can also make a collection with no extension behind it (`ow
 
 **Extensions.** A collection without a listing is not on this screen; its extension's tab is unchanged.
 
-**AI and MCP.** No interaction.
+**AI and MCP.** See [made by an agent](#made-by-an-agent).
 
 **Notifications and webhooks.** No interaction.
 

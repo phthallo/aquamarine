@@ -858,6 +858,12 @@ A sealed record can be sent with `fields`, the ids it was made for; other fields
 answer 409 with `fields_changed`. Cases: `collections/encrypted-from-the-start`,
 `collections/type-of-sealed-records`.
 
+The tools `collections_create` and `collections_change` call the same functions
+([behaviour](behaviour/extensions/collections.md#made-by-an-agent)). What follows
+a saved one, or its Undo, is done by the job `CollectionChangedJob`. Cases:
+`collections/made-from-one-sentence`, `collections/agent-after-outside-text`,
+`collections/agent-removes-values`, `collections/agent-where-notes-are-sealed`.
+
 - [x] GET /api/v1/collections
 - [x] POST /api/v1/collections (`name`, `singular`, `icon`, `fields`: 1 to 30 of `{ name, type, due }`, the first a text that names the record; `records`: up to 100 lists of values in the order of the fields)
 - [x] PATCH /api/v1/collections/:id (`name`, `singular`, `icon`, `remove` and `restore`: field ids, `change`: `{ field, name, type, due, after }`, `add`, `records`, `dry`, `sealed`)
