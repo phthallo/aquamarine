@@ -62,6 +62,8 @@ For an existing project there are also "Archive" and "Delete" buttons.
 - Opening the linked note from the dialog saves the project first, then opens the note ([references and mentions](../notes/references-and-mentions.md)).
 - The dialog does not follow changes made elsewhere.
 
+**Merged from.** A project that others were merged into says so below its last field, with [Undo](../records/merge.md#merged-from) behind it.
+
 **From your notes.** Below the last field of a saved project is a fold with what notes say about it, such as who leads it and when it is due ([facts](../ai/facts.md#the-list)). It is closed at first, and isn't there when no note says anything.
 
 ### Finishing

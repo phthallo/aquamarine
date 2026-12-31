@@ -4,7 +4,7 @@
 
 Two records can turn out to be one person, one organisation, one place or one project. A merge hides one of them and keeps the other, which gets what it lacked. Undo shows the hidden record again. Two records can also be marked as not the same.
 
-Needs you asks about two records that may be the same: see [the card](#the-card). A member starts a merge of any two with ["Merge with…"](#merge-with) in the menu of one of them. No shortcut, command or tool offers a merge.
+Needs you asks about two records that may be the same: see [the card](#the-card). A member starts a merge of any two with ["Merge with…"](#merge-with) in the menu of one of them. The kept record says what was [merged into it](#merged-from), with Undo. No shortcut, command or tool offers a merge.
 
 > Technical note: `GET /merges`, `GET /merges/:id`, `POST /merges`, `POST /merges/:id/undo` and `PUT /merges/pairs` ([server routes](../../server-routes.md)), for the app's own signed-in session only. The rules are in `crates/aquamarine-core/src/identity.rs` (`merged_with`, `undone`) and `crates/aquamarine-server/src/routes/identity.rs`. The app runs the same rules as WebAssembly for encrypted records (`clients/app/src/merging.ts`).
 
@@ -52,7 +52,19 @@ The one with more filled fields comes first, or the project with more tasks. A d
 
 Escape and Close leave with nothing merged, and the keyboard goes back to the menu's button.
 
-> Technical note: `clients/app/src/merge_menu.ts` and `clients/app/src/screens/merge_with.tsx`. In an extension's page the app's script in the frame (`frame.js`) adds the item, and sends only the record's id when it is pressed.
+<a id="merged-from"></a>
+
+## Merged from
+
+The kept record has one line in its details: "Merged from Ana B", or "Merged from 2 records", those that came with a merged record included. On a person's page it is in Overview, on an organisation's or a place's page under the facts, and in a project's dialog under the last field. The app draws it, so the extension doesn't see it. It opens a dialog with each hidden record, the newest merge first:
+
+- **What stayed only there:** each value that the kept record lacks or has another of, as it is now. Nothing shows when there is none.
+- **Undo** does what the card's Undo does, at any time after the merge. What was edited since stays, and a notice names it: "Undone. What was edited since stays: birthday."
+- **A chain.** A was merged into B, and B into this one: A has "Undo B first" in place of the button.
+
+From a project's dialog with changes it asks "Discard changes?" first, as Undo can change the same fields. The dialog closes when nothing merged is left, also when another device undid the last one. Offline the line is off, with "Connect to merge". On a device without the key it isn't there.
+
+> Technical note: `clients/app/src/merge_menu.ts`, `clients/app/src/screens/merge_with.tsx`, `clients/app/src/merged_line.ts` and `clients/app/src/screens/merged_from.tsx`. In an extension's page the app's script in the frame (`frame.js`) adds the item, and sends only the record's id when it is pressed.
 
 ## The interaction, event by event
 
@@ -106,7 +118,7 @@ The kept record changes like this:
 
 - An empty field gets the hidden record's value.
 - A list gets the items it lacks. Case and spacing don't count for other names, nor case for an email address or a GitHub name, nor a label.
-- A field that both have keeps its value. The other value stays on the hidden record, and so does the hidden record's name. The app can ask for the other value instead (`take`), and always asks for the name to be added to the other names. A value of the kept record that was replaced this way is then only in what Undo needs, and a value that stays on the hidden record is in the workspace export. No screen shows either.
+- A field that both have keeps its value. The other value stays on the hidden record, and so does the hidden record's name. The app can ask for the other value instead (`take`), and always asks for the name to be added to the other names. A value of the kept record that was replaced this way is then only in what Undo needs, and no screen shows it. A value that stays on the hidden record shows under ["Merged from"](#merged-from) and is in the workspace export.
 - A link from the hidden record to the kept one is not copied.
 - A file of the hidden record, such as a photo, is kept when an extension deletes it from the kept one.
 - It gets the tags of both.
@@ -163,7 +175,7 @@ A kept project that is deleted in Todoist takes no other with it: see Edge cases
 | Window hidden or closed | Cannot happen. | Cannot happen. |
 | Server unreachable | Nothing is merged. A merge is not queued. | The same. |
 | Signed out | Nothing is merged. | The same. |
-| Key unavailable | The card and "Merge with…" don't show. | Nothing is merged. |
+| Key unavailable | The card, "Merge with…" and "Merged from" don't show. | Nothing is merged. |
 | Changed elsewhere | The merge and an edit wait for each other. An edit of the kept record keeps what the merge gave it. | The same. |
 | Deleted elsewhere | "not found". | The same. |
 | Input changes | Cannot happen. | Cannot happen. |
@@ -172,7 +184,7 @@ Either the whole merge or Undo is saved, or none of it. Two merges of the same t
 
 ## Interactions with other systems
 
-**Permissions.** Any member of the workspace can merge, undo and mark, and all of it counts for everyone. An extension's page has "Merge with…", but only the app draws and answers it. Tokens, extensions, runners, AI runs and MCP clients can't, and get the same refusal whether or not a record exists.
+**Permissions.** Any member of the workspace can merge, undo and mark, and all of it counts for everyone. An extension's page has "Merge with…" and "Merged from", but only the app draws and answers them. Tokens, extensions, runners, AI runs and MCP clients can't, and get the same refusal whether or not a record exists.
 
 **Encryption.** The server can't check that two encrypted records are of one kind or not archived; the app does. It stores the sealed record and the sealed Undo data only while both records are as the device read them. Tags and the mark for text from outside stay with the server. See the [privacy model](../../privacy-model.md).
 

@@ -136,6 +136,7 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
 }
 
 const FactsPart = lazy(() => import("./facts_part"));
+const MergedLine = lazy(() => import("./merged_from"));
 
 const MAX_OTHER_NAMES = 20;
 const NAME_LENGTH = 80;
@@ -221,6 +222,7 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
         </Field>
         <Show when={props.project}>{(p) => (
           <Suspense>
+            <MergedLine store={props.store} of={null} id={p().id} leave={props.leave} />
             <FactsPart store={props.store} of={`aquamarine/project-${p().id}`} fold go={(route) => props.leave(() => { location.hash = `#/${route}`; })} />
           </Suspense>
         )}</Show>
