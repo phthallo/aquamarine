@@ -62,6 +62,8 @@ pub(crate) const NOTHING_CHANGED: &str =
 
 /// Told to the model once the member was asked enough (`asks.rs`).
 const ENOUGH: &str = "Leave this: enough was asked today.";
+/// The key in the context of a run that was told so.
+const NO_PLACE: &str = "no_place";
 
 pub struct GoalKeeperController;
 
@@ -600,6 +602,24 @@ fn takes_place(context: &Map<String, Value>) -> bool {
     !context.contains_key("asked") && !context.contains_key("replay")
 }
 
+/// Takes a place for a card of `run`. Without one, [`ended`] leaves the goals
+/// that it has no card for to a later run.
+async fn take(
+    conn: &mut PgConnection,
+    (run, account, user): (Uuid, Uuid, Uuid),
+    card: &str,
+) -> Result<bool, sqlx::Error> {
+    let taken = asks::take_other(conn, (account, user), &format!("goals:{run}:{card}")).await?;
+    if !taken {
+        sqlx::query("UPDATE ai_runs SET context = context || $2 WHERE id = $1")
+            .bind(run)
+            .bind(json!({ NO_PLACE: true }))
+            .execute(conn)
+            .await?;
+    }
+    Ok(taken)
+}
+
 /// Whether a run that starts by itself has a place for a card. Without one it
 /// waits for the next day, before any model is asked.
 pub(crate) async fn may_ask(
@@ -737,7 +757,7 @@ pub(crate) async fn check(
     // All suggestions of a run are on one card.
     if takes_place(context)
         && context.get("saves") != Some(&json!(true))
-        && !asks::take_other(conn, (account, user), &format!("goals:{run}:changes")).await?
+        && !take(conn, (run, account, user), "changes").await?
     {
         return said(ENOUGH);
     }
@@ -830,9 +850,7 @@ pub(crate) async fn ask(
             options.push(option);
         }
     }
-    if takes_place(context)
-        && !asks::take_other(conn, (account, user), &format!("goals:{run}:question")).await?
-    {
+    if takes_place(context) && !take(conn, (run, account, user), "question").await? {
         return Ok((ENOUGH, true));
     }
     let question = format!(
@@ -852,15 +870,26 @@ pub(crate) async fn ask(
 /// After a run of the Goal keeper ended: what the goals it was for were last
 /// checked with. A failed run leaves them to be read again.
 pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
-    let row: Option<(Uuid, Uuid, String, Value, NaiveDateTime, Option<String>)> = sqlx::query_as(
-        "SELECT account_id, user_id, status, context -> $2, created_at, question ->> 'goal' FROM ai_runs \
+    type Row = (
+        Uuid,
+        Uuid,
+        String,
+        Value,
+        NaiveDateTime,
+        Option<String>,
+        bool,
+    );
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT account_id, user_id, status, context -> $2, created_at, question ->> 'goal', \
+           context ? $3 FROM ai_runs \
          WHERE id = $1 AND context ? $2 AND NOT context ? 'replay'",
     )
     .bind(run)
     .bind(CONTEXT)
+    .bind(NO_PLACE)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((account, user, status, goals, at, asked)) = row else {
+    let Some((account, user, status, goals, at, asked, full)) = row else {
         return Ok(());
     };
     // Encrypted while the run read them.
@@ -876,15 +905,17 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     if status == "failed" {
         asks::give_back(conn, (account, user), &format!("goals:{run}:question")).await?;
     }
-    // What it had no place to ask is looked at again.
-    let full =
-        made.is_empty() && asked.is_none() && !asks::room_for_other(conn, account, user).await?;
+    // A change can be refused after it took the place.
+    if made.is_empty() {
+        asks::give_back(conn, (account, user), &format!("goals:{run}:changes")).await?;
+    }
     for (goal, shown) in goals.as_object().into_iter().flatten() {
         let Ok(id) = Uuid::parse_str(goal) else {
             continue;
         };
-        // One the run had no suggestion left for is looked at again.
-        let left = full || made.len() as i64 >= PER_RUN && !made.contains(goal);
+        // One the run had no suggestion or no place left for is looked at again.
+        let has_card = made.contains(goal) || asked.as_ref() == Some(goal);
+        let left = (full || made.len() as i64 >= PER_RUN) && !has_card;
         let seen = shown["seen"].as_str().filter(|_| status == "done" && !left);
         sqlx::query(
             "UPDATE goal_keepers SET checked_at = $3, failed = $4, seen = COALESCE($5, seen), \
