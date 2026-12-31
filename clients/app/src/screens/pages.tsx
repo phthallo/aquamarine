@@ -10,7 +10,7 @@ import { isLocal, type Store } from "../store";
 import { isNote, isNoteOrCanvas } from "../page_kind";
 import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
-import { TaskRow } from "./tasks";
+import { TaskRow } from "./task_row";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { MergePreview } from "./merge_sections";
 import { tidiedNow, type Tidied } from "../note_log";

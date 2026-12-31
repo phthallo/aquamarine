@@ -11,7 +11,7 @@ import { RecordRow } from "~/ui/record-row";
 import { LoadState } from "./load_state";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { TAG_COLORS, confirmTagDelete } from "./settings/tags";
-import { TaskRow } from "./tasks";
+import { TaskRow } from "./task_row";
 import { eventEditor } from "./calendar";
 import { draggable } from "../dnd";
 import { editedAt, fmtFullDate, fmtRelative, noteTitle, parseTime } from "../format";
