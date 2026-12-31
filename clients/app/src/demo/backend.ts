@@ -283,7 +283,7 @@ export class DemoBackend extends EventTarget {
         date,
         events: this.state.events.filter((e) => overlaps(e, date)),
         scheduled: this.state.tasks.filter((t) => sameDay(t.scheduled_at, date)),
-        due: this.state.tasks.filter((t) => t.due_on === date && !t.scheduled_at)
+        due: this.state.tasks.filter((t) => t.due_on === date && (!t.scheduled_at || (!isClosed(t) && !sameDay(t.scheduled_at, date))))
       });
     }
     return { from, to, today: ymd(new Date()), hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days };

@@ -312,7 +312,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const syncedAt = createMemo(() => store().syncedAt?.getTime());
   // The days and times of the tasks, as one value: a drop, its undo, or a
   // sync of many tasks asks for the days once.
-  const taskTimes = createMemo(() => [...store().tasks.values()].flatMap((t) => (t.scheduled_at ? Date.parse(t.scheduled_at) : t.due_on ?? [])).join());
+  const taskTimes = createMemo(() => [...store().tasks.values()].flatMap((t) => [t.scheduled_at ? Date.parse(t.scheduled_at) : "", t.due_on ?? ""]).join());
   // Each sync asks again. An answer shows unless a later one for the same
   // days already has, so syncs landing one after another do not hold the
   // days back.
