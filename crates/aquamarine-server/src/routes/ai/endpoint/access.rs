@@ -458,9 +458,10 @@ pub(super) async fn check(
     } else {
         &[]
     };
-    let other = args.iter().find(|(key, value)| {
-        !value.is_null() && !fields.contains(&key.as_str()) && !also.contains(&key.as_str())
-    });
+    // Also a null, which clears a field: `assignee` takes one.
+    let other = args
+        .keys()
+        .find(|key| !fields.contains(&key.as_str()) && !also.contains(&key.as_str()));
     let id_of = |text: Option<String>| text.map(|text| Uuid::parse_str(text.trim()));
     let outside = Ok(Err(None));
     // The target first: whose field it is says nothing of a record elsewhere.
@@ -583,7 +584,7 @@ pub(super) async fn check(
         }
         _ => return outside,
     }
-    if let Some((key, _)) = other {
+    if let Some(key) = other {
         return Ok(Err(Some(format!(
             "With this access you can't send `{key}`."
         ))));

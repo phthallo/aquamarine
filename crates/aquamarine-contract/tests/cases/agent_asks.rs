@@ -241,6 +241,7 @@ fn tasks_only(env: &Env) -> Outcome {
         json!({ "page_id": note }),
         json!({ "record_refs": [format!("aquamarine/note-{note}")] }),
         json!({ "assignee": "Kim" }),
+        json!({ "assignee": null }),
         json!({ "tags": ["new"] }),
         json!({ "status": "done" }),
     ] {
