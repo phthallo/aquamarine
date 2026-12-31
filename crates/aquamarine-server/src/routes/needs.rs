@@ -1,10 +1,10 @@
 //! `GET /needs`: what waits for the member, newest first: each AI run's or
 //! workflow's proposed changes as one set, as those of an outside client over
-//! its limit, the questions the AI asked
-//! that nobody has answered or dismissed, those that the member's outside
-//! agents asked in a channel and that wait, their plans with a step to approve
-//! and their finished work, one item for each channel, the workflows paused after 3
-//! failures, the workflows the member's AI limits stopped, the workflows a
+//! its limit, each message to a person in another service, the questions the
+//! AI asked that nobody has answered or dismissed, those that the member's
+//! outside agents asked in a channel and that wait, their plans with a step to
+//! approve and their finished work, one item for each channel, the workflows
+//! paused after 3 failures, the workflows the member's AI limits stopped, the workflows a
 //! journal entry asked for that wait for the member's Run, and the browser
 //! tasks that wait for an answer, which only their Task tab takes. An item has
 //! the `project` it belongs to, `{id, name}`, if any ([`projects`]). The first
@@ -32,7 +32,9 @@ use uuid::Uuid;
 
 use super::activity::limit_of;
 use super::ai::change_titles::{self, Change};
-use super::ai::{actions, browser, left_off, line_changes, member_questions};
+use super::ai::moved_dates::SHOWN;
+use super::ai::reviewer::HELD_SQL;
+use super::ai::{actions, browser, catalog, left_off, line_changes, member_questions};
 use super::channels::{checks, questions};
 use super::{live, workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
@@ -78,15 +80,54 @@ pub(super) fn awake_sql(kind: &str, id: &str, today: NaiveDate) -> String {
     )
 }
 
-/// The member's proposed changes still waiting, by `ai_actions` row `a`:
-/// those a workflow's notification counts, without the ones only the
-/// workflow's own page shows, which wait for the member to stop editing or
-/// go to another service.
+/// The member's proposed changes to the workspace still waiting, by
+/// `ai_actions` row `a`: those a workflow's notification counts, without the
+/// ones only the workflow's own page shows, which wait for the member to stop
+/// editing, and those to another service ([`cards_sql`] has these too).
 pub(super) fn waiting_sql() -> String {
     format!(
         "a.account_id = $1 AND a.user_id = $2 AND a.agent_pending IS NULL \
          AND a.remote_mcp_server_id IS NULL AND a.tool NOT LIKE '%\\_\\_%' AND {}",
         workflow_notices::waits_sql()
+    )
+}
+
+/// Whether the change `a` to another service is a message to a person.
+fn reply_sql() -> String {
+    format!(
+        "(a.remote_mcp_server_id IS NOT NULL AND split_part(a.tool, '__', 2) IN ({}))",
+        catalog::send_tools_sql()
+    )
+}
+
+/// The set of another run that the Reviewer shows the change `a` in.
+const MERGED_INTO: &str = "(SELECT h.merged_into FROM review_holds h \
+     WHERE h.ai_run_id = a.ai_run_id AND h.held AND h.kind = 'merged')";
+
+/// The proposed changes that have a card in Needs you, by `ai_actions` row
+/// `a`: [`waiting_sql`] and those to another service, by the rules of
+/// `proposalSets` in clients/app/src/needs.ts. These also ask when their
+/// workflow is on Suggest, as no note shows them. A reply goes with its task,
+/// and the Reviewer holds none back.
+pub(super) fn cards_sql() -> String {
+    format!(
+        "(({}) OR (a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' AND {SHOWN} \
+         AND (a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%') \
+         AND (a.ai_run_id IS NOT NULL OR a.suggested) \
+         AND CASE WHEN {} THEN (SELECT bool_and(t.status IN ('done', 'wont_do')) FROM tasks t \
+             WHERE t.reply_action_id = a.id AND COALESCE(t.assignee_id, a.user_id) = a.user_id) IS NOT TRUE \
+           ELSE NOT {HELD_SQL} OR {MERGED_INTO} IS NOT NULL END))",
+        waiting_sql(),
+        reply_sql()
+    )
+}
+
+/// The card that the change `a` is on, as `cardKey.changes` in
+/// clients/app/src/needs.ts: a message to a person has its own.
+pub(super) fn card_sql() -> String {
+    format!(
+        "CASE WHEN {} THEN a.id ELSE COALESCE({MERGED_INTO}, a.ai_run_id, a.burst_id, a.id) END",
+        reply_sql()
     )
 }
 
@@ -155,9 +196,10 @@ pub(crate) async fn count(
     zone: Tz,
 ) -> Result<i64, sqlx::Error> {
     let today = time::today(zone);
-    let awake = |kind, id| awake_sql(kind, id, today);
+    let awake = |kind, id: &str| awake_sql(kind, id, today);
+    let card = format!("({})", card_sql());
     sqlx::query_scalar(&format!(
-        "SELECT (SELECT count(DISTINCT COALESCE(a.ai_run_id, a.burst_id, a.id)) FROM ai_actions a WHERE {} AND {}) \
+        "SELECT (SELECT count(DISTINCT {card}) FROM ai_actions a WHERE {} AND {}) \
          + (SELECT count(*) FROM ai_runs r WHERE {} AND {}) \
          + (SELECT count(*) FROM {} AND {}) \
          + (SELECT count(DISTINCT m.channel_id) FROM {} AND {}) \
@@ -167,8 +209,8 @@ pub(crate) async fn count(
          + (SELECT count(*) FROM journal_entries e WHERE {} AND {}) \
          + (SELECT count(*) FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id \
             WHERE {BROWSER_SQL} AND {})",
-        waiting_sql(),
-        awake("changes", "COALESCE(a.ai_run_id, a.burst_id, a.id)"),
+        cards_sql(),
+        awake("changes", &card),
         question_sql(),
         awake("question", "r.id"),
         questions::needs_sql(),
@@ -373,7 +415,8 @@ async fn index(
             )
         })?),
     };
-    let waiting = waiting_sql();
+    let waiting = cards_sql();
+    let card = format!("({})", card_sql());
     let question = question_sql();
     let paused = PAUSED_SQL;
     let capped = capped_sql();
@@ -386,7 +429,7 @@ async fn index(
     line_changes::drop_stale(&mut conn, ctx.account.id, ctx.user.id).await?;
     let count = count(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
     let today = time::today(ctx.zone);
-    let changes_awake = awake_sql("changes", "COALESCE(a.ai_run_id, a.burst_id, a.id)", today);
+    let changes_awake = awake_sql("changes", &card, today);
     let question_awake = awake_sql("question", "r.id", today);
     let asked = questions::needs_sql();
     let asked_awake = awake_sql("question", "q.message_id", today);
@@ -398,14 +441,14 @@ async fn index(
     let browser_awake = awake_sql("browser", "r.id", today);
     let rows = sqlx::query(&format!(
         "SELECT * FROM ( \
-           SELECT 'changes' AS kind, COALESCE(a.ai_run_id, a.burst_id, a.id) AS id, max(a.created_at) AS at, count(*) AS n, \
+           SELECT 'changes' AS kind, {card} AS id, max(a.created_at) AS at, count(*) AS n, \
              (array_agg(a.id ORDER BY a.created_at, a.id))[1:{ITEMS}] AS action_ids, \
              max(w.name) AS workflow, NULL::jsonb AS question, NULL::uuid AS conversation_id, \
              NULL::jsonb AS agent \
            FROM ai_actions a \
            LEFT JOIN ai_runs r ON r.id = a.ai_run_id \
            LEFT JOIN workflows w ON w.id = r.workflow_id \
-           WHERE {waiting} AND {changes_awake} GROUP BY COALESCE(a.ai_run_id, a.burst_id, a.id) \
+           WHERE {waiting} AND {changes_awake} GROUP BY {card} \
            UNION ALL \
            SELECT 'question', r.id, r.created_at, 1, NULL, w.name, \
              r.question || jsonb_build_object('capture', \
@@ -507,6 +550,17 @@ async fn index(
                 let title =
                     change_titles::title(&mut conn, ctx.account.id, preferences, &change, true);
                 item["title"] = json!(title.await?);
+                // Who a reply answers, as its task says it.
+                if let Some(task) = action["reply"]["task_id"].as_str() {
+                    let source: Option<Option<Value>> = sqlx::query_scalar(
+                        "SELECT source FROM tasks WHERE id = $1::uuid AND account_id = $2",
+                    )
+                    .bind(task)
+                    .bind(ctx.account.id)
+                    .fetch_optional(&mut *conn)
+                    .await?;
+                    item["source"] = json!(source.flatten());
+                }
             }
             item["actions"] = Value::Array(actions);
         } else if kind == "channel_question" {
