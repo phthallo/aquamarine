@@ -34,7 +34,7 @@ export function AskedAbove(props: { store: Store; channels: Channels; channel: s
     show(key.slice(questionKey("").length));
     card()!.focus({ preventScroll: true });
     flash(card()!);
-  });
+  }, () => questionKey(id()!));
   // A press meant for what was here before must not answer this one.
   let changed = 0;
   createEffect(on(id, () => { changed = Date.now(); }));

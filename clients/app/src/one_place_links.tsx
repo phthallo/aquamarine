@@ -3,7 +3,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, type JSX } from "solid-js";
 import type { AiAction } from "./types";
 import { countLabel } from "./ai_session";
-import { CARD, flash, isDrawn, questionKey, ROW, type Place, type Spot } from "./one_place";
+import { ABOVE, CARD, flash, isDrawn, questionKey, ROW, type Place, type Spot } from "./one_place";
 import { Button } from "~/ui/button";
 
 const partOf = (spot: Spot, id: string) => {
@@ -40,7 +40,7 @@ function Lead(props: { spot: Spot; ids: readonly string[]; label: string }) {
     size?.observe(props.spot.el);
     onCleanup(() => { cancelAnimationFrame(raf); size?.disconnect(); document.removeEventListener("scroll", again, true); });
   });
-  const text = () => (props.spot.rank === CARD ? `${props.label} in Needs you` : side() === "beside" ? `Show ${props.label.replace(/^[QPF]/, (first) => first.toLowerCase())}` : `${props.label} ${side()}`);
+  const text = () => (props.spot.rank === ABOVE ? "Answer" : props.spot.rank === CARD ? `${props.label} in Needs you` : side() === "beside" ? `Show ${props.label.replace(/^[QPF]/, (first) => first.toLowerCase())}` : `${props.label} ${side()}`);
   return <Button variant="ghost" size="sm" class="ai-to-rows" data-key="a" ref={(b: HTMLElement) => { el = b; }} onClick={(e: MouseEvent) => { e.stopPropagation(); show(props.spot, props.ids[0]!, e.detail === 0); }}>{text()}</Button>;
 }
 

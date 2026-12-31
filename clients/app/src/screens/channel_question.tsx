@@ -5,7 +5,7 @@ import { timeOf } from "../claims";
 import { fmtDate, fmtFullDate, localDay } from "../format";
 import { todayOf } from "../needs";
 import { attempt } from "../notify";
-import { createPlace, LAST, PAST, questionKey } from "../one_place";
+import { ABOVE, createPlace, LAST, PAST, questionKey } from "../one_place";
 import { QuestionLead } from "../one_place_links";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -138,11 +138,11 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
   const from = () => <p class="needs-from">{q().agent} {askWord(q())}</p>;
   const line = (text: () => string) => <p class="ask-refused" role="alert">Not sent. {text()}</p>;
   return (
-    <section class={need ? "needs-card" : above ? "channel-card ask-above" : "ask"} data-state={q().state} aria-busy={busy()} tabindex={-1} role={need ? undefined : "group"} aria-labelledby={titleId} data-need={need && ""} data-question={need && q().id} ref={(el) => { card = el; setDrawn(el); own?.ref(el); }}>
+    <section class={need ? "needs-card" : above ? "channel-card ask-above" : "ask"} data-state={q().state} data-above={elsewhere()?.rank === ABOVE ? "" : undefined} aria-busy={busy()} tabindex={-1} role={need ? undefined : "group"} aria-labelledby={titleId} data-need={need && ""} data-question={need && q().id} ref={(el) => { card = el; setDrawn(el); own?.ref(el); }}>
       <Show when={need}>{from()}</Show>
       <Show when={above}><div class="ask-head">{from()}{above!.where}{above!.step}</div></Show>
       <p class={own ? "needs-question" : "ask-question"} id={titleId}>{q().text}</p>
-      <Show when={!elsewhere()} fallback={<div class="ask-actions"><QuestionLead spot={there()!} run={q().id} /></div>}>
+      <Show when={!elsewhere()} fallback={<Show when={there()!.shows?.() !== questionKey(q().id)}><div class="ask-actions"><QuestionLead spot={there()!} run={q().id} /></div></Show>}>
       <Show when={need ? !need.gone() : q().state === "waiting"} fallback={need ? <>
         <Show when={!need.said()}><p class="needs-why" role="alert">{need.gone()}</p></Show>
         <div class="needs-actions"><Button variant="outline" size="sm" onClick={need.discard}>Discard</Button></div>

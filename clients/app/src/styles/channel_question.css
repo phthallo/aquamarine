@@ -3,6 +3,7 @@
 .ask:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ask p { margin: 0; }
 .ask-question { font-weight: 600; }
+.ask[data-above] > .ask-question { font-weight: 400; }
 .ask:not([data-state="waiting"]) { gap: 0; }
 .ask:not([data-state="waiting"]) > .ask-question { font-weight: 400; color: var(--ink-2); }
 .ask-reason, .ask-standing { color: var(--ink-2); }
