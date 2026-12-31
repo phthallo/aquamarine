@@ -1095,7 +1095,8 @@ fn agent_where_notes_are_sealed(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// Undo of an agent's change keeps a new field that somebody wrote in since.
+/// Undo of an agent's change keeps a new field that somebody wrote in since,
+/// and puts a removed field back where a new one has its name.
 fn agent_undo_keeps_values(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let id = books(&ws, json!([["Dune", "Bob", "2027-01-31"]]))?;
@@ -1128,6 +1129,16 @@ fn agent_undo_keeps_values(env: &Env) -> Outcome {
     let rows = ws.get(&list)?;
     rows.same("/0/data/shelf", json!("B"))?;
     rows.same("/1", Value::Null)?;
+
+    let back = json!([{ "name": "Back by", "type": "number" }]);
+    let waits = change(json!({ "collection": id, "remove": ["back_by"], "add": back }))?;
+    ws.post(&format!("/ai/actions/{waits}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    order(json!(["title", "who_has_it", "shelf", "back_by_2"]))?;
+    undo(&waits)?.ok()?;
+    order(json!(["title", "who_has_it", "back_by", "shelf"]))?;
+    ws.get(&list)?
+        .same("/0/data/back_by", json!("2027-01-31"))?;
 
     // The server can't read an encrypted record, only that it was saved.
     later(env, &ws)?;

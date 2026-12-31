@@ -793,6 +793,38 @@ impl Back<'_> {
         let at = stamp(time::now());
         let (before, after, now) = (self.before, self.after, self.now);
         let mut came = Vec::new();
+        let retyped = |id: &str| {
+            let mut gone = before
+                .order()
+                .iter()
+                .filter_map(|old| after.removed().get(old));
+            gone.any(|gone| gone["into"] == json!(id))
+        };
+        // New fields go and names return first: a field that comes back can
+        // need its name from one of them.
+        for id in after.order() {
+            if live(before, id) || retyped(id) {
+                continue;
+            }
+            if !live(now, id) {
+                // Gone already, or it has another type now.
+                if now.now(id) != id {
+                    self.leaves(id, "field");
+                }
+                continue;
+            }
+            let same = property(now, id) == property(after, id) && !self.stay.contains(id);
+            match same.then(|| self.next.remove(id, &at)) {
+                Some(Ok(step)) => came.extend(step.map(|step| (id.clone(), step))),
+                _ => self.leaves(id, "field"),
+            }
+        }
+        for id in before.order().iter().filter(|id| live(after, id)) {
+            if self.renamed(id) {
+                // One that is taken still is tried again below.
+                let _ = self.next.rename_field(id, before.field_name(id));
+            }
+        }
         for id in before.order().iter().filter(|id| !live(after, id)) {
             if live(now, id) {
                 continue;
@@ -809,30 +841,6 @@ impl Back<'_> {
             came.extend(step.map(|step| (id.clone(), step)));
             if let Some(into) = into {
                 self.name(id, (before.field_name(id), into));
-            }
-        }
-        let retyped = |id: &str| {
-            let mut gone = before
-                .order()
-                .iter()
-                .filter_map(|old| after.removed().get(old));
-            gone.any(|gone| gone["into"] == json!(id))
-        };
-        for id in after.order() {
-            if live(before, id) || retyped(id) {
-                continue;
-            }
-            if !live(now, id) {
-                // Gone already, or it has another type now.
-                if now.now(id) != id {
-                    self.leaves(id, "field");
-                }
-                continue;
-            }
-            let same = property(now, id) == property(after, id) && !self.stay.contains(id);
-            match same.then(|| self.next.remove(id, &at)) {
-                Some(Ok(step)) => came.extend(step.map(|step| (id.clone(), step))),
-                _ => self.leaves(id, "field"),
             }
         }
         for id in before.order() {
@@ -872,6 +880,12 @@ impl Back<'_> {
             }
         }
         came
+    }
+
+    /// Whether the field `id` has the name that the change gave it.
+    fn renamed(&self, id: &str) -> bool {
+        let gave = self.after.field_name(id);
+        gave != self.before.field_name(id) && live(self.now, id) && self.now.field_name(id) == gave
     }
 
     /// Gives `id` the name `was` again, if the change took it and the field,
