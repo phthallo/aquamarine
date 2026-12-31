@@ -239,6 +239,11 @@ pub const READER_FAILED: &str =
 /// the three fields are kept, each cleaned again and cut short; a link that
 /// is not https is dropped. `None` when the answer holds no such object.
 pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
+    notes(answer, source, FACTS)
+}
+
+/// [`reader_notes`] with at most `most` facts.
+pub(crate) fn notes(answer: &str, source: &str, most: usize) -> Option<String> {
     let start = answer.find('{')?;
     let end = answer.rfind('}')?;
     let found: Value = serde_json::from_str(answer.get(start..=end)?).ok()?;
@@ -258,7 +263,7 @@ pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
     let facts: Vec<String> = list("facts")
         .iter()
         .filter_map(|f| line(f, FACT_CHARS))
-        .take(FACTS)
+        .take(most)
         .collect();
     let links: Vec<String> = list("links")
         .iter()

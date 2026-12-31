@@ -221,7 +221,7 @@ export function saveAgreedHost(store: Store, use: AgreedUse, host: string, agree
 // What allowing entries sends, as the end of a sentence.
 export function entriesSent(name: string, host: string) {
   const to = name === host ? host : `${name} (${host})`;
-  return `what you write, your folder and note titles, the names of your workflows, and the names of records you ask about are sent without encryption to the server and to ${to}. The server opens links you write, and the page text goes to ${name} too.`;
+  return `what you write, the pictures you ask about, your folder and note titles, the names of your workflows, and the names of records you ask about are sent without encryption to the server and to ${to}. The server opens links you write, and the page text goes to ${name} too.`;
 }
 
 export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {

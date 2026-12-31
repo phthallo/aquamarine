@@ -743,7 +743,7 @@ export class AiSession {
       // Drafts are the assistant's alone, as `makes_draft` on the server.
       const drafts = !context.light && !context.capture;
       this.driven.add(runId);
-      void import("./device_loop").then(async (m) => m.driveDeviceRun(drafts ? await m.draftingApi(store, runId) : store.api, offer, m.openingOf(offer, context, timezone)));
+      void import("./device_loop").then(async (m) => m.driveDeviceRun(drafts ? await m.draftingApi(store, runId) : store.api, offer, m.openingOf(offer, context, timezone), undefined, store));
     }
     this.sentWith.set(run.id, sent);
     this.put(thread, run);
@@ -786,7 +786,7 @@ export class AiSession {
           run = thread.runs.find((r) => r.id === run.id) ?? run;
           continue;
         }
-        run = await this.store.api.aiRunStatus(run.id);
+        run = await this.store.aiRunStatus(run.id);
         if (over()) return;
         this.put(thread, run);
       }
@@ -839,7 +839,9 @@ export class AiSession {
       return false;
     }
     const reply = run.reply ?? "";
-    if (piece.status !== "running" || piece.actions !== run.actions.length || piece.at > reply.length) {
+    // The step of a run that waits for this device's pictures (ai/pictures.rs).
+    const waits = piece.step === "Opening pictures" && run.step !== piece.step;
+    if (waits || piece.status !== "running" || piece.actions !== run.actions.length || piece.at > reply.length) {
       waiting.wake("ask");
       return true;
     }

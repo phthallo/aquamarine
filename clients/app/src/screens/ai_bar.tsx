@@ -45,6 +45,7 @@ const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.Ru
 const ViewProposal = lazy(() => import("./view_proposal"));
 const ViewPreview = lazy(() => import("./view_proposal").then((m) => ({ default: m.ViewPreview })));
 const waitingView = (action: AiAction) => action.status === "proposed" && makesView(action);
+const PictureLinks = lazy(() => import("./picture_links").then((m) => ({ default: m.PictureLinks })));
 const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default: m.SuggestedTask })));
 
 type DrawingBlock = Extract<AiBlock, { type: "drawing" }>;
@@ -164,6 +165,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
       <Show when={!props.bare}>
         <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
       </Show>
+      <Show when={props.run.pictures}>{(ids) => <Show when={props.store}>{(store) => <Suspense><PictureLinks store={store()} ids={ids()} /></Suspense>}</Show>}</Show>
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop", dates: true })} />}</Show>
       <Show when={props.run.blocks?.find((b): b is DrawingBlock => b.type === "drawing")}>{(b) => <Drawn store={props.store} block={b()} />}</Show>
       <Show when={props.store}>{(store) => {

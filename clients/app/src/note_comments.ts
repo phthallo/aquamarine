@@ -49,11 +49,11 @@ async function follow(store: Store, pageId: string, id: string, runId: string) {
   if (waiting.has(id)) return;
   waiting.add(id);
   try {
-    let run = await store.api.aiRunStatus(runId);
+    let run = await store.aiRunStatus(runId);
     while (run.status === "running") {
       await new Promise((r) => setTimeout(r, POLL_MS));
       if (!entry(store, pageId).list().some((c) => c.id === id)) return;
-      run = await store.api.aiRunStatus(runId);
+      run = await store.aiRunStatus(runId);
     }
     store.ai.track(run);
     const now = entry(store, pageId).list().find((c) => c.id === id);

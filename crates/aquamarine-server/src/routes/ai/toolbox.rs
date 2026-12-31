@@ -26,6 +26,7 @@ use super::endpoint::channel_tools;
 use super::extension_tools::{self, Declared};
 use super::history;
 use super::left_off;
+use super::pictures::Reach;
 use super::relied::{self, Relied};
 use super::saved_views;
 use super::servers::Stored;
@@ -35,7 +36,7 @@ use super::workspace::found::conversations;
 use super::workspace::{self, Writes};
 use super::{
     changes_since, drawing, existing_records, github, internal, mail, meeting_notes, near_tasks,
-    origins, own_collections, servers, service_jobs, sources, web_fetch, web_search,
+    origins, own_collections, pictures, servers, service_jobs, sources, web_fetch, web_search,
 };
 use crate::auth::{self, Session};
 use crate::changes::Maker;
@@ -669,6 +670,8 @@ pub(super) struct Toolbox {
     /// Where the outside text the run has read came from, by its own calls
     /// or the run's row; only ever added to.
     outside: std::sync::Mutex<Outside>,
+    /// The pictures the run may open.
+    pictures: Reach,
     /// The records the run has read; only ever added to.
     relied: std::sync::Mutex<Relied>,
     /// Whether a run nobody watches is offered `show_records`.
@@ -1098,6 +1101,7 @@ impl Toolbox {
             caller: None,
             links: None,
             outside: Default::default(),
+            pictures: Reach::default(),
             relied: Default::default(),
             lists: false,
             quotes: false,
@@ -1498,6 +1502,9 @@ impl Toolbox {
         }
         if self.left_off {
             out.push(left_off::definition());
+        }
+        if self.pictures.any() {
+            out.push(pictures::definition());
         }
         out
     }
@@ -1914,6 +1921,15 @@ impl Toolbox {
                 false => (s.id, s.name().to_string()),
             })
             .collect()
+    }
+
+    /// Offers `pictures_open` when `reach` holds any.
+    pub(super) fn opening_pictures(&mut self, reach: Reach) {
+        self.pictures = reach;
+    }
+
+    pub(super) fn pictures(&self) -> &Reach {
+        &self.pictures
     }
 
     /// The tool that adds what the run reports with `left_off`, when it is

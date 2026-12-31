@@ -15,6 +15,7 @@ use aquamarine_core::meetings::{self, Made};
 use aquamarine_core::note_agents::{in_place, passes};
 use aquamarine_core::own_collections::{self, Kind, Shape, Step};
 use aquamarine_core::people;
+use aquamarine_core::pictures::{self, Opened};
 use chrono::{DateTime, NaiveDate};
 use serde_json::{Map, Value, json};
 use wasm_bindgen::JsError;
@@ -54,6 +55,41 @@ pub fn action_items(body: &str, today: &str, order: &str, members: &str, titles:
         })
         .collect();
     Value::Array(items).to_string()
+}
+
+/// The request that reads a message's pictures (device_loop.ts), or nothing
+/// when none could be opened. The first `own` are the message's. `opened` is a JSON array of `pictures::Opened`.
+#[wasm_bindgen]
+pub fn pictures_body(
+    kind: &str,
+    model: &str,
+    question: &str,
+    own: usize,
+    opened: &str,
+) -> Option<String> {
+    let opened: Vec<Opened> = serde_json::from_str(opened).unwrap_or_default();
+    pictures::reader_body(kind, model, question, own, &opened).map(|body| body.to_string())
+}
+
+/// Whether a provider's error to that request says that the model takes no
+/// pictures.
+#[wasm_bindgen]
+pub fn pictures_refused(status: u16, body: &str) -> bool {
+    pictures::refused(status, body)
+}
+
+/// Whether the model's answer to it says that it got none.
+#[wasm_bindgen]
+pub fn pictures_unseen(answer: &str) -> bool {
+    pictures::answered_unseen(answer)
+}
+
+/// What the run with tools is given of them. `blind` names a model that takes
+/// no pictures.
+#[wasm_bindgen]
+pub fn pictures_told(answer: Option<String>, blind: Option<String>, opened: &str) -> String {
+    let opened: Vec<Opened> = serde_json::from_str(opened).unwrap_or_default();
+    pictures::told(answer.as_deref(), blind.as_deref(), &opened)
 }
 
 /// A browser task that this app runs.
