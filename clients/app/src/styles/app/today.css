@@ -190,7 +190,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl > .tl-free > .tl-gap { grid-column: 1 / -1; padding-left: 0; }
   .tl-main > .tl > .tl-free > time:empty { display: none; }
   .tl-main > .tl > .tl-free > time:empty ~ .tl-fold { grid-column: 1 / -1; margin-left: 0; }
-  .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.tl-free, .ai-pending, .tl-earlier, .done, .now)) { display: none; }
+  .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.tl-all-day, .tl-free, .ai-pending, .tl-earlier, .done, .now)) { display: none; }
   .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
   .tl-main > .tl > .tl-quiet:not(.tl-free) > .tl-gap { grid-column: 2; }
   .tl-main > .tl > .tl-row > :is(i, small, .check-btn) { display: none; }
