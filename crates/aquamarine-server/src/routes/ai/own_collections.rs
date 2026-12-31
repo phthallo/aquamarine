@@ -482,6 +482,25 @@ pub(super) async fn trial(
     }))
 }
 
+/// Why a change that is about to be saved at once waits after all: a field that
+/// it takes out of sight got a value since its [`trial`]. The collection stays
+/// locked for the save.
+pub(super) async fn loses_now(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    user: Uuid,
+    (name, args): (&str, &Value),
+) -> Result<Option<&'static str>, ApiError> {
+    let mut args = args.as_object().cloned().unwrap_or_default();
+    match trial(conn, ws, user, name, &mut args).await {
+        Ok(Trial::Goes(why)) => Ok(why),
+        Ok(Trial::Same(_)) => Ok(None),
+        // The save says why.
+        Err(error) if error.status().is_client_error() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// What the model is told of a call that [`trial`] refused.
 pub(super) async fn told(
     conn: &mut PgConnection,

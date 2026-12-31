@@ -120,7 +120,7 @@ A member or an agent can also make a collection with no extension behind it (`ow
 The app's AI and MCP clients have two tools, `collections_create` and `collections_change` (`crates/aquamarine-server/src/routes/ai/own_collections.rs`). They go through the same functions as `POST` and `PATCH /collections`, so what those refuse, the tools refuse in the same words. A single record is changed or deleted with the collection's own tools.
 
 - **One call is one change** with one Undo: the collection with its fields and up to 100 records, or the fields and records of a later change. When one record has a bad value, nothing is made, and the agent is told which records are wrong and why, at most 5 at a time ("Record 2: Back by must be a date like 2027-01-31").
-- **At once or not.** A chat, a capture, a workflow on "Auto" and an MCP client that may change extensions save at once. The server tries every call first and takes that back, and the change waits in Needs you, when:
+- **At once or not.** A chat, a capture, a workflow on "Auto" and an MCP client that may change extensions save at once. The server tries every call first and takes that back, and once more as it saves it, and the change waits in Needs you, when:
   - it removes a field that has values, or gives one a type that some values don't fit;
   - it removes a field of an encrypted collection, whose values the server can't count;
   - the run has read text from outside, or encrypted data where its workflow doesn't save after that;

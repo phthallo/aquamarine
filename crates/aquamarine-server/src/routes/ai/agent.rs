@@ -5915,6 +5915,22 @@ async fn handle(
                 false,
             ));
         }
+        if own_collections::is(tool) {
+            let sent = (tool.name.as_str(), &row.arguments);
+            if let Some(why) = own_collections::loses_now(&mut tx, ws, run.user_id, sent).await? {
+                sqlx::query("UPDATE ai_actions SET wait_reason = $2 WHERE id = $1")
+                    .bind(action)
+                    .bind(why)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                return Ok(result(
+                    &call.id,
+                    waiting_text(action, &summary, why, &use_it),
+                    false,
+                ));
+            }
+        }
         let overwrite = Overwrite::Checked {
             shows,
             fitted: true,
