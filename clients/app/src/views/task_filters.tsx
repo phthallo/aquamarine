@@ -1,3 +1,4 @@
+import { kept } from "../kept";
 import { batch, createSignal, For, Show } from "solid-js";
 import type { Task, Project } from "../types";
 import type { Store } from "../store";
@@ -47,6 +48,7 @@ export function normalizeFilter(filter: unknown): TaskFilter {
   if (!WHEN.some(([id]) => id === out.when)) out.when = "";
   if (out.when) out.from = out.to = "";
   if (out.by !== "due") out.by = "";
+  out.project_id = kept(out.project_id);
   return out;
 }
 
@@ -105,7 +107,7 @@ export function filterTasks(tasks: Task[], filter: unknown, { now = Date.now(), 
     if (f.status !== "all" && !isClosed(t) && isSnoozed(t, now)) return false;
     if (f.when === "overdue" && isClosed(t)) return false;
     if (f.tag && !(t.tags || []).includes(f.tag)) return false;
-    if (f.project_id && t.project_id !== f.project_id) return false;
+    if (f.project_id && kept(t.project_id ?? "") !== f.project_id) return false;
     if (priority && (t.priority || 0) < priority) return false;
     if (f.made_by === "agents" && !t.created_by) return false;
     if (from || to) {
