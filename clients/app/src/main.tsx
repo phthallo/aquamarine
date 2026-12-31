@@ -4,7 +4,7 @@ import "./styles/app.css";
 import "./styles/ui.css";
 import { render } from "solid-js/web";
 import { Store } from "./store";
-import { clientKind, inTauri, inTauriMobile, localFs } from "./platform";
+import { clientKind, desktopKeys, inTauri, inTauriMobile, localFs } from "./platform";
 import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
 import { watchReminders } from "./reminder_alerts";
@@ -30,7 +30,7 @@ registerOfflineShell();
 fitViewport();
 if (inTauriMobile()) watchAndroidInsets();
 watchKeyboardInset();
-if (!inTauri()) startVoice();
+if (!inTauri() || (desktopKeys() && /Linux/.test(navigator.userAgent))) startVoice();
 catchStrayDrops();
 // The desktop app's launcher window runs the same files with a store of
 // its own, and no workspace folder, extensions, device workflows or task

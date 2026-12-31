@@ -46,6 +46,12 @@ const COMMANDS: &[&str] = &[
     "activity_set",
     "activity_spans",
     "activity_clear",
+    "speech_status",
+    "speech_start",
+    "speech_stop",
+    "speech_download",
+    "speech_cancel",
+    "speech_remove",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<String>) {
@@ -108,7 +114,17 @@ fn check_commands() {
     }
 }
 
+// whisper.cpp built for this machine alone would stop on an older processor.
+fn check_whisper_flags() {
+    println!("cargo:rerun-if-env-changed=GGML_NATIVE");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        let native = std::env::var("GGML_NATIVE");
+        assert_eq!(native.as_deref(), Ok("OFF"), "run cargo in clients/app/src-tauri, so that it reads .cargo/config.toml");
+    }
+}
+
 fn main() {
+    check_whisper_flags();
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=capabilities");
     check_commands();

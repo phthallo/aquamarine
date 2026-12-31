@@ -37,6 +37,8 @@ allow = [
   "MPL-2.0",
   "Unicode-3.0",
   "Unicode-DFS-2016",
+  # whisper-rs, speech to text in the desktop shell on Linux.
+  "Unlicense",
   "Zlib",
 ]
 

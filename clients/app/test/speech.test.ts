@@ -2,6 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSpeech } from "../src/speech";
 
+const app = vi.hoisted(() => ({ calls: [] as [string, any][], started: () => {} }));
+vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class { constructor(public onmessage: (e: unknown) => void) {} },
+  invoke: (command: string, args: any) => {
+    app.calls.push([command, args]);
+    if (command === "speech_status") return Promise.resolve({ supported: true, ready: true, size: 1, downloading: null, failed: null });
+    return command === "speech_start" ? new Promise<void>((resolve) => { app.started = resolve; }) : Promise.resolve();
+  }
+}));
+
 type Pack = "available" | "downloadable" | "downloading" | "unavailable";
 interface Browser {
   // On-device language packs, by language. Without it the browser knows
@@ -317,5 +327,41 @@ describe("the words", () => {
     session.onstart();
     await sent;
     expect(speech.line()).toBe("Listening");
+  });
+});
+
+describe("the desktop app's microphone", () => {
+  const stops = () => app.calls.filter(([command]) => command === "speech_stop").map(([, args]) => args);
+  beforeEach(() => { app.calls = []; window.__TAURI_INTERNALS__ = {}; });
+  afterEach(() => { delete window.__TAURI_INTERNALS__; });
+
+  async function speak() {
+    const opened = await open();
+    opened.speech.toggle();
+    await tick();
+    const start = app.calls.find(([command]) => command === "speech_start")![1];
+    return { ...opened, start, hear: (event: string, data?: unknown) => start.events.onmessage({ event, data }) };
+  }
+
+  it("goes off when the box is left before it was on", async () => {
+    const { speech, start } = await speak();
+    speech.leave();
+    await tick();
+    expect(stops()).toEqual([]);
+    app.started();
+    await tick();
+    expect(stops()).toEqual([{ id: start.id, drop: true }]);
+  });
+
+  it("stays off when the box is left while a new start waits for the last words", async () => {
+    const { speech, hear } = await speak();
+    app.started();
+    hear("listening");
+    speech.toggle();
+    speech.toggle();
+    speech.leave();
+    await tick();
+    expect(app.calls.filter(([command]) => command === "speech_start")).toHaveLength(1);
+    expect(stops().at(-1).drop).toBe(true);
   });
 });
