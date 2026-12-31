@@ -820,14 +820,20 @@ until unit 20 adds the crypto. Known differences from Rails:
 
 Cases: `collections/made-by-a-member`, `collections/two-devices-add-at-once`,
 `collections/removed-field-unseen`, `collections/refused`,
-`collections/deleted-with-workspace`. Each is an extension install with the
+`collections/deleted-with-workspace`, `collections/type-of-5000-records`,
+`collections/gone-after-30-days`. Each is an extension install with the
 id `own-<8 hex>`, so the record routes above serve its records, in the
 collection `records`. `PUT` and `DELETE /extensions/own-*` answer 422. A
-removed field, or a deleted collection, can be put back for 30 days.
+removed field, or a deleted collection, can be put back for 30 days; then the
+daily clean-up job deletes its values. A field with another type is a new field
+in the place of the old one, so its id changes; a value that doesn't fit stays
+with the old one for the 30 days. A `PATCH` with `dry` changes nothing and
+answers how many values would no longer be seen (`values`, null where they are
+end-to-end encrypted) and the `titles` of the first three records with one.
 
 - [x] GET /api/v1/collections
 - [x] POST /api/v1/collections (`name`, `singular`, `icon`, `fields`: 1 to 30 of `{ name, type, due }`, the first a text that names the record; `records`: up to 100 lists of values in the order of the fields)
-- [x] PATCH /api/v1/collections/:id (`name`, `singular`, `icon`, `remove` and `restore`: field ids, `change`: `{ field, name, due, after }`, `add`, `records`)
+- [x] PATCH /api/v1/collections/:id (`name`, `singular`, `icon`, `remove` and `restore`: field ids, `change`: `{ field, name, type, due, after }`, `add`, `records`, `dry`)
 - [x] DELETE /api/v1/collections/:id (who made it, an admin or the owner)
 - [x] POST /api/v1/collections/:id/restore
 

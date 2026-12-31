@@ -28,6 +28,7 @@ use sqlx::{FromRow, PgConnection, Postgres, Row};
 use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
+use super::collections;
 use super::extensions::{self, Install};
 use super::goal_keeper;
 use super::identity::{self as merges, RECORD_SHOWN};
@@ -864,7 +865,8 @@ pub(crate) async fn hold(conn: &mut PgConnection, records: &mut Records) -> Resu
 }
 
 /// `payload` as an own collection's record that holds `stored` keeps it.
-fn settled(
+async fn settled(
+    conn: &mut PgConnection,
     records: &Records,
     stored: &Value,
     payload: Map<String, Value>,
@@ -872,9 +874,15 @@ fn settled(
     let Some(shape) = records.install.shape() else {
         return Ok(payload);
     };
+    let names = match shape.converts_people() {
+        true => collections::people(conn, records.account_id, &records.at_rest).await?,
+        false => HashMap::new(),
+    };
     let none = Map::new();
     shape
-        .settle(stored.as_object().unwrap_or(&none), payload)
+        .settle(stored.as_object().unwrap_or(&none), payload, &|reference| {
+            names.get(reference).cloned()
+        })
         .map_err(|wrong| params::invalid(&wrong[..wrong.len().min(3)]))
 }
 
@@ -968,7 +976,7 @@ pub(crate) async fn create(
     id: Option<Uuid>,
 ) -> Result<Record, ApiError> {
     let sealing = sealing(records)?;
-    let payload = settled(records, &Value::Null, payload)?;
+    let payload = settled(conn, records, &Value::Null, payload).await?;
     let mut errors = data_problems(records, &payload);
     errors.extend(room_problem(conn, records).await?);
     if !errors.is_empty() {
@@ -1120,7 +1128,7 @@ pub(crate) async fn save(
     let stored;
     let (before, payload) = if records.install.own() {
         stored = record.stored(records)?;
-        (&stored, settled(records, &stored, payload)?)
+        (&stored, settled(conn, records, &stored, payload).await?)
     } else {
         (before, payload)
     };

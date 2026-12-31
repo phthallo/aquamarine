@@ -613,6 +613,13 @@ async fn update_once(
         ai::left_off::forget_account(&mut tx, account, &mut changes).await?;
     }
     if version == 1 {
+        // The device sealed what it was shown. What the records kept of removed
+        // fields is gone, as the server keeps no readable copy.
+        if let Some(mut shape) = install.shape() {
+            shape.forget(&shape.removed_before(None));
+            extensions::declare(&mut tx, install.id, &shape.name, &shape.declaration()).await?;
+            changes.updated(crate::changes::COLLECTION, install.id);
+        }
         redact_ai_history(&mut tx, account, &install, collection).await?;
         // What Undo of a merge would put back is plain. The merge stands.
         sqlx::query(

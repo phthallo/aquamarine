@@ -7,16 +7,17 @@
 //! A change of the fields locks the install's row before it touches a record,
 //! and a write of a record locks that row first too (`extension_records::hold`),
 //! so each sees the fields as the other left them.
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use aquamarine_core::own_collections::{COLLECTION, Kind, Shape, own};
+use aquamarine_core::own_collections::{COLLECTION, Kind, Shape, Step, own};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -26,8 +27,9 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::{COLLECTION as CHANGED, Changes};
 use crate::params::{self, Params, Patch};
 use crate::public_form::form;
+use crate::queue::Failure;
 use crate::webhooks::Events;
-use crate::{ApiError, AppState, time};
+use crate::{ApiError, AppState, at_rest, encryption, time};
 
 pub struct CollectionsController;
 
@@ -48,6 +50,11 @@ pub fn router() -> Router<AppState> {
 const MAX_COLLECTIONS: i64 = 20;
 /// The most records one call makes.
 const MAX_RECORDS: usize = 100;
+/// How long a removed field's values and a deleted collection can come back.
+const KEPT: chrono::TimeDelta = chrono::TimeDelta::days(30);
+/// The records of a change of fields that are in memory at once, of up to
+/// 256 KB each.
+const BATCH: usize = 200;
 
 fn refused(message: String) -> ApiError {
     ApiError::unprocessable(message)
@@ -150,6 +157,16 @@ struct Ops {
     change: Vec<Change>,
     add: Vec<Field>,
     records: Vec<Vec<Value>>,
+    /// Changes nothing, and answers what would no longer be seen.
+    dry: bool,
+}
+
+/// What a change of the fields takes out of sight.
+#[derive(Default)]
+struct Loses {
+    values: usize,
+    /// The first three records with one.
+    titles: Vec<String>,
 }
 
 /// Before anything that counts the workspace's own collections. Not `FOR
@@ -366,7 +383,29 @@ async fn update_once(
     let install = locked(&mut tx, account, id).await?;
     let before = shape_of(&install)?;
     let mut shape = before.clone();
-    apply(&mut shape, ops).map_err(refused)?;
+    let steps = apply(&mut shape, ops).map_err(refused)?;
+    let sealed = install.encrypted(COLLECTION);
+    let writes = steps.iter().any(Step::writes);
+    if sealed && writes {
+        return Err(refused(format!(
+            "{} is end-to-end encrypted, so the server can't change the type of a field with its values",
+            install.name
+        )));
+    }
+    if ops.dry && sealed {
+        // Not 0: the server can't tell.
+        return Ok(Json(
+            json!({ "values": null, "titles": [], "encrypted": true }),
+        ));
+    }
+    if writes || ops.dry {
+        let loses = run(&mut tx, state, account, &install, steps, !ops.dry).await?;
+        if ops.dry {
+            return Ok(Json(
+                json!({ "values": loses.values, "titles": loses.titles }),
+            ));
+        }
+    }
     let mut changes = Changes::new(account);
     let install = if shape == before {
         install
@@ -396,13 +435,15 @@ async fn update_once(
         .cloned()
         .collect();
     // The change is saved, so it isn't answered as failed.
-    if let Err(error) = forget_shown(&state.pool, account, &install, &gone).await {
+    if let Err(error) = forget_shown(&state.pool, account, (id, &install.name), &gone).await {
         tracing::error!(error = %error.body(), "earlier AI changes still show a removed field");
     }
     Ok(Json(json(&install, ctx, manager)))
 }
 
-fn apply(shape: &mut Shape, ops: &Ops) -> Result<(), String> {
+/// Changes `shape`, and answers what that does to the records, in order.
+fn apply(shape: &mut Shape, ops: &Ops) -> Result<Vec<Step>, String> {
+    let mut steps = Vec::new();
     if let Some(name) = &ops.name {
         shape.rename(name)?;
     }
@@ -414,22 +455,21 @@ fn apply(shape: &mut Shape, ops: &Ops) -> Result<(), String> {
     }
     let now = stamp(time::now());
     for id in &ops.remove {
-        shape.remove(id, &now)?;
+        steps.extend(shape.remove(id, &now)?);
     }
     for id in &ops.restore {
-        shape.restore(id)?;
+        steps.extend(shape.restore(id, &now)?);
     }
     for change in &ops.change {
-        let id = &change.field;
-        let was = shape.kind(id)?;
+        shape.kind(&change.field)?;
+        let mut id = change.field.clone();
         if let Some(kind) = &change.r#type
-            && Kind::parse(kind)? != was
+            && let Some((new, step)) = shape.retype(&id, Kind::parse(kind)?, &now)?
         {
-            return Err(format!(
-                "The type of {} can't be changed",
-                shape.field_name(id)
-            ));
+            id = new;
+            steps.push(step);
         }
+        let id = &id;
         if let Some(name) = &change.name {
             shape.rename_field(id, name)?;
         }
@@ -445,12 +485,388 @@ fn apply(shape: &mut Shape, ops: &Ops) -> Result<(), String> {
     for field in &ops.add {
         shape.add(&field.name, Kind::parse(&field.r#type)?, field.due)?;
     }
+    Ok(steps)
+}
+
+/// Runs `steps` over every record of a collection that the server can read,
+/// and with `save` keeps what they leave. The records' `updated_at` stays, or
+/// all of them would come first in every list, and no change is logged for
+/// each: the app reads the records again on the collection's own.
+async fn run(
+    conn: &mut PgConnection,
+    state: &AppState,
+    account: Uuid,
+    install: &Install,
+    steps: Vec<Step>,
+    save: bool,
+) -> Result<Loses, ApiError> {
+    if steps.is_empty() {
+        return Ok(Loses::default());
+    }
+    let names = people(conn, account, &state.at_rest).await?;
+    if save {
+        // The ids by which a published form names its fields.
+        for step in &steps {
+            let (from, to) = match step {
+                Step::Hide { .. } => continue,
+                Step::Convert { from, to } => (&from.0, &to.0),
+                Step::Return { path, .. } => match (path.last(), path.first()) {
+                    (Some(from), Some(to)) => (&from.0, &to.0),
+                    _ => continue,
+                },
+            };
+            sqlx::query(
+                "UPDATE publications SET options = jsonb_set(options, '{fields}', \
+                 (SELECT jsonb_agg(CASE WHEN field = to_jsonb($3::text) THEN to_jsonb($4::text) \
+                 ELSE field END ORDER BY at) FROM jsonb_array_elements(options -> 'fields') \
+                 WITH ORDINALITY list(field, at))) \
+                 WHERE account_id = $1 AND kind = 'form' AND options ->> 'extension_id' = $2 \
+                 AND options -> 'fields' ? $3",
+            )
+            .bind(account)
+            .bind(&install.extension_id)
+            .bind(from)
+            .bind(to)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    let mut loses = Loses::default();
+    each_batch(
+        conn,
+        &state.at_rest,
+        (account, &install.extension_id),
+        save,
+        |saved, data| {
+            let mut unseen = 0;
+            let names = |reference: &str| names.get(reference).cloned();
+            for step in &steps {
+                unseen += usize::from(step.run(data, saved, &names));
+            }
+            if unseen > 0 {
+                loses.values += unseen;
+                if loses.titles.len() < 3 {
+                    let title = data.get("title").and_then(Value::as_str);
+                    loses.titles.extend(title.map(str::to_string));
+                }
+            }
+        },
+    )
+    .await?;
+    Ok(loses)
+}
+
+/// Gives `change` the data of each record in a plain own collection, with the
+/// time it was last saved as [`stamp`] writes it, and with `save` stores what
+/// it changed. The caller holds the collection's row, so no other write of
+/// these records is under way.
+async fn each_batch(
+    conn: &mut PgConnection,
+    at_rest: &at_rest::Key,
+    (account, id): (Uuid, &str),
+    save: bool,
+    mut change: impl FnMut(&str, &mut Map<String, Value>),
+) -> Result<(), ApiError> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT id FROM extension_records WHERE account_id = $1 AND extension_id = $2 \
+         AND COALESCE(ciphertext, '') = '' ORDER BY id{}",
+        if save { " FOR UPDATE" } else { "" }
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for ids in ids.chunks(BATCH) {
+        let rows: Vec<(Uuid, Option<String>, NaiveDateTime)> =
+            sqlx::query_as("SELECT id, data, updated_at FROM extension_records WHERE id = ANY($1)")
+                .bind(ids)
+                .fetch_all(&mut *conn)
+                .await?;
+        let key = at_rest.clone();
+        // Decrypting and encrypting would hold up other requests here.
+        let clear = tokio::task::spawn_blocking(move || {
+            rows.into_iter()
+                .map(|(id, data, saved)| {
+                    let clear = key.decrypt(&data.unwrap_or_default());
+                    let data = clear
+                        .ok()
+                        .and_then(|clear| serde_json::from_str(&clear).ok());
+                    if data.is_none() {
+                        tracing::error!(record = %id, "extension record data does not decrypt");
+                    }
+                    Some((id, saved, data?))
+                })
+                .collect::<Option<Vec<(Uuid, NaiveDateTime, Map<String, Value>)>>>()
+        });
+        // Rather nothing changed than a record left out.
+        let clear = clear.await.ok().flatten().ok_or_else(ApiError::internal)?;
+        let mut changed = Vec::new();
+        for (id, saved, before) in clear {
+            let mut data = before.clone();
+            change(&stamp(saved), &mut data);
+            if data != before {
+                changed.push((id, data));
+            }
+        }
+        if !save || changed.is_empty() {
+            continue;
+        }
+        let key = at_rest.clone();
+        let sealed = tokio::task::spawn_blocking(move || {
+            changed
+                .into_iter()
+                .map(|(id, data)| (id, key.encrypt(&Value::Object(data).to_string())))
+                .unzip::<_, _, Vec<Uuid>, Vec<String>>()
+        });
+        let (ids, data) = sealed.await.map_err(|_| ApiError::internal())?;
+        sqlx::query(
+            "UPDATE extension_records r SET data = x.data \
+             FROM unnest($1::uuid[], $2::text[]) x(id, data) WHERE r.id = x.id",
+        )
+        .bind(&ids)
+        .bind(&data)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// What each person is called, by the reference that a field holds. Nobody,
+/// where People is end-to-end encrypted or not installed.
+pub(crate) async fn people(
+    conn: &mut PgConnection,
+    account: Uuid,
+    at_rest: &at_rest::Key,
+) -> Result<HashMap<String, String>, ApiError> {
+    const PEOPLE: &str = "people";
+    let install = extensions::find(conn, account, PEOPLE).await?;
+    let Some(install) = install.filter(|i| i.collection(PEOPLE) && !i.encrypted(PEOPLE)) else {
+        return Ok(HashMap::new());
+    };
+    let merges = super::identity::standing(conn, account).await?;
+    let records = Records {
+        account_id: account,
+        zone: chrono_tz::UTC,
+        install,
+        collection: PEOPLE.into(),
+        keys: None,
+        at_rest: at_rest.clone(),
+        merges: Arc::default(),
+    };
+    let named = extension_records::scan(conn, &records, None, None, |person| {
+        let name = person.data["name"].as_str()?.to_string();
+        Some((person.id.to_string(), name))
+    })
+    .await?;
+    let mut names = HashMap::new();
+    for (id, name) in named {
+        // A field can still hold the reference of a person merged into this one.
+        for id in merges.group(&id) {
+            names.insert(format!("{PEOPLE}/{id}"), name.clone());
+        }
+    }
+    Ok(names)
+}
+
+/// The job, once a day: what was removed 30 days ago goes for good. A field's
+/// values go from the records, from deleted collections and from what the AI's
+/// earlier changes kept, and a deleted collection goes with its records.
+pub(crate) async fn clean_up(pool: &PgPool) -> Result<(), Failure> {
+    let before = time::now() - KEPT;
+    let mut failed = None;
+    let gone: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT account_id, extension_id, name FROM removed_collections WHERE removed_at < $1",
+    )
+    .bind(before)
+    .fetch_all(pool)
+    .await?;
+    for (account, id, name) in gone {
+        let collection = (account, id.as_str(), name.as_str());
+        let done = match forget_kept(pool, collection, None).await {
+            Ok(()) => delete_for_good(pool, (account, &id), before).await,
+            failed => failed,
+        };
+        failed = done.err().or(failed);
+    }
+    for table in ["extension_installs", "removed_collections"] {
+        let kept: Vec<(Uuid, String, String, Value)> = sqlx::query_as(&format!(
+            "SELECT account_id, extension_id, name, declaration FROM {table} \
+             WHERE starts_with(extension_id, 'own-') \
+             AND declaration #> '{{collections,records,removed}}' <> '{{}}'::jsonb"
+        ))
+        .fetch_all(pool)
+        .await?;
+        for (account, id, name, declaration) in kept {
+            let fields = Shape::of(&name, &declaration)
+                .map(|shape| shape.removed_before(Some(&stamp(before))))
+                .unwrap_or_default();
+            if fields.is_empty() {
+                continue;
+            }
+            let collection = (account, id.as_str(), name.as_str());
+            // Not in the transaction, for the reason that `forget_shown` has,
+            // and first, so that the job does it again if it stops halfway.
+            let done = match forget_kept(pool, collection, Some(&fields)).await {
+                Ok(()) => forget_fields(pool, table, collection, before).await,
+                failed => failed,
+            };
+            failed = done.err().or(failed);
+        }
+    }
+    // The other collections are done even so, and the job runs again.
+    failed.map_or(Ok(()), |error| Err(Failure::from(error)))
+}
+
+async fn forget_fields(
+    pool: &PgPool,
+    table: &str,
+    (account, id, name): (Uuid, &str, &str),
+    before: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    let row: Option<(Uuid, Value, Value)> = sqlx::query_as(&format!(
+        "SELECT id, declaration, encrypted_collections FROM {table} \
+         WHERE account_id = $1 AND extension_id = $2 FOR UPDATE"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    // Put back, or deleted, since it was listed.
+    let Some((row, declaration, encrypted)) = row else {
+        return Ok(());
+    };
+    let mut shape = Shape::of(name, &declaration).ok_or_else(ApiError::internal)?;
+    let fields = shape.removed_before(Some(&stamp(before)));
+    if fields.is_empty() {
+        return Ok(());
+    }
+    // The server can't take a field out of a sealed record: that goes with the
+    // record's next save on a device, which leaves out what isn't declared.
+    if encrypted.get(COLLECTION).is_none() {
+        each_batch(
+            &mut tx,
+            encryption::key()?,
+            (account, id),
+            true,
+            |_, data| {
+                data.retain(|field, _| !fields.contains(field));
+            },
+        )
+        .await?;
+    }
+    shape.forget(&fields);
+    sqlx::query(&format!(
+        "UPDATE {table} SET declaration = $2 WHERE id = $1"
+    ))
+    .bind(row)
+    .bind(shape.declaration())
+    .execute(&mut *tx)
+    .await?;
+    let mut changes = Changes::new(account);
+    if table == "extension_installs" {
+        changes.updated(CHANGED, row);
+    }
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(pool);
+    Ok(())
+}
+
+async fn delete_for_good(
+    pool: &PgPool,
+    (account, id): (Uuid, &str),
+    before: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    let gone = sqlx::query(
+        "DELETE FROM removed_collections WHERE account_id = $1 AND extension_id = $2 \
+         AND removed_at < $3",
+    )
+    .bind(account)
+    .bind(id)
+    .bind(before)
+    .execute(&mut *tx)
+    .await?;
+    // Put back since it was listed.
+    if gone.rows_affected() == 0 {
+        return Ok(());
+    }
+    for sql in [
+        "DELETE FROM taggings WHERE taggable_type = 'ExtensionRecord' AND taggable_id IN \
+         (SELECT id FROM extension_records WHERE account_id = $1 AND extension_id = $2)",
+        "DELETE FROM extension_records WHERE account_id = $1 AND extension_id = $2",
+        "DELETE FROM collection_keys WHERE account_id = $1 AND extension_id = $2",
+        "UPDATE changes SET title = NULL WHERE account_id = $1 AND extension_id = $2 \
+         AND title IS NOT NULL",
+    ] {
+        sqlx::query(sql)
+            .bind(account)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Takes the values of `fields`, or with `None` all that the collection held,
+/// out of the AI's earlier changes to it, their Undo included, and out of what
+/// finished runs were told. The answers themselves stay as they were given.
+async fn forget_kept(
+    pool: &PgPool,
+    (account, id, name): (Uuid, &str, &str),
+    fields: Option<&[String]>,
+) -> Result<(), ApiError> {
+    let tools = tools_of(id);
+    if let Some(fields) = fields {
+        forget_shown(pool, account, (id, name), fields).await?;
+        // An Undo that is still offered stays, without these fields.
+        sqlx::query(
+            "UPDATE ai_actions SET arguments = arguments - $3::text[], \
+             undo = CASE WHEN applied_at > $4 THEN \
+             (undo #- '{hidden}' #- '{payload}') || jsonb_strip_nulls(jsonb_build_object( \
+             'payload', (undo -> 'payload') - $3::text[], 'hidden', (undo -> 'hidden') - $3::text[])) \
+             END WHERE account_id = $1 AND starts_with(tool, $2) \
+             AND jsonb_typeof(arguments) = 'object' \
+             AND (arguments ?| $3::text[] OR undo -> 'payload' ?| $3::text[] \
+             OR undo -> 'hidden' ?| $3::text[])",
+        )
+        .bind(account)
+        .bind(&tools)
+        .bind(fields)
+        .bind(time::now() - super::ai::actions::UNDO_KEPT)
+        .execute(pool)
+        .await?;
+    } else {
+        sqlx::query(
+            "UPDATE ai_actions SET arguments = '{}', result = NULL, undo = NULL, \
+             summary = $3 || replace(substr(tool, length($2) + 1), '_', ' ') \
+             WHERE account_id = $1 AND starts_with(tool, $2)",
+        )
+        .bind(account)
+        .bind(&tools)
+        .bind(format!("{name}: "))
+        .execute(pool)
+        .await?;
+    }
+    let mut conn = pool.acquire().await?;
+    super::ai::corrections::forget_collection(&mut conn, account, (id, COLLECTION)).await?;
+    sqlx::query(&format!(
+        "UPDATE ai_runs SET {} WHERE account_id = $1 AND status <> 'running' \
+         AND transcript::text LIKE $2",
+        super::extension_encryptions::UNTOLD
+    ))
+    .bind(account)
+    .bind(format!("%{}%", super::pages::like_escape(&tools)))
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
 /// A time as a declaration keeps it. Texts of this form sort by time.
 fn stamp(at: NaiveDateTime) -> String {
-    at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
 }
 
 /// Takes the values of removed `fields` out of what the AI's earlier changes
@@ -460,7 +876,7 @@ fn stamp(at: NaiveDateTime) -> String {
 async fn forget_shown(
     pool: &PgPool,
     account: Uuid,
-    install: &Install,
+    (id, name): (&str, &str),
     fields: &[String],
 ) -> Result<(), ApiError> {
     if fields.is_empty() {
@@ -477,9 +893,9 @@ async fn forget_shown(
          AND (arguments ?| $3::text[] OR result -> 'data' ?| $3::text[])",
     )
     .bind(account)
-    .bind(tools_of(&install.extension_id))
+    .bind(tools_of(id))
     .bind(fields)
-    .bind(format!("{}: update", install.name))
+    .bind(format!("{name}: update"))
     .execute(pool)
     .await?;
     Ok(())
@@ -547,7 +963,7 @@ async fn settle_reach(
     conn: &mut PgConnection,
     state: &AppState,
     id: &str,
-    closed: &std::collections::HashSet<Uuid>,
+    closed: &HashSet<Uuid>,
     mut changes: Changes,
 ) -> Result<Events, ApiError> {
     let account = changes.account();

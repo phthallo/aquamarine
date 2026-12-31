@@ -3,7 +3,7 @@ use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 
 use super::mcp::{call_tool, structured};
-use super::{Case, case, crossed_on};
+use super::{Case, case, crossed_on, run_job};
 
 pub const CASES: &[Case] = &[
     case("collections/made-by-a-member", made_by_a_member),
@@ -11,6 +11,8 @@ pub const CASES: &[Case] = &[
     case("collections/removed-field-unseen", removed_field_unseen),
     case("collections/refused", refused),
     case("collections/deleted-with-workspace", deleted_with_workspace),
+    case("collections/type-of-5000-records", type_of_5000_records),
+    case("collections/gone-after-30-days", gone_after_30_days),
 ];
 
 /// "Lent books" with Book, Who has it and Back by, and the records `rows`.
@@ -256,4 +258,130 @@ fn deleted_with_workspace(env: &Env) -> Outcome {
         0 => Ok(()),
         _ => Err(format!("{left} rows are left")),
     }
+}
+
+/// A new type for a field of 5,000 records in one call, while another device
+/// that doesn't know of it yet writes to the field.
+fn type_of_5000_records(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = books(&ws, json!([["Dune", "Bob", "2027-01-31"]]))?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_records (account_id, extension_id, collection, data, created_at, updated_at) \
+             SELECT account_id, extension_id, collection, data, created_at, updated_at \
+             FROM extension_records, generate_series(2, 5000) WHERE extension_id = $1",
+        )
+        .bind(id.clone()),
+    )?;
+    let path = format!("/collections/{id}");
+    let list = records(&id);
+    let first = ws.get(&format!("{list}?limit=1"))?;
+    let record = format!("{list}/{}", first.at("/0/id").as_str().unwrap_or_default());
+    let number = json!({ "change": [{ "field": "back_by", "type": "text" }] });
+    let started = std::time::Instant::now();
+    let (typed, wrote) = std::thread::scope(|scope| {
+        let typed = scope.spawn(|| ws.patch(&path, number));
+        let wrote = ws.patch(&record, json!({ "data": { "back_by": "2027-02-01" } }));
+        (typed.join(), wrote)
+    });
+    let took = started.elapsed();
+    typed
+        .map_err(|_| "the request panicked".to_string())??
+        .ok()?;
+    wrote?.ok()?;
+    if took.as_secs() >= 5 {
+        return Err(format!("5,000 records took {took:?}"));
+    }
+    ws.get(&record)?.same(
+        "/data",
+        json!({ "title": "Dune", "who_has_it": "Bob", "back_by_2": "2027-02-01" }),
+    )?;
+    // The others didn't move to the top of what changed last.
+    let rest = ws.get(&format!("{list}?limit=1&offset=4999"))?;
+    rest.same("/0/data/back_by_2", json!("2027-01-31"))?;
+    rest.same("/0/updated_at", first.at("/0/updated_at").clone())?;
+    // As a number, no date fits, which the server says before it is done.
+    let number = json!({ "change": [{ "field": "back_by_2", "type": "number" }], "dry": true });
+    ws.patch(&path, number)?.same(
+        "",
+        json!({ "values": 5000, "titles": ["Dune", "Dune", "Dune"] }),
+    )?;
+    ws.patch(&path, json!({ "restore": ["back_by"] }))?
+        .same("/order", json!(["title", "who_has_it", "back_by"]))?;
+    ws.get(&record)?.same("/data/back_by", json!("2027-02-01"))
+}
+
+fn gone_after_30_days(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let kept = books(&ws, json!([["Dune", "Zebediah", "2027-01-31"]]))?;
+    let deleted = books(&ws, json!([["Emma"]]))?;
+    let path = format!("/collections/{kept}");
+    let record = ws.get(&records(&kept))?.at("/0/id").clone();
+    let edit = json!({ "id": record, "who_has_it": "Zebedee" });
+    structured(&call_tool(&ws, &tool(&kept, "update"), edit)?)?;
+    ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
+    ws.patch(&path, json!({ "remove": ["back_by"] }))?.ok()?;
+    ws.delete(&format!("/collections/{deleted}"))?.status(204)?;
+    let age = |days: i32| {
+        env.exec(
+            sqlx::query(
+                "UPDATE extension_installs SET declaration = jsonb_set(declaration, \
+                 '{collections,records,removed,who_has_it,at}', to_jsonb(to_char(now() AT TIME ZONE 'UTC' \
+                 - make_interval(days => $2), 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))) WHERE extension_id = $1",
+            )
+            .bind(kept.clone())
+            .bind(days),
+        )?;
+        env.exec(
+            sqlx::query("UPDATE removed_collections SET removed_at = now() - make_interval(days => $2) WHERE extension_id = $1")
+                .bind(deleted.clone())
+                .bind(days),
+        )
+    };
+    let rows = || -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM extension_records WHERE extension_id = $1")
+                .bind(deleted.clone()),
+        )
+    };
+    age(29)?;
+    run_job(env, "SessionCleanupJob", json!({}))?;
+    if rows()? != 1 {
+        return Err("a collection went before its 30 days".into());
+    }
+    ws.patch(&path, json!({ "restore": ["who_has_it"] }))?
+        .ok()?;
+    ws.get(&records(&kept))?
+        .same("/0/data/who_has_it", json!("Zebedee"))?;
+    ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
+    age(31)?;
+    run_job(env, "SessionCleanupJob", json!({}))?;
+    if rows()? != 0 {
+        return Err("the records of a deleted collection are left".into());
+    }
+    ws.post(&format!("/collections/{deleted}/restore"), json!({}))?
+        .status(404)?;
+    ws.patch(&path, json!({ "restore": ["who_has_it"] }))?
+        .refused(
+            422,
+            "This field of Lent books was removed more than 30 days ago, so it is gone",
+        )?;
+    let actions: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COALESCE(string_agg(a::text, ''), '') FROM ai_actions a WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    if actions.is_empty() || actions.contains("Zebed") {
+        return Err(format!("the AI's earlier change keeps: {actions}"));
+    }
+    // Another field of the same name starts empty, and the field that was
+    // removed later still comes back.
+    let again =
+        json!({ "add": [{ "name": "Who has it", "type": "person" }], "restore": ["back_by"] });
+    ws.patch(&path, again)?.ok()?;
+    ws.get(&records(&kept))?.same(
+        "/0/data",
+        json!({ "title": "Dune", "back_by": "2027-01-31" }),
+    )
 }
