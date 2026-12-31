@@ -1084,6 +1084,13 @@ export function runFrame(root, port, keys, own) {
     suggested.style([sheets[0], made(look.rows), ...sheets.slice(look.own ? 2 : 1)]);
   };
 
+  // The closest match within the view: the demo draws it in the app's own
+  // page, where an element around it can match too.
+  var inRoot = (el, selector) => {
+    var found = el.closest(selector);
+    return found && root.contains(found) ? found : null;
+  };
+
   // A render that lands while the person is typing, such as one after a
   // sync, keeps the field they are in and what they typed.
   var fieldInUse = () => {
@@ -1687,7 +1694,7 @@ export function runFrame(root, port, keys, own) {
   var pointed = "";
   // The buttons behind the app's menu last opened on a record.
   var menuItems = [];
-  var record = (el) => (el && el.closest && root.contains(el) ? el.closest("[data-record]") : null);
+  var record = (el) => (el && el.closest ? inRoot(el, "[data-record]") : null);
   var recordLabel = (el) => (el.querySelector("strong, h1, h2, h3, td")?.textContent || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
   var point = (el) => {
     var ref = el?.dataset.record || "";
@@ -1723,7 +1730,7 @@ export function runFrame(root, port, keys, own) {
   });
   root.addEventListener("click", (e) => {
     var target = e.target;
-    var ask = target.closest("[data-ask]");
+    var ask = inRoot(target, "[data-ask]");
     if (ask) {
       e.preventDefault();
       ask.closest("details")?.removeAttribute("open");
@@ -1731,29 +1738,29 @@ export function runFrame(root, port, keys, own) {
       if (about) port.post({ t: "ask", ref: about.dataset.record, label: recordLabel(about) });
       return;
     }
-    var tag = target.closest("button[data-tag]");
+    var tag = inRoot(target, "button[data-tag]");
     if (tag) { e.preventDefault(); port.post({ t: "tag", name: tag.dataset.tag || "" }); return; }
-    var retry = target.closest("[data-autosave-retry]");
+    var retry = inRoot(target, "[data-autosave-retry]");
     if (retry) { e.preventDefault(); autosave(retry.dataset.autosaveRetry, true); return; }
-    var go = target.closest("[data-go]");
+    var go = inRoot(target, "[data-go]");
     if (go) {
       e.preventDefault();
       leaveFor(go, false);
       return;
     }
-    var ref = target.closest("[data-ref]");
+    var ref = inRoot(target, "[data-ref]");
     if (ref) { e.preventDefault(); port.post({ t: "ref", ref: ref.dataset.ref || "" }); return; }
-    var note = target.closest("[data-note]");
+    var note = inRoot(target, "[data-note]");
     if (note) { e.preventDefault(); port.post({ t: "note", id: note.dataset.note || "" }); return; }
-    var url = target.closest("[data-url]");
+    var url = inRoot(target, "[data-url]");
     if (url) { e.preventDefault(); port.post({ t: "url", url: url.dataset.url || "" }); return; }
-    var command = target.closest("[data-command]");
+    var command = inRoot(target, "[data-command]");
     if (command) { e.preventDefault(); port.post({ t: "command", name: command.dataset.command }); return; }
-    var exporting = target.closest("[data-export]");
+    var exporting = inRoot(target, "[data-export]");
     if (exporting) { e.preventDefault(); port.post({ t: "export", collection: exporting.dataset.export || "" }); return; }
-    var link = target.closest("a");
+    var link = inRoot(target, "a");
     if (link) { e.preventDefault(); port.post({ t: "url", url: link.getAttribute("href") || "" }); return; }
-    var button = target.closest("button[data-action]");
+    var button = inRoot(target, "button[data-action]");
     // A submit button inside a form reaches the view through the submit event.
     if (button && !submits(button)) {
       e.preventDefault();
