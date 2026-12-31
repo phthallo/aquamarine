@@ -8,6 +8,7 @@ import { fmtDayLabel, fmtDayMonth, fmtFullDate, fmtTime, isoDate, noteTitle } fr
 import { coreSuggestions, LINK_KINDS, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
 import { tagName } from "../collection_keys";
 import { markSummary, writerName, type MarksPage } from "../editor/marks";
+import "../styles/later/extension.css";
 
 export const PAGE_ID = /^[\w-]+$/;
 const RECORD_REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;

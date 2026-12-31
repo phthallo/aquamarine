@@ -21,6 +21,7 @@ import { themeLook } from "../theme";
 import { COLOR_MIX, withoutColorMix } from "../color_mix_fallback";
 import { NARROW } from "../ui/responsive";
 import { inFrameField } from "../keys";
+import "../styles/later/extension.css";
 
 // A "card" is a widget on a Today card, which has no height of its own and
 // grows to its content like a view.
@@ -440,7 +441,7 @@ function reveal(el: HTMLElement, top: number, bottom: number, label: number, sti
   else window.scrollBy(0, by);
 }
 if (typeof window !== "undefined") {
-  // A form page keeps its Save in view (extensions.css .ext-form-head).
+  // A form page keeps its Save in view (later/extension.css .ext-form-head).
   window.addEventListener("scroll", (e) => {
     const scroller = e.target instanceof HTMLElement ? e.target : null;
     for (const frame of live) {

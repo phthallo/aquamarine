@@ -15,6 +15,7 @@ import { hostFor, manifestChanges, type ExtensionHost, type ExtensionState } fro
 import { chosenOption, effectiveScopes, narrowScope, type IndexEntry, type Manifest } from "../../extensions/manifest";
 import { checkFields } from "../../ui/check_fields";
 import { Facts } from "~/ui/facts";
+import "../../styles/later/extension.css";
 
 // Scopes that reach beyond the family name suggests.
 const LABELS: Record<string, string> = {

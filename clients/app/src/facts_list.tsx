@@ -9,6 +9,7 @@ import { attempt, undoNote } from "./notify";
 import type { Node } from "./extensions/app_parts";
 import type { Store } from "./store";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import "./styles/later/extension.css";
 
 interface Fact {
   key: string; relation: string; value: string; quote: string; said_on: string;

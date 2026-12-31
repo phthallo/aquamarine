@@ -12,6 +12,7 @@ import { dayLabel, fmtDay, fmtTime } from "../../format";
 import { dayOf } from "../../zone";
 import { LEVEL_NOTES, levelName, LEVELS, type Level } from "../../workflow_levels";
 import type { useLoad } from "../settings/row";
+import "../../styles/later/extension.css";
 
 export type Loaded<T> = ReturnType<typeof useLoad<T>>;
 

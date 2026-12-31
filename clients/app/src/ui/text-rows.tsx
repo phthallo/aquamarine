@@ -4,6 +4,7 @@ import { Plus, X } from "lucide-solid"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
 import { focusAddedRow, focusAfterRemove } from "~/ui/repeat_rows"
+import "../styles/later/extension.css"
 
 type TextRowsProps = {
   id: string
