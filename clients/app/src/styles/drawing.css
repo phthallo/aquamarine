@@ -64,6 +64,20 @@
 .graph-steps { display: flex; align-items: center; gap: 4px; }
 .graph-steps output { min-width: 5em; text-align: center; }
 
+/* The labels have one column, as wide as the longest up to 40%. */
+.ai-drawing .entries { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 8px 14px; margin: 8px 0 0; padding: 0; list-style: none; }
+.entries li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+.entries b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.entries[data-kind="steps"] li:last-child span { font-weight: 600; }
+
+.comparison-scroll { margin-top: 8px; overflow-x: auto; }
+.ai-drawing .comparison { display: table; width: 100%; max-width: none; margin: 0; border-collapse: collapse; border-radius: 0; background: none; font-size: var(--text-sm); }
+.ai-drawing .comparison-scroll .comparison :is(th, td) { min-width: 6.5em; padding: 7px 12px 7px 0; border: 0; text-align: start; vertical-align: top; font-weight: 400; }
+.ai-drawing .comparison-scroll .comparison thead th { font-weight: 600; }
+.ai-drawing .comparison-scroll .comparison tbody :is(th, td) { border-top: 1px solid var(--line); }
+.ai-drawing .comparison-scroll .comparison tbody th { min-width: 5em; color: var(--ink-3); }
+:root[data-eink="on"] .ai-drawing .comparison-scroll .comparison tbody :is(th, td) { border-top-color: #000; }
+
 .quiz { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; }
 .quiz-count { font-size: var(--text-xs); color: var(--ink-3); }
 .quiz-question { font-weight: 600; }
