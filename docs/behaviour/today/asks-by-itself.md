@@ -62,7 +62,7 @@ A birthday on its day also sends [a notification](../shell/notifications.md), "M
 |---|---|
 | "Use AI" off, a local model, or an AI limit used up | The fixed words. A year and a month have no answers to press, only "Reply". |
 | Workspace with more members | Each member has their own cards, limit and switches. |
-| Any end-to-end encrypted collection | The server can't look, so the app does while it is open, with the same rules and the same limit. No model is asked. No notification is sent. |
+| Any end-to-end encrypted collection | The server can't look, so the app does while it is open, with the same rules and the same limit, at any hour and also in a member's first 24 hours. What asks by itself besides these cards always leaves one place a day free. No model is asked. No notification is sent. |
 | A device without the key | It looks for nothing and shows none of these cards. |
 
 > Technical note: such a device sends the server only a key such as `birthday:<record id>:2027`, and draws the card itself. Another device finds the same moment and draws the same card.
