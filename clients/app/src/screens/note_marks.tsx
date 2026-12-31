@@ -6,7 +6,9 @@ import { Button } from "~/ui/button";
 import { safeEdges } from "~/ui/safe_edges";
 import { Sheet } from "~/ui/sheet";
 import type { Store } from "../store";
-import { notice, noticePartly } from "../notify";
+import { notice } from "../notify";
+import { decideChanges, FAILED, tellDecided, type Decided } from "../mark_decisions";
+import { fitOf, stands } from "../editor/note_edit";
 import type { AiAction } from "../types";
 import { dayLabel, fmtTime } from "../format";
 import { dayOf } from "../zone";
@@ -33,9 +35,6 @@ const POP_GAP = 12;
 const POP_WIDTH = 248;
 const FLASH_MS = 1200;
 const SETTLE_MS = 400;
-// BATCH_LIMIT in routes/ai/actions.rs.
-const BATCH = 100;
-const FAILED = "That didn't work. Try again.";
 
 // A change and the blocks it touched, first to last.
 interface Entry { mark: Mark; blocks: number[] }
@@ -92,11 +91,15 @@ export default function NoteMarks(props: {
   slot: HTMLElement | undefined;
   onSeen: () => void;
   onChanged: () => void;
+  // The member started an agent on the note here, so its changes show as they land.
+  watching?: boolean | undefined;
 }) {
   // The body as typed, read again once typing pauses: each read diffs every
   // change's blocks.
   const [body, setBody] = createSignal(props.body);
-  createEffect(on(() => props.body, (next) => {
+  createEffect(on([() => props.body, () => props.page], ([next, page], before) => {
+    // At once for a new list of changes, and for a line that an agent just put in.
+    if (page !== before?.[1] || page.marks.some((m) => m.edit && m.kind === "change" && stands(m, next) && !stands(m, body()))) { setBody(next); return; }
     const timer = setTimeout(() => setBody(next), SETTLE_MS);
     onCleanup(() => clearTimeout(timer));
   }, { defer: true }));
@@ -106,9 +109,11 @@ export default function NoteMarks(props: {
   const [sheet, setSheet] = createSignal(false);
   // The blocks of the change whose row was tapped.
   const [flash, setFlash] = createSignal<number[] | null>(null);
+  // A line that waits goes once the member's own words no longer fit in it.
+  const listed = createMemo(() => props.page.marks.filter((m) => !(m.edit && waits(m)) || fitOf(m, body()).kind !== "gone"));
   // A change has no block until its texts are here, and none is looked for
   // while the changes don't show, since that compares the note's texts.
-  const blocks = createMemo(() => markBlocks(body(), props.texts && (all() || sheet() || flash()) ? props.page.marks : props.page.marks.filter((m) => m.kind === "suggestion")));
+  const blocks = createMemo(() => markBlocks(body(), all() || sheet() || flash() ? listed().filter((m) => props.texts || m.edit || m.kind === "suggestion") : listed().filter((m) => m.kind === "suggestion")));
   const texts = createMemo(() => shownBlocks(body()));
   const [layout, setLayout] = createSignal<Layout>({ wide: false, placed: [], clip: null }, { equals: sameLayout });
   const [hovered, setHovered] = createSignal<Element | null>(null);
@@ -372,6 +377,12 @@ export default function NoteMarks(props: {
       if (focus) sheetEl()?.focus();
     } else if (all()) openAt(Math.max(0, steps().findIndex((e) => unseen(e.mark))), focus);
   };
+  // Every change shows from the first one that lands, unless the member hid them.
+  createEffect(on(() => !!props.watching && layout().wide && props.page.marks.some((m) => m.edit && m.kind === "change"), (now, before) => {
+    if (!now || before || all()) return;
+    setAll(true);
+    if (!props.texts && props.page.marks.some((m) => m.kind === "change" && !m.edit)) void props.loadTexts().catch(() => {});
+  }));
   // The reading view's text takes no focus of its own.
   const focusText = () => {
     const text = textOf(props.root) as HTMLElement | null;
@@ -383,34 +394,30 @@ export default function NoteMarks(props: {
     if (busy() || !marks.length) return;
     const popover = inMarks(document.activeElement), listed = inSheet(document.activeElement);
     setBusy(true);
-    let done = 0, answered = false, error: string | null = null;
-    const now: AiAction[] = [];
+    // Where notes are end-to-end encrypted this app writes the note itself.
+    const own = decision === "accept" ? marks.map((m) => ({ ...m, created_at: m.at }) as unknown as AiAction) : [];
+    let decided: Decided = { now: [], done: 0, answered: false, error: null };
     try {
-      // Where notes are end-to-end encrypted this app writes the note itself.
-      const own = decision === "accept" ? marks.map((m) => ({ ...m, created_at: m.at }) as unknown as AiAction) : [];
       if (own.length && await props.store.sealsNoteOf(own[0])) {
         for (const action of own) {
-          now.push(await props.store.ai.accept(action));
+          decided.now.push(await props.store.ai.accept(action));
           accepted.add(action.id);
-          answered = true;
-          done++;
+          decided.answered = true;
+          decided.done++;
         }
-      } else for (let i = 0; i < marks.length; i += BATCH) {
-        const { results } = await props.store.api.post<{ results: { id: string; status: number; error?: string; action?: AiAction }[] }>("/ai/actions/batch", {
-          ids: marks.slice(i, i + BATCH).map((m) => m.id), decision, together: decision === "undo"
-        });
-        answered = true;
-        now.push(...results.flatMap((r) => r.action ?? []));
-        const failed = results.filter((r) => r.status >= 400);
-        done += results.length - failed.length;
-        if (decision === "accept") for (const r of results) if (r.status < 400) accepted.add(r.id);
-        if (failed.length) error ??= failed[0].error || FAILED;
+      } else {
+        // Words the member wrote after a line stay in the agent's version of it.
+        for (const m of decision === "accept" ? marks : []) {
+          const fit = m.edit ? fitOf(m, props.body) : null;
+          if (fit?.kind === "written") await props.store.api.patch(`/ai/actions/${m.id}`, { arguments: fit.arguments });
+        }
+        decided = await decideChanges(props.store, marks.map((m) => m.id), decision, (id) => { if (decision === "accept") accepted.add(id); });
       }
     } catch (e) {
-      error = (e as Error).message || FAILED;
+      decided.error = (e as Error).message || FAILED;
     }
-    if (error != null) notice({ kind: "failed", text: marks.length > 1 && done ? `${done} of ${marks.length} changes undone. ${error}` : error });
-    else if (!noticePartly(now)) notice({ text: decision === "undo" ? (marks.length === 1 ? "Undone" : `Undid ${marks.length} changes`) : decision === "accept" ? suggestionActions(marks[0]).accepted : suggestionActions(marks[0]).skipped });
+    const { answered, done } = decided;
+    tellDecided(decided, marks.length, decision === "accept" ? suggestionActions(marks[0]).accepted : decision === "skip" ? suggestionActions(marks[0]).skipped : undefined);
     if (answered) void props.store.sync();
     if (!live) return;
     setBusy(false);
@@ -447,6 +454,15 @@ export default function NoteMarks(props: {
     // No room in the margin: under the block, so the block stays readable.
     if (x + POP_WIDTH > innerWidth - 8 - right) { x = Math.max(8, spot.x + 12 - POP_WIDTH); y = spot.rect.bottom + 6; }
     return { x: Math.round(x), y: Math.round(Math.min(Math.max(8, y), innerHeight - h - 8 - bottom)) };
+  };
+
+  // What the change's first block said before it; none for a block it added.
+  const earlier = (e: Entry) => (e.mark.kind === "change" ? blocks()[e.blocks[0]]?.was.get(e.mark) : undefined) || null;
+  const editedSince = (m: Mark) => !!m.edit && m.kind === "change" && !stands(m, body());
+  // The line a waiting change would leave, with the member's words since.
+  const proposes = (m: Mark) => {
+    const fit = m.edit && waits(m) ? fitOf(m, body()) : null;
+    return suggestionWhat(fit?.kind === "written" ? { ...m, arguments: fit.arguments } : m);
   };
 
   const where = (e: Entry) => {
@@ -534,7 +550,10 @@ export default function NoteMarks(props: {
                 <span class="mark-pop-time">{when(entry().mark.at)}</span>
               </div>
               <Show when={suggestionReason(entry().mark)}>{(reason) => <p class="mark-pop-why">{reason()}</p>}</Show>
-              <Show when={drafted(entry().mark)} fallback={<p class="mark-pop-what">{suggestionWhat(entry().mark)}</p>}>
+              <Show when={drafted(entry().mark)} fallback={<>
+                <Show when={!entry().mark.edit || entry().mark.kind !== "change" || !earlier(entry())}><p class="mark-pop-what">{proposes(entry().mark)}</p></Show>
+                <Show when={earlier(entry())}>{(was) => <p class="mark-pop-what"><del>{was()}</del></p>}</Show>
+              </>}>
                 {(text) => (
                   <DraftCard class="mark-pop-draft" title={text().split("\n")[0]} preview={text().split("\n").slice(1).join(" ").trim() || undefined}
                     keepLabel={suggestionActions(entry().mark).accept} disabled={busy()}
@@ -547,7 +566,9 @@ export default function NoteMarks(props: {
                   <Button size="sm" variant="outline" disabled={busy()} onClick={() => void decide([entry().mark], "accept")}>{suggestionActions(entry().mark).accept}</Button>
                   <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void decide([entry().mark], "skip")}>{suggestionActions(entry().mark).skip}</Button>
                 </>}>
-                  <Button size="sm" variant="outline" disabled={busy() || entry().mark.status !== "applied"} onClick={() => void decide(withDependents(entry().mark), "undo")}>Undo</Button>
+                  <Show when={!editedSince(entry().mark)} fallback={<span class="mark-pop-since">You edited this since</span>}>
+                    <Button size="sm" variant="outline" disabled={busy() || entry().mark.status !== "applied"} onClick={() => void decide(withDependents(entry().mark), "undo")}>Undo</Button>
+                  </Show>
                 </Show>
                 </Show>
                 <Show when={steps().length > 1}>
@@ -572,10 +593,12 @@ export default function NoteMarks(props: {
                 <span class="marks-row-text">
                   <span><strong>{writerName(e.mark)}</strong> {suggestionReason(e.mark) ?? markSummary(e.mark)}</span>
                   <span class="marks-row-where">{where(e)}</span>
+                  <Show when={earlier(e)}>{(was) => <del class="marks-row-was">{was()}</del>}</Show>
                 </span>
               </button>
               {/* A phone has no margin, so each one is decided here. */}
-              <Show when={e.mark.status === "applied"}>
+              <Show when={e.mark.status === "applied" && editedSince(e.mark)}><span class="mark-pop-since">You edited this since</span></Show>
+              <Show when={e.mark.status === "applied" && !editedSince(e.mark)}>
                 <Button size="sm" variant="ghost" aria-label={`Undo: ${markSummary(e.mark)}`} disabled={busy()} onClick={() => void decide(withDependents(e.mark), "undo")}>Undo</Button>
               </Show>
               <Show when={waits(e.mark)}>
