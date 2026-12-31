@@ -1217,9 +1217,13 @@ export function runFrame(root, port, keys, own) {
   // Sends an action under its own number, which the app's "idle" or "done"
   // for it carries back.
   var acts = 0;
+  // A form was sent, or a control in it pressed, by the click whose render is
+  // still held: that render is the answer, with what was sent and any errors.
+  var answers = false;
   var act = (m) => {
     // Older than the action, whose answer draws the page.
     if (held) dropHeld();
+    if (releasing !== null && (m.form || m.inside) && !m.quiet) answers = true;
     port.post({ t: "act", n: ++acts, ...m });
     return acts;
   };
@@ -1354,9 +1358,12 @@ export function runFrame(root, port, keys, own) {
     releasing = null;
     // The app has to know of a changed form before "undrawn".
     report();
+    var answer = answers;
+    answers = false;
     if (!held) return;
+    if (answer) draw(held);
     // The render is older than what the click changed.
-    if (changedForm() || inGuarded()) dropHeld();
+    else if (changedForm() || inGuarded()) dropHeld();
     // An open menu would close, so the render waits until it does (`report`).
     else if (!layerOpen()) draw(held);
   };

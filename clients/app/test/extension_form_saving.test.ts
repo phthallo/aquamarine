@@ -62,6 +62,37 @@ describe("extension form submit", () => {
     expect(document.activeElement).toBe(find("[name=title]"));
   });
 
+  it("shows why a save was refused when the answer comes before the press has ended, in a page that sits in one of the app's own records", async () => {
+    const frame = inlineFrame("view");
+    // As the demo does, where the app names the record on what holds the view.
+    const app = document.createElement("div");
+    app.dataset.ref = "record:recipes/recipes/r1";
+    app.append(frame.el);
+    document.body.append(app);
+    onTestFinished(() => { frame.destroy(); app.remove(); });
+    const refs: string[] = [], acts: string[] = [];
+    const draw = (error: string) => frame.post({ t: "render", html: `<button type="button" data-action="more">More</button><form data-action="save" data-guard><label class="ext-field"><input type="text" name="title" value="">${error}</label><button type="submit">Save</button></form>` });
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], ref: (id) => refs.push(id), act: (action) => {
+      acts.push(action);
+      draw(`<small class="ext-field-error">Give it a method.</small>`);
+    } });
+    draw("");
+    await settle();
+    const save = () => frame.el.querySelector<HTMLButtonElement>("[type=submit]")!;
+    const input = frame.el.querySelector("input")!;
+    input.value = "Soup";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    save().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    save().dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    save().click();
+    await settle();
+    await settle();
+    expect([save().textContent, frame.el.querySelector(".ext-field-error")?.textContent]).toEqual(["Save", "Give it a method."]);
+    frame.el.querySelector<HTMLElement>("[data-action=more]")!.click();
+    await settle();
+    expect([acts, refs]).toEqual([["save", "more"], []]);
+  });
+
   it("puts focus on the field of a row just added, and after a remove on the next row's button or the one that adds", async () => {
     const frame = inlineFrame("view");
     document.body.append(frame.el);
