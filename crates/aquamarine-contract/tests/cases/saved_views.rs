@@ -239,6 +239,25 @@ fn undo_keeps_later_changes(env: &Env) -> Outcome {
     if views(&ws)?["a"]["kind"] != "gallery" {
         return Err("undo lost the later change".into());
     }
+    // An events view keeps a tag only, so another filter must not take it away.
+    let mut events = view("Calls");
+    events["source"] = json!({ "kind": "events" });
+    events["tag"] = json!("calls");
+    change(&ws, json!({ "e": events }))?;
+    let shown = json!({ "id": "e", "name": "Calls", "source": "events", "kind": "table" });
+    let mut context = sent(Some(shown));
+    context["views"]["sources"] = json!([{
+        "key": "events", "told": true,
+        "fields": [{ "id": "all_day", "type": "boolean", "for": ["group"] }],
+    }]);
+    let args = json!({ "name": "All day", "filter": { "all_day": "true" } });
+    let body = json!({ "prompt": "only all day events in this view", "context": context });
+    let run = services.ask(&ws, body, vec![call("views_update", args)])?;
+    decide(&ws, &proposal(&ws, &run)?, "apply")?.ok()?;
+    let now = views(&ws)?;
+    if now["e"]["name"] != "All day" || now["e"]["tag"] != "calls" {
+        return Err(format!("the tag went: {now}"));
+    }
     change(&ws, json!({ "a": null }))?;
     let gone = json!({ "prompt": "smaller", "context": open(&layout) });
     let run = services.ask(

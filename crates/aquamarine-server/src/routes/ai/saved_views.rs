@@ -327,8 +327,8 @@ pub(super) async fn check(
         }
     }
     if let Some(filter) = sent.get("filter").and_then(Value::as_object) {
-        let of_tasks = source["key"] == "tasks";
-        let kept = filtered(conn, account, (of_tasks, prompt), &fields, filter, &mut left).await?;
+        let key = params::to_s(&source["key"]);
+        let kept = filtered(conn, account, (&key, prompt), &fields, filter, &mut left).await?;
         if !kept.is_empty() {
             args.insert("filter".into(), Value::Object(kept));
         }
@@ -515,18 +515,19 @@ fn parts_of(
     out
 }
 
-/// The filter a member could set in the app: for tasks the task filter, else
-/// a tag that exists and a choice that a field offers. The map is stored in
-/// plain, so where notes are end-to-end encrypted a task filter's text must be
-/// words of the member's own message.
+/// The filter a member could set in the app: for tasks the task filter, for
+/// events a tag, else a tag that exists and a choice that a field offers. The
+/// map is stored in plain, so where notes are end-to-end encrypted a task
+/// filter's text must be words of the member's own message.
 async fn filtered(
     conn: &mut PgConnection,
     account: Uuid,
-    (of_tasks, prompt): (bool, &str),
+    (source, prompt): (&str, &str),
     fields: &Fields,
     sent: &Map<String, Value>,
     left: &mut Vec<String>,
 ) -> Result<Map<String, Value>, ApiError> {
+    let of_tasks = source == "tasks";
     let mut kept = Map::new();
     for (key, value) in sent {
         let value: String = params::to_s(value)
@@ -553,6 +554,8 @@ async fn filtered(
                 .await?)
         };
         let fits = match key.as_str() {
+            // An events view keeps nothing else (`placed`).
+            _ if source == "events" && key != "tag" => false,
             // An empty value takes the filter off.
             _ if value.is_empty() && of_tasks => preferences::filters_tasks(key),
             _ if value.is_empty() => key == "tag" || fields.find(key).is_some(),
