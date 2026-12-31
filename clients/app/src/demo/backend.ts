@@ -68,6 +68,12 @@ interface DemoState {
   epoch: string;
 }
 
+// The server's defaults for Settings, Workday (preferences.rs).
+const WORKDAY = {
+  work_start: "09:00", work_end: "17:00", work_days: ["monday", "tuesday", "wednesday", "thursday", "friday"],
+  focus_minutes: 25, default_task_minutes: 30, focus_floor_hours: 6, ask_task_actuals: true
+};
+
 const now = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
 const json = (body: unknown, status = 200) =>
@@ -118,7 +124,7 @@ export function seededState(today: Date, zone: string): DemoState {
   const state: DemoState = {
     version: VERSION, day: ymd(today), cursor: 1, changes: [], tasks: [], projects: [], pages: [], events: [], focus: [], workflows: [], runs: [], channels: {}, claims: [], receipts: [], actions: [], undo: {},
     // The host turns off an extension that has no approval here.
-    preferences: { timezone: zone, time_format: "24h", theme: "system", start_page: "today", extensions: Object.fromEntries(DEMO_EXTENSIONS.map((name) => [name, { scopes: [], source: "official" }])) },
+    preferences: { ...WORKDAY, timezone: zone, time_format: "24h", theme: "system", start_page: "today", extensions: Object.fromEntries(DEMO_EXTENSIONS.map((name) => [name, { scopes: [], source: "official" }])) },
     writes: 0, epoch: id()
   };
   state.pages.push(pageRow({ title: "Start here", icon: "🌊", body: "Pages hold notes. Link one with [[double brackets]], tag it by typing # before a word.\n\n- Tasks live in Lists until you plan them onto a day.\n- Press ? anywhere for the keyboard shortcuts.\n" }));
@@ -192,7 +198,7 @@ export class DemoBackend extends EventTarget {
     this.storage = storage;
     let kept: DemoState | null = null;
     try { kept = JSON.parse(storage.getItem(STATE_KEY) || "null"); } catch { /* starts over */ }
-    if (kept?.version === VERSION) this.state = kept;
+    if (kept?.version === VERSION) this.state = { ...kept, preferences: { ...WORKDAY, ...kept.preferences } };
     else {
       if (kept) storage.clear();
       this.state = seededState(today, zone);
