@@ -1169,7 +1169,7 @@ export function Shell(props: { store: Store }) {
   onCleanup(() => document.removeEventListener("visibilitychange", checkVersion));
 
   const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
-  const SCREEN_ALIASES: Record<string, string[]> = { workflows: ["weekly summary", "every monday", "repeat", "automation"] };
+  const SCREEN_ALIASES: Record<string, string[]> = { workflows: ["weekly summary", "every monday", "repeat", "automation", "automate", "schedule"] };
   const SETTINGS_ALIASES: Record<string, string[]> = { Data: ["export", "import", "backup", "download"] };
   const THEMES: [string, string, Icon, string[]][] = [
     ["light", "Light theme", Sun, ["light mode"]],
