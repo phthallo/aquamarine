@@ -38,6 +38,9 @@
 .reply-field { field-sizing: content; max-height: 50vh; }
 .reply-on-task .reply-field { min-height: 0; }
 .te-main > .reply-on-task { margin: 0 32px 8px 36px; }
+/* In line with the notes under it. */
+.te-main > .reply-on-task > :is(.reply-draft, .reply-field, .reply-foot, .reply-status) { margin-left: -28px; }
+.te-main > .reply-on-task > .reply-field { width: calc(100% + 28px); }
 @media (pointer: coarse) {
   .reply-card [data-variant="link"], .needs-done [data-variant="link"] { min-height: 44px; }
   .reply-card .reply-more { margin-block: -8px; }
