@@ -2660,13 +2660,21 @@ export class ExtensionHost extends EventTarget {
   }
 
   private adoptTask(task: Task) {
-    this.store.tasks.set(task.id, task);
+    // Subtasks stay out of the task lists, as in the store, and in their
+    // parent's list when this device has it whole.
+    if (task.parent_id == null) this.store.tasks.set(task.id, task);
+    else {
+      const list = this.store.subtasks.get(task.parent_id);
+      if (list) this.store.subtasks.set(task.parent_id, list.some((t) => t.id === task.id) ? list.map((t) => (t.id === task.id ? task : t)) : [...list, task]);
+    }
     this.store.changed();
     return task;
   }
 
   private dropTask(taskId: string) {
     this.store.tasks.delete(taskId);
+    this.store.subtasks.delete(taskId);
+    for (const [parent, list] of this.store.subtasks) if (list.some((t) => t.id === taskId)) this.store.subtasks.set(parent, list.filter((t) => t.id !== taskId));
     this.store.changed();
     return null;
   }
@@ -3298,14 +3306,22 @@ const HANDLERS: Record<string, Handler> = {
     return task;
   },
   async "tasks.create"(ext, [attrs]) {
-    const a = taskAttrs(ext, pick(attrs, TASK_FIELDS, "task"));
+    const a = taskAttrs(ext, pick(attrs, [...TASK_FIELDS, "parent_id"], "task"));
     str(a.title, "title");
+    if (a.parent_id != null) a.parent_id = this.store.serverId(id(a.parent_id));
     // Picked here, so a create sent twice makes one task.
     const taskId = crypto.randomUUID();
     const now = new Date().toISOString();
     const task = await this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: taskId, op: "create", body: { ...a, id: taskId } },
-      () => ({ status: "inbox", position: 1e9, priority: 0, tags: [], created_at: now, updated_at: now, ...a, id: taskId, extension_id: ext.manifest.id } as unknown as Task));
+      () => {
+        // The server puts it under the top task and refuses a parent it doesn't have.
+        const parent = a.parent_id == null ? null : this.store.knownTask(a.parent_id);
+        if (parent === undefined) return undefined;
+        return { status: "inbox", position: 1e9, priority: 0, tags: [], created_at: now, updated_at: now, ...a, ...(parent && { parent_id: parent.parent_id ?? parent.id }), id: taskId, extension_id: ext.manifest.id } as unknown as Task;
+      });
     if (task) ext.tasksRead.set(task.id, task);
+    // A new task has no subtasks but those added from now on.
+    if (task && task.parent_id == null && !this.store.subtasks.has(task.id)) this.store.subtasks.set(task.id, []);
     return task;
   },
   async "tasks.update"(ext, [taskId, attrs]) {

@@ -222,19 +222,20 @@ function watchCharts(root) {
 // Overflow menus ---------------------------------------------------------------
 
 // A ui.overflowMenu "More" list is a <details>: it closes after a pick, on
-// Escape, and when focus leaves it.
+// Escape, and when focus leaves it. One that holds a form stays open while
+// its fields and buttons are used.
 function enhanceMenus(root) {
   root.querySelectorAll("details.ext-more").forEach((menu) => {
     var close = () => { menu.open = false; };
     menu.addEventListener("click", (e) => {
-      if (!e.target.closest(".ext-more-items button")) return;
+      if (!e.target.closest(".ext-more-items > button")) return;
       // Before it closes: the browser drops focus from a hidden item.
       if (menu.contains(menu.ownerDocument.activeElement)) menu.querySelector("summary").focus({ preventScroll: true });
       close();
     });
     // WebKit does not focus a clicked button: without this the press blurs the
     // menu, the focusout below closes it, and the click lands on nothing.
-    menu.querySelector(".ext-more-items")?.addEventListener("mousedown", (e) => e.preventDefault());
+    menu.querySelector(".ext-more-items")?.addEventListener("mousedown", (e) => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
     menu.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !menu.open) return;
       e.stopPropagation();
@@ -1674,7 +1675,10 @@ export function runFrame(root, port, keys, own) {
   function draw(m) {
     var path = typeof m.path === "string" ? m.path : null;
     var samePage = path === shownPath;
-    if (samePage && (pointerDown || (composing && fieldInUse()))) { held = m; return; }
+    // A form open in a menu would close and lose what was ticked, so only the
+    // answer to it is drawn before it closes.
+    var menuForm = !submitted && root.querySelector("details.ext-more[open] > .ext-more-items > form");
+    if (samePage && (pointerDown || menuForm || (composing && fieldInUse()))) { held = m; return; }
     composing = false;
     held = null;
     saving = null;

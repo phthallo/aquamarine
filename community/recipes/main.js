@@ -41,7 +41,20 @@ aquamarine.ui.style(`
 .recipe-step-text { margin: 0 0 6px; line-height: 1.5; }
 .recipe-table-wrap { overflow-x: auto; margin-top: 12px; }
 .recipe-ingredients h3 { margin: 14px 0 2px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
-.recipe-ingredients h2 + h3 { margin-top: 0; }
+.recipe-ingredients > .recipe-ingredients-head + h3 { margin-top: 0; }
+.recipe-ingredients-head { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.recipe-ingredients-head > h2 { margin: 0; }
+details.ext-more.recipe-list { position: static; display: block; margin-block: -6px; }
+.recipe-list > .ext-more-items { left: 0; right: 0; min-width: 264px; padding: 12px; }
+.recipe-ingredients:has(> .recipe-ingredients-head > .recipe-list[open]) { z-index: 1; }
+.recipe-list form { counter-reset: recipe-picked; }
+.recipe-list ul { max-height: 300px; margin: -3px; padding: 3px; overflow-y: auto; }
+.recipe-list .ext-check { display: flex; gap: 10px; min-height: 28px; color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
+.recipe-list .ext-check > span { min-width: 0; }
+.recipe-list li input:checked { counter-increment: recipe-picked; }
+.recipe-list form:has(li input:checked) .recipe-list-add::after { content: counter(recipe-picked); }
+.recipe-list-add { justify-content: center; gap: 4px; }
+:is([data-tile="compact"], [data-tile="medium"]) .recipe-list > .ext-more-items { left: auto; width: min(100%, 360px); }
 .recipe-legend { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--text-xs); color: var(--ink-3); }
 .recipe-name-row { align-items: flex-end; }
 .recipe-name-row > .ext-field { flex: 1 1 240px; }
@@ -161,6 +174,24 @@ function ingredientText(ing, scale) {
   return ing.note ? `${head}<span class="muted">, ${escape(ing.note)}</span>` : head;
 }
 
+// A line such as "For the icing:" that only heads the ones after it.
+const isHeading = (ing) => ing.amount == null && !ing.unit && /:\s*$/.test(ing.food);
+
+// "Add to a list" beside the Ingredients heading: a project and the
+// ingredients, all ticked. Each box sends its line as the page shows it, so
+// the subtasks have the amounts for the servings on the screen.
+function addToList(all, scale) {
+  const lines = all.filter((i) => !isHeading(i)).map((i) => {
+    const amount = i.amount == null ? "" : amountText(i.amount * scale);
+    return [amount, i.unit, i.food].filter(Boolean).join(" ") + (i.note ? `, ${i.note}` : "");
+  });
+  if (!lines.length) return "";
+  return `<details class="ext-more recipe-list"><summary class="btn-quiet small">Add to a list</summary><div class="ext-more-items"><form class="ext-form" data-action="list">` +
+    `<div class="ext-field"><span>Add to</span>${aquamarine.ui.recordPicker("project", [], { placeholder: "Choose a project", kinds: ["project"] })}</div>` +
+    `<ul class="ext-rows ext-rows-no-dividers" aria-label="Ingredients">${lines.map((line) => `<li><label class="ext-check"><input type="checkbox" name="line[]" value="${escape(line)}" checked><span>${escape(line)}</span></label></li>`).join("")}</ul>` +
+    `<button class="btn-primary recipe-list-add">Add</button></form></div></details>`;
+}
+
 function totalMinutes(d) {
   return (d.prep_minutes || 0) + (d.cook_minutes || 0) || (d.steps || []).reduce((sum, s) => sum + (s.minutes || 0), 0);
 }
@@ -251,7 +282,7 @@ function stepsView(recipe, scale) {
   const all = steps.flatMap((s) => s.ingredients || []);
   const groups = CATEGORIES.map(([id, label]) => [id, label, all.filter((i) => categoryOf(i) === id)]).filter(([, , items]) => items.length);
   const list = all.length
-    ? `<section class="recipe-ingredients"><h2 class="ext-subhead">Ingredients</h2>${(all.length > MANY ? groups : [["", "", all]]).map(([id, label, items]) =>
+    ? `<section class="recipe-ingredients"><div class="recipe-ingredients-head"><h2 class="ext-subhead">Ingredients</h2>${addToList(all, scale)}</div>${(all.length > MANY ? groups : [["", "", all]]).map(([id, label, items]) =>
         `${label ? `<h3 class="${dot(id)}">${escape(label)}</h3>` : ""}<ul class="ext-checklist recipe-checks">${items.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul>`).join("")}</section>`
     : "";
   const method = `<section class="recipe-method"><h2 class="ext-subhead">Method</h2><ol class="recipe-steps">${steps.map((step) => {
@@ -541,6 +572,7 @@ function compactUses(steps) {
   return out;
 }
 
+const PROJECT_REF = /^aquamarine\/project-/;
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 
 // Words that say how an ingredient is cut or sized, never which one it is.
@@ -769,6 +801,25 @@ aquamarine.views.register({
     const [id] = path.split("/");
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
+    if (name === "list") {
+      const lines = [data.line].flat().filter(Boolean);
+      const projects = [data.project].flat().filter(Boolean);
+      if (!lines.length) throw new Error("Choose an ingredient.");
+      // An app older than the picker's `kinds` offers every record.
+      if (projects.length > 1 || !projects.every((ref) => PROJECT_REF.test(ref))) throw new Error("Choose one project.");
+      const { data: recipe } = await aquamarine.records.get(COLLECTION, id);
+      const task = await aquamarine.tasks.create({ title: recipe.name, project_id: projects[0]?.replace(PROJECT_REF, "") }).catch((e) => {
+        throw e.message === "not found" ? new Error("This project was deleted.") : e;
+      });
+      const takeBack = () => aquamarine.tasks.delete(task.id);
+      try {
+        for (const title of lines) await aquamarine.tasks.create({ title, parent_id: task.id });
+      } catch (e) {
+        await takeBack().catch(() => {});
+        throw e;
+      }
+      return { toast: { text: `${lines.length} added to the list`, undo: undoToast(async () => { await takeBack(); }) } };
+    }
     if (name === "delete") {
       // From a list row's menu the recipe is the value, not the page.
       const target = String(data.value || id);
