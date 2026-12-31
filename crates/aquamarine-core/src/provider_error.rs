@@ -255,10 +255,8 @@ fn collect(value: &Value, texts: &mut Vec<String>) {
         Value::String(text) => texts.push(words(&untrusted::clean(text))),
         Value::Array(items) => items.iter().for_each(|item| collect(item, texts)),
         // Not a picture's bytes.
-        Value::Object(fields) => fields
-            .iter()
-            .filter(|(key, _)| !matches!(key.as_str(), "source" | "image_url"))
-            .for_each(|(_, field)| collect(field, texts)),
+        Value::Object(fields) if matches!(value["type"].as_str(), Some("image" | "image_url")) => {}
+        Value::Object(fields) => fields.values().for_each(|field| collect(field, texts)),
         _ => {}
     }
 }
