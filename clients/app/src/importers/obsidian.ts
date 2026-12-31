@@ -1,7 +1,9 @@
 // An Obsidian vault, or any folder of Markdown files: each .md file is a
 // note titled by its file name, in folders as its path; every other file is
-// an attachment. The text is kept exactly as written.
+// an attachment. The text is kept exactly as written, but for Markdown links
+// to files of the import (file_links.ts).
 import { MAX_NOTE_BYTES, clip, decodeText, extensionOf } from "./source";
+import { linkFiles } from "./file_links";
 import { emptyPreview, type Importer } from "./types";
 
 export const obsidian: Importer = {
@@ -22,6 +24,8 @@ export const obsidian: Importer = {
       if (!title) { preview.rejected.push({ path: file.path, reason: "no-title" }); continue; }
       preview.notes.push({ path: file.path, folders: segments.map((s) => clip(s)), title, body });
     }
+    const loose = new Set(source.files.filter((f) => f.loose).map((f) => f.path));
+    linkFiles(preview.notes, preview.attachments, loose, source.rejected.map((r) => r.path));
     return preview;
   }
 };

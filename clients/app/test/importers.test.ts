@@ -1,8 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { File as NodeFile } from "node:buffer";
 import { strToU8, zipSync } from "fflate";
 import { applyPlan, previewFiles, toChangeSet, undoApplied } from "../src/importers";
 import { Store } from "../src/store";
+import type { Attachment } from "../src/attachments";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { emptyPreview, type ImportPreview } from "../src/importers/types";
 import { plannedViews } from "../src/importers/blueprint_views";
@@ -188,6 +189,49 @@ describe("importers", () => {
     expect(note(p, "Wide").body).toBe("Café");
     expect(p.rejected).toEqual([{ path: "Notes/ .md", reason: "no-title" }, { path: "Notes/Broken.md", reason: "not-text" }]);
     expect(p.attachments.map((a) => a.path)).toEqual(["Notes/img.png"]);
+  });
+
+  // Pictures were lost when Markdown notes were brought in.
+  it("shows each note its own picture from the import, on a second import too, and leaves other links as written", async () => {
+    const png = (n: number) => new Uint8Array([137, 80, 78, 71, n]);
+    const asIs = "![w](https://x.test/fox.png) ![d](data:image/png;base64,AA) `![c](fox.png)` ![gone](gone.png) [other](Other.md)\n\n```\n![c](fox.png)\n```\n";
+    const vault = {
+      "vault/a/one.md": `![A fox](fox.png) and ![](<../pics/my cat.png> "Cat")\n${asIs}`,
+      "vault/b/two.md": "[![big](./FOX.png)](https://x.test) ![x](pics/my%20cat.png) [the brief](../brief%20\\(1\\).pdf)\n| ![A fox|80](../a/fox.png) | b |",
+      "vault/b/Other.md": "x",
+      "vault/a/fox.png": png(1), "vault/b/fox.png": png(2), "vault/pics/my cat.png": png(3), "vault/brief (1).pdf": png(4)
+    };
+    const server = fakeServer({ pages: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    // jsdom's File has no arrayBuffer().
+    vi.stubGlobal("File", NodeFile);
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const files: Attachment[] = [];
+    const add = vi.spyOn(store.attachments as unknown as { store(f: { id: string; file: File; name: string }): Promise<Attachment> }, "store").mockImplementation(async ({ id, file, name }) => {
+      const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      files.push({ id, name, content_type: file.type, size: file.size, sealed: false, sha256: Buffer.from(hash).toString("hex") });
+      return files.at(-1)!;
+    });
+    vi.spyOn(store.attachments, "load").mockResolvedValue();
+    const plan = async () => toChangeSet(await read([zip(vault)]), await store.importWorkspace());
+    const first = await plan();
+    expect(first.rejected).toEqual([{ path: "vault/a/gone.png", reason: "not-found" }]);
+    await applyPlan(store, first, first.rows.map((r) => r.id));
+    const body = (title: string) => [...store.pages.values()].find((p) => p.title === title)!.body;
+    expect(body("one")).toBe(`![[fox.png|A fox]] and ![[my cat.png]]\n${asIs}`);
+    expect(body("two")).toBe("[![[fox 1.png|big]]](https://x.test) ![[my cat.png|x]] [[brief (1).pdf|the brief]]\n| ![[fox.png\\|A fox\\|80]] | b |");
+    expect(await plan()).toMatchObject({ rows: [], unchanged: 3 });
+    expect(add).toHaveBeenCalledTimes(4);
+    store.stop();
+  });
+
+  it("finds a picture chosen beside single notes by its name, but not one that two folders have", async () => {
+    const picture = () => file("fox.png", new Uint8Array([1]));
+    const p = await read([file("a.md", "![f](pictures/fox.png)"), picture()]);
+    expect(note(p, "a")).toMatchObject({ links: [{ path: "fox.png" }] });
+    const two = await read([file("a.md", "![f](a/fox.png)"), file("b.md", "![f](b/fox.png)"), picture()]);
+    expect(two.notes.map((n) => [n.links, n.missing])).toEqual([[undefined, [{ path: "a/fox.png" }]], [undefined, [{ path: "b/fox.png" }]]]);
   });
 
   it("plans a note in a path with no page of its own as depending on every imported note above it", async () => {
