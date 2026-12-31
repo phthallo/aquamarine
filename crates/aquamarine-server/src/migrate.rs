@@ -825,6 +825,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20270118000000_let_own_agents_work_in_channels.sql"),
     ),
     (
+        "20270122000000",
+        include_str!("../migrations/20270122000000_seal_record_merges.sql"),
+    ),
+    (
         "20270127000000",
         include_str!("../migrations/20270127000000_create_agent_access.sql"),
     ),
