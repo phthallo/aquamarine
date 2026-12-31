@@ -2111,6 +2111,9 @@ async fn prepare(
     }
     // A device, which may be older, and a run that reads with keys are sent
     // the descriptions that say what is encrypted.
+    if !on_device && reads.is_none() {
+        tools.finding_collections();
+    }
     if unattended
         && !on_device
         && reads.is_none()
