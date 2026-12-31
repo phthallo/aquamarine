@@ -103,6 +103,11 @@
     <string name="widget_stuck">Stuck</string>
     <string name="widget_blocked">Blocked</string>
     <string name="widget_overdue">Overdue</string>
+    <string name="widget_plans">Plans</string>
+    <string name="widget_check">To check</string>
+    <string name="widget_browser">Browser task</string>
+    <string name="widget_run">Run %1$s</string>
+    <string name="widget_person_in">%1$s in %2$s</string>
     <string name="widget_running">Running</string>
     <string name="widget_running_count">%1$d running</string>
     <string name="widget_since">since %1$s</string>
@@ -142,6 +147,14 @@
     <plurals name="widget_changes">
         <item quantity="one">%1$d change</item>
         <item quantity="other">%1$d changes</item>
+    </plurals>
+    <plurals name="widget_plans_count">
+        <item quantity="one">%1$d plan to approve</item>
+        <item quantity="other">%1$d plans to approve</item>
+    </plurals>
+    <plurals name="widget_checks_count">
+        <item quantity="one">%1$d finished task</item>
+        <item quantity="other">%1$d finished tasks</item>
     </plurals>
     <!-- The example shown in the widget picker. -->
     <string name="widget_sample_need1">Send the slides</string>

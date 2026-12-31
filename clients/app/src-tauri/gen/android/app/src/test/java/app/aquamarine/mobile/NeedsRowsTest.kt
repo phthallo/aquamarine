@@ -39,4 +39,24 @@ class NeedsRowsTest {
     )
     for ((row, kind) in cases) assertEquals(row.getString("title"), kind, row.getString("kind"))
   }
+
+  @Test
+  fun neverAcceptsAChangeToAnotherService() {
+    val action = JSONObject().put("id", "0f8fad5b-d9cb-469f-a165-70867728950e").put("tool", "tasks_create")
+      .put("status", "proposed").put("summary", "Add task “Rake”").put("arguments", JSONObject().put("title", "Rake"))
+    val kindOf = { fill: JSONObject ->
+      val sent = JSONObject(action.toString())
+      for (key in fill.keys()) sent.put(key, fill.get(key))
+      val item = JSONObject().put("id", "run").put("kind", "changes").put("count", 1).put("title", "Add task “Rake”").put("actions", JSONArray(listOf(sent)))
+      val none = JSONObject()
+      NeedsRows.waiting(JSONObject().put("items", JSONArray(listOf(item))), none, none, none).getJSONArray("rows").getJSONObject(0).getString("kind")
+    }
+    assertEquals(NeedsRow.SET, kindOf(JSONObject().put("remote", false).put("server", JSONObject.NULL)))
+    for (fill in listOf(
+      JSONObject().put("remote", true),
+      JSONObject().put("server", "Linear"),
+      JSONObject().put("reply", JSONObject().put("service", "Slack")),
+      JSONObject().put("tool", "0b6f0c55-0000-4000-8000-000000000000__tasks_create")
+    )) assertEquals(fill.toString(), NeedsRow.OPEN, kindOf(fill))
+  }
 }

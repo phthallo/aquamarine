@@ -8,18 +8,25 @@ import org.json.JSONObject
 
 // A line of the Needs you widget, as kept in NeedsStore's state.
 class NeedsRow(val json: JSONObject) {
-  // The run, task, question or workflow it is about.
+  // Its key: the set of changes, the task, or the kind and the id of what else it is about.
   val id: String = json.optString("id")
   // Changes with the proposed changes in it, so that a tap decides only what the row showed.
   val version: String = json.optString("version")
   val title: String = json.optString("title")
-  // How many changes when the title is only their number, and their tool.
+  // How many changes, plans or tasks when the title is only their number, and what they are: a key of NeedsWidget.COUNTED.
   val count = json.optInt("count")
   val tool: String = json.optString("tool")
   val note: String = json.optString("note")
   // A key of NeedsWidget.LABELS, or empty.
   val label: String = json.optString("label")
   val at = json.optLong("at")
+  val project: String = json.optString("project")
+  // What it comes from: "Slack", "Priya" and "#studio". Empty where the title says it.
+  val service: String = json.optString("service")
+  val person: String = json.optString("person")
+  val place: String = json.optString("place")
+  // How many of the app's cards it stands for. A task of today is none.
+  val cards = json.optInt("cards", 1)
   // SET has Accept and Dismiss, TASK a tick, and OPEN neither.
   val kind: String = json.optString("kind")
   val actions: List<String> = json.optJSONArray("actions")?.let { ids -> (0 until ids.length()).map { ids.getString(it) } }.orEmpty()
@@ -99,11 +106,31 @@ object NeedsRows {
       val needs = if (action.isNull("depends_on")) JSONArray() else action.optJSONArray("depends_on") ?: return false
       action.optString("tool") == tool && action.optString("status") == "proposed" && !action.optString("summary").contains("“unknown ") &&
         // `read_updated_at` marks a change made after reading encrypted records.
-        listOf("remote", "booking", "review", "read_updated_at").none { present(action, it) } &&
+        // Any of the first three marks a change to another service.
+        listOf("remote", "server", "reply", "booking", "review", "read_updated_at").none { present(action, it) } &&
         // Naming another member tells them.
         !sent.has("assignee") && !sent.has("assignee_id") &&
         (0 until needs.length()).all { needs.optString(it) in ids }
     }
+  }
+
+  // Whether `text` has `name` as whole words.
+  private fun says(text: String, name: String) =
+    Regex("(?<![\\p{L}\\p{N}])${Regex.escape(name)}(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE).containsMatchIn(text)
+
+  // Adds the project, and the service and person as the app's line of a task's source has them, without a name that the row has already.
+  private fun JSONObject.about(project: String?, source: JSONObject?, service: String? = null): JSONObject {
+    val row = this
+    fun name(key: String, name: String?) {
+      if (name != null && listOf("title", "note", "project", "service", "person").none { says(row.optString(it), name) }) row.put(key, cut(name))
+    }
+    name("project", project)
+    // An extension's record is from no service.
+    val from = source?.takeIf { it.text("extension") == null }
+    name("service", service ?: from?.text("name"))
+    name("person", from?.text("person"))
+    name("place", from?.text("place")?.takeIf { it.startsWith("#") })
+    return row
   }
 
   private fun row(id: String, kind: String, title: String, fill: JSONObject.() -> Unit = {}): JSONObject =
@@ -117,6 +144,7 @@ object NeedsRows {
     val tool = first?.optString("tool").orEmpty()
     val summary = first?.text("summary").orEmpty()
     val ids = actions.map { it.optString("id") }
+    val project = item.optJSONObject("project")?.text("name")
     if (actions.size == 1 && item.optInt("count") == 1) {
       // The title the app gives it. A server from before it sent one leaves the summary.
       val named = item.text("title")
@@ -125,8 +153,11 @@ object NeedsRows {
       val fits = told && line.isNotEmpty() && line.length <= TEXT_MAX && decided(actions, 1)
       return row(id, if (fits) NeedsRow.SET else NeedsRow.OPEN, line) {
         put("note", cut(source))
+        if (line.isEmpty()) put("count", 1)
         if (fits) put("actions", JSONArray(ids)).put("version", ids[0])
-      }
+        // The task's sheet has the reply and its Send.
+        replyTask(item)?.let { put("open", open(it)) }
+      }.about(project, item.optJSONObject("source") ?: first?.optJSONObject("source"), first?.text("server"))
     }
     val names = actions.map { QUOTED.find(it.optString("summary"))?.groupValues?.get(1) }
     val named = "$source: ${names.joinToString(", ")}"
@@ -135,57 +166,90 @@ object NeedsRows {
       put("count", item.optInt("count"))
       put("note", if (fits) named else cut(source))
       if (fits) put("tool", tool).put("actions", JSONArray(ids)).put("version", ids.joinToString().hashCode().toString())
-    }
+    }.about(project, null, actions.map { it.text("server") }.distinct().singleOrNull())
   }
 
-  private fun need(item: JSONObject): JSONObject? {
+  // The task that a set's one change is the reply of.
+  private fun replyTask(item: JSONObject): String? = item.list("actions").singleOrNull()?.optJSONObject("reply")?.text("task_id")
+
+  private fun need(item: JSONObject): JSONObject {
+    val kind = item.optString("kind")
+    if (kind == "changes") return changes(item)
     val id = item.optString("id")
-    val label = { key: String -> row(id, NeedsRow.OPEN, item.text("workflow_name").orEmpty()) { put("label", key) } }
-    return when (item.optString("kind")) {
-      "changes" -> changes(item)
-      "question" -> row(id, NeedsRow.OPEN, item.optJSONObject("question")?.text("text").orEmpty()) { put("label", "question") }
+    // A channel's plans and its finished work have one id, and so have a run's question and its changes.
+    fun opens(label: String, title: String?, fill: JSONObject.() -> Unit = {}) = row("$kind:$id", NeedsRow.OPEN, title.orEmpty()) { put("label", label).fill() }
+    val question = item.optJSONObject("question")?.text("text")
+    val workflow = item.text("workflow_name")
+    val row = when (kind) {
+      "question" -> opens("question", question)
       // It opens at the question in its thread.
-      "channel_question" -> row(id, NeedsRow.OPEN, item.optJSONObject("question")?.text("text").orEmpty()) {
+      "channel_question" -> opens("question", question) {
         val asked = item.optJSONObject("channel_question")
-        put("label", "question").put("open", channel(asked?.text("channel"), asked?.text("thread") ?: id))
+        put("open", channel(asked?.text("channel"), asked?.text("thread") ?: id))
       }
-      "paused" -> label("paused")
-      "capped" -> label("limit")
-      else -> null
+      // Never decided here: a row can't show all that would be approved.
+      "channel_plans" -> opens("plans", null) { put("count", maxOf(1, item.list("plans").size)).put("tool", "plans").put("open", channel(item.text("channel"), null)) }
+      "channel_check" -> {
+        val checks = item.list("checks")
+        val one = checks.singleOrNull()
+        opens("check", one?.text("title")) {
+          if (one == null) put("count", maxOf(1, checks.size)).put("tool", "checks")
+          put("open", channel(item.text("channel"), one?.text("task_id")))
+        }
+      }
+      "paused" -> opens("paused", workflow)
+      "capped" -> opens("limit", workflow)
+      "to_start" -> opens("start", workflow)
+      "browser" -> opens("browser", item.optJSONObject("browser")?.text("title"))
+      // One that this version doesn't know.
+      else -> opens("", null)
     }
+    return row.about(item.optJSONObject("project")?.text("name"), null)
   }
 
-  private fun channel(channel: String?, thread: String) =
-    if (channel != null && (channel == "general" || isId(channel)) && isId(thread)) "channels/$channel/thread/$thread" else ""
+  // The channel, or the thread in it.
+  private fun channel(channel: String?, thread: String?) = when {
+    channel == null || (channel != "general" && !isId(channel)) || (thread != null && !isId(thread)) -> ""
+    thread == null -> "channels/$channel"
+    else -> "channels/$channel/thread/$thread"
+  }
 
   private fun open(task: String) = if (isId(task)) "task/$task" else ""
 
-  // What waits, from GET /needs, /follow_ups, /stuck_tasks and /today, as {rows, count}.
+  // What waits, from GET /needs, /follow_ups, /stuck_tasks and /today, as {rows, count, all}:
+  // `count` is the number beside Today in the app, and `all` has today's tasks too.
   fun waiting(needs: JSONObject, followUps: JSONObject, stuck: JSONObject, today: JSONObject): JSONObject {
     val items = needs.list("items")
-    val rows = items.mapNotNull(::need).toMutableList()
-    // A drafted reply goes to another person, so it only opens its task.
-    for (draft in followUps.list("follow_ups")) {
-      rows += row(draft.optString("id"), NeedsRow.OPEN, draft.text("title").orEmpty()) { put("label", "follow_up").put("open", open(draft.optString("task_id"))) }
-    }
     val ticks = listOf("overdue", "due", "scheduled").flatMap { list -> today.list(list).map { it to list } }
       .filter { (task, _) -> task.optString("status") !in setOf("done", "wont_do") && isId(task.optString("id")) }
       .distinctBy { (task, _) -> task.optString("id") }
     val listed = ticks.map { (task, _) -> task.optString("id") }.toSet()
-    for (task in stuck.list("stuck").filter { it.optString("task_id") !in listed }) {
+    // A reply or a stuck task whose task is listed is that task's row.
+    val replies = items.mapNotNull(::replyTask).filter { it in listed }
+    val stuckTasks = stuck.list("stuck")
+    val rows = items.filter { replyTask(it) !in replies }.map(::need).toMutableList()
+    // A drafted reply goes to another person, so it only opens its task.
+    for (draft in followUps.list("follow_ups")) {
+      rows += row(draft.optString("id"), NeedsRow.OPEN, draft.text("title").orEmpty()) { put("label", "follow_up").put("open", open(draft.optString("task_id"))) }
+    }
+    for (task in stuckTasks.filter { it.optString("task_id") !in listed }) {
       rows += row(task.optString("task_id"), NeedsRow.OPEN, task.text("title").orEmpty()) { put("label", "stuck").put("open", open(task.optString("task_id"))) }
     }
     for ((task, list) in ticks) {
       val id = task.optString("id")
       // The app asks before it completes a task that waits for others.
       val blocked = (task.optJSONArray("blocked_by")?.length() ?: 0) > 0
-      rows += row(id, if (blocked) NeedsRow.OPEN else NeedsRow.TASK, task.text("title").orEmpty()) {
-        put("label", if (blocked) "blocked" else if (list == "overdue") "overdue" else "today").put("open", open(id))
-        if (list == "scheduled" && !blocked) put("at", time(task.text("scheduled_at")))
-      }
+      // Completing it would drop the reply unsent.
+      val replied = id in replies
+      rows += row(id, if (blocked || replied) NeedsRow.OPEN else NeedsRow.TASK, task.text("title").orEmpty()) {
+        put("label", if (replied) "follow_up" else if (blocked) "blocked" else if (list == "overdue") "overdue" else "today").put("open", open(id))
+        if (list == "scheduled" && !blocked && !replied) put("at", time(task.text("scheduled_at")))
+        put("cards", (if (replied) 1 else 0) + stuckTasks.count { it.optString("task_id") == id })
+      }.about(null, task.optJSONObject("source"))
     }
     val more = maxOf(0, needs.optInt("count") - items.size)
-    return JSONObject().put("rows", JSONArray(rows.take(ROWS_MAX))).put("count", rows.size + more)
+    return JSONObject().put("rows", JSONArray(rows.take(ROWS_MAX))).put("all", rows.size + more)
+      .put("count", items.size + more + followUps.list("follow_ups").size + stuckTasks.size)
   }
 
   // What runs now, from GET /working. A session waiting for its next run does not.
