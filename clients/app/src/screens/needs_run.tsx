@@ -50,6 +50,9 @@ export const ClockLine = (props: { clock: TenMinutes }) => (
   </>
 );
 
+// The project that a card belongs to, under its title, unless the card names it elsewhere.
+export const ProjectLine = (props: { name: string | undefined }) => <Show when={props.name}><p class="needs-project">{props.name}</p></Show>;
+
 export function NeedsBar(props: { clock: TenMinutes; count: number }) {
   return (
     <div class="needs-bar">

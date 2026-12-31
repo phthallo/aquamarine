@@ -30,7 +30,7 @@ import { askText, resultCards, stateLine } from "../browser_task";
 import { acceptedLast } from "../notification_rows";
 import { asksToAnswer, browserNeeds, cardKey, cardToShow, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
 import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
-import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
+import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, projectOfSet, projectOfTask, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
 import { changeLine, isTalk, setTitle, tuning } from "../needs_titles";
 import { answerInChannel, answerQuestion, hasWords, replyTo, type Answered } from "../question_reply";
 import { channelsOf, GENERAL, type Reply as ChannelReply } from "../channels";
@@ -43,7 +43,7 @@ import { todayDraft } from "../tray_draft";
 import { failingWatches, refreshWatches } from "../web_watches";
 import { FailingWatches } from "./failing_watch";
 import { followUps, refreshFollowUps, refreshStuck, stuckTasks } from "../task_agents";
-import { acceptedText, canPutOff, ClockLine, createClock, NeedsBar, titleIn, titleText } from "./needs_run";
+import { acceptedText, canPutOff, ClockLine, createClock, NeedsBar, ProjectLine, titleIn, titleText } from "./needs_run";
 import { FollowUpCard, StuckCard } from "./stuck_tasks";
 import { MOVED_MS } from "../views/task_day";
 import { Button } from "~/ui/button";
@@ -776,6 +776,7 @@ function Waiting(props: NeedsProps) {
         <button type="button" class="needs-row" data-need-row={key} aria-current={wide() && open() === key ? "true" : undefined} onClick={() => (compact() ? showCard(key) : go(key))}>
           <Dynamic component={MARKS[at()?.mark ?? "ai"]} size={16} aria-hidden="true" />
           <span class="needs-row-title">{at()?.title}</span>
+          <Show when={at()?.project}>{(name) => <span class="needs-row-project">{name()}</span>}</Show>
           <span class="needs-row-why">{at()?.why}</span>
         </button>
       </li>
@@ -927,6 +928,7 @@ const focusCard = (card: HTMLElement) => {
 // A message to another person, sent from this card only.
 function Reply(props: { store: Store; nav: Nav; id: string }) {
   const needs = useNeeds();
+  const store = useStore(props.store);
   const action = props.store.ai.actions.get(props.id)!;
   const key = cardKey.changes([action]);
   const { service, draft } = action.reply!;
@@ -934,7 +936,7 @@ function Reply(props: { store: Store; nav: Nav; id: string }) {
   createPlace(CARD, card, () => [action.id], () => focusCard(card()!));
   return (
     <Suspense>
-      <ReplyCard store={props.store} action={action} away={needs.hidden()} primary={!needs.compact()} from={sourceOf(action)} ref={(el) => { keyed(key)(el); setCard(el); }} go={(route) => props.nav.go(route)}
+      <ReplyCard store={props.store} action={action} project={<ProjectLine name={projectOfSet(store(), [action])} />} away={needs.hidden()} primary={!needs.compact()} from={sourceOf(action)} ref={(el) => { keyed(key)(el); setCard(el); }} go={(route) => props.nav.go(route)}
         dismiss={(title) => void needs.dismissSet([action], title)}
         sent={(text, url, undo) => needs.say({ of: key, text, ...(undo && { undo }), ...(url && { out: { label: `${draft ? "Open" : "Edit or delete"} in ${service}`, url } }) })} />
     </Suspense>
@@ -1040,6 +1042,8 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   // conversation that it follows from.
   // Nor has a change that a nightly look at the notes suggests.
   const told = (a: AiAction) => !!a.memory || !a.run_id && !!a.client && (hasDetails(a, props.store) || !!heldReason(a));
+  // Its row can say which project it goes to.
+  const project = () => (actions().some((a) => told(a) && a.arguments?.project_id) ? undefined : projectOfSet(store(), actions()));
   // What goes to another service is read here before it is accepted.
   const sent = (a: AiAction) => a.remote && hasDetails(a, props.store);
   const refused = (a: AiAction) => (store(), props.store.ai.bulks.get(bulkKey)?.failed.find((f) => f.action.id === a.id)?.error);
@@ -1057,7 +1061,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   return (
     <section class="needs-card needs-set" data-need data-asks={asks() ? "" : undefined} tabindex="-1" aria-busy={busy()} ref={(el) => { keyed(key)(el); setCard(el); }}>
       <Show when={!burst()}><p class="needs-from">{first().booking ?? sourceOf(first())}</p></Show>
-      <ChangeSet label={setLabel(props.store, actions())} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={!needs.compact()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
+      <ChangeSet label={setLabel(props.store, actions())} under={<ProjectLine name={project()} />} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={!needs.compact()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
         verbs={asks() ? { accept: first().tool === "facts_end" ? "Not any more" : "Remove", dismiss: "Keep", dismissFirst: true } : first().tool === TOOL_OFFER ? { accept: "Always allow", dismiss: "Keep asking" } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
@@ -1095,6 +1099,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
 // A set the Reviewer held back: what it would change, why it was held, and
 // Restore, which makes it a card that waits.
 function HeldCard(props: { store: Store; set: AiAction[] }) {
+  const store = useStore(props.store);
   const [returning, setReturning] = createSignal(false);
   const back = async () => {
     setReturning(true);
@@ -1104,6 +1109,7 @@ function HeldCard(props: { store: Store; set: AiAction[] }) {
     <section class="needs-card" data-need tabindex="-1" aria-busy={returning()} ref={keyed(heldKey(props.set))}>
       <p class="needs-from">{sourceOf(props.set[0])}</p>
       <p class="needs-question">{setLabel(props.store, props.set)}</p>
+      <ProjectLine name={projectOfSet(store(), props.set)} />
       <Show when={props.set.length > 1}><ul class="uc-items"><For each={props.set}>{(a) => <li class="needs-change"><span class="needs-change-text">{changeLine(props.store, a)}</span></li>}</For></ul></Show>
       <p class="needs-why">Held back{props.set[0].review?.reason ? `: ${props.set[0].review.reason}` : ""}</p>
       <div class="needs-actions"><Button size="sm" data-key="a" disabled={returning()} onClick={back}>Restore</Button></div>
@@ -1209,6 +1215,7 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
     <section class="needs-card" data-need data-question={id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={(el) => { setCard(el); keyed(key)(el); }}>
       <p class="needs-from">{askerOf(q)} asks</p>
       <p class="needs-question" id={questionId}><Show when={about?.title ? about : null} fallback={title}>{(about) => <Named text={title} name={about().title} open={() => openAbout(store, props.go, about())} />}</Show></p>
+      <ProjectLine name={about?.ref.startsWith("aquamarine/task-") ? projectOfTask(seen(), about.ref.slice(16)) : undefined} />
       <Show when={about?.title && !title.includes(about.title)}><p class="needs-why"><Button variant="link" onClick={() => openAbout(store, props.go, about!)}>About {about!.title}</Button></p></Show>
       <Show when={about?.shared}><p class="needs-why">Everyone here can read your answer.</p></Show>
       <Show when={!said() && gone()}>{(why) => <p class="needs-why" role="alert">{why()}</p>}</Show>

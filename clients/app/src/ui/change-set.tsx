@@ -39,6 +39,8 @@ const risky = (action: AiAction) => {
 export type ChangeSetProps = {
   // What the card is called while changes wait: "Add 3 tasks".
   label: string
+  // With "foot": a line under the label.
+  under?: JSX.Element
   // The run's changes as they are now, in the order the run made them.
   actions: AiAction[]
   // One change's row. `tick` goes first in it; null when nothing is ticked.
@@ -256,6 +258,7 @@ export function ChangeSet(props: ChangeSetProps) {
         {rows()}
       </>}>
         <p class="uc-label">{title()}</p>
+        {props.under}
         {notice()}
         <Show when={props.list !== false && !props.buttonsFirst}>{rows()}</Show>
         <div class="uc-foot">
