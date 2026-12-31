@@ -97,7 +97,7 @@
   .task-editor form.te { flex: 1 1 auto; min-height: 0; max-height: none; }
 }
 .erow .field.repeat-every { flex-direction: row; align-items: center; gap: 4px; }
-.erow .field.repeat-every input { width: 48px; padding-right: 2px; }
+.erow .field.repeat-every input { width: calc(48px * var(--text-scale)); padding-right: 2px; }
 .erow .field.repeat-every .muted { font-size: var(--text-sm); }
 .erow .repeat-days { display: inline-flex; gap: 2px; padding-left: 11px; }
 .erow .repeat-days .chip { justify-content: center; min-width: 26px; min-height: 26px; padding: 0; }

@@ -19,7 +19,7 @@
 :is(.vbody, .body):has(> .task-source + .meta-line) { container: task-source / inline-size; display: flex; flex-wrap: wrap; column-gap: 12px; }
 :is(.vbody, .body):has(> .task-source + .meta-line) > * { flex: 0 0 100%; min-width: 0; }
 :is(.vbody, .body) > .task-source:has(+ .meta-line) { container-type: normal; flex: 0 1 auto; max-width: 100%; }
-:is(.vbody, .body) > .task-source + .meta-line.meta-line { flex: 0 1 auto; margin-top: 0; line-height: 18px; }
+:is(.vbody, .body) > .task-source + .meta-line.meta-line { flex: 0 1 auto; margin-top: 0; line-height: calc(18px * var(--text-scale)); }
 .source-open { flex: none; position: relative; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius); color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { .source-open:hover { color: var(--ink); background: var(--state-hover); } }
 .task-source .source-open { margin: -3px 0; }

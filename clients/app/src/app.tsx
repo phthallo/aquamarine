@@ -13,6 +13,7 @@ const Onboarding = lazy(() => import("./screens/onboarding").then((m) => ({ defa
 const WorkspaceFolder = lazy(() => import("./screens/onboarding").then((m) => ({ default: m.WorkspaceFolder })));
 const Loading = () => <main class="app-loading" aria-busy="true" aria-label="Loading" />;
 import { applyTheme, LOOK_KEYS } from "./theme";
+import { setTextScale } from "./text_size";
 import { onDisplayChange } from "./eink";
 import { whenHost } from "./extensions/hosts";
 import { inTauri, navigateTo } from "./platform";
@@ -66,9 +67,10 @@ export function App(props: { store: Store }) {
   onCleanup(onDisplayChange(() => setDisplay((n) => n + 1)));
   const look = createMemo(() => {
     const prefs = store().preferences;
-    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.tabs, prefs.theme_tokens, prefs.theme_style, prefs.custom_css, prefs.custom_css_in_extensions, display()]);
+    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.tabs, prefs.text_size, prefs.theme_tokens, prefs.theme_style, prefs.custom_css, prefs.custom_css_in_extensions, display()]);
   });
   createEffect(on(look, () => {
+    setTextScale(props.store.preferences.text_size);
     applyTheme(document, props.store.preferences);
     // Extension frames exist only once the host does, which loads frame_host.
     whenHost(props.store, () => void import("./extensions/frame_host").then((m) => m.setFrameLook(props.store.preferences)));

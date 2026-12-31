@@ -87,8 +87,8 @@ function drawChart(fig) {
   var labelTexts = spark ? [] : texts(points.map((p) => p[0]), { "text-anchor": "middle" });
   var labelWidths = labelTexts.map(widthOf);
 
-  // At 11px text; e-ink's larger text needs more height.
-  var zoom = (parseFloat(doc.defaultView.getComputedStyle(fig).getPropertyValue("--text-2xs")) || 11) / 11;
+  // At 11px text; larger text needs more height.
+  var zoom = (parseFloat(tickTexts[0] && doc.defaultView.getComputedStyle(tickTexts[0]).fontSize) || 11) / 11;
   var pad = spark ? { l: 2, r: 4, t: 4, b: 4 } : { l: Math.max(40, 10 + Math.max(...tickTexts.map(widthOf))), r: 8, t: zoom * 8, b: zoom * 22 };
   // A narrower spark is drawn 80 wide and scaled down.
   var width = spark ? Math.max(fig.clientWidth, 80) : fig.clientWidth || 240;

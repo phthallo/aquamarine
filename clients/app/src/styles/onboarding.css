@@ -72,7 +72,7 @@
 .pp-month { border-left: 1px solid var(--line); padding-left: 4px; overflow: hidden; white-space: nowrap; }
 .pp-chips { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
 .pp-ruler + .pp-chips { margin-top: 5px; }
-.pp-bar { max-width: 100%; height: 22px; border-radius: var(--radius-sm); background: var(--ink-2); color: var(--bg); font-size: var(--text-sm); line-height: 22px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; transform-origin: left center; }
+.pp-bar { max-width: 100%; height: calc(22px * var(--text-scale)); border-radius: var(--radius-sm); background: var(--ink-2); color: var(--bg); font-size: var(--text-sm); line-height: calc(22px * var(--text-scale)); padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; transform-origin: left center; }
 .pp-ruler .pp-bar { grid-row: auto; }
 .pp-bar.alt { background: var(--ink-3); }
 .pp-project { display: flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }

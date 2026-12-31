@@ -8,7 +8,7 @@ button.landed-title { justify-self: start; max-width: 100%; padding: 0; border: 
 .landed-actions { grid-area: actions; display: flex; align-items: center; gap: 12px; margin-left: 12px; }
 .landed-actions > .icon-btn { margin: 0 -4px; }
 /* One line: what doesn't fit wraps out of sight. */
-.landed-more { grid-area: more; display: flex; flex-wrap: wrap; column-gap: 10px; height: 20px; overflow: hidden; }
+.landed-more { grid-area: more; display: flex; flex-wrap: wrap; column-gap: 10px; height: calc(20px * var(--text-scale)); overflow: hidden; }
 .landed-more > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The title keeps the first line to itself. */
 @container landed (max-width: 440px) {

@@ -32,7 +32,7 @@
 .focus-card .subtasks input[type=text]:focus { background: var(--field-fill-on); }
 .focus-card .footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .focus-card .footer > :last-child { margin-left: auto; }
-.focus-card .auto-extend { display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; height: 36px; cursor: pointer; }
+.focus-card .auto-extend { display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; height: calc(36px * var(--text-scale)); cursor: pointer; }
 .focus-card .auto-extend label { font-size: var(--text-xs); font-weight: 500; color: var(--ink-2); cursor: pointer; }
 .focus-actions { min-width: 220px; }
 /* With nothing running, the card offers what Start begins. */

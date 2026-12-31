@@ -2,7 +2,7 @@
 .event { display: flex; gap: 10px; padding: 4px 8px; margin: 0 -8px; min-height: 32px; align-items: center; font-size: var(--text-base); }
 button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none; border-radius: var(--radius); color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { button.event:not(.block):hover { background: var(--state-hover); } }
-.event .time { width: 58px; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.event .time { width: calc(58px * var(--text-scale)); color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 
 /* Today timeline: colour marks state only. The accent is now and amber is
    missed; a done row's dot is filled grey. */
@@ -108,8 +108,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .today-timeline:not([data-low]) > .tl-main > .tl > .tl-tick { display: grid; flex: 1 1 0; min-height: 0; padding: 0; align-items: start; container: tl-tick / size; }
 }
 .tl-row.tl-tick { display: none; }
-.tl-row:is(.tl-tick, .day-mark) > i { width: 7px; height: 1px; border: 0; border-radius: 0; background: var(--line-strong); top: 10px; }
-.tl-row:is(.tl-tick, .day-mark) > time { line-height: 20px; }
+.tl-row:is(.tl-tick, .day-mark) > i { width: 7px; height: 1px; border: 0; border-radius: 0; background: var(--line-strong); top: calc(10px * var(--text-scale)); }
+.tl-row:is(.tl-tick, .day-mark) > time { line-height: calc(20px * var(--text-scale)); }
 @container tl-tick (height < 32px) { .tl-tick > * { visibility: hidden; } }
 .tl:has(> .tl-empty)::before { display: none; }
 .tl-row.tl-earlier > i { background: var(--ink-3); }
@@ -210,8 +210,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-progress .meter { flex: 0 0 120px; }
 /* Today's count is in the Earlier line; compact tiles hide that line and show the bar. */
 .tl-progress-today { display: none; }
-.tl { --tl-time: 44px; list-style: none; margin: 0; padding: 0; position: relative; }
-.tl[data-clock="12h"] { --tl-time: 64px; }
+.tl { --tl-time: calc(44px * var(--text-scale)); list-style: none; margin: 0; padding: 0; position: relative; }
+.tl[data-clock="12h"] { --tl-time: calc(64px * var(--text-scale)); }
 /* The track: a 2px fill centred on the dot column, never a border. */
 .tl::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--line); }
 .tl-row { display: grid; grid-template-columns: var(--tl-time) 20px minmax(0, 1fr) auto; align-items: baseline; padding: 6px 0; position: relative; }
@@ -227,8 +227,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .day-mark > i { z-index: auto; }
 .day-rows { position: absolute; inset: 0 0 0 calc(var(--tl-time) + 20px); }
 .day-rows > ol { list-style: none; margin: 0; padding: 0; }
-.day-rows .tl-row { position: absolute; display: flex; align-items: start; padding: 0; line-height: 20px; container-type: inline-size; }
-.day-rows .tl-row > i { position: absolute; top: 5px; left: -15px; }
+.day-rows .tl-row { position: absolute; display: flex; align-items: start; padding: 0; line-height: calc(20px * var(--text-scale)); container-type: inline-size; }
+.day-rows .tl-row > i { position: absolute; top: calc(5px * var(--text-scale)); left: -15px; }
 .day-rows .tl-row.beside > i { left: 8px; }
 .day-rows .tl-row.beside > .tl-title { padding-left: 24px; }
 .day-rows .tl-row.tl-event::before { inset: -2px 0 4px; }
@@ -260,7 +260,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row.tl-event.from-feed > i { background: var(--c); border-color: var(--c); }
 .tl-row.now { align-items: start; padding: 8px 0; }
 .tl-row.now time { padding-top: 12px; color: var(--accent-text); font-weight: 500; }
-.tl-row.now > i { top: 14px; border-color: var(--accent); background: var(--accent); }
+.tl-row.now > i { top: calc(14px * var(--text-scale)); border-color: var(--accent); background: var(--accent); }
 /* The Now card: a flat tile with a hairline; the accent stays on its
    Start focus button. */
 .tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--now-bg); box-shadow: 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -500,7 +500,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .composer-context { display: flex; align-items: flex-start; gap: 4px; padding-bottom: 4px; font-size: var(--text-sm); color: var(--ink-2); }
 .composer-context > p { flex: 1; min-width: 0; margin: 0; padding-top: 4px; overflow-wrap: anywhere; }
 .tray-unsent { display: block; color: var(--danger); }
-.composer textarea { flex: 1; min-width: 0; min-height: var(--send); max-height: 40vh; resize: none; border: 0; background: none; font: inherit; line-height: 20px; color: var(--ink); padding: 6px 4px; field-sizing: content; }
+.composer textarea { flex: 1; min-width: 0; min-height: var(--send); max-height: 40vh; resize: none; border: 0; background: none; font: inherit; line-height: calc(20px * var(--text-scale)); color: var(--ink); padding: 6px 4px; field-sizing: content; }
 .composer textarea:first-child { padding-left: 10px; }
 .composer textarea:focus, .composer textarea:focus-visible { outline: none; box-shadow: none; }
 .composer-tools { display: flex; flex: none; align-items: center; }

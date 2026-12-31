@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { einkOn, onDisplayChange } from "../eink";
+import { textScale } from "../text_size";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockTouchScroll, edgeScroll, edgeStep, holdScroll, press } from "~/ui/press";
@@ -52,7 +53,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { COARSE, NARROW, atMost, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
 import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
 import { addDays, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
-import { HOUR_HEIGHT, MORE_STRIP, blockStyle, eventClass, fitLanes, hourName, hourRows, isShort, lanesThatFit, offsetOf, parsedEventTimes, reuse, slotAt, slotRange, taskClass, visibleHours } from "../calendar_grid";
+import { HOUR_HEIGHT, MIN_BLOCK_HEIGHT, MORE_STRIP, blockStyle, eventClass, fitLanes, hourName, hourRows, isShort, lanesThatFit, offsetOf, parsedEventTimes, reuse, slotAt, slotRange, taskClass, visibleHours } from "../calendar_grid";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, spanFrom, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
 import { waitingForKeys as waitingFor } from "../sealing";
@@ -120,13 +121,13 @@ const EINK_HOUR = 56;
 // A day column narrower than this cannot show a block's title and time, so
 // a narrow calendar shows fewer days than the mode picked.
 const MIN_COLUMN = 80;
-const GUTTER = 48;
+const gutter = () => 48 * textScale();
 // The least height of a block on a touch screen, a finger's target.
 const TOUCH_BLOCK = 44;
 // All-day items shown per day before "+N more".
 const ALLDAY_SHOWN = 3;
 function fittingMode(mode: Mode, width: number): Mode {
-  const fits = (m: Mode) => width === 0 || GUTTER + DAYS[m] * MIN_COLUMN <= width;
+  const fits = (m: Mode) => width === 0 || gutter() + DAYS[m] * MIN_COLUMN * textScale() <= width;
   if (mode === "week" && fits("week")) return "week";
   if (mode !== "day" && fits("three")) return "three";
   return "day";
@@ -527,7 +528,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const [eink, setEink] = createSignal(einkOn());
   onCleanup(onDisplayChange(() => setEink(einkOn())));
   // E-ink with Fit day: as many hours as fit at EINK_HOUR, a page at a time.
-  const hoursPerPage = () => (eink() && fit() && hoursSpace() > 0 ? Math.max(1, Math.floor(hoursSpace() / EINK_HOUR)) : Infinity);
+  const hoursPerPage = () => (eink() && fit() && hoursSpace() > 0 ? Math.max(1, Math.floor(hoursSpace() / (EINK_HOUR * textScale()))) : Infinity);
   const hourPages = () => (hoursPerPage() === Infinity ? 1 : Math.ceil(hours().length / hoursPerPage()));
   const [hourPage, setHourPage] = createSignal<number | null>(null);
   // Until a page is picked, the one with the current hour, or the first.
@@ -546,8 +547,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   }, [], { equals: (a, b) => a.length === b.length && a.every((h, i) => h === b[i]) });
   const hourHeight = createMemo(() => {
     const n = shownHours().length;
-    const least = eink() ? EINK_HOUR : MIN_FIT_HOUR;
-    if (!fit() || !n || hoursSpace() <= 0) return eink() ? Math.max(EINK_HOUR, HOUR_HEIGHT) : HOUR_HEIGHT;
+    const least = eink() ? EINK_HOUR * textScale() : MIN_FIT_HOUR;
+    if (!fit() || !n || hoursSpace() <= 0) return (eink() ? Math.max(EINK_HOUR, HOUR_HEIGHT) : HOUR_HEIGHT) * textScale();
     // Rounded down to a quarter pixel so the rows never outgrow the space
     // they were measured from.
     // Paged, every page keeps the first page's hour height.
@@ -563,9 +564,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const byDate = createMemo(() => new Map(items().map((c) => [c.day.date, c])));
   const dayOf = (ymd: string) => byDate().get(ymd)?.day;
   // Lanes a day column has room for; before the first measure, the most.
-  const maxLanes = () => (width() ? lanesThatFit((width() - GUTTER) / Math.max(1, dates().length)) : Infinity);
+  const maxLanes = () => (width() ? lanesThatFit((width() - gutter()) / Math.max(1, dates().length)) : Infinity);
   const coarse = useMedia(COARSE);
-  const least = () => (coarse() ? TOUCH_BLOCK : undefined);
+  const least = () => (coarse() ? TOUCH_BLOCK : MIN_BLOCK_HEIGHT * textScale());
   type Fitted = ReturnType<typeof fitLanes<Item>>;
   const fitted = createMemo<Map<string, Fitted>>((last) => new Map(items().map((c) => {
     const { placed, more } = fitLanes(c.timed, maxLanes(), hourHeight(), least(), coarse() ? slotAt(c.day.date, hours().length, hours()[0] ?? 0, 1, zone()) : undefined);
@@ -584,7 +585,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
   // A record's block, at least a finger's height on a touch screen.
   const blockBox = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone(), least());
-  const short = (block: Timed<unknown>) => isShort(block, hourHeight(), least());
+  const short = (block: Timed<unknown>) => isShort(block, hourHeight() / textScale(), coarse() ? TOUCH_BLOCK / textScale() : undefined);
 
   const title = () => {
     const a = localDay(range().from);
@@ -1044,7 +1045,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             class="week"
             classList={{ fit: fit() }}
             style={{
-              "grid-template-columns": `${GUTTER}px repeat(${dates().length}, minmax(0, 1fr))`,
+              "grid-template-columns": `${gutter()}px repeat(${dates().length}, minmax(0, 1fr))`,
               // A zero minimum so the hours row is sized by the space left,
               // not by its own rows, which are sized from it.
               "grid-template-rows": fit() ? `auto ${hasAllDay() ? "auto " : ""}minmax(0, 1fr)` : undefined

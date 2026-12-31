@@ -1,4 +1,5 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createRoot, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { textScale } from "../text_size";
 
 // How much room a tile (a pane of the workspace layout or a dashboard card)
 // gives its content. These constants are the only breakpoints the app uses
@@ -50,7 +51,9 @@ export const inHiddenTab = (el: Element | null | undefined) => !!el?.closest(".l
 const ORDER: TileSize[] = ["compact", "medium", "full"];
 const EVENT = "tilechange";
 
-export function tileSizeOf(width: number): TileSize {
+// Larger text needs a wider tile for the same layout.
+export function tileSizeOf(px: number): TileSize {
+  const width = px / textScale();
   if (width < TILE_WIDTHS.compact) return "compact";
   if (width < TILE_WIDTHS.medium) return "medium";
   return "full";
@@ -78,12 +81,12 @@ export function observeTile(el: HTMLElement, onChange?: (size: TileSize) => void
   el.dataset.tile ??= "full";
   if (typeof ResizeObserver !== "function") return () => {};
   let measured = false;
-  const observer = new ResizeObserver(() => {
+  const measure = () => {
     const { width, height } = el.getBoundingClientRect();
     if (!width && !height) return;
     const size = tileSizeOf(width);
-    const short = height < SHORT_HEIGHT;
-    const wide = width >= WIDE_WIDTH;
+    const short = height < SHORT_HEIGHT * textScale();
+    const wide = width >= WIDE_WIDTH * textScale();
     if (measured && el.dataset.tile === size && (el.dataset.tileShort != null) === short && (el.dataset.tileWide != null) === wide) return;
     measured = true;
     el.dataset.tile = size;
@@ -93,9 +96,11 @@ export function observeTile(el: HTMLElement, onChange?: (size: TileSize) => void
     // Bubbles so a component moved into this tile from another one (the
     // main pane after a layout change) hears it too.
     el.dispatchEvent(new CustomEvent(EVENT, { bubbles: true }));
-  });
+  };
+  const observer = new ResizeObserver(measure);
   observer.observe(el);
-  return () => observer.disconnect();
+  const stop = createRoot((dispose) => (createEffect(on(textScale, measure, { defer: true })), dispose));
+  return () => { observer.disconnect(); stop(); };
 }
 
 // Pane widgets: a widget's root (`.widget-body`) is the tile's direct child,

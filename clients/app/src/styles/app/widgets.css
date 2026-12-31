@@ -108,7 +108,7 @@
 .widget-body a.recent ~ a.recent, .cal-agenda li + li { background: linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat; }
 /* Table of contents: larger in a wider tile, a long one in columns in a full
    tile, and the section being read marked. */
-.widget-body .toc a { padding-left: 8px; padding-block: calc((var(--row-widget) - 20px) / 2); line-height: 20px; }
+.widget-body .toc a { padding-left: 8px; padding-block: calc((var(--row-widget) - 20px) / 2); line-height: calc(20px * var(--text-scale)); }
 .widget-body .toc a[aria-current="location"] { border-radius: var(--radius); background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 :is([data-tile="medium"], [data-tile="full"]) > .widget-body .toc { font-size: var(--text-base); }
 :is([data-tile="medium"], [data-tile="full"]) > .widget-body .toc .l1 { color: var(--ink); font-weight: 500; }
