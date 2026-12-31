@@ -5,6 +5,7 @@ import type { EditorState } from "prosemirror-state";
 import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, insertBlock, markRange, reopenState, replaceState, runFormat, setLink, STEPS, type DrawList, type Format, type TableAction } from "../editor/rich";
+import { addEmptyLine, onEmptyLine } from "../editor/tables";
 import { markPulse } from "../editor/pulse";
 import { watchPastes, type PasteHost } from "../editor/paste";
 import { pasteOffersPlugin } from "../editor/paste_rich";
@@ -821,7 +822,12 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
     rest = r;
     parsed = fromMarkdown(r);
     const { doc } = parsed;
-    suggestions.outside(() => view!.updateState(replaceState(view!.state, doc, options)));
+    suggestions.outside(() => {
+      // The caret stays on its line at the end, not in the table above it.
+      const under = onEmptyLine(view!.state);
+      view!.updateState(replaceState(view!.state, doc, options));
+      if (under) view!.dispatch(addEmptyLine(view!.state));
+    });
   }, { defer: true }));
 
   onCleanup(() => {
