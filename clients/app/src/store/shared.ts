@@ -488,7 +488,8 @@ export function copyKind(text: string): "sealed" | "plain" | null {
   }
 }
 
-// Adds an event to each day it overlaps, in start order; a repeating one
+// Adds an event to each day it overlaps, in the server's order: by start,
+// and by id at the same start, so a save doesn't reorder them. A repeating one
 // once for each of its occurrences in the days. An all-day event is on its
 // own days, in `home`, the workspace's zone, when it names none.
 export function placeEvent(days: { date: string; events: CalendarEvent[] }[], event: CalendarEvent, home: string) {
@@ -503,7 +504,7 @@ export function placeEvent(days: { date: string; events: CalendarEvent[] }[], ev
       const dayStart = new Date(y, m - 1, d).getTime();
       const dayEnd = new Date(y, m - 1, d + 1).getTime();
       if (own ? own.first <= day.date && day.date <= own.last : start < dayEnd && (end > dayStart || start >= dayStart)) {
-        day.events = [...day.events, one].sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
+        day.events = [...day.events, one].sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       }
     }
   }
