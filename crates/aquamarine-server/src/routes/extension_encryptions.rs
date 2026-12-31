@@ -526,6 +526,10 @@ async fn update_once(
         ));
     }
 
+    if version == 1 && install.own() {
+        super::collections::refuse_just_changed(&mut tx, account, &install).await?;
+    }
+
     let revoked = keys::revoked(&mut tx, ctx, params).await?;
     // Turning encryption on gives every member the key; a re-key keeps
     // everyone who held the old one, except revoked tokens.

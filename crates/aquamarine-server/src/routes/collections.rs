@@ -52,6 +52,10 @@ const MAX_COLLECTIONS: i64 = 20;
 const MAX_RECORDS: usize = 100;
 /// How long a removed field's values and a deleted collection can come back.
 const KEPT: chrono::TimeDelta = chrono::TimeDelta::days(30);
+/// `changes.fields` of a change that took fields out of sight or put them back.
+const SHOWN: &str = "shown";
+/// The longest that a device takes to read a collection and seal it.
+const SEALING: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 /// The records of a change of fields that are in memory at once, of up to
 /// 256 KB each.
 const BATCH: usize = 200;
@@ -412,6 +416,9 @@ async fn update_once(
     } else {
         let declaration = check(&mut tx, account, Some(install.id), id, &shape).await?;
         changes.updated(CHANGED, install.id);
+        if shape.removed() != before.removed() {
+            changes.changed_fields(CHANGED, install.id, &[SHOWN]);
+        }
         extensions::declare(&mut tx, install.id, &shape.name, &declaration).await?
     };
     add_records(
@@ -439,6 +446,39 @@ async fn update_once(
         tracing::error!(error = %error.body(), "earlier AI changes still show a removed field");
     }
     Ok(Json(json(&install, ctx, manager)))
+}
+
+/// Before a plain collection takes the records that a device sealed: refused
+/// where a value came into sight or changed fields since the device can have
+/// read them, as the records' `updated_at` doesn't tell and the server is about
+/// to drop its own copy.
+pub(crate) async fn refuse_just_changed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    install: &Install,
+) -> Result<(), ApiError> {
+    let changed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM changes WHERE account_id = $1 AND created_at > $2 \
+         AND record_type = $3 AND record_id = $4 AND $5 = ANY(fields))",
+    )
+    .bind(account)
+    .bind(time::now() - SEALING)
+    .bind(CHANGED)
+    .bind(install.id)
+    .bind(SHOWN)
+    .fetch_one(&mut *conn)
+    .await?;
+    if changed {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!(
+                "The fields of {} changed a moment ago. Try again in {} minutes.",
+                install.name,
+                SEALING.num_minutes()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Changes `shape`, and answers what that does to the records, in order.

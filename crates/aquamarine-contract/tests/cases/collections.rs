@@ -3,7 +3,7 @@ use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 
 use super::mcp::{call_tool, structured};
-use super::{Case, case, crossed_on, run_job};
+use super::{Case, case, crossed_on, keys, run_job};
 
 pub const CASES: &[Case] = &[
     case("collections/made-by-a-member", made_by_a_member),
@@ -15,6 +15,10 @@ pub const CASES: &[Case] = &[
     case("collections/gone-after-30-days", gone_after_30_days),
     case("collections/undo-loses-no-value", undo_loses_no_value),
     case("collections/person-renamed-since", person_renamed_since),
+    case(
+        "collections/encrypted-while-changed",
+        encrypted_while_changed,
+    ),
 ];
 
 /// "Lent books" with Book, Who has it and Back by, and the records `rows`.
@@ -341,6 +345,23 @@ fn person_renamed_since(env: &Env) -> Outcome {
     ws.get(&at("Dune"))?
         .same("/data/who_has_it", json!(to_lee))?;
     ws.get(&at("Emma"))?.same("/data/who_has_it", json!("Ann"))
+}
+
+/// What a device read before a field came back would replace its values.
+fn encrypted_while_changed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = books(&ws, json!([["Dune", "Bob", "2027-01-31"]]))?;
+    let path = format!("/collections/{id}");
+    ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
+    keys::encrypt_after(env, &ws, (&id, "records"), || {
+        ws.patch(&path, json!({ "restore": ["who_has_it"] }))?.ok()
+    })?
+    .refused(
+        409,
+        "The fields of Lent books changed a moment ago. Try again in 5 minutes.",
+    )?;
+    ws.get(&records(&id))?
+        .same("/0/data/who_has_it", json!("Bob"))
 }
 
 /// A new type for a field of 5,000 records in one call, while another device

@@ -830,6 +830,9 @@ in the place of the old one, so its id changes; a value that doesn't fit stays
 with the old one for the 30 days. A `PATCH` with `dry` changes nothing and
 answers how many values would no longer be seen (`values`, null where they are
 end-to-end encrypted) and the `titles` of the first three records with one.
+Encryption of the collection answers 409 for 5 minutes after a field was
+removed, put back or got another type, as the device may have read its records
+before that.
 
 - [x] GET /api/v1/collections
 - [x] POST /api/v1/collections (`name`, `singular`, `icon`, `fields`: 1 to 30 of `{ name, type, due }`, the first a text that names the record; `records`: up to 100 lists of values in the order of the fields)
