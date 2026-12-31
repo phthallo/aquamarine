@@ -2,7 +2,8 @@
 // moving the dividers between them.
 // Loaded once a wide window has a second pane (screens/workspace.tsx).
 import { dragging, dropTarget, end, markAt, type DropHandlers, type Payload } from "./dnd";
-import { keep, leaves, least, moveWidget, type Layout, type LayoutNode, type LeafNode, type MainNode, type Side, type SplitNode, type Target, type Widget } from "./layout";
+import { keep, leaves, least, moveWidget, type LayoutNode, type LeafNode, type MainNode, type Side, type SplitNode, type Target, type Widget } from "./layout";
+import { paneUndo, type Before, type Panes } from "./pane_undo";
 import "./pane_moves.css";
 
 // A length along the workspace: a share of it plus a number of gaps.
@@ -14,7 +15,7 @@ interface Divider { split: SplitNode; a: number }
 type WidgetDrag = Extract<Payload, { type: "widget" }>;
 type Pane = LeafNode | MainNode;
 
-export interface Workspace {
+export interface Workspace extends Panes {
   // The box that holds the panes and the dividers.
   tiles: HTMLElement;
   // Its size and the gap between panes, in pixels.
@@ -23,7 +24,6 @@ export interface Workspace {
   dividers: () => Divider[];
   // Draws the panes again after a split's sizes changed.
   resized: () => void;
-  layout: () => Layout;
   save: () => void;
   // The pane shown full screen.
   full: () => LayoutNode | null;
@@ -74,6 +74,7 @@ interface Drag {
 
 export function paneMoves(ws: Workspace) {
   const { tiles } = ws;
+  const undo = paneUndo(ws);
   let drag: Drag | null = null;
   let sliding: ReturnType<typeof setTimeout> | undefined;
   const gap = document.createElement("div");
@@ -317,7 +318,7 @@ export function paneMoves(ws: Workspace) {
     if (e.button || e.isPrimary === false || release || drag) return;
     const layout = ws.layout(), all = lines(), line = lineOf(all, divider);
     if (!line) return;
-    const was = shares(layout.root);
+    const before = ws.before(), was = shares(layout.root);
     // Only the sizes go back: a pane can be added or closed meanwhile, such as
     // by a command, and stays so.
     const sizes = all.map(({ split }) => ({ split, was: [...split.sizes] }));
@@ -373,9 +374,14 @@ export function paneMoves(ws: Workspace) {
       if (!keepIt || !going) back();
       ws.resized();
       // Another workspace may have opened meanwhile.
-      if (ws.layout() === layout && shares(layout.root) !== was) ws.save();
+      if (ws.layout() === layout && shares(layout.root) !== was) done(before);
       ws.hold(false);
     };
+  }
+
+  function done(was: Before, keys = false) {
+    ws.save();
+    undo.record("Panes resized", was, { keys });
   }
 
   // The divider an event is on.
@@ -395,7 +401,7 @@ export function paneMoves(ws: Workspace) {
   function even(e: MouseEvent) {
     const at = lineAt(e);
     if (!at) return;
-    const was = shares(ws.layout().root);
+    const before = ws.before(), was = shares(ws.layout().root);
     for (const { split, a, px } of e.shiftKey ? [at.line] : at.together) {
       const next = [...px], total = px.reduce((x, y) => x + y, 0);
       next[a] = next[a + 1] = (px[a] + px[a + 1]) / 2;
@@ -403,7 +409,7 @@ export function paneMoves(ws: Workspace) {
     }
     if (shares(ws.layout().root) === was) return;
     ws.resized();
-    ws.save();
+    done(before);
   }
   function keys(e: KeyboardEvent) {
     const at = lineAt(e);
@@ -412,11 +418,11 @@ export function paneMoves(ws: Workspace) {
     const by = ({ [line.row ? "ArrowLeft" : "ArrowUp"]: -0.05, [line.row ? "ArrowRight" : "ArrowDown"]: 0.05 } as Record<string, number>)[e.key];
     if (!by) return;
     e.preventDefault();
-    const was = shares(ws.layout().root);
+    const before = ws.before(), was = shares(ws.layout().root);
     shift(together, line.at + by * line.length);
     if (shares(ws.layout().root) === was) return;
     ws.resized();
-    ws.save();
+    done(before, true);
   }
   const heard: [string, (e: never) => void][] = [["pointerover", over], ["pointerleave", over], ["dblclick", even], ["keydown", keys]];
   for (const [type, f] of heard) tiles.addEventListener(type, f as EventListener);
@@ -424,9 +430,11 @@ export function paneMoves(ws: Workspace) {
   return {
     on,
     press,
+    record: undo.record,
     dispose() {
       if (drag) end();
       release?.(false);
+      undo.dispose();
       for (const [type, f] of heard) tiles.removeEventListener(type, f as EventListener);
       clearTimeout(sliding);
       stop();

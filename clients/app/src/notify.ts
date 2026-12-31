@@ -142,7 +142,7 @@ export interface Notice {
   // Undo for the change the notice reports, also reached with Ctrl+Z. Done
   // notices with the same `merge` key within MERGE_MS of each other become
   // one, worded by `merge.text` with their count, whose Undo undoes them all.
-  undo?: { run: () => unknown; redo?: (() => unknown) | undefined; until?: Promise<unknown> | undefined; gone?: string; within?: Placed["within"] } | undefined;
+  undo?: { run: () => unknown; redo?: (() => unknown) | undefined; until?: Promise<unknown> | undefined; gone?: string; within?: Placed["within"]; stale?: Placed["stale"]; newest?: boolean } | undefined;
   merge?: { key: string; text: (count: number) => string } | undefined;
   // Stays until one of its buttons is pressed or another notice replaces it.
   stay?: boolean;
@@ -498,8 +498,11 @@ interface Change extends Placed { text: string; undo: () => unknown; redo?: (() 
 // reaches only that dialog's changes. `dropped` runs when the change leaves
 // the list because it is full or cleared. `stale` answers whether the change
 // was undone elsewhere or never made: Ctrl+Z drops it and takes the one before.
-interface Placed { within?: (() => Element) | undefined; dropped?: (() => void) | undefined; stale?: (() => boolean) | undefined }
+// `newest`: a change of the window, not of a record. Ctrl+Z takes it on every
+// screen, but only while no other change was made after it.
+interface Placed { within?: (() => Element) | undefined; dropped?: (() => void) | undefined; stale?: (() => boolean) | undefined; newest?: boolean | undefined }
 const UNDO_KEPT = 100;
+export const GONE = "That can no longer be undone.";
 const undos: Change[] = [];
 const redos: Change[] = [];
 
@@ -603,7 +606,7 @@ export function together(parts: Pick<Change, "undo" | "redo">[], text: (left: nu
 // an error note and leaves the change on the list. Once `until` settles the
 // change can no longer be undone: it leaves the list, and its note goes if
 // still shown. `gone` is what Undo says after that.
-export function undoNote(text: string, undo: () => unknown, redo?: () => unknown, until?: Promise<unknown>, gone = "That can no longer be undone.") {
+export function undoNote(text: string, undo: () => unknown, redo?: () => unknown, until?: Promise<unknown>, gone = GONE) {
   notice({ text, undo: { run: undo, redo, until, gone } });
 }
 
@@ -612,7 +615,7 @@ export function undoNote(text: string, undo: () => unknown, redo?: () => unknown
 // run from that button, which resolves true once the change is undone, with
 // the change on it.
 export function silentUndo(text: string, undo: () => unknown, redo?: () => unknown, placed: Placed = {}) {
-  const change: Change = { text, undo, redo, gone: "That can no longer be undone.", ...placed };
+  const change: Change = { text, undo, redo, gone: GONE, ...placed };
   remember(change);
   return Object.assign(() => undoChange(change), { change });
 }
@@ -632,7 +635,7 @@ function noticeUndo(n: Notice) {
     if (!part.redo) last.change.redo = undefined;
     return offerUndo(last.change.text, last.change, "Undo all");
   }
-  const change: Change = { text: n.text, undo: u.run, redo: u.redo, gone: u.gone ?? "That can no longer be undone.", within: u.within };
+  const change: Change = { text: n.text, undo: u.run, redo: u.redo, gone: u.gone ?? GONE, within: u.within, stale: u.stale, newest: u.newest };
   remember(change);
   const hide = offerUndo(n.text, change);
   merging = null;
@@ -726,7 +729,7 @@ export async function undoLast(here?: Here) {
   const wait = waits.at(-1);
   if (wait) { wait.cancel(); return true; }
   for (const c of undos.filter((c) => c.stale?.())) undos.splice(undos.indexOf(c), 1)[0].dropped?.();
-  const change = undos.filter((c) => !here || c === noteChange || here(c.route!)).at(-1);
+  const change = undos.filter((c, i) => (c.newest ? i === undos.length - 1 : !here || c === noteChange || here(c.route!))).at(-1);
   if (!change) { notice({ text: here ? "Nothing to undo in this note outside its text" : "Nothing to undo" }); return false; }
   return undoChange(change);
 }
@@ -750,7 +753,7 @@ async function undoChange(change: Change) {
 }
 
 export async function redoLast(here?: Here) {
-  const change = redos.filter((c) => !here || here(c.route!)).at(-1);
+  const change = redos.filter((c, i) => (c.newest ? i === redos.length - 1 && !c.stale!() : !here || here(c.route!))).at(-1);
   if (!change) { notice({ text: here ? "Nothing to redo in this note outside its text" : "Nothing to redo" }); return false; }
   return redoChange(change);
 }
