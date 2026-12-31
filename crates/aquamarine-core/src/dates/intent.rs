@@ -201,6 +201,10 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     let lines = candidates(text);
     // A line written as a list item or a task box is always one task.
     let item = lines.len() == 1 && lines[0].text != text;
+    let boxed = item
+        && text
+            .strip_suffix(lines[0].text.as_str())
+            .is_some_and(|marker| marker.contains('['));
     let text = line_text(text, &lines);
     let words = words(text);
     let mut out = Vec::new();
@@ -272,7 +276,14 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         let gone = bulk.is_some() || task.due_on.as_ref().is_some_and(|due| *due < ymd(s.today));
         let day = task.due_on.is_some() && !gone;
         let time = task.scheduled_at.is_some() && !gone;
-        past::told(text, s.today, day, time)
+        // A length alone doesn't make "valve replaced, 1 h" a plan.
+        let length = !boxed
+            && task.duration_minutes.is_some()
+            && task.due_on.is_none()
+            && task.scheduled_at.is_none()
+            && task.recurrence.is_none()
+            && task.priority == 0;
+        past::told(text, s.today, day, time, length)
             && (gone || !past::then_plans(text, s.today, &phrases(text, s.today, s.order)))
     };
     let parts = if lines.len() == 1 && !item && !told && strongest < 80 {
@@ -506,7 +517,7 @@ fn deadline(part: &str, s: &Settings) -> Option<Task> {
     let named = !title.is_empty() && (task(&read.title, s).due_on.is_none() || days());
     (has_day_ahead(&read, s)
         && named
-        && !past::told(part, s.today, true, read.scheduled_at.is_some()))
+        && !past::told(part, s.today, true, read.scheduled_at.is_some(), false))
     .then_some(read)
 }
 
@@ -3657,6 +3668,15 @@ mod tests {
             "Dad and I painted the fence on Saturday",
             "lunch with joan on saturday was lovely",
             "Left the house at 7am",
+            "Novak: valve replaced, 1 h",
+            "NOVAK: VALVE REPLACED, 1 H",
+            "fan replaced, took 45 min",
+            "fan repalced 45 min",
+            "thermostat dead, fitted new one, 1.5 h, invoice 140",
+            "Kellerman boiler serviced 1h 20",
+            "spent 2 h on the attic pump",
+            "changed the filter at Dubois's, half an hour",
+            "valve replaced yesterday, 1h",
         ];
         let plans = [
             "finish my report at 5pm",
@@ -3685,6 +3705,18 @@ mod tests {
             "standup was moved to monday 10am",
             "Tom said lunch friday 1pm",
             "baked beans friday",
+            "replace the valve at Novak 1 h",
+            "order fan bearing 608 45 min",
+            "read chapter 3 1h",
+            "need valve replaced friday",
+            "get the fan replaced 45 min",
+            "have the boiler serviced 1h",
+            "check whether the valve was replaced 30m",
+            "fitted sheet: buy 20 min",
+            "write up what was replaced 1h",
+            "review submitted work 1h",
+            "valve replaced, call Novak 10 min",
+            "- [ ] valve replaced, 1 h",
         ];
         for text in told {
             assert!(!is_picked(text), "{text}");
