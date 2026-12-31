@@ -60,6 +60,7 @@ function Part(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | unde
   return (
     <>
       <p class="drawing-title" dir="auto">{part().title}</p>
+      <From store={props.store} nav={props.nav} part={part()} />
       <ErrorBoundary fallback={(_, reset) => <Stopped again={reset} />}>
         <Show when={readPart(part())} keyed fallback={<p class="drawing-text" dir="auto">{part().text}</p>}>{(read) => (
           <>
@@ -68,7 +69,6 @@ function Part(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | unde
           </>
         )}</Show>
       </ErrorBoundary>
-      <From store={props.store} nav={props.nav} part={part()} />
     </>
   );
 }
