@@ -916,7 +916,25 @@ async fn record_held(
     if running && !agent::hold_running(&mut tx, by.0).await? {
         return Err(agent::run_ended());
     }
+    let mut replies = Vec::new();
+    if let (Some(server), Some(name), Some(args)) =
+        (&tool.server, &tool.remote_name, args.as_object())
+    {
+        let (run, user, account) = by;
+        let reader = super::sources::By { run, user, account };
+        match origins::waiting_replies(&mut tx, reader, server, name, args).await? {
+            origins::Waiting::Older(older) => replies = older,
+            origins::Waiting::Kept(_) => {
+                return Ok(Ok(
+                    "A reply to this message already waits for you.".to_string()
+                ));
+            }
+        }
+    }
     let action = agent::propose(&mut tx, by, &tool, args, &summary, time::now(), None).await?;
+    if !replies.is_empty() {
+        origins::replace_replies(&mut tx, &replies, action).await?;
+    }
     if let Some(source) = source {
         origins::set(&mut tx, action, &source).await?;
     }
