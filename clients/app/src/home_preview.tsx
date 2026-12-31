@@ -30,11 +30,13 @@ let shared: CSSStyleSheet | null = null;
 
 function appCss() {
   if (css != null) return css;
-  // The kit's theme block names some tokens after themselves
-  // (--radius-lg: var(--radius-lg)). In the app the base stylesheet's value
-  // wins; on the host that line is a cycle, so these take the page's value.
-  const cycles = [...new Set([...kit.matchAll(/--([\w-]+):\s*var\(--\1\)/g)].map((m) => `--${m[1]}: inherit;`))].join(" ");
-  const host = ":host { display: block; height: 100%; font-family: var(--app-font, var(--font)); font-size: 14px; line-height: 20px; color: var(--ink); text-align: left; font-feature-settings: \"kern\" 1, \"liga\" 1; " + cycles + " }";
+  // The kit's theme block sets some of the app's tokens again, to other values
+  // (--text-3xl) or to themselves (--radius-lg: var(--radius-lg)). In the app
+  // the base stylesheet's value wins; on the host the kit's would, so these
+  // take the page's value.
+  const own = new Set([...base.matchAll(/:root\s*\{([^}]*)\}/g)].flatMap((block) => [...block[1]!.matchAll(/--([\w-]+):/g)].map((m) => m[1]!)));
+  const again = [...new Set([...kit.matchAll(/--([\w-]+):\s*(var\(--\1\))?/g)].filter((m) => m[2] || own.has(m[1]!)).map((m) => `--${m[1]}: inherit;`))].join(" ");
+  const host = ":host { display: block; height: 100%; font-family: var(--app-font, var(--font)); font-size: 14px; line-height: 20px; color: var(--ink); text-align: left; font-feature-settings: \"kern\" 1, \"liga\" 1; " + again + " }";
   css = [base, ...[app, kit, extension, gate, calendarScreen, noteText, noteEditor].map((s) => s.replace(/:root\b/g, ":host")), related, noteLinks, graph, host].join("\n");
   // Browsers ignore @property in a shadow root, and Tailwind's utilities
   // read their defaults (such as --tw-border-style) from it. Registering
