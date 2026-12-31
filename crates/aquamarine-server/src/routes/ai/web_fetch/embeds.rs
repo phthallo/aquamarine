@@ -97,7 +97,10 @@ fn read(url: &str, wanted: impl Fn(Gives) -> bool) -> Option<Result<Page, String
         return None;
     }
     let read = site.read(&address);
-    (read.is_ok() || !site.page_helps).then_some(read)
+    // The page of a post that isn't public says nothing of that.
+    let private = site.gives == Gives::Post
+        && matches!(&read, Err(why) if why.contains("(401)") || why.contains("(403)"));
+    (read.is_ok() || private || !site.page_helps).then_some(read)
 }
 
 fn site_of(url: &str) -> Option<(&'static Site, String)> {
@@ -239,14 +242,14 @@ impl Site {
             (!text.is_empty()).then(|| escaped(&text))
         };
         let author = line("author_name");
-        let (title, article, published, told) = match self.gives {
+        let (title, article, meta, told) = match self.gives {
             Gives::Text => return None,
             Gives::Title => {
                 let by = author.as_ref().map(|by| format!("<p>Channel: {by}</p>"));
                 (
                     line("title")?,
                     by.unwrap_or_default(),
-                    None,
+                    String::new(),
                     "Only the video's title and channel can be read, not what is said or shown in it."
                         .to_string(),
                 )
@@ -264,25 +267,30 @@ impl Site {
                 let day = date
                     .as_deref()
                     .and_then(|date| NaiveDate::parse_from_str(date, "%B %d, %Y").ok());
+                let text = html_text(words);
+                // The words again, for a reader that asks for the metadata only.
+                let mut meta =
+                    format!("<meta name=\"description\" content=\"{}\">", escaped(&text));
+                if let Some(day) = day {
+                    meta +=
+                        &format!("<meta property=\"article:published_time\" content=\"{day}\">");
+                }
                 (
                     format!("{} on {}", author.as_deref().unwrap_or("A post"), self.name),
                     format!("<p>{by}</p><p>{words}</p>"),
-                    day,
-                    self.missing(&html_text(words)),
+                    meta,
+                    self.missing(&text),
                 )
             }
         };
         let site = self.name;
         let author = author.unwrap_or_default();
-        let published = published.map_or_else(String::new, |day| {
-            format!("<meta property=\"article:published_time\" content=\"{day}\">")
-        });
         Some(Page {
             url: address.to_string(),
             kind: Kind::Html,
             body: format!(
                 "<html><head><title>{title}</title><meta property=\"og:site_name\" content=\"{site}\">\
-                 <meta name=\"author\" content=\"{author}\">{published}</head>\
+                 <meta name=\"author\" content=\"{author}\">{meta}</head>\
                  <body><article>{article}</article></body></html>"
             ),
             cut: false,
@@ -383,6 +391,10 @@ mod tests {
              مرحبا & hi\nhttps://t.co/a pic.twitter.com/b"
         );
         assert!(page.body.contains("content=\"2006-03-21\""));
+        assert!(
+            page.body
+                .contains("name=\"description\" content=\"مرحبا &amp; hi\n")
+        );
         assert!(page.told.unwrap().contains("a picture, a video"));
         // An answer of another shape is no post.
         for said in [json!([]), json!({ "html": 3 }), json!({ "error": "x" })] {
