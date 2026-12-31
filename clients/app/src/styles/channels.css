@@ -57,7 +57,7 @@
 .channel-line { margin: 0; padding: 12px 24px; color: var(--ink-2); }
 .channel-panel > .empty-line { padding: 16px 24px; }
 
-.channel-talk { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.channel-talk { position: relative; overflow: hidden; display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .channel-log { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 16px 12px; overflow: hidden auto; overflow-anchor: none; overscroll-behavior: contain; }
 .channel-log:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .channel-body .channel-log > :first-child { margin-top: auto; }

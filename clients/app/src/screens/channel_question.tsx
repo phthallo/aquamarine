@@ -131,17 +131,24 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
   const choose = (n: number, i: number, factId?: string) => (
     <Button variant={filled(n) ? "default" : "outline"} size="sm" {...off()} data-key={i === 0 ? "a" : undefined} aria-pressed={chosen(n) ? "true" : undefined} aria-label={factId && `Choose ${named(n)}`} aria-describedby={factId} onClick={() => send({ choice: n })}>{factId ? "Choose" : named(n)}</Button>
   );
+  const choices = () => <For each={order()}>{(n, i) => choose(n, i())}</For>;
   const chosen = (n: number) => { const r = refused()?.reply; return r && "choice" in r && r.choice === n; };
   const off = () => (need ? {} : { disabled: store().offline, ...(store().offline && { title: "Needs a connection" }) });
   // Who else was first, when an answer came too late.
   const late = () => (q().answer?.user_id !== store().me?.user.id ? refused()?.why : undefined);
   const from = () => <p class="needs-from">{q().agent} {askWord(q())}</p>;
+  const asked = () => <p class={own ? "needs-question" : "ask-question"} id={titleId}>{q().text}</p>;
+  const about = () => <>
+    <p class="ask-reason">{q().reason}</p>
+    {need?.where}
+    <Show when={!props.inThread && q().standing}>{(standing) => <WhereItStands standing={standing()} />}</Show>
+  </>;
   const line = (text: () => string) => <p class="ask-refused" role="alert">Not sent. {text()}</p>;
   return (
     <section class={need ? "needs-card" : above ? "channel-card ask-above" : "ask"} data-state={q().state} data-above={elsewhere()?.rank === ABOVE ? "" : undefined} aria-busy={busy()} tabindex={-1} role={need ? undefined : "group"} aria-labelledby={titleId} data-need={need && ""} data-question={need && q().id} ref={(el) => { card = el; setDrawn(el); own?.ref(el); }}>
       <Show when={need}>{from()}</Show>
       <Show when={above}><div class="ask-head">{from()}{above!.where}{above!.step}</div></Show>
-      <p class={own ? "needs-question" : "ask-question"} id={titleId}>{q().text}</p>
+      {above ? <div class="ask-text">{asked()}{about()}</div> : asked()}
       <Show when={!elsewhere()} fallback={<Show when={there()!.shows?.() !== questionKey(q().id)}><div class="ask-actions"><QuestionLead spot={there()!} run={q().id} /></div></Show>}>
       <Show when={need ? !need.gone() : q().state === "waiting"} fallback={need ? <>
         <Show when={!need.said()}><p class="needs-why" role="alert">{need.gone()}</p></Show>
@@ -157,9 +164,7 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
           )}</Show>
         </div>
       }>
-        <p class="ask-reason">{q().reason}</p>
-        {need?.where}
-        <Show when={!props.inThread && q().standing}>{(standing) => <WhereItStands standing={standing()} />}</Show>
+        {!above && about()}
         <Show when={!(need?.said() && "text" in (refused()?.reply ?? {})) && refused()}>{(refused) => line(() => refusedWords(store(), q(), refused()))}</Show>
         <Show when={facts()}>{(facts) => (
           <ul class="card-rows ask-rows">
@@ -176,7 +181,7 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
           </ul>
         )}</Show>
         <div class={own ? "needs-actions" : "ask-actions"}>
-          <Show when={!facts()}><For each={order()}>{(n, i) => choose(n, i())}</For></Show>
+          <Show when={!facts()}>{above ? <div class="ask-choices">{choices()}</div> : choices()}</Show>
           <Show when={refused()?.changes}><Button variant="outline" size="sm" {...off()} onClick={() => void during(anyway)}>Send anyway</Button></Show>
           <Button variant="ghost" size="sm" {...off()} data-key="e" hidden={need?.boxed()} onClick={() => props.onReply()}>Reply</Button>
           <Show when={q().for_you}><Button variant="ghost" size="sm" {...off()} data-key="d" aria-describedby={titleId} onClick={() => send({ dismiss: true })}>Dismiss</Button></Show>
