@@ -352,6 +352,7 @@ async fn locked(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Inst
     }
     extensions::find_locked(conn, account, id, "FOR UPDATE")
         .await?
+        .filter(Install::own)
         .ok_or_else(ApiError::not_found)
 }
 

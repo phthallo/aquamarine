@@ -820,6 +820,8 @@ until unit 20 adds the crypto. Known differences from Rails:
 
 Cases: `collections/made-by-a-member`, `collections/two-devices-add-at-once`,
 `collections/removed-field-unseen`, `collections/refused`,
+`collections/older-extension`, `collections/undo-loses-no-value`,
+`collections/person-renamed-since`, `collections/encrypted-while-changed`,
 `collections/deleted-with-workspace`, `collections/type-of-5000-records`,
 `collections/gone-after-30-days`. Each is an extension install with the
 id `own-<8 hex>`, so the record routes above serve its records, in the

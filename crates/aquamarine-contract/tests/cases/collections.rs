@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("collections/two-devices-add-at-once", two_add_at_once),
     case("collections/removed-field-unseen", removed_field_unseen),
     case("collections/refused", refused),
+    case("collections/older-extension", older_extension),
     case("collections/deleted-with-workspace", deleted_with_workspace),
     case("collections/type-of-5000-records", type_of_5000_records),
     case("collections/gone-after-30-days", gone_after_30_days),
@@ -261,6 +262,32 @@ fn refused(env: &Env) -> Outcome {
     ws.delete(&path)?.status(204)?;
     ws.post("/collections", one_more)?.status(201)?;
     ws.post(&format!("{path}/restore"), json!({}))?.status(422)
+}
+
+/// An extension that had such an id before it was reserved keeps its records
+/// whole and can still be removed.
+fn older_extension(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = "own-3f2a91c4";
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_installs (account_id, extension_id, name, version, \
+             declaration, encrypted_collections, created_at, updated_at) VALUES ($1, $2, 'Mine', \
+             '1.0.0', '{\"collections\": {\"things\": {\"schema\": {\"type\": \"object\"}}}, \
+             \"tools\": []}', '{}', now(), now())",
+        )
+        .bind(ws.account_id)
+        .bind(id),
+    )?;
+    let list = format!("/extensions/{id}/records/things");
+    let lamp = ws.create(&list, json!({ "data": { "name": "Lamp" } }))?;
+    let edit = json!({ "data": { "colour": "red" } });
+    ws.patch(&format!("{list}/{lamp}"), edit)?
+        .same("/data", json!({ "name": "Lamp", "colour": "red" }))?;
+    ws.get("/collections")?.same("", json!([]))?;
+    ws.patch(&format!("/collections/{id}"), json!({ "name": "Taken" }))?
+        .status(404)?;
+    ws.delete(&format!("/extensions/{id}"))?.status(204)
 }
 
 fn deleted_with_workspace(env: &Env) -> Outcome {
