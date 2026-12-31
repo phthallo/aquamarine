@@ -447,9 +447,10 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         const { text, undo, redo } = addedTasks(props.store, [parentId!]);
         undoNote(text, undo, redo);
       }
-      // After its fields, which the agent is given.
+      // After its fields, which the agent is given. Refused ones stay in the sheet, with
+      // a note that says why, and nothing is given.
       if (gives()) {
-        await props.store.flush();
+        if (await props.store.refusalOf(parentId!) && Object.keys(changes).length) { given = false; return; }
         const now = props.store.serverId(parentId!);
         given = await assign(props.store, { title: title().trim(), assignee_id: null, ...props.store.tasks.get(now), id: now }, picked()!);
       }

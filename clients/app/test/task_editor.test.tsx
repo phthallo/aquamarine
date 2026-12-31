@@ -663,6 +663,40 @@ describe("task editor assignee", () => {
     expect(again.server.state.requests.find((r: Request) => r.method === "PATCH")!.body).toMatchObject({ assignee_id: null });
   });
 
+  it("keeps the sheet open and gives nothing to an outside agent when the edit saved before it is refused", async () => {
+    const server = fakeServer({ tasks: [{ id: "t1", title: "Weed", status: "inbox", tags: [], notes: "" }] });
+    const given: string[] = [];
+    const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), {
+      fetch: (url: string, init: RequestInit) => {
+        const path = new URL(url).pathname;
+        if (path.endsWith("/channels/orchestrator")) return answer({ agent: null, agents: [{ user_id: "u1", client: "Codex", name: "Codex", member: "Ada" }] });
+        if (path.endsWith("/channels/claims")) return answer([]);
+        if (path.includes("/channels/given/")) { given.push(path); return answer({ state: "given" }); }
+        return server.fetch(url, init);
+      }
+    } as ConstructorParameters<typeof Store>[1]);
+    await store.refresh();
+    const closed = taskEditor(store, { id: "t1" });
+    await wait(10);
+    const dialog = document.querySelector<HTMLElement>(".task-editor")!;
+    type(q(dialog, "#task-notes"), "Behind the shed");
+    await pick("Codex");
+    server.state.refuse = true;
+    submit(dialog);
+    await wait(20);
+    expect(given).toEqual([]);
+    expect(q(dialog, "#task-notes").value).toBe("Behind the shed");
+    expect(dialog.isConnected).toBe(true);
+
+    server.state.refuse = false;
+    submit(dialog);
+    await closed;
+    expect(server.state.tasks[0]).toMatchObject({ notes: "Behind the shed" });
+    expect(given).toHaveLength(1);
+    store.stop();
+  });
+
   it("in a workspace of one has no Assignee field and sends none", async () => {
     const { server, dialog, closed } = await open({});
     expect(dialog.querySelector("#task-assignee")).toBeNull();

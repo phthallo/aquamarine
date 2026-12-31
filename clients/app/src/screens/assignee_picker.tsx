@@ -86,7 +86,7 @@ export function assign(store: Store, task: Held, to: string): Promise<boolean> {
     return updateWithUndo(store, store.tasks.get(id) ?? (task as Task), { assignee_id: to || null }, to ? `Gave ${title} to ${store.memberName(to)}` : `${title} is anyone's`);
   }
   if (isLocal(id)) {
-    notice({ kind: "warning", text: "Nothing was given, as you are offline" });
+    notice({ kind: "warning", text: "Nothing was given, as the task isn’t saved yet" });
     return Promise.resolve(false);
   }
   return attempt(async () => {
