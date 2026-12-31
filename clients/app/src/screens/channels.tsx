@@ -698,7 +698,9 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
     const at = typed();
     if (!at) return [];
     const query = folded(at.query);
-    return props.mention.filter((m) => (m.member || m.user_id !== store().me?.user.id) && (folded(m.name).startsWith(query) || folded(m.name).includes(` ${query}`))).slice(0, 50);
+    const starts = (m: Mentionable) => folded(m.name).startsWith(query);
+    return props.mention.filter((m) => (m.member || m.user_id !== store().me?.user.id) && (starts(m) || folded(m.name).includes(` ${query}`)))
+      .sort((a, b) => Number(starts(b)) - Number(starts(a))).slice(0, 50);
   });
   const changed = (text: string, caret: number) => {
     const found = /(?:^|[^\p{L}\p{N}])@([^@\n]{0,120})$/u.exec(text.slice(0, caret));
