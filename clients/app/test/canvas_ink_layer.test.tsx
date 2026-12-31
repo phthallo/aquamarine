@@ -61,7 +61,7 @@ function mount(start: Canvas, size?: { width: number; height: number }) {
     setDrawing: (on) => drawing.push(on),
     addText() {},
     addNew() {},
-    openAdd: null
+    openAdd: () => {}
   };
   const dispose = render(() => <InkLayer slot={host} />, root);
   const send = (type: string, init: PointerEventInit, on: Element = empty) => on.dispatchEvent(new FakePointer(type, { bubbles: true, cancelable: true, ...init }));

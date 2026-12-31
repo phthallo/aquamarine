@@ -246,6 +246,22 @@ export function freeSpot(box: Box, nodes: readonly CanvasNode[], gap = 24): { x:
   return { x: box.x, y: box.y };
 }
 
+// The clear spot nearest `box`, for a card put at a point someone chose: a
+// short step in one of eight directions, not a whole card's width away.
+const NEAR_GAP = 12;
+const NEAR_STEPS = 75;
+export function nearSpot(box: Box, nodes: readonly CanvasNode[]): { x: number; y: number } {
+  const cards = nodes.filter((n) => n.type !== "group");
+  const clear = (x: number, y: number) => !cards.some((n) => x < n.x + n.width + NEAR_GAP && n.x < x + box.width + NEAR_GAP && y < n.y + n.height + NEAR_GAP && n.y < y + box.height + NEAR_GAP);
+  for (let step = 0; step <= NEAR_STEPS; step++) {
+    for (const [i, j] of [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+      const x = box.x + i * step * NEAR_GAP, y = box.y + j * step * NEAR_GAP;
+      if (clear(x, y)) return { x, y };
+    }
+  }
+  return freeSpot(box, nodes);
+}
+
 // The move (dx, dy) of `box` adjusted so one of its edges or its middle
 // lines up with another card's, when one is within `reach` on that axis.
 export function snap(box: Box, others: readonly Box[], dx: number, dy: number, reach: number): { dx: number; dy: number } {

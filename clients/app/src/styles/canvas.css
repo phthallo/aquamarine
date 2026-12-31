@@ -133,6 +133,17 @@
 .canvas-selection-bar { position: absolute; translate: -50% -100%; z-index: 1; white-space: nowrap; }
 .canvas-selection-bar.below { translate: -50% 0; }
 .canvas-connect-hint { padding: 0 8px; font-size: var(--text-sm); color: var(--ink-2); }
+/* Where the open list of kinds or its search puts the card. */
+.canvas-spot { position: absolute; z-index: 1; width: 9px; height: 9px; margin: -4.5px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+/* The search for a card (canvas/add_picker.tsx): the palette's list in a popover, or a phone's whole screen. */
+.canvas-add { width: 320px; max-width: calc(100vw - 16px); margin: 0; padding: 0; overflow: hidden; }
+.canvas-add-head { display: flex; align-items: center; padding: 0 4px; border-bottom: 1px solid var(--line); }
+.palette .canvas-add-head > input { flex: 1; min-width: 0; min-height: 44px; padding: 0 4px; border: 0; background: none; font-size: var(--text-base); box-shadow: none; }
+.canvas-add ul { max-height: 280px; }
+.canvas-add li { white-space: nowrap; }
+.canvas-add li > .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.canvas-add.launcher { width: 100%; }
+.canvas-add.launcher ul { max-height: none; }
 .canvas-menu-anchor { position: fixed; width: 0; height: 0; overflow: hidden; }
 /* Key hints are no use without a keyboard. */
 @media (pointer: coarse) { [data-canvas-chrome] .canvas-keys { display: none; } }

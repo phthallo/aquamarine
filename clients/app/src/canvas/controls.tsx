@@ -3,19 +3,22 @@
 // sit inside the surface root with data-canvas-chrome, which the surface and
 // the ink layer leave alone, so a press on them never pans or draws.
 
-import { createSignal, For, Show, type JSX } from "solid-js";
-import { Circle, Ellipsis, Minus, Plus } from "lucide-solid";
+import { createSignal, For, Show, type Component, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import { Circle, Ellipsis, Minus, Plus, type LucideProps } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { IconButton } from "~/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
+import { nextTask } from "../next_task";
 import { keyLabel } from "../screens/palette";
 import { presetVar } from "./model";
 
 // A menu entry: an action, a submenu, a set of choices, or a separator.
+export type MenuIcon = Component<LucideProps>;
 export type MenuEntry =
-  | { label: string; run: () => void; keys?: string; danger?: boolean }
+  | { label: string; run: () => void; icon?: MenuIcon; keys?: string; danger?: boolean }
   | { label: string; items: MenuEntry[] }
   | { label: string; value: string; options: readonly (readonly [string, string])[]; choose: (value: string) => void }
   | "-";
@@ -51,6 +54,7 @@ function Entries(props: { entries: MenuEntry[] }) {
         );
         return (
           <DropdownMenuItem class={entry.danger ? "text-destructive" : undefined} onSelect={entry.run}>
+            <Show when={entry.icon}>{(icon) => <Dynamic component={icon()} size={16} aria-hidden="true" />}</Show>
             {entry.label}
             <Show when={entry.keys}>{(k) => <DropdownMenuShortcut class="canvas-keys">{keyLabel(k())}</DropdownMenuShortcut>}</Show>
           </DropdownMenuItem>
@@ -60,12 +64,17 @@ function Entries(props: { entries: MenuEntry[] }) {
   );
 }
 
-// A menu at a client point. Closing it hands focus back to `onClose`.
-export function PointMenu(props: { at: { x: number; y: number }; label: string; entries: MenuEntry[]; onClose: () => void }) {
+// A menu at a client point, or above it. Closing it hands focus back to
+// `onClose`. With `sheet` it is a phone's bottom sheet with that title. `first`: the first
+// entry starts picked.
+export function PointMenu(props: { at: { x: number; y: number }; above?: boolean | undefined; sheet?: string | undefined; first?: boolean | undefined; label: string; entries: MenuEntry[]; onClose: () => void }) {
   return (
-    <DropdownMenu open onOpenChange={(open) => { if (!open) props.onClose(); }} getAnchorRect={() => ({ x: props.at.x, y: props.at.y, width: 0, height: 0 })} placement="bottom-start">
+    <DropdownMenu open onOpenChange={(open) => { if (!open) props.onClose(); }} getAnchorRect={() => ({ x: props.at.x, y: props.at.y, width: 0, height: 0 })} placement={props.above ? "top-start" : "bottom-start"}>
       <DropdownMenuTrigger as="span" class="canvas-menu-anchor" aria-hidden="true" tabindex="-1" />
-      <DropdownMenuContent aria-label={props.label} class="canvas-menu" data-canvas-chrome onPointerDown={keep}>
+      <DropdownMenuContent sheet={props.sheet} aria-label={props.label} class="canvas-menu" data-canvas-chrome onPointerDown={keep}
+        // The first row is picked at once, so Enter right after a double-click
+        // takes it. After the menu's own focus, which picks none.
+        onOpenAutoFocus={(e: Event) => { const menu = e.currentTarget as HTMLElement; if (props.first) nextTask(() => menu.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true })); }}>
         <Entries entries={props.entries} />
       </DropdownMenuContent>
     </DropdownMenu>

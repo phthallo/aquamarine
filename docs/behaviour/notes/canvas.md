@@ -10,7 +10,7 @@ This document covers the surface (moving around, selecting, moving and resizing 
 
 ## The simple case
 
-The user opens the New note menu on the Notes screen and picks "New canvas". A note titled "Canvas" opens with the empty-state line. The user double-clicks an empty spot; an empty text card appears there and starts editing. The user presses Escape, which ends editing and leaves the card selected, then presses Ctrl+D. A copy of the card appears 24 px down and to the right. The user drags the copy to a new place and drags a round handle from the first card onto it. An arrow with an arrowhead at the second card joins them.
+The user opens the New note menu on the Notes screen and picks "New canvas". A note titled "Canvas" opens with the empty-state line. The user double-clicks an empty spot and presses Enter; an empty text card appears there and starts editing. The user presses Escape, which ends editing and leaves the card selected, then presses Ctrl+D. A copy of the card appears 24 px down and to the right. The user drags the copy to a new place and drags a round handle from the first card onto it. An arrow with an arrowhead at the second card joins them.
 
 ## The interaction, event by event
 
@@ -70,7 +70,27 @@ From the keyboard, C on a selected card (not a group) starts an arrow from it to
 ### Editing and opening
 
 - Enter on a selected text card or group starts editing it. Enter on a note or link card opens it. Double-click does the same.
-- Double-click on empty space adds an empty text card there and starts editing it. A double-tap on touch does not, because two quick taps while panning are common. On touch, a text card is added with the toolbar's Add text card button, or the empty canvas's button.
+- Below 20%, where cards are only painted, a double-click on a card brings it into view and then does the same.
+
+### Adding a card
+
+A small list of kinds opens where the user points: Text, Note, Task, Project, Person, Event and "Search every kind". A dot marks where the card will go. Person is there only while the People extension is on. Text is picked when the list opens, so Enter right after a double-click adds a text card and starts writing.
+
+| Action | Opens | The card goes |
+|---|---|---|
+| Double-click on empty space | The kinds | At the pointer |
+| Right-click on empty space, or a hold on touch | The kinds, then Add shape, Paste, Select all, Zoom to fit and Background | Where the user pressed |
+| Add a card (+) in the toolbar | The kinds | In the middle of the view |
+| Shift+F10 or the Menu key, with nothing selected | The kinds and the canvas menu, as a right-click | In the middle of the view |
+| `[[` | The search of every kind | At the pointer, or in the middle when it is not over the canvas |
+
+- A double-tap on touch adds nothing, because two quick taps while panning are common. A double-click whose second press becomes a drag adds nothing either.
+- With cards or arrows selected, Shift+F10 opens their own menu.
+- Text goes exactly where asked from a double-click or a right-click. Any other card that would cover one there moves the shortest way that clears it, 12 px off.
+- Every kind but Text opens a search held to that kind, at the same place. Before anything is typed it lists the notes last edited, the open tasks by due date, the projects, the people by name, or the events from today on. "Search every kind" lists the notes and tasks opened lately, and also finds routines and other extensions' records. Arrow keys and Enter pick; Backspace in the empty field, or Back to kinds, returns to the list; Escape closes it.
+- On a phone the list is a sheet along the bottom, with Paste, and the rest of the canvas menu under More. The search is the palette's dialog.
+- Adding a card is one change that Ctrl+Z undoes.
+- A read-only canvas has no kinds: a right-click shows Select all and Zoom to fit.
 
 ### Cards
 
@@ -128,9 +148,9 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 
 ### Pen
 
-- A toolbar at the bottom left (on a phone, a bar along the bottom of the canvas) has Select, Pen (P) and Eraser (E), and Add text card, which puts an empty text card at the centre of the view and opens it for editing, as the empty canvas's button does. When a card already sits on that spot, the new one goes 24 px down and to the right, as many times as needed. With Pen on it also shows three sizes (thin, medium, thick) and a dot in the current colour that opens the seven colours: the ink colour and the six JSON Canvas presets. In the light theme, preset strokes and card borders use a darker shade of the preset than the card's tint, so they stand at 3:1 or more against the page. A click or tap on a colour picks it and closes them; arrow keys move between them. On a phone the sizes are in the same popover as the colours. P or E pressed again goes back to Select, and so does Escape, which then keeps the selection and any editing. The keys do nothing while a field or card is being edited.
+- A toolbar at the bottom left (on a phone, a bar along the bottom of the canvas) has Select, Pen (P) and Eraser (E), Add a card (see [Adding a card](#adding-a-card)), and Add text card, which puts an empty text card at the centre of the view and opens it for editing, as the empty canvas's button does. When a card already sits on that spot, the new one goes 24 px down and to the right, as many times as needed. With Pen on it also shows three sizes (thin, medium, thick) and a dot in the current colour that opens the seven colours: the ink colour and the six JSON Canvas presets. In the light theme, preset strokes and card borders use a darker shade of the preset than the card's tint, so they stand at 3:1 or more against the page. A click or tap on a colour picks it and closes them; arrow keys move between them. On a phone the sizes are in the same popover as the colours. P or E pressed again goes back to Select, and so does Escape, which then keeps the selection and any editing. The keys do nothing while a field or card is being edited.
 - A stylus draws with its own pressure. With Select on, a stylus on a card, a handle, an arrow or a card's control selects, moves, resizes, connects or presses as a mouse would, and draws only on empty space; with Pen on it draws everywhere. Its eraser end, or the eraser tool, erases. A mouse draws or erases with the left button only while Pen or Eraser is on and neither Shift nor Ctrl is held; with Select it pans and selects as before. A finger never draws: touch always pans, pinches and selects. While a stroke is being drawn, fingers on the canvas are ignored until they lift, and a card a finger was dragging goes back.
-- Space+drag pans with every tool. A double-click or double-tap whose presses drew or erased starts no text card.
+- Space+drag pans with every tool. A double-click or double-tap whose presses drew or erased opens no list.
 - Only strokes on screen and in a margin around it are drawn. The margin is a quarter screen each way, and the drawn region moves when the view leaves it or zooms in to a quarter of its width.
 - The stroke shows as it is drawn and is saved when the pointer lifts, as one change that Ctrl+Z undoes. Points are kept to half a pixel and at most 2,000 per stroke.
 - The eraser removes whole strokes it passes within 8 screen pixels of. They fade while the button is held and go when it lifts, as one change, however many there were.
@@ -145,7 +165,7 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 
 | Variant | Behaviour |
 |---|---|
-| Touch device | One-finger pan, two-finger pinch, tap to select, hold to drag. Handles are larger. The detail limit is 150 cards. |
+| Touch device | One-finger pan, two-finger pinch, tap to select, hold a card to drag it, hold empty space for the list of kinds. Handles are larger. The detail limit is 150 cards. |
 | Phone width | The page toolbar has a "Show as list" button. It shows the cards as a list in reading order, drawn as on the canvas (Markdown rendered, a task with its checkbox), with groups as headings. A tap on a text card edits it with the canvas's editor, and the change saves when it loses focus; a tap on its checkbox, a link or a record does not. A tap on a note card opens its note, and only web addresses become links. Positions and arrows are unchanged. A screen reader reads each row by the same name as on the canvas: the card's title, a record card by its record's name, a link as "Link: " and its address, and a missing note or file as "Missing note: Plan". Rows that edit or open take focus with Tab, say "Enter to edit" or "Enter to open", and do that on Enter. "Show as canvas" goes back, and so does the next visit. |
 | Mouse | Wheel pans; Ctrl+wheel zooms. |
 | Locked note, or keys not yet available in an encrypted workspace | The canvas is read-only. Pan, zoom and select work. Nothing changes. |

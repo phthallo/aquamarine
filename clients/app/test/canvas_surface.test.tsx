@@ -364,11 +364,12 @@ describe("canvas surface", () => {
     expect(bodies.at(-1)).toBe(serializeCanvas(start));
   });
 
-  it("starts an empty text card where empty space is double-clicked, editing it, and Escape stops editing", () => {
+  it("starts an empty text card where empty space is double-clicked, once Text is picked, editing it, and Escape stops editing", async () => {
     const { surface, saved } = mount({ nodes: [card("A", 0)], edges: [] });
     // Fitted at zoom 1 with A's centre in the middle: (400, 300) on screen is (50, 50) on the canvas.
     surface.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 400, clientY: 400 }));
-    const made = saved().nodes[1];
+    choose(await menuItem("Text"));
+    const made = await vi.waitFor(() => saved().nodes[1]);
     expect(made).toMatchObject({ type: "text", text: "", x: -70, y: 90, width: 240, height: 120 });
     const el = surface.querySelector<HTMLElement>(`[data-node="${made.id}"]`)!;
     expect(el.classList.contains("editing")).toBe(true);
