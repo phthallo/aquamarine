@@ -13,3 +13,13 @@
 .own-record .own-late { font-size: var(--text-sm); font-weight: 600; }
 .own-head { flex-wrap: nowrap; }
 .own-head h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; min-width: 0; }
+
+.own-fields { max-width: var(--reading-max); }
+.own-fields .own-head { margin-bottom: 16px; }
+.own-fields .add-row { flex-wrap: nowrap; margin-top: 16px; }
+.own-fields .add-row select { width: auto; align-self: flex-start; min-width: 9em; }
+.own-fields .own-removed { flex-wrap: nowrap; justify-content: space-between; }
+.own-fields .own-removed > div { min-width: 0; overflow-wrap: anywhere; }
+.own-fields .own-removed .hint { display: block; }
+.own-icons button { display: grid; place-items: center; color: inherit; }
+.own-icons button[aria-pressed="true"] { background: var(--option-active); }
