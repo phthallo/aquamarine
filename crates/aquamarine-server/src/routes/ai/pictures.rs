@@ -4,16 +4,17 @@
 //! forgets them. A copy is held in this process's memory only: no table, log
 //! or answer has one.
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use aquamarine_core::agent::{anthropic_turn, openai_turn};
 use aquamarine_core::pictures::{self, MAX_DATA, MAX_PICTURES, Opened};
 use aquamarine_core::provider_error::Cause;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
-use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
@@ -53,7 +54,9 @@ const COPY_LIMIT: usize = 5 * 1024 * 1024;
 const BODY_LIMIT: usize = COPY_LIMIT + 4096;
 const NAME_LIMIT: usize = 200;
 
-type Answers = mpsc::UnboundedSender<(Uuid, Opened)>;
+/// Where a run's copies go. It holds one at most, so that the next request's
+/// body is read only once the run has taken the one before.
+type Answers = Arc<tokio::sync::Mutex<mpsc::Sender<(Uuid, Opened)>>>;
 
 /// The runs of this process that wait for copies.
 static WAITING: LazyLock<Mutex<HashMap<Uuid, Answers>>> = LazyLock::new(Mutex::default);
@@ -63,10 +66,7 @@ fn waiting() -> std::sync::MutexGuard<'static, HashMap<Uuid, Answers>> {
 }
 
 pub(super) fn router() -> Router<AppState> {
-    Router::new().route(
-        "/ai/runs/{id}/pictures",
-        post(receive).layer(DefaultBodyLimit::max(BODY_LIMIT)),
-    )
+    Router::new().route("/ai/runs/{id}/pictures", post(receive))
 }
 
 /// The ids among `sent`, each once.
@@ -258,8 +258,8 @@ impl Drop for Wait {
 
 /// The copies of `ids` in that order. One that doesn't come has a problem.
 async fn copies(pool: &PgPool, run: Uuid, ids: &[Uuid]) -> Result<Vec<Opened>, Stop> {
-    let (sender, mut receiver) = mpsc::unbounded_channel();
-    waiting().insert(run, sender);
+    let (sender, mut receiver) = mpsc::channel(1);
+    waiting().insert(run, Arc::new(tokio::sync::Mutex::new(sender)));
     let wait = Wait(run);
     let want = |ids: Value| {
         sqlx::query(
@@ -277,12 +277,20 @@ async fn copies(pool: &PgPool, run: Uuid, ids: &[Uuid]) -> Result<Vec<Opened>, S
         step::store(&mut conn, run, STEP).await;
     }
     let mut got: HashMap<Uuid, Opened> = HashMap::new();
+    let mut room = MAX_DATA;
     let mut last = Instant::now();
     let mut stopped = Ok(());
     while got.len() < ids.len() && last.elapsed() < PATIENCE {
         match tokio::time::timeout(LOOK_EVERY, receiver.recv()).await {
-            Ok(Some((id, opened))) if ids.contains(&id) => {
-                got.entry(id).or_insert(opened);
+            Ok(Some((id, mut opened))) if ids.contains(&id) && !got.contains_key(&id) => {
+                match room.checked_sub(opened.data.len()) {
+                    Some(left) => room = left,
+                    None => {
+                        opened.data = String::new();
+                        opened.problem = Some("limit".into());
+                    }
+                }
+                got.insert(id, opened);
                 last = Instant::now();
             }
             Ok(Some(_)) => {}
@@ -298,22 +306,13 @@ async fn copies(pool: &PgPool, run: Uuid, ids: &[Uuid]) -> Result<Vec<Opened>, S
     drop(wait);
     want(json!([])).execute(pool).await?;
     stopped?;
-    let mut room = MAX_DATA;
     Ok(ids
         .iter()
         .map(|id| {
-            let mut opened = got.remove(id).unwrap_or_else(|| Opened {
+            got.remove(id).unwrap_or_else(|| Opened {
                 problem: Some("late".into()),
                 ..Opened::default()
-            });
-            match room.checked_sub(opened.data.len()) {
-                Some(left) => room = left,
-                None => {
-                    opened.data = String::new();
-                    opened.problem = Some("limit".into());
-                }
-            }
-            opened
+            })
         })
         .collect())
 }
@@ -425,8 +424,11 @@ async fn receive(
     ctx: Ctx<RunsController>,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    Json(sent): Json<Sent>,
+    body: Body,
 ) -> Result<StatusCode, ApiError> {
+    if !ctx.session.app() {
+        return Err(ApiError::forbidden("Only the app sends these."));
+    }
     require_ai_enabled(&ctx.user)?;
     let wanted: Option<Value> = sqlx::query_scalar(
         "SELECT context -> 'pictures_wanted' FROM ai_runs \
@@ -444,25 +446,34 @@ async fn receive(
             "This run doesn't wait for that picture.",
         )
     };
-    if !ids(wanted.as_ref()).contains(&sent.id) {
+    let wanted = ids(wanted.as_ref());
+    if wanted.is_empty() {
+        return Err(not_waiting());
+    }
+    let sender = waiting().get(&id).cloned().ok_or_else(not_waiting)?;
+    // One body at a time for each run that waits, and none for any other.
+    let sender = sender.lock_owned().await;
+    let room = sender.reserve().await.map_err(|_| not_waiting())?;
+    let unreadable = || params::invalid(&["Send the picture as JSON".to_string()]);
+    let body = to_bytes(body, BODY_LIMIT).await.map_err(|_| unreadable())?;
+    let sent: Sent = serde_json::from_slice(&body).map_err(|_| unreadable())?;
+    drop(body);
+    if !wanted.contains(&sent.id) || sender.is_closed() {
         return Err(not_waiting());
     }
     if sent.problem.is_none() && !jpeg(&sent) {
         return Err(params::invalid(&["Send the picture as a JPEG".to_string()]));
     }
-    let sender = waiting().get(&id).cloned().ok_or_else(not_waiting)?;
+    // Only what a picture needs is kept, as the rest has no limit of its own.
+    let failed = sent.problem.is_some();
     let opened = Opened {
         name: sent
             .name
             .map(|name| name.chars().take(NAME_LIMIT).collect()),
-        kind: sent.kind,
-        data: if sent.problem.is_some() {
-            String::new()
-        } else {
-            sent.data
-        },
-        problem: sent.problem,
+        kind: if failed { String::new() } else { sent.kind },
+        data: if failed { String::new() } else { sent.data },
+        problem: sent.problem.map(|why| why.chars().take(20).collect()),
     };
-    sender.send((sent.id, opened)).map_err(|_| not_waiting())?;
+    room.send((sent.id, opened));
     Ok(StatusCode::NO_CONTENT)
 }
