@@ -11,10 +11,9 @@
 .ai-drawing p { margin: 0; }
 .ai-drawing > .tab-row { margin-bottom: 8px; }
 .drawing-title { font-weight: 600; }
-.drawing-title + * { margin-top: 8px; }
 .ai-drawing .drawing-say { margin-top: 8px; }
 .drawing-text { white-space: pre-line; }
-.drawing-from { margin-top: 8px; }
+.drawing-from { margin: 2px 0 8px; }
 .drawing-stopped { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 6px 0; }
 .drawing-stopped p { margin: 0; color: var(--ink-2); }
 
