@@ -7,7 +7,7 @@ import type { Store } from "./store";
 import type { TrayAnswer } from "./screens/today_tray";
 import type { TrayOffer } from "./extensions/host";
 import type { Finished, Question } from "./channels";
-import type { AiAction, AiRun, BrowserTask, LeftOffItem, RunFailure, Task } from "./types";
+import type { AiAction, AiRun, BrowserTask, LeftOffItem, MomentCard, RunFailure, Task } from "./types";
 import { followUps, refreshAgentCards, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { eventTimes } from "./event_times";
@@ -110,7 +110,8 @@ export function openQuestions(store: Store): AiRun[] {
 // holds; from `GET /needs`. `capture`: the capture box's run asked it.
 // `channel_question`: an outside agent asked it in a channel (channels.ts),
 // `workflow_name` is the agent's name, and there is no conversation.
-export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null; about?: AskedAbout; unsaved?: Unsaved | null }; conversation_id: string; channel_question?: Question; gone?: string }
+// `moment`: the app asks it by itself (moments.ts), and there is none either.
+export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null; about?: AskedAbout; unsaved?: Unsaved | null }; conversation_id: string; channel_question?: Question; moment?: MomentCard; gone?: string }
 
 // The record a question about the member is about, by its link, as others see
 // it too when `shared`. `unsaved`: an answer there was no room for.
@@ -142,9 +143,11 @@ export interface BrowserNeed { id: string; at: string; browser: BrowserTask }
 export interface ToStart { id: string; at: string; workflow_id: string; workflow_name: string; page_id: string | null }
 
 // With the store generation they were fetched in, so another workspace's
-// questions never show. `capped`: workflows the member's monthly token or
+// questions never show. `drawn`: the moments that this device finds itself, where
+// records are encrypted. `places`: the extensions' questions that may show,
+// of those that ask by themselves (asks_here.ts). `capped`: workflows the member's monthly token or
 // daily run limit stopped, shaped as paused ones, with the limit's message.
-interface Remote { generation: number; items: RemoteQuestion[]; channels: ChannelNeed[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[] }
+interface Remote { generation: number; items: RemoteQuestion[]; channels: ChannelNeed[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[]; drawn?: RemoteQuestion[]; places?: Set<string> }
 const [remote, setRemote] = createSignal<Remote>({ generation: -1, items: [], channels: [], paused: [], capped: [], browser: [], toStart: [], leftOff: [] });
 
 // An answer older than the one shown is dropped. One asked for before a
@@ -201,10 +204,10 @@ export const questionsRead = (store: Store) => !store.stale(remote().generation)
 export const GONE = "This question no longer waits for an answer.";
 
 export function remoteQuestions(store: Store): RemoteQuestion[] {
-  const { generation, items } = remote();
+  const { generation, items, drawn = [] } = remote();
   if (store.stale(generation)) return [];
   const local = new Set(store.ai.threads.flatMap((t) => t.runs.map((r) => r.id)));
-  const listed = items.filter((q) => !local.has(q.id));
+  const listed = [...items, ...drawn].filter((q) => !local.has(q.id));
   // The conversation here still shows the question, or is getting its answer.
   const held = (id: string) => store.ai.threads.some((t) => t.runs.some((r) => r.id === id) && (t.busy || openQuestions(store).some((r) => r.id === id)));
   const kept = [...typedReplies.values()].filter((t) => t.owner === replyOwner(store) && !listed.some((q) => q.id === t.question.id) && !held(t.question.id))
@@ -212,12 +215,19 @@ export function remoteQuestions(store: Store): RemoteQuestion[] {
   return [...listed, ...kept].filter((q) => awake(store, laterKey.question(q.id)));
 }
 
+// Personal asks about the member by itself. A tracker asks as its member set it to.
+export const asksItself = (o: { extensionId: string }) => o.extensionId === "personal";
+export const placeOf = (o: { extensionId: string; id: string }) => `offer:${o.extensionId}:${o.id}`;
+
+export const asMoment = (id: string, at: string, moment: MomentCard): RemoteQuestion =>
+  ({ id, at, workflow_name: "Aquamarine", question: { text: moment.title, options: [] }, conversation_id: "", moment });
+
 // The questions extensions ask, and those that went while the box answers them
 // or has words for them, with the reason in `gone`.
 export function offersOf(store: Store): (TrayOffer & { gone?: string })[] {
   const host = hostFor(store);
   if (!host) return [];
-  const listed = host.trayRows(todayOf(store));
+  const listed = host.trayRows(todayOf(store)).filter((o) => !asksItself(o) || remote().places?.has(placeOf(o)));
   const typed = [...store.trayDrafts.get(store.keptKey("draft") ?? "")?.answers.values() ?? []];
   const left = ({ offer, words }: (typeof typed)[number]) => {
     if (listed.some((o) => laterKey.offer(o) === laterKey.offer(offer))) return false;
@@ -243,7 +253,7 @@ export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   const mine = ++asked;
   try {
-    type Page = { items: ({ kind: "question" | "channel_question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | ChannelNeed | { kind: "to_start" } & ToStart | { kind: "changes"; at: string })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[]; next?: string | null };
+    type Page = { items: ({ kind: "question" | "channel_question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | ChannelNeed | { kind: "to_start" } & ToStart | { kind: "changes"; at: string } | { kind: "moment"; id: string; at: string; card: MomentCard })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[]; next?: string | null };
     const page = await store.api.get<Page>("/needs", { limit: "50" });
     // The server lists the newest first, and the longest waiting is on top here.
     let whole = true;
@@ -262,12 +272,13 @@ export async function refreshNeeds(store: Store) {
     shown = mine;
     changes = changes.filter((c) => c.asked >= mine);
     setRemote(changes.reduce<Remote>((all, c) => c.make(all), {
+      ...(!store.stale(known.generation) && known),
       generation,
       leftOff: page.left_off ?? [],
       browser: older(known.browser, page.items.filter((i) => i.kind === "browser")),
       channels: older(known.channels, page.items.filter((i): i is ChannelNeed => i.kind === "channel_plans" || i.kind === "channel_check")),
       toStart: older(known.toStart, page.items.filter((i) => i.kind === "to_start")),
-      items: older(known.items, page.items.filter((i): i is { kind: "question" } & RemoteQuestion => i.kind.endsWith("question"))),
+      items: older(known.items, page.items.flatMap((i) => (i.kind === "moment" ? asMoment(i.id, i.at, i.card) : i.kind === "question" || i.kind === "channel_question" ? i : []))),
       paused: older(known.paused, page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused")),
       capped: older(known.capped, page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped"))
     }));
@@ -278,6 +289,7 @@ export async function refreshNeeds(store: Store) {
     clearTimeout(runsOut);
     if (oldest) runsOut = setTimeout(() => void refreshNeeds(store), Math.min(Math.max(Date.parse(oldest.at) + 7 * 864e5 - Date.now(), 6e4), 6048e5));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
+    void import("./asks_here").then((m) => m.askHere(store));
     void store.captureChat.takeAnswers(new Set(remote().items.map((q) => q.id)));
   } catch {
     // Offline or a scoped session: the count leaves these out.
@@ -329,7 +341,7 @@ export const PEOPLE = "people";
 // Where a card stands in the one order that every place shows. `late`: the
 // change sets of one agent or workflow after its first three, which let
 // everybody else's cards go first.
-const RANK = { booking: 0, run: 1, reply: 2, message: 3, stuck: 4, rest: 5, late: 6 } as const;
+const RANK = { booking: 0, run: 1, reply: 2, message: 3, stuck: 4, ask: 5, rest: 6, late: 7 } as const;
 export interface RankedCard { key: string; rank: number }
 const EACH = 3;
 
@@ -347,9 +359,13 @@ export function rankedCards(store: Store): RankedCard[] {
   const sets = proposalSets(store);
   const messages = sets.filter(([a]) => a.reply);
   const bookings = sets.filter(([a]) => a.booking).map((set) => ({ key: cardKey.changes(set), at: eventTimes(store, set[0]).end?.getTime() ?? Infinity }));
+  const questions = remoteQuestions(store);
+  // Nobody started what these are about. The nearest day is first.
+  const itself = (q: RemoteQuestion) => !!(q.moment || q.question.about || q.question.goal_id);
+  const near = ({ moment, at }: RemoteQuestion) => (moment?.on ? Math.abs(Date.parse(moment.on) - Date.parse(today)) : Date.parse(at));
   const waits = [
     ...openQuestions(store).map((run) => ({ key: laterKey.question(run.id), at: Date.parse(run.created_at) })),
-    ...remoteQuestions(store).map((q) => ({ key: laterKey.question(q.id), at: Date.parse(q.at) })),
+    ...questions.filter((q) => !itself(q)).map((q) => ({ key: laterKey.question(q.id), at: Date.parse(q.at) })),
     ...browserNeeds(store).map((b) => ({ key: cardKey.browser(b), at: Date.parse(b.at) })),
     ...channelNeeds(store).map((n) => ({ key: cardKey.channel(n), at: Date.parse(n.at) }))
   ];
@@ -369,6 +385,7 @@ export function rankedCards(store: Store): RankedCard[] {
     [RANK.reply, messages.filter(([a]) => answersMessage(a)).map(cardKey.changes)],
     [RANK.message, [...messages.filter(([a]) => !answersMessage(a)).map(cardKey.changes), ...followUps(store).map(cardKey.followUp)]],
     [RANK.stuck, [...stuckTasks(store)].sort((a, b) => (a.due_on ?? "9999").localeCompare(b.due_on ?? "9999")).map(cardKey.stuck)],
+    [RANK.ask, first(questions.filter(itself).map((q) => ({ key: laterKey.question(q.id), at: near(q) })))],
     [RANK.rest, [
       ...[...owners].flatMap(([owner, keys]) => (owner ? keys.slice(0, EACH) : keys)),
       ...workflowsToStart(store).sort((a, b) => b.at.localeCompare(a.at)).map(laterKey.start),

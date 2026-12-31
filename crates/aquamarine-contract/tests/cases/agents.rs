@@ -270,6 +270,8 @@ fn auto_offer(env: &Env) -> Outcome {
         .map(|all: Value| all.as_array().cloned().unwrap_or_default())
     };
     let offer = |workflow: Uuid| {
+        // On another day, as each takes a place (`asks.rs`).
+        super::asks::age(&ws, 1)?;
         run_job(
             env,
             "AutoOfferJob",

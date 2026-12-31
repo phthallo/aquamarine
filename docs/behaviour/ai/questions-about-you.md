@@ -2,9 +2,9 @@
 
 ## Summary
 
-The AI asks the member one question about their life, work or collections by itself, such as "Who is the Kitchen redo for?", at most once a day. It shows in [Needs you](../today/needs-you.md) as any other question, and nowhere else. The answer is saved where it belongs, with Undo, and starts no run. It is on for a member who has "Use AI" on and a model; the switch "Questions about you" is in Settings, Behaviour, under "About me".
+The AI asks the member one question about their life, work or collections by itself, such as "Who is the Kitchen redo for?", at most once a day. It shows in [Needs you](../today/needs-you.md) as any other question, and nowhere else. The answer is saved where it belongs, with Undo, and starts no run. It is on for a member who has "Use AI" on and a model; the switch "Questions about you" is in Settings, Behaviour, under "Aquamarine asks about".
 
-Questions that a job in hand needs, those of an AI conversation, a workflow or the [Goal keeper](../agents/standing.md#goal-keeper), are not these and don't count here.
+Questions that a job in hand needs, those of an AI conversation or a workflow, are not these. The question takes a place in [the limit](../today/asks-by-itself.md) on all that asks by itself.
 
 ## The simple case
 
@@ -16,7 +16,7 @@ The member wrote about the project "Kitchen redo" in two notes, and the project 
 
 **When.** The server looks once a day for each member, from 09:00 to 20:00 on the workspace's clock. It asks nothing in a member's first 24 hours, before they have five notes changed in the last 30 days, while "Pause all" is on, or once an AI limit is used up. A question sends no notification.
 
-**Pace.** At most one a day and three in seven days, and none while one waits. After a question that was left until it went come at least three days without one. Two dismissals in a row stop the questions for a week, and each further pair doubles that, up to 8 weeks. An answer ends the count. A member of several workspaces has one pace for all of them.
+**Pace.** At most one a day and three in seven days, and none while one waits or while the limit on [all that asks by itself](../today/asks-by-itself.md) is reached. After a question that was left until it went come at least three days without one. Two dismissals in a row stop the questions for a week, and each further pair doubles that, up to 8 weeks. An answer ends the count. While they are stopped, the switch is off with "Paused until Friday 8 January, after 2 dismissals", and turning it on starts them again. A member of several workspaces has one pace for all of them.
 
 **What about.** The server first picks up to five things that the member's own recent notes mention, in at least two notes each, and that have a gap. Those in the most notes come first, and tasks and events that repeat come after everything else:
 
@@ -80,7 +80,7 @@ It is the card of a question that a workflow asked. A typed answer goes in Today
 
 **History and undo.** Each time the model was asked is a row "A question about you" in [AI history](ai-history.md), with the question, "Nothing to ask today." or what failed. It can't be answered there. It is not in [Working now](../today/working-now.md).
 
-**Extensions.** Questions that extensions ask, such as a tracker's daily one, keep their own pace: neither kind hides or delays the other.
+**Extensions.** A tracker's daily question, which the member turned on, keeps its own pace: neither kind hides or delays the other. Personal's questions count in the same limit.
 
 **Preferences.** The model's calls count toward "Monthly token limit" and "Runs a day" ([workflows](../workflows.md)). A call sends at most about 9,000 characters and gets at most 600 tokens back.
 

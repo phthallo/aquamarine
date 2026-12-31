@@ -15,6 +15,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [needs you](behaviour/today/needs-you.md).
 - **Proof:** `needs_you.test.tsx`; contract case `needs/proposals-and-questions`; `node script/drive.mjs go today screenshot /tmp/x.png`
 
+### What Aquamarine asks by itself
+- **Reach:** cards in Needs you before a birthday, term, exam, trip, renewal or holiday, after a quiet time, and in a new month or year. Switches in Settings, Behaviour, "Aquamarine asks about".
+- **Route:** `go today`, `go settings/behaviour`. `GET` and `POST /api/v1/asks`, `POST /api/v1/asks/{id}/answer` and `/dismiss`, `DELETE /api/v1/asks/{id}/decision` and `/asks/pauses/{kind}`.
+- **Behaviour:** [asks by itself](behaviour/today/asks-by-itself.md).
+- **Proof:** contract cases `asks/*`; `cargo test -p aquamarine-core --features dates moments`; `node script/drive.mjs go settings/behaviour screenshot /tmp/x.png`
+
 ### Working now
 - **Reach:** the Working now widget and its "+N more" and "Show all" sheet. "<writer> is on it" in a task's meta on Today's timeline and in the Now row.
 - **Route:** no route of its own; `GET /api/v1/working`, `POST /api/v1/working/{id}/stop`.

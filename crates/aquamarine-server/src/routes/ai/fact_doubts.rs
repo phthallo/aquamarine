@@ -21,6 +21,7 @@ use super::note_conflicts::{PASS, line_key};
 use super::workspace::versions::version_of;
 use super::{agent, left_off, old_instructions};
 use crate::routes::about::{self, Reader};
+use crate::routes::asks;
 use crate::routes::facts::{self, ASKED, ENDED, FINE, KEPT, Pair, Stated};
 use crate::routes::needs::QUESTION_DAYS;
 use crate::routes::tasks::Ws;
@@ -301,7 +302,9 @@ pub(super) async fn rate(
 pub(super) async fn ask_next(pool: &PgPool, member: &Member) -> Result<(), ApiError> {
     let mut tx = pool.begin().await?;
     left_off::lock_accounts(&mut tx, &[member.account]).await?;
-    if !line_changes::still_on(&mut tx, &PASS, member).await? {
+    if !line_changes::still_on(&mut tx, &PASS, member).await?
+        || !asks::room_for_other(&mut tx, member.account, member.user).await?
+    {
         return Ok(());
     }
     old_instructions::lock(&mut tx, member.user).await?;

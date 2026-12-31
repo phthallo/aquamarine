@@ -97,6 +97,13 @@ impl<'e> Member<'e> {
         ws.env.exec(
             sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id),
         )?;
+        // The look for dates went ahead (`asks.rs`), so no place is kept for one.
+        ws.env.exec(
+            sqlx::query(
+                "UPDATE memberships SET asks_checked_on = current_date + 1 WHERE user_id = $1",
+            )
+            .bind(ws.user_id),
+        )?;
         add_model(&ws, port)?;
         let (agent, workflow) = add_agent(&ws)?;
         Ok(Self {
@@ -136,6 +143,7 @@ impl<'e> Member<'e> {
     /// Makes the workflow due and runs the minute job; afterwards it has
     /// `runs`, all ended.
     pub(super) fn morning(&self, runs: usize) -> Outcome {
+        super::asks::age(&self.ws, 1)?;
         self.ws.env.exec(
             sqlx::query(
                 "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \

@@ -26,7 +26,7 @@ use uuid::Uuid;
 use super::ai::existing_records::similar_titles;
 use super::ai::providers;
 use super::extension_records::{self, Records};
-use super::{extensions, identity, live, needs, workflows};
+use super::{asks, extensions, identity, live, needs, workflows};
 use crate::auth::{Controller, Ctx, Rule, hex};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
@@ -59,6 +59,9 @@ const ANSWER_CHARS: usize = 2_000;
 
 pub(crate) const NOTHING_CHANGED: &str =
     "No goal with Goal keeper on has changed since the last check.";
+
+/// Told to the model once the member was asked enough (`asks.rs`).
+const ENOUGH: &str = "Leave this: enough was asked today.";
 
 pub struct GoalKeeperController;
 
@@ -591,6 +594,22 @@ async fn named(
     })
 }
 
+/// Whether the run of `context` started by itself and what it finds waits for
+/// the member, so that its card takes a place (`asks.rs`).
+fn takes_place(context: &Map<String, Value>) -> bool {
+    !context.contains_key("asked") && !context.contains_key("replay")
+}
+
+/// Whether a run that starts by itself has a place for a card. Without one it
+/// waits for the next day, before any model is asked.
+pub(crate) async fn may_ask(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    saves: bool,
+) -> Result<bool, sqlx::Error> {
+    Ok(saves || asks::room_for_other(conn, account, user).await?)
+}
+
 /// Checks a change that a run of the Goal keeper proposes, and leaves in
 /// `args` only what the change itself needs. `Err`: why it may not, for the
 /// model. `Ok`: what [`keep`] stores with it; `None` for any other run.
@@ -715,6 +734,13 @@ pub(crate) async fn check(
     if kept["reason"].as_str().is_none_or(str::is_empty) {
         return said("Not done: say in why, in a few words, what makes this useful now.");
     }
+    // All suggestions of a run are on one card.
+    if takes_place(context)
+        && context.get("saves") != Some(&json!(true))
+        && !asks::take_other(conn, (account, user), &format!("goals:{run}:changes")).await?
+    {
+        return said(ENOUGH);
+    }
     Ok(Ok(Some(kept)))
 }
 
@@ -804,6 +830,11 @@ pub(crate) async fn ask(
             options.push(option);
         }
     }
+    if takes_place(context)
+        && !asks::take_other(conn, (account, user), &format!("goals:{run}:question")).await?
+    {
+        return Ok((ENOUGH, true));
+    }
     let question = format!(
         "Nothing has moved on “{}” for a week. What comes next?",
         goal.title
@@ -842,12 +873,18 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     .bind(run)
     .fetch_all(&mut *conn)
     .await?;
+    if status == "failed" {
+        asks::give_back(conn, (account, user), &format!("goals:{run}:question")).await?;
+    }
+    // What it had no place to ask is looked at again.
+    let full =
+        made.is_empty() && asked.is_none() && !asks::room_for_other(conn, account, user).await?;
     for (goal, shown) in goals.as_object().into_iter().flatten() {
         let Ok(id) = Uuid::parse_str(goal) else {
             continue;
         };
         // One the run had no suggestion left for is looked at again.
-        let left = made.len() as i64 >= PER_RUN && !made.contains(goal);
+        let left = full || made.len() as i64 >= PER_RUN && !made.contains(goal);
         let seen = shown["seen"].as_str().filter(|_| status == "done" && !left);
         sqlx::query(
             "UPDATE goal_keepers SET checked_at = $3, failed = $4, seen = COALESCE($5, seen), \
