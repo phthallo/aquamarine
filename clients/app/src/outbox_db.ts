@@ -23,15 +23,26 @@ export interface OutboxDb {
   write(key: string, text: string | null, gone?: string[]): Promise<void>;
   // Every key with a kept outbox.
   keys(): Promise<string[]>;
+  // Keeps the newest outbox at once, for a page that ends before IndexedDB
+  // answers. It replaces the one in IndexedDB until the next write.
+  // Answers whether there was room.
+  leave?(key: string, text: string | null): boolean;
 }
 
 const outboxes = database("aquamarine_outbox", "outboxes");
 const PREFIX = "outbox:";
 
+// A text in storage that starts with this holds every unsent write, so the
+// text in IndexedDB is out of date and isn't joined with it.
+const WHOLE = '{"whole":true,';
+const whole = (text: string | null) => !!text?.startsWith(WHOLE);
+const asWhole = (text: string | null) => WHOLE + (text ?? '{"outbox":[]}').slice(1);
+
 // Joins an outbox kept in IndexedDB with one a session that could not read
 // IndexedDB kept in storage. That session never saw the first, so its
 // writes come after them.
 function joined(first: string | null, second: string | null) {
+  if (whole(second)) return second;
   if (first == null || second == null) return first ?? second;
   const parse = (text: string) => {
     try {
@@ -55,15 +66,27 @@ function indexedDbOutbox(storage: Storage): OutboxDb {
       const kept = await outboxes.transaction("readonly", (store) => request(store.get(key) as IDBRequest<string | undefined>));
       return joined(kept ?? null, await fallback.read(key));
     },
+    leave(key, text) {
+      try {
+        storage.setItem(PREFIX + key, asWhole(text));
+        return true;
+      } catch {
+        return false;
+      }
+    },
     async write(key, text, gone = []) {
+      const before = await fallback.read(key);
       await outboxes.transaction("readwrite", (store, tx) => {
         if (text == null) store.delete(key);
         else store.put(text, key);
         for (const k of gone) store.delete(k);
         return committed(tx);
       });
-      // The text written holds what a fallback session kept, as read joined.
-      await fallback.write(key, null, gone);
+      // The text just written includes what storage held before the write, as
+      // read() joins the two. If storage changed during the write, leave() put
+      // a newer text there, so it stays.
+      const now = await fallback.read(key);
+      for (const k of now === before ? [key, ...gone] : gone) storage.removeItem(PREFIX + k);
     },
     async keys() {
       const kept = await outboxes.transaction("readonly", (store) => request(store.getAllKeys()));
@@ -77,7 +100,9 @@ export function storageOutbox(storage: Storage): OutboxDb {
   return {
     async read(key) { return storage.getItem(name(key)); },
     async write(key, text, gone = []) {
-      if (text == null) storage.removeItem(name(key));
+      // This text replaces one that held every write, so it holds them too.
+      if (whole(storage.getItem(name(key)))) storage.setItem(name(key), asWhole(text));
+      else if (text == null) storage.removeItem(name(key));
       else storage.setItem(name(key), text);
       for (const k of gone) storage.removeItem(name(k));
     },
