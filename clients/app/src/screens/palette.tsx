@@ -33,6 +33,9 @@ export interface PaletteItem extends Command {
   // A record's day, time or folder after its kind: "Today", "12:00". Called
   // only for the rows shown.
   detail?: (() => string) | undefined;
+  // What an extension says it is for. A word that starts in it finds the
+  // extension, below every name that has a word starting so.
+  about?: string | undefined;
   // The line of its text that matched, when its name doesn't say why it is
   // in the list. Called only for the rows shown.
   line?: (() => { text: string; query: string } | undefined) | undefined;
@@ -87,7 +90,7 @@ export function Glyph(props: { of: string | Icon }) {
 // Higher is better; null is no match. Prefix beats word start beats
 // substring, and the label beats an alias. Letters in order ("nwnt" for
 // "New note") match last.
-export function score(query: string, item: Command): number | null {
+export function score(query: string, item: Command & Pick<PaletteItem, "about">): number | null {
   const q = query.trim().toLowerCase();
   if (!q) return 0;
   const rank = (text: string) => {
@@ -101,7 +104,9 @@ export function score(query: string, item: Command): number | null {
   };
   const label = rank(item.label);
   const alias = Math.max(0, ...(item.aliases || []).map(rank));
-  const best = Math.max(label * 2, alias * 2 - 1);
+  // Not "with" or "your".
+  const about = q.length > 4 && ` ${item.about?.toLowerCase()}`.includes(` ${q}`) ? 3 : 0;
+  const best = Math.max(label * 2, alias * 2 - 1, about);
   return best > 0 ? best : null;
 }
 
