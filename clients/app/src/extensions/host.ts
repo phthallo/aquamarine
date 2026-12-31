@@ -2871,11 +2871,16 @@ export class ExtensionHost extends EventTarget {
   // decrypted here. Null unless the extension runs here and the collection is
   // end-to-end encrypted, which is when the server cannot read them.
   async sealedRecords(extension: string, collection: string) {
+    const rows = await this.openedRecords(extension, collection);
+    return rows && rows.map((row) => ({ id: row.id, data: (row.data ?? {}) as Record<string, unknown>, updated_at: row.updated_at }));
+  }
+
+  // The same records whole.
+  async openedRecords(extension: string, collection: string): Promise<StoredRecord[] | null> {
     const ext = this.running.get(extension);
     const keys = ext && await this.collectionKeys(ext, collection);
     if (!ext || !keys) return null;
-    const rows = await followLinks(await keys.openAll(await keys.readAll(ext.api, extension, collection)));
-    return rows.map((row) => ({ id: row.id, data: (row.data ?? {}) as Record<string, unknown>, updated_at: row.updated_at }));
+    return followLinks(await keys.openAll(await keys.readAll(ext.api, extension, collection)));
   }
 
   // Storage helpers ----------------------------------------------------------

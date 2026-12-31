@@ -3040,7 +3040,7 @@ the change log, as `ai/actions.rs` (`lock_records`) does; the extension's
 install, which a re-key locks first, comes before the records. A deadlock is
 tried again twice and then answers 409, also in `POST` and `PATCH /tasks`.
 
-- [x] GET /api/v1/merges (`merges` that stand and `pairs` that are not the same, of projects and of installed extensions; `todoist`, the projects with a task that is in Todoist too)
+- [x] GET /api/v1/merges (`merges` that stand and `pairs` that are not the same, of projects and of installed extensions; `todoist`, the projects with a task that is in Todoist too; `added`, when each project was made, by its id)
 - [x] GET /api/v1/merges/:id (a merge that stands, and `later`, those made after it into the same record, each with the `ciphertext` and `key_version` of its Undo data)
 - [x] POST /api/v1/merges (`record_type`, `from`, `into`; 201, or 200 with the merge when the two are merged already, in either direction; 422 with `field` when a list would be over its limit. Optional: `take`, the fields that get the hidden record's value, where `other_names` adds the name that doesn't stay; `read_at`, each record's `updated_at` by its id, 409 when one changed. For a sealed collection `read_at` must name both, with `record` and one item in `undo`, whose `id` the merge gets, each a `ciphertext` and `key_version`)
 - [x] POST /api/v1/merges/:id/undo (`left` names the fields that were edited since and stay, and `tasks` when some are no longer in the kept project; a repeat answers the same. For a sealed collection: `read_at` of the kept record, `record`, and `undo` with an item for each of `later`)

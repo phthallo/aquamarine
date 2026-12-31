@@ -6,6 +6,7 @@ import { keysFor } from "./collection_keys";
 import type { ExtensionHost } from "./extensions/host";
 import { hostFor } from "./extensions/hosts";
 import { fieldWord } from "./field_labels";
+import type { Merge } from "./merges";
 import type { Store } from "./store";
 import { runsJson, wasmRuns } from "./wasm_runs";
 
@@ -20,9 +21,9 @@ const whole = (data: Data) => Object.fromEntries(Object.entries(data).filter(([,
 
 // Merges `from` into `into`, two of the extension collection `of` or, with
 // null, two projects, as they were when `updated_at` was read. The kept one
-// gets the fields `take` of the other. Answers the merge's id. A 409 says that
-// one of them changed.
-export async function mergeRecords(store: Store, of: string | null, from: Side, into: Side, take: string[]): Promise<string> {
+// gets the fields `take` of the other. A 409 says that one of them changed.
+// Answers the merge, which another device may have made the other way round.
+export async function mergeRecords(store: Store, of: string | null, from: Side, into: Side, take: string[]): Promise<Merge> {
   const read_at = { [from.id]: from.updated_at, [into.id]: into.updated_at };
   const body: Data = { record_type: of ? RECORD : "Project", from: from.id, into: into.id, read_at };
   const keys = keysFor(store);
@@ -36,7 +37,7 @@ export async function mergeRecords(store: Store, of: string | null, from: Side, 
     body.record = await keys.seal(of, of, into.id, whole({ ...stays.data, ...made.changed }));
     body.undo = [await keys.seal(of, of, crypto.randomUUID(), { data: made.undo })];
   } else body.take = take;
-  return (await store.api.post<{ id: string }>("/merges", body)).id;
+  return store.api.post<Merge>("/merges", body);
 }
 
 interface Kept { id: string; from_id: string; into_id: string; ciphertext: string | null; key_version: number | null; later: Kept[] }
