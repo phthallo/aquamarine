@@ -6,7 +6,7 @@ import { ApiError } from "./api";
 import { kindOf } from "./capture_kinds";
 import { fileExtension, noteWikilinks } from "./markdown";
 import type { Store } from "./store";
-import { notesSealed } from "./suggest_setting";
+import { notesSealed, noteTextAllowed, personKey } from "./suggest_setting";
 import type { AiRun } from "./types";
 
 // `Opened` in aquamarine-core/src/pictures.rs, which has the words for each
@@ -31,8 +31,28 @@ export async function pictureIds(store: Store, words: string): Promise<string[]>
     const file = upload ?? attachments.find(title);
     return file && isPicture(upload ? upload.type : attachments.find(title)!.content_type, file.name) ? [file.id] : [];
   });
+  if (ids.length && await notesSealed(store)) keepAsked(store, ids);
   return [...new Set(ids)];
 }
+
+// Where notes are encrypted, the server can't open a file, so it must not get
+// one by naming it: only pictures sent with a message from this device go, and
+// only while the person agrees to the AI's host.
+const ASKED_KEY = "aquamarine.asked-pictures";
+const ASKED_MAX = 200;
+
+function asked(store: Store): string[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(`${ASKED_KEY}.${personKey(store)}`) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((id) => typeof id === "string") : [];
+  } catch { return []; }
+}
+
+function keepAsked(store: Store, ids: string[]) {
+  try { localStorage.setItem(`${ASKED_KEY}.${personKey(store)}`, JSON.stringify([...new Set([...asked(store), ...ids])].slice(-ASKED_MAX))); } catch { /* storage unavailable */ }
+}
+
+const maySend = async (store: Store, id: string) => !(await notesSealed(store)) || (asked(store).includes(id) && await noteTextAllowed(store));
 
 // What a picture without a background is drawn on: dark under light pixels,
 // so that white text on nothing can still be read.
@@ -135,6 +155,7 @@ export async function sendPictures(store: Store, run: AiRun) {
   const { api, generation } = store;
   try {
     for (const id of run.pictures_wanted ?? []) {
+      if (!(await maySend(store, id))) continue;
       const picture = await named(store, await openPicture(store, id));
       if (store.stale(generation)) return;
       // 409: another device sent it first, or the run waits no more.
