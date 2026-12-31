@@ -221,7 +221,7 @@ async fn records(
         }
         None => None,
     };
-    Ok(Records {
+    let mut records = Records {
         account_id: account,
         zone,
         install,
@@ -229,7 +229,9 @@ async fn records(
         keys,
         at_rest: encryption::key()?.clone(),
         merges: Arc::new(identity::standing(conn, account).await?),
-    })
+    };
+    extension_records::hold(conn, &mut records).await?;
+    Ok(records)
 }
 
 async fn records_of(
@@ -262,7 +264,10 @@ pub(super) async fn context_record(
     collection: String,
     id: &str,
 ) -> Result<Option<Value>, ApiError> {
-    let records = records(conn, account, zone, None, install, collection).await?;
+    let records = match records(conn, account, zone, None, install, collection).await {
+        Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(None),
+        found => found?,
+    };
     match extension_records::find(conn, &records, Some(id)).await {
         Ok(record) => Ok(Some(workspace::without_ciphertext(&record.json(&records)?))),
         Err(error) if error.status() == StatusCode::NOT_FOUND => Ok(None),
@@ -654,14 +659,20 @@ pub(super) async fn snapshot(
     Ok(Some(if action == "update" {
         json!({ "kind": "extension_record", "id": id, "payload": payload, "tags": record.tags })
     } else {
-        json!({
+        let mut undo = json!({
             "kind": "recreate_extension_record",
             "id": id,
             "payload": payload,
             "tags": record.tags,
             "extension_id": record.extension_id,
             "collection": record.collection,
-        })
+        });
+        // What an own collection keeps of removed fields comes back too.
+        let hidden = record.hidden(&records)?;
+        if !hidden.is_empty() {
+            undo["hidden"] = Value::Object(hidden);
+        }
+        undo
     }))
 }
 
@@ -709,6 +720,7 @@ pub(super) async fn revert(
             let records = declared_records(conn, account, zone, &extension_id, collection).await?;
             let record = extension_records::find(conn, &records, Some(&id.to_string())).await?;
             let before = record.payload(&records)?;
+            let payload = known(&records, payload);
             let record =
                 extension_records::save(conn, &records, changes, record, &before, payload).await?;
             extension_records::retag(conn, &records, changes, record, names).await?;
@@ -738,14 +750,24 @@ pub(super) async fn revert(
                 text("collection"),
             )
             .await?;
-            let record =
-                extension_records::create(conn, &records, changes, payload, Some(id)).await?;
+            let mut data = undo["hidden"].as_object().cloned().unwrap_or_default();
+            data.extend(payload);
+            let data = known(&records, data);
+            let record = extension_records::create(conn, &records, changes, data, Some(id)).await?;
             bring_back(conn, &records, changes, id).await?;
             extension_records::retag(conn, &records, changes, record, names).await?;
         }
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// `data` without the fields that an own collection forgot since.
+fn known(records: &Records, mut data: Map<String, Value>) -> Map<String, Value> {
+    if let Some(shape) = records.install.shape() {
+        data.retain(|field, _| shape.knows(field));
+    }
+    data
 }
 
 /// `account.extension_records.find(id)`: the record's id, extension and

@@ -14,6 +14,9 @@ const SYNCED: &[&str] = &["Task", "Project", "CalendarEvent"];
 /// `changes.record_type` of an extension's record, whose row also keeps its
 /// `extension_id` and `collection`.
 pub const EXTENSION_RECORD: &str = "ExtensionRecord";
+/// `changes.record_type` of an own collection (`routes::collections`): its
+/// name or fields changed, or it was made, deleted or put back.
+pub const COLLECTION: &str = "Collection";
 
 /// The record types that a stored answer of the AI can quote.
 const QUOTED: &[&str] = &["Task", "CalendarEvent", "Page", EXTENSION_RECORD];
