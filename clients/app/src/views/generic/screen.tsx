@@ -31,6 +31,7 @@ import { SHAPE, dayField, layoutOf } from "./layout";
 import { LayoutParts } from "./layout_parts";
 import { Setting } from "./setting";
 import { dated, groupable } from "./view_items";
+import { pickParts } from "./filter_parts";
 import { KIND_OPTIONS, RecordView, daysOfEvents } from "./record_view";
 import { NoView, type RowSlot } from "./view_tabs";
 import { sourceChoices, sourceName, useSource, type Source } from "./sources";
@@ -183,19 +184,16 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
 // The filters of notes, events and records: the tag, and for each field with
 // choices of its own one of them.
 function PickBar(props: { picks: Record<string, string>; source: Source; lockedTag?: string | undefined; onChange: (picks: Record<string, string>) => void }) {
-  const fields = () => props.source.fields.filter((f) => f.type === "boolean" || ((f.type === "choice" || f.type === "choices") && f.options?.length));
   const active = () => Object.entries(props.picks).some(([id, value]) => value && !(id === "tag" && props.lockedTag != null));
-  const select = (id: string, label: string, options: { value: string; label: string }[]) => (
-    <select aria-label={label} value={props.picks[id] ?? ""} onChange={(e) => props.onChange({ ...props.picks, [id]: e.currentTarget.value })}>
-      <option value="">{`Any ${label.toLowerCase()}`}</option>
-      <For each={options}>{(o) => <option value={o.value} selected={props.picks[id] === o.value}>{o.label}</option>}</For>
-    </select>
-  );
   const tags = () => [...new Set([...props.source.tags(), ...(props.picks.tag ? [props.picks.tag] : [])])];
+  const parts = () => pickParts(props.source.fields, tags()).slice(props.lockedTag == null ? 0 : 1);
   return (
     <div class={active() ? "vfilter active" : "vfilter"}>
-      <Show when={props.lockedTag == null}>{select("tag", "Tag", tags().map((t) => ({ value: t, label: `#${t}` })))}</Show>
-      <For each={fields()}>{(f) => select(f.id, f.label, f.type === "boolean" ? [{ value: "true", label: `${f.label}: yes` }, { value: "false", label: `${f.label}: no` }] : f.options!)}</For>
+      <Index each={parts()}>{(part) => (
+        <select aria-label={part().label} value={props.picks[part().key] ?? ""} onChange={(e) => props.onChange({ ...props.picks, [part().key]: e.currentTarget.value })}>
+          <For each={part().choices}>{([value, name]) => <option value={value} selected={(props.picks[part().key] ?? "") === value}>{name}</option>}</For>
+        </select>
+      )}</Index>
       <Show when={active()}>
         <Button size="sm" variant="ghost" onClick={() => props.onChange(props.lockedTag != null ? { tag: props.lockedTag } : {})}>Clear</Button>
       </Show>
