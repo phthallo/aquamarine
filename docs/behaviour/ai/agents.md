@@ -191,7 +191,7 @@ The app sends `POST /agents/{id}/asks {page_id, edit: true, ask}`. The run gets 
 - **The note is closed,** or the window is hidden. The server saves the changes, also those it held.
 - **Two devices, or another member.** The app in which the edit was started decides. After 10 seconds without a decision, another one of the member's that has the note open does. Text typed on any of them is merged by line.
 
-"Stop" ends the run. What it has changed stays, with its Undo, and what was held is dropped. After a server restart the line says "is working" until the run is started again or given up, at most 15 minutes, unless the member presses "Stop".
+"Stop" ends the run. What it has changed stays, with its Undo, and what was held is dropped. Nothing of a stopped edit goes in later, also when the note is closed. When the server is killed the line says "is working" until a server gives the run up, within 6 minutes of one running again, unless the member presses "Stop". An edit that failed isn't tried again by itself.
 
 ### Undo
 
