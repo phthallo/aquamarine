@@ -14,10 +14,18 @@
 @media (pointer: coarse) {
   .ai-to-rows { min-height: 44px; }
 }
+/* The note's lines step aside until the card closes. */
+.today-tray:has(> .ai-answer) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
+.today-tray > .ai-answer { margin-top: auto; }
+/* In a low pane an answer may cover the header up to the title's row. The sticky
+   tray can leave the timeline's box only by its negative margin, and the
+   timeline makes up for that at its end. */
+.today-timeline[data-low]:has(> .today-tray > .ai-answer) > .tl-main { flex: 1 0 auto; padding-bottom: 64px; }
+.today-timeline[data-low] > .today-tray:has(> .ai-answer) { max-height: max(100cqh - 64px, 200px); margin-top: -64px; }
 /* On a phone the tray is sticky over Today's timeline, so the card keeps to
-   under a third of the screen, or 45% with buttons or records, and the note's
-   lines above it step aside until it closes. The timeline keeps the rest. The
-   buttons stick to the card's end, so a long reply never cuts through them. */
+   under a third of the screen, or 45% with buttons or records. The timeline
+   keeps the rest. The buttons stick to the card's end, so a long reply never
+   cuts through them. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .ai-answer:not(:has(.ai-next, .ai-records, .ai-drawing, .ai-view)) { max-height: min(30dvh, 300px); }
   .ai-answer .ai-next { position: sticky; bottom: -12px; margin: 0 0 -6px; padding: 6px 0 12px; background: var(--surface); }
@@ -26,5 +34,4 @@
   :root[data-phone="on"]:not([data-keyboard]) .app > .today-tray.docked:has(> .ai-answer :is(.ai-next, .ai-records)) { max-height: min(45vh + 80px, 100vh - var(--phone-bar) - var(--safe-top)); }
   /* A drawing needs more of the screen than the timeline does. */
   :root[data-phone="on"]:not([data-keyboard]) .app > .today-tray.docked:has(> .ai-answer .ai-drawing) { max-height: calc(100dvh - 2 * var(--phone-bar) - var(--safe-top)); }
-  .today-tray:has(> .ai-answer) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
 }
