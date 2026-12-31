@@ -45,6 +45,8 @@ const POINTS_LIMIT: usize = 200;
 const POINTS_TOLD: usize = 20;
 const SLIDERS_LIMIT: usize = 3;
 const STEPS_LIMIT: f64 = 1_000.0;
+/// Past this an axis can't be drawn: the distance of its ends has to fit too.
+const NUMBER_LIMIT: f64 = 1e300;
 const QUESTIONS_LIMIT: usize = 10;
 const ANSWERS_LIMIT: usize = 4;
 /// The other ways to write a typed answer.
@@ -487,6 +489,10 @@ fn with_unit(label: &str, unit: &str) -> String {
     }
 }
 
+fn number(value: &Value) -> Option<f64> {
+    params::number(value).filter(|n| n.abs() < NUMBER_LIMIT)
+}
+
 /// An axis or a slider: its label, unit and ends.
 struct Range {
     label: String,
@@ -496,7 +502,7 @@ struct Range {
 
 fn range(value: Option<&Value>, name: &str) -> Result<Range, String> {
     let of = |key: &str| value.and_then(|value| value.get(key));
-    let end = |key: &str| of(key).and_then(params::number).filter(|n| n.is_finite());
+    let end = |key: &str| of(key).and_then(number);
     let ends = end("min").zip(end("max"));
     if ends.is_some_and(|(min, max)| min >= max) {
         return Err(format!("{name}: min must be less than max"));
@@ -552,7 +558,7 @@ fn graph(input: &Value) -> Content {
                 return Err("slider x lies outside the x axis".into());
             }
         }
-        let number = |key: &str| slider.get(key).and_then(params::number);
+        let number = |key: &str| slider.get(key).and_then(number);
         let value = number("value")
             .unwrap_or(f64::midpoint(min, max))
             .clamp(min, max);
@@ -647,7 +653,8 @@ fn graph(input: &Value) -> Content {
             return Err(format!("no formula has the slider {name} in it"));
         }
     }
-    let (min, max) = x.ends.unwrap_or((from, to));
+    // An axis that is too short would cut points off.
+    let (min, max) = x.ends.map_or((from, to), |(min, max)| (min.min(from), max.max(to)));
     if min >= max {
         return Err("the points need at least two different values of x".into());
     }
@@ -678,10 +685,8 @@ fn points_of(given: &[Value], name: &str) -> Result<Vec<(f64, f64)>, String> {
     at_most(given, POINTS_LIMIT, &format!("curve \"{name}\""))?;
     let mut points: Vec<(f64, f64)> = Vec::new();
     for point in given {
-        let number = |at: usize| point.get(at).and_then(params::number);
-        let pair = number(0).zip(number(1));
-        let pair = pair.filter(|(x, y)| x.is_finite() && y.is_finite());
-        points.push(pair.ok_or_else(|| {
+        let number = |at: usize| point.get(at).and_then(number);
+        points.push(number(0).zip(number(1)).ok_or_else(|| {
             format!("curve \"{name}\": each point is two numbers, such as [0, 20]")
         })?);
     }
