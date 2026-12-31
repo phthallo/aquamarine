@@ -14,15 +14,15 @@ export interface PagePath { folders: PathFolder[]; file: string; rel: string }
 // A note's place in the workspace folder: the folders over it and its file
 // name, as the folder on disk names them (vault.ts pagePath). Sections have
 // no folder on disk. A second file of the same name, which the folder
-// numbers " (2)", shows without the number.
-export function pagePathOf(pages: ReadonlyMap<string, Page>, id: string): PagePath | null {
+// numbers " (2)", shows without the number. `onDisk` false leaves off ".md".
+export function pagePathOf(pages: ReadonlyMap<string, Page>, id: string, onDisk = true): PagePath | null {
   const page = pages.get(id);
   if (!page || page.kind === "folder" || page.kind === "section") return null;
   const folders: PathFolder[] = [];
   for (let p = page.parent_id ? pages.get(page.parent_id) : undefined; p && folders.length < 50; p = p.parent_id ? pages.get(p.parent_id) : undefined) {
     if (p.kind !== "section") folders.unshift({ id: p.id, name: fileName(p.title) });
   }
-  const file = fileName(page.title) + (page.kind === "canvas" ? ".canvas" : ".md");
+  const file = fileName(page.title) + (page.kind === "canvas" ? ".canvas" : onDisk ? ".md" : "");
   return { folders, file, rel: [...folders.map((f) => f.name), file].join("/") };
 }
 
@@ -52,7 +52,7 @@ export function PathCrumbs(props: { store: Store; route: () => string; listed?: 
   const path = createMemo(() => {
     store();
     const id = pageId(props.route());
-    return id ? pagePathOf(props.store.pages, props.store.serverId(id)) : null;
+    return id ? pagePathOf(props.store.pages, props.store.serverId(id), !!props.store.vault?.enabled) : null;
   }, null, { equals: (a, b) => a?.rel === b?.rel && a?.folders.map((f) => f.id).join() === b?.folders.map((f) => f.id).join() });
   const [folded, setFolded] = createSignal(0);
   const shown = () => path()?.folders.slice(folded()) ?? [];
