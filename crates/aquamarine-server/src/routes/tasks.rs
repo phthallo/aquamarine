@@ -17,7 +17,7 @@ use chrono::{
     Datelike, Days, Months, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike, Weekday,
 };
 use chrono_tz::Tz;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -2089,27 +2089,78 @@ async fn show(
     let ws = Ws::of(&ctx);
     let mut conn = state.pool.acquire().await?;
     let task = find(&mut conn, &ws, &id).await?;
-    let subtasks = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM tasks WHERE parent_id = $1 ORDER BY position, created_at"
-    ))
-    .bind(task.id)
-    .fetch_all(&mut *conn)
-    .await?;
-    let subtasks = serialize(&mut conn, &ws, &rows(&subtasks)?).await?;
     Ok(Json(TaskDetail {
+        subtasks: subtasks_of(&mut conn, &ws, task.id).await?,
         task: one(&mut conn, &ws, &task).await?,
-        subtasks,
     }))
 }
 
-/// `POST /tasks`. A repeat of a create with the same client `id` answers
+async fn subtasks_of(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    parent: Uuid,
+) -> Result<Vec<Task>, sqlx::Error> {
+    let found = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM tasks WHERE parent_id = $1 ORDER BY position, created_at"
+    ))
+    .bind(parent)
+    .fetch_all(&mut *conn)
+    .await?;
+    serialize(conn, ws, &rows(&found)?).await
+}
+
+/// The most subtasks a create may bring.
+const SUBTASK_LIMIT: usize = 200;
+
+/// A subtask that `POST /tasks` makes with its task.
+#[derive(Deserialize)]
+struct NewSubtask {
+    /// Picked by the device, as the task's own `id` is.
+    id: Option<Uuid>,
+    title: String,
+}
+
+#[derive(Deserialize)]
+struct NewSubtasks {
+    subtasks: Option<Vec<NewSubtask>>,
+}
+
+/// What `POST /tasks` answers: the task, and its subtasks when some were sent.
+#[derive(Serialize)]
+struct Made {
+    #[serde(flatten)]
+    task: Task,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subtasks: Option<Vec<Task>>,
+}
+
+impl Made {
+    async fn read(
+        conn: &mut PgConnection,
+        ws: &Ws,
+        task: &Stored,
+        with_subtasks: bool,
+    ) -> Result<Json<Self>, sqlx::Error> {
+        Ok(Json(Self {
+            task: one(conn, ws, task).await?,
+            subtasks: if with_subtasks {
+                Some(subtasks_of(conn, ws, task.id).await?)
+            } else {
+                None
+            },
+        }))
+    }
+}
+
+/// `POST /tasks`. `subtasks`, a list of `{ id, title }`, are made with the
+/// task, all or none. A repeat of a create with the same client `id` answers
 /// the task it made with 200. Tried again after a deadlock with an Undo or a
 /// delete, which lock both projects of a write that names a hidden one.
 async fn create(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
     params: Params,
-) -> Result<(StatusCode, Json<Task>), ApiError> {
+) -> Result<(StatusCode, Json<Made>), ApiError> {
     tried(|| create_once(&ctx, &state, &params)).await
 }
 
@@ -2135,16 +2186,29 @@ async fn create_once(
     ctx: &Ctx<TasksController>,
     state: &AppState,
     params: &Params,
-) -> Result<(StatusCode, Json<Task>), ApiError> {
+) -> Result<(StatusCode, Json<Made>), ApiError> {
     let ws = Ws::of(ctx);
     let mut params = Params(params.0.clone());
     let id = super::client_ids::requested(&params)?;
+    let subtasks = params.parse::<NewSubtasks>()?.subtasks.unwrap_or_default();
+    let with_subtasks = !subtasks.is_empty();
+    if with_subtasks && params.present("parent_id") {
+        return Err(params::invalid(&[
+            "A subtask can't have subtasks".to_string()
+        ]));
+    }
+    if subtasks.len() > SUBTASK_LIMIT {
+        return Err(params::invalid(&[format!(
+            "Subtasks must be at most {SUBTASK_LIMIT} tasks"
+        )]));
+    }
     let mut tx = state.pool.begin().await?;
     if let Some(id) = id
         && super::client_ids::made(&mut tx, "tasks", ws.account_id, id).await?
     {
         let task = find(&mut tx, &ws, &id.to_string()).await?;
-        return Ok((StatusCode::OK, Json(one(&mut tx, &ws, &task).await?)));
+        let body = Made::read(&mut tx, &ws, &task, with_subtasks).await?;
+        return Ok((StatusCode::OK, body));
     }
     let mut changes = Changes::new(ws.account_id);
     let mut task = Stored::new();
@@ -2174,11 +2238,37 @@ async fn create_once(
     }
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
     super::client_ids::keep_outside_from(&mut tx, "tasks", ws.account_id, task.id, &params).await?;
-    let body = one(&mut tx, &ws, &task).await?;
+    // Each as its own create with `parent_id` would make it, in the order sent.
+    let assignee_id = if with_subtasks {
+        default_assignee(&mut tx, ws.account_id, ctx.user.id).await?
+    } else {
+        None
+    };
+    for new in subtasks {
+        let mut subtask = Stored::new();
+        if let Some(id) = new.id {
+            if super::client_ids::made(&mut tx, "tasks", ws.account_id, id).await? {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "a record with that id already exists",
+                ));
+            }
+            subtask.id = id;
+        }
+        subtask.f.title = Some(new.title);
+        subtask.f.parent_id = Some(task.id);
+        subtask.f.assignee_id = assignee_id;
+        subtask.f.created_by = task.f.created_by.clone();
+        subtask.f.extension_id = task.f.extension_id.clone();
+        let subtask = insert(&mut tx, &mut changes, &ws, subtask, None).await?;
+        super::client_ids::keep_outside_from(&mut tx, "tasks", ws.account_id, subtask.id, &params)
+            .await?;
+    }
+    let body = Made::read(&mut tx, &ws, &task, with_subtasks).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok((StatusCode::CREATED, Json(body)))
+    Ok((StatusCode::CREATED, body))
 }
 
 /// `PATCH` and `PUT /tasks/:id`. When the notes change and `base_updated_at`

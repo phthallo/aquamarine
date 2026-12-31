@@ -6,6 +6,7 @@ use super::{Case, case, crossed, meanwhile, today};
 
 pub const CASES: &[Case] = &[
     case("tasks/create", create),
+    case("tasks/create-with-subtasks", create_with_subtasks),
     case("tasks/update", update),
     case("tasks/subtasks-one-level", one_level),
     case("tasks/notes-stale-base", notes_stale_base),
@@ -123,6 +124,82 @@ fn create(env: &Env) -> Outcome {
         json!({ "title": "Twice", "tags": ["Home", "home"] }),
     )?
     .refused(422, "Taggings is invalid")
+}
+
+/// An extension's task and its subtasks: all of them or none, and one set
+/// however often the create is sent.
+fn create_with_subtasks(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account();
+    let token = super::calendar::extension_session(&ws, "recipes", &["write:tasks"])?;
+    let post = |body: &Value| {
+        env.call(
+            "POST",
+            "/tasks",
+            Some(&token),
+            Some(&account),
+            Body::Json(body),
+        )
+    };
+    let id = || uuid::Uuid::new_v4().to_string();
+    let titles = ["2 eggs", "Flour", "2 eggs", "Apples"];
+    let ids = titles.map(|_| id());
+    let subtasks: Vec<Value> = ids
+        .iter()
+        .zip(titles)
+        .map(|(id, title)| json!({ "id": id, "title": title }))
+        .collect();
+    let list = json!({ "id": id(), "title": "Pancakes", "subtasks": subtasks });
+
+    // One that is refused leaves nothing behind, so the same ids still work.
+    let with = |key: &str, value: Value| {
+        let mut body = list.clone();
+        body[key] = value;
+        body
+    };
+    let mut blank = list.clone();
+    blank["subtasks"][3]["title"] = json!(" ");
+    post(&blank)?.refused(422, "Title can't be blank")?;
+    let mut long = list.clone();
+    long["subtasks"][3]["title"] = json!("a".repeat(301));
+    post(&long)?.refused(422, "Title is too long (maximum is 300 characters)")?;
+    let many = vec![json!({ "title": "Egg" }); 201];
+    post(&with("subtasks", json!(many)))?.refused(422, "Subtasks must be at most 200 tasks")?;
+    post(&with("project_id", json!(id())))?.refused(404, "not found")?;
+    let other = ws.create("/tasks", json!({ "title": "Shopping" }))?;
+    post(&with("parent_id", json!(other)))?.refused(422, "A subtask can't have subtasks")?;
+    if ws.get("/tasks")?.pluck("", "title") != vec![json!("Shopping")] {
+        return Err("a refused list left a task".into());
+    }
+
+    let made = post(&list)?;
+    made.status(201)?;
+    let again = post(&list)?;
+    again.status(200)?;
+    let shown = ws.get(&format!(
+        "/tasks/{}",
+        list["id"].as_str().unwrap_or_default()
+    ))?;
+    for resp in [&made, &again, &shown] {
+        resp.same("/subtasks_total", json!(4))?;
+        if resp.pluck("/subtasks", "id") != ids.each_ref().map(|id| json!(id))
+            || resp.pluck("/subtasks", "title") != titles.map(|title| json!(title))
+        {
+            return Err(format!("subtasks: {}", resp.body));
+        }
+        resp.same("/subtasks/3/parent_id", list["id"].clone())?;
+        resp.same("/subtasks/3/extension_id", json!("recipes"))?;
+    }
+    // Each is a new task to webhooks, workflows and other devices.
+    let created = env.exec(
+        sqlx::query("SELECT 1 FROM changes WHERE account_id = $1 AND record_type = 'Task' AND action = 'created' AND record_id::text <> $2")
+            .bind(ws.account_id)
+            .bind(&other),
+    )?;
+    if created != 5 {
+        return Err(format!("{created} tasks in the change feed, not 5"));
+    }
+    Ok(())
 }
 
 fn update(env: &Env) -> Outcome {
