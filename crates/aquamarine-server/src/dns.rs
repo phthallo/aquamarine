@@ -20,7 +20,7 @@ const CLASS_IN: u16 = 1;
 /// The strings of the TXT records at `name`, each on its own.
 pub fn txt_records(name: &str) -> Vec<Vec<u8>> {
     let mut id = [0u8; 2];
-    if getrandom::getrandom(&mut id).is_err() {
+    if getrandom::fill(&mut id).is_err() {
         return Vec::new();
     }
     let id = u16::from_be_bytes(id);

@@ -85,7 +85,7 @@ impl Key {
             (clear.as_bytes().to_vec(), false)
         };
         let mut iv = [0u8; IV_BYTES];
-        getrandom::getrandom(&mut iv).expect("the system random source failed");
+        getrandom::fill(&mut iv).expect("the system random source failed");
         let mut sealed = self
             .cipher()
             .encrypt(

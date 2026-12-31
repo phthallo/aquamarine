@@ -28,7 +28,7 @@ fn random_from(alphabet: &[u8], length: usize) -> Result<String, ApiError> {
     let mut out = String::with_capacity(length);
     let mut buf = [0u8; 64];
     while out.len() < length {
-        getrandom::getrandom(&mut buf).map_err(|_| {
+        getrandom::fill(&mut buf).map_err(|_| {
             tracing::error!("no system randomness for a secure token");
             ApiError::internal()
         })?;

@@ -199,7 +199,7 @@ fn origin(host: &str) -> Result<(String, String, Option<u16>), Error> {
 
 fn random_hex(bytes: usize) -> String {
     let mut buffer = vec![0u8; bytes];
-    getrandom::getrandom(&mut buffer).expect("the system random source failed");
+    getrandom::fill(&mut buffer).expect("the system random source failed");
     buffer.iter().fold(String::new(), |mut hex, byte| {
         let _ = write!(hex, "{byte:02x}");
         hex

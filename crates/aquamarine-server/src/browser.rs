@@ -175,7 +175,7 @@ fn seal_encrypted(data: &Value, name: &str, expires: Option<chrono::DateTime<Utc
     }
     let message = json!({ "_rails": envelope });
     let mut iv = [0u8; IV_LEN];
-    getrandom::getrandom(&mut iv).expect("the system random source failed");
+    getrandom::fill(&mut iv).expect("the system random source failed");
     let mut sealed = session_cipher()
         .encrypt(
             (&iv).into(),
@@ -628,7 +628,7 @@ fn unmask(token: &str) -> Option<Vec<u8>> {
 
 pub(crate) fn random(len: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; len];
-    getrandom::getrandom(&mut bytes).expect("the system random source failed");
+    getrandom::fill(&mut bytes).expect("the system random source failed");
     bytes
 }
 
