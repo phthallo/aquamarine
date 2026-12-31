@@ -5108,7 +5108,7 @@ async fn begin(
     // It reads what other members and agents wrote, so from its start it counts as a
     // run that read outside text, and it reaches nothing that is only its owner's.
     if let Trigger::Channel(wake) = trigger {
-        context["channel"] = json!({ "agent": wake.agent });
+        context["channel"] = json!({ "agent": wake.agent, "by_member": wake.by_member });
         context["limited_to"] = json!(own::REACH);
         context["fetches"] = json!(false);
         context["remote_servers"] = json!([]);

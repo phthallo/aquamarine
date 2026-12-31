@@ -517,7 +517,7 @@ async fn orchestrate(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Resul
         let answer = if gives {
             let give = Give::new(args)?;
             channels::lock(&mut tx, account, who).await?;
-            Ok(briefs::give(&mut tx, &ws, who, by.session, channel, give).await?)
+            Ok(briefs::give(&mut tx, &ws, who, (by.session, by.run), channel, give).await?)
         } else {
             let reply = briefs::Reply::new(args, action == "pass_on")?;
             channels::lock(&mut tx, account, who).await?;

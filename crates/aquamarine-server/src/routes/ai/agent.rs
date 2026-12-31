@@ -277,7 +277,7 @@ pub(crate) const CALLED_SERVICE: &str = "called_service";
 pub(crate) const MARKS_CALLS: &str = "marks_calls";
 
 /// The context key of a run that something in a channel started
-/// (`channels/own.rs`): `{ agent }`.
+/// (`channels/own.rs`): `{ agent, by_member }`, the second whether its owner did.
 const IN_CHANNEL: &str = "channel";
 
 /// The context key of a retry that goes on after the finished steps of the

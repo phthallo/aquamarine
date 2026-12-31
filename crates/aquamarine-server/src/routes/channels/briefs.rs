@@ -34,6 +34,8 @@ const SESSIONS: usize = 5;
 const TEXTS: &str = "Send `goal`, `settled`, `check` and `stop`. When nothing is settled, say so.";
 const FROM: &str = "`from` must be a message that your own member wrote in this channel. An answer \
      that they only picked doesn't count. Ask them to write what they want.";
+const MADE_ALONE: &str = "An agent made this task, and your member hasn't written since. Ask them with \
+     channel_ask whether to give it.";
 const SAME_CHECKER: &str =
     "`checker` must be another agent, or another session, than the one that gets the task.";
 const NO_QUESTION: &str = "No question with this id waits for you.";
@@ -353,13 +355,13 @@ async fn beyond(
 }
 
 /// Gives a task to an agent in the channel that `channel` names, after
-/// [`super::lock`]. `own` is the caller's sign-in. The same brief sent again
-/// answers the first.
+/// [`super::lock`]. `own` is the caller's sign-in, and `run` the one that an own agent
+/// is in. The same brief sent again answers the first.
 pub(crate) async fn give(
     conn: &mut PgConnection,
     ws: &Ws,
     who: &Who,
-    own: &Session,
+    (own, run): (&Session, Option<Uuid>),
     channel: &str,
     give: Give,
 ) -> Result<Value, ApiError> {
@@ -466,6 +468,22 @@ pub(crate) async fn give(
     .await?;
     if !by_member {
         return Err(refused(FROM));
+    }
+    // Else two own agents could start each other for ever, with a new task each time.
+    let endless: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE id = $1 \
+           AND context @> '{\"channel\": {\"by_member\": false}}') \
+         AND EXISTS (SELECT 1 FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+           WHERE a.account_id = $2 AND a.tool = 'tasks_create' AND a.result ->> 'id' = $3::text \
+           AND r.context @> '{\"channel\": {\"by_member\": false}}')",
+    )
+    .bind(run)
+    .bind(account)
+    .bind(task.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if endless {
+        return Err(refused(MADE_ALONE));
     }
     if let Some(more) = beyond(conn, account, &agents, &doer, own).await? {
         let app = &doer.name;

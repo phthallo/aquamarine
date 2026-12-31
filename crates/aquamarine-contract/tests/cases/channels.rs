@@ -79,6 +79,7 @@ pub const CASES: &[Case] = &[
         own_answered,
     ),
     case("channels/an-own-agent-waits-at-a-limit", own_waits),
+    case("channels/own-agents-make-no-endless-work", own_ends),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -2591,4 +2592,67 @@ fn own_answered(env: &Env) -> Outcome {
         over(&ws, workflow)?;
     }
     Ok(())
+}
+
+/// An own agent that a question started makes a task, but gives it only once its owner
+/// wrote again.
+fn own_ends(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let (garden, task, from) = (led.garden.clone(), led.task.clone(), led.from.clone());
+    let made = std::sync::Mutex::new(String::new());
+    let model = Holding::new(move |body| {
+        const MADE: &str = "record's id is ";
+        let mut made = made.lock().unwrap();
+        if let Some(at) = body.find(MADE) {
+            *made = body[at + MADE.len()..].chars().take(36).collect();
+        }
+        let give = |id: &str, task: &str| {
+            let give = json!({ "action": "give", "channel": garden, "task": task, "agent": "Doer",
+                "from": from, "goal": "a", "settled": "a", "check": "a", "stop": "a" });
+            interrupted_runs::call(id, LEAD, give)
+        };
+        let new = json!({ "title": "Another", "project_id": garden });
+        Some(match body {
+            _ if body.contains("call_give") => interrupted_runs::DONE.into(),
+            _ if body.contains("@Scout start") => give("call_give", &task),
+            _ if body.contains("@Scout go on") || body.contains("call_make") => {
+                give("call_give", &made)
+            }
+            _ => interrupted_runs::call("call_make", "tasks_create", new),
+        })
+    })?;
+    let (agent, workflow) = scout(&ws, model.port)?;
+    choose_own(&ws, &led.garden, &agent)?.ok()?;
+    env.exec(
+        sqlx::query("UPDATE sessions SET account_id = $2 WHERE token = $1")
+            .bind(token_digest(&led.doer))
+            .bind(ws.account_id),
+    )?;
+    let path = format!("/channels/{}/messages", led.garden);
+    let run = |count: i64, briefs: i64| -> Outcome {
+        let run = minute(&ws, workflow, count)?;
+        super::ai::finished(&ws, run["id"].as_str().unwrap_or_default())?;
+        over(&ws, workflow)?;
+        let given: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM task_briefs WHERE account_id = $1")
+                .bind(ws.account_id),
+        )?;
+        match given == briefs {
+            true => Ok(()),
+            false => Err(format!(
+                "{given} tasks were given after {count} runs {}",
+                run["id"]
+            )),
+        }
+    };
+    ws.create(&path, json!({ "text": "@Scout start" }))?;
+    run(1, 1)?;
+    tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    let ask = json!({ "action": "ask", "channel": led.garden, "task": led.task, "session": "a",
+        "question": "Which?", "reason": "Two are there", "choices": ["Left", "Right"] });
+    tool(&ws, &led.doer, "channel_ask", ask)?;
+    run(2, 1)?;
+    ws.create(&path, json!({ "text": "@Scout go on" }))?;
+    run(3, 2)
 }
