@@ -6,7 +6,7 @@ import { ownMenu } from "~/menu_target"
 
 import type { Store } from "~/store"
 import type { AiAction } from "~/types"
-import { acceptVerb, countLabel, summaryText, type BulkVerb, type Verb } from "~/ai_session"
+import { acceptVerb, countLabel, ownVerbs, summaryText, type BulkVerb, type Verb } from "~/ai_session"
 import { ApiError } from "~/api"
 import { TIME_PASSED, timePassed } from "~/event_times"
 import { UsesPassed } from "~/linked_changes"
@@ -24,6 +24,8 @@ const OBJECTS: Record<string, string> = { tasks: "task", events: "event", notes:
 // message to another person is sent from its card in Needs you only.
 export function acceptLabel(action: AiAction) {
   if (action.reply) return "Open in Needs you"
+  const own = ownVerbs(action)
+  if (own) return own.accept
   const verb = acceptVerb(action)
   if (verb === "Accept") return verb
   if (verb === "Apply") return "Apply edit"
@@ -31,10 +33,12 @@ export function acceptLabel(action: AiAction) {
   return object ? `${verb} ${object}` : verb
 }
 
+const dismissLabel = (action: AiAction) => ownVerbs(action)?.dismiss ?? "Dismiss"
+
 // Why a workflow's change that would have been saved at once waits for
-// a decision, while it waits.
+// a decision, while it waits. One that takes values out of sight says which.
 export function heldReason(action: AiAction) {
-  return action.status === "proposed" ? action.wait_reason ?? null : null
+  return action.status === "proposed" && !action.collection?.loses ? action.wait_reason ?? null : null
 }
 
 export function usePassed(store: Store, action: () => AiAction) {
@@ -99,6 +103,22 @@ function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>
 // the Ctrl+Z list is known only then.
 const accepting = new Map<string, Promise<unknown>>()
 
+// Undoes one change. Answers what the server left, as it was edited since.
+export async function undoOne(store: Store, id: string, text?: string) {
+  const here = store.ai.fromHere()
+  try {
+    const undone = await store.api.undoAiAction(id)
+    here(undone)
+    return partly([undone], text)
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 409)) throw e
+    here(e.data?.action)
+    // Undone from another place already.
+    if (e.data?.action?.status === "undone") return NOTHING
+    throw new Refused(e.message)
+  }
+}
+
 // `store.ai.decide`, with an accepted change on the Ctrl+Z list. `before` is
 // awaited first, such as edits still saving.
 export async function decideWithUndo(store: Store, action: AiAction, verb: Verb, before?: () => Promise<unknown>): Promise<boolean> {
@@ -108,13 +128,7 @@ export async function decideWithUndo(store: Store, action: AiAction, verb: Verb,
       await before?.()
       return here() && store.ai.decide(store.ai.latest(action), "apply")
     }, async () => {
-      try {
-        here(await store.api.undoAiAction(action.id))
-      } catch (e) {
-        if (!(e instanceof ApiError && e.status === 409)) throw e
-        here(e.data?.action)
-        throw new Refused(e.message)
-      }
+      await undoOne(store, action.id)
       await store.ai.reload([action])
     })
     accepting.set(action.id, done)
@@ -212,11 +226,11 @@ function DecideButtons(props: DecideProps & { ref: (el: HTMLElement) => void }) 
         <Show when={props.icons} fallback={
           <>
             <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
-            <Button variant={passed() ? "outline" : "ghost"} size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>Dismiss</Button>
+            <Button variant={passed() ? "outline" : "ghost"} size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>{dismissLabel(props.action)}</Button>
           </>
         }>
           <IconButton class="accept" label={passed() ? `${acceptLabel(props.action)}. ${TIME_PASSED}` : acceptLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={12} /> : <Check size={12} />}</IconButton>
-          <IconButton label="Dismiss" disabled={busy()} onClick={(e) => run(e, "reject")}><X size={16} /></IconButton>
+          <IconButton label={dismissLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "reject")}><X size={16} /></IconButton>
         </Show>
       </Show>
     </span>
@@ -240,7 +254,7 @@ export function ProposalRow(props: ProposalRowProps) {
   const decide = (verb: Verb) => () => decideWithUndo(local.store, local.action, verb, local.before)
   const menu = (): MenuEntry[] => {
     const a = local.action
-    if (a.status === "proposed") return place.elsewhere(a.id) ? [] : [a.reply ? { label: acceptLabel(a), glyph: ChevronRight, run: openNeeds } : { label: acceptLabel(a), glyph: Check, run: decide("apply") },{ label: "Dismiss", glyph: X, run: decide("reject") }]
+    if (a.status === "proposed") return place.elsewhere(a.id) ? [] : [a.reply ? { label: acceptLabel(a), glyph: ChevronRight, run: openNeeds } : { label: acceptLabel(a), glyph: Check, run: decide("apply") },{ label: dismissLabel(a), glyph: X, run: decide("reject") }]
     return a.status === "applied" && a.undoable ? [{ label: "Undo", glyph: Undo2, run: decide("undo") }] : []
   }
   return (

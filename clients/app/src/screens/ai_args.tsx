@@ -9,6 +9,7 @@ import { changeTime } from "../event_times";
 import { openNoteLine } from "../journal_link";
 import { addedNow } from "../note_log";
 import { asText, SentArgs } from "./sent_args";
+import { OwnChange } from "./own_change";
 
 // The text a note tool writes, under the argument that holds it.
 const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_upsert: "entries", notes_replace_section: "text" };
@@ -118,6 +119,7 @@ const listed = (action: AiAction, inDiff: boolean) => Object.entries((!action.me
 export function hasDetails(action: AiAction, store: Store | undefined): boolean {
   if (!Object.keys(action.arguments || {}).length) return false;
   if (isTask(action)) return !!(taskLine(action, store) || cutTitle(action));
+  if (action.collection?.parts.length) return true;
   const change = noteChange(action, store);
   return !!(change && (change.before || change.after)) || !!unread(action, store) || listed(action, !!change).length > 0;
 }
@@ -128,7 +130,7 @@ export function hasDetails(action: AiAction, store: Store | undefined): boolean 
 export function ActionArgs(props: { action: AiAction; store?: Store | undefined; class?: string; named?: boolean }) {
   return (
     <Show when={!props.action.remote} fallback={<SentArgs action={props.action} class={props.class} />}>
-      <OwnArgs {...props} />
+      <Show when={props.action.collection?.parts.length} fallback={<OwnArgs {...props} />}><OwnChange store={props.store} action={props.action} named={props.named} /></Show>
     </Show>
   );
 }

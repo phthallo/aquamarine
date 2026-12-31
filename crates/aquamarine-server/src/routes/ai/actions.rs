@@ -74,7 +74,7 @@ pub fn router() -> Router<AppState> {
 
 fn columns() -> String {
     format!(
-        "{} AS sealed, a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
+        "{} AS sealed, a.id, a.ai_run_id, a.user_id, a.account_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
          a.page_updated_at, a.suggested, a.burst_id, a.read_on_device, a.wait_reason, a.depends_on, \
          a.send_started_at, a.moved_with, a.goal, a.memory, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
@@ -121,6 +121,7 @@ pub(super) struct Action {
     /// The run that made the change, which Needs you groups a set by.
     pub(super) ai_run_id: Option<Uuid>,
     pub(super) user_id: Uuid,
+    account_id: Uuid,
     pub(super) remote_mcp_server_id: Option<Uuid>,
     pub(super) tool: String,
     pub(super) arguments: Value,
@@ -178,6 +179,10 @@ pub(super) struct Action {
     pub(super) memory: Option<Value>,
     /// The change's arguments and summary, as the app sealed them.
     sealed: Option<Value>,
+    /// What it does to a collection made without an extension
+    /// ([`of_collections`]).
+    #[sqlx(skip)]
+    collection: Option<own_collections::Told>,
 }
 
 impl Action {
@@ -227,6 +232,11 @@ impl Action {
 
     pub(super) fn remote(&self) -> bool {
         self.remote_mcp_server_id.is_some() || self.tool.contains("__")
+    }
+
+    /// Why it waits for the member although it could be saved at once.
+    pub(super) fn wait_reason(&self) -> Option<&str> {
+        self.wait_reason.as_deref()
     }
 
     /// `undoable?`.
@@ -302,6 +312,12 @@ impl Action {
             let note = note.then(|| json!({ "id": memory["note"], "title": memory["title"] }));
             out["memory"] = json!({ "note": note });
         }
+        if let Some(told) = &self.collection {
+            out["collection"] = told.json.clone();
+            if let Some(title) = &told.title {
+                out["summary"] = json!(title);
+            }
+        }
         if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
             out["read_updated_at"] = json!(time::json(at, zone));
         }
@@ -349,11 +365,26 @@ impl Action {
     }
 }
 
+/// Has each change of a collection made without an extension say which fields
+/// it is about, by their names as they are now, and what it would take out of
+/// sight, counted now.
+async fn of_collections<'a>(
+    conn: &mut PgConnection,
+    actions: impl Iterator<Item = &'a mut Action>,
+) -> Result<(), ApiError> {
+    for action in actions.filter(|a| own_collections::named(&a.tool)) {
+        // Boxed, as it is deep and its callers are too.
+        let told = Box::pin(own_collections::told_of(conn, action.account_id, action));
+        action.collection = told.await?;
+    }
+    Ok(())
+}
+
 /// The actions of runs, in the order a run lists them, a move as one.
 pub(super) async fn of_runs(
     conn: &mut PgConnection,
     runs: &[Uuid],
-) -> Result<Vec<(Uuid, Action)>, sqlx::Error> {
+) -> Result<Vec<(Uuid, Action)>, ApiError> {
     let rows = sqlx::query(&format!(
         "SELECT {} FROM {FROM} WHERE a.ai_run_id = ANY($1) AND {SHOWN} ORDER BY a.created_at, a.id",
         columns()
@@ -361,9 +392,12 @@ pub(super) async fn of_runs(
     .bind(runs)
     .fetch_all(&mut *conn)
     .await?;
-    rows.iter()
+    let mut found: Vec<(Uuid, Action)> = rows
+        .iter()
         .map(|row| Ok((row.try_get("ai_run_id")?, Action::from_row(row)?)))
-        .collect()
+        .collect::<Result<_, sqlx::Error>>()?;
+    of_collections(conn, found.iter_mut().map(|(_, action)| action)).await?;
+    Ok(found)
 }
 
 /// `user`'s actions `ids` as `GET /ai/actions` answers them, in the order a
@@ -373,8 +407,8 @@ pub(crate) async fn json_of(
     user: Uuid,
     ids: &[Uuid],
     zone: Tz,
-) -> Result<Vec<Value>, sqlx::Error> {
-    let actions = sqlx::query_as::<_, Action>(&format!(
+) -> Result<Vec<Value>, ApiError> {
+    let mut actions = sqlx::query_as::<_, Action>(&format!(
         "SELECT {} FROM {FROM} WHERE a.id = ANY($1) AND a.user_id = $2 \
          ORDER BY a.created_at, a.id",
         columns()
@@ -383,6 +417,7 @@ pub(crate) async fn json_of(
     .bind(user)
     .fetch_all(&mut *conn)
     .await?;
+    of_collections(conn, actions.iter_mut()).await?;
     Ok(actions.iter().map(|a| a.json(zone)).collect())
 }
 
@@ -500,12 +535,12 @@ pub(crate) async fn lock_of_session(
 }
 
 pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, ApiError> {
-    Ok(
-        sqlx::query_as(&format!("SELECT {} FROM {FROM} WHERE a.id = $1", columns()))
-            .bind(id)
-            .fetch_one(&mut *conn)
-            .await?,
-    )
+    let mut action = sqlx::query_as(&format!("SELECT {} FROM {FROM} WHERE a.id = $1", columns()))
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    of_collections(conn, std::iter::once(&mut action)).await?;
+    Ok(action)
 }
 
 /// The undo records that remove what a change made.
@@ -787,7 +822,8 @@ async fn index(
     if status == Some("undoable") {
         query = query.bind(time::now() - UNDO_KEPT);
     }
-    let actions = query.fetch_all(&state.pool).await?;
+    let mut actions = query.fetch_all(&state.pool).await?;
+    of_collections(&mut *state.pool.acquire().await?, actions.iter_mut()).await?;
     Ok(Json(actions.iter().map(|a| a.json(ctx.zone)).collect()))
 }
 

@@ -90,7 +90,7 @@ export function sourceChoices(store: Store): { source: ViewSource; name: string 
 
 // `from` is the first day an events view reads, the month or week its
 // calendar or timeline shows; other views read from today.
-export function useSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Accessor<string | null>): Accessor<Source> {
+export function useSource(store: Store, nav: Pick<Nav, "go" | "task" | "page">, view: Accessor<SavedView>, from: Accessor<string | null>): Accessor<Source> {
   const s = useStore(store);
   // Any other change to the view keeps the source, which would read its
   // records again.
@@ -110,7 +110,7 @@ const tagsOf = (items: ViewItem[]) => [...new Set(items.flatMap((i) => (i.values
 const always = () => false;
 const none = () => null;
 
-function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>): Source {
+function taskSource(store: Store, nav: Pick<Nav, "go" | "task" | "page">, s: Accessor<Store>, view: Accessor<SavedView>): Source {
   const projects = () => s().projectList.map((p) => ({ value: p.id, label: p.name }));
   const fields = OWN_FIELDS.tasks.map((f): ViewField => (f.id === "project" ? { ...f, get options() { return projects(); } } : f));
   const items = createMemo(() => {
@@ -163,7 +163,7 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
   };
 }
 
-function noteSource(nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>): Source {
+function noteSource(nav: Pick<Nav, "go" | "task" | "page">, s: Accessor<Store>, view: Accessor<SavedView>): Source {
   const folders = () => (s().pageList as Page[]).filter((p) => (s().pageList as Page[]).some((c) => c.parent_id === p.id)).map((p) => ({ value: p.id, label: noteTitle(p) }));
   const fields = OWN_FIELDS.notes.map((f): ViewField => (f.id === "folder" ? { ...f, get options() { return folders(); } } : f));
   const all = createMemo(() => (s().pageList as Page[])
@@ -181,7 +181,7 @@ function noteSource(nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>): So
   };
 }
 
-function eventSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Accessor<string | null>): Source {
+function eventSource(store: Store, nav: Pick<Nav, "go" | "task" | "page">, view: Accessor<SavedView>, from: Accessor<string | null>): Source {
   const fields = OWN_FIELDS.events;
   const range = () => {
     const first = from() || isoDate(new Date());
@@ -256,7 +256,7 @@ function severalOf(name: string, singular: string) {
   return end.toLowerCase().startsWith(singular.toLowerCase().slice(0, 3)) ? end : singular;
 }
 
-function recordSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>, extensionId: string, collection: string): Source {
+function recordSource(store: Store, nav: Pick<Nav, "go" | "task" | "page">, s: Accessor<Store>, view: Accessor<SavedView>, extensionId: string, collection: string): Source {
   const entry = () => (s(), hostFor(store))?.collections().find((c) => c.extensionId === extensionId && c.collection === collection) ?? null;
   const [waited, setWaited] = createSignal(false);
   const waiting = setTimeout(() => setWaited(true), ARRIVING_MS);

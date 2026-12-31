@@ -1026,7 +1026,26 @@ fn agent_removes_values(env: &Env) -> Outcome {
         "collection": id, "remove": ["back_by", "shelf"], "why": "Nobody uses it",
         "records": [["Ivanhoe", "Lee"]],
     });
+    // The app says it once to the member whose agent it was, and to nobody else.
+    let added = json!([{ "op": "add", "name": "Shelf" }]);
+    let listed = ws.get("/collections")?;
+    listed.same("/0/last/0/parts", added)?;
+    let other = super::notifications::second_member(env, &ws)?;
+    let theirs = other.get("/collections")?;
+    theirs.same("/0/name", json!("Lent books"))?;
+    theirs.same("/0/last", Value::Null)?;
     let waits = suggest(&ws, &token, "collections_change", args)?;
+    // The question names the fields as they are now, with what goes.
+    ws.patch(
+        &path,
+        json!({ "change": [{ "field": "back_by", "name": "Due" }] }),
+    )?
+    .ok()?;
+    let asked = ws.get("/ai/actions?status=proposed")?;
+    asked.same("/0/summary", json!("Make 3 changes to “Lent books”"))?;
+    asked.same("/0/collection/parts/0/name", json!("Due"))?;
+    asked.same("/0/collection/parts/0/values", json!(1))?;
+    asked.same("/0/collection/parts/0/titles", json!(["Dune"]))?;
     ws.get("/collections")?.same(
         "/0/order",
         json!(["title", "who_has_it", "back_by", "shelf"]),

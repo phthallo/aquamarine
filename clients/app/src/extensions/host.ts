@@ -1573,7 +1573,7 @@ export class ExtensionHost extends EventTarget {
   // Those this device last heard of at once, then the server's.
   private startOwn() {
     this.ownRead = false;
-    this.takeOwn(ownList(this.kept("own_collections")).map(({ tab: _tab, ...c }: OwnCollection & { tab?: unknown }) => c));
+    this.takeOwn(ownList(this.kept("own_collections")).map(({ tab: _tab, last: _last, ...c }: OwnCollection & { tab?: unknown }) => c));
     void this.readOwn();
   }
 

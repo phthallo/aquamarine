@@ -141,7 +141,7 @@
 .ai-group-head > .ai-decide { margin-left: auto; }
 .ai-convo .ai-group-head > .ai-decide { margin-left: 0; }
 .ai-convo .ai-item { gap: 4px 8px; padding-block: 2px; }
-.ai-convo .ai-item:not([data-status="proposed"]):not(:has(> :is(.ai-args, .detail))) { flex-wrap: nowrap; }
+.ai-convo .ai-item:not([data-status="proposed"]):not(:has(> :is(.ai-args, .detail, .own-result))) { flex-wrap: nowrap; }
 .ai-convo .ai-item .name { flex: 0 1 auto; }
 /* Leaves the tick (16px) and the gap, so a long name wraps beside the tick. */
 .ai-convo .ai-item > .uc-tick + .name { max-width: calc(100% - 24px); }

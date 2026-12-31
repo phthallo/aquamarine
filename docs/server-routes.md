@@ -864,7 +864,13 @@ a saved one, or its Undo, is done by the job `CollectionChangedJob`. Cases:
 `collections/made-from-one-sentence`, `collections/agent-after-outside-text`,
 `collections/agent-removes-values`, `collections/agent-where-notes-are-sealed`.
 
-- [x] GET /api/v1/collections
+A change of these tools has `collection` in its action's JSON: `{ id, name, parts,
+deleted, loses }`. Each of `parts` is one thing it does, `{ op, name, to }`, with the
+fields' names as they are now. While it waits, a part that takes values out of sight has
+`values`, counted at each read, null where they are encrypted, and `titles`, the first
+three records; its `summary` is then the question in one line.
+
+- [x] GET /api/v1/collections (each with `last` in the app: what the member's own agents did to its fields without asking in the last 24 hours and can still undo, as `{ id, by, parts }`)
 - [x] POST /api/v1/collections (`name`, `singular`, `icon`, `fields`: 1 to 30 of `{ name, type, due }`, the first a text that names the record; `records`: up to 100 lists of values in the order of the fields)
 - [x] PATCH /api/v1/collections/:id (`name`, `singular`, `icon`, `remove` and `restore`: field ids, `change`: `{ field, name, type, due, after }`, `add`, `records`, `dry`, `sealed`)
 - [x] DELETE /api/v1/collections/:id (who made it, an admin or the owner)

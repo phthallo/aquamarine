@@ -143,7 +143,8 @@ export interface Notice {
   // notices with the same `merge` key within MERGE_MS of each other become
   // one, worded by `merge.text` with their count, whose Undo undoes them all.
   undo?: { run: () => unknown; redo?: (() => unknown) | undefined; until?: Promise<unknown> | undefined; gone?: string; within?: Placed["within"] } | undefined;
-  merge?: { key: string; text: (count: number) => string } | undefined;
+  // `unit`: what one of them is called where Undo leaves some.
+  merge?: { key: string; text: (count: number) => string; unit?: string } | undefined;
   // Stays until one of its buttons is pressed or another notice replaces it.
   stay?: boolean;
   onDone?: () => void;
@@ -556,7 +557,10 @@ export const exceptText = (done: "Undone" | "Redone", kept: number, unit = "task
 
 // What the undo of AI changes, given as the server answered it, left alone.
 // A field that several of them set counts once.
-export const partly = (actions: AiAction[], text = "") => new Partly(new Set(actions.flatMap((a) => a.left ?? [])).size, text, "field");
+export const partly = (actions: AiAction[], text = "") => {
+  const left = new Set(actions.flatMap((a) => a.left ?? []));
+  return new Partly(left.size, text, [...left].every((of) => of.endsWith(" record")) ? "record" : "field");
+};
 export function noticePartly(actions: AiAction[]) {
   const { kept, unit } = partly(actions);
   if (kept) notice({ text: exceptText("Undone", kept, unit) });
@@ -637,9 +641,9 @@ function noticeUndo(n: Notice) {
   const hide = offerUndo(n.text, change);
   merging = null;
   if (n.merge && !u.until) {
-    const { text } = n.merge;
+    const { text, unit } = n.merge;
     const parts = [{ ...change }];
-    const { undo, redo } = together(parts, (left) => (left === 1 ? n.text : text(left)));
+    const { undo, redo } = together(parts, (left) => (left === 1 ? n.text : text(left)), unit);
     change.undo = undo;
     if (change.redo) change.redo = redo;
     merging = { key: n.merge.key, at, change, parts };

@@ -1409,6 +1409,7 @@ export const CORE: Record<string, [string, string]> = {
   workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], services_allow_tool: ["Always allow", "tool"], instructions_remove_line: ["Remove", "instruction"], notify_me: ["Send", "notification"],
   tasks_hand_off: ["Hand off", "task"], notes_add_card: ["Add", "card"], notes_edit_canvas: ["Change", "canvas"],
   notes_add_results: ["Add", "result list"], notes_draft_answer: ["Draft", "answer"], notes_check_watches: ["Check", "watch list"],
+  collections_create: ["Create", "collection"], collections_change: ["Change", "collection"],
   notes_reading_digest: ["Write", "reading digest"], meetings_tasks: ["Add", "meeting task list"]
 };
 const VERBS: Record<string, string> = { create: "Add", add: "Add", new: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
@@ -1527,7 +1528,7 @@ export function countLabel(actions: AiAction[]) {
 }
 
 export const PAST: Record<string, string> = {
-  Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
+  Add: "added", Create: "made", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
   Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",
   Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent", "Hand off": "handed off", Draft: "drafted", Mark: "marked", Check: "checked", Write: "written"
@@ -1571,6 +1572,15 @@ export function acceptVerb(action: AiAction) {
   if (action.tool === "workflows_set_level" && action.arguments.level === "auto") return "Turn on Auto";
   const verb = verbOf(action)?.[0];
   return verb === "Edit" ? "Apply" : verb || "Accept";
+}
+
+// The two buttons of a waiting change of a collection made without an
+// extension: "Keep" where values would go.
+export function ownVerbs({ tool, collection }: AiAction) {
+  if (tool !== "collections_change" || !collection) return undefined;
+  const { parts, loses } = collection;
+  const field: Record<string, string> = { remove: "Delete field", type: "Change type", rename: "Rename field", add: "Add field" };
+  return { accept: parts.length > 1 ? `Make ${parts.length} changes` : field[parts[0]?.op ?? ""] ?? "Change", dismiss: loses ? "Keep" : "Dismiss" };
 }
 
 // The accept button of a set, for the `picked` ones of it: "Complete 26" when
@@ -1659,7 +1669,7 @@ export function itemLabel(action: AiAction) {
 // to another server, whose summary says where it goes (sent_args.tsx), and of
 // a moved date, as two of one event have the same name.
 export function rowLabel(action: AiAction) {
-  return action.remote || action.moves || action.tool in CORE && titleDay(action.summary.match(/“([^”]*)”/)?.[1] ?? "") ? summaryText(action) : itemLabel(action);
+  return action.remote || action.moves || action.collection || action.tool in CORE && titleDay(action.summary.match(/“([^”]*)”/)?.[1] ?? "") ? summaryText(action) : itemLabel(action);
 }
 
 // The extension a tool belongs to: its MCP name starts with the

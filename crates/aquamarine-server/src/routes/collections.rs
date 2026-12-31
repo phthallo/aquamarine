@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use chrono_tz::Tz;
 
-use super::ai::existing_records;
+use super::ai::{existing_records, own_collections as own_changes};
 use super::extension_encryptions as encryptions;
 use super::extension_records::{self, Records};
 use super::extensions::{self, Install};
@@ -123,12 +123,20 @@ async fn index(
     let mut installs = extensions::all(&mut conn, ctx.account.id).await?;
     installs.retain(Install::own);
     installs.sort_by_cached_key(|install| install.name.to_lowercase());
-    Ok(Json(
-        installs
-            .iter()
-            .map(|install| json(install, &ctx, manager))
-            .collect(),
-    ))
+    // For the app's own notice of them, so no agent is told.
+    let mut last = if ctx.session.app() {
+        own_changes::last(&mut conn, ctx.account.id, ctx.user.id).await?
+    } else {
+        HashMap::new()
+    };
+    let all = installs.iter().map(|install| {
+        let mut out = json(install, &ctx, manager);
+        if let Some(changes) = last.remove(&install.extension_id) {
+            out["last"] = json!(changes);
+        }
+        out
+    });
+    Ok(Json(all.collect()))
 }
 
 /// Who makes or changes a collection, and where.
@@ -251,7 +259,7 @@ struct ConvertedRecord {
 pub(crate) struct Loses {
     pub(crate) values: usize,
     /// The first three records with one.
-    titles: Vec<String>,
+    pub(crate) titles: Vec<String>,
 }
 
 /// Before anything that counts the workspace's own collections. Not `FOR
@@ -729,13 +737,13 @@ async fn store(
 }
 
 /// What a step does to a plain collection's records, without doing it.
-pub(crate) async fn count(
+pub(crate) async fn loses(
     conn: &mut PgConnection,
     account: Uuid,
     install: &Install,
     step: Step,
-) -> Result<usize, ApiError> {
-    Ok(run(conn, account, install, vec![step], false).await?.values)
+) -> Result<Loses, ApiError> {
+    run(conn, account, install, vec![step], false).await
 }
 
 /// Saves the fields that an Undo leaves, with the values that `steps` move.
