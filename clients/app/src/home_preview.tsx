@@ -5,6 +5,7 @@ import app from "./styles/app.css?inline";
 import kit from "./styles/ui.css?inline";
 // Styles that the app loads with their screens, and the copies here need.
 import extension from "./styles/later/extension.css?inline";
+import noteEditor from "./styles/later/note_editor.css?inline";
 // Today's rows import this themselves, which reaches the page, not a shadow root.
 import related from "./styles/related.css?inline";
 // The note footer's links and the Links widget's graph, which the app loads with them.
@@ -31,7 +32,7 @@ function appCss() {
   // wins; on the host that line is a cycle, so these take the page's value.
   const cycles = [...new Set([...kit.matchAll(/--([\w-]+):\s*var\(--\1\)/g)].map((m) => `--${m[1]}: inherit;`))].join(" ");
   const host = ":host { display: block; height: 100%; font-family: var(--app-font, var(--font)); font-size: 14px; line-height: 20px; color: var(--ink); text-align: left; font-feature-settings: \"kern\" 1, \"liga\" 1; " + cycles + " }";
-  css = [base, ...[app, kit, extension].map((s) => s.replace(/:root\b/g, ":host")), related, noteLinks, graph, host].join("\n");
+  css = [base, ...[app, kit, extension, noteEditor].map((s) => s.replace(/:root\b/g, ":host")), related, noteLinks, graph, host].join("\n");
   // Browsers ignore @property in a shadow root, and Tailwind's utilities
   // read their defaults (such as --tw-border-style) from it. Registering
   // only declares those --tw-* properties for the page.

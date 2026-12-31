@@ -117,7 +117,6 @@
   [data-tile="compact"] .page > header .actions > :not(:first-child):is(.overflow-menu, .ext-overflow) { padding-left: 0; margin-left: 0; }
 }
 [data-tile-short] .doc .doc-status { display: none; }
-[data-tile-short] .doc .title-heading { font-size: var(--text-3xl); margin-bottom: 4px; }
 
 /* The responsive toolkit: src/ui/responsive.ts sets data-tile and
    data-tile-short on every pane and dashboard card. */

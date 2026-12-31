@@ -17,6 +17,7 @@ import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
 import { blocksHint, type Names } from "./workflow_blocks";
 import { changedKeys, exportFile, importFile, LABELS, settingsOf, settingsText, type WorkflowVersion } from "../../workflow_export";
+import "../../styles/later/note_editor.css";
 
 function names(store: Store): Names {
   return {
