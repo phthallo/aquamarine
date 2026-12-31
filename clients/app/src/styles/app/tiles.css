@@ -23,13 +23,6 @@
 .calendar-page > header.tight .title-group { flex-basis: 9rem; }
 .calendar-page > header .actions { flex: none; margin-left: auto; }
 .calendar-page > header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Short of room, the zone gives way before the dates; compact, only its globe stays. */
-.calendar-page > header .zone-status { display: inline-flex; flex: 0 100 auto; align-items: center; gap: 4px; min-width: 0; max-width: 16em; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-sm); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .calendar-page > header .zone-status:hover { color: var(--ink-2); } }
-.calendar-page > header .zone-status svg { flex: none; }
-.calendar-page > header .zone-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.calendar-page > header.compact .zone-status span { display: none; }
-.zone-dialog .zone { width: 100%; }
 .form-error { color: var(--danger); font-size: var(--text-sm); margin: 0; }
 .form-error a { color: inherit; text-decoration: underline; }
 .event-editor .zone { min-height: 28px; padding-block: 0; padding-left: 6px; font-size: var(--text-sm); width: auto; max-width: 14em; }
@@ -49,9 +42,6 @@
 .tz-list li[aria-selected="true"] { font-weight: 600; }
 .tz-empty { margin: 6px 8px; font-size: var(--text-sm); color: var(--ink-3); }
 .calendar-page > :is(.empty, .load-failed) { flex: none; }
-/* The grid sits on the module with no box of its own: the hour lines and
-   the tinted day names carry it. */
-.calendar-page .week-wrap { display: flex; flex-direction: column; flex: 1; min-height: 120px; overflow: hidden auto; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .calendar-page .week { flex: none; border: 0; border-radius: 0; overflow: visible; }
 .calendar-page .week > .head { position: sticky; top: 0; z-index: var(--z-sticky); }
 .calendar-page .week > .head:first-child { border-left: 0; }
@@ -66,7 +56,6 @@
    heading takes the phone heading size set further down. */
 :root[data-phone="on"] .widget-body.screen > .page.calendar-page, :root[data-phone="on"] .main > .page.wide.calendar-page { padding-inline: 0; }
 :root[data-phone="on"] .calendar-page > :not(.week-wrap) { margin-inline: 16px; }
-:root[data-phone="on"] .calendar-page .week-wrap { border: 0; border-radius: 0; }
 /* The focus screen centres in its pane rather than in the window. */
 .page:has(> .focus) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
 .page > .focus { flex: 1; min-height: 0; justify-content: safe center; }
