@@ -74,7 +74,7 @@ function SavedViewPage(props: { store: Store; nav: Nav; id: string }) {
 // `local`: a pane's own display, sort and filter laid over the saved view,
 // so the widget leaves the saved view as it is.
 export interface ViewOverlay { patch: () => ViewPatch; set: (patch: ViewPatch) => void }
-export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize; local?: ViewOverlay; controls?: () => RowSlot | undefined; tag?: string | undefined }) {
+export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize; local?: ViewOverlay; controls?: () => RowSlot | undefined; tag?: string | undefined; words?: string | undefined }) {
   const s = useStore(props.store);
   // A filter still waiting as the view closes is this view's, not the next one's.
   const id = props.view.id;
@@ -175,7 +175,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
           <FilterBar filter={filter()} projects={s().projectList} tags={source().tags()} lockedTag={props.tag} onChange={(next) => editFilter({ ...withUnread(view().filter, next) })} />
         </Show>
       </Show>
-      <RecordView filtered={count() > 0} view={view()} source={source()} size={size()} widget={props.compact} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}
+      <RecordView filtered={count() > 0} words={props.words} view={view()} source={source()} size={size()} widget={props.compact} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}
         tagColors={s().tagColors} onAnchor={setAnchor} onSort={sort} image={image} />
     </>
   );
@@ -268,7 +268,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
         </Show>
         <Show when={props.view.kind === "gallery" || props.view.kind === "custom"}>
           <Setting label="Size" value={layout().size} options={SIZES} onChange={(v) => setLayout({ size: v as Layout["size"] })} />
-          <LayoutParts parts={layout().parts} fields={fields()} shape={SHAPE[layout().arrange && props.view.kind === "custom" ? layout().arrange! : "gallery"]} onChange={(parts) => setLayout({ parts })} />
+          <LayoutParts parts={layout().parts} fields={fields()} title={props.source.titleLabel} shape={SHAPE[layout().arrange && props.view.kind === "custom" ? layout().arrange! : "gallery"]} onChange={(parts) => setLayout({ parts })} />
         </Show>
         <Show when={(props.view.kind === "calendar" || props.view.kind === "timeline") && dated(fields()).length}>
           <Setting label={props.view.kind === "timeline" ? "Starts" : "Date"} value={props.view.date} options={asOptions(dated(fields()))} onChange={(v) => set({ date: v })} />
@@ -277,7 +277,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
           <Setting label="Ends" value={props.view.end} options={asOptions(dated(fields()))} onChange={(v) => set({ end: v })} none="Same day" />
         </Show>
         <Show when={props.view.kind !== "chart"}>
-          <Setting label="Sort" value={props.view.sort?.field} options={asOptions([{ id: "title", label: "Title" }, ...fields().filter((f) => f.id !== "title" && f.type !== "image")])} onChange={(v) => set({ sort: v ? (props.view.sort?.desc ? { field: v, desc: true } : { field: v }) : undefined })} none="As they come" />
+          <Setting label="Sort" value={props.view.sort?.field} options={asOptions([{ id: "title", label: props.source.titleLabel ?? "Title" }, ...fields().filter((f) => f.id !== "title" && f.type !== "image")])} onChange={(v) => set({ sort: v ? (props.view.sort?.desc ? { field: v, desc: true } : { field: v }) : undefined })} none="As they come" />
         </Show>
         <Show when={props.filters}>{(f) => (
           <FilterButton count={f().count} expanded={f().open} label onClick={f().toggle} />
@@ -429,7 +429,7 @@ export async function newViewDialog(store: Store, preset?: ViewPatch, { sources,
 
 // The settings a new view of `source` starts with, so every kind shows
 // something before the member picks fields.
-function defaultsFor(store: Store, source: ViewSource): ViewPatch {
+export function defaultsFor(store: Store, source: ViewSource): ViewPatch {
   if (source.kind === "tasks") return { group: "column", date: "day", columns: ["day", "project", "priority"], subtitle: "project", filter: { status: "open" } };
   if (source.kind === "notes") return { group: "folder", date: "edited", columns: ["folder", "tags", "edited"], subtitle: "folder" };
   if (source.kind === "events") return { group: "tags", date: "starts_at", end: "ends_at", columns: ["starts_at", "location"], subtitle: "location" };

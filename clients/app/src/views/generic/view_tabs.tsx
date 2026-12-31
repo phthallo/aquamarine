@@ -190,7 +190,7 @@ export function ViewTabs(props: {
     </Show>
   );
   const [offered, setOffered] = createSignal<() => RowTool[]>(() => []);
-  const tools = () => (view(chosen()) ? offered()() : props.tools ?? []);
+  const tools = () => (view(chosen()) ? offered()() : props.tools ?? offered()());
   const slot = (el: HTMLElement): RowSlot => ({
     el,
     offer: (next) => setOffered(() => next),

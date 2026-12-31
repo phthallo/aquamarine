@@ -33,7 +33,7 @@ The new view dialog asks for the source ("Shows"), the kind ("As") and a name. O
 
 ### Ending at once
 
-Closing the dialog saves nothing. A view whose extension is off or uninstalled shows "Turn on the extension that keeps <collection> to see this view." and keeps its settings, so it works again when the extension is back. A view of a [collection made without an extension](../extensions/collections.md#collections-made-without-an-extension) that was deleted says "This collection was deleted." There a column, a sort or a group follows a field whose type changed, and a filter by that field, or by a removed one, is left out. The view keeps what was saved, so it is as before once the field is back.
+Closing the dialog saves nothing. A view whose extension is off or uninstalled shows "Turn on the extension that keeps <collection> to see this view." and keeps its settings, so it works again when the extension is back. A view of a [collection made without an extension](../extensions/collections.md#collections-made-without-an-extension) that was deleted says "This collection was deleted." There the title has the name of the collection's first field, a person has their name, by which a view sorts and groups, and a due date that has passed reads as late. A column, a sort or a group follows a field whose type changed, and a filter by that field, or by a removed one, is left out. The view keeps what was saved, so it is as before once the field is back.
 
 A view that isn't on this device says "This view was deleted" once the server has answered, and "This view can't be loaded" offline.
 
