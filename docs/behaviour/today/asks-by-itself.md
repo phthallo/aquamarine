@@ -54,7 +54,7 @@ A birthday on its day also sends [a notification](../shell/notifications.md), "M
 
 ### The switches
 
-"Upcoming dates", "People, goals and projects", "New years and months" and "Questions about you". Off, the cards of that kind go, and are back if they still wait when it is on again. While a kind is paused its switch is off with "Paused until Friday 8 January, after 2 dismissals", and turning it on ends the pause.
+"Upcoming dates", "People, goals and projects", "New years and months" and "Questions about you". Off, the cards of that kind go, and are back if they still wait when it is on again. While a kind is paused its switch is off with "Paused until Friday 8 January, after 2 dismissals", and turning it on ends the pause. On that Friday cards can come again.
 
 ## Modifiers
 
