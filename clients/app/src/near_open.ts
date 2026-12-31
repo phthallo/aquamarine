@@ -68,7 +68,7 @@ function givenBy(store: Store, made: Task | CalendarEvent): Partial<Task> {
   if (!("starts_at" in made)) return made;
   const { starts_at, ends_at, tags = [] } = made;
   if (made.all_day) return { due_on: dayOf(new Date(starts_at), store.timezone), tags };
-  return { scheduled_at: starts_at, duration_minutes: (Date.parse(ends_at) - Date.parse(starts_at)) / 60000, reminder_minutes: Number(store.pref("event_reminder")), tags };
+  return { scheduled_at: starts_at, duration_minutes: (Date.parse(ends_at) - Date.parse(starts_at)) / 60000, reminder_minutes: Number(made.reminder ?? store.pref("event_reminder")), tags };
 }
 const GIVEN = ["due_on", "scheduled_at", "duration_minutes", "reminder_minutes", "priority", "project_id", "tags"] as const;
 

@@ -188,6 +188,10 @@ export interface CalendarEvent {
   original_date?: string | null;
   // IANA zone the times were entered in; null on imported events.
   timezone?: string | null;
+  // When the member is reminded, in the words of `event_reminder`: "off", or
+  // minutes before it starts. Theirs alone, and absent until they choose one:
+  // the event then follows that setting.
+  reminder?: string | null;
   updated_at?: string;
   // Only on an event from a calendar feed (source "feed"), which can't be changed here.
   feed?: { id: string; name: string; colour: string };

@@ -747,7 +747,7 @@ describe("event editor", () => {
 
     for (const id of ["#event-title", "#event-start-date", "#event-start-time", "#event-end-time", "#event-location", "#event-description"]) expect(q(dialog, id).matches(":disabled")).toBe(true);
     // An empty field that belongs to the connected calendar cannot be added here.
-    expect([...dialog.querySelectorAll(".te-add button")].map((b) => b.textContent)).toEqual(["Meeting notes", "Links", "Tags"]);
+    expect([...dialog.querySelectorAll(".te-add button")].map((b) => b.textContent)).toEqual(["Reminder", "Meeting notes", "Links", "Tags"]);
     button(dialog, "Tags").click();
     expect(q(dialog, "#event-tags").matches(":disabled")).toBe(false);
     expect(button(dialog, "Delete")).toBeUndefined();

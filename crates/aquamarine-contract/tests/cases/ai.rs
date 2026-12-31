@@ -2647,7 +2647,8 @@ fn proposal(ws: &Workspace, run: Option<Uuid>, title: &str) -> Result<Uuid, Stri
 }
 
 /// Deleting a repeating event deletes the event that replaces one of its
-/// occurrences, or keeps it when asked to; undo puts both back as they were.
+/// occurrences, or keeps it when asked to; undo puts both back as they were,
+/// each with its own reminder.
 fn repeating_event_delete(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let (_, run) = conversation(&ws)?;
@@ -2655,13 +2656,49 @@ fn repeating_event_delete(env: &Env) -> Outcome {
         let class = ws.create(
             "/calendar_events",
             json!({ "title": "CS101", "starts_at": "2026-11-02T09:00:00Z", "ends_at": "2026-11-02T10:00:00Z",
-                "recurrence": "FREQ=WEEKLY;BYDAY=MO,WE", "excluded_dates": ["2026-11-04"] }),
+                "recurrence": "FREQ=WEEKLY;BYDAY=MO,WE", "excluded_dates": ["2026-11-04"], "reminder": "30" }),
         )?;
         let moved = ws.create(
             "/calendar_events",
             json!({ "title": "CS101", "starts_at": "2026-11-05T14:00:00Z", "ends_at": "2026-11-05T15:00:00Z",
                 "series_id": class, "original_date": "2026-11-04" }),
         )?;
+        ws.get(&format!("/calendar_events/{moved}"))?
+            .same("/reminder", json!("30"))?;
+        ws.patch(
+            &format!("/calendar_events/{moved}"),
+            json!({ "reminder": "off" }),
+        )?
+        .ok()?;
+        let later = ws.env.insert(
+            sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, 'events_update', $4, 'Change event CS101', now(), now()) RETURNING id")
+                .bind(run)
+                .bind(ws.user_id)
+                .bind(ws.account_id)
+                .bind(json!({ "id": class, "reminder": 60 })),
+        )?;
+        for (step, minutes) in [("apply", "60"), ("undo", "30")] {
+            ws.post(&format!("/ai/actions/{later}/{step}"), json!({}))?
+                .ok()?;
+            ws.get(&format!("/calendar_events/{class}"))?
+                .same("/reminder", json!(minutes))?;
+        }
+        // Undo of another change leaves what the member chose after it.
+        let renamed = ws.env.insert(
+            sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, 'events_update', $4, 'Change event CS101', now(), now()) RETURNING id")
+                .bind(run)
+                .bind(ws.user_id)
+                .bind(ws.account_id)
+                .bind(json!({ "id": class, "location": "Hall 2" })),
+        )?;
+        let path = format!("/calendar_events/{class}");
+        ws.post(&format!("/ai/actions/{renamed}/apply"), json!({}))?
+            .ok()?;
+        ws.patch(&path, json!({ "reminder": "120" }))?.ok()?;
+        ws.post(&format!("/ai/actions/{renamed}/undo"), json!({}))?
+            .ok()?;
+        ws.get(&path)?.same("/reminder", json!("120"))?;
+        ws.patch(&path, json!({ "reminder": "30" }))?.ok()?;
         let action = ws.env.insert(
             sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, 'events_delete', $4, 'Delete event CS101', now(), now()) RETURNING id")
                 .bind(run)
@@ -2698,6 +2735,9 @@ fn repeating_event_delete(env: &Env) -> Outcome {
             return Err(format!(
                 "keep {keep}: the moved event came back as {changed}"
             ));
+        }
+        if again["reminder"] != "30" || changed["reminder"] != "off" {
+            return Err(format!("keep {keep}: reminders {again} and {changed}"));
         }
         if keep && changed["id"] != json!(moved) {
             return Err("the kept event was made a second time".into());

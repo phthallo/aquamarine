@@ -890,8 +890,14 @@ async fn as_task(
         if members != 1 {
             return Ok(None);
         }
-        let own = preferences::of_member(conn, ws.account_id, user).await?;
-        if let Some(minutes) = reminders::event_lead(&own) {
+        let lead = match event.get("reminder").filter(|r| params::present(r)) {
+            Some(chosen) => params::to_s(chosen).trim().parse().ok(),
+            None => {
+                let own = preferences::of_member(conn, ws.account_id, user).await?;
+                reminders::event_lead(&own)
+            }
+        };
+        if let Some(minutes) = lead {
             task.insert(EVENT_REMINDER.into(), json!(minutes));
         }
     }

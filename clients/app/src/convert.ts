@@ -63,7 +63,7 @@ type Notes = Omit<Converted, "made">;
 export function convert(from: Original, to: RecordKind, ctx: ConvertContext): Converted {
   const out: Notes = { dropped: [], warn: [] };
   if (from.kind === "event" && to === "event") return { made: { kind: "event", attrs: editableCopy(from, ctx, out) }, ...out };
-  const fields = read(from, ctx, out);
+  const fields = read(from, to, ctx, out);
   const made: Made = to === "task" ? { kind: "task", attrs: toTask(fields, out) }
     : to === "event" ? { kind: "event", attrs: toEvent(fields, ctx, out) }
       : { kind: "note", ...toNote(fields, ctx, out) };
@@ -85,17 +85,19 @@ interface Fields {
   day: string | null;
   repeat: { task: string | null; rule: string | null; fromCompletion: boolean } | null;
   meetingUrl: string | null;
+  // Minutes before the start, as an event keeps it.
+  reminder?: string | null;
   // A task's linked note.
   pageId: string | null;
 }
 
-function read(from: Original, ctx: ConvertContext, out: Notes): Fields {
+function read(from: Original, to: RecordKind, ctx: ConvertContext, out: Notes): Fields {
   if (from.kind === "task") {
     const t = from.task;
     const checklist = from.subtasks.map((s) => checkboxLine(s.title, isClosed(s))).join("\n");
     const start = t.scheduled_at ? new Date(t.scheduled_at) : null;
-    // Only tasks send reminders.
-    if (t.reminder_minutes != null) out.dropped.push("The reminder wasn't kept");
+    // An all-day event sends none.
+    if (t.reminder_minutes != null && (!t.scheduled_at || to === "note")) out.dropped.push("The reminder wasn't kept");
     if (t.blocked_by?.length) out.dropped.push("What it was blocked by wasn't kept");
     if (t.snoozed_until && Date.parse(t.snoozed_until) > Date.now()) out.dropped.push("The snooze wasn't kept");
     return {
@@ -103,7 +105,7 @@ function read(from: Original, ctx: ConvertContext, out: Notes): Fields {
       location: t.location || null, category: t.category || null,
       start, minutes: t.duration_minutes ?? null, day: t.due_on || (start ? dayOf(start, ctx.zone) : null),
       repeat: t.recurrence ? { task: t.recurrence, rule: taskRepeatToRule(t.recurrence), fromCompletion: !!t.repeat_from_completion } : null,
-      meetingUrl: null, pageId: t.page_id || null
+      meetingUrl: null, reminder: t.scheduled_at && t.reminder_minutes != null ? String(t.reminder_minutes) : null, pageId: t.page_id || null
     };
   }
   if (from.kind === "event") {
@@ -120,7 +122,7 @@ function read(from: Original, ctx: ConvertContext, out: Notes): Fields {
       location: e.location || null, category: null,
       start: e.all_day ? null : start, minutes: Math.round((end.getTime() - start.getTime()) / 60000), day,
       repeat: rule ? { task: ruleToTaskRepeat(rule, day), rule, fromCompletion: false } : null,
-      meetingUrl: e.meeting_url || null, pageId: null
+      meetingUrl: e.meeting_url || null, reminder: e.reminder ?? null, pageId: null
     };
   }
   const derived = derivedFields(from.body);
@@ -140,6 +142,7 @@ function toTask(f: Fields, out: Notes): Partial<Task> {
   };
   if (f.start) {
     attrs.scheduled_at = f.start.toISOString();
+    if (f.reminder && f.reminder !== "off") attrs.reminder_minutes = Number(f.reminder);
     if (f.minutes != null && f.minutes >= 1 && f.minutes <= 1440) attrs.duration_minutes = f.minutes;
     else if (f.minutes) out.dropped.push("The length wasn't kept: tasks last at most a day");
   } else if (f.day) attrs.due_on = f.day;
@@ -153,7 +156,8 @@ function toEvent(f: Fields, ctx: ConvertContext, out: Notes): Partial<CalendarEv
   const attrs: Partial<CalendarEvent> = {
     title: title(f.title, out), description: text(f.text, out) || null, tags: f.tags,
     record_refs: refs(f.pageId ? [...new Set([...f.refs, `aquamarine/note-${f.pageId}`])] : f.refs, out),
-    location: f.location, meeting_url: f.meetingUrl, timezone: zone
+    location: f.location, meeting_url: f.meetingUrl, timezone: zone,
+    ...(f.reminder && { reminder: f.reminder })
   };
   if (f.start) {
     const minutes = f.minutes && f.minutes > 0 ? f.minutes : 60;
@@ -226,6 +230,7 @@ function editableCopy(from: Extract<Original, { kind: "event" }>, ctx: ConvertCo
     meeting_url: e.meeting_url || null,
     description: text(e.description || "", out) || null,
     tags: e.tags || [],
+    ...(e.reminder && { reminder: e.reminder }),
     record_refs: refs(e.record_refs || [], out),
     recurrence: rule ? e.recurrence! : null,
     ...(rule && e.excluded_dates?.length ? { excluded_dates: e.excluded_dates } : {})
@@ -234,13 +239,13 @@ function editableCopy(from: Extract<Original, { kind: "event" }>, ctx: ConvertCo
 
 // The fields an event is made again with, as Undo of a delete does.
 export function eventCopy(e: CalendarEvent): Partial<CalendarEvent> {
-  const { title, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date } = e;
+  const { title, timezone, all_day, location, meeting_url, description, record_refs, tags, recurrence, excluded_dates, series_id, original_date, reminder } = e;
   return {
     title, starts_at: seriesStart(e), ends_at: seriesEnd(e),
     ...(timezone !== undefined && { timezone }), ...(all_day !== undefined && { all_day }), ...(location !== undefined && { location }),
     ...(meeting_url !== undefined && { meeting_url }), ...(description !== undefined && { description }), ...(record_refs !== undefined && { record_refs }),
     ...(tags !== undefined && { tags }), ...(recurrence !== undefined && { recurrence }), ...(excluded_dates !== undefined && { excluded_dates }),
-    ...(series_id !== undefined && { series_id }), ...(original_date !== undefined && { original_date })
+    ...(series_id !== undefined && { series_id }), ...(original_date !== undefined && { original_date }), ...(reminder != null && { reminder })
   };
 }
 

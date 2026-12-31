@@ -45,8 +45,9 @@ use super::toolbox::RESULT_LIMIT;
 use crate::changes::Changes;
 use crate::key_ring::{KeySource, Keys};
 use crate::meaning::Asked;
-use crate::params::{self, Params};
+use crate::params::{self, Params, Patch};
 use crate::queue::boxed;
+use crate::reminders::{self, Choice};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::vault::file_name;
 use crate::routes::pages::{archive_page, canvas, lock, restore_page, save_page, system_folder};
@@ -275,6 +276,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "excluded_dates": { "type": "array", "items": { "type": "string" }, "description": "The dates (YYYY-MM-DD) of the occurrences a repeating event skips, each its `occurrence_date` in events_list, a day on the event's own clock; send the whole list. To move one occurrence, add its date here and create a separate event at the new time with series_id and original_date." },
         "series_id": { "type": "string", "description": "On the separate event that replaces one occurrence of a repeating event: that event's id, so deleting the repeating event deletes this one too. Needs original_date." },
         "original_date": { "type": "string", "description": "With series_id: the `occurrence_date` (YYYY-MM-DD) in events_list of the occurrence this event replaces, as added to the repeating event's excluded_dates." },
+        "reminder": { "type": ["string", "integer", "null"], "description": "When the member is reminded of the event: minutes before it starts, 0 to 10080, or \"off\" for no reminder. Each member has their own; null follows their Event reminders setting again, as an event does that was given none. An all-day event sends none" },
         "tags": tags,
         "record_refs": record_refs,
     });
@@ -1359,7 +1361,8 @@ pub(super) async fn create_sealed_event(
     }
     let created = async {
         let params = event_params(ws, &args)?;
-        calendar::create_sealed_event(
+        let reminder = Choice::sent(&params)?;
+        let mut event = calendar::create_sealed_event(
             conn,
             &mut writes.changes,
             ws.account_id,
@@ -1367,9 +1370,27 @@ pub(super) async fn create_sealed_event(
             &params,
             (sealed.id, sealed.ciphertext.clone(), sealed.key_version),
         )
-        .await
+        .await?;
+        keep_reminder(conn, ws, writes.user, reminder, &mut event).await?;
+        Ok(event)
     };
     reply(created.await)
+}
+
+/// Keeps the reminder that `user` chose for `event`, and answers it with it.
+async fn keep_reminder(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    user: Option<Uuid>,
+    reminder: Patch<Choice>,
+    event: &mut Value,
+) -> Result<(), ApiError> {
+    let id = event["id"].as_str().and_then(|id| Uuid::parse_str(id).ok());
+    if let (Some(user), Some(id)) = (user, id) {
+        Choice::keep(reminder, conn, (ws.account_id, user), id).await?;
+        reminders::show_choices(conn, user, [event]).await?;
+    }
+    Ok(())
 }
 
 /// `event_attrs`.
@@ -1386,6 +1407,7 @@ fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> 
         "series_id",
         "original_date",
         "timezone",
+        "reminder",
     ] {
         if let Some(value) = args.get(key) {
             attrs.insert(key.into(), value.clone());
@@ -1410,8 +1432,8 @@ fn cast(mut attrs: Map<String, Value>) -> Params {
     for (key, value) in &mut attrs {
         *value = match key.as_str() {
             _ if value.is_array() || value.is_object() => continue,
-            // Null removes the reminder.
-            "reminder_minutes" if value.is_null() => continue,
+            // Null removes a task's reminder, or a choice for an event.
+            "reminder_minutes" | "reminder" if value.is_null() => continue,
             "priority" | "duration_minutes" | "position" | "reminder_minutes" => {
                 json!(params::integer(value))
             }
@@ -2878,7 +2900,7 @@ async fn result(
             };
             let start = time::local(ws.zone, from.and_time(NaiveTime::MIN));
             let end = time::local(ws.zone, (to + Days::new(1)).and_time(NaiveTime::MIN));
-            let found = calendar::occurring_json(
+            let mut found = calendar::occurring_json(
                 conn,
                 account,
                 (start, end),
@@ -2887,6 +2909,9 @@ async fn result(
                 keys,
             )
             .await?;
+            if let Some(user) = writes.user {
+                reminders::show_choices(conn, user, &mut found).await?;
+            }
             Value::Array(found.into_iter().map(|e| on_own_clock(e, ws)).collect())
         }
         "events_create" | "events_update" => {
@@ -2899,12 +2924,14 @@ async fn result(
             if name == "events_update" && present(args, "starts_at") && !present(args, "ends_at") {
                 calendar::keep_length(conn, account, ws.zone, &id, &mut params).await?;
             }
+            let reminder = Choice::sent(&params)?;
             let changes = &mut writes.changes;
             let mut event = if name == "events_create" {
                 calendar::create_event(conn, changes, account, ws.zone, &params, None, keys).await?
             } else {
                 calendar::update_event(conn, changes, account, ws.zone, &id, &params, keys).await?
             };
+            keep_reminder(conn, ws, writes.user, reminder, &mut event).await?;
             recurrence::name_days(&mut event, ws.home);
             with_when(event, ws.zone)
         }

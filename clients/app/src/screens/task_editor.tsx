@@ -10,12 +10,12 @@ import { addedTasks, attempt, deleteNote, finishTask, notice, skipTask, undoNote
 import { isClosed, isWontDo } from "../task_status";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
-import { fmtBefore, fmtDate, fmtMinutes, fmtTime, isoDate } from "../format";
+import { fmtDate, fmtMinutes, isoDate } from "../format";
 import { formatRule, parseRule } from "../recurrence";
 import { repeatLabel, taskRepeatToRule } from "../repeat";
 import { RepeatField } from "./repeat_field";
 import { unsavedGuard } from "./confirm";
-import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, BlockedByField, SnoozeField, linkedPage, splitTags } from "./shared_fields";
+import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, BlockedByField, SnoozeField, linkedPage, splitTags, ReminderField } from "./shared_fields";
 import { biasSource, biasedMinutes, durationBias, estimateMinutes, isSnoozed } from "../views/task_meta";
 import { Chip } from "~/ui/chip";
 import { AlarmClock, Bell, CalendarDays, Hourglass, CalendarX2, Clock, Ellipsis, Flag, Folder, History, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
@@ -26,7 +26,6 @@ import { coreRef } from "../link_search";
 import { openRecord } from "./open_reference";
 import { dayOf, fromInput, instant, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
-import { askForAlerts } from "../push_state";
 import { nextTask } from "../next_task";
 import { replyOf } from "../needs";
 import { PRIORITIES, REPEATS, durationChoices } from "../task_choices";
@@ -801,17 +800,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           </Show>
           <Show when={shows("reminder")}>
             <EditorRow icon={<Bell />}>
-              <Field id="task-reminder" label="Reminder">
-                <select id="task-reminder" value={reminder()} onInput={(e) => {
-                  typed("reminder", setReminder)(e.currentTarget.value);
-                  if (e.currentTarget.value) void askForAlerts(props.store);
-                }}>
-                  <option value="">No reminder</option>
-                  <For each={[...new Set([...REMINDERS, ...(reminder() ? [Number(reminder())] : [])])].sort((a, b) => a - b)}>
-                    {(m) => <option value={String(m)}>{reminderLabel(m, reminderBase(), store().timeFormat)}</option>}
-                  </For>
-                </select>
-              </Field>
+              <ReminderField store={props.store} prefix="task" value={reminder()} onInput={typed("reminder", setReminder)} at={reminderBase()} />
               <Show when={reminder() && !scheduled() && !dueOn()}>
                 <p class="hint">Set a scheduled time or a due date for the reminder.</p>
               </Show>
@@ -918,20 +907,6 @@ function MadeBy(props: { store: Store; by: string; workflow: boolean }) {
 }
 
 type Extra = "subtasks" | "tags" | "recurrence" | "reminder" | "links" | "location" | "category" | "snooze" | "blocked";
-
-// Minutes before the task's time; 1440 and up read as days.
-const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880];
-
-// A reminder option: when it comes, counted back from `at` (the scheduled
-// time, or work start on the due date, as wall-clock "YYYY-MM-DDTHH:MM"),
-// with how far before it is. Without `at` only the distance shows.
-export function reminderLabel(minutes: number, at: string, timeFormat?: string) {
-  const base = at ? new Date(at) : null;
-  if (!base || Number.isNaN(base.getTime())) return fmtBefore(minutes);
-  const when = new Date(base.getTime() - minutes * 60000);
-  const moment = `At ${fmtTime(when.toISOString(), timeFormat)} on ${fmtDate(when)}`;
-  return minutes === 0 ? moment : `${moment}, ${fmtBefore(minutes)}`;
-}
 
 // The Add row, in the order people reach for them; `focus` is the control
 // that takes focus once the field shows.

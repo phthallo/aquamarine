@@ -58,6 +58,11 @@ function taskTitle(store: Store | undefined, id: string) {
 const isBlank = (value: unknown) => value == null || value === "" || (Array.isArray(value) && !value.length);
 
 function fieldValue(store: Store | undefined, key: string, value: unknown): string {
+  // An event without a choice follows the member's setting.
+  if (key === "reminder") {
+    const before = String(value ?? store?.pref("event_reminder") ?? "off");
+    return before === "off" ? "none" : fmtBefore(Number(before));
+  }
   if (isBlank(value)) return "none";
   const clock = clockOf(store);
   switch (key) {
@@ -153,7 +158,7 @@ function eventChanges(store: Store, action: AiAction): string[] {
 
 // A task's fields for the first line, in the order they are read.
 const TASK_TIMES = ["scheduled_at", "due_on", "duration_minutes", "priority"];
-const REST = ["location", "reminder_minutes", "snoozed_until", "assignee", "blocked_by", "parent_id", "project_id", "page_id", "record_refs", "source_text", "tags", "original_date", "excluded_dates", "timezone", "meeting_url", "notes", "description"];
+const REST = ["location", "reminder", "reminder_minutes", "snoozed_until", "assignee", "blocked_by", "parent_id", "project_id", "page_id", "record_refs", "source_text", "tags", "original_date", "excluded_dates", "timezone", "meeting_url", "notes", "description"];
 
 // One field of a new task or event, as a row in a list would show it.
 function newField(store: Store | undefined, key: string, value: unknown): string {
@@ -163,7 +168,7 @@ function newField(store: Store | undefined, key: string, value: unknown): string
     case "priority": case "duration_minutes": return value ? shown : "";
     case "scheduled_at": case "project_id": case "tags": case "location": return shown;
     case "due_on": return `due ${shown}`;
-    case "reminder_minutes": return `reminder ${shown.toLowerCase()}`;
+    case "reminder": case "reminder_minutes": return `reminder ${shown.toLowerCase()}`;
     case "snoozed_until": return `snoozed until ${shown}`;
     case "assignee": return `for ${shown}`;
     case "blocked_by": return `blocked by ${shown}`;
