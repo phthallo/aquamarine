@@ -38,7 +38,9 @@ type Navigate = Pick<Nav, "go" | "task" | "page">;
 // under the field.
 // `focus` can also put a prepared question in the pill's field, unsent.
 // `closeOpen` closes or focuses the open card, and answers whether there was one.
-export type Register = (focus: (prepared?: string) => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element, said: boolean) => void, closeOpen: () => boolean) => void;
+// `reply` puts the cursor in a thread's card, and answers false when that card
+// is not open on this screen.
+export type Register = (focus: (prepared?: string) => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element, said: boolean) => void, closeOpen: () => boolean, reply: (thread: string) => boolean) => void;
 
 // Every AI surface carries `data-ai-ui`: the shell keeps its shortcuts out
 // of them, and dropping a new thread never lands on one.
@@ -246,13 +248,20 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   };
 
   // A message from the pill starts a thread of its own, pointed at the
-  // first record selected, if any.
+  // first record selected, if any. The cursor then goes to that thread's card,
+  // so that the next message goes on with it.
   async function ask(text: string, said: boolean) {
     const now = context();
     const kind = Object.keys(REF_KEYS).find((k) => now[REF_KEYS[k]]?.length);
     const ref = kind ? `${kind}:${now[REF_KEYS[kind]]![0]}` : null;
     const thread = props.store.ai.branch({ anchor: ref ? attrIs("data-ref", ref) : undefined, route: props.route() });
-    return props.store.ai.ask(text, now, thread.id, undefined, said);
+    const sent = props.store.ai.ask(text, now, thread.id, undefined, said);
+    // Words typed in the pill meanwhile keep the cursor there.
+    const go = () => { if (pill && document.activeElement === pill && !pill.value) reply(thread.id); };
+    requestAnimationFrame(go);
+    const taken = await sent;
+    if (taken) requestAnimationFrame(go);
+    return taken;
   }
 
   // Elements are looked up again only after the store changes, one of them
@@ -496,11 +505,21 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     return at;
   }
 
+  const isOpen = (t: Thread) => !views()[t.id] && cards.has(t.id);
+  const openCard = () => {
+    const open = shown().filter(isOpen);
+    return open.find((o) => o.id === ai().thread.id) ?? open.at(-1);
+  };
+  const reply = (id: string) => {
+    const t = shown().find((o) => o.id === id);
+    if (!t || !isOpen(t)) return false;
+    cards.get(id)!.querySelector<HTMLElement>(":scope > .ai-ask textarea")?.focus();
+    return true;
+  };
   // Closes the open card, the one in use first. One with unsent text gets the
   // focus instead. Answers false when no card is open on this screen.
   const closeOpen = () => {
-    const open = shown().filter((t) => !views()[t.id] && cards.has(t.id));
-    const t = open.find((o) => o.id === ai().thread.id) ?? open.at(-1);
+    const t = openCard();
     if (!t) return false;
     const card = cards.get(t.id)!;
     if (card.querySelector<HTMLTextAreaElement>(":scope > .ai-ask textarea")?.value.trim()) card.focus();
@@ -705,9 +724,12 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   }
 
   props.register((prepared) => {
-    if (pill && prepared) addText(pill, prepared);
-    else pill?.focus();
-  }, point, askFrom, closeOpen);
+    if (pill && prepared) return addText(pill, prepared);
+    // With a card open here the key goes on with it. Pressed again there, or
+    // with text selected, it starts another conversation.
+    const t = !outsideAi(document.activeElement) || context().selection ? undefined : openCard();
+    if (!t || !reply(t.id)) pill?.focus();
+  }, point, askFrom, closeOpen, reply);
 
   return (
     <>

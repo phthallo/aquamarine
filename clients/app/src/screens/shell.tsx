@@ -170,6 +170,9 @@ export interface Nav {
   ai?(): void;
   // Shows the whole of one AI conversation.
   aiThread?(thread: string): void;
+  // Puts the cursor in the card of one AI conversation. Answers false when no
+  // such card is open on this screen.
+  aiReply?(thread: string): boolean;
 }
 
 // Reached from a task or the palette, and from the sidebar once shown there.
@@ -579,7 +582,8 @@ export function Shell(props: { store: Store }) {
     open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra)),
     widget: (kind) => void ws.openWidget(kind),
     ai: () => openAi(),
-    aiThread: (thread) => expand(thread)
+    aiThread: (thread) => expand(thread),
+    aiReply: (thread) => pill?.[4](thread) ?? false
   };
   followLauncher(nav);
   const [eink, setEink] = createSignal(einkOn());

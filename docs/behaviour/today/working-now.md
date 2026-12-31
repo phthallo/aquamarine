@@ -94,7 +94,7 @@ A workflow's session is one row that counts the changes of all its runs. A conve
 
 A workflow's runs that left nothing (no change made, failed or to review, no notification, no question and no retry to come) are one row at the place of the latest, with "×3" beside the workflow's name. Those that read "Dismissed" are another such row, those that read "Undone" another, and those that failed with the same cause and left nothing another.
 
-Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab with that question in view and focused; the question is dismissed there, not on the row. Pressing another row of a workflow or an agent opens that workflow with its runs, and at the run when it failed. An AI run's row opens "Needs you" while changes wait, else its conversation when this device has it, else Settings, History, where the whole conversation is open with that run in view.
+Pressing the row of a conversation whose card is open on this screen puts the cursor in that card's reply field. Otherwise a row that reads "Needs an answer" opens Today's "Needs you" tab with that question in view and focused; the question is dismissed there, not on the row. Pressing another row of a workflow or an agent opens that workflow with its runs, and at the run when it failed. An AI run's row opens "Needs you" while changes wait, else its conversation when this device has it, else Settings, History, where the whole conversation is open with that run in view.
 
 ## The server
 
