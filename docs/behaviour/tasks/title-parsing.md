@@ -146,6 +146,22 @@ The same parser also says what else a typed line could be for, as a list of read
 - A line over 14 words that is one task, or a line ending in "?", scores lower as a task, so that prose and questions can go to the journal or to the AI.
 - An "@name" that names a member is taken out before the line is read, as for a task.
 
+### Words for a list's filter
+
+A second reading turns a line into the filter of a list of tasks, of notes or of one collection's records. No screen uses it yet. It runs only on the device, in `crates/aquamarine-core/src/dates/filter_words.rs` (`clients/app/src/filter_words.ts`), and the "Filter" row above stays as it is.
+
+It gives the source, the filter as a [saved view](saved-views.md) keeps it, and every run of words that it did not use, with its place in the line. Words that change nothing ("show", "the", "and") are not named.
+
+- "This week" and the like are the filter's [days that move](task-filters.md#days-that-move). "Due" before a day means the due date. A day that would be another date tomorrow ("Friday", "in 3 days", "last week") and a date with a time are not used.
+- Projects, tags, folders, collections and choices are found by their whole name, in any capitals, the longest first. A project or folder goes before a tag of the same name, unless the line has "tag garden" or "#garden". A name that two projects have is not used.
+- A typo is not guessed at, but for "tomorrow".
+- "Not done" and "not planned" are statuses. Any other "not", "without", "except", "to be" or "before this week" is not used, together with what it is about.
+- A part has one value, so the second of two projects is not used, and neither is "or".
+- "Low priority" is not used without "and up", as the filter always shows the priorities above too.
+- "All tasks" includes done ones. Without it or a status, the status is "Not done".
+- "About" takes the words in quotes after it, or the rest of the line, as the text that a task contains. A list of notes or records has no such text.
+- "My" is not used in a workspace with other members, where [whose tasks a list shows](task-views.md) is a choice of its own.
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
@@ -216,6 +232,7 @@ The same parser also says what else a typed line could be for, as a list of read
 ## Open questions and verification
 
 - **Looks like a bug (low): a title that is edited and still holds a day word is parsed.** A user who edits "Monday meeting notes" gets its due date set to the next Monday unless that field was set by hand in the dialog.
+- Kept test in `crates/aquamarine-core/src/dates/filter_words.rs`: "names_every_word_it_does_not_use".
 - Kept tests: `clients/app/test/task_editor.test.tsx` "renaming an existing task with a date in the title keeps its due date and offers the new one" (a table of phrasings: "on Saturday", "by sat", "next week", "tmrw"); "puts a field back when its fragment is deleted from the title, unless it was set by hand". unit tests in `crates/aquamarine-core/src/dates.rs` (task lines; the words before a date in `the_words_that_lead_to_a_date_leave_the_title_with_it` and `a_date_stays_in_the_title_after_a_word_that_needs_it`; days already gone in `an_event_last_night_is_dated_the_evening_before` and `a_time_beside_words_that_name_no_past_day_stays_today`; `a_repeat_word_that_describes_a_noun_stays_in_the_title`; `words_that_ask_for_a_reminder_are_not_in_the_title`; days joined into a range or a list in `a_day_range_with_a_time_repeats_and_any_other_stays_whole` and `a_list_of_days_with_a_time_repeats_and_any_other_stays_whole`) and `crates/aquamarine-core/src/dates/phrases.rs` (the day and time rules, shared with note suggestions); `a_parse_answers_in_the_workspace_zone_with_project_ids` in `crates/aquamarine-server/src/routes/captures.rs`. Contract case `tasks/parse`. Readings: the table `crates/aquamarine-core/src/dates/intent_cases.json`, read by the core test, by `parse_readings_match_the_shared_table` in `routes/captures.rs` and by `clients/app/test/intent_readings.test.ts` on the WebAssembly build, so the server and the device answer the same; "the Event chip" in that last file checks that the chip shows the day the event is saved on. What was done: `a_line_that_tells_what_was_done_is_not_read_as_a_plan` in `intent.rs`. Another day's page: `a_line_that_names_no_day_is_on_the_day_of_its_page` in `crates/aquamarine-core/src/dates/intent.rs`, and "a line typed on another day's page" in `intent_readings.test.ts`. `clients/app/test/task_editor.test.tsx` "fills fields from the parsed title and saves the cleaned title with the placement"; "parses the title before saving when Enter comes inside the debounce"; "keeps a field the person set by hand when the title parses later". The editor tests read titles with the real parser on the WebAssembly build.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
