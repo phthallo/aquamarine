@@ -753,6 +753,10 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value, why: GaveUp) {
 pub(super) const SERVER_ERROR: &str = "The run stopped because of a server error.";
 /// A keyed run's error in place of the provider's own text.
 const MODEL_ERROR: &str = "The AI provider answered with an error.";
+const NO_LIST: &str =
+    "No list is shown, because this run has read encrypted data. Say in your reply what matters.";
+/// Added to a result when the run's lists go because of what it read.
+const LIST_DROPPED: &str = "\n\nThe list under your reply was removed, because this run has now read encrypted data. Say in your reply what matters.";
 const NOBODY_HERE: &str = "Nobody is here to answer or see this. Decide for yourself and carry on.";
 /// Ends a keyed run's reply when a change it would have saved at once waits
 /// because the run had read encrypted data.
@@ -2225,7 +2229,11 @@ impl Calls<'_> {
                 && (call.name == ASK || blocks::is_display(&call.name))
                 && !(call.name == SHOW_RECORDS && self.tools.lists())
             {
-                results.push(result(&call.id, NOBODY_HERE, true));
+                let told = match call.name == SHOW_RECORDS && self.tools.offers_lists() {
+                    true => NO_LIST,
+                    false => NOBODY_HERE,
+                };
+                results.push(result(&call.id, told, true));
             } else if call.name == left_off::TOOL
                 && let Some(tool) = self.tools.leaves_off()
             {
@@ -2457,8 +2465,11 @@ impl Calls<'_> {
             sign_in_offer::acted(self.shown);
         }
         // Also what it listed before it read encrypted data.
-        if unattended && self.tools.has_read() {
-            self.shown.retain(|b| b["type"] != "records");
+        if unattended && self.tools.has_read() && self.shown.iter().any(listed) {
+            self.shown.retain(|b| !listed(b));
+            if let Some(told) = results.last_mut() {
+                told["content"] = json!(params::to_s(&told["content"]) + LIST_DROPPED);
+            }
         }
         let mut answered: Vec<(usize, Value)> = order.into_iter().zip(results).collect();
         answered.sort_by_key(|(at, _)| *at);
@@ -7308,6 +7319,11 @@ async fn store_relied(conn: &mut PgConnection, run: &Run, tools: &Toolbox) -> sq
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+/// Whether the answer's part `block` is a list of records.
+fn listed(block: &Value) -> bool {
+    block["type"] == "records"
 }
 
 /// What the run's workflow says, or what the person wrote in its chat.

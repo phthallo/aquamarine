@@ -21085,7 +21085,15 @@ fn keyed_run_lists_nothing(env: &Env) -> Outcome {
             .iter()
             .filter(|r| r.body.contains("SECRET-NOTE"))
             .count();
-        if !shown || read < 2 || blocks.contains("records") || blocks.contains("SECRET-NOTE") {
+        let told = sent
+            .iter()
+            .any(|r| r.body.contains("The list under your reply was removed"));
+        if !shown
+            || !told
+            || read < 2
+            || blocks.contains("records")
+            || blocks.contains("SECRET-NOTE")
+        {
             return Err(format!("listed: {shown}, read: {read}, kept: {blocks}"));
         }
         Ok(())
