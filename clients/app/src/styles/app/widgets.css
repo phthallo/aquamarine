@@ -154,8 +154,6 @@
 .simple-tasks.grouped { max-width: 720px; }
 .simple-tasks.grouped section + section { margin-top: 12px; }
 .simple-tasks.grouped .widget-heading { margin: 0 0 2px; }
-[data-tile="full"] > .widget-body .compact-views .vlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; align-items: start; }
-[data-tile="full"] > .widget-body .compact-views .vlist .vgroup { margin-bottom: 0; }
 /* Task widget: the title as heading, its date and tags, then notes and subtasks. */
 .task-widget { display: flex; flex-direction: column; gap: 8px; }
 .task-widget .task-head { display: flex; gap: 10px; align-items: flex-start; }
@@ -238,11 +236,4 @@
 .cal-items { display: grid; gap: 1px; min-width: 0; line-height: var(--cal-line); }
 .cal-items .cal-item { padding: 0 4px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-2xs); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-items .cal-more { color: var(--ink-3); font-size: var(--text-2xs); text-align: left; padding-left: 4px; }
-.compact-views { padding: 6px 8px; }
-.compact-views .vfilter { margin: 0 0 6px; }
-.vfilter-toggle { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 6px; padding: 2px 6px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); font: inherit; font-size: var(--text-xs); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .vfilter-toggle:hover { color: var(--ink); background: var(--state-hover); } }
-.vfilter-toggle.on { color: var(--accent-text); }
-.vfilter-toggle .chev { transition: transform var(--t-state) var(--ease-out); }
-.vfilter-toggle[aria-expanded="false"] .chev { transform: rotate(-90deg); }
 

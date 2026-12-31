@@ -16,6 +16,7 @@ import type { ViewOption } from "~/ui/view-picker";
 import { Calendar, CalendarRange, ChartColumnBig, ChevronDown, ChevronRight, Columns3, Gauge, Grid2x2, List, Plus, Table2, Waves } from "lucide-solid";
 import { dayOf, validTimezone } from "../zone";
 import { draggable, dropTarget, markAt, rowMoves, type Payload } from "../dnd";
+import "../styles/later/views_screen.css";
 
 // Task views. Every view turns the same task records (the API's JSON shape)
 // into markup; the screen supplies the callbacks that open a task, toggle
