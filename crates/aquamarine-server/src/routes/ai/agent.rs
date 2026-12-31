@@ -1790,7 +1790,7 @@ async fn system(
             saves,
             tools.files(),
             tools.drafts_workflows(),
-            tools.lists(),
+            tools.offers_lists(),
         )
         + link_rules
         + &blocks::workflows_listing(tools.workflows())

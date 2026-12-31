@@ -1218,6 +1218,13 @@ impl Toolbox {
         self.lists && !self.has_read()
     }
 
+    /// Whether the model of a run nobody watches is told that it may list
+    /// records: not one that is sent no tool to read any with.
+    pub(super) fn offers_lists(&self) -> bool {
+        let reads = |t: &Tool| is_read(t) && t.server.is_none() && !self.unsent.contains(&t.name);
+        self.lists && self.tools.iter().any(reads)
+    }
+
     pub(super) fn quotes(&self) -> bool {
         self.quotes && !self.has_read()
     }
@@ -1472,7 +1479,7 @@ impl Toolbox {
                 out.push(sign_in_offer::definition(offers));
             }
         }
-        if self.bare && self.lists {
+        if self.bare && self.offers_lists() {
             out.extend(blocks::definitions(self.quotes).into_iter().take(1));
         }
         if self.left_off {
