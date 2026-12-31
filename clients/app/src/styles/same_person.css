@@ -1,0 +1,32 @@
+/* "Same person?" in Needs you (screens/same_person.tsx): the two records side
+   by side, then the fields, with both values where the records differ. */
+.same-card .scope-option { align-items: center; padding: 6px 8px; border-radius: var(--radius); overflow-wrap: anywhere; }
+.same-card .scope-option input { margin: 0; }
+.same-card .scope-option .stack { min-width: 0; }
+.same-card .scope-option:hover { background: var(--state-hover); }
+.same-card .scope-choice { max-width: 40rem; gap: 4px; }
+.same-card legend { font-size: var(--text-sm); font-weight: 400; color: var(--ink-2); }
+.same-names .scope-option:has(:checked) { background: var(--key-pressed); color: var(--key-pressed-ink); }
+.same-card .needs-why { overflow-wrap: anywhere; }
+.same-name { font-weight: 600; }
+.same-photo { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+.same-fields { max-width: 40rem; margin: 0; }
+.same-fields > div { display: grid; grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr); gap: 4px 12px; padding-block: 8px; border-top: 1px solid var(--line); }
+.same-fields dt { font-size: var(--text-sm); line-height: var(--text-line); color: var(--ink-2); overflow-wrap: anywhere; }
+.same-fields :is(dd, p) { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.same-fields .scope-choice { margin: -6px -8px; }
+.same-fields .scope-option { align-items: flex-start; }
+.same-fields .scope-option input { margin-top: 2px; }
+.same-fields .scope-option:has(input:not(:checked)) { color: var(--ink-2); }
+.same-more { align-self: flex-start; }
+.same-card > .needs-actions { align-items: center; }
+/* What is decided stays in view under a record with many fields. The shadow
+   covers those that pass below it, in the padding of the pane. */
+.needs-box .same-card > .needs-actions { position: sticky; bottom: 0; z-index: 1; padding-block: 8px; background: var(--bg); box-shadow: 0 24px 0 var(--bg); }
+@container (min-width: 480px) {
+  .same-names { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container not (min-width: 480px) {
+  .same-fields > div { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) { .same-card .scope-option { min-height: 44px; } }

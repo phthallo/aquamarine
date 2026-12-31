@@ -7,7 +7,7 @@ import type { Store } from "./store";
 import { runsJson, wasmRuns } from "./wasm_runs";
 
 export interface Merge { id: string; record_type: string; from_id: string; into_id: string }
-interface Merges { merges: Merge[]; pairs: { record_type: string; ids: [string, string] }[]; todoist?: string[] }
+interface Merges { merges: Merge[]; pairs: { record_type: string; ids: [string, string] }[]; todoist?: string[]; added?: Record<string, string> }
 
 const loaded = new WeakMap<Store, Merges & { generation: number }>();
 const loading = new WeakMap<Store, { again: boolean; done: Promise<void> }>();
@@ -17,6 +17,9 @@ export const apart = (store: Store) => (loaded.get(store)?.generation === store.
 
 // Whether a task of the project is in Todoist too.
 export const movesInTodoist = (store: Store, project: string) => !!loaded.get(store)?.todoist?.includes(project);
+
+// When the project was made, which the project itself doesn't say.
+export const projectAdded = (store: Store, project: string) => loaded.get(store)?.added?.[project];
 
 // Reads the merges again. One asked for while another runs may be about a
 // merge that one missed, so it runs after it.

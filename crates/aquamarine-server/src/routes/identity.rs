@@ -546,6 +546,7 @@ async fn read(
             updated_at: project.updated_at,
             data: json!({
                 "name": project.name,
+                "color": project.color,
                 "keyword": project.keyword,
                 "other_names": project.other_names,
                 "page_id": project.page_id,
@@ -599,6 +600,7 @@ async fn write(
             let text = value.as_str().map(String::from);
             match field.as_str() {
                 "name" => project.name = text,
+                "color" => project.color = text,
                 "keyword" => project.keyword = text,
                 "page_id" => project.page_id = text.and_then(|id| Uuid::parse_str(&id).ok()),
                 _ => project.other_names = strings(&value),
@@ -835,7 +837,8 @@ async fn answer(
 
 /// `GET /merges`: the merges that stand and the pairs that are not the same,
 /// of the projects and the extensions that are installed. `todoist` has the
-/// projects with a task that is also in Todoist, which moves there too.
+/// projects with a task that is also in Todoist, which moves there too, and
+/// `added` when each project was made, by which two of one name are told apart.
 async fn index(
     ctx: Ctx<MergesController>,
     State(state): State<AppState>,
@@ -873,13 +876,24 @@ async fn index(
     .bind(ctx.account.id)
     .fetch_all(&state.pool)
     .await?;
+    let added: Vec<(Uuid, NaiveDateTime)> = sqlx::query_as(&format!(
+        "SELECT id, created_at FROM projects WHERE account_id = $1 AND archived_at IS NULL \
+         AND {PROJECT_SHOWN}"
+    ))
+    .bind(ctx.account.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let added: HashMap<Uuid, String> = added
+        .into_iter()
+        .map(|(id, at)| (id, time::json(at, ctx.zone)))
+        .collect();
     let merges: Vec<Value> = merges.iter().map(|merge| merge.json(ctx.zone)).collect();
     let pairs: Vec<Value> = pairs
         .iter()
         .map(|(kind, low, high)| json!({ "record_type": kind, "ids": [low, high] }))
         .collect();
     Ok(Json(
-        json!({ "merges": merges, "pairs": pairs, "todoist": todoist }),
+        json!({ "merges": merges, "pairs": pairs, "todoist": todoist, "added": added }),
     ))
 }
 
