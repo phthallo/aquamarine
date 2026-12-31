@@ -763,6 +763,10 @@ const SEALED_KINDS: [(&str, &str, &str); 3] = [
     ("people", "people", "person"),
 ];
 
+/// The key in the context of a run that was going when a collection became
+/// encrypted. What it drew can hold text it read before.
+const SEALED_MEANWHILE: &str = "sealed_meanwhile";
+
 /// Removes from the workspace's stored answers what quotes the records of a
 /// collection that was just end-to-end encrypted: the titles of its records
 /// in lists and sources, every reason in a list, and every block with free
@@ -782,6 +786,14 @@ pub(crate) async fn forget_collection(
     )
     .bind(account)
     .fetch_all(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE ai_runs SET context = context || jsonb_build_object($2::text, true) \
+         WHERE account_id = $1 AND status = 'running'",
+    )
+    .bind(account)
+    .bind(SEALED_MEANWHILE)
+    .execute(&mut *conn)
     .await?;
     let mut left = stored.clone();
     for (_, blocks) in &mut left {
@@ -811,20 +823,21 @@ pub(crate) async fn forget_collection(
 
 /// Removes from the stored answer of `run`, which has ended, the titles of
 /// records that are end-to-end encrypted by now, and the reasons beside them,
-/// and a drawing made from a note that was encrypted after it was read.
+/// and its drawing when a collection was encrypted while it went on.
 pub(super) async fn forget_sealed_titles(
     conn: &mut PgConnection,
     run: Uuid,
 ) -> Result<(), sqlx::Error> {
-    let found: Option<(Uuid, Value, Option<Value>)> = sqlx::query_as(
-        "SELECT r.id, r.blocks, (SELECT jsonb_object_agg(i.extension_id, i.encrypted_collections) \
+    let found: Option<(Uuid, Value, bool, Option<Value>)> = sqlx::query_as(
+        "SELECT r.id, r.blocks, r.context ? $2, (SELECT jsonb_object_agg(i.extension_id, i.encrypted_collections) \
          FROM extension_installs i WHERE i.account_id = r.account_id) FROM ai_runs r \
          WHERE r.id = $1 AND r.status <> 'running' AND r.blocks <> '[]'::jsonb",
     )
     .bind(run)
+    .bind(SEALED_MEANWHILE)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((id, blocks, Some(encrypted))) = found else {
+    let Some((id, blocks, meanwhile, Some(encrypted))) = found else {
         return Ok(());
     };
     let stored = [(id, blocks)];
@@ -834,15 +847,7 @@ pub(super) async fn forget_sealed_titles(
             forget_titles(conn, &mut left, sealed).await?;
         }
     }
-    let drawn = drawing::notes_of(&left[0].1, true);
-    let sealed_since: bool = !drawn.is_empty()
-        && sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pages WHERE id = ANY($1) AND ciphertext <> '')",
-        )
-        .bind(&drawn)
-        .fetch_one(&mut *conn)
-        .await?;
-    if sealed_since && let Some(blocks) = left[0].1.as_array_mut() {
+    if meanwhile && let Some(blocks) = left[0].1.as_array_mut() {
         blocks.retain(|b| b["type"] != json!(drawing::BLOCK));
     }
     store(conn, &stored, &left).await
@@ -972,7 +977,7 @@ pub(super) fn answer(
     if !decide_first {
         out.extend(of("actions"));
     }
-    let named = drawing::notes_of(&json!(stored), false);
+    let named = drawing::notes_of(stored);
     let named: Vec<String> = named.iter().map(Uuid::to_string).collect();
     let repeats = |sources: &Value| {
         let mut notes = sources["notes"].as_array().into_iter().flatten();
