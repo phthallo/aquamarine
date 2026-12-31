@@ -77,6 +77,7 @@ Not applicable: no state is held between requests. A client that wants a step-by
 - Tasks: `tasks_list`, `tasks_get` (`read:tasks`); `tasks_create`, `tasks_update`, `tasks_complete`, `tasks_reopen` (`write:tasks`). The create and update tools take `source_anchor`, the time stamp of the journal entry in `page_id` that the task came from.
 - Channels: `channel_read`, `channel_wait` (`read:tasks`); `channel_post`, `channel_ask`, `tasks_claim`, `channel_orchestrate` (`write:tasks`). `channel_ask` asks the person a [question](../ai/channels.md#questions) or withdraws one. A member in the app can answer it, and so can the channel's [orchestrator](../ai/channels.md#the-orchestrator) when it gave the task. `channel_orchestrate` is listed for every agent and refused for all but the orchestrator, which can also be a member's [own agent](../ai/channels.md#own-agents). `channel_wait` with `command: true` answers a command for the agent's shell, with a code that works once and for 10 minutes. The key that `aq` gets for it is no token: `/mcp` and every other route refuse it. See [channels](../ai/channels.md).
 - Routines: `routines_list`, `routines_get` (`read:routines`); `routines_start` (`write:routines`).
+- Access: `access_request`, listed for every token, asks the person for more ([an agent asks for access](../ai/agent-access.md)). A yes adds the tools that it covers to the list, for one project or the calendar.
 - Calendar: `events_list` (`read:calendar`); `events_create`, `events_update`, `events_delete` (`write:calendar`).
 - Today: `today` (`read:tasks`, `read:calendar` and `read:routines`, all three) answers what the app's Today shows for a day, today in the workspace's time zone unless `date` names another: `tasks` scheduled or due that day, `overdue` tasks (the oldest 20, with `overdue_count`), the day's `events` and the `routines` set for its weekday. It lists the same records as `GET /today`, with fewer fields: a task's id, title, status, priority, dates, duration, project and assignee; an event's id, title, times, location and whether it is read-only; a routine's id, name, finish-by time and number of steps. Each task and event has `when`. In a shared workspace it lists the member's own tasks and unassigned ones. A sealed event says it is encrypted, with no title: a token that carries keys can't hold the task and routine scopes `today` needs.
 - A saved task or event (`tasks_create`, `tasks_update`, `events_create`, `events_update`) answers with `when`, its day and time in words relative to today in the workspace's time zone: "tomorrow at 09:30", "Friday at 14:00", "Thu 24 Dec at 09:30", "due tomorrow".
@@ -140,7 +141,7 @@ A client may change that note as its access allows, like any other note. The cha
 
 ## Interactions with other systems
 
-**Permissions.** A client has the token's scopes in the token's workspace and nothing more. A tool the token cannot use is hidden and refused if called.
+**Permissions.** A client has the token's scopes in the token's workspace and nothing more. The one addition is what the member [allowed when it asked](../ai/agent-access.md). A tool the token cannot use is hidden and refused if called.
 
 **Encryption.** The server cannot read an encrypted collection; a token with keys can. Only the person can undo such a write, in the app, and only a note's or a new event's.
 

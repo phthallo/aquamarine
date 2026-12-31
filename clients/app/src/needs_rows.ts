@@ -3,6 +3,7 @@
 // run or a person that can't go on without the answer "is waiting".
 import type { Store } from "./store";
 import type { AiAction } from "./types";
+import { accessTitle } from "./access_words";
 import { askText } from "./browser_task";
 import { askedLine } from "./screens/ai_args";
 import { hostFor } from "./extensions/hosts";
@@ -14,7 +15,7 @@ import { conversationOf, titleOf } from "./reply_send";
 import { followUps, stuckTasks } from "./task_agents";
 import { dayOf } from "./zone";
 import {
-  answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, todayOf, workflowRef, workflowsToStart,
+  accessNeeds, answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, todayOf, workflowRef, workflowsToStart,
   type AgentRef, type ChannelNeed, type PausedWorkflow, type RemoteQuestion, type ToStart
 } from "./needs";
 import { isTalk, setTitle } from "./needs_titles";
@@ -167,6 +168,7 @@ export function needRows(store: Store): Map<string, NeedRow> {
     rows.set(laterKey.question(q.id), { title: q.question.text, project: projectOfQuestion(store, q), why: waits ? `${askerOf(q)} is waiting` : `From ${askerOf(q)}`, mark: q.channel_question ? "client" : q.workflow_name ? "workflow" : "ai" });
   }
   for (const n of channelNeeds(store)) rows.set(cardKey.channel(n), { ...channelRow(n), project: projectName(store, n.channel) });
+  for (const n of accessNeeds(store)) rows.set(cardKey.access(n), { title: accessTitle(n.access), why: `${n.access.agent} is waiting`, mark: "client" });
   for (const b of browserNeeds(store)) rows.set(cardKey.browser(b), { title: b.browser.title || askText(b.browser.waiting[0]!), why: "Your browser task is waiting", mark: "browser" });
   for (const f of followUps(store)) {
     const paused = store.tasks.get(f.task_id)?.paused_at;

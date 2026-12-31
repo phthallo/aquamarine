@@ -64,6 +64,8 @@ At the level Change, a client's changes over MCP wait too once it has made [20 i
 
 **Changing the level.** The row in "Apps and tokens" opens to "Access" and the exceptions by area. A choice is sent at once and holds from the token's next request. Only the level or the area chosen is sent, and the server changes nothing else, so a screen that shows an older access never puts it back; the row then shows what the server has. Choices are saved one after the other. An exception stays one when it is on the same level as "Access", so it still holds when "Access" is raised. Changes that already wait stay. Only the signed-in app or a browser session may change a level; any token, even one with full access, gets a 403. Changing the level of a full-access token gives it a scope list and binds it to the open workspace.
 
+**What an agent asked for.** Under the exceptions are the member's answers to the agent's own requests, for a project or the calendar, and they count as exceptions ([an agent asks for access](../ai/agent-access.md#settings)). They are no scopes: the REST API doesn't know of them.
+
 **Tokens made earlier** keep the scopes they have. The row shows them as the nearest level with exceptions, and changing one area leaves the scopes of the others as they were.
 
 **One workspace.** A scoped token works only in the workspace it was made in; asking for another gives "not found".

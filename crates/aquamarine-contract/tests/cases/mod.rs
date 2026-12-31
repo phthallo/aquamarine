@@ -3,6 +3,7 @@
 mod about;
 mod activity;
 mod agent_access;
+mod agent_asks;
 mod agent_instructions;
 mod agents;
 mod agents_done;
@@ -140,6 +141,7 @@ pub fn all() -> Vec<Case> {
         extensions::CASES,
         settings::CASES,
         agent_access::CASES,
+        agent_asks::CASES,
         agent_instructions::CASES,
         agents::CASES,
         agents_done::CASES,

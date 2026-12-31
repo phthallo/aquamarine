@@ -1356,7 +1356,7 @@ async fn decide_half<C: Controller>(
 /// The writer of what a suggestion changes: the agent's session, so that a
 /// workflow it starts reaches only what the agent does now, for the member
 /// `identity` who accepts it. A signed-out agent has no scopes.
-async fn suggester(
+pub(super) async fn suggester(
     conn: &mut PgConnection,
     action: &Action,
     identity: Uuid,
