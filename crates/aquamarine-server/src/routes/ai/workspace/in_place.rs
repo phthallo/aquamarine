@@ -8,7 +8,8 @@
 //! server from the blocks the app names, so that `notes_replace_line` can
 //! match them exactly whatever the editor showed.
 pub(crate) use aquamarine_core::note_agents::in_place::{
-    ASK_CHARS, INSERT_AFTER, insert_after, selection,
+    ASK_CHARS, EDIT_CHARS, INSERT_AFTER, blocks, edited, insert_after, selection, taken_back,
+    written_on,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,6 +18,17 @@ use uuid::Uuid;
 pub(crate) const INSERT_DESCRIPTION: &str = "Add new text to a note below one of its lines, \
      leaving the rest as it is. `after` is a line exactly as the note has it, and must occur \
      once; the text goes after the end of that line's paragraph or list.";
+
+/// The whole text of a note to edit, or why an agent can't.
+pub(crate) fn whole(body: String) -> Result<String, &'static str> {
+    if blocks(&body).is_empty() {
+        return Err("The note has no text to edit.");
+    }
+    if body.chars().count() > EDIT_CHARS {
+        return Err("The note is too long to edit: at most 400,000 characters.");
+    }
+    Ok(body)
+}
 
 /// What a run asked in place keeps in `context.in_place`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +39,9 @@ pub(crate) struct InPlace {
     /// The member's words after the pick; none when left empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) ask: Option<String>,
+    /// Asked to edit the whole note (`ai/note_edits.rs`), not about a selection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) edit: bool,
     /// The note's lines in those blocks, which only the prompt holds.
     #[serde(skip)]
     pub(crate) lines: String,
@@ -42,6 +57,14 @@ impl InPlace {
 
     /// What follows the workflow's instructions in the run's prompt.
     pub(crate) fn prompt(&self) -> String {
+        if self.edit {
+            return aquamarine_core::note_agents::in_place::edit_prompt(
+                &self.title,
+                &self.page_id.to_string(),
+                self.ask.as_deref().unwrap_or_default(),
+                &self.lines,
+            );
+        }
         aquamarine_core::note_agents::in_place::prompt(
             &self.title,
             &self.page_id.to_string(),

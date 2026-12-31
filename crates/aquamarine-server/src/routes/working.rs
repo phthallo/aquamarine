@@ -22,7 +22,7 @@ use super::ai::change_titles::with_field_words;
 use super::ai::moved_dates::{MOVES, SHOWN};
 use super::ai::workspace::handoff::HandOff;
 use super::ai::workspace::in_place::InPlace;
-use super::ai::{agent, browser, workspace};
+use super::ai::{agent, browser, note_edits, workspace};
 use super::needs;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
@@ -528,6 +528,9 @@ async fn stop(
         return Err(ApiError::new(StatusCode::NOT_FOUND, "Not found"));
     }
     tx.commit().await?;
+    if run.is_some() {
+        note_edits::stopped(&state.pool, id).await?;
+    }
     Ok(Json(json!({ "stopped": true })))
 }
 

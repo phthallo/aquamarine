@@ -5725,6 +5725,20 @@ async fn handle(
             args.remove(key);
         }
     }
+    let edits = own_tool
+        && !on_device
+        && !sealed_note
+        && super::note_edits::is_one(&run.context, &tool.name, &args);
+    let mut written = false;
+    if edits {
+        match super::note_edits::fit(conn, run.account_id, &tool.name, &mut args).await? {
+            super::note_edits::Fit::Fits => {}
+            super::note_edits::Fit::Written => written = true,
+            super::note_edits::Fit::Not(why) => {
+                return Ok(result(&call.id, format!("The change failed: {why}"), true));
+            }
+        }
+    }
     let now = time::now();
     // What a keyed run, or a device run that read encrypted data, writes to
     // a published note waits for the member in every mode, the app's own
@@ -5742,6 +5756,9 @@ async fn handle(
         && !on_device
         && saves_at_once(tool)
         && tools.holds_plain_saves();
+    // The member asked for this edit, so it needs no yes, except where a plain
+    // save would need one.
+    let edits = edits && !written && !waits && !tools.holds_plain_saves();
     // Once a capture run has read a web page, the page may have steered
     // it, so its changes wait for the user instead of being saved.
     let after_fetch = save.is_some()
@@ -5903,6 +5920,9 @@ async fn handle(
         device_read,
     )
     .await?;
+    if edits {
+        super::note_edits::hold(&mut tx, action).await?;
+    }
     if !depends_on.is_empty() {
         sqlx::query("UPDATE ai_actions SET depends_on = $2 WHERE id = $1")
             .bind(action)
@@ -5958,6 +5978,24 @@ async fn handle(
     tx.commit().await?;
     if made_from {
         origins::slack_name(pool, action);
+    }
+    if edits {
+        // One that couldn't be saved now stays held, and the job saves it.
+        if super::etiquette::save_one(pool, action, now).await.is_err() {
+            tracing::warn!(%action, "an agent's edit of a note could not be saved at once");
+        }
+        let row = actions::reload(conn, action).await?;
+        return Ok(match (row.status, row.error) {
+            (ActionStatus::Failed, why) => {
+                let why = why.unwrap_or_else(|| "not found".into());
+                result(&call.id, format!("The change failed: {why}"), true)
+            }
+            _ => result(
+                &call.id,
+                format!("Change {action} goes into the note: {summary}. Don't make it again."),
+                false,
+            ),
+        });
     }
     if let Some((kind, _)) = &about {
         seen.made.add(*kind, &input);
