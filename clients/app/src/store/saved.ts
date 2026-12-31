@@ -1175,9 +1175,9 @@ export abstract class StoreSaved extends StoreViews {
   }
 
   // Replaces a map with the server's list, keeping records that are still
-  // waiting to be sent.
+  // waiting to be sent, or were answered while a refresh asked for the list.
   protected replaceRecords<T extends { id: string }>(map: Map<string, T>, records: T[]) {
-    const waiting = new Map([...map].filter(([id]) => this.outbox.some((e) => (isCreate(e) ? madeIds(e).includes(id) : "id" in e && e.id === id))));
+    const waiting = new Map([...map].filter(([id]) => this.answered?.has(id) || this.outbox.some((e) => (isCreate(e) ? madeIds(e).includes(id) : "id" in e && e.id === id))));
     map.clear();
     for (const record of records) if (!this.heldBack(record.id)) map.set(record.id, record);
     for (const [id, record] of waiting) map.set(id, record);

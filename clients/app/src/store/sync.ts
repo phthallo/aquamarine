@@ -194,6 +194,7 @@ export abstract class StoreSync extends StoreSession {
       if (this.stale(generation)) return;
       this.cursorsRead++;
       cursorRead();
+      this.answered = new Set();
       // With no notes here yet, the screens show the first notes request's
       // notes while the rest load. The refresh goes on until every note is
       // in, so nothing that takes the notes for all of them runs before.
@@ -272,6 +273,7 @@ export abstract class StoreSync extends StoreSession {
     } finally {
       cursorRead();
       if (!this.stale(generation)) {
+        this.answered = null;
         this.cursorRead = null;
         this.endSync();
       }
