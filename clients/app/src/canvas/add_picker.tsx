@@ -18,7 +18,7 @@ import { todayOf } from "../needs";
 import { projectTasks } from "../project_tasks";
 import { recentRecords } from "../recent";
 import { eventDetail, Glyph, taskDetail, taskGlyph, type Icon } from "../screens/palette";
-import { byDue } from "../screens/tasks";
+import { byDue } from "../screens/task_row";
 import type { CalendarEvent, Page, Project, SearchResults, Task } from "../types";
 import { allRecords } from "../views/generic/sources";
 import { dayOf } from "../zone";

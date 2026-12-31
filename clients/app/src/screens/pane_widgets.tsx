@@ -13,7 +13,7 @@ import { editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime,
 import { todayOf } from "../needs";
 import { wallClock } from "../zone";
 import { outline } from "../markdown";
-import { byDue } from "./tasks";
+import { byDue } from "./task_row";
 import { ownedTasks } from "../views/task_filters";
 import { CalendarCheck } from "lucide-solid";
 import { projectTasks } from "../project_tasks";

@@ -15,7 +15,7 @@ import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
 import { NothingMatches } from "~/ui/empty-state";
 import { Snippet, snippetOf } from "~/ui/snippet";
-import { TaskRow } from "./tasks";
+import { TaskRow } from "./task_row";
 import { createListSelection, SelectionSlot } from "../views/selection";
 import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
