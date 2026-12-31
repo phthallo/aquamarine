@@ -17,7 +17,7 @@ import { attempt, deleteNote } from "../notify";
 import { draggable } from "../dnd";
 import { fmtClock, fmtDoneAround, fmtSecondsShort, fmtTime, noteTitle } from "../format";
 import { confirm, unsavedGuard } from "./confirm";
-import { PROJECT_COLORS } from "./projects";
+import { PROJECT_COLORS } from "../project_colors";
 import { RoutineIcon } from "./routine_icon";
 import { Facts } from "~/ui/facts";
 

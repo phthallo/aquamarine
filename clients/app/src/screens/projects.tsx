@@ -20,10 +20,8 @@ import { moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, ownedTasks, type TaskFilter } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { isClosed } from "../task_status";
+import { freeColor, PROJECT_COLORS } from "../project_colors";
 import { FileText, Inbox, ListChecks, PanelTop, Pencil } from "lucide-solid";
-
-// The server's Project::COLORS; the shared stylesheet has a `c-<name>` class for each.
-export const PROJECT_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
 // Lists' own tabs, before the saved views: every open task, the unscheduled
 // ones, then each active project. A tab sets the view's filter; a task dropped
@@ -140,7 +138,7 @@ const NAME_LENGTH = 80;
 
 function ProjectEditor(props: { store: Store; project?: Project | undefined; onClose: (saved: string | null) => void; go: (route: string) => void }) {
   const [name, setName] = createSignal(props.project?.name || "");
-  const [color, setColor] = createSignal(props.project?.color || "blue");
+  const [color, setColor] = createSignal(props.project ? props.project.color || "blue" : freeColor(props.store));
   const [keyword, setKeyword] = createSignal(props.project?.keyword || "");
   const hadNames = props.project?.other_names ?? [];
   const [otherNames, setOtherNames] = createSignal(hadNames);
