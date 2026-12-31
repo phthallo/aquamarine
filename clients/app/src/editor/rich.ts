@@ -1091,6 +1091,9 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     },
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
+      // Between two blocks that hold no text, Chrome moves the selection to the
+      // start of the note, which ProseMirror would take for the member's own.
+      if (tr.selectionSet && next.selection instanceof NodeSelection && next.selection.node.isBlock) (view as unknown as { domObserver: { suppressSelectionUpdates(): void } }).domObserver.suppressSelectionUpdates();
       view.updateState(next);
       if (tr.selectionSet) openDraftAt(view, view.state.selection.from);
       if (tr.docChanged) options.onChange(next.doc);
