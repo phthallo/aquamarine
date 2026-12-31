@@ -20,6 +20,8 @@ export interface StoredRecord {
   // Workspace tag names, never sealed.
   tags?: string[];
   data?: Record<string, unknown>;
+  // The fields of `data` whose links to a merged record were followed, as stored.
+  stored?: Record<string, unknown>;
   ciphertext?: string;
   key_version?: number;
 }
@@ -627,7 +629,7 @@ export class CollectionKeys {
       ...(index.member_tokens ?? []).filter((t) => holds(t.collection_keys))
         .map((t) => ({ id: null, public_key: t.public_key, certificate: t.certificate, signer_id: t.signer_id }))
     ];
-    const row = (r: StoredRecord) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version });
+    const row = (r: StoredRecord) => ({ id: r.id, updated_at: r.updated_at, data: r.stored ? { ...r.data, ...r.stored } : r.data, ciphertext: r.ciphertext, key_version: r.key_version });
     const records = (await this.readAll(this.api, extensionId, collection, true)).map(row);
     // Rows sealed under the collection's key beside its records move with
     // it: suggestion decisions and note answers with the pages, and ink
