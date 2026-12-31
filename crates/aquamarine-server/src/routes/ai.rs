@@ -28,6 +28,7 @@ pub(crate) mod corrections;
 mod decision;
 mod device_asks;
 pub(crate) mod device_passes;
+mod drawing;
 pub mod endpoint;
 pub(crate) mod etiquette;
 mod executor;

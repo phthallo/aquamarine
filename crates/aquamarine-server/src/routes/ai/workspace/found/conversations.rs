@@ -16,6 +16,7 @@ use super::{SCANS, scan};
 use crate::routes::ai::agent::sealed_notes_sql;
 use crate::routes::ai::ask::week_start;
 use crate::routes::ai::blocks::cut_at_word;
+use crate::routes::ai::drawing::TEXT_SQL;
 use crate::routes::ai::sources::By;
 use crate::routes::ai::toolbox::Outside;
 use crate::routes::ai::workspace::searched;
@@ -364,7 +365,7 @@ async fn find(
     let sql = format!(
         "WITH RECURSIVE recent AS MATERIALIZED (SELECT id, created_at, row_number() OVER newest AS place, \
            sum(size) OVER newest AS size FROM (SELECT r.id, r.created_at, \
-             octet_length(r.prompt) + COALESCE(octet_length(r.reply), 0) AS size \
+             octet_length(r.prompt) + octet_length(concat(r.reply, {TEXT_SQL})) AS size \
              FROM ai_runs r WHERE {SEARCHED} \
              AND r.conversation_id <> (SELECT conversation_id FROM ai_runs WHERE id = $3) \
              AND ($4::timestamp IS NULL OR (r.created_at >= $4 AND r.created_at < $5)) \
@@ -374,7 +375,7 @@ async fn find(
            WHERE place = 1 OR (place <= {RUNS} AND size <= {BYTES})), \
          told AS MATERIALIZED (SELECT r.conversation_id AS id, max(r.created_at) AS at, \
            string_agg(concat_ws(E'\\n\\n', r.prompt, \
-             CASE WHEN r.status = 'done' THEN r.reply END), E'\\n\\n') AS text \
+             CASE WHEN r.status = 'done' THEN concat_ws(E'\\n\\n', r.reply, {TEXT_SQL}) END), E'\\n\\n') AS text \
            FROM kept JOIN ai_runs r ON r.id = kept.id GROUP BY r.conversation_id), \
          reached AS (SELECT id AS told, id FROM told UNION \
            SELECT reached.told, quoted.id::uuid FROM reached \
@@ -438,7 +439,7 @@ async fn read(
     // One statement, so that no text comes without its run's marks.
     let rows = sqlx::query(&format!(
         "SELECT * FROM (SELECT r.id, r.conversation_id, r.created_at, r.prompt, \
-           CASE WHEN r.status = 'done' THEN r.reply END AS reply, {MARKS}, \
+           CASE WHEN r.status = 'done' THEN concat_ws(E'\\n\\n', r.reply, {TEXT_SQL}) END AS reply, {MARKS}, \
            {SEARCHED} AND r.created_at >= $4 \
              AND ($5::timestamp IS NULL OR r.created_at < $5) AS searched \
            FROM ai_runs r WHERE r.user_id = $1 AND r.account_id = $2 \

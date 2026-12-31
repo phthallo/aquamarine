@@ -91,6 +91,10 @@ Each note becomes one `- front :: back` line, or its cloze text. All the lines g
 
 `flashcards_add` stores a card with `front` and `back`, or `front` and `cloze` for a cloze card, and optionally `deck`. Every schedule field is optional, and a card without one is new. These cards have no note, so editing a note never removes them. Their deck is `deck`, or "Cards". This is how the planned Study agent (G39) drafts cards from a lecture note: either as `q :: a` lines in the note or through `flashcards_add`. `flashcards_list` shows `due` and `lapses`, so an agent can find weak cards for a practice quiz.
 
+### Cards from a quiz
+
+"Add wrong answers to Cards" at the end of a quiz that [the AI drew](../ai/ai-bar.md#finishing) makes a card of each question answered wrong: the question in front, the right answer and why on the back. They have no note, and their deck is the quiz's title. Undo deletes them.
+
 ## Design choice: the review screen
 
 There was no reference screen. Three options were drawn in [the study pack options](../../design/study-pack/index.html) ([PNG](../../design/study-pack/options.png)):
