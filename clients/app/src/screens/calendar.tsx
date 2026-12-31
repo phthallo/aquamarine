@@ -47,7 +47,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { COARSE, NARROW, atMost, useMedia, useTileSize } from "~/ui/responsive";
+import { COARSE, NARROW, atMost, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
 import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
 import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, eventClass, fitLanes, hourName, hourRows, isShort, lanesThatFit, offsetOf, parsedEventTimes, reuse, slotAt, slotRange, taskClass, visibleHours, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, spanFrom, toInput, validTimezone } from "../zone";
@@ -396,7 +396,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     if (ok) { setPlan(null); reload(); }
   };
   const onPlanKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && plan() && !e.defaultPrevented && !document.querySelector("[role=dialog]")) setPlan(null);
+    if (e.key === "Escape" && plan() && !inHiddenTab(head) && !e.defaultPrevented && !document.querySelector("[role=dialog]")) setPlan(null);
   };
   window.addEventListener("keydown", onPlanKey);
   onCleanup(() => window.removeEventListener("keydown", onPlanKey));

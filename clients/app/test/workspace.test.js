@@ -518,6 +518,32 @@ describe("workspace", () => {
     expect(document.activeElement.textContent).toBe("Tags");
   });
 
+  it("keeps words typed in a widget while other tabs show, through a move and when its closed pane comes back", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "routine", routine_id: "r1" }, { kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.4, 0.6] } });
+    ws.setRoute("today");
+    const field = document.createElement("textarea");
+    ws.el.querySelector(".leaf.many .leaf-body").append(field);
+    field.value = "Half a thought";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    const shown = () => field.isConnected && !field.closest(".leaf-kept");
+    ws.el.querySelectorAll(".leaf.many .wtab")[1].click();
+    ws.el.querySelectorAll(".leaf.many .wtab")[2].click();
+    expect(field.isConnected).toBe(true);
+    expect(shown()).toBe(false);
+    ws.el.querySelectorAll(".leaf.many .wtab")[0].click();
+    expect(shown()).toBe(true);
+    drag(ws.el.querySelector(".leaf.many .wtab"), ws.el.querySelector(".main-leaf .leaf-body"), 95, 50);
+    expect(kinds(ws)).toEqual(["tags+counts", "main", "routine"]);
+    expect(shown()).toBe(true);
+    ws.el.querySelector('[data-kind="routine"] [aria-label="Close pane"]').click();
+    await wait(0);
+    expect(field.isConnected).toBe(false);
+    await undoLast();
+    expect(kinds(ws)).toEqual(["tags+counts", "main", "routine"]);
+    expect(shown()).toBe(true);
+    expect(field.value).toBe("Half a thought");
+  });
+
   it("undoes a change of the panes only while nothing was typed after it", async () => {
     const { ws } = await setup({ root: { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "tags" }), leaf({ kind: "counts" })], sizes: [0.4, 0.3, 0.3] } });
     ws.setRoute("today");

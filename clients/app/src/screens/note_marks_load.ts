@@ -1,6 +1,7 @@
 import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { isLocal, type Store } from "../store";
 import type { MarksPage } from "../editor/marks";
+import { PANE_SHOWN } from "../ui/responsive";
 
 // The note's change marks (note_marks.tsx draws them), and the report that
 // the note is on screen, which makes agents wait (ai/etiquette.rs).
@@ -54,7 +55,7 @@ export function noteMarks(store: Store, noteId: () => string | null, updated: ()
 const RENEW_MS = 45_000;
 const USED_WITHIN_MS = 5 * 60_000;
 
-export function reportViewing(store: Store, noteId: () => string | null, focused: () => boolean) {
+export function reportViewing(store: Store, noteId: () => string | null, focused: () => boolean, hidden: () => boolean) {
   const id = createMemo(noteId);
   let usedAt = Date.now();
   let reported: string | null = null;
@@ -73,19 +74,23 @@ export function reportViewing(store: Store, noteId: () => string | null, focused
     const at = id();
     if (as() !== openedAs) { reported = null; return; }
     if (reported && reported !== at) leave();
-    if (!at || isLocal(at) || document.visibilityState === "hidden" || Date.now() - usedAt > USED_WITHIN_MS) { leave(); return; }
+    if (!at || isLocal(at) || document.visibilityState === "hidden" || hidden() || Date.now() - usedAt > USED_WITHIN_MS) { leave(); return; }
     reported = at;
     void store.api.put(path(at), { focused: focused() }).catch(() => {});
   };
   const visible = () => { if (document.visibilityState === "hidden") leave(); else { used(); report(); } };
   for (const type of ["pointerdown", "keydown", "wheel"]) window.addEventListener(type, used, { capture: true, passive: true });
   document.addEventListener("visibilitychange", visible);
+  // Shown or hidden as a tab of a pane.
+  const shown = () => { if (hidden() === !!reported) report(); };
+  document.addEventListener(PANE_SHOWN, shown);
   const every = setInterval(report, RENEW_MS);
   createEffect(on(id, report));
   onCleanup(() => {
     clearInterval(every);
     for (const type of ["pointerdown", "keydown", "wheel"]) window.removeEventListener(type, used, { capture: true });
     document.removeEventListener("visibilitychange", visible);
+    document.removeEventListener(PANE_SHOWN, shown);
     leave();
   });
 }
