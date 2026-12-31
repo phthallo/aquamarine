@@ -479,8 +479,14 @@ pub fn plan_estimate(fallback: f64, samples: &[f64]) -> f64 {
 /// The reader step's request body as JSON, for device_loop.ts: the same
 /// bytes the server's loop and the runner send for outside text.
 #[wasm_bindgen]
-pub fn reader_body(kind: &str, model: &str, source: &str, text: &str) -> String {
-    untrusted::reader_body(kind, model, source, text).to_string()
+pub fn reader_body(
+    kind: &str,
+    model: &str,
+    source: &str,
+    text: &str,
+    asked: Option<String>,
+) -> String {
+    untrusted::reader_body(kind, model, source, text, asked.as_deref()).to_string()
 }
 
 /// The reader's answer as the notes the run with tools is given, or
