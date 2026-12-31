@@ -97,7 +97,12 @@ async fn now(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Value, Ap
             let task = tasks::find(conn, ws, &id).await?;
             out["attrs"] = task_attrs(conn, &task).await?;
         }
-        Some("event") => out["attrs"] = event_attrs(conn, uuid()?).await?,
+        Some("event") => {
+            out["attrs"] = {
+                let user = Uuid::parse_str(&field(undo, "reminder_user")).ok();
+                event_attrs(conn, uuid()?, user).await?
+            }
+        }
         _ => {
             let (payload, tags) =
                 extension_tools::present(conn, ws.account_id, ws.zone, &id).await?;

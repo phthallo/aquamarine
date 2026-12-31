@@ -25,7 +25,7 @@ use super::{calendar, channels, projects, routines};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::recurrence::Span;
-use crate::{ApiError, AppState, preferences, presence, recurrence, reports, time};
+use crate::{ApiError, AppState, preferences, presence, recurrence, reminders, reports, time};
 
 pub struct ChangesController;
 
@@ -495,6 +495,8 @@ async fn today(
     let scheduled = tasks::serialize(&mut conn, &ws, &scheduled).await?;
     let due = tasks::serialize(&mut conn, &ws, &due).await?;
     let overdue = tasks::serialize(&mut conn, &ws, &overdue).await?;
+    let mut events = records::events(&mut conn, ws.account_id, ws.zone, &events).await?;
+    reminders::show_choices(&mut conn, ctx.user.id, &mut events).await?;
     let next_task = next
         .map(|i| &scheduled[i])
         .or(due.first())
@@ -505,7 +507,7 @@ async fn today(
         "scheduled": scheduled,
         "due": due,
         "overdue": overdue,
-        "events": records::events(&mut conn, ws.account_id, ws.zone, &events).await?,
+        "events": events,
         "routines": records::routines(&mut conn, ws.zone, &routine_rows).await?,
         "inbox_count": inbox_count,
         "next_task": next_task,
@@ -1361,6 +1363,7 @@ async fn search(
     if can_read(&ctx, Some("calendar")) && filter.wants("events", false, false) {
         let clauses = filter.clauses("calendar_events", "CalendarEvent");
         found_events = matching_events(&mut conn, &ws, query, &clauses, SEARCH_LIMIT).await?;
+        reminders::show_choices(&mut conn, ctx.user.id, &mut found_events).await?;
     }
     let mut found_records = Vec::new();
     if !params::blank(query) && filter.wants("records", false, false) {

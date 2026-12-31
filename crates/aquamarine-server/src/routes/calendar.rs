@@ -33,6 +33,7 @@ use crate::integrations::google;
 use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params, Patch};
 use crate::recurrence::Span;
+use crate::reminders::{self, Choice};
 use crate::{ApiError, AppState, preferences, recurrence, tags, time, zones};
 
 mod google_settings;
@@ -790,6 +791,11 @@ async fn write(
                 tag_ids.as_deref().unwrap_or_default(),
             )
             .await?;
+            // An event that replaces one occurrence starts with what each
+            // member chose for the repeating event.
+            if let Some(series) = saved.series_id {
+                reminders::take_over(conn, account, &[series], saved.id).await?;
+            }
             changes.created("CalendarEvent", saved.id);
             saved
         }
@@ -862,10 +868,11 @@ async fn serialize_all(
 }
 
 /// The events as the REST API answers them: with `google_sync` while the
-/// workspace sends its events to Google Calendar.
+/// workspace sends its events to Google Calendar, and `reminder` where `user`
+/// chose one.
 async fn answer_all(
     conn: &mut PgConnection,
-    account: Uuid,
+    (account, user): (Uuid, Uuid),
     events: &[Event],
     zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
@@ -877,16 +884,17 @@ async fn answer_all(
             value["google_sync"] = json!(state);
         }
     }
+    reminders::show_choices(conn, user, &mut out).await?;
     Ok(out)
 }
 
 async fn answer(
     conn: &mut PgConnection,
-    account: Uuid,
+    ids: (Uuid, Uuid),
     event: &Event,
     zone: Tz,
 ) -> Result<Value, sqlx::Error> {
-    Ok(answer_all(conn, account, std::slice::from_ref(event), zone)
+    Ok(answer_all(conn, ids, std::slice::from_ref(event), zone)
         .await?
         .remove(0))
 }
@@ -1092,7 +1100,7 @@ async fn index(
     let mut found = events(&found)?;
     let keys = ring(&mut conn, &ctx).await?;
     found.iter_mut().for_each(|e| e.open(keys.as_ref()));
-    let mut answer = answer_all(&mut conn, account, &found, ctx.zone).await?;
+    let mut answer = answer_all(&mut conn, (account, ctx.user.id), &found, ctx.zone).await?;
     // As an extension's records say it (`Record::add_stored`).
     if own {
         for (json, event) in answer.iter_mut().zip(&found) {
@@ -1114,7 +1122,7 @@ async fn show(
     let mut event = find(&mut conn, &ctx, &id).await?;
     event.open(keys.as_ref());
     Ok(Json(
-        answer(&mut conn, ctx.account.id, &event, ctx.zone).await?,
+        answer(&mut conn, (ctx.account.id, ctx.user.id), &event, ctx.zone).await?,
     ))
 }
 
@@ -1141,9 +1149,10 @@ async fn create(
         event.open(keys.as_ref());
         return Ok((
             StatusCode::OK,
-            Json(answer(&mut tx, ctx.account.id, &event, ctx.zone).await?),
+            Json(answer(&mut tx, (ctx.account.id, ctx.user.id), &event, ctx.zone).await?),
         ));
     }
+    let reminder = Choice::sent(&params)?;
     let mut event = Event::new();
     if let Some(id) = id {
         event.id = id;
@@ -1166,8 +1175,11 @@ async fn create(
     )
     .await?;
     client_ids::keep_outside_from(&mut tx, "calendar_events", account, event.id, &params).await?;
+    let from = client_ids::made_from(&params);
+    reminders::take_over(&mut tx, account, &from, event.id).await?;
+    Choice::keep(reminder, &mut tx, (account, ctx.user.id), event.id).await?;
     let events = changes.save(&mut tx).await?;
-    let body = answer(&mut tx, ctx.account.id, &event, ctx.zone).await?;
+    let body = answer(&mut tx, (ctx.account.id, ctx.user.id), &event, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok((StatusCode::CREATED, Json(body)))
@@ -1183,13 +1195,14 @@ async fn update(
 ) -> Result<Json<Value>, ApiError> {
     let account = ctx.account.id;
     let base = base_updated_at(&params, ctx.zone)?;
+    let reminder = Choice::sent(&params)?;
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
     let mut before = find_for_update(&mut tx, &ctx, &id).await?;
     before.writable()?;
     before.open(keys.as_ref());
     if base.is_some_and(|base| changed_since(before.updated_at, base)) {
-        let current = answer(&mut tx, ctx.account.id, &before, ctx.zone).await?;
+        let current = answer(&mut tx, (ctx.account.id, ctx.user.id), &before, ctx.zone).await?;
         return Err(ApiError::with(
             StatusCode::CONFLICT,
             json!({
@@ -1218,8 +1231,9 @@ async fn update(
         tag_names,
     )
     .await?;
+    Choice::keep(reminder, &mut tx, (account, ctx.user.id), event.id).await?;
     let events = changes.save(&mut tx).await?;
-    let body = answer(&mut tx, ctx.account.id, &event, ctx.zone).await?;
+    let body = answer(&mut tx, (ctx.account.id, ctx.user.id), &event, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(Json(body))
@@ -1571,6 +1585,7 @@ pub(crate) struct Starting {
     pub(crate) sealed: bool,
     pub(crate) starts_at: NaiveDateTime,
     pub(crate) all_day: bool,
+    pub(crate) repeats: bool,
 }
 
 /// The occurrences of [`occurring`] that start in `from..=to`, unopened.
@@ -1593,6 +1608,7 @@ pub(crate) async fn starting(
                     title: e.title,
                     starts_at,
                     all_day: e.all_day.unwrap_or(false),
+                    repeats: e.recurrence.is_some(),
                 })
             })
             .collect(),
@@ -1766,7 +1782,8 @@ async fn calendar(
     };
     let range = span((range_start, range_end));
     let range_events = occurring_in(&mut conn, ws.account_id, range, zone).await?;
-    let event_json = answer_all(&mut conn, ws.account_id, &range_events, zone).await?;
+    let event_json =
+        answer_all(&mut conn, (ws.account_id, ctx.user.id), &range_events, zone).await?;
     let scheduled = sqlx::query(&format!(
         "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",

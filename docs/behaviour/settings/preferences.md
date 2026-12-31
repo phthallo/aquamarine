@@ -157,7 +157,7 @@ Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |
 | Focus time a week | Number, "h" | 0 to 40 | 6 | Each member's own choice, so not greyed out for a plain member. The hours of Focus blocks Week defender keeps on the calendar each week; 0 is off ([task agents](../agents/tasks.md)). |
 | Notifications: On this device | Switch | on or off | off until the device gives leave | Web and Android apps, and kept on this device. Shows system notifications here ([notifications](../shell/notifications.md)). |
-| Notifications: Event reminders | Select | Off, When it starts, 5, 10, 15 or 30 min before, 1 hour before | 10 min before | Each member's own choice. When an event's reminder comes ([notifications](../shell/notifications.md)). |
+| Notifications: Event reminders | Select | Off, When it starts, 5, 10, 15 or 30 min before, 1 hour before | 10 min before | Each member's own choice. When an event's reminder comes, for every event that the member chose no reminder for ([notifications](../shell/notifications.md)). |
 | Notifications: Quiet hours | Switch | on or off | off | Each member's own choice. Holds notifications back between the two times below. |
 | Notifications: Quiet from | Two times, "From" and "Until", with "to" between | any times | 22:00 to 07:00 | Shown only while "Quiet hours" is on. An "Until" earlier than "From" ends the next day; two equal times hold nothing. |
 | Notifications: Daily digest | Switch | on or off | off | Each member's own choice. Holds notifications that are not reminders for one digest a day. |

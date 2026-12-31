@@ -18,6 +18,14 @@ pub const CASES: &[Case] = &[
         event_reminder_follows,
     ),
     case(
+        "notifications/event-reminder-chosen-by-each-member",
+        event_reminder_chosen,
+    ),
+    case(
+        "notifications/event-reminder-sent-once-and-kept",
+        event_reminder_kept,
+    ),
+    case(
         "notifications/task-reminder-follows-its-task",
         task_reminder_follows,
     ),
@@ -569,6 +577,179 @@ fn event_reminder_follows(env: &Env) -> Outcome {
     expect("renamed", Some(("Orthodontist", 8)))?;
     ws.delete(&path)?.ok()?;
     expect("deleted", None)
+}
+
+/// What a member chooses for one event is their own: Lee's reminders and what
+/// Lee reads stay as they were. A write without `reminder` keeps it, one sent
+/// too early is taken back, "off" sends none, and an event made from another
+/// has every member's choice, also once the other is deleted.
+fn event_reminder_chosen(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    let lee = second_member(env, &kim)?;
+    let start = now();
+    let at = |minutes: i64| start + TimeDelta::minutes(minutes);
+    let dentist = event(env, kim.account_id, "Dentist", at(40), false, None)?;
+    let path = format!("/calendar_events/{dentist}");
+    let expect = |step: &str, want: [&[&str]; 2]| -> Outcome {
+        for (who, want) in [&kim, &lee].into_iter().zip(want) {
+            run_job(env, REMINDERS, json!({}))?;
+            let mut got: Vec<String> = listed(who, "event_reminder")?
+                .iter()
+                .map(|n| n[0].as_str().unwrap_or_default().to_string())
+                .collect();
+            got.sort();
+            if got != want {
+                return Err(format!("{step}: {got:?}, not {want:?}"));
+            }
+        }
+        Ok(())
+    };
+    kim.get(&path)?.same("/reminder", Value::Null)?;
+    kim.patch(&path, json!({ "reminder": "soon" }))?
+        .status(422)?;
+    kim.patch(&path, json!({ "reminder": 60 }))?
+        .same("/reminder", json!("60"))?;
+    lee.get(&path)?.same("/reminder", Value::Null)?;
+    expect("an hour before", [&["Dentist"], &[]])?;
+    kim.patch(&path, json!({ "location": "High Street" }))?
+        .same("/reminder", json!("60"))?;
+    kim.patch(&path, json!({ "reminder": "10" }))?.ok()?;
+    expect("ten minutes before", [&[], &[]])?;
+    kim.patch(&path, json!({ "reminder": "60" }))?.ok()?;
+    expect("an hour before again", [&["Dentist"], &[]])?;
+    kim.patch(&path, json!({ "reminder": "off" }))?.ok()?;
+    expect("none", [&[], &[]])?;
+
+    let times = |minutes: i64| {
+        let ends = at(minutes + 30).and_utc().to_rfc3339();
+        json!({ "starts_at": at(minutes).and_utc().to_rfc3339(), "ends_at": ends })
+    };
+    kim.patch(&path, times(5))?.ok()?;
+    expect("Lee's own setting", [&[], &["Dentist"]])?;
+    lee.patch(&path, json!({ "reminder": "0" }))?.ok()?;
+    expect("Lee's own choice", [&[], &[]])?;
+    kim.delete(&path)?.ok()?;
+    let mut again = times(5);
+    again["title"] = json!("Dentist");
+    again["made_from"] = json!([dentist]);
+    let made = kim.post("/calendar_events", again)?;
+    made.status(201)?;
+    made.same("/reminder", json!("off"))?;
+    let path = format!(
+        "/calendar_events/{}",
+        aquamarine_contract::id_of(&made.body)?
+    );
+    lee.get(&path)?.same("/reminder", json!("0"))?;
+    expect("made again", [&[], &[]])?;
+    kim.patch(&path, json!({ "reminder": null }))?
+        .same("/reminder", Value::Null)?;
+    expect("Kim's setting again", [&["Dentist"], &[]])?;
+    let day = at(5).date();
+    let days = lee.get(&format!("/calendar?from={day}&to={day}"))?;
+    let shown = days.body.to_string().contains(r#""reminder":"0""#);
+    if !shown {
+        return Err(format!("the calendar lacks Lee's choice: {}", days.body));
+    }
+    Ok(())
+}
+
+/// A reminder that a member got stays, and is not sent a second time, when
+/// they lower their setting or when an event made from another takes over its
+/// start. An event moved to a start whose reminder is long past is still
+/// reminded of. What a member chose outlives the clean-up after a delete.
+fn event_reminder_kept(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let start = now();
+    let at = |minutes: i64| start + TimeDelta::minutes(minutes);
+    let times = |minutes: i64| {
+        let ends = at(minutes + 30).and_utc().to_rfc3339();
+        json!({ "starts_at": at(minutes).and_utc().to_rfc3339(), "ends_at": ends })
+    };
+    let setting = |lead: &str| -> Outcome {
+        ws.patch("/me", json!({ "preferences": { "event_reminder": lead } }))?
+            .ok()?;
+        Ok(())
+    };
+    // The reminders, by title, once the job has run.
+    let sent = || -> Result<Vec<(String, String)>, String> {
+        run_job(env, REMINDERS, json!({}))?;
+        let mut all: Vec<(String, String)> = ws
+            .get("/notifications")?
+            .body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| n["kind"] == "event_reminder")
+            .map(|n| (n["title"].to_string(), n["id"].to_string()))
+            .collect();
+        all.sort();
+        Ok(all)
+    };
+    setting("60")?;
+    let walked = at(40) - TimeDelta::days(3);
+    let walk = event(env, ws.account_id, "Walk", walked, false, Some("daily"))?;
+    let run = event(env, ws.account_id, "Run", walked, false, Some("daily"))?;
+    let first = sent()?;
+    if first.len() != 2 {
+        return Err(format!("sent {first:?}"));
+    }
+    setting("10")?;
+    let lowered = sent()?;
+    if lowered != first {
+        return Err(format!("a lower setting: {lowered:?}, not {first:?}"));
+    }
+    // "This and following" for one, only this occurrence for the other.
+    let today = at(40).date();
+    let until = (today - TimeDelta::days(1)).format("%Y%m%d");
+    let split = json!({ "recurrence": format!("FREQ=DAILY;UNTIL={until}") });
+    ws.patch(&format!("/calendar_events/{walk}"), split)?.ok()?;
+    let mut following = times(40);
+    following["title"] = json!("Walk");
+    following["recurrence"] = json!("FREQ=DAILY");
+    following["made_from"] = json!([walk]);
+    ws.create("/calendar_events", following)?;
+    let skip = json!({ "excluded_dates": [today.to_string()] });
+    ws.patch(&format!("/calendar_events/{run}"), skip)?.ok()?;
+    let mut one = times(40);
+    one["title"] = json!("Run");
+    one["series_id"] = json!(run);
+    one["original_date"] = json!(today.to_string());
+    let one = ws.create("/calendar_events", one)?;
+    let remade = sent()?;
+    if remade != first {
+        return Err(format!("made from another: {remade:?}, not {first:?}"));
+    }
+    ws.patch(&format!("/calendar_events/{one}"), times(300))?
+        .ok()?;
+    if sent()?.len() != 1 {
+        return Err("the changed occurrence's reminder outlives its move".into());
+    }
+
+    let flight = event(env, ws.account_id, "Flight", at(20 * 60), false, None)?;
+    let path = format!("/calendar_events/{flight}");
+    ws.patch(&path, json!({ "reminder": "1440" }))?.ok()?;
+    let before = sent()?;
+    ws.patch(&path, times(8 * 60))?.ok()?;
+    let after = sent()?;
+    if before.len() != 2 || after.len() != 2 || before == after {
+        return Err(format!("moved to an earlier start: {before:?}, {after:?}"));
+    }
+
+    env.exec(
+        sqlx::query(
+            "UPDATE event_reminder_choices SET updated_at = now() - interval '100 days' \
+             WHERE event_id = $1",
+        )
+        .bind(flight),
+    )?;
+    ws.delete(&path)?.ok()?;
+    run_job(env, "SessionCleanupJob", json!({}))?;
+    let mut again = times(8 * 60);
+    again["title"] = json!("Flight");
+    again["made_from"] = json!([flight]);
+    ws.post("/calendar_events", again)?
+        .same("/reminder", json!("1440"))?;
+    Ok(())
 }
 
 /// Each occurrence of a repeating event is reminded once, however often

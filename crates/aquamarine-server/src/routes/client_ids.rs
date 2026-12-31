@@ -64,6 +64,18 @@ pub(crate) async fn made(
 /// The most records a create may name in `made_from`.
 const MADE_FROM_LIMIT: usize = 200;
 
+/// The records that the request's `made_from` lists.
+pub(crate) fn made_from(params: &Params) -> Vec<Uuid> {
+    let from = params
+        .get("made_from")
+        .and_then(serde_json::Value::as_array);
+    from.into_iter()
+        .flatten()
+        .filter_map(|id| Uuid::parse_str(id.as_str()?).ok())
+        .take(MADE_FROM_LIMIT)
+        .collect()
+}
+
 /// Keeps the mark of a service's text (`outside_from`) on the new record `id`
 /// in `table` when the request lists in `made_from` the tasks and events that
 /// it is made from, also ones that are deleted by now. Only ever sets the
@@ -75,15 +87,7 @@ pub(crate) async fn keep_outside_from(
     id: Uuid,
     params: &Params,
 ) -> Result<(), sqlx::Error> {
-    let from = params
-        .get("made_from")
-        .and_then(serde_json::Value::as_array);
-    let from: Vec<Uuid> = from
-        .into_iter()
-        .flatten()
-        .filter_map(|id| Uuid::parse_str(id.as_str()?).ok())
-        .take(MADE_FROM_LIMIT)
-        .collect();
+    let from = made_from(params);
     if from.is_empty() {
         return Ok(());
     }

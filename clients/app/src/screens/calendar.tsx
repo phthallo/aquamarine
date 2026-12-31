@@ -32,14 +32,14 @@ import { confirm, unsavedGuard } from "./confirm";
 import { choose } from "./choose";
 import { RepeatField } from "./repeat_field";
 import { firstMeeting, formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, shiftDay, startingOn, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
-import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
+import { EditorRow, Field, LocationField, ReminderField, TagsField, splitTags } from "./shared_fields";
 import { focusOnOpen, grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan, sharedReason } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Download, Ellipsis, Eraser, FileText, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Undo2, Video } from "lucide-solid";
+import { Bell, CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Download, Ellipsis, Eraser, FileText, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Undo2, Video } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import { handwritingOn } from "../ink/setting";
 import type { MouseTool } from "../ink/surface";
@@ -1310,8 +1310,9 @@ function retimed(store: Store, id: string, writes: SeriesWrites): Step | undefin
 }
 
 const NOTE_REF = coreRef("note", "");
-type EventExtra = "location" | "meeting" | "record_refs" | "meeting_url" | "description" | "tags";
+type EventExtra = "reminder" | "location" | "meeting" | "record_refs" | "meeting_url" | "description" | "tags";
 const EVENT_EXTRAS: { key: EventExtra; label: string; icon: typeof Tag; focus: string }[] = [
+  { key: "reminder", label: "Reminder", icon: Bell, focus: "event-reminder" },
   { key: "location", label: "Location", icon: MapPin, focus: "event-location" },
   { key: "meeting", label: "Meeting notes", icon: FileText, focus: "event-meeting" },
   { key: "record_refs", label: "Links", icon: Link2, focus: "event-record_refs" },
@@ -1386,6 +1387,12 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const span = () => spanFrom(starts(), ends(), eventZone());
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
   const allDayTimes = () => allDayRange(starts().slice(0, 10), ends().slice(0, 10), eventZone());
+  // The member's own. Until it is changed here the event goes on following
+  // their setting, which is what shows.
+  const reminded = existing?.reminder ?? props.store.pref("event_reminder");
+  const openedReminder = reminded === "off" ? "" : reminded;
+  const [reminder, setReminder] = createSignal(openedReminder);
+  const chosen = (): Partial<CalendarEvent> => (reminder() === openedReminder ? {} : { reminder: reminder() || "off" });
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
   const [description, setDescription] = createSignal(existing?.description || "");
@@ -1556,7 +1563,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const saveAs = () => (savedTitle() !== title().trim() ? `Saved as “${savedTitle()}”` : "");
 
   function attrs(): Partial<CalendarEvent> {
-    if (external()) return { record_refs: refs(), tags: splitTags(tags()) };
+    if (external()) return { record_refs: refs(), tags: splitTags(tags()), ...chosen() };
     const [start, end] = span();
     return {
       title: savedTitle(),
@@ -1567,7 +1574,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       meeting_url: meetingUrl().trim() || null,
       description: description().trim() || null,
       record_refs: refs(),
-      tags: splitTags(tags())
+      tags: splitTags(tags()),
+      ...chosen()
     };
   }
 
@@ -1690,6 +1698,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       patch.scheduled_at = start.toISOString();
       const minutes = Math.round((end.getTime() - start.getTime()) / 60000);
       if (minutes > 0) patch.duration_minutes = minutes;
+      if (chosen().reminder && reminder()) patch.reminder_minutes = Number(reminder());
     }
     props.onTask(patch, !unparsed(patch.title!));
   }
@@ -1699,6 +1708,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   // sheet. A connected calendar's event offers only the fields that can
   // change; its meeting link is always that calendar's.
   const has: Record<EventExtra, () => boolean> = {
+    reminder: () => !!reminder(),
     location: () => !!location().trim(),
     meeting: () => !!meetingRef(),
     record_refs: () => otherRefs().length > 0,
@@ -1711,8 +1721,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     const set = EVENT_EXTRAS.filter((x) => x.key !== "meeting" && has[x.key]() && !opened().includes(x.key)).map((x) => x.key);
     if (set.length) setOpened((list) => [...list, ...set]);
   });
-  const shows = (key: EventExtra) => opened().includes(key) || has[key]();
-  const offered = () => (readOnly ? [] : EVENT_EXTRAS.filter((x) => (x.key === "meeting" ? !existing?.locked && notes().length < 2
+  // An all-day event sends no reminder, and a feed's keeps none.
+  const shows = (key: EventExtra) => (key !== "reminder" || (!allDay() && !readOnly)) && (opened().includes(key) || has[key]());
+  const offered = () => (readOnly ? [] : EVENT_EXTRAS.filter((x) => (x.key === "reminder" ? !allDay() : x.key === "meeting" ? !existing?.locked && notes().length < 2
     : external() ? x.key === "record_refs" || x.key === "tags" : !plain || x.key !== "meeting_url")));
   async function addMeeting(chip: HTMLElement) {
     if (toMake()) setToMake(null);
@@ -1768,6 +1779,13 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
           <RepeatField value={repeat()} start={pickedDay()} onChange={(rule) => { touched.add("repeat"); setRepeat(rule); settleStart(); }} />
         </EditorRow>
       </Show>
+      </fieldset>
+      <Show when={shows("reminder")}>
+        <EditorRow icon={<Bell />}>
+          <ReminderField store={props.store} prefix="event" value={reminder()} onInput={setReminder} at={starts()} />
+        </EditorRow>
+      </Show>
+      <fieldset class="plain" disabled={external()}>
       <Show when={shows("location")}>
         <EditorRow icon={<MapPin />}>
           <LocationField store={props.store} prefix="event" placeholder="Location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />

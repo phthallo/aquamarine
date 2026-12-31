@@ -429,6 +429,7 @@ const EVENT: &[&str] = &[
     "location",
     "meeting_url",
     "description",
+    "reminder",
     "separate",
 ];
 
@@ -931,6 +932,7 @@ const SHOWN_EVENT: &[&str] = &[
     "original_date",
     "occurrence_date",
     "timezone",
+    "reminder",
     "updated_at",
     "tags",
     "read_only",
