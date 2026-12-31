@@ -52,8 +52,8 @@ describe("the desktop sidebar", () => {
     document.body.append(root);
     const dispose = render(() => <Shell store={store} />, root);
     const path = () => [...root.querySelectorAll(".app-head nav[aria-label=Path] button")].map((b) => b.textContent);
-    await vi.waitFor(() => expect(path()).toEqual(["Personal", "Work", "Clients", "Q1- plan.md"]));
-    expect(root.querySelector(".app-head [aria-current=page]")!.textContent).toBe("Q1- plan.md");
+    await vi.waitFor(() => expect(path()).toEqual(["Personal", "Work", "Clients", "Q1- plan"]));
+    expect(root.querySelector(".app-head [aria-current=page]")!.textContent).toBe("Q1- plan");
 
     [...root.querySelectorAll<HTMLElement>(".app-head nav[aria-label=Path] button")].find((b) => b.textContent === "Clients")!.click();
     const row = await vi.waitFor(() => root.querySelector<HTMLElement>('.side-panel .tree-row.folder[data-page-id="f2"]') ?? Promise.reject(new Error("folder not shown")));
