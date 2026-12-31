@@ -465,6 +465,25 @@ export function wordCount(source: string) {
     .split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
 
+// The characters of a body that a reader sees, spaces included: each line and
+// each table cell as plainText reads it, code as it is written, and no comments.
+export function characterCount(source: string) {
+  const body = withoutFrontmatter(source);
+  const text = /%%|<!--/.test(body) ? without(body, commentsOutside(body, codeRanges(body))) : body;
+  let fence = "";
+  let count = 0;
+  for (const line of text.split("\n")) {
+    const [, mark = ""] = line.match(/^\s*(`{3,}|~{3,})/) ?? [];
+    if (mark && (!fence || mark.startsWith(fence))) fence = fence ? "" : mark;
+    else if (fence) count += line.length;
+    else if (!/^\s*\|?[\s:]*-[-\s:|]*$/.test(line)) {
+      const cells = /^\s*\|/.test(line) ? line.replaceAll("\\|", "\0").split("|").map((cell) => cell.replaceAll("\0", "|")) : [line.replace(/^\s*>\s*\[![^\]]*\][+-]?/, "")];
+      for (const cell of cells) count += plainText(cell).length;
+    }
+  }
+  return count;
+}
+
 // The headings of a body, for the outline.
 export function outline(source: string) {
   const out: { level: number; text: string }[] = [];

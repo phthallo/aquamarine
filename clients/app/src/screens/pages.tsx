@@ -36,7 +36,7 @@ import { PathLine } from "./path_crumbs";
 import { notesView, saveNotesView, type NotesView } from "../notes_view";
 import { WidgetMenu } from "./widgets";
 import { einkOn, onDisplayChange } from "../eink";
-import { properties, setProperties, outline, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
+import { properties, setProperties, outline, characterCount, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
 import { render } from "../markdown_render";
 import { LIST_MARK, listBlocks, listText, markedLists } from "../live_list";
 import type { ListHost } from "./live_list";
@@ -782,6 +782,7 @@ function PageEditor(props: PageViewProps) {
     if (await convertRecord(props.store, { kind: "note", page: { ...page, title: title() }, body: body() }, to, mode) && mode === "convert") props.nav.go("pages");
   }
 
+  const characters = createMemo(() => characterCount(body()));
   // Pages with a link to this one, by its title or an alias.
   const backlinks = createMemo(() => {
     const p = store().pages.get(serverId()!) as Page | undefined;
@@ -838,10 +839,10 @@ function PageEditor(props: PageViewProps) {
         titleField.focus();
         return true;
       }
-      focusPending = true;
       // On touch a note with text opens to be read, without the keyboard. One
       // still loading that turns out empty takes the cursor by focusIfEmpty.
       if (props.id && window.matchMedia?.(COARSE).matches && (loading() || withoutFrontmatter(body()).trim())) return false;
+      focusPending = true;
       focusWhenReady();
       return true;
     },
@@ -1220,7 +1221,7 @@ function PageEditor(props: PageViewProps) {
       )}</Show>
       <footer class="doc-status">
         <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
-        <span>{withoutFrontmatter(body()).length} {withoutFrontmatter(body()).length === 1 ? "character" : "characters"}</span>
+        <span>{characters()} {characters() === 1 ? "character" : "characters"}</span>
       </footer>
       </>
     );
