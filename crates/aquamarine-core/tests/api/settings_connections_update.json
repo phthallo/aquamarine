@@ -26,7 +26,8 @@
       "last_error": null,
       "settings": {
         "push_tasks": true
-      }
+      },
+      "offers_jobs": false
     }
   }
 }

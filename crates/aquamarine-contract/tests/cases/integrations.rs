@@ -233,7 +233,7 @@ fn oauth(env: &Env) -> Outcome {
         return Err("a declined connection should store nothing".into());
     }
 
-    // A flow the web app started lands on its Integrations settings.
+    // A flow the web app started lands on the service's page in Settings.
     let web = web_app_device(&ws)?;
     let state = start(&web, &mut jar)?;
     let declined = browse(
@@ -243,7 +243,7 @@ fn oauth(env: &Env) -> Outcome {
     )?;
     redirects_to_path(
         &declined,
-        &format!("/{}/app/settings/integrations", ws.account_id),
+        &format!("/{}/app/settings/integrations/slack", ws.account_id),
     )?;
 
     // A start token is bound to its provider and user, and signed.

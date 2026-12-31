@@ -24,7 +24,7 @@ use super::catalog::{self, Service};
 use super::mcp::{self, Client, Failure};
 use super::{
     decrypt, github, http_config, internal, left_off, mail, oauth, origins, require_ai_enabled,
-    set_secret, settings, sources, text_param,
+    service_jobs, set_secret, settings, sources, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
@@ -71,6 +71,7 @@ pub fn router() -> Router<AppState> {
             patch(update).put(update).delete(destroy),
         )
         .route("/ai/services", get(services))
+        .route("/ai/services/{key}/jobs", post(service_jobs::set))
         .route("/ai/servers/{id}/refresh", post(refresh))
         .route("/ai/servers/{id}/sign_in", post(sign_in))
 }
@@ -82,7 +83,7 @@ const TOOL_LIMIT: usize = 100;
 
 const COLUMNS: &str = "id, name, url, preset, enabled, auth_kind, header_name, header_value, \
                        oauth_client_id, oauth_client_secret, oauth_tokens, \
-                       oauth_client_information, account, tools, allowed_tools";
+                       oauth_client_information, account, tools, allowed_tools, offers_jobs";
 
 /// A server as stored, or as a request left it before validation. Holds
 /// clear secrets, so it has no `Debug`.
@@ -106,6 +107,8 @@ pub(super) struct Stored {
     account: Option<Value>,
     pub(super) tools: Value,
     allowed_tools: Value,
+    /// Its page asks which jobs to turn on (`service_jobs`).
+    offers_jobs: bool,
 }
 
 impl Stored {
@@ -145,6 +148,7 @@ impl Stored {
             account: row.try_get("account")?,
             tools: row.try_get("tools")?,
             allowed_tools: row.try_get("allowed_tools")?,
+            offers_jobs: row.try_get("offers_jobs")?,
         })
     }
 
@@ -501,6 +505,7 @@ async fn services(
     let mut conn = state.pool.acquire().await?;
     let stored = of_user(&mut conn, ctx.user.id).await?;
     let mut servers = settings::servers(&mut conn, ctx.user.id, ctx.zone).await?;
+    let jobs = service_jobs::Own::load(&mut conn, ctx.account.id, ctx.user.id).await?;
     let services = catalog::offered()
         .map(|service| {
             let of_service = |preset: &Option<String>| preset.as_deref() == Some(service.key);
@@ -512,6 +517,7 @@ async fn services(
             let allowed: Vec<&catalog::Offered> = (service.offered.iter())
                 .filter(|o| own.is_some_and(|s| s.always_allowed(o.tool)))
                 .collect();
+            let jobs = jobs.of(service, own);
             api::Service {
                 key: service.key.into(),
                 name: service.name.into(),
@@ -545,6 +551,8 @@ async fn services(
                     .iter()
                     .position(|s| of_service(&s.preset))
                     .map(|at| servers.swap_remove(at)),
+                offers_jobs: own.is_some_and(|s| s.offers_jobs) && !jobs.is_empty(),
+                jobs,
             }
         })
         .collect();
@@ -592,6 +600,7 @@ async fn create(
         account: None,
         tools: json!([]),
         allowed_tools: json!([]),
+        offers_jobs: false,
     };
     server.assign(&params)?;
     if let Some(service) = service {
@@ -747,6 +756,11 @@ async fn destroy(
     let of = sources::Of::Member(ctx.user.id);
     left_off::lock_accounts_of(&mut tx, of).await?;
     let server = find(&mut tx, ctx.user.id, &id).await?;
+    // Before the workflows below: it takes runs before their workflows, as a
+    // run that finishes does.
+    if let Some(service) = server.service() {
+        service_jobs::disconnected(&mut tx, ctx.user.id, service.key).await?;
+    }
     sqlx::query(
         "UPDATE workflows SET remote_server_ids = array_remove(remote_server_ids, $1) \
          WHERE user_id = $2 AND $1 = ANY(remote_server_ids)",
@@ -988,6 +1002,22 @@ pub(super) async fn of_user(conn: &mut PgConnection, user: Uuid) -> Result<Vec<S
     .fetch_all(&mut *conn)
     .await?;
     rows.iter().map(Stored::from).collect()
+}
+
+/// The user's connection to the listed service `key`.
+pub(super) async fn of_service(
+    conn: &mut PgConnection,
+    user: Uuid,
+    key: &str,
+) -> Result<Option<Stored>, ApiError> {
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM remote_mcp_servers WHERE user_id = $1 AND preset = $2"
+    ))
+    .bind(user)
+    .bind(key)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.as_ref().map(Stored::from).transpose()
 }
 
 /// A server by id with its owner.
@@ -1385,6 +1415,7 @@ mod tests {
                 account: None,
                 tools: json!([]),
                 allowed_tools: json!([]),
+                offers_jobs: false,
             };
             Tool {
                 name: format!("slack__{name}"),

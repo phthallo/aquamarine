@@ -2474,6 +2474,23 @@ fn service_sign_in(env: &Env) -> Outcome {
         let connected = ws.get("/ai/services")?;
         connected.same("/0/server/status", json!("ready"))?;
         connected.same("/0/account", json!("Contract Studio"))?;
+        // Its page asks what the service does after the first sign-in only.
+        let asks = || -> Result<bool, String> {
+            env.scalar(
+                sqlx::query_scalar("SELECT offers_jobs FROM remote_mcp_servers WHERE id = $1")
+                    .bind(row),
+            )
+        };
+        let first = asks()?;
+        ws.post(
+            "/ai/services/slack/jobs",
+            json!({ "jobs": [], "on": false }),
+        )?
+        .ok()?;
+        sign_in()?;
+        if !first || asks()? {
+            return Err("the jobs should be offered after the first sign-in only".into());
+        }
         {
             let requests = requests.lock().unwrap();
             if requests
