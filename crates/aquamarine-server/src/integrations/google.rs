@@ -18,6 +18,7 @@ use super::{
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::calendar;
+use crate::routes::deleted_items;
 use crate::routes::tasks::Ws;
 use crate::{auth, time};
 
@@ -510,6 +511,7 @@ async fn apply_remote(
                 events::keep_here(&mut tx, connection.id, *id).await?;
             }
             (Some((kind, id)), _) if kind == "CalendarEvent" => {
+                deleted_items::keep(&mut tx, &mut changes, deleted_items::EVENT, *id).await?;
                 calendar::destroy_event(
                     &mut tx,
                     &mut changes,

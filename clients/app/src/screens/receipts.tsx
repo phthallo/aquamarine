@@ -5,11 +5,12 @@
 import { createSignal, Show } from "solid-js";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import { deleteNote, notice, partly } from "../notify";
+import { attempt, deleteNote, notice, partly } from "../notify";
 import { noteTitle } from "../format";
+import { fieldWord } from "../field_labels";
 import { hostFor } from "../extensions/hosts";
 import { openRecord } from "./open_reference";
-import { named, sourceLine, undoPlan, verbLine, writerHue, writerLabel, type Receipt, type ReceiptItem } from "../activity";
+import { named, single, sourceLine, undoPlan, verbLine, writerHue, writerLabel, type Receipt, type ReceiptItem } from "../activity";
 import { Button } from "~/ui/button";
 import { ReceiptRow } from "~/ui/receipt-row";
 import { FileText, History, Undo2 } from "lucide-solid";
@@ -58,11 +59,28 @@ export function writerName(store: Store, r: Receipt): string {
 
 const HELD: Record<string, "task" | "project" | "routine"> = { Task: "task", Project: "project", Routine: "routine" };
 
+const listed = new Intl.ListFormat("en-GB");
+
 // Takes a receipt back where that can work; answers the receipt as it
 // stands after, or null when nothing changed.
 export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | null> {
   const plan = undoPlan(r);
   if (!plan) return null;
+  if (plan.kind === "restore") {
+    // The fields that came back without what they named, as it is gone too.
+    const left = new Set<string>();
+    const back = await attempt(async () => {
+      for (const item of plan.items) {
+        const answer = await store.api.post<{ left_out?: string[] } | null>(`/${item.record_type === "Task" ? "tasks" : "calendar_events"}/${item.record_id}/restore`);
+        for (const field of answer?.left_out ?? []) left.add(fieldWord(field));
+      }
+      void store.sync();
+    });
+    if (!back) return null;
+    notice({ text: left.size ? `Undone, except its ${listed.format(left)}` : "Undone" });
+    const there = (i: ReceiptItem) => (i.action === "deleted" ? { ...i, present: true } : i);
+    return { ...r, items: r.items.map(there), restore: plan.items.map(there) };
+  }
   if (plan.kind === "delete") {
     // One note, whose Undo brings every record back.
     const tasks = plan.items.filter((i) => i.record_type === "Task").map((i) => i.record_id);
@@ -98,8 +116,7 @@ export function ReceiptLine(props: {
   const [busy, setBusy] = createSignal(false);
   const r = () => props.receipt;
   const verb = () => verbLine(r());
-  const single = () => (r().items.length === 1 && r().count === 1 ? r().items[0] : null);
-  const open = () => { const item = single(); return item ? opener(props.store, props.nav, item) : null; };
+  const open = () => { const item = single(r()); return item ? opener(props.store, props.nav, item) : null; };
   const name = () => (verb().named ? named(r(), (i) => itemTitle(props.store, i)) : null);
   const undo = async () => {
     setBusy(true);

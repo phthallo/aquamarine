@@ -367,7 +367,7 @@ export interface ExtensionRecordSender {
 export class ExtensionNotReady extends Error {}
 
 // What Undo of a convert says when what it was made from is gone.
-export const ORIGINAL_GONE = "The original was already deleted, so it can't be brought back.";
+export const ORIGINAL_GONE = "The original was already deleted.";
 export const withSkip = (days: string[] | undefined, { day, on }: { day: string; on: boolean }) => [...(days ?? []).filter((d) => d !== day), ...(on ? [day] : [])].sort();
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 export const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;

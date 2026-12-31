@@ -6320,13 +6320,17 @@ enum Limiter<'a> {
 /// `on_action`, `extension_id` and `collection`) watches for. A task's
 /// completion is logged as an update with `finished` set. A project counts
 /// only when a member made it in the app: not an import, a sync, an agent, an
-/// extension or another program's token, which `call_id` tells.
+/// extension or another program's token, which `call_id` tells. A record that
+/// was deleted before came back with its old id, so it isn't a new one.
 const MATCHES: &str = "c.record_type = s.on_record \
     AND (c.record_type <> 'Project' OR (c.origin IS NULL AND c.client IS NULL \
     AND c.writer_id IS NOT NULL AND c.writer_scopes IS NULL AND c.call_id IS NULL \
     AND c.imported IS NOT TRUE)) \
     AND c.action = CASE s.on_action WHEN 'completed' THEN 'updated' ELSE s.on_action END \
     AND (s.on_action <> 'completed' OR c.finished) \
+    AND (c.action <> 'created' OR NOT EXISTS (SELECT 1 FROM changes d \
+    WHERE d.account_id = c.account_id AND d.record_id = c.record_id \
+    AND d.action = 'deleted' AND d.id < c.id)) \
     AND (s.extension_id IS NULL OR (c.extension_id = s.extension_id \
     AND c.collection = s.collection))";
 

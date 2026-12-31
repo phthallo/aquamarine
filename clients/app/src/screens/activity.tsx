@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import { byDay, changedFields, fetchActivity, noun, RECORD_TYPES, undoPlan, verbLine, writerLabel, type Receipt, type WriterFilter } from "../activity";
+import { byDay, changedFields, fetchActivity, noun, RECORD_TYPES, single, undoPlan, verbLine, writerLabel, type Receipt, type WriterFilter } from "../activity";
 import { dayLabel, fmtFullDate, parseTime } from "../format";
 import { dayOf } from "../zone";
 import { changeText } from "../done_words";
@@ -145,8 +145,7 @@ function Details(props: { store: Store; nav: Nav; receipt: Receipt | null; onClo
       setBusy(false);
     }
   };
-  const single = () => { const x = r(); return x && x.items.length === 1 && x.count === 1 ? x.items[0] : null; };
-  const open = () => { const item = single(); return item ? opener(props.store, props.nav, item) : null; };
+  const open = () => { const x = r(); const item = x && single(x); return item ? opener(props.store, props.nav, item) : null; };
   return (
     <Sheet open={Boolean(r())} onClose={props.onClose} title={r() ? verbLine(r()!).text.replace(/ (in|to)$/, "") : "Change"}
       actions={
@@ -166,7 +165,7 @@ function Details(props: { store: Store; nav: Nav; receipt: Receipt | null; onClo
               <For each={x().items}>{(item) => (
                 <li>
                   <span>{itemTitle(props.store, item) ?? `An encrypted ${noun(item)}`}</span>
-                  <Show when={[single() || (item.action === "updated" && item.fields.length) ? "" : item.action, changedFields(item)].filter(Boolean).join(", ")}>
+                  <Show when={[x().count === 1 || (item.action === "updated" && item.fields.length) ? "" : item.action, changedFields(item)].filter(Boolean).join(", ")}>
                     {(line) => <span class="hint">{line()}</span>}
                   </Show>
                 </li>

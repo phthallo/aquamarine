@@ -176,7 +176,8 @@ pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value, why: Gave
 /// invitation mail, which only counts for an hour, after a day, the
 /// record of a journal entry once it can't be sent again, what AI runs left
 /// off after 14, what Undo of a delete needed of merged records after a day,
-/// the key of an `aq wait` after 7 without use, and what was removed from
+/// the key of an `aq wait` after 7 without use, a deleted task or event after 30,
+/// and what was removed from
 /// collections made without an extension after 30.
 async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     crate::routes::ai::sources::clean_up(pool).await?;
@@ -184,7 +185,7 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     let day = chrono::TimeDelta::days(1);
     let browser = now - crate::auth::BROWSER_LIFETIME;
     let idle = &format!("DELETE FROM sessions WHERE {}", crate::auth::IDLE_SQL);
-    let statements: [(&str, chrono::NaiveDateTime); 19] = [
+    let statements: [(&str, chrono::NaiveDateTime); 20] = [
         // The words of the cards, once no Undo needs them.
         (
             "UPDATE asks SET card = NULL WHERE card IS NOT NULL AND created_at < $1",
@@ -247,6 +248,10 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
         (
             crate::routes::identity::deleted::CLEAN_UP,
             now - crate::routes::identity::deleted::KEPT,
+        ),
+        (
+            "DELETE FROM deleted_items WHERE deleted_at < $1",
+            now - crate::routes::deleted_items::KEPT,
         ),
         // A day late, as a day starts up to 12 hours after UTC's.
         ("DELETE FROM need_snoozes WHERE back_on < $1", now - day),

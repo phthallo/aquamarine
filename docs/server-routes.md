@@ -295,6 +295,7 @@ and enqueue `Integrations::PushJob` when a provider is connected.
 - [x] POST /api/v1/tasks/:id/complete
 - [x] POST /api/v1/tasks/:id/wont_do (Rust only; also `PATCH` with `status: "wont_do"`; case `tasks/wont-do`)
 - [x] POST /api/v1/tasks/:id/reopen
+- [x] POST /api/v1/tasks/:id/restore (Rust only: brings a deleted task back for 30 days, 204, or 200 with the fields that came back empty as `left_out`; 204 also when it is back already, 409 while another workspace has the id, else 404; cases `deleted/*`)
 - [x] POST /api/v1/tasks/:id/pause
 - [x] POST /api/v1/tasks/:id/resume
 - [x] POST /api/v1/tasks/:id/unschedule
@@ -647,6 +648,7 @@ nothing, although Rails' `event_name` would match them too.
 - [x] POST /api/v1/calendar_events
 - [x] PATCH /api/v1/calendar_events/:id (Rust only: a `base_updated_at` that is no longer the event's answers 409 with the current `event`; case `calendar/events-update-and-show`)
 - [x] DELETE /api/v1/calendar_events/:id
+- [x] POST /api/v1/calendar_events/:id/restore (Rust only: as for a task)
 - [x] GET /api/v1/calendar_feeds (new in Rust, as are the four below:
   ICS and webcal subscriptions, fetched by `CalendarFeedSyncJob` every 15
   minutes; their events are `source = 'feed'` and every write to one

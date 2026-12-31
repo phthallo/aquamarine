@@ -25,6 +25,19 @@ pub(crate) async fn current_version(
     version(conn, account, collection, "").await
 }
 
+/// Waits for a move of a built-in collection to a new key and keeps another
+/// from starting until the transaction ends.
+pub(crate) async fn hold_key(conn: &mut PgConnection, account: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "SELECT 1 FROM extension_installs WHERE account_id = $1 AND extension_id = '{CORE}' \
+         FOR SHARE"
+    ))
+    .bind(account)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 async fn version(
     conn: &mut PgConnection,
     account: Uuid,

@@ -111,7 +111,7 @@ An event converted as "This event" has no repeat, so no repeat item is dropped f
 
 Convert asks "This event" or "All events".
 
-- **This event.** The new record is made from that occurrence, without a repeat. That one day is skipped in the series. Undo removes the new record and un-skips the day. Only that day changes: days skipped on another device meanwhile, or converted here while offline, stay skipped. When the event was deleted on another device meanwhile, the new record stays and an error note says "The original was already deleted, so it can't be brought back."
+- **This event.** The new record is made from that occurrence, without a repeat. That one day is skipped in the series. Undo removes the new record and un-skips the day. Only that day changes: days skipped on another device meanwhile, or converted here while offline, stay skipped. When the event was deleted on another device meanwhile, the new record stays and an error note says "The original was already deleted."
 - **All events.** The new record is made from the first occurrence, with the repeat mapped as in the table. The whole event is deleted. Undo makes the event again under a new id. Events changed on their own (moved occurrences) are deleted by the server with the series; Undo makes the ones this device can read again, as part of the new series, as Delete's Undo does.
 - **Copy.** Takes all events, without asking, and leaves the series as it was.
 
@@ -119,7 +119,7 @@ Convert asks "This event" or "All events".
 
 | Original | What Convert does | What Undo does |
 |---|---|---|
-| Task | The delete is held until the note closes, as with Delete. | While the note is open, cancels the delete, so the task keeps its id, subtasks, focus sessions and links. After it closes: "The original was already deleted, so it can't be brought back." and the new record stays. |
+| Task | The delete is held until the note closes, as with Delete. | While the note is open, cancels the delete, so the task keeps its id, subtasks, focus sessions and links. After it closes: "The original was already deleted." and the new record stays. |
 | Event | Deleted. | Makes it again under a new id, so notes that linked the old event lose the link. |
 | Note | Archived. A published note goes offline. | Restores it. A published note goes online again only once the server has deleted the new record, so an Undo that is refused leaves it offline. It then stays offline until it is published again: archiving and restoring it, or converting it again and Undo, doesn't publish it. Undo never publishes a note that was offline when it was converted. |
 

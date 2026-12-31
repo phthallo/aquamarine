@@ -68,7 +68,7 @@ export abstract class StoreHolds extends StoreOutbox {
     };
     const handle = {
       undo: () => {
-        if (!current()) throw new Error("It was already deleted, so it can't be brought back.");
+        if (!current()) throw new Error("It was already deleted.");
         this.holds.delete(id);
         settle();
         if (this.stale(generation)) return;
