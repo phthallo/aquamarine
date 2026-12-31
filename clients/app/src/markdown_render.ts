@@ -293,7 +293,7 @@ export function render(source: string, { exists = () => true, remoteImages = "li
     if (card) a.replaceWith(card);
   }
   for (const code of fragment.querySelectorAll("pre > code.language-drawing")) {
-    if (!drawings) { code.textContent = code.textContent!.replace(/^from your notes:.*\n?/m, ""); continue; }
+    if (!drawings) { code.textContent = code.textContent!.replace(/^from your notes:.*\n?/gm, ""); continue; }
     const place = document.createElement("div");
     place.className = "note-drawing";
     code.parentElement!.replaceWith(place);
