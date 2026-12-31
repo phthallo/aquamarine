@@ -225,9 +225,11 @@ function fieldChanges(store: Store, id: string) {
   };
 
   const add = (name: string, kind: OwnKind) => queued(async () => {
+    // One that another device just added isn't taken for this one, which is last.
+    await host().readOwn();
     const before = own().order;
     await save({ add: [{ name, type: kind }] });
-    const at = own().order.find((field) => !before.includes(field));
+    const at = own().order.filter((field) => !before.includes(field)).at(-1);
     // The server takes one with the name and type of another for that one.
     if (!at) throw new Error(`${own().name} already has ${oneLine(name)}`);
     // The box for a new one goes with the last that fits.
