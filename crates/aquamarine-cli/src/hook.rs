@@ -71,21 +71,34 @@ fn id_of(id: &str) -> Option<String> {
 }
 
 /// A call's description of its subagent, for members to read: on one line, and
-/// empty when a key may be in it.
+/// empty when a key may be in it, or an address with a name or password.
 fn described(text: &str) -> String {
     let shows: String = text
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
         .filter(|c| !invisible(*c))
         .collect();
-    let secret = shows
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
-        .any(|word| {
-            word.len() >= SECRET
-                && word.bytes().any(|b| b.is_ascii_digit())
-                && word.bytes().any(|b| b.is_ascii_alphabetic())
-        });
-    if secret {
+    let long = |also: &'static str, all: &[fn(&u8) -> bool]| {
+        shows
+            .split(move |c: char| !c.is_ascii_alphanumeric() && !also.contains(c))
+            .any(|word| word.len() >= SECRET && all.iter().all(|is| word.as_bytes().iter().any(is)))
+    };
+    let secret = long("-_", &[u8::is_ascii_digit, u8::is_ascii_alphabetic])
+        // Base64, which a path in small letters is not.
+        || long(
+            "-_+/=",
+            &[
+                u8::is_ascii_digit,
+                u8::is_ascii_lowercase,
+                u8::is_ascii_uppercase,
+            ],
+        );
+    // "postgres://ann:pass@host", or without its beginning.
+    let signed_in = shows.split_whitespace().any(|word| {
+        word.split_once(':')
+            .is_some_and(|(_, rest)| rest.contains('@'))
+    });
+    if secret || signed_in {
         return String::new();
     }
     let words: Vec<&str> = shows.split_whitespace().collect();
@@ -274,5 +287,24 @@ async fn look(client: Client, saved: Saved) -> Option<(Api, Value, String)> {
             }
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::described;
+
+    #[test]
+    fn a_description_with_a_key_or_a_password_is_not_sent() {
+        for private in [
+            "Test sk-proj-4f9a8b7c6d5e4f3a2b1c",
+            "Sign with wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "Check postgres://ann:pass@db.example.com/shop",
+            "Log in as ann:pass@db.example.com",
+        ] {
+            assert_eq!(described(private), "", "{private}");
+        }
+        let plain = "Read docs/behaviour/ai/channels2.md: 48 replies";
+        assert_eq!(described(plain), plain);
     }
 }
