@@ -67,6 +67,7 @@ pub const CASES: &[Case] = &[
         "channels/a-check-while-notes-are-encrypted",
         check_encrypted,
     ),
+    case("channels/what-came-while-a-member-was-away", since_left),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -2136,4 +2137,68 @@ fn check_encrypted(env: &Env) -> Outcome {
         0 => Ok(()),
         _ => Err("the checker's words were kept".into()),
     }
+}
+
+/// What a member reads on coming back is so now: a question that was answered and a
+/// task that was reopened aren't told, and it stays when another device looks.
+fn since_left(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let agent = ws.scoped(CHANGES)?;
+    let path = format!("/channels/{garden}");
+    let said = json!({ "text": "Weed the garden" });
+    ws.post(&format!("{path}/messages"), said)?.status(201)?;
+    let question = ask(&ws, &agent, &garden, None)?;
+    let left = |expected: &[&str]| -> Outcome {
+        let now = ws.get(&format!("{path}/messages?chat=true&left=true"))?;
+        let lines = now.at("/left/lines").as_array().cloned();
+        let kinds: Vec<Value> = lines.iter().flatten().map(|l| l["kind"].clone()).collect();
+        if kinds == expected {
+            return Ok(());
+        }
+        Err(format!("expected {expected:?}, got {}", excerpt(&now.body)))
+    };
+    let read = || {
+        let read = ws.post(&format!("{path}/read"), json!({ "number": 1 }))?;
+        read.status(204)
+    };
+    let earlier = |column: &str| {
+        let sql = format!(
+            "UPDATE channel_places SET {column} = {column} - interval '3 hours' \
+             WHERE reader_id = $1 AND client = ''"
+        );
+        env.exec(sqlx::query(&sql).bind(ws.user_id)).map(|_| ())
+    };
+    // Never here before, then only just.
+    left(&[])?;
+    read()?;
+    left(&[])?;
+    earlier("used_at")?;
+    let claim = |title: &str| -> Result<(String, Value), String> {
+        let task = next_task(&ws, &garden, title)?;
+        let args = json!({ "action": "claim", "task": task, "session": "a" });
+        Ok((task, tool(&ws, &agent, "tasks_claim", args)?))
+    };
+    claim("Water")?;
+    let (weeded, claimed) = claim("Weed")?;
+    let finish = json!({ "action": "finish", "claim": claimed["claim"], "session": "a" });
+    tool(&ws, &agent, "tasks_claim", finish)?;
+    left(&["asked", "finished", "started"])?;
+    read()?;
+    left(&["asked", "finished", "started"])?;
+    reply(
+        env,
+        &ws,
+        &ws.token,
+        &question,
+        json!({ "choice": 0, "version": 1 }),
+    )?
+    .status(201)?;
+    left(&["finished", "started"])?;
+    ws.post(&format!("/tasks/{weeded}/reopen"), json!({}))?
+        .ok()?;
+    left(&["started"])?;
+    // Still here, long after coming back.
+    earlier("back_at")?;
+    left(&[])
 }

@@ -73,9 +73,14 @@ export interface People { mention: Mentionable[]; recent: Author[]; waiting?: Wa
 // A message whose thread has replies that the member hasn't read, and the numbers
 // of the first and the last of them.
 export interface Waiting { id: string; number: number; first: number; last: number }
+// What agents did since the member left, `at`: the lines above the `first` newer
+// message of the chat, and how many `more` there are. `text`: the question, or the
+// task's title.
+export interface LeftLine { kind: "asked" | "finished" | "started"; agent: string; user_id: string; member: string | null; thread: string; text: string }
+export interface Left { at: string; first: number | null; lines: LeftLine[]; more: number }
 // `to`: the number up to which `threads` has all of them.
 interface Unread { threads: Waiting[]; to: number }
-interface Page { messages: Message[]; more: boolean; last: number; unread?: Unread; answered?: Pick<Message, "id" | "replies" | "last_reply_at" | "task">[]; task?: MessageTask | null; standing?: Standing & { agent: string; at: string } | null }
+interface Page { messages: Message[]; more: boolean; last: number; unread?: Unread; left?: Left | null; answered?: Pick<Message, "id" | "replies" | "last_reply_at" | "task">[]; task?: MessageTask | null; standing?: Standing & { agent: string; at: string } | null }
 
 // One message on the screen, which keeps its place while its replies are counted.
 export interface Row { id: string; number: number; message: Signal<Message> }
@@ -99,6 +104,12 @@ export class Log {
   // The number up to which the chat was on screen, under "", and the replies
   // to each message.
   readonly seen = new Map<string, number>();
+  readonly left = createSignal<Left | null>(null);
+  // The next page has to say what came since the member left, `goes` for lines that
+  // the chat didn't open at yet, and when the member was last here in this window.
+  asksLeft = true;
+  goes = false;
+  here = 0;
   stale = false;
   shown = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -109,8 +120,9 @@ export class Log {
   private ask(run: (get: (query?: Record<string, string>) => Promise<Page>) => Promise<void>) {
     const { generation } = this.store;
     const get = async (query = {}) => {
-      const page = await this.store.api.get<Page>(`/channels/${this.channel}/messages`, { ...(this.thread ? { thread: this.thread } : { chat: "true" }), ...query });
+      const page = await this.store.api.get<Page>(`/channels/${this.channel}/messages`, { ...(this.thread ? { thread: this.thread } : { chat: "true", ...(this.asksLeft && { left: "true" }) }), ...query });
       if (this.store.stale(generation)) throw new Error("left");
+      this.asksLeft = false;
       return page;
     };
     const asked = this.queue.then(() => run(get)).then(() => { this.error[1](null); }, (e) => {
@@ -122,38 +134,56 @@ export class Log {
   }
 
   // The newest messages, in place of what is loaded.
-  load() {
-    return this.ask(async (get) => {
-      const page = await get();
-      batch(() => {
-        this.rows[1]([]);
-        this.put(page.messages);
-        this.more[1](page.more);
-        this.gap[1](false);
-        this.task[1](page.task);
-        this.standing[1](page.standing);
-        this.loaded[1](true);
-        this.last[1](page.last);
-        if (page.unread) this.unread[1](page.unread);
-      });
+  load() { return this.ask((get) => this.newest(get)); }
+
+  private async newest(get: (query?: Record<string, string>) => Promise<Page>) {
+    const page = await get();
+    const first = page.left?.first;
+    // More than a page came since the member left: from the first of it on.
+    if (first && first < (page.messages[0]?.number ?? 0)) {
+      await this.near(get, first, () => { this.sinceLeft(page); this.loaded[1](true); });
       this.stale = false;
+      return;
+    }
+    batch(() => {
+      this.rows[1]([]);
+      this.put(page.messages);
+      this.sinceLeft(page);
+      this.more[1](page.more);
+      this.gap[1](false);
+      this.task[1](page.task);
+      this.standing[1](page.standing);
+      this.loaded[1](true);
+      this.last[1](page.last);
+      if (page.unread) this.unread[1](page.unread);
     });
+    this.stale = false;
   }
 
   // The messages around `number`, in place of what is loaded.
   around(number: number) {
-    return this.ask(async (get) => {
-      const before = await get({ before: String(number + 1) });
-      const after = await get({ after: String(number) });
-      batch(() => {
-        this.rows[1]([]);
-        this.put([...before.messages, ...after.messages]);
-        this.more[1](before.more);
-        this.gap[1](after.more);
-        this.last[1](after.more ? after.messages.at(-1)!.number : after.last);
-        this.unread[1](after.unread!);
-      });
+    return this.ask((get) => this.near(get, number));
+  }
+
+  private async near(get: (query: Record<string, string>) => Promise<Page>, number: number, then?: () => void) {
+    const before = await get({ before: String(number + 1) });
+    const after = await get({ after: String(number) });
+    batch(() => {
+      this.rows[1]([]);
+      this.put([...before.messages, ...after.messages]);
+      this.more[1](before.more);
+      this.gap[1](after.more);
+      this.last[1](after.more ? after.messages.at(-1)!.number : after.last);
+      this.unread[1](after.unread!);
+      then?.();
     });
+  }
+
+  // An older server says nothing.
+  private sinceLeft(page: Page) {
+    if (page.left === undefined) return;
+    this.goes = !!page.left;
+    this.left[1](page.left);
   }
 
   older() {
@@ -170,13 +200,14 @@ export class Log {
 
   // What came since: new messages, and new replies to earlier ones.
   catchUp() {
-    if (!untrack(this.loaded[0])) return this.load();
     return this.ask(async (get) => {
+      if (!untrack(this.loaded[0])) return this.newest(get);
       this.stale = false;
       for (let n = 0; n < MISSED_PAGES; n++) {
         const page = await get({ after: String(untrack(this.last[0])) });
         batch(() => {
           this.put(page.messages);
+          this.sinceLeft(page);
           if (this.thread) this.task[1](page.task);
           if (this.thread) this.standing[1](page.standing);
           for (const change of page.answered ?? []) {
