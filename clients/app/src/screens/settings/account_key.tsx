@@ -79,7 +79,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
     if (n) setNumbers({ ...numbers(), [m.identity_id]: n });
   }
 
-  const coreHint = (collection: CoreCollection) => collectionHint(keys(), props.copies, CORE, collection, "Not end-to-end encrypted");
+  const coreHint = (collection: CoreCollection) => collectionHint(keys(), props.copies, CORE, collection, "Not end-to-end encrypted. Readable by members and by whoever runs this server");
 
   // Turning it on for notes turns channels off and leaves what they hold.
   const channelsStay = async () => {
