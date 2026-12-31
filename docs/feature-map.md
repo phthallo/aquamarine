@@ -12,7 +12,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ### Needs you
 - **Reach:** beside Today's timeline in a pane 760 px wide or more, with the arrow "Open Needs you" to the page, a list beside the open card; the "Needs you" tab in a narrower pane and on a phone; the count beside Today in the sidebar; the Needs you widget. Cards for proposed changes (one for each run), questions, extension questions, people to add, journal tasks and entries to file; keys J K A D E S T; "Why?".
 - **Route:** `go today`, then the arrow "Open Needs you", or in a narrow pane the "Needs you" tab. No route of its own.
-- **Behaviour:** [needs you](behaviour/today/needs-you.md).
+- **Behaviour:** [needs you](behaviour/today/needs-you.md). The card "Same person?" (organisation, place, project) shows with two records that share an email address: [merge](behaviour/records/merge.md).
 - **Proof:** `needs_you.test.tsx`; contract case `needs/proposals-and-questions`; `node script/drive.mjs go today screenshot /tmp/x.png`
 
 ### Working now
