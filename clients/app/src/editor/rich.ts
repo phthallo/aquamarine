@@ -18,7 +18,7 @@ import { pulses } from "./pulse";
 import { DESCRIBE_EVENT, type Described } from "./marks";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { keptPosition } from "./kept_position";
-import { roomKept } from "./take_rich";
+import { outsideStays, takesOutside } from "./take_rich";
 import { fillPill } from "../ui/record_card";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
@@ -895,7 +895,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
       ...(options.plugins ?? []),
       urlLabels(options.exists),
       describedBlocks(),
-      roomKept(),
+      ...takesOutside(),
       dateWords(),
       footnotes(),
       columnWidths(),
@@ -952,9 +952,10 @@ export function replaceState(before: EditorState, doc: Node, options: Parameters
 }
 
 // The state of a closed editor for a new one, with its selection and undo
-// list. The other plugins start again: what they hold belongs to the old editor.
+// list, which knows what came from outside. The other plugins start again: what
+// they hold belongs to the old editor.
 export function reopenState(before: EditorState, options: Parameters<typeof createState>[1]) {
-  return before.reconfigure({ plugins: [history()] }).reconfigure({ plugins: createState(before.doc, options).plugins });
+  return before.reconfigure({ plugins: [history(), outsideStays()] }).reconfigure({ plugins: createState(before.doc, options).plugins });
 }
 
 // What in a note has a right-click menu of its own (`onObjectMenu`).

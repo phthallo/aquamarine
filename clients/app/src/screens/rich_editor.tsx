@@ -752,9 +752,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onDraftDiscard: (hash) => props.onDraftDiscard?.(hash),
       liveList: props.liveList,
       onChange(doc) {
-        if (outside) return;
+        const next = afterFrontmatter(front, toMarkdown(doc, parsed));
+        // More than came from outside: a block wrote what was typed in it as it was drawn again.
+        if (outside && next === rest) return;
         typedAt = performance.now();
-        rest = afterFrontmatter(front, toMarkdown(doc, parsed));
+        rest = next;
         props.onBody(front + rest);
       },
       onSelection: (v) => { setTableMenu(null); setMore(false); followSlash(v); place(v); },

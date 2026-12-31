@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redo, undo } from "prosemirror-history";
+import { closeHistory, redo, undo } from "prosemirror-history";
 import { TextSelection, type EditorState } from "prosemirror-state";
 import { fromMarkdown, toMarkdown, type Parsed } from "../src/editor/markdown_doc";
 import { createState } from "../src/editor/rich";
@@ -138,5 +138,29 @@ describe("text from outside the open note", () => {
     expect(touched("One.\n\n- two\n- three\n\nFour\n")).toBe(false);
     const inFirst = state.apply(state.tr.setSelection(TextSelection.create(state.doc, at(state, "here."))));
     expect(touchesSelection(inFirst, takeMarkdown(inFirst, "One here.\n\nAdded\n\n- two\n- three\n\nFour\n")!)).toBe(false);
+  });
+
+  it("keeps a space being typed in a list whose other item changes", () => {
+    const first = open("- one\n- two\n- three\n");
+    const typed = type(first.state, "two", " ");
+    const mine = toMarkdown(typed.doc, first.parsed);
+    const { state } = take(typed, first.parsed, mine.replace("one", "1").replace("three", "3"));
+    expect(state.apply(state.tr.insertText("more")).doc.textContent).toBe("1two more3");
+  });
+
+  it("never undoes what came from elsewhere into the text typed", () => {
+    const first = open("One.\n\nEnd.\n");
+    const typed = type(first.state, "One.", " two three");
+    const mine = toMarkdown(typed.doc, first.parsed);
+    let { state } = take(typed, first.parsed, mine.replace("two", "two agent"));
+    undo(state, (tr) => { state = state.apply(tr); });
+    expect(state.doc.textContent).toContain("agent");
+    // What the member deletes themselves comes back and goes again.
+    const from = at(state, "agent") - 5;
+    state = state.apply(closeHistory(state.tr.delete(from, from + 5)));
+    undo(state, (tr) => { state = state.apply(tr); });
+    expect(state.doc.textContent).toContain("agent");
+    redo(state, (tr) => { state = state.apply(tr); });
+    expect(state.doc.textContent).not.toContain("agent");
   });
 });
