@@ -65,7 +65,7 @@ export function routed(size: { w: number; h: number }, words: Box[], groups: Box
 
   const best = new Int32Array(count * 2 + 1), before = new Int32Array(count * 2 + 1);
   // The cheapest way from one of `starts` to one of `goals`.
-  const way = (starts: Port[], goals: Port[], area: Uint16Array): { from: Port; to: Port; nodes: number[] } | null => {
+  const way = (starts: Port[], goals: Port[], area: Uint16Array): { from: Port; to: Port; nodes: number[]; cost: number } | null => {
     const last = count * 2;
     const goalAt = new Map<number, Port>();
     for (const p of goals) if ((goalAt.get(p.node * 2 + p.axis)?.cost ?? Infinity) > p.cost) goalAt.set(p.node * 2 + p.axis, p);
@@ -89,7 +89,7 @@ export function routed(size: { w: number; h: number }, words: Box[], groups: Box
         if (state === last) {
           const nodes: number[] = [];
           for (let at = before[last]!; at >= 0; at = before[at]!) nodes.unshift(at);
-          return { from: starts.find((p) => p.node * 2 + p.axis === nodes[0])!, to: goalAt.get(nodes.at(-1)!)!, nodes };
+          return { from: starts.find((p) => p.node * 2 + p.axis === nodes[0])!, to: goalAt.get(nodes.at(-1)!)!, nodes, cost };
         }
         const goal = goalAt.get(state);
         if (goal) reach(last, cost + goal.cost, state);
@@ -129,13 +129,18 @@ export function routed(size: { w: number; h: number }, words: Box[], groups: Box
       if (all) ends[n] = [all.from, all.to];
       return;
     }
-    const label = { box: wire.label, within: false };
-    const first = leg(from, ports(label, STUB), false);
-    if (!first) return;
-    // On through the label, not back from it.
-    const on = ports(label, STUB).map((p) => ({ ...p, cost: p.cost + (p.side === first.to.side ? 2 * COST.shared : p.axis === first.to.axis ? 0 : COST.bend) }));
-    const second = leg(on, to, true);
-    ends[n] = [first.from, ...(second ? [second.to] : [])];
+    // On through the label, not back from it, and straight, so that the line
+    // reads as one: from where its first part meets the label, or its second.
+    const label = ports({ box: wire.label, within: false }, STUB);
+    const past = ({ side, axis, x, y }: Port) => label.map((p) => ({ ...p, cost: p.cost + (p.side !== side && p.axis === axis && (axis ? p.x === x : p.y === y) ? 0 : 2 * COST.shared) }));
+    const start = way(from, label, area), end = way(label, to, area);
+    if (!start || !end) return;
+    const whole = (a: number, b: { cost: number } | null) => a + (b?.cost ?? Infinity);
+    const ahead = whole(start.cost, way(past(start.to), to, area)) <= whole(end.cost, way(from, past(end.from), area));
+    const first = ahead ? leg(from, label, false) : leg(label, to, true);
+    const second = first && (ahead ? leg(past(first.to), to, true) : leg(from, past(first.from), false));
+    if (!ahead) kept[n]!.reverse();
+    ends[n] = first && second ? (ahead ? [first.from, second.to] : [second.from, first.to]) : [];
   };
   const middle = ({ box }: End) => [box.x + box.w / 2, box.y + box.h / 2] as const;
   const far = ({ from, to }: Wire) => { const a = middle(from), b = middle(to); return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]); };
