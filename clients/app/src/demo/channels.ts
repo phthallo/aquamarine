@@ -90,7 +90,8 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
   state.given = [{ task_id: shifts, agent: CODEX.name, member: CODEX.member!, user_id: YOU, state: "given", checker: CLAUDE.name }];
   state.work = [{
     id: id(), task_id: invite, channel: project, at: before(9), version: 1, agent: CODEX.name, said: "The invitation is in the note Judges. It has the date, the place and what we ask of them.",
-    checker: GEMINI.name, why: "passed", wrong: null, recommend: null, by_member: false, due: null
+    checker: GEMINI.name, why: "passed", wrong: null, recommend: null, by_member: false, due: null,
+    records: state.pages.filter((p) => p.title === "Judges").map((p) => ({ record_type: "Page", record_id: p.id, action: "created", fields: [], title: p.title, present: true }))
   }];
   state.claims = [took(leads, GEMINI, 20), took(map, CLAUDE, 18), took(badges, CODEX, 16), took(form, CLAUDE, 56), took(mail, CODEX, 25), took(sponsors, GEMINI, 38)];
 }

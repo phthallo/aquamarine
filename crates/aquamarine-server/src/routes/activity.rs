@@ -367,21 +367,20 @@ struct Named {
     present: bool,
 }
 
-async fn receipts(
+/// The rows `ids` of `changes`, by their id.
+async fn items(
     conn: &mut PgConnection,
-    reader: &Reader<'_>,
-    found: Vec<Found>,
-) -> Result<Vec<Value>, ApiError> {
-    let change_ids: Vec<i64> = found.iter().flat_map(|f| f.changes.clone()).collect();
-    let action_ids: Vec<Uuid> = found.iter().flat_map(|f| f.actions.clone()).collect();
+    account: Uuid,
+    ids: &[i64],
+) -> Result<HashMap<i64, Item>, sqlx::Error> {
     let mut items: HashMap<i64, Item> = HashMap::new();
     for row in sqlx::query(
         "SELECT id, record_type, record_id, action, finished, fields, extension_id, collection \
          FROM changes WHERE account_id = $1 AND id = ANY($2)",
     )
-    .bind(reader.account_id)
-    .bind(&change_ids)
-    .fetch_all(&mut *conn)
+    .bind(account)
+    .bind(ids)
+    .fetch_all(conn)
     .await?
     {
         items.insert(
@@ -399,6 +398,35 @@ async fn receipts(
             },
         );
     }
+    Ok(items)
+}
+
+/// The records that the changes `ids` are of, by the change, in the form that a
+/// receipt has them, but for those that are gone.
+pub(crate) async fn records(
+    conn: &mut PgConnection,
+    account: Uuid,
+    key: &at_rest::Key,
+    ids: &[i64],
+) -> Result<HashMap<i64, Value>, ApiError> {
+    let items = items(conn, account, ids).await?;
+    let names = names(conn, account, key, items.values()).await?;
+    let records = items.iter().filter_map(|(id, item)| {
+        let named = names.get(&(item.record_type.clone(), item.record_id));
+        let named = named.filter(|named| named.present)?;
+        Some((*id, item_json(item, Some(named))))
+    });
+    Ok(records.collect())
+}
+
+async fn receipts(
+    conn: &mut PgConnection,
+    reader: &Reader<'_>,
+    found: Vec<Found>,
+) -> Result<Vec<Value>, ApiError> {
+    let change_ids: Vec<i64> = found.iter().flat_map(|f| f.changes.clone()).collect();
+    let action_ids: Vec<Uuid> = found.iter().flat_map(|f| f.actions.clone()).collect();
+    let items = items(conn, reader.account_id, &change_ids).await?;
     let names = names(conn, reader.account_id, reader.at_rest, items.values()).await?;
     let mut by_action: HashMap<String, Value> = HashMap::new();
     for action in actions::json_of(conn, reader.user_id, &action_ids, reader.zone).await? {

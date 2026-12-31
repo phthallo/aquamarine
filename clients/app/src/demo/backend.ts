@@ -124,6 +124,7 @@ export function seededState(today: Date, zone: string): DemoState {
   state.pages.push(pageRow({ title: "Start here", icon: "🌊", body: "Pages hold notes. Link one with [[double brackets]], tag it by typing # before a word.\n\n- Tasks live in Lists until you plan them onto a day.\n- Press ? anywhere for the keyboard shortcuts.\n" }));
   for (const name of SET_NAMES) addSet(state, STARTER_SETS[name], today);
   seedStudy(state, today, { task: taskRow, page: pageRow });
+  state.pages.push(pageRow({ title: "Judges", body: "Dear judge,\n\nDriftwood Hack is on Saturday, in the hall at the harbour. We ask you to look at the projects from 18:00 and to choose three.\n" }));
   seedChannels(state, taskRow);
   return state;
 }
