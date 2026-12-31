@@ -4,7 +4,7 @@
 
 When the member asks the assistant to make something ("make a run of show"), the new note it creates is saved at once with a `draft` flag. It is not proposed. Under the answer, a card shows the draft with "Keep" and "Discard". The member keeps the note or throws it away; until then it is a normal note that carries a "Draft" mark.
 
-This applies only to the assistant in the AI bar. Capture runs, light runs and workflow runs keep their own rules. Only a new note the assistant makes with `notes_create` is saved as a draft: a folder or a section is not. Edits to existing notes, tasks, events and everything else are still proposed as before ([proposed actions](proposed-actions.md)).
+This applies only to the assistant in the AI bar. Capture runs, light runs and workflow runs keep their own rules. Only a new note the assistant makes with `notes_create` is saved as a draft: a folder or a section is not. Edits to existing notes, tasks, events and everything else but [collections made without an extension](../extensions/collections.md#made-by-an-agent) are still proposed as before ([proposed actions](proposed-actions.md)).
 
 A draft shows in three places: the card under the AI answer, the note itself, and (for an encrypted note that waits) the AI bar's own line. Drafts work in encrypted workspaces too, with the differences described under "Encrypted notes".
 

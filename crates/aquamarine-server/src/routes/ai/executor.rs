@@ -29,8 +29,8 @@ use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_too
 use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
 use super::{
-    existing_records, internal, mail, meeting_notes, merges, moved_dates, servers, service_jobs,
-    sources,
+    existing_records, internal, mail, meeting_notes, merges, moved_dates, own_collections, servers,
+    service_jobs, sources,
 };
 use crate::auth::Session;
 use crate::changes::Changes;
@@ -99,6 +99,13 @@ pub(super) async fn apply(
     let under_top = put_under_top(conn, action, ws).await?;
     let action = under_top.as_ref().unwrap_or(action);
     refuse_twin(conn, action, ws).await?;
+    // It stays, with the reason, where the collection changed since.
+    if own_collections::named(&action.tool) {
+        let call = (action.tool.as_str(), &action.arguments);
+        if let Some(why) = own_collections::not_now(conn, ws, action.user_id, call).await? {
+            return Err(Failure::Refused(why));
+        }
+    }
     let applied = apply_workspace(conn, action, ws, sealed, None, Overwrite::Unchecked).await?;
     Ok(applied.0)
 }
@@ -558,6 +565,12 @@ async fn apply_workspace(
         && let Some(run) = action.ai_run_id
     {
         moved_dates::keep_accepted(conn, ws, run, &mut args).await?;
+    }
+    // Nor is what each value of its records is for.
+    if name == own_collections::CHANGE
+        && let Some(columns) = action.arguments.get(own_collections::COLUMNS)
+    {
+        args.insert(own_collections::COLUMNS.into(), columns.clone());
     }
     let sealed_write = tool
         .extension
@@ -2059,9 +2072,20 @@ pub(super) async fn undo(
     let mut changes = Changes::new(ws.account_id);
     changes.by_undo();
     let mut announced = Vec::new();
+    let of_collection = matches!(
+        undo["kind"].as_str(),
+        Some(own_collections::UNDO_CREATE | own_collections::UNDO_CHANGE)
+    );
     let reverted = match reverts {
         true if undo["kind"] == saved_views::UNDO => {
             saved_views::revert(conn, &mut changes, ws.account_id, &undo)
+                .await
+                .map(|kept| left = kept)
+        }
+        true if of_collection => {
+            let account = ws.account_id;
+            let by = (action.user_id, action.applied_at);
+            boxed(|| own_collections::revert(conn, account, by, &mut changes, &undo))
                 .await
                 .map(|kept| left = kept)
         }
@@ -2105,8 +2129,9 @@ pub(super) async fn undo(
     Ok((events, left))
 }
 
-/// Locks the own collections whose records undoing `undos` changes, before the
-/// records: a change of a collection's fields locks them in that order.
+/// Locks the own collections that undoing `undos` changes, or whose records it
+/// changes, before the records: a change of a collection's fields locks them in
+/// that order. All of them for a write where one's fields change.
 pub(super) async fn hold_own_collections(
     conn: &mut PgConnection,
     account: Uuid,
@@ -2131,39 +2156,63 @@ pub(super) async fn hold_own_collections(
         })
         .filter_map(|undo| Uuid::parse_str(undo["id"].as_str()?).ok())
         .collect();
-    if ids.is_empty() && deleted_from.is_empty() {
+    let changed: Vec<&str> = undos
+        .iter()
+        .filter(|undo| {
+            undo["kind"] == own_collections::UNDO_CREATE
+                || undo["kind"] == own_collections::UNDO_CHANGE
+        })
+        .filter_map(|undo| undo["id"].as_str())
+        .collect();
+    if ids.is_empty() && deleted_from.is_empty() && changed.is_empty() {
         return Ok(());
     }
-    sqlx::query(
+    let lock = if changed.is_empty() {
+        "SHARE"
+    } else {
+        "UPDATE"
+    };
+    sqlx::query(&format!(
         "SELECT 1 FROM extension_installs WHERE account_id = $1 \
-         AND starts_with(extension_id, 'own-') AND (extension_id = ANY($3) OR extension_id IN \
+         AND starts_with(extension_id, 'own-') AND (extension_id = ANY($3) \
+         OR extension_id = ANY($4) OR extension_id IN \
          (SELECT extension_id FROM extension_records WHERE account_id = $1 AND id = ANY($2))) \
-         ORDER BY id FOR SHARE",
-    )
+         ORDER BY id FOR {lock}"
+    ))
     .bind(account)
     .bind(&ids)
     .bind(&deleted_from)
+    .bind(&changed)
     .execute(&mut *conn)
     .await?;
     Ok(())
 }
 
-/// [`hold_own_collections`] for the collections that `tools` write to.
+/// [`hold_own_collections`] for the collections that `tools` write to, and for
+/// `changed`, whose fields change.
 pub(super) async fn hold_tools_collections(
     conn: &mut PgConnection,
     account: Uuid,
     tools: &[&str],
+    changed: &[String],
 ) -> Result<(), sqlx::Error> {
-    if !tools.iter().any(|tool| tool.starts_with("own_")) {
+    if changed.is_empty() && !tools.iter().any(|tool| tool.starts_with("own_")) {
         return Ok(());
     }
-    sqlx::query(
+    let lock = if changed.is_empty() {
+        "SHARE"
+    } else {
+        "UPDATE"
+    };
+    sqlx::query(&format!(
         "SELECT 1 FROM extension_installs WHERE account_id = $1 \
-         AND starts_with(extension_id, 'own-') AND EXISTS (SELECT 1 FROM unnest($2::text[]) tool \
-         WHERE starts_with(tool, replace(extension_id, '-', '_') || '_')) ORDER BY id FOR SHARE",
-    )
+         AND starts_with(extension_id, 'own-') AND (extension_id = ANY($3) \
+         OR EXISTS (SELECT 1 FROM unnest($2::text[]) tool \
+         WHERE starts_with(tool, replace(extension_id, '-', '_') || '_'))) ORDER BY id FOR {lock}"
+    ))
     .bind(account)
     .bind(tools)
+    .bind(changed)
     .execute(&mut *conn)
     .await?;
     Ok(())
