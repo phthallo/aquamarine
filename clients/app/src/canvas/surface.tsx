@@ -23,6 +23,7 @@ import { EmptyState } from "../ui/empty-state";
 import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, extract, freeSpot, groupAround, insert, itemBoxes, labelEdge, moveNodes, moving, newNode, recolour, resizeNode, restack, setBackground, SHAPE_NAMES, snap, type NewKind } from "./edit";
 import { readInk, strokeAt, strokeBox, writeInk, type Stroke } from "./ink";
+import { addressIn, linkInfo } from "./link_info";
 import { colourStyle, customLine } from "./colour";
 import { COLOURS, ConnectBar, PointMenu, SelectionBar, ZoomPill, type MenuEntry, type MenuIcon } from "./controls";
 import { anchor, arrowPoints, Edges, facingSides, labelAt, snapEnd, type Point } from "./edges";
@@ -58,9 +59,9 @@ export interface InkSlot {
 }
 
 // What the list of kinds adds through the page (SurfaceProps.onAdd): a kind
-// of record, or "all" for a search of every kind.
-export type AddKind = "note" | "task" | "project" | "person" | "event" | "all";
-const ADD_KINDS: [AddKind, string, MenuIcon][] = [["note", "Note", FileText], ["task", "Task", CircleCheck], ["project", "Project", Folder], ["person", "Person", User], ["event", "Event", CalendarDays]];
+// of record, a link, or "all" for a search of every kind.
+export type AddKind = "note" | "task" | "project" | "person" | "event" | "link" | "all";
+const ADD_KINDS: [AddKind, string, MenuIcon][] = [["note", "Note", FileText], ["task", "Task", CircleCheck], ["project", "Project", Folder], ["person", "Person", User], ["event", "Event", CalendarDays], ["link", "Link", Link]];
 // Where a card is added: the canvas point it goes to, and the client point its
 // menu and search open at, above it for a toolbar button.
 export interface AddSpot { at: Point; client: Point; above?: boolean | undefined }
@@ -87,6 +88,13 @@ export interface SurfaceApi {
   add(nodes: CanvasNode[]): void;
   edit(id: string): void;
   openKinds(spot: AddSpot): void;
+  // The card as it is now, or with `anywhere` as a step of Undo or Redo has it.
+  node(id: string, anywhere?: boolean): CanvasNode | undefined;
+  // Replaces a card, as one undo step.
+  change(next: CanvasNode): void;
+  // Changes a card in every step of Undo and Redo too, so the change is no
+  // step of its own. False while a card is dragged or resized: try again.
+  amend(id: string, change: (node: CanvasNode) => CanvasNode): boolean;
   // The ids of the selected cards and arrows.
   selected(): ReadonlySet<string>;
 }
@@ -113,6 +121,10 @@ export interface SurfaceProps {
   hasPeople?: (() => boolean) | undefined;
   // Where an open search puts its card, marked on the surface.
   adding?: AddSpot | null | undefined;
+  // Puts a link card for a pasted address at `at`.
+  onLink?: ((url: string, at: Point) => void) | undefined;
+  // Opens a link card's address to be edited, at a client point.
+  onEditLink?: ((node: CanvasNode, client: Point) => void) | undefined;
   // Files pasted or dropped on the surface, to be put at `at`.
   onFiles?: ((files: File[], at: Point) => void) | undefined;
   // The canvas the view is kept for: a surface opened again with the same
@@ -181,7 +193,7 @@ export function cardTitle(node: CanvasNode): string {
   switch (node.type) {
     case "text": return textTitle(node.text) || SHAPE_NAMES[shapeOf(node) ?? "text"];
     case "file": return fileNoteTitle(node.file) ?? baseName(node.file);
-    case "link": return node.url;
+    case "link": return linkInfo(node)?.title ?? node.url;
     case "group": return node.label || "Group";
     // A type from an Obsidian plugin, kept as it was.
     default: return String((node as { type: unknown }).type);
@@ -1323,7 +1335,8 @@ export default function Surface(props: SurfaceProps) {
       setSelected(new Set(made.ids));
       return;
     }
-    const url = /^https?:\/\/\S+$/i.test(text.trim()) ? text.trim() : null;
+    const url = /^https?:\/\/\S+$/i.test(text.trim()) ? addressIn(text) : null;
+    if (url && props.onLink) { props.onLink(url, at); return; }
     const box = { id: nodeId(), x: Math.round(at.x - 120), y: Math.round(at.y - 60), width: 240, height: url ? 60 : 120 };
     add([url ? { ...box, type: "link", url } : { ...box, type: "text", text }]);
   }
@@ -1425,6 +1438,7 @@ export default function Surface(props: SurfaceProps) {
       label = one ? cardTitle(one) : `${nodes.length} cards`;
       entries = [
         ...(one && (one.type === "file" || one.type === "link") ? [{ label: "Open", run: () => open(one), keys: "Enter" }] : []),
+        ...(one?.type === "link" && props.onEditLink && !ro ? [{ label: "Edit", run: () => void nextTask(() => props.onEditLink!(one, { x: clientX, y: clientY })) }] : []),
         ...(one && editable(one) && !ro ? [{ label: one.type === "group" ? "Rename" : "Edit", run: () => open(one), keys: "Enter" }] : []),
         { label: "Copy", run: () => void copySelection(), keys: "Mod+C" },
         ...(ro ? [] : [
@@ -1563,14 +1577,35 @@ export default function Surface(props: SurfaceProps) {
     get editing() { return editing() === n().id; },
     change(next) {
       if (props.readOnly) return;
-      commit({ ...canvas(), nodes: canvas().nodes.map((x) => (x.id === next.id ? next : x)) });
+      changeNode(next);
     },
     stopEditing
   });
 
+  const nodeNow = (id: string, anywhere = false) => node(id)
+    ?? (anywhere ? [...redos, ...undos].flatMap((c) => c.nodes).find((n) => n.id === id) : undefined);
+  const changeNode = (next: CanvasNode) => commit({ ...canvas(), nodes: canvas().nodes.map((x) => (x.id === next.id ? next : x)) });
+  function amend(id: string, change: (node: CanvasNode) => CanvasNode) {
+    if (props.readOnly) return true;
+    const kind = drag()?.kind;
+    if (held || kind === "move" || kind === "resize") return false;
+    const amended = (c: Canvas): Canvas => {
+      const i = c.nodes.findIndex((n) => n.id === id);
+      const next = i < 0 ? null : change(c.nodes[i]);
+      return !next || next === c.nodes[i] ? c : { ...c, nodes: c.nodes.map((n, j) => (j === i ? next : n)) };
+    };
+    for (const steps of [undos, redos]) steps.forEach((c, i) => { steps[i] = amended(c); });
+    const next = amended(canvas());
+    if (next === canvas()) return true;
+    setCanvas(next);
+    sent = serializeCanvas(next);
+    props.onBody(sent);
+    return true;
+  }
+
   // One card added from outside, such as an AI answer, is panned into view.
   const addShown = (nodes: CanvasNode[]) => { add(nodes); if (nodes.length === 1 && !props.readOnly) reveal(nodes[0]); };
-  onMount(() => props.onReady?.({ root, toCanvas: at, add: addShown, edit: (id) => { if (!props.readOnly) setEditing(id); }, openKinds, selected }));
+  onMount(() => props.onReady?.({ root, toCanvas: at, add: addShown, edit: (id) => { if (!props.readOnly) setEditing(id); }, openKinds, node: nodeNow, change: changeNode, amend, selected }));
 
   const inkSlot: InkSlot = {
     view,

@@ -447,8 +447,11 @@ async function readAll(store: Store) {
 }
 
 // Where notes are encrypted, the server reads a page only once the person has
-// let it open links.
-const serverMayRead = async (store: Store) => linksAnswer(store) === "allowed" || !(await notesSealed(store));
+// let it open links. Elsewhere it does unless they turned that off.
+const serverMayRead = async (store: Store) => {
+  const answer = linksAnswer(store);
+  return answer === "allowed" || (answer !== "declined" && !(await notesSealed(store)));
+};
 
 // Keeps the person's answer, and reads the pages that waited for a yes.
 export function answerForLinks(store: Store, allowed: boolean) {
@@ -470,7 +473,7 @@ async function askToRead(store: Store, url: string | undefined) {
 }
 
 const SIGN_IN = /(^|[/.])(log-?in|sign-?in|sso)([/.?]|$)/i;
-const askedToSignIn = (url: string, answered: string) => {
+export const askedToSignIn = (url: string, answered: string) => {
   const at = (address: string) => { const u = new URL(address); return SIGN_IN.test(u.hostname + u.pathname); };
   return at(answered) && !at(url);
 };

@@ -4,7 +4,8 @@
 // keys, in a popover where the card goes, or the palette's dialog on a phone.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { CalendarDays, ChevronLeft, FileText, Folder, LayoutDashboard, Repeat, Shapes, User } from "lucide-solid";
+import { CalendarDays, ChevronLeft, FileText, Folder, LayoutDashboard, Plus, Repeat, Shapes, User } from "lucide-solid";
+import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { IconButton } from "~/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
@@ -22,6 +23,7 @@ import type { CalendarEvent, Page, Project, SearchResults, Task } from "../types
 import { allRecords } from "../views/generic/sources";
 import { dayOf } from "../zone";
 import type { CanvasNode } from "./model";
+import { addressIn, hostOf } from "./link_info";
 import type { AddKind, AddSpot } from "./surface";
 import { extensionCard, pageCard, recordCard } from "./cards/resolve";
 
@@ -32,7 +34,7 @@ interface Found { key: string; label: string; kind: string; of?: AddKind; hint?:
 
 const DEBOUNCE = 200;
 const SHOWN = 30;
-const PLACEHOLDER: Record<AddKind, string> = {
+const PLACEHOLDER: Record<Exclude<AddKind, "link">, string> = {
   note: "Search notes", task: "Search tasks", project: "Search projects", person: "Search people", event: "Search events", all: "Search notes, tasks, people and more"
 };
 
@@ -79,7 +81,7 @@ function first(store: Store, kind: AddKind, canvasId: string | null): Found[] {
 
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
-export function AddPicker(props: { store: Store; kind: AddKind; canvasId: string | null; spot: AddSpot; onPick: (node: CanvasNode) => void; onBack: () => void; onClose: () => void }) {
+export function AddPicker(props: { store: Store; kind: Exclude<AddKind, "link">; canvasId: string | null; spot: AddSpot; onPick: (node: CanvasNode) => void; onBack: () => void; onClose: () => void }) {
   const store = useStore(props.store);
   const [query, setQuery] = createSignal("");
   const [index, setIndex] = createSignal(0);
@@ -163,6 +165,47 @@ export function AddPicker(props: { store: Store; kind: AddKind; canvasId: string
           </li>
         )}</For>
       </ul>
+    </AddFrame>
+  );
+}
+
+// The address of a new link card, or with `url` of one being edited.
+export function LinkField(props: { spot: AddSpot; url?: string | undefined; onPick: (url: string) => void; onBack?: (() => void) | undefined; onClose: () => void }) {
+  const [typed, setTyped] = createSignal(props.url ?? "");
+  const address = createMemo(() => addressIn(typed()));
+  const pick = () => {
+    const url = address();
+    if (!url) return;
+    props.onClose();
+    props.onPick(url);
+  };
+  return (
+    <AddFrame spot={props.spot} label="Paste an address" onClose={props.onClose}>
+      <div class="canvas-add-head">
+        <Show when={props.onBack}>{(back) => <IconButton label="Back to kinds" onClick={() => back()()}><ChevronLeft size={16} /></IconButton>}</Show>
+        <input
+          type="url"
+          inputmode="url"
+          enterkeyhint="done"
+          autocomplete="off"
+          spellcheck={false}
+          placeholder="Paste an address"
+          aria-label="Paste an address"
+          aria-describedby="canvas-add-problem"
+          value={typed()}
+          onInput={(e) => setTyped(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); pick(); }
+            else if (e.key === "Backspace" && !typed() && !e.repeat && props.onBack) { e.preventDefault(); props.onBack(); }
+          }}
+          ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
+        />
+      </div>
+      <Show when={typed().trim()}>
+        <Show when={address()} fallback={<p class="canvas-add-problem" id="canvas-add-problem">Not a web address</p>}>
+          {(url) => <Button variant="ghost" class="canvas-add-link" onClick={pick}><Show when={props.url === undefined} fallback="Save"><Plus size={16} /><span>Add {hostOf(url())}</span></Show></Button>}
+        </Show>
+      </Show>
     </AddFrame>
   );
 }

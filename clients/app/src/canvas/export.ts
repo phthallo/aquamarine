@@ -4,6 +4,7 @@
 // plain values, so it looks the same in any viewer.
 
 import { saveFile } from "../platform";
+import { linkInfo } from "./link_info";
 import { cardTitle } from "./surface";
 import { arrowPoints, labelAt, type Point } from "./edges";
 import { allArrows, freeArrows } from "./arrows";
@@ -266,8 +267,9 @@ function cardSvg(node: CanvasNode, look: Look, clipId: string, opts: ExportOptio
     });
     out += "</text>";
   } else if (node.type === "link") {
-    out += plainLine(hostOf(node.url), look.title.font, card.color, 0);
-    if (maxLines > 1) out += plainLine(node.url, look.url.font, look.url.color, 1);
+    const info = linkInfo(node);
+    out += plainLine(info?.title ?? hostOf(node.url), look.title.font, card.color, 0);
+    if (maxLines > 1) out += plainLine(info?.site ?? node.url, look.url.font, look.url.color, 1);
   } else {
     out += plainLine(cardTitle(node), gone ? card.font : look.title.font, gone ? look.missing.color : card.color, 0);
   }

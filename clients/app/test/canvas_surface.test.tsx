@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
-import Surface, { type InkSlot } from "../src/canvas/surface";
+import Surface, { type InkSlot, type SurfaceApi } from "../src/canvas/surface";
 import { InkLayer } from "../src/canvas/ink_layer";
 import { HOLD_MS as PRESS_MS } from "../src/ui/press";
 import { PEN_NEAR_MS } from "../src/canvas/touch";
@@ -13,7 +13,7 @@ const card = (id: string, x: number, y = 0, extra: Partial<CanvasNode> = {}): Ca
   ({ id, type: "text", text: `Card ${id}`, x, y, width: 100, height: 100, ...extra }) as CanvasNode;
 
 // jsdom lays nothing out: the surface is 800×600 at the top left of the window.
-function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string, cardBody?: (node: CanvasNode) => JSX.Element, rect = new DOMRect(0, 0, 800, 600)) {
+function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string, cardBody?: (node: CanvasNode) => JSX.Element, rect = new DOMRect(0, 0, 800, 600), onReady?: (api: SurfaceApi) => void) {
   const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
   proto.getBoundingClientRect = () => rect;
   onTestFinished(() => { delete proto.getBoundingClientRect; });
@@ -21,7 +21,7 @@ function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string, 
   const host = document.createElement("div");
   document.body.append(host);
   const [body, setBody] = createSignal(serializeCanvas(canvas));
-  const dispose = render(() => <Surface body={body()} onBody={(b) => bodies.push(b)} ink={ink && ((slot) => { ink(slot); return null; })} viewKey={viewKey} card={cardBody} />, host);
+  const dispose = render(() => <Surface body={body()} onBody={(b) => bodies.push(b)} ink={ink && ((slot) => { ink(slot); return null; })} viewKey={viewKey} card={cardBody} onReady={onReady} />, host);
   onTestFinished(() => { dispose(); host.remove(); });
   const surface = host.querySelector<HTMLElement>(".canvas-surface")!;
   const key = (key: string, opts: KeyboardEventInit = {}) => surface.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...opts }));
@@ -375,6 +375,21 @@ describe("canvas surface", () => {
     expect(el.classList.contains("editing")).toBe(true);
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(el.classList.contains("editing")).toBe(false);
+  });
+
+  it("writes what was read of a card's page into the steps of Undo and Redo, as no step of its own", () => {
+    let api!: SurfaceApi;
+    const { key, saved } = mount({ nodes: [card("A", 0)], edges: [] }, undefined, undefined, undefined, undefined, (a) => { api = a; });
+    api.add([card("L", 300)]);
+    api.change({ ...api.node("L")!, x: 400 });
+    key("z", { ctrlKey: true });
+    key("z", { ctrlKey: true });
+    expect(saved().nodes.map((n) => n.id)).toEqual(["A"]);
+    expect(api.amend("L", (n) => ({ ...n, read: true }))).toBe(true);
+    key("y", { ctrlKey: true });
+    expect(saved().nodes[1]).toMatchObject({ id: "L", x: 300, read: true });
+    key("y", { ctrlKey: true });
+    expect(saved().nodes[1]).toMatchObject({ x: 400, read: true });
   });
 
   it("edits the card under a double-click that pointer capture aimed at the surface, adding no card", () => {
