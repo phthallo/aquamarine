@@ -1637,6 +1637,7 @@ export class ExtensionHost extends EventTarget {
     const { generation } = this.store;
     const moves = dry || !!ops.restore?.length || !!ops.change?.some((c) => c.type);
     const sealed = moves && this.ownCollection(id)?.key_version ? await import("./own_sealed") : null;
+    if (sealed) await this.needOwnKey(this.ownCollection(id)!, keysFor(this.store));
     if (dry) return sealed ? sealed.changeSealed(this, id, ops, true) : this.store.api.patch<Loses>(`/collections/${id}`, { ...ops, dry });
     const own = await (sealed ? sealed.changeSealed(this, id, ops, false) : this.store.api.patch<OwnCollection>(`/collections/${id}`, ops));
     if (this.store.stale(generation)) return;
