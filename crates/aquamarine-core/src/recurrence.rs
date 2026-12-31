@@ -1034,7 +1034,7 @@ pub(crate) fn joined_days(
         && !dated
         && !moved
         && !changes_plan(before)
-        && !past::told(line, today, false, false)
+        && !past::told(line, today, false, false, false)
         && period.is_none()
         && !one_off(before)
         && !one_off(&line[whole.end()..])

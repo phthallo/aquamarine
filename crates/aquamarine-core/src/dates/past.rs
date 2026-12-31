@@ -366,11 +366,13 @@ pub(super) fn tells(word: &str) -> bool {
 
 /// Whether the line starts by telling what was done, with no past day in it:
 /// "finished my weekly review", "I finally booked the dentist". With a past
-/// day, `own_day` says more. `day` and `time` are whether the line names a
+/// day and no `length`, `own_day` says more. `day` and `time` are whether the line names a
 /// day still ahead and a clock time, which make "booked the dentist" a plan.
-/// Left out are past forms that also start a plan ("read", "put", "cut",
-/// "left luggage", "got to call mum", "planned maintenance").
-pub(crate) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool {
+/// `length` is whether it names how long something takes and nothing else that
+/// a plan has, for `took_time`. Left out are past forms that also start a plan
+/// ("read", "put", "cut", "left luggage", "got to call mum", "planned
+/// maintenance").
+pub(crate) fn told(text: &str, today: NaiveDate, day: bool, time: bool, length: bool) -> bool {
     // What was said may be a plan: "told sam lunch friday 1pm".
     const SAID: &[&str] = &[
         "asked", "decided", "emailed", "messaged", "said", "texted", "told", "wrote",
@@ -381,8 +383,9 @@ pub(crate) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool 
     };
     let done = tells(verb) || verb == "sat" && was_seated(&words, time);
     let planned = arranges(verb) && (day || time) || SAID.contains(&verb) && day && time;
-    (done && !planned || happened(text, &words, day, time))
-        && past_days(text, &words, today).is_empty()
+    let did = done && !planned;
+    (did || happened(text, &words, day, time)) && past_days(text, &words, today).is_empty()
+        || length && (did || took_time(text, &words))
 }
 
 /// Past forms, besides those `tells` knows, that no plan starts with and that
@@ -469,6 +472,13 @@ fn did(word: &str, next: &str) -> bool {
                             && !PLAIN.contains(&word)))
 }
 
+/// "Kept the receipts for sam by friday".
+static DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\b(?:by|due|before|until|till)\s+(?:the\s+|next\s+|this\s+)?(?:(?:mon|tue|wed|thu|fri|sat|sun|tom|tmr|end|eod)|[0-9])",
+    )
+});
+
 /// Whether the first statement of a line tells what happened in a way that
 /// `tells` doesn't read: "rang the plumber", "tom rang at 6pm", "on saturday we
 /// planted bulbs", "lunch with joan was lovely".
@@ -516,12 +526,6 @@ fn happened(text: &str, words: &[(Range<usize>, String)], day: bool, time: bool)
         .filter(|(at, _)| at.end <= end)
         .map(|(at, word)| (at, word.as_str()))
         .collect();
-    // "Kept the receipts for sam by friday".
-    static DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
-        re(
-            r"(?i)\b(?:by|due|before|until|till)\s+(?:the\s+|next\s+|this\s+)?(?:(?:mon|tue|wed|thu|fri|sat|sun|tom|tmr|end|eod)|[0-9])",
-        )
-    });
     // A plan can follow: "joan came up with a plan: dinner friday".
     if (day || time) && text[end..].starts_with(':')
         || day && (text.contains(" - ") || DEADLINE.is_match(text))
@@ -576,6 +580,235 @@ fn happened(text: &str, words: &[(Range<usize>, String)], day: bool, time: bool)
         .take(8)
         .position(|(_, word)| matches!(*word, "was" | "were"))
         .is_some_and(|at| at > 0 && !said[..at].iter().any(|(_, word)| OTHER.contains(word)))
+}
+
+/// Whether `word` tells what was done to a thing: "valve replaced".
+fn finished(word: &str) -> bool {
+    const DONE: &[&str] = &[
+        "adjusted",
+        "aligned",
+        "assembled",
+        "bled",
+        "built",
+        "changed",
+        "cleared",
+        "connected",
+        "descaled",
+        "done",
+        "drained",
+        "filled",
+        "fitted",
+        "flushed",
+        "greased",
+        "hoovered",
+        "inspected",
+        "installed",
+        "ironed",
+        "measured",
+        "mended",
+        "mounted",
+        "mowed",
+        "oiled",
+        "painted",
+        "patched",
+        "plastered",
+        "raked",
+        "rebuilt",
+        "refilled",
+        "refitted",
+        "reinstalled",
+        "removed",
+        "renewed",
+        "repaired",
+        "replaced",
+        "reset",
+        "resealed",
+        "rewired",
+        "sanded",
+        "sealed",
+        "sent",
+        "serviced",
+        "soldered",
+        "swapped",
+        "tested",
+        "tidied",
+        "tightened",
+        "tiled",
+        "topped",
+        "trimmed",
+        "unblocked",
+        "upgraded",
+        "vacuumed",
+        "welded",
+        "wired",
+    ];
+    DONE.contains(&word)
+        || word.ends_with('d') && DONE.iter().any(|done| done.len() >= 7 && near(word, done))
+        || word.ends_with("ed") && tells(word) && !arranges(word)
+}
+
+/// Whether a line with a length and no day or time tells what was done in any
+/// of its statements: "Novak: valve replaced, 1 h", "thermostat dead, fitted
+/// new one, 1.5 h". One that also asks for something stays a plan: "valve
+/// replaced, call Novak 10 min", "get the fan replaced 45 min".
+fn took_time(text: &str, words: &[(Range<usize>, String)]) -> bool {
+    static END: LazyLock<Regex> =
+        LazyLock::new(|| re(r"[,;.!:–—\n](?:[^0-9]|$)|\s-\s|[#@]|(?i)\b(?:and|then|but|so)\b"));
+    // Beside those `to_do` knows. "Invoice 140" and "order 608" are things.
+    const ASKS: &[&str] = &[
+        "add",
+        "adjust",
+        "arrange",
+        "bill",
+        "compare",
+        "describe",
+        "discuss",
+        "document",
+        "draft",
+        "explain",
+        "fit",
+        "follow",
+        "go",
+        "inspect",
+        "install",
+        "invoice",
+        "learn",
+        "list",
+        "log",
+        "look",
+        "note",
+        "photograph",
+        "read",
+        "record",
+        "remember",
+        "remove",
+        "repair",
+        "replace",
+        "report",
+        "return",
+        "review",
+        "schedule",
+        "start",
+        "study",
+        "swap",
+        "talk",
+        "test",
+        "try",
+        "update",
+        "use",
+        "wait",
+        "watch",
+    ];
+    // Said of what isn't done yet, or not known to be.
+    const AHEAD: &[&str] = &[
+        "cannot", "gotta", "must", "need", "needed", "needs", "please", "should", "todo", "want",
+        "wants", "will",
+    ];
+    const OPEN: &[&str] = &[
+        "about", "after", "be", "before", "being", "for", "get", "gets", "getting", "got", "half",
+        "how", "if", "is", "are", "never", "no", "not", "of", "once", "t", "that", "to", "unless",
+        "until", "what", "when", "where", "whether", "which", "who", "why", "without", "yet",
+    ];
+    // Words that start the name of a thing as often: "fitted sheet".
+    const NAMES: &[&str] = &[
+        "built",
+        "connected",
+        "done",
+        "filled",
+        "fitted",
+        "measured",
+        "mounted",
+        "painted",
+        "patched",
+        "sealed",
+        "sent",
+        "tested",
+        "tiled",
+        "topped",
+        "wired",
+        "worked",
+    ];
+    const NEW: &[&str] = &[
+        "new", "old", "one", "both", "all", "two", "three", "another",
+    ];
+    // What can follow "valve replaced", which "submitted work" is not.
+    const GOES_ON: &[&str] = &[
+        "about",
+        "again",
+        "at",
+        "by",
+        "during",
+        "for",
+        "from",
+        "half",
+        "in",
+        "inside",
+        "last",
+        "ok",
+        "okay",
+        "on",
+        "outside",
+        "this",
+        "to",
+        "today",
+        "too",
+        "took",
+        "under",
+        "up",
+        "with",
+        "within",
+        "yesterday",
+    ];
+    if text.ends_with('?')
+        || DEADLINE.is_match(text)
+        || words.iter().any(|(_, word)| AHEAD.contains(&word.as_str()))
+    {
+        return false;
+    }
+    let ends: Vec<usize> = END.find_iter(text).map(|end| end.start()).collect();
+    let mut told = false;
+    for (n, said) in words
+        .chunk_by(|a, b| !ends.iter().any(|end| (a.0.end..=b.0.start).contains(end)))
+        .enumerate()
+    {
+        let said: Vec<&str> = said
+            .iter()
+            .map(|(_, word)| word.as_str())
+            .skip_while(|word| {
+                LEADS.contains(word) && *word != "have" || matches!(*word, "then" | "but")
+            })
+            .collect();
+        let word = |i: usize| said.get(i).copied().unwrap_or("");
+        let number = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
+        let thing = matches!(word(0), "bill" | "invoice" | "order" | "report")
+            && !word(1).is_empty()
+            && word(1).bytes().all(|b| b.is_ascii_digit());
+        let asks = ASKS.contains(&word(0)) || word(0) == "to" || to_do(&said.join(" "));
+        if asks && !thing {
+            return false;
+        }
+        // "Took 45 min", "replaced valve", "fitted new one".
+        told |= matches!(word(0), "took" | "spent")
+            || did(word(0), word(1))
+            || finished(word(0))
+                && (n > 0 && (word(1).is_empty() || number(word(1)))
+                    || GOES_ON.contains(&word(1))
+                    || WHAT.contains(&word(1))
+                    || NEW.contains(&word(1))
+                    || !NAMES.contains(&word(0)) && !word(1).is_empty() && !number(word(1)))
+            // "Kellerman boiler serviced", "valve has been replaced".
+            || (1..said.len()).any(|i| {
+                finished(said[i])
+                    && (word(i + 1).is_empty()
+                        || number(word(i + 1))
+                        || GOES_ON.contains(&word(i + 1)))
+                    && !said[..i].iter().enumerate().any(|(at, before)| {
+                        OPEN.contains(before)
+                            || matches!(*before, "have" | "has") && word(at + 1) != "been"
+                    })
+            });
+    }
+    told
 }
 
 /// Whether "sat" is what someone did ("I sat", "sat through a talk") and
