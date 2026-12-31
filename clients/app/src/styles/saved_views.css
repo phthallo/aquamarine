@@ -32,8 +32,6 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 /* Table */
 .gview-table th button { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; border-radius: var(--radius-sm); }
 .gview-table th button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.gview-table th[aria-sort="ascending"] button::after { content: "↑"; color: var(--ink-3); }
-.gview-table th[aria-sort="descending"] button::after { content: "↓"; color: var(--ink-3); }
 .gview-table td { font-size: var(--text-sm); }
 .gview-table td.num, .gview-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .gview-table tbody tr { cursor: pointer; }
