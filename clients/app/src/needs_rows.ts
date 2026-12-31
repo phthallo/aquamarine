@@ -145,7 +145,7 @@ export function workBy(work: readonly { agent: string; why: string | null }[]) {
 function channelRow({ plans, checks = [] }: ChannelNeed): NeedRow {
   if (!plans) return { title: checks.length > 1 ? workCount(checks) : checks[0]!.title, why: workBy(checks), mark: "client" };
   const agents = new Set(plans.map((p) => p.agent)).size;
-  return { title: plans.length > 1 ? `Approve ${plans.length} plans` : plans[0]!.text, why: agents > 1 ? `${agents} agents are waiting` : `${plans[0]!.agent} is waiting`, mark: "client" };
+  return { title: plans.length > 1 ? `Approve ${plans.length} plans` : plans[0]!.reason, why: agents > 1 ? `${agents} agents are waiting` : `${plans[0]!.agent} is waiting`, mark: "client" };
 }
 
 // The rows of every card that waits, by its key, and of the sets that the

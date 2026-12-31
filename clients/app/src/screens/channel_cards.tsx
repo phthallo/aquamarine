@@ -118,7 +118,7 @@ export function WaitingCard(props: Props) {
   const open = (item: Item) => (props.onThread ? () => props.onThread!(item.thread) : undefined);
   const filled = () => (need && !need.primary ? "outline" : "default");
   const reply = (variant: "default" | "ghost") => (
-    <Show when={!plans && !many() && live()[0]}>{(item) => {
+    <Show when={!many() && live()[0]}>{(item) => {
       const [replying, setReplying] = deck.mark(item()).replying;
       return <Button variant={variant === "default" ? filled() : variant} size="sm" data-key="e" {...off()} aria-expanded={replying()} onClick={() => setReplying(!replying())}>Reply</Button>;
     }}</Show>
@@ -172,8 +172,8 @@ function CardRow(props: {
   const work = () => props.item.work;
   const draft = props.channels.words(props.item.channel, props.item.thread);
   const long = createMemo(() => [...draft[0]().trim()].length > MAX_CHARS);
-  // Words that were typed for work that went stay in sight.
-  const typing = () => !!work() && !props.away && props.replying[0]() && (!props.gone || !!draft[0]().trim());
+  // Words that were typed for a row that went stay in sight.
+  const typing = () => !props.away && props.replying[0]() && (!props.gone || !!draft[0]().trim());
   const [replying, setReplying] = props.replying;
   let box: HTMLTextAreaElement | undefined, button: HTMLButtonElement | undefined;
   const send = async (text: string) => !long() && await props.reply(text.trim());
@@ -190,9 +190,9 @@ function CardRow(props: {
       </Show>
       <div class="card-text">
         <Show when={work()} fallback={<>
-          <p class="card-main" id={id}>{props.item.plan!.text}</p>
+          <p class="card-main" id={id}>{props.item.plan!.reason}</p>
+          <p>{props.item.plan!.text}</p>
           <p>{title(props.many ? `${props.item.agent} in ` : "")}</p>
-          <p>Waits for: {props.item.plan!.reason}</p>
         </>}>{(work) => <>
           <p class="card-main" id={id} hidden={!props.many}>{title()}</p>
           <Show when={work().said}><Said text={work().said} /></Show>
@@ -204,10 +204,10 @@ function CardRow(props: {
         <Show when={!props.gone && !props.away && props.refused()}>{(refused) => (
           <p class="card-refused" role="alert">Not sent. {refused().changes ? `The task changed since ${props.item.plan ? `${props.item.agent} made the plan` : "it was finished"}: ${changeWords(store(), refused().changes!)}.` : refused().why}</p>
         )}</Show>
-        <Show when={props.many && !props.gone && !props.away && (work() || props.refused()?.changes)}>
+        <Show when={props.many && !props.gone && !props.away}>
           <div class="card-actions">
             <Show when={props.refused()?.changes}><Button variant="outline" size="sm" {...props.off} onClick={() => props.anyway()}>{props.item.plan ? "Approve anyway" : "Move to Done anyway"}</Button></Show>
-            <Show when={work()}><Button ref={button} variant="ghost" size="sm" {...props.off} aria-expanded={replying()} aria-describedby={id} onClick={() => setReplying(!replying())}>Reply</Button></Show>
+            <Button ref={button} variant="ghost" size="sm" {...props.off} aria-expanded={replying()} aria-describedby={id} onClick={() => setReplying(!replying())}>Reply</Button>
           </div>
         </Show>
         <Show when={typing()}>
@@ -223,7 +223,7 @@ function CardRow(props: {
 }
 
 // What became of a plan.
-const planOver = ({ answer, state }: Question) => (answer ? `${answer.picked ? "Approved" : "Answered"} by ${answer.name}` : state === "expired" ? "No answer in 7 days" : "This plan no longer waits.");
+const planOver = ({ answer, state }: Question) => (answer ? (answer.picked ? `Approved by ${answer.name}` : "Not approved") : state === "expired" ? "No answer in 7 days" : "This plan no longer waits.");
 
 // What the agent wrote last, cut after some lines until More.
 function Said(props: { text: string }) {
@@ -257,14 +257,25 @@ export function PlanView(props: { store: Store; channels: Channels; plan: Questi
   const plan = () => props.plan;
   const waits = () => plan().state === "waiting";
   const over = () => (waits() ? null : planOver(plan()));
+  const refused = () => { const { answer } = plan(); return answer && !answer.picked ? answer : null; };
+  // Typed words go back to the card's box, not to the thread's.
+  const undo = () => attempt(() => props.channels.undoAnswer(plan(), (now, words) => {
+    if (!words || now.state !== "waiting") return;
+    const item = planItem(now), [draft, write] = props.channels.words(item.channel, item.thread);
+    if (!untrack(draft).trim()) write(words);
+    const deck = deckOf(props.store, props.channels, "plans", item.channel), done = untrack(deck.done[0]);
+    deck.mark(item).replying[1](true);
+    // The chat's line about the reply says nothing true any more.
+    if (done && !untrack(done.undoes)) deck.done[1](null);
+  }));
   return (
     <Show when={props.inThread && waits()} fallback={
       <div class="message-text prose as-text plan-text">
         <p>{plan().text}</p>
         <p>Waits for: {plan().reason}</p>
-        <Show when={props.inThread && over()}>{(over) => (
-          <div class="card-done"><span>{over()}</span>
-            <Show when={plan().undo}><Button variant="link" size="sm" disabled={store().offline} title={store().offline ? "Needs a connection" : undefined} onClick={() => void attempt(() => props.channels.undoAnswer(plan()))}>Undo</Button></Show>
+        <Show when={(props.inThread || refused()) && over()}>{(over) => (
+          <div class="card-done"><span>{over()}<Show when={refused()}>{(answer) => <>. {answer().name}: {answer().text}</>}</Show></span>
+            <Show when={plan().undo}><Button variant="link" size="sm" disabled={store().offline} title={store().offline ? "Needs a connection" : undefined} onClick={() => void undo()}>Undo</Button></Show>
           </div>
         )}</Show>
       </div>

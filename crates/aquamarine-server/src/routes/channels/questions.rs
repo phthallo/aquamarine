@@ -65,6 +65,9 @@ const ASKED_FIRST: &str = "The agent that gave you this task gets the question f
      your next channel or claim call, or with channel_wait. No answer is not a yes.";
 /// The one choice of a plan, beside the whole plan.
 const APPROVED: &str = "Approved for this step only";
+/// Goes with any other answer to a plan, for each agent that gets it.
+pub(super) const NOT_APPROVED: &str = "The person did not approve the plan. Its agent leaves the \
+     step out, and posts a new plan or asks before it does that work.";
 const NOT_YOURS: &str = "Nothing was withdrawn. You have no waiting question with this id.";
 const UNREADABLE: &str = "Nothing was asked. You may not read channels, so the answer could not \
      reach you. Ask the member to let you read tasks.";
