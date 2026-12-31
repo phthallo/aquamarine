@@ -28,6 +28,7 @@ import { needsWords } from "../needs_words";
 import { talkCards } from "../one_place";
 import { tip } from "../ui/tip";
 import { Button } from "../ui/button";
+import { CheckButton } from "../ui/check-button";
 import { EmptyState } from "../ui/empty-state";
 import { RoutineIcon } from "./routine_icon";
 import { DraftNotice } from "./tasks";
@@ -634,7 +635,8 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   const free = createOpenRow(() => `${store().accountId} ${today()}`, (open) => {
     const gap = gaps().find((g) => g.until === open);
     const items = open === LEFT ? [...left(), ...routinesIn()] : gap ? [...gap.tasks, ...routinesIn(gap)] : [];
-    return [String(earlierOpen()), ...rest().map((r) => "task" in r ? r.kind + r.task.id : r.kind === "event" ? r.event.id : r.kind === "routine" ? r.routine.id : r.kind === "free" ? r.until : r.kind), ...items.map((i) => i.id)];
+    const past = earlierOpen() ? split().earlier.map((r) => "task" in r ? r.kind + r.task.id : "") : [];
+    return [String(earlierOpen()), ...past, ...rest().map((r) => "task" in r ? r.kind + r.task.id : r.kind === "event" ? r.event.id : r.kind === "routine" ? r.routine.id : r.kind === "free" ? r.until : r.kind), ...items.map((i) => i.id)];
   });
 
   return (
@@ -655,7 +657,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           <>
             <li class="tl-row tl-earlier"><time>{clock(row.at, tf(), tz())}</time><i />
               <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier, progress())}</button></li>
-            <Show when={earlierOpen()}><For each={split().earlier}>{(r) => <PlainRow store={props.store} nav={props.nav} row={r} />}</For></Show>
+            <Show when={earlierOpen()}><For each={split().earlier}>{(r) => <PlainRow store={props.store} nav={props.nav} row={r} check />}</For></Show>
           </>
         ) : row.kind === "band" ? (
           <li class="tl-row tl-band" data-band={bandOf().get(row)}><time>{clock(row.at, tf(), tz())}</time><i />
@@ -751,7 +753,7 @@ function earlierLabel(rows: Row[], progress: { done: number; total: number }) {
   const parts = [
     n("done") && `${progress.done} of ${progress.total} done`,
     n("event") && `${n("event")} ${n("event") === 1 ? "event" : "events"}`,
-    n("task") && `${n("task")} ${n("task") === 1 ? "task" : "tasks"}`
+    n("task") && `${n("task")} not done`
   ].filter(Boolean);
   return `Earlier, ${parts.join(", ")}`;
 }
@@ -774,8 +776,8 @@ export function openEvent(store: Store, nav: Nav, e: CalendarEvent) {
 }
 
 // A done, planned or event row of today or a later day. `running`: an event that
-// goes on now has the size of the Now row.
-export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: string | undefined; running?: boolean }) {
+// goes on now has the size of the Now row. `check`: a planned task has its tick.
+export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: string | undefined; running?: boolean; check?: boolean }) {
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const time = () => clock(props.row.at, store().timeFormat, tz());
@@ -788,7 +790,8 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: strin
           <SourceLine store={props.store} source={r().task.source} open /></li>
       )}</Match>
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
-        <li class="tl-row planned" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
+        <li class="tl-row planned" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time>
+          <Show when={props.check} fallback={<i />}><CheckButton done={false} label={r().task.title} onCheck={() => void finishTask(props.store, r().task.id)} /></Show>
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
           <small>{lengthAndBlockers(store(), r().task, r().minutes)}</small>
           <SourceLine store={props.store} source={r().task.source} open />

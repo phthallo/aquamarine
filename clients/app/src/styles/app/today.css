@@ -130,6 +130,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot-first { margin-bottom: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
 .tl-slots > .tl-meta { padding: 6px 8px; }
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
+.tl-slot-at:first-child { margin-top: 0; border-top: 0; }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
 /* Today in one column in a short tile (`data-low`): the note is one line, its write box, so the timeline keeps the
    room. While the box has focus the latest lines and replies show above it.
@@ -187,7 +188,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.tl-free, .ai-pending, .tl-earlier, .done, .now)) { display: none; }
   .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
   .tl-main > .tl > .tl-quiet:not(.tl-free) > .tl-gap { grid-column: 2; }
-  .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
+  .tl-main > .tl > .tl-row > :is(i, small, .check-btn) { display: none; }
   .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
   .tl-main > .tl > .tl-row > .task-source { grid-column: 2 / -1; }
   .tl-main .tl-now { padding: 10px 12px; }
