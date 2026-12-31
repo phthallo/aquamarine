@@ -11,6 +11,7 @@ import { TIME_PASSED, changeTime, eventTimes, timePassed } from "../event_times"
 import { TimePassed } from "~/ui/proposal-row";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { createPlace, holderOf, LAST, PlaceProvider, ROW } from "../one_place";
+import "../styles/later/calendar_screen.css";
 import "../styles/calendar_proposals.css";
 import { KIND_NAMES, pointSource } from "../point_context";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";

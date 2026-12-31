@@ -9,7 +9,6 @@
    dot is over them. */
 .week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); pointer-events: none; }
 .week .now::before { content: ""; position: absolute; z-index: calc(var(--z-raised) + 1); left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
-.week .allday button.block { width: 100%; }
 /* An event is tinted in its colour (blue when it has none) and its text is
    that colour mixed toward the ink, which keeps the time over 4.5:1 on the
    tint in both themes, hovered too; a task is outlined in its colour and has a tick. */
@@ -19,7 +18,6 @@
 :is(.week, .allday-list) .block.task { background: var(--surface-2); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--ink-3)) 55%, var(--bg)); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { :is(.week, .allday-list) .block.task:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); } }
 :is(.week, .allday-list) .block.task .check-btn:not(.on) { border-color: color-mix(in srgb, var(--c, var(--ink-3)) 80%, var(--bg)); }
-.block .feed-mark { display: inline; margin-right: 3px; vertical-align: -1px; opacity: 0.7; }
 /* Too short for two lines: the time follows the title on one line. */
 .week .block.short { display: flex; align-items: center; gap: 4px; padding-block: 0; line-height: 1.2; }
 .week .block.short .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -54,10 +52,6 @@
 .week .block.ai-struck, .week .block.ai-struck:hover { background: color-mix(in srgb, var(--c, var(--hue-event)) 9%, var(--bg)); color: var(--ink-3); }
 .week .block.ai-struck .t { opacity: 1; }
 .week .block.ai-struck .n, .allday .block.ai-struck { text-decoration: line-through; }
-.plan-bar { flex: none; display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; }
-.plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.plan-count { flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.plan-count .link svg { vertical-align: -1px; }
 /* The Autoplan sheet's fold (autoplan.tsx LeftForLater): quiet text under a
    line, the rows indented under its label. */
 .autoplan-sheet > .left-for-later { border-top: 1px solid var(--line); padding-top: 10px; }
