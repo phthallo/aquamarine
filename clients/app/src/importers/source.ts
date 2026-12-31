@@ -16,10 +16,10 @@ export async function readSource(files: File[]): Promise<Source> {
   const out: SourceFile[] = [];
   const rejected: Source["rejected"] = [];
   let count = 0;
-  const add = (path: string, bytes: Uint8Array) => {
+  const add = (path: string, bytes: Uint8Array, loose = false) => {
     const clean = path.normalize("NFC").replace(/\\/g, "/").replace(/^\/+/, "");
     if (!clean || clean.endsWith("/") || HIDDEN.test(clean)) return;
-    out.push({ path: clean, bytes });
+    out.push({ path: clean, bytes, ...(loose && { loose }) });
   };
   const unzip = (bytes: Uint8Array, depth: number) => {
     let entries: Record<string, Uint8Array>;
@@ -44,7 +44,10 @@ export async function readSource(files: File[]): Promise<Source> {
     if (file.size > MAX_FILE_BYTES && !file.name.toLowerCase().endsWith(".zip")) { rejected.push({ path: file.name, reason: "too-large" }); continue; }
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (file.name.toLowerCase().endsWith(".zip")) unzip(bytes, 0);
-    else add((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name, bytes);
+    else {
+      const path = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      add(path || file.name, bytes, !path);
+    }
   }
   out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return { files: out, rejected };

@@ -36,7 +36,7 @@ export async function applyPlan(store: Store, plan: ChangeSetPlan, ticked: strin
   if (notes.length && plan.attachments.length) {
     const { placed, added, failed } = await store.importFiles(plan.attachments);
     done.files = { added, failed };
-    for (const note of notes) note.body = renameLinks(note.body, note.note.path, placed);
+    for (const note of notes) note.body = renameLinks(note.body, note.note.path, placed, note.note.links);
   }
   const folders = foldersFor(plan, keep);
   const idOf = (parent: Parent): string | null => {

@@ -7,9 +7,18 @@ import type { SavedView } from "../views/generic/types";
 
 // A file of the export, out of its zip. `path` is NFC, with "/" between
 // folders.
-export interface SourceFile { path: string; bytes: Uint8Array }
+// `loose`: chosen as a single file, so the folder it was in isn't known.
+export interface SourceFile { path: string; bytes: Uint8Array; loose?: boolean }
 
-export type RejectReason = "too-large" | "not-text" | "no-title" | "not-json" | "trashed" | "canceled";
+// A Markdown link in a note's body to the file `path` of the import, written
+// as `before`, the file's name in the workspace, `after`.
+export interface FileLink { from: number; to: number; path: string; before: string; after: string }
+
+// A picture a note names that the import doesn't have. `byName`: an
+// `![[embed]]`, which a file of that name in the workspace also fills.
+export interface MissingPicture { path: string; byName?: boolean }
+
+export type RejectReason = "too-large" | "not-text" | "no-title" | "not-json" | "trashed" | "canceled" | "not-found";
 
 export interface Rejected { path: string; reason: RejectReason }
 
@@ -29,6 +38,8 @@ export interface PlannedNote {
   icon?: string | null;
   // A canvas: `body` is a JSON Canvas file.
   canvas?: boolean;
+  links?: FileLink[];
+  missing?: MissingPicture[];
 }
 
 export interface PlannedProject { key: string; name: string }

@@ -3380,7 +3380,7 @@ describe("end-to-end encrypted note bodies", () => {
     // encoders here answer another realm's.
     const u8 = (s: string) => new Uint8Array(Buffer.from(s));
     const zip = zipSync({
-      "Trip plans/Oslo stay.md": u8("Fjords with [[Diary]]"),
+      "Trip plans/Oslo stay.md": u8("Fjords with [[Diary]] ![Pier](photo.png)"),
       "Diary.md": u8("new text"),
       ".obsidian/workspace.md": u8("hidden text"),
       "Trip plans/photo.png": u8("png")
@@ -3393,6 +3393,7 @@ describe("end-to-end encrypted note bodies", () => {
       expect(await importAll(store, [new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 2, skipped: 0, files: 1 });
       const oslo = store.pageByTitle("Oslo stay")!;
       expect(store.pages.get(oslo.parent_id!)).toMatchObject({ title: "Trip plans", kind: "folder" });
+      expect(oslo.body).toBe("Fjords with [[Diary]] ![[photo.png|Pier]]");
       // Diary has other text, so it stays and the file comes in as a copy.
       expect(store.pages.get(id)!.body).toBe("old text");
       expect(store.pageByTitle("Diary (imported)")?.body).toBe("new text");

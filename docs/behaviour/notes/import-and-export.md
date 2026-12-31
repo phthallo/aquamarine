@@ -40,7 +40,7 @@ stateDiagram-v2
 
 The user presses a button on the "Data" tab. A plain click acts at once.
 
-Export asks the server for the file, except the Markdown zip of an encrypted workspace, which this device builds. Import opens the system file chooser. It accepts `.zip`, `.md`, `.json` and `.txt` files and several at once.
+Export asks the server for the file, except the Markdown zip of an encrypted workspace, which this device builds. Import opens the system file chooser. It accepts `.zip`, `.md`, `.json` and `.txt` files and pictures, and several at once.
 
 ### Which app the files come from
 
@@ -52,7 +52,11 @@ This device unzips what was chosen (and zips inside the zip, one level deep, as 
 | Google Keep | Takeout `Keep/*.json` notes | Notes in a "Keep" folder, archived ones in "Keep › Archive". Lists become checkboxes, labels tags, and the created day and pinned state frontmatter. A note with no title takes its first line. Trashed notes are skipped. Attachments are imported. |
 | Logseq | A `logseq/config.edn`, or `pages/` and `journals/` with outline Markdown | Pages in a "Logseq" folder, with namespaces (`a/b`, `a___b.md`) as folders under it. Journals become daily notes ("2024-01-15" in the daily notes folder). `title::`, `tags::` and `alias::` become frontmatter; block properties such as `id::` and `collapsed::` are dropped. Block references and embeds become the block's text. TODO, DOING, NOW, LATER and WAITING become `[ ]`, and DONE and CANCELED become `[x]`. Assets are imported. |
 | Notion | File names ending in Notion's 32-character id | Notes titled by their first heading, with subpages in a folder named after their page. Links between pages become wikilinks; images and files in the export are imported. A database's rows become notes in a folder named after it, their property lines frontmatter. |
-| Markdown (Obsidian and others) | Any `.md` file | One note per file, titled by its file name, with folders as folder pages and the body as written. Other files are imported as attachments. |
+| Markdown (Obsidian and others) | Any `.md` file | One note per file, titled by its file name, with folders as folder pages and the body as written, but for [links to files of the import](#file-links). Other files are imported as attachments. |
+
+<a id="file-links"></a>**Pictures and files in Markdown.** A picture `![fox](pictures/fox.png)` whose file is in the import becomes the embed `![[fox.png|fox]]`, and a link to an attached file `[[brief.pdf|the brief]]`. The path is read from the note's own folder, then from the root of the import (or the one folder that holds everything), with "../", "./", percent codes, `<angle brackets>`, a title after it, and letter case that differs. Two pictures of one name in two folders each go to their own note. Web and `data:` addresses, links in code and in frontmatter, links to notes and canvases, and links whose file is not in the import stay as written. Pictures chosen beside `.md` files are found by their name, as the browser doesn't tell their folder; when the notes name two folders for that name, none is taken.
+
+A picture that a note names and that is neither in the import nor, for an `![[embed]]`, in the workspace counts as skipped, with the reason "not found".
 
 Files over 2 MB, files that are neither UTF-8 nor UTF-16 text, notes with no title and the skipped cases above are listed under "Show skipped" with their reason. Hidden paths (any segment starting with ".", such as `.obsidian/`) and `__MACOSX/` are passed over. File names are compared in their composed Unicode form, so a zip made on macOS matches. A zip of more than 5000 entries is refused whole with "The archive has more than 5000 files.", and a single file over 100 MB is skipped. If no importer reads the files, a note says "No notes or tasks found in those files.". If a file named ".zip" is not an archive, an error note says "That file is not a zip archive.".
 
@@ -61,7 +65,7 @@ Files over 2 MB, files that are neither UTF-8 nor UTF-16 text, notes with no tit
 Before the dialog opens, the device reads the workspace again (an encrypted workspace first waits until this device has opened its notes) and matches each row:
 
 - **Folders** match a folder or note of the same name, ignoring case, under the same parent. A folder inside a note is made as a note, since a folder cannot sit in a note.
-- **Notes** match a note of the same title, ignoring case, in the same place. A note with the same text adds nothing and is counted as "already here". One with other text comes in as "<title> (imported)", then "(imported 2)" and so on, unless one of those already holds the same text. If the export holds two notes with one title, both come in, the second as the copy.
+- **Notes** match a note of the same title, ignoring case, in the same place. A note with the same text adds nothing and is counted as "already here", also when an earlier import wrote its links by the names its files got. One with other text comes in as "<title> (imported)", then "(imported 2)" and so on, unless one of those already holds the same text. If the export holds two notes with one title, both come in, the second as the copy.
 - **Projects** match an active project of the same name, and **routines** an active routine of the same name. **Tasks** match an open task of the same title in the same project. A match adds nothing.
 - Titles and folder names are cut to 200 characters.
 
@@ -75,7 +79,7 @@ The dialog lists one row per note, project, task, routine and workflow, and ever
 
 Pressing the button writes the ticked rows in this order:
 
-1. Attachments. A file whose name and bytes exist already is not uploaded again. A file whose name is taken by other bytes gets the next free name, and only the links to it in the imported notes are changed.
+1. Attachments. A file whose name and bytes exist already is not uploaded again. A file whose name is taken by other bytes gets the next free name, or the one that an earlier import gave it, and only the links to it in the imported notes are changed.
 2. Folders and notes, outer ones first, with `POST /pages/batch`. Where notes are end-to-end encrypted, this device seals them first.
 3. Projects, tasks with their subtasks, and routines, through the usual writes and the outbox.
 
@@ -159,6 +163,6 @@ After any of these the user is on the same screen. The button is back to its nor
 
 - **Not confirmed.** Any role limit on import or export; whether the web app shows "Saved <name>" when the user cancels the browser's download.
 - **Product call.** Whether there should be a JSON import, progress for long imports, and importers for Roam, Evernote or Apple Notes.
-- Kept tests: `clients/app/test/importers.test.ts` "keeps on Undo %s a task that another device gave a subtask, with its steps and project"; it also reads a synthetic export from each app (duplicate titles, missing dates, nested pages, nested zips, UTF-16, macOS file names, files that are not text). `clients/app/test/settings_sections.test.tsx` "shows an import as one change set, writes only the ticked notes and undoes them together" covers the dialog. `clients/app/test/extensions.test.tsx` "imports a vault on this device and sends its notes only as ciphertext", "keeps the batches written before a refused one, says how many, and imports the rest on a retry" and "does not import notes twice when a written batch's answer was lost" cover the encrypted path, and `markdown_export.test.ts` covers attachment renames. The contract cases `pages/batch-plain` and `pages/batch-sealed` in `crates/aquamarine-contract/tests/cases/pages.rs`, with unit tests in `crates/aquamarine-server/src/routes/pages/batch.rs`, cover the batch; `settings/export`, `settings/export-vault-zip` and `settings/export-zip-refuses-sealed-pages` cover export. No kept test covers the save dialog or the 5000-entry limit.
+- Kept tests: `clients/app/test/importers.test.ts` "keeps on Undo %s a task that another device gave a subtask, with its steps and project"; it also reads a synthetic export from each app (duplicate titles, missing dates, nested pages, nested zips, UTF-16, macOS file names, files that are not text). There, "shows each note its own picture from the import, on a second import too, and leaves other links as written" and "finds a picture chosen beside single notes by its name, but not one that two folders have" cover the pictures. `clients/app/test/settings_sections.test.tsx` "shows an import as one change set, writes only the ticked notes and undoes them together" covers the dialog. `clients/app/test/extensions.test.tsx` "imports a vault on this device and sends its notes only as ciphertext", "keeps the batches written before a refused one, says how many, and imports the rest on a retry" and "does not import notes twice when a written batch's answer was lost" cover the encrypted path, and `markdown_export.test.ts` covers attachment renames. The contract cases `pages/batch-plain` and `pages/batch-sealed` in `crates/aquamarine-contract/tests/cases/pages.rs`, with unit tests in `crates/aquamarine-server/src/routes/pages/batch.rs`, cover the batch; `settings/export`, `settings/export-vault-zip` and `settings/export-zip-refuses-sealed-pages` cover export. No kept test covers the save dialog or the 5000-entry limit.
 
 Verified against the `wp/4.2-templates-import` branch.

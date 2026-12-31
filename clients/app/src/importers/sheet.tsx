@@ -22,7 +22,8 @@ const REASON: Record<RejectReason, string> = {
   "no-title": "no title",
   "not-json": "not JSON",
   trashed: "in the trash",
-  canceled: "canceled"
+  canceled: "canceled",
+  "not-found": "not found"
 };
 
 export interface ReviewOptions {
