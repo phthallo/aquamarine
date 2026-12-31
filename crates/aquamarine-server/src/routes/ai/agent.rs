@@ -72,7 +72,7 @@ use crate::queue::{self, Failure, GaveUp, Job, boxed};
 use crate::routes::channels::own;
 use crate::routes::identity::{PROJECT_SHOWN, kept_id, standing};
 use crate::routes::tasks::Ws;
-use crate::routes::web_read::{CUT_NOTE, marked_untrusted};
+use crate::routes::web_read::marked_untrusted;
 use crate::routes::{about, goal_keeper, journal_runs, needs, workflow_keys, workflows};
 use crate::{ApiError, encryption, jobs, time};
 
@@ -5247,7 +5247,12 @@ async fn handle(
         return Ok(result(&call.id, answer.to_string(), false));
     }
     if !tool.write && !asks_first {
+        let mut page = None;
         if tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
+            page = opened_as(tools, &input);
+            if page.as_ref().is_some_and(|page| seen.opened.contains(page)) {
+                return Ok(result(&call.id, ALREADY_OPEN, true));
+            }
             if seen.fetches >= MAX_FETCHES {
                 return Ok(result(&call.id, FETCH_LIMIT, true));
             }
@@ -5300,7 +5305,15 @@ async fn handle(
                 json!({ "source": read.source, "text": read.text, "header": read.header });
             return Ok(answer);
         }
-        let (mut text, error) = tools.call(reader, ws, tool, &input).await?;
+        let mut told = String::new();
+        let (mut text, error) = match tools.open(tool, &input).await? {
+            Some(Ok(page)) => {
+                told = page.told;
+                (page.text, false)
+            }
+            Some(Err(why)) => (why, true),
+            None => tools.call(reader, ws, tool, &input).await?,
+        };
         let conn = &mut *pool.acquire().await?;
         if !error && tool.server.is_none() && tool.name == "notes_get" {
             seen.notes.read(&input);
@@ -5319,6 +5332,7 @@ async fn handle(
         }
         if !error && tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
             seen.fetched = true;
+            seen.opened.extend(page);
             sqlx::query(
                 "UPDATE ai_runs SET context = context || jsonb_build_object($2::text, true) \
                  WHERE id = $1",
@@ -5359,8 +5373,8 @@ async fn handle(
                 None => written_by(conn, run).await?.latest(),
             };
             answer["quarantine"]["asked"] = json!(asked);
-            if text.ends_with(CUT_NOTE) {
-                answer["quarantine"]["header"] = json!(CUT_NOTE);
+            if !told.is_empty() {
+                answer["quarantine"]["header"] = json!(told);
             }
         }
         return Ok(answer);
@@ -7686,6 +7700,9 @@ struct Seen {
     /// How many `draw` calls of each kind were refused.
     draws_refused: HashMap<String, usize>,
     fetches: usize,
+    /// The person's links that the run has read, each with how
+    /// ([`opened_as`]), so that a link written five times is requested once.
+    opened: HashSet<(String, String)>,
     /// A `web_fetch` answered a page's text.
     fetched: bool,
     /// A keyed or device run's use of what its permissions allow after
@@ -7876,6 +7893,16 @@ const FETCH_WAIT_REASON: &str = "This change waits for you because the AI read a
 /// Why an update waits in a run that saves at once, when a list loses an item.
 const DROPS_WAIT_REASON: &str =
     "This change waits for you because it removes something from a list.";
+
+/// The person's link that a `web_fetch` opens, and how it is read. `None` for
+/// a workflow's, which may look at a page again.
+fn opened_as(tools: &Toolbox, input: &Value) -> Option<(String, String)> {
+    tools.asked()?;
+    let sent = |key: &str| input.get(key).map(params::to_s).unwrap_or_default();
+    Some((tools.page_of(&sent("url"))?, sent("as")))
+}
+
+const ALREADY_OPEN: &str = "You have opened this page already. Use the notes on it above.";
 
 /// The context keys for how many `web_fetch` calls a run made, and for that
 /// one of them read a page.
