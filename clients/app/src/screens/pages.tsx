@@ -38,7 +38,7 @@ import { WidgetMenu } from "./widgets";
 import { einkOn, onDisplayChange } from "../eink";
 import { properties, setProperties, outline, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
 import { render } from "../markdown_render";
-import { listBlocks, listsAs, listText } from "../live_list";
+import { LIST_MARK, listBlocks, listText, markedLists } from "../live_list";
 import type { ListHost } from "./live_list";
 import type { DrawComposer } from "../editor/list_composer";
 import { aiNoteKind, namedIn, suggestSource } from "./note_suggestions";
@@ -1419,10 +1419,6 @@ function composerDrawer(host: ListHost): DrawComposer {
     return () => { gone = true; remove(); };
   };
 }
-
-// The type that marks a live list in drawn text. No note can hold it.
-const LIST_MARK = `live-list-${crypto.randomUUID()}`;
-const markedLists = (body: string) => listsAs(body, (at) => `${LIST_MARK}-${at}`);
 
 const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismissed: "Dismissed", auto: "Added automatically", kept: "Kept", undone: "Undone", confirmed: "Value confirmed", typed: "Value changed" };
 

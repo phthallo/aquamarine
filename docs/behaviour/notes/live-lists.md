@@ -62,4 +62,4 @@ An arrow key selects the list, Enter goes to its first box or button, Tab goes o
 - **Publishing.** The whole list is left out of a published page ([publishing](publishing.md#live-lists)).
 - **Extensions.** Two lists of one collection share a read.
 - **AI and MCP.** They read the text above. `notes_get` says that the app fills in the rows.
-- **Export.** Markdown keeps the filter.
+- **Export.** Markdown keeps the filter. Print, PDF and HTML have the heading and the rows as they are now, up to 200, with nothing to press, and a list without rows says why.
