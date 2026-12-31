@@ -96,7 +96,7 @@ export class DesktopSpeech {
 
 // What the model takes on the disk, or none.
 export async function modelSize() {
-  const { size } = await status()
-  return size ? `${Math.ceil(size / 2 ** 20)} MB` : undefined
+  const { supported, size } = await status()
+  return supported && size ? `${Math.ceil(size / 2 ** 20)} MB` : undefined
 }
 export const removeModel = () => invoke("speech_remove")

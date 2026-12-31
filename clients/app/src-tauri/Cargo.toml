@@ -56,7 +56,7 @@ gtk = "0.18"
 # The same as wry's, for the webview's settings (src/microphone.rs).
 webkit2gtk = "2.0"
 # Speech to text (src/speech): the microphone and whisper.cpp, which
-# .cargo/config.toml builds for older processors too.
+# .cargo/config.toml builds for processors with AVX2.
 alsa = "=0.11.0"
 whisper-rs = "=0.16.0"
 
