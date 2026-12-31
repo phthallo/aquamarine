@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp } from "lucide-solid";
 import type { ViewOption } from "~/ui/view-picker";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
-import { EmptyState } from "~/ui/empty-state";
+import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { atMost, useBox, type TileSize } from "~/ui/responsive";
 import { draggable, dropTarget, type Payload } from "../../dnd";
 import { addDays } from "../../calendar";
@@ -12,7 +12,7 @@ import { MoreRows } from "../task_views";
 import { LoadState } from "../../screens/load_state";
 import { OWN_FIELDS } from "./fields";
 import { dayField, layoutOf } from "./layout";
-import { VIEW_NONE, groupItems } from "./model.js";
+import { VIEW_NONE, groupItems, valueText } from "./model.js";
 import { chartRows, dated, dayOfValue, itemsByDay, sortItems } from "./view_items";
 import { KIND_ICONS } from "./kinds";
 import { EVENT_DAYS, type Source } from "./sources";
@@ -46,6 +46,8 @@ export interface RecordViewProps {
   size: TileSize;
   // The view's filter leaves items out.
   filtered?: boolean | undefined;
+  // The words a search field over the view narrows it to.
+  words?: string | undefined;
   // Drawn in a widget, where Today is a quiet button.
   widget?: boolean | undefined;
   // The first day the calendar's month or the timeline's weeks start from.
@@ -67,10 +69,18 @@ export function fieldOf(source: Source, id: string | undefined): ViewField | und
 export const daysOfEvents = (view: SavedView) => view.kind === "custom" && view.source.kind === "events" && layoutOf(view, OWN_FIELDS.events).arrange === "days";
 
 export function RecordView(props: RecordViewProps) {
+  const found = createMemo(() => {
+    const words = props.words?.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words?.length) return props.source.items();
+    return props.source.items().filter((item) => {
+      const text = [item.title, ...props.source.fields.map((f) => valueText(f, valueOf(item, f.id)))].join("\n").toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  });
   const items = createMemo(() => {
     const sort = props.view.sort;
     const field = fieldOf(props.source, sort?.field);
-    return field ? sortItems(props.source.items(), field, valueOf, !!sort?.desc) : props.source.items();
+    return field ? sortItems(found(), field, valueOf, !!sort?.desc) : found();
   });
   const body = (): JSX.Element => {
     switch (props.view.kind) {
@@ -86,8 +96,12 @@ export function RecordView(props: RecordViewProps) {
   return (
     <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={props.source.missing()!} />}>
       <Show when={props.source.failed?.error()}>{(error) => <LoadState error={error()} retry={props.source.failed!.retry} />}</Show>
-      <Show when={items().length || props.source.loading() || props.source.failed?.error() || ["calendar", "timeline"].includes(props.view.kind) || daysOfEvents(props.view)} fallback={<EmptyState size="line" title={props.filtered ? "Nothing matches these filters" : `No ${props.source.name.toLowerCase()}`} />}>
-        <div class="view gview" data-kind={props.view.kind} data-size={props.size}>{body()}</div>
+      <Show when={items().length || props.source.loading() || props.source.failed?.error() || ["calendar", "timeline"].includes(props.view.kind) || daysOfEvents(props.view)} fallback={
+        <Show when={!props.words?.trim()} fallback={<NothingMatches words={props.words} filters={props.filtered} />}>
+          <EmptyState size="line" title={props.filtered ? "Nothing matches these filters" : props.source.empty ?? `No ${props.source.name.toLowerCase()}`} />
+        </Show>
+      }>
+        <div class="view gview" data-kind={props.view.kind} data-size={props.size} data-own={props.source.titleLabel ? "" : undefined}>{body()}</div>
       </Show>
     </Show>
   );
@@ -127,17 +141,18 @@ function Table(props: Drawn) {
       </Show>
     </th>
   );
+  const cell = (item: ViewItem, f: ViewField) => <FieldValue cell field={f} value={valueOf(item, f.id)} tagColors={props.tagColors} today={props.today} />;
   return (
     <div class="gview-scroll">
       <table class="gview-table">
-        <thead><tr>{head("title", "Title")}<For each={columns()}>{(f) => head(f.id, f.label)}</For></tr></thead>
+        <thead><tr>{head("title", props.source.titleLabel ?? "Title")}<For each={columns()}>{(f) => head(f.id, f.label)}</For></tr></thead>
         <tbody>
           <Paged items={props.items}>{(item) => (
             <tr class={item.done ? "done" : ""} onClick={() => props.source.open(item)}>
               <th scope="row"><button type="button" class="gview-open" onClick={(e) => { e.stopPropagation(); props.source.open(item); }}>{item.title}</button></th>
               <For each={columns()}>{(f) => (
                 <td class={f.type === "number" ? "num" : ""}>
-                  <FieldValue cell field={f} value={valueOf(item, f.id)} tagColors={props.tagColors} today={props.today} />
+                  <Show when={props.source.titleLabel} fallback={cell(item, f)}><div class="gview-cell">{cell(item, f)}</div></Show>
                 </td>
               )}</For>
             </tr>

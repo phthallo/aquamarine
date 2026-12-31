@@ -1,0 +1,15 @@
+/* The page of a collection made without an extension (screens/own_collection.tsx)
+   and of its records (screens/own_record.tsx). */
+.own-collection .collections-search { margin-bottom: 16px; }
+
+.own-record { max-width: var(--reading-max); }
+.own-record textarea { min-height: var(--btn-h); max-height: 40vh; padding-block: calc((var(--btn-h) - 1lh) / 2); resize: none; }
+.own-record .own-person { display: flex; align-items: flex-start; gap: 8px; }
+.own-record .own-person > .pick { flex: 1; min-width: 0; }
+/* The kit's date field, which stands beside an icon in a sheet. */
+.own-record .erow { display: block; }
+.own-record .when-date { min-width: 12em; min-height: var(--btn-h); background-color: var(--field-fill); }
+.own-record .own-check { flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 8px; }
+.own-record .own-late { font-size: var(--text-sm); font-weight: 600; }
+.own-head { flex-wrap: nowrap; }
+.own-head h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; min-width: 0; }

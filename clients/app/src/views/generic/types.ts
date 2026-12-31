@@ -9,6 +9,8 @@ export interface ViewField {
   label: string;
   type: FieldType;
   options?: { value: string; label: string }[];
+  // A date by which something is due: one that has passed is late.
+  due?: boolean;
 }
 
 // One task, note, event or extension record as a view draws it.

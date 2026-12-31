@@ -15,7 +15,7 @@ const FORMS = [{ id: "text", label: "Text" }, { id: "bar", label: "Bar" }];
 
 // A layout's parts in Display, in order: each moves up and down and can be
 // removed, and pressing its name shows its own settings.
-export function LayoutParts(props: { parts: Part[]; fields: ViewField[]; shape: "wide" | "square" | "tall"; onChange: (parts: Part[]) => void }) {
+export function LayoutParts(props: { parts: Part[]; fields: ViewField[]; title?: string | undefined; shape: "wide" | "square" | "tall"; onChange: (parts: Part[]) => void }) {
   let list!: HTMLDivElement;
   let add: HTMLButtonElement | undefined;
   const flat = createMemo(() => flatParts(props.parts));
@@ -24,7 +24,7 @@ export function LayoutParts(props: { parts: Part[]; fields: ViewField[]; shape: 
   const patch = (at: number, change: Partial<FlatPart>) => save(flat().map((p, i) => (i === at ? { ...p, ...change } as FlatPart : p)));
   const field = (p: FlatPart) => (p.part === "title" ? undefined : props.fields.find((f) => f.id === p.field));
   // A field that is gone keeps its row, to remove it.
-  const name = (p: FlatPart) => (p.part === "title" ? "Title" : field(p)?.label ?? humanize(p.field));
+  const name = (p: FlatPart) => (p.part === "title" ? props.title ?? "Title" : field(p)?.label ?? humanize(p.field));
   const buttons = (kind: string) => [...list.querySelectorAll<HTMLButtonElement>(`[data-do="${kind}"]`)];
   const move = (at: number, by: 1 | -1) => {
     const next = [...flat()];
@@ -48,7 +48,7 @@ export function LayoutParts(props: { parts: Part[]; fields: ViewField[]; shape: 
   const missing = createMemo((): { label: string; part: FlatPart }[] => {
     const has = new Set(flat().map((p) => (p.part === "title" ? "title" : p.field)));
     return [
-      ...(has.has("title") ? [] : [{ label: "Title", part: { part: "title", beside: false } as const }]),
+      ...(has.has("title") ? [] : [{ label: props.title ?? "Title", part: { part: "title", beside: false } as const }]),
       ...props.fields.filter((f) => f.id !== "title" && !has.has(f.id)).map((f) => ({
         label: f.label,
         part: f.type === "image" ? { part: "picture", field: f.id, shape: props.shape, beside: false } as const : { part: "field", field: f.id, as: "text", label: false, beside: false } as const

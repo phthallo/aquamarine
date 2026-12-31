@@ -29,7 +29,7 @@ function keptIn(store: Store) {
 }
 
 // `form` names the kind of form. Edits are kept for one person in one workspace.
-export type KeptForm = "workflow" | "agent";
+export type KeptForm = "workflow" | "agent" | "record";
 export function keptEdits<T>(store: Store, form: KeptForm): KeptEdits<T> {
   const kept = keptIn(store);
   const workspace = `${store.server}|${store.accountId}|`;

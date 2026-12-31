@@ -28,6 +28,10 @@ export interface Source {
   tags: Accessor<string[]>;
   loading: Accessor<boolean>;
   failed?: { error: Accessor<string>; retry: () => void };
+  // What an own collection calls its first field, and what it says while it
+  // has no records.
+  titleLabel?: string | undefined;
+  empty?: string | undefined;
   // What to do or what happened, when the collection isn't here.
   missing: Accessor<string | null>;
   open(item: ViewItem): void;
@@ -227,16 +231,43 @@ export async function allRecords(store: Store, extensionId: string, collection: 
   return out;
 }
 
+const PEOPLE = "people";
+export const isPerson = (value: unknown): value is string => typeof value === "string" && value.startsWith(`${PEOPLE}/`);
+
+// What the people that fields of own collections link to are called. One that
+// this device can't look up is unknown, not deleted.
+export async function personNames(store: Store, refs: string[]): Promise<Map<string, string>> {
+  const host = hostFor(store);
+  const nameOf = (data: Record<string, unknown> | undefined) => (typeof data?.name === "string" && data.name.trim() ? data.name : "Unknown person");
+  const people = refs.length && host?.running.has(PEOPLE) ? await allRecords(store, PEOPLE, PEOPLE).catch(() => null) : null;
+  const known = new Map(people?.map((p) => [`${PEOPLE}/${p.id}`, nameOf(p.data)]));
+  return new Map(await Promise.all([...new Set(refs)].map(async (ref): Promise<[string, string]> => {
+    if (!people || known.has(ref)) return [ref, known.get(ref) ?? "Unknown person"];
+    // Merged into another person, or deleted.
+    const one = await host!.record(PEOPLE, PEOPLE, ref.slice(PEOPLE.length + 1)).catch(() => undefined);
+    return [ref, one === null ? "Deleted person" : nameOf(one?.data)];
+  })));
+}
+
+// The end of `name` that means several of `singular`: "books" of "Lent books"
+// for "book". Where the name has other words, one is named.
+function severalOf(name: string, singular: string) {
+  const end = name.split(" ").slice(-singular.split(" ").length).join(" ");
+  return end.toLowerCase().startsWith(singular.toLowerCase().slice(0, 3)) ? end : singular;
+}
+
 function recordSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>, extensionId: string, collection: string): Source {
   const entry = () => (s(), hostFor(store))?.collections().find((c) => c.extensionId === extensionId && c.collection === collection) ?? null;
   const [waited, setWaited] = createSignal(false);
   const waiting = setTimeout(() => setWaited(true), ARRIVING_MS);
   onCleanup(() => clearTimeout(waiting));
   const starting = () => { const h = (s(), hostFor(store)); return !waited() && !entry() && (!h || h.arriving(extensionId)); };
+  const property = (id: string) => (entry()?.schema.properties as Record<string, Record<string, unknown>> | undefined)?.[id];
   const fields = createMemo(() => {
     const e = entry();
     const own = e ? fieldsOf(e.schema) : [];
-    return [...own.filter((f) => f.id !== "tags"), { id: "tags", label: "Tags", type: "tags" } as ViewField];
+    const listed = own.filter((f) => f.id !== "tags").map((f): ViewField => (isOwn(extensionId) && property(f.id)?.["x-due"] ? { ...f, due: true } : f));
+    return [...listed, { id: "tags", label: "Tags", type: "tags" } as ViewField];
   });
   // An encrypted collection this device has no key for, or one never read
   // here while offline. What was read before stays.
@@ -256,9 +287,17 @@ function recordSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor
     const v = (key && data[key]) ?? data.name ?? data.title;
     return typeof v === "string" && v.trim() ? v : "Untitled";
   };
-  const all = createMemo(() => (rows.latest ?? []).map((r): ViewItem => ({ id: r.id, title: titleOf(r.data || {}), values: { ...(r.data || {}), tags: r.tags || [] } })));
+  // A view of an own collection sorts, groups and shows people by name.
+  const linked = (data: Record<string, unknown> | undefined) => (isOwn(extensionId) ? Object.entries(data ?? {}).filter(([id, value]) => isPerson(value) && property(id)?.["x-ref"]) : []);
+  const refs = createMemo(() => [...new Set((rows.latest ?? []).flatMap((r) => linked(r.data).map(([, value]) => value as string)))].sort(), [], { equals: (a, b) => a.join() === b.join() });
+  const [names] = createResource(() => refs().length > 0 && ([refs(), s().extensionRecordsVersion, !!hostFor(store)?.running.has(PEOPLE)] as const), ([wanted]) => personNames(store, wanted));
+  const people = (data: Record<string, unknown> | undefined) => Object.fromEntries(linked(data).map(([id, value]) => [id, names.latest?.get(value as string) ?? ""]));
+  const all = createMemo(() => (rows.latest ?? []).map((r): ViewItem => ({ id: r.id, title: titleOf(r.data || {}), values: { ...(r.data || {}), ...people(r.data), tags: r.tags || [] } })));
+  const listing = () => (isOwn(extensionId) ? entry()?.listing : null);
   return {
     name: sourceName(store, { kind: "records", extension: extensionId, collection }),
+    get titleLabel() { return listing() ? fields().find((f) => f.id === "title")?.label : undefined; },
+    get empty() { const l = listing(); return l ? `No ${severalOf(l.name, l.singular)} yet` : undefined; },
     get fields() { return fields(); },
     items: createMemo(() => filterItems(all(), view().filter)),
     tags: () => tagsOf(all()),
