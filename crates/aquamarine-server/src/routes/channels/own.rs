@@ -426,6 +426,10 @@ async fn has(conn: &mut PgConnection, own: &Own) -> Result<Vec<Value>, sqlx::Err
 async fn wake(pool: &PgPool, account: Uuid, agent: Uuid) -> Result<(), ApiError> {
     let now = time::now();
     let mut tx = pool.begin().await?;
+    // A row that somebody keeps locked holds up neither the other agents nor the job.
+    sqlx::query("SET LOCAL lock_timeout = '5s'")
+        .execute(&mut *tx)
+        .await?;
     let found = one(&mut tx, account, agent).await?;
     let Some(own) = found.filter(|own| own.why().is_none()) else {
         return Ok(());
