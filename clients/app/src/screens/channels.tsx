@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { MemberPicker } from "~/ui/member-picker";
-import { COARSE, useMedia } from "~/ui/responsive";
+import { COARSE, NARROW, useMedia } from "~/ui/responsive";
 import { Tabs } from "~/ui/tabs";
 import { WhoPicture } from "~/ui/who";
 import { channelPanel } from "../channel_panel";
@@ -51,6 +51,30 @@ const AWAY_MS = 30 * 60_000;
 const OPENS_MS = 1000;
 // The most characters that the server takes for a task's title.
 const TITLE_CHARS = 300;
+
+// On the phone the board opens at Doing when a card is there, else at the first
+// column with a card that an agent has, until the member moves it. After a thread
+// that covered it, it is where it was.
+function openAtWork(el: HTMLElement) {
+  if (!window.matchMedia?.(NARROW).matches) return;
+  const board = () => el.querySelector<HTMLElement>(".vboard");
+  let left = 0;
+  const look = () => {
+    const columns = [...board()?.children ?? []] as HTMLElement[];
+    const at = columns[2]?.querySelector(".vcard") ? columns[2] : columns.find((c) => c.querySelector(".claim"));
+    if (!at || !el.clientWidth) return;
+    drawn.disconnect();
+    board()!.scrollLeft += at.getBoundingClientRect().left - board()!.getBoundingClientRect().left;
+  };
+  const drawn = new MutationObserver(look);
+  drawn.observe(el, { childList: true, subtree: true });
+  for (const event of ["pointerdown", "wheel", "keydown"]) el.addEventListener(event, () => drawn.disconnect(), { passive: true });
+  el.addEventListener("scroll", () => { if (el.clientWidth) left = board()!.scrollLeft; }, { capture: true, passive: true });
+  const shown = new ResizeObserver(() => { if (el.clientWidth && left && !board()?.scrollLeft) board()!.scrollLeft = left; });
+  shown.observe(el);
+  onCleanup(() => { drawn.disconnect(); shown.disconnect(); });
+  onMount(look);
+}
 
 // `channels/<general or a project's id>`, with `/board` for its board and
 // `/thread/<a message or a task>` for the thread open beside either.
@@ -252,7 +276,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
               <Write store={props.store} channels={props.channels} channel={props.channel} thread={null} mention={people()?.mention ?? []} above={above} />
             </Show>
           }>
-            <div class="channel-board">
+            <div class="channel-board" ref={openAtWork}>
               <TaskViews store={props.store} nav={boardNav} compact own scope="local" owner="everyone" showFilter={false} view="kanban" filter={{ project_id: props.id }} opened={thread()} />
             </div>
           </Show>

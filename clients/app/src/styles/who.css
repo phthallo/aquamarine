@@ -9,5 +9,6 @@
 /* An agent that has a task, on its card (screens/views.tsx). */
 .claim { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; font-size: var(--text-xs); color: var(--ink-2); }
 .claim > p { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.claim > .claim-waits { font-weight: 600; color: var(--ink); }
 .claim > .claim-agent { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .claim > .claim-agent > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
