@@ -502,7 +502,8 @@ fn sealed_undo<'a>(
 ) -> Result<&'a Ciphertext, ApiError> {
     let sent = sealed.undo.iter().find(|sent| sent.id == id);
     let sent = sent.ok_or_else(params::bad_request)?;
-    match records::ciphertext_problems(records, &sent.ciphertext, sent.key_version) {
+    let of = (&records.install, records.collection.as_str());
+    match records::ciphertext_problems(of, &sent.ciphertext, sent.key_version) {
         Some(problem) => Err(params::invalid(&[problem])),
         None => Ok(sent),
     }

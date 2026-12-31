@@ -749,6 +749,27 @@ pub(super) fn rekey(
         .same(&format!("/encrypted_collections/{collection}"), json!(2))
 }
 
+/// Gives the empty `collection` of `extension` its first key, as the desktop
+/// that encrypted the pages does by itself, for its owner alone.
+pub(super) fn first_key(
+    env: &Env,
+    ws: &Workspace,
+    held: &PagesKey,
+    extension: &str,
+    collection: &str,
+) -> Result<Resp, String> {
+    let kim = &held.kim;
+    let grant = extension_key_grant(ws.account_id, &kim.key, kim, (extension, collection), 1)?;
+    call(
+        env,
+        ws,
+        &held.desktop.token,
+        "PUT",
+        &format!("/extensions/{extension}/encryption/{collection}"),
+        json!({ "key_version": 1, "records": [], "grants": [grant] }),
+    )
+}
+
 /// What `DELETE /profile` is sent: the code mailed to `email`, asked for from
 /// the address `ip`, as codes are limited by it.
 fn profile_code(env: &Env, email: &str, ip: &str) -> Result<Value, String> {
