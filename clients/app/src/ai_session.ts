@@ -129,6 +129,8 @@ export interface Queued { id: string; prompt: string; sent: Sent }
 
 export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot" | "noteText" | "place" | "hung">;
 
+// An extension named "views" has tools that start the same.
+export const makesView = (a: AiAction) => /^views_(create|update)$/.test(a.tool);
 const VIEW_WORDS = /\b(view|board|kanban|table|gallery|timeline|chart|graph|(book)?shel(f|ves)|layout|covers?|arrange|group(ed)? by)s?\b/i;
 
 let threadCount = 0;
@@ -753,7 +755,7 @@ export class AiSession {
   // The fields of what a saved view can show, for a message that asks for one,
   // with one open, or after one was proposed.
   private async viewsFor(thread: Thread, prompt: string, { view, light, capture }: AiContext) {
-    const asked = thread.runs.flatMap((r) => r.actions).filter((a) => a.tool.startsWith("views_")).at(-1);
+    const asked = thread.runs.flatMap((r) => r.actions).filter(makesView).at(-1);
     if (light || capture || !(view || asked || VIEW_WORDS.test(prompt))) return undefined;
     const last = asked && this.latest(asked);
     return (await import("./views/generic/ask")).viewsContext(this.store, prompt, view, last?.result?.id ?? str(last?.arguments.id));

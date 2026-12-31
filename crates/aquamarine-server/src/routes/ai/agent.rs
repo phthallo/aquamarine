@@ -5044,7 +5044,9 @@ async fn handle(
     let mut args = tool.sent_args(&input);
     let mut left_out = String::new();
     let mut view_summary = None;
-    if [saved_views::CREATE, saved_views::UPDATE].contains(&tool.name.as_str()) {
+    if tool.extension.is_none()
+        && [saved_views::CREATE, saved_views::UPDATE].contains(&tool.name.as_str())
+    {
         let views = saved_views::stored(tools.preferences());
         let asked = (tool.name.as_str(), run.prompt.as_str());
         match saved_views::check(conn, run.account_id, asked, &run.context, &args, &views).await? {

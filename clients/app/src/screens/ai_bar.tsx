@@ -12,7 +12,7 @@ import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, noteTitle } from "../format";
-import { blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, makesView, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { changeText, doneWords } from "../done_words";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { createPlace, PAST, PlaceProvider, questionKey, TALK } from "../one_place";
@@ -39,7 +39,7 @@ const SignIn = lazy(() => import("./ai_sign_in").then((m) => ({ default: m.SignI
 const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
 const ViewProposal = lazy(() => import("./view_proposal"));
 const ViewPreview = lazy(() => import("./view_proposal").then((m) => ({ default: m.ViewPreview })));
-const waitingView = (action: AiAction) => action.status === "proposed" && action.tool.startsWith("views_");
+const waitingView = (action: AiAction) => action.status === "proposed" && makesView(action);
 const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default: m.SuggestedTask })));
 
 const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
