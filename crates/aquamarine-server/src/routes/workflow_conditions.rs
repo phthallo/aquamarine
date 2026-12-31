@@ -1596,6 +1596,11 @@ async fn load_extension_records(
             .and_then(|mut value| {
                 if let Some(install) = install {
                     install.hide_removed(&collection, &mut value);
+                    // A condition keeps the id a field had before its type
+                    // changed.
+                    if let (Some(shape), Value::Object(value)) = (install.shape(), &mut value) {
+                        shape.under_old_ids(value);
+                    }
                 }
                 merges.follow(&id.to_string(), &mut value);
                 match value {

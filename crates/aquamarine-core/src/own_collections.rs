@@ -130,6 +130,72 @@ impl Kind {
     }
 }
 
+/// What a person is called, by the reference a field holds.
+pub type Names<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// `value` of a field of type `from` as one of type `to`; `None` where it
+/// can't be told without a guess.
+pub fn convert(value: &Value, from: Kind, to: Kind, names: Names) -> Option<Value> {
+    if from == to {
+        return Some(value.clone());
+    }
+    if to == Kind::Text {
+        return Some(json!(match value {
+            Value::Bool(yes) => (if *yes { "Yes" } else { "No" }).to_string(),
+            Value::Number(number) => decimal(number.as_f64()?)?,
+            Value::String(text) if from == Kind::Person && text.starts_with(PERSON) => {
+                names(text)?
+            }
+            other => other.as_str()?.to_string(),
+        }));
+    }
+    let text = value.as_str().filter(|_| from == Kind::Text)?.trim();
+    match to {
+        Kind::Person => (!text.is_empty() && to.problem("", &json!(text)).is_none())
+            .then(|| json!(one_line(text))),
+        Kind::Date => is_date(text).then(|| json!(text)),
+        Kind::Number => number(text),
+        Kind::Checkbox => match text.to_lowercase().as_str() {
+            "yes" | "true" | "1" => Some(json!(true)),
+            "no" | "false" | "0" => Some(json!(false)),
+            _ => None,
+        },
+        Kind::Text => None,
+    }
+}
+
+const PERSON: &str = "people/";
+/// Every whole number up to here is exact.
+const EXACT: f64 = 9_007_199_254_740_992.0;
+
+fn decimal(number: f64) -> Option<String> {
+    number.is_finite().then(|| number.to_string())
+}
+
+/// A plain decimal such as -12.50. Not 007, which would lose its zeros, nor
+/// one with more digits than a number keeps.
+fn number(text: &str) -> Option<Value> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, "0"));
+    let plain = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    if !plain(whole) || !plain(part) || (whole.len() > 1 && whole.starts_with('0')) {
+        return None;
+    }
+    if whole.len() + part.trim_end_matches('0').len() > 15 {
+        return None;
+    }
+    let number: f64 = text.parse().ok().filter(|n: &f64| n.abs() < EXACT)?;
+    if number.fract() == 0.0 {
+        return Some(json!(number as i64));
+    }
+    Some(json!(number))
+}
+
+/// Whether a field that holds this is as good as empty.
+fn nothing(value: &Value) -> bool {
+    matches!(value, Value::Null | Value::Bool(false)) || *value == ""
+}
+
 /// `YYYY-MM-DD`, a day that exists.
 fn is_date(text: &str) -> bool {
     text.len() == 10
@@ -189,6 +255,91 @@ fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
+/// What a change of the fields does to the values in each record.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// The field goes. Its values stay, unseen.
+    Hide { field: String },
+    /// The values of `from` go into the new field `to`, those that fit.
+    Convert {
+        from: (String, Kind),
+        to: (String, Kind),
+    },
+    /// A field is back in the place of the one its values went into. Those
+    /// that were edited since `at` come from there, those that fit. `path` is
+    /// the fields they went through.
+    Return {
+        path: Vec<(String, Kind)>,
+        at: String,
+    },
+}
+
+impl Step {
+    /// Whether it writes to records, which the server can't do to encrypted
+    /// ones.
+    pub fn writes(&self) -> bool {
+        !matches!(self, Self::Hide { .. })
+    }
+
+    /// Changes `data`, a record's, last saved at `saved`, and answers whether
+    /// a value that was seen there no longer is. `renamed` says whether the
+    /// person of a reference may have had another name at a time.
+    pub fn run(
+        &self,
+        data: &mut Map<String, Value>,
+        saved: &str,
+        names: Names,
+        renamed: &dyn Fn(&str, &str) -> bool,
+    ) -> bool {
+        match self {
+            Self::Hide { field } => data.get(field).is_some_and(|value| !nothing(value)),
+            Self::Convert { from, to } => {
+                let Some(value) = data.get(&from.0) else {
+                    return false;
+                };
+                match convert(value, from.1, to.1, names) {
+                    Some(value) => {
+                        data.insert(to.0.clone(), value);
+                        false
+                    }
+                    None => !nothing(value),
+                }
+            }
+            Self::Return { path, at } => {
+                let (Some(old), Some(new)) = (path.first(), path.last()) else {
+                    return false;
+                };
+                let now = data.get(&new.0).cloned();
+                let was = data.get(&old.0).and_then(|value| along(value, path, names));
+                if saved <= at.as_str() || now == was {
+                    return false;
+                }
+                // Another name of the person is no edit. As the two can't be
+                // told apart, the reference stays: nothing else has it.
+                let person = data.get(&old.0).and_then(Value::as_str);
+                if person.is_some_and(|text| text.starts_with(PERSON) && renamed(text, at)) {
+                    return now.is_some_and(|value| !nothing(&value));
+                }
+                let back = now
+                    .as_ref()
+                    .and_then(|value| convert(value, new.1, old.1, names));
+                match &back {
+                    Some(value) => data.insert(old.0.clone(), value.clone()),
+                    None => data.remove(&old.0),
+                };
+                back.is_none() && now.is_some_and(|value| !nothing(&value))
+            }
+        }
+    }
+}
+
+/// `value` of the first field of `path` as its last field holds it.
+fn along(value: &Value, path: &[(String, Kind)], names: Names) -> Option<Value> {
+    path.windows(2).try_fold(value.clone(), |value, step| {
+        convert(&value, step[0].1, step[1].1, names)
+    })
+}
+
 /// What an own collection declares, between reading its install and saving
 /// it. Every message names the collection or the field in the member's words.
 #[derive(Clone, Debug, PartialEq)]
@@ -199,9 +350,9 @@ pub struct Shape {
     properties: Map<String, Value>,
     /// jsonb keeps no order of keys.
     order: Vec<String>,
-    /// By id: the `property`, `at` when it was removed and the field it came
-    /// `after`. One that is gone for good has neither property nor time, and
-    /// keeps its id.
+    /// By id: the `property`, `at` when it was removed, the field it came
+    /// `after`, and for one whose type changed the field it went `into`. One
+    /// that is gone for good has neither property nor time.
     removed: Map<String, Value>,
 }
 
@@ -476,9 +627,9 @@ impl Shape {
 
     /// Takes the field out at the time `at`. Its values stay in the records.
     /// One that was removed already stays as it is.
-    pub fn remove(&mut self, id: &str, at: &str) -> Result<(), String> {
+    pub fn remove(&mut self, id: &str, at: &str) -> Result<Option<Step>, String> {
         if self.removed.contains_key(id) {
-            return Ok(());
+            return Ok(None);
         }
         self.declared(id)?;
         self.stays_first(id)?;
@@ -494,16 +645,92 @@ impl Shape {
                 json!({ "property": property, "at": at, "after": after }),
             );
         }
-        Ok(())
+        Ok(Some(Step::Hide { field: id.into() }))
+    }
+
+    /// Gives the field another type: a new field takes its name and place,
+    /// and the old one goes, so that a record which nobody converted, or a
+    /// view that still names the old id, isn't read as the wrong type.
+    pub fn retype(
+        &mut self,
+        id: &str,
+        to: Kind,
+        at: &str,
+    ) -> Result<Option<(String, Step)>, String> {
+        let from = self.kind(id)?;
+        if from == to {
+            return Ok(None);
+        }
+        if id == TITLE {
+            return Err(format!(
+                "{} names a record, so it must be text",
+                self.field_name(TITLE)
+            ));
+        }
+        let name = self.field_name(id).to_string();
+        let new = self.new_id(&name)?;
+        self.properties
+            .insert(new.clone(), to.property(&name, false));
+        self.insert(&new, id);
+        self.remove(id, at)?;
+        self.removed[id]["into"] = json!(new);
+        let step = Step::Convert {
+            from: (id.into(), from),
+            to: (new.clone(), to),
+        };
+        Ok(Some((new, step)))
+    }
+
+    /// The field that `id` is now, through every change of its type.
+    pub fn now<'a>(&'a self, id: &'a str) -> &'a str {
+        let mut id = id;
+        for _ in 0..self.removed.len() {
+            match self.removed.get(id).and_then(|gone| gone["into"].as_str()) {
+                Some(into) => id = into,
+                None => break,
+            }
+        }
+        id
+    }
+
+    /// The fields from the removed `id` to the one it is now, where that is a
+    /// field and each on the way still has its type.
+    fn path(&self, id: &str) -> Option<Vec<(String, Kind)>> {
+        let mut path = Vec::new();
+        let mut at = id;
+        for _ in 0..=self.removed.len() {
+            if let Some(property) = self.properties.get(at) {
+                path.push((at.to_string(), Kind::of(property)));
+                return (path.len() > 1).then_some(path);
+            }
+            let gone = self.removed.get(at)?;
+            path.push((at.to_string(), Kind::of(gone.get("property")?)));
+            at = gone["into"].as_str()?;
+        }
+        None
     }
 
     /// Puts a removed field back in its place, with the values the records
-    /// have kept. One that is there stays as it is.
-    pub fn restore(&mut self, id: &str) -> Result<(), String> {
+    /// have kept. One that is there stays as it is. A field whose type changed
+    /// takes the name and place of the field its values are in now.
+    pub fn restore(&mut self, id: &str, at: &str) -> Result<Option<Step>, String> {
         if self.properties.contains_key(id) {
-            return Ok(());
+            return Ok(None);
         }
         let gone = self.restorable(id)?;
+        if let Some(path) = self.path(id) {
+            let new = self.now(id).to_string();
+            let name = self.field_name(&new).to_string();
+            let due = gone["property"]["x-due"] == true;
+            let kind = Kind::of(&gone["property"]);
+            self.removed.remove(id);
+            self.properties.insert(id.into(), kind.property(&name, due));
+            self.insert(id, &new);
+            self.remove(&new, at)?;
+            self.removed[&new]["into"] = json!(id);
+            let at = gone["at"].as_str().unwrap_or_default().to_string();
+            return Ok(Some(Step::Return { path, at }));
+        }
         let name = self.field_name(id).to_string();
         self.free(&name, None)?;
         self.has_room()?;
@@ -511,7 +738,7 @@ impl Shape {
         self.removed.remove(id);
         let after = self.place_of(&gone);
         self.insert(id, &after);
-        Ok(())
+        Ok(None)
     }
 
     fn restorable(&self, id: &str) -> Result<Value, String> {
@@ -550,11 +777,29 @@ impl Shape {
             .collect()
     }
 
-    /// Forgets removed fields for good, but for their ids.
+    /// Forgets removed fields for good, but for their ids and what they went
+    /// into, by which a view finds the field it names.
     pub fn forget(&mut self, ids: &[String]) {
         for id in ids {
             if let Some(Value::Object(gone)) = self.removed.get_mut(id) {
-                gone.retain(|key, _| key == "after");
+                gone.retain(|key, _| matches!(key.as_str(), "after" | "into"));
+            }
+        }
+    }
+
+    /// Whether [`Shape::settle`] may ask for a person's name.
+    pub fn converts_people(&self) -> bool {
+        self.removed
+            .values()
+            .any(|gone| gone.get("into").is_some() && Kind::of(&gone["property"]) == Kind::Person)
+    }
+
+    /// Adds the value of each field under the ids it had before its type
+    /// changed, for what names a field by an earlier one.
+    pub fn under_old_ids(&self, data: &mut Map<String, Value>) {
+        for id in self.removed.keys() {
+            if let Some(value) = data.get(self.now(id)).cloned() {
+                data.insert(id.clone(), value);
             }
         }
     }
@@ -591,11 +836,13 @@ impl Shape {
     /// What a write of `sent`, the whole data as its writer knows it, leaves
     /// in the record that holds `stored`. What is stored of removed fields
     /// stays, and a writer that doesn't know of the removal yet still
-    /// changes it.
+    /// changes it: where the field's type changed, the field it is now too,
+    /// as if the write had come before that change.
     pub fn settle(
         &self,
         stored: &Map<String, Value>,
         sent: Map<String, Value>,
+        names: Names,
     ) -> Result<Map<String, Value>, Vec<String>> {
         let kept = |id: &str| self.removed.get(id).and_then(|gone| gone.get("property"));
         let mut hidden: Map<String, Value> = stored
@@ -605,7 +852,10 @@ impl Shape {
             .collect();
         let mut out = Map::new();
         let mut wrong = Vec::new();
-        for (id, value) in sent {
+        let (live, late): (Vec<_>, Vec<_>) = sent
+            .into_iter()
+            .partition(|(id, _)| self.properties.contains_key(id));
+        for (id, value) in live.into_iter().chain(late) {
             let live = self.properties.get(&id);
             let Some(property) = live.or_else(|| kept(&id)) else {
                 if !value.is_null() {
@@ -613,6 +863,14 @@ impl Shape {
                 }
                 continue;
             };
+            if let Some(path) = self.path(&id)
+                && let Some((now, _)) = path.last()
+            {
+                match along(&value, &path, names) {
+                    Some(value) => out.insert(now.clone(), value),
+                    None => out.remove(now),
+                };
+            }
             let into = if live.is_some() {
                 &mut out
             } else {
@@ -634,5 +892,270 @@ impl Shape {
         }
         out.extend(hidden);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lee(reference: &str) -> Option<String> {
+        (reference == "people/1").then(|| "Lee".into())
+    }
+
+    fn same(_: &str, _: &str) -> bool {
+        false
+    }
+
+    #[test]
+    fn each_type_becomes_another_only_without_a_guess() {
+        use Kind::{Checkbox, Date, Number, Person, Text};
+        let null = Value::Null;
+        for (from, value, [text, person, date, number, checkbox]) in [
+            (
+                Text,
+                json!("Lee"),
+                [
+                    json!("Lee"),
+                    json!("Lee"),
+                    null.clone(),
+                    null.clone(),
+                    null.clone(),
+                ],
+            ),
+            (
+                Text,
+                json!(" 2027-01-31 "),
+                [
+                    json!(" 2027-01-31 "),
+                    json!("2027-01-31"),
+                    json!("2027-01-31"),
+                    null.clone(),
+                    null.clone(),
+                ],
+            ),
+            (
+                Text,
+                json!("1"),
+                [json!("1"), json!("1"), null.clone(), json!(1), json!(true)],
+            ),
+            (
+                Text,
+                json!("-12.50"),
+                [
+                    json!("-12.50"),
+                    json!("-12.50"),
+                    null.clone(),
+                    json!(-12.5),
+                    null.clone(),
+                ],
+            ),
+            (
+                Text,
+                json!("NO"),
+                [
+                    json!("NO"),
+                    json!("NO"),
+                    null.clone(),
+                    null.clone(),
+                    json!(false),
+                ],
+            ),
+            (
+                Text,
+                json!("2027-02-30"),
+                [
+                    json!("2027-02-30"),
+                    json!("2027-02-30"),
+                    null.clone(),
+                    null.clone(),
+                    null.clone(),
+                ],
+            ),
+            (
+                Person,
+                json!("people/1"),
+                [
+                    json!("Lee"),
+                    json!("people/1"),
+                    null.clone(),
+                    null.clone(),
+                    null.clone(),
+                ],
+            ),
+            (
+                Person,
+                json!("people/2"),
+                [
+                    null.clone(),
+                    json!("people/2"),
+                    null.clone(),
+                    null.clone(),
+                    null.clone(),
+                ],
+            ),
+            (
+                Person,
+                json!("Bob"),
+                [
+                    json!("Bob"),
+                    json!("Bob"),
+                    null.clone(),
+                    null.clone(),
+                    null.clone(),
+                ],
+            ),
+            (
+                Date,
+                json!("2027-01-31"),
+                [
+                    json!("2027-01-31"),
+                    null.clone(),
+                    json!("2027-01-31"),
+                    null.clone(),
+                    null.clone(),
+                ],
+            ),
+            (
+                Number,
+                json!(1.5),
+                [
+                    json!("1.5"),
+                    null.clone(),
+                    null.clone(),
+                    json!(1.5),
+                    null.clone(),
+                ],
+            ),
+            (
+                Checkbox,
+                json!(true),
+                [
+                    json!("Yes"),
+                    null.clone(),
+                    null.clone(),
+                    null.clone(),
+                    json!(true),
+                ],
+            ),
+        ] {
+            for (to, expected) in [
+                (Text, text),
+                (Person, person),
+                (Date, date),
+                (Number, number),
+                (Checkbox, checkbox),
+            ] {
+                let made = convert(&value, from, to, &lee).unwrap_or_default();
+                assert_eq!(made, expected, "{value} from {from:?} to {to:?}");
+                if !made.is_null() && from != to {
+                    assert_eq!(to.problem("It", &made), None);
+                }
+            }
+        }
+        for text in [
+            "12 Nov",
+            "007",
+            "1,5",
+            "1e3",
+            "+1",
+            ".5",
+            "1.",
+            "٣",
+            "12345678901234567",
+            "NaN",
+            "",
+        ] {
+            assert_eq!(convert(&json!(text), Text, Number, &lee), None, "{text}");
+        }
+    }
+
+    fn books() -> Shape {
+        let mut books = Shape::new("Lent books", "book").unwrap();
+        books.add("Book", Kind::Text, false).unwrap();
+        books.add("Back by", Kind::Text, false).unwrap();
+        books
+    }
+
+    fn data(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn a_type_changed_back_keeps_what_was_edited_since() {
+        let mut books = books();
+        let (new, there) = books
+            .retype("back_by", Kind::Date, "2027-01-10")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (new.as_str(), books.order()),
+            ("back_by_2", &["title".to_string(), new.clone()][..])
+        );
+        let mut records = [
+            data(json!({ "title": "A", "back_by": "2027-01-31" })),
+            data(json!({ "title": "B", "back_by": "soon" })),
+            data(json!({ "title": "C", "back_by": "2027-02-01" })),
+            data(json!({ "title": "D", "back_by": "2027-02-02" })),
+        ];
+        let lost = records
+            .each_mut()
+            .map(|data| there.run(data, "2027-01-09", &lee, &same));
+        assert_eq!(lost, [false, true, false, false]);
+        // C got another date since, and D none.
+        records[2].insert(new.clone(), json!("2027-03-01"));
+        records[3].remove(&new);
+        books.rename_field(&new, "Due").unwrap();
+        let back = books.restore("back_by", "2027-01-20").unwrap().unwrap();
+        for (data, saved) in
+            records
+                .iter_mut()
+                .zip(["2027-01-09", "2027-01-09", "2027-01-11", "2027-01-11"])
+        {
+            assert!(!back.run(data, saved, &lee, &same));
+        }
+        let now = records.map(|data| data.get("back_by").cloned());
+        assert_eq!(
+            now,
+            [
+                Some(json!("2027-01-31")),
+                Some(json!("soon")),
+                Some(json!("2027-03-01")),
+                None
+            ]
+        );
+        assert_eq!(
+            (books.field_name("back_by"), books.now(&new)),
+            ("Due", "back_by")
+        );
+    }
+
+    #[test]
+    fn a_late_write_to_an_earlier_type_changes_the_field_as_it_is_now() {
+        let mut books = books();
+        books.retype("back_by", Kind::Date, "2027-01-10").unwrap();
+        let stored = data(json!({ "title": "A", "back_by": "soon" }));
+        let write = |sent: Value| books.settle(&stored, data(sent), &lee).map(Value::Object);
+        assert_eq!(
+            write(json!({ "title": "A", "back_by_2": "2027-01-01", "back_by": "2027-01-31" })),
+            Ok(json!({ "title": "A", "back_by": "2027-01-31", "back_by_2": "2027-01-31" }))
+        );
+        assert_eq!(
+            write(json!({ "title": "A", "back_by_2": "2027-01-01", "back_by": "later" })),
+            Ok(json!({ "title": "A", "back_by": "later" }))
+        );
+        assert_eq!(
+            write(json!({ "title": "A", "back_by_2": "2027-01-01", "back_by": null })),
+            Ok(json!({ "title": "A" }))
+        );
+        assert_eq!(
+            write(json!({ "title": "A", "shelf": 1 })),
+            Err(vec!["Lent books has no field \"shelf\"".to_string()])
+        );
+        // Once the old field is gone for good, its id still isn't given out.
+        books.forget(&["back_by".into()]);
+        books.remove("back_by_2", "2027-01-11").unwrap();
+        books.add("Back by", Kind::Date, true).unwrap();
+        assert_eq!(books.order()[1], "back_by_3");
     }
 }
