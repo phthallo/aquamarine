@@ -60,6 +60,10 @@ pub(crate) const INSTANCE_STATS: &str = "InstanceStatsJob";
 pub(crate) const BROWSER_TURN: &str = "BrowserTurnJob";
 /// Not from Rails: ends the browser tasks whose time is up.
 pub(crate) const BROWSER_DUE: &str = "BrowserDueJob";
+/// Not from Rails: queues a look for moments to ask each member about.
+pub(crate) const ASKS_DUE: &str = "AsksDueJob";
+/// Not from Rails: looks for moments to ask one member about.
+pub(crate) const ASK_LOOK: &str = "AskLookJob";
 /// Not from Rails: queues a look for a question about each member who is due.
 pub(crate) const MEMBER_QUESTIONS_DUE: &str = "MemberQuestionsDueJob";
 /// Not from Rails: looks for one question about a member.
@@ -133,6 +137,8 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         INSTANCE_STATS => boxed(|| crate::instance_stats::nightly(pool)),
         BROWSER_TURN => boxed(|| ai::browser::perform(pool, args)),
         BROWSER_DUE => boxed(|| ai::browser::sweep(pool)),
+        ASKS_DUE => boxed(|| routes::asks::look::queue_due(pool)),
+        ASK_LOOK => boxed(|| routes::asks::look::look(pool, args)),
         MEMBER_QUESTIONS_DUE => boxed(|| ai::member_questions::queue_due(pool)),
         MEMBER_QUESTION => boxed(|| ai::member_questions::ask(pool, args)),
         MEMORY_TIDY_DUE => boxed(|| ai::memory_tidy::queue_due(pool)),
@@ -173,7 +179,12 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     let day = chrono::TimeDelta::days(1);
     let browser = now - crate::auth::BROWSER_LIFETIME;
     let idle = &format!("DELETE FROM sessions WHERE {}", crate::auth::IDLE_SQL);
-    let statements: [(&str, chrono::NaiveDateTime); 17] = [
+    let statements: [(&str, chrono::NaiveDateTime); 18] = [
+        // The words of the cards, once no Undo needs them.
+        (
+            "UPDATE asks SET card = NULL WHERE card IS NOT NULL AND created_at < $1",
+            now - day * 30,
+        ),
         ("DELETE FROM invitation_mails WHERE sent_at < $1", now - day),
         (
             "DELETE FROM sessions WHERE kind = 'browser' AND created_at < $1",

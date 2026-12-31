@@ -37,7 +37,9 @@ use crate::queue::{self, Failure, Job};
 use crate::routes::extension_records::{self, Records};
 use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::web_read::marked_untrusted;
-use crate::routes::{extensions, facts, identity, live, needs, pages, projects, sealed, workflows};
+use crate::routes::{
+    asks, extensions, facts, identity, live, needs, pages, projects, sealed, workflows,
+};
 use crate::{ApiError, AppState, jobs, preferences, time};
 
 /// The key in the context of a run that looked for a question.
@@ -50,8 +52,6 @@ const NOTHING: &str = "Nothing to ask today.";
 /// The local hours in which a question may come.
 const HOURS: std::ops::Range<u32> = 9..20;
 const PER_WEEK: usize = 3;
-const PAUSE_DAYS: i64 = 7;
-const LONGEST_PAUSE_DAYS: i64 = 56;
 /// The days without a new one after one that was left until it went.
 const IGNORED_DAYS: i64 = 3;
 
@@ -149,6 +149,8 @@ struct Asked {
     outcome: Option<String>,
     created_at: NaiveDateTime,
     decided_at: Option<NaiveDateTime>,
+    /// The member turned the switch on again after this dismissal.
+    forgiven: bool,
 }
 
 /// When a member may get a question.
@@ -173,31 +175,18 @@ impl Pace<'_> {
         self.asked.iter().any(|a| self.day(a.created_at) >= today)
     }
 
-    /// The end of the pause that dismissals in a row brought: a week after
-    /// the second, and twice as long after each further pair.
+    /// The end of the pause that dismissals in a row brought.
     fn paused_until(&self) -> Option<NaiveDateTime> {
-        let mut decided: Vec<(NaiveDateTime, bool)> = self
-            .asked
-            .iter()
-            .filter_map(|a| match a.outcome.as_deref() {
-                Some("answered") => Some((a.decided_at?, false)),
-                Some("dismissed") => Some((a.decided_at?, true)),
-                _ => None,
-            })
-            .collect();
-        decided.sort_unstable_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let row: Vec<NaiveDateTime> = decided
-            .into_iter()
-            .take_while(|(_, dismissed)| *dismissed)
-            .map(|(at, _)| at)
-            .collect();
-        let pairs = row.len() / 2;
-        // The dismissal that made the latest pair: the newest, or the one
-        // before it while the next pair has only one.
-        let last = row.get(row.len() % 2).filter(|_| pairs > 0)?;
-        let doubled = u32::try_from(pairs - 1).unwrap_or(u32::MAX).min(3);
-        let days = (PAUSE_DAYS << doubled).min(LONGEST_PAUSE_DAYS);
-        Some(*last + TimeDelta::days(days))
+        let decided =
+            self.asked
+                .iter()
+                .filter(|a| !a.forgiven)
+                .filter_map(|a| match a.outcome.as_deref() {
+                    Some("answered") => Some((a.decided_at?, false)),
+                    Some("dismissed") => Some((a.decided_at?, true)),
+                    _ => None,
+                });
+        asks::pause_end(decided.collect())
     }
 
     /// The end of the quiet days after a question that nobody decided on.
@@ -342,7 +331,9 @@ pub(crate) async fn ask(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         asked: &asked,
         zone: member.zone,
     };
-    if !pace.allows(now) {
+    if !pace.allows(now)
+        || !asks::room(&mut conn, (account, user), asks::YOU, member.zone, now).await?
+    {
         return Ok(());
     }
     // One look a day, also when the job is queued twice.
@@ -418,6 +409,10 @@ async fn ask_rule(
     let Some((about, text)) = corrections::rule_to_ask(&mut tx, (account, user)).await? else {
         return Ok(false);
     };
+    let id = Uuid::new_v4();
+    if !take(&mut tx, member, id, now).await? {
+        return Ok(false);
+    }
     sqlx::query(
         "WITH made AS (INSERT INTO ai_runs (id, user_id, account_id, prompt, context, \
            conversation_id, status, reply, question, transcript, created_at, updated_at) \
@@ -425,7 +420,7 @@ async fn ask_rule(
          INSERT INTO member_questions (id, account_id, user_id, about, question, created_at) \
          VALUES ($1, $3, $2, $9, $6, $8)",
     )
-    .bind(Uuid::new_v4())
+    .bind(id)
     .bind(user)
     .bind(account)
     .bind(TITLE)
@@ -441,9 +436,50 @@ async fn ask_rule(
     Ok(true)
 }
 
+/// Takes a place for the question of `run` (`asks.rs`).
+async fn take(
+    conn: &mut PgConnection,
+    member: &Member,
+    run: Uuid,
+    now: NaiveDateTime,
+) -> Result<bool, sqlx::Error> {
+    let key = format!("question:{run}");
+    let ask = asks::Ask {
+        kind: asks::YOU,
+        key: &key,
+        ..asks::Ask::default()
+    };
+    let whose = (member.account, member.user);
+    let taken = asks::take(conn, whose, member.zone, now, ask).await?;
+    Ok(taken.yes())
+}
+
+/// The end of the pause of the member's questions, if they have one.
+pub(crate) async fn paused_until(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<NaiveDateTime>, sqlx::Error> {
+    let pace = Pace {
+        asked: &asked(conn, user).await?,
+        zone: Tz::UTC,
+    };
+    Ok(pace.paused_until())
+}
+
+/// Ends that pause.
+pub(crate) async fn forgive(conn: &mut PgConnection, user: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE member_questions SET forgiven = true WHERE user_id = $1 AND outcome = 'dismissed'",
+    )
+    .bind(user)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 async fn asked(conn: &mut PgConnection, user: Uuid) -> Result<Vec<Asked>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT account_id, about, name, question, outcome, created_at, decided_at \
+        "SELECT account_id, about, name, question, outcome, created_at, decided_at, forgiven \
          FROM member_questions WHERE user_id = $1 ORDER BY created_at DESC, id",
     )
     .bind(user)
@@ -1053,7 +1089,7 @@ pub(super) fn without_secrets(text: &str) -> String {
     kept.collect::<Vec<_>>().join("\n")
 }
 
-pub(super) fn cut(text: &str, chars: usize) -> String {
+pub(crate) fn cut(text: &str, chars: usize) -> String {
     if text.chars().count() <= chars {
         return text.to_string();
     }
@@ -1230,6 +1266,12 @@ async fn finish(
             Some(now) if now.on() => about(&mut tx, account, &q.about, false).await?.map(|_| q),
             _ => None,
         },
+        _ => None,
+    };
+    // The place goes with the question: another card may have taken the last one
+    // while the model answered.
+    let question = match question {
+        Some(q) if take(&mut tx, member, run, time::now()).await? => Some(q),
         _ => None,
     };
     let (status, error) = match &found {
@@ -1488,7 +1530,7 @@ pub(crate) async fn forget_text(conn: &mut PgConnection, account: Uuid) -> Resul
 }
 
 /// Has the member's devices ask for what waits again.
-pub(super) async fn tell(
+pub(crate) async fn tell(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
@@ -1944,6 +1986,7 @@ mod tests {
             outcome: outcome.map(str::to_string),
             created_at: at(day, 10),
             decided_at: outcome.map(|_| at(day, 11)),
+            forgiven: false,
         }
     }
 

@@ -837,6 +837,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20270127000000_create_agent_access.sql"),
     ),
     (
+        "20270129000000",
+        include_str!("../migrations/20270129000000_create_asks.sql"),
+    ),
+    (
         "20270130000000",
         include_str!("../migrations/20270130000000_add_service_jobs.sql"),
     ),

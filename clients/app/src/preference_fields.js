@@ -73,6 +73,9 @@ export const PREFERENCE_GROUPS = [
   {
     name: "AI",
     fields: [
+      { key: "asks_dates", label: "Upcoming dates", type: "check" },
+      { key: "asks_people", label: "People, goals and projects", type: "check" },
+      { key: "asks_periods", label: "New years and months", type: "check" },
       { key: "questions_about_me", label: "Questions about you", type: "check" },
       { key: "memory_tidy", label: "Memory tidy-ups", type: "check" },
       { key: "note_conflicts", label: "Contradicting notes", type: "check" },

@@ -20,7 +20,7 @@ import {
 } from "./needs";
 import { isTalk, setTitle } from "./needs_titles";
 
-export type Mark = "ai" | "workflow" | "agent" | "client" | "browser" | "message" | "booking" | "extension" | "journal" | "note" | "people" | "place" | "project";
+export type Mark = "ai" | "workflow" | "agent" | "client" | "browser" | "message" | "booking" | "extension" | "journal" | "note" | "people" | "place" | "study" | "goal" | "project" | "date";
 export interface NeedRow { title: string; project?: string | undefined; why: string; mark: Mark }
 
 export const noteName = (store: Store, id: string) => {
@@ -162,6 +162,7 @@ export function needRows(store: Store): Map<string, NeedRow> {
   for (const set of heldSets(store)) rows.set(heldKey(set), { title: setLabel(store, set), project: projectOfSet(store, set), why: `Held back from ${sourceOf(set[0])}`, mark: markOf(set[0]) });
   for (const run of openQuestions(store)) rows.set(laterKey.question(run.id), { title: run.question!.text, why: "AI is waiting", mark: "ai" });
   for (const q of remoteQuestions(store)) {
+    if (q.moment) { rows.set(laterKey.question(q.id), { title: q.moment.title, project: q.moment.place, why: q.moment.row, mark: q.moment.mark }); continue; }
     // No run goes on with the answer to one about the member or a goal, or
     // with one that is gone. An agent waits once it said that it can't go on.
     const waits = !q.gone && (q.channel_question ? q.channel_question.blocked : !q.question.about && !q.question.goal_id);

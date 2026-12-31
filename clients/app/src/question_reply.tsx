@@ -52,6 +52,7 @@ export async function answerInChannel(store: Store, q: RemoteQuestion, reply: Ch
 export async function answerQuestion(store: Store, q: RemoteQuestion, text: string): Promise<Answered> {
   const { id, conversation_id, question: { about, goal_id } } = q;
   if (q.channel_question) return answerInChannel(store, q, { text });
+  if (q.moment) return (await import("./moments")).replyToMoment(store, q, text);
   // Saved on the record or in the member's memory: it starts no run.
   if (about) return (await import("./about_you")).answerAbout(store, id, text);
   const thread = store.ai.threads.find((t) => t.runs.some((r) => r.id === id));

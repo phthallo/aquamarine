@@ -257,6 +257,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/agent-access.md: an outside agent asks for more access, and the member answers for one project, for an hour or always.
 - ai/context-now.md: the `context_now` tool (presence, the screen on show, Now and next, focus, what changed since the member was last around, the Needs-you count) and the "Share context" switch for MCP tokens.
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
+- today/asks-by-itself.md: the cards before a date, after a quiet time and in a new month or year, the one limit on what asks by itself, and its switches.
 - ai/questions-about-you.md: the one question a day at most that the AI asks about the member, and where the answer is saved.
 - ai/memory-tidy-ups.md: the changes the AI suggests to the "Memory" note: repeated lines, and lines that a newer note contradicts.
 - ai/contradicting-notes.md: the change the AI suggests to a line of any other note that a newer note contradicts.
@@ -424,6 +425,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/about | drafted |
 | ai/context-now | drafted |
 | ai/models-and-servers | drafted |
+| today/asks-by-itself | drafted |
 | ai/questions-about-you | drafted |
 | ai/memory-tidy-ups | drafted |
 | ai/corrections | drafted |

@@ -645,6 +645,13 @@ pub(crate) fn recurring(environment: &str) -> Vec<Recurring> {
             jobs::BROWSER_DUE,
             Every::Minutes(1),
         ),
+        // Ahead of the questions about members, as a date can't wait.
+        (
+            "asks",
+            "Search for moments to ask members about",
+            jobs::ASKS_DUE,
+            Every::HourAt(10),
+        ),
         (
             "member_questions",
             "Search for questions about members",

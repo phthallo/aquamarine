@@ -27,7 +27,7 @@ use super::toolbox::Tool;
 use super::{agent, providers};
 use crate::queue::{self, Failure, Job};
 use crate::routes::tasks::Ws;
-use crate::routes::workflows;
+use crate::routes::{asks, workflows};
 use crate::{ApiError, jobs, time};
 
 pub(crate) const SLUG: &str = "self-tuning";
@@ -255,6 +255,9 @@ pub(crate) async fn tune(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     if row.try_get::<bool, _>("paused")? {
         return Ok(());
     }
+    if !asks::room_for_other(&mut conn, account, member).await? {
+        return Ok(());
+    }
     let Some((tuner_workflow, provider)) = tuner(&mut conn, account, member).await? else {
         return Ok(());
     };
@@ -321,6 +324,10 @@ pub(crate) async fn tune(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         return Ok(());
     }
     let run = Uuid::new_v4();
+    // Without a place now, the next dismissal asks for it again.
+    if !asks::take_other(&mut tx, (account, member), &format!("offer_made:{run}")).await? {
+        return Ok(());
+    }
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
          conversation_id, workflow_id, status, transcript, created_at, updated_at) \
