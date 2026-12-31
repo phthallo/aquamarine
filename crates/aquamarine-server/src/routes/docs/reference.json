@@ -1061,7 +1061,7 @@
           "scope": [
             "write:calendar"
           ],
-          "description": "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `timezone` (an IANA name, default the workspace's) is the zone times without an offset are read in. `extension_id` and `record_id` link it to an extension's record. An extension's own token always makes its own events. Takes an optional client `id` as `POST /tasks` does."
+          "description": "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `timezone` (an IANA name, default the workspace's) is the zone times without an offset are read in. `reminder` is when the member asking is reminded: minutes before the start (0 to 10080) or `off`; without it their Event reminders setting decides, as after a change to null. `extension_id` and `record_id` link it to an extension's record. An extension's own token always makes its own events. Takes an optional client `id` as `POST /tasks` does."
         },
         {
           "verbs": [
@@ -1071,7 +1071,7 @@
           "scope": [
             "read:calendar"
           ],
-          "description": "An event. An extension's own token reads only its own events. While the workspace sends its events to Google Calendar, `google_sync` is `synced`, `pending`, `refused`, `repeating`, `encrypted` or `not_sent`; events from a feed or for a task do not have it."
+          "description": "An event. An extension's own token reads only its own events. `reminder` is there only when the member asking chose one. While the workspace sends its events to Google Calendar, `google_sync` is `synced`, `pending`, `refused`, `repeating`, `encrypted` or `not_sent`; events from a feed or for a task do not have it."
         },
         {
           "verbs": [

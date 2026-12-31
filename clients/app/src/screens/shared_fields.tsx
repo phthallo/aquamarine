@@ -1,7 +1,8 @@
 import { For, Show, children, createMemo, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import { noteTitle } from "../format";
+import { fmtBefore, fmtDate, fmtTime, noteTitle } from "../format";
+import { askForAlerts } from "../push_state";
 import type { Page, Task } from "../types";
 import { tagChipClass } from "../views/task_day";
 import { Button } from "~/ui/button";
@@ -203,4 +204,37 @@ export function knownCategories(store: Store): string[] {
   for (const t of store.tasks.values()) if (t.category) names.add(t.category);
   for (const p of store.pages.values()) if (p.category) names.add(p.category);
   return [...names].sort();
+}
+
+// Minutes before the time of a task or an event; 1440 and up read as days.
+const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880];
+
+// A reminder option: when it comes, counted back from `at` (the event's
+// start, a task's time, or work start on its due date, as wall-clock
+// "YYYY-MM-DDTHH:MM"),
+// with how far before it is. Without `at` only the distance shows.
+export function reminderLabel(minutes: number, at: string, timeFormat?: string) {
+  const base = at ? new Date(at) : null;
+  if (!base || Number.isNaN(base.getTime())) return fmtBefore(minutes);
+  const when = new Date(base.getTime() - minutes * 60000);
+  const moment = `At ${fmtTime(when.toISOString(), timeFormat)} on ${fmtDate(when)}`;
+  return minutes === 0 ? moment : `${moment}, ${fmtBefore(minutes)}`;
+}
+
+// When a task or an event reminds: minutes before `at` as text, or "" for no
+// reminder.
+export function ReminderField(props: { store: Store; prefix: string; value: string; onInput: (value: string) => void; at: string }) {
+  return (
+    <Field id={`${props.prefix}-reminder`} label="Reminder">
+      <select id={`${props.prefix}-reminder`} value={props.value} onInput={(e) => {
+        props.onInput(e.currentTarget.value);
+        if (e.currentTarget.value) void askForAlerts(props.store);
+      }}>
+        <option value="">No reminder</option>
+        <For each={[...new Set([...REMINDERS, ...(props.value ? [Number(props.value)] : [])])].sort((a, b) => a - b)}>
+          {(m) => <option value={String(m)}>{reminderLabel(m, props.at, props.store.timeFormat)}</option>}
+        </For>
+      </select>
+    </Field>
+  );
 }

@@ -18,6 +18,10 @@ pub const CASES: &[Case] = &[
         event_reminder_follows,
     ),
     case(
+        "notifications/event-reminder-chosen-by-each-member",
+        event_reminder_chosen,
+    ),
+    case(
         "notifications/task-reminder-follows-its-task",
         task_reminder_follows,
     ),
@@ -569,6 +573,80 @@ fn event_reminder_follows(env: &Env) -> Outcome {
     expect("renamed", Some(("Orthodontist", 8)))?;
     ws.delete(&path)?.ok()?;
     expect("deleted", None)
+}
+
+/// What a member chooses for one event is their own: Lee's reminders and what
+/// Lee reads stay as they were. A write without `reminder` keeps it, one sent
+/// too early is taken back, "off" sends none, and an event made from another
+/// has every member's choice, also once the other is deleted.
+fn event_reminder_chosen(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    let lee = second_member(env, &kim)?;
+    let start = now();
+    let at = |minutes: i64| start + TimeDelta::minutes(minutes);
+    let dentist = event(env, kim.account_id, "Dentist", at(40), false, None)?;
+    let path = format!("/calendar_events/{dentist}");
+    let expect = |step: &str, want: [&[&str]; 2]| -> Outcome {
+        for (who, want) in [&kim, &lee].into_iter().zip(want) {
+            run_job(env, REMINDERS, json!({}))?;
+            let mut got: Vec<String> = listed(who, "event_reminder")?
+                .iter()
+                .map(|n| n[0].as_str().unwrap_or_default().to_string())
+                .collect();
+            got.sort();
+            if got != want {
+                return Err(format!("{step}: {got:?}, not {want:?}"));
+            }
+        }
+        Ok(())
+    };
+    kim.get(&path)?.same("/reminder", Value::Null)?;
+    kim.patch(&path, json!({ "reminder": "soon" }))?
+        .status(422)?;
+    kim.patch(&path, json!({ "reminder": 60 }))?
+        .same("/reminder", json!("60"))?;
+    lee.get(&path)?.same("/reminder", Value::Null)?;
+    expect("an hour before", [&["Dentist"], &[]])?;
+    kim.patch(&path, json!({ "location": "High Street" }))?
+        .same("/reminder", json!("60"))?;
+    kim.patch(&path, json!({ "reminder": "10" }))?.ok()?;
+    expect("ten minutes before", [&[], &[]])?;
+    kim.patch(&path, json!({ "reminder": "60" }))?.ok()?;
+    expect("an hour before again", [&["Dentist"], &[]])?;
+    kim.patch(&path, json!({ "reminder": "off" }))?.ok()?;
+    expect("none", [&[], &[]])?;
+
+    let times = |minutes: i64| {
+        let ends = at(minutes + 30).and_utc().to_rfc3339();
+        json!({ "starts_at": at(minutes).and_utc().to_rfc3339(), "ends_at": ends })
+    };
+    kim.patch(&path, times(5))?.ok()?;
+    expect("Lee's own setting", [&[], &["Dentist"]])?;
+    lee.patch(&path, json!({ "reminder": "0" }))?.ok()?;
+    expect("Lee's own choice", [&[], &[]])?;
+    kim.delete(&path)?.ok()?;
+    let mut again = times(5);
+    again["title"] = json!("Dentist");
+    again["made_from"] = json!([dentist]);
+    let made = kim.post("/calendar_events", again)?;
+    made.status(201)?;
+    made.same("/reminder", json!("off"))?;
+    let path = format!(
+        "/calendar_events/{}",
+        aquamarine_contract::id_of(&made.body)?
+    );
+    lee.get(&path)?.same("/reminder", json!("0"))?;
+    expect("made again", [&[], &[]])?;
+    kim.patch(&path, json!({ "reminder": null }))?
+        .same("/reminder", Value::Null)?;
+    expect("Kim's setting again", [&["Dentist"], &[]])?;
+    let day = at(5).date();
+    let days = lee.get(&format!("/calendar?from={day}&to={day}"))?;
+    let shown = days.body.to_string().contains(r#""reminder":"0""#);
+    if !shown {
+        return Err(format!("the calendar lacks Lee's choice: {}", days.body));
+    }
+    Ok(())
 }
 
 /// Each occurrence of a repeating event is reminded once, however often

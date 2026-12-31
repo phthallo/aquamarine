@@ -836,7 +836,7 @@ export function taskEditedSince(store: Store, id: string) {
   return () => gone() || edited() || (!closed && !!task() && isClosed(task()!)) || (!!task() && steps() !== madeSteps);
 }
 
-const EVENT_KEPT = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "excluded_dates", "tags", "record_refs"] as const;
+const EVENT_KEPT = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "excluded_dates", "reminder", "tags", "record_refs"] as const;
 
 // `taskEditedSince` for an event.
 export function eventEditedSince(store: Store, id: string) {

@@ -24,7 +24,7 @@ use super::routines::finish_by_date;
 use crate::auth::{Controller, Ctx, READ_SCOPES, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, tags, time};
+use crate::{ApiError, AppState, reminders, tags, time};
 
 pub struct ExportsController;
 
@@ -386,7 +386,8 @@ async fn export_json_value(
         ("extension_id", Text),
         ("record_id", Text),
     ];
-    let calendar_events = objects(conn, of, "calendar_events", &spec, None, true).await?;
+    let mut calendar_events = objects(conn, of, "calendar_events", &spec, None, true).await?;
+    reminders::show_choices(conn, ctx.user.id, &mut calendar_events).await?;
 
     let spec = [
         ("id", Id),

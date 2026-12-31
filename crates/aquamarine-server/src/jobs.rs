@@ -184,7 +184,7 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     let day = chrono::TimeDelta::days(1);
     let browser = now - crate::auth::BROWSER_LIFETIME;
     let idle = &format!("DELETE FROM sessions WHERE {}", crate::auth::IDLE_SQL);
-    let statements: [(&str, chrono::NaiveDateTime); 18] = [
+    let statements: [(&str, chrono::NaiveDateTime); 19] = [
         // The words of the cards, once no Undo needs them.
         (
             "UPDATE asks SET card = NULL WHERE card IS NOT NULL AND created_at < $1",
@@ -208,6 +208,11 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
         ("DELETE FROM changes WHERE created_at < $1", now - day * 90),
         (
             "DELETE FROM deleted_outside WHERE created_at < $1",
+            now - day * 90,
+        ),
+        (
+            "DELETE FROM event_reminder_choices c WHERE c.updated_at < $1 \
+             AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.id = c.event_id)",
             now - day * 90,
         ),
         (
