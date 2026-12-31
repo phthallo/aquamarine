@@ -2,7 +2,8 @@
 // its workflows and the agent they run with.
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
-import { attempt, notice } from "../../notify";
+import { attempt, errorText, notice } from "../../notify";
+import { settingFirst } from "../../run_result";
 import { installPack, PACKS, packWorkflows, type AgentPack } from "../../agent_packs";
 import { AGENT_LIMIT, type AgentList } from "../../agents";
 import { levelName } from "../../workflow_levels";
@@ -39,11 +40,17 @@ export function PacksTab(props: { store: Store; list: Loaded<AgentList>; workflo
     setBusy(pack.slug);
     try {
       await attempt(async () => {
-        if (pack === MEETING_TASKS) {
-          const host = hostFor(props.store);
-          await host?.ensureOfficial(meetings.id);
-          await props.store.api.ensureWorkflow(meetings.id, pack.slug, host?.scopesOf(meetings.id) ?? []);
-        } else await installPack(props.store.api, pack);
+        try {
+          if (pack === MEETING_TASKS) {
+            const host = hostFor(props.store);
+            await host?.ensureOfficial(meetings.id);
+            await props.store.api.ensureWorkflow(meetings.id, pack.slug, host?.scopesOf(meetings.id) ?? []);
+          } else await installPack(props.store.api, pack);
+        } catch (e) {
+          const page = settingFirst(errorText(e));
+          if (!page) throw e;
+          return notice({ kind: "failed", text: page.text, action: { label: page.label, run: () => { location.hash = page.href; } } });
+        }
         await props.onChanged();
         notice({ text: `${pack.name} added, set to ${levelName(pack.tier)}` });
       });

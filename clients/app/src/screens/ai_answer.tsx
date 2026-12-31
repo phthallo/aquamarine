@@ -13,6 +13,7 @@ import { screenContext } from "../screen_context";
 import { keepFocus } from "../keep_focus";
 import { noteTitle } from "../format";
 import { attempt } from "../notify";
+import { settingFirst } from "../run_result";
 import { nameAgain } from "../point_context";
 import { keysFor } from "../collection_keys";
 import { captureAiAgreed, labelSealed, notesSealed } from "../suggest_setting";
@@ -122,7 +123,10 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         <p class="ai-busy"><span class="ai-step" title={busyLine(runs().at(-1))}>{busyLine(runs().at(-1))}</span><Show when={!props.whole}><Button variant="ghost" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(props.thread.id)}>Stop</Button></Show></p>
       </Show>
       <QueuedList store={props.store} thread={props.thread} />
-      <Show when={(store(), props.thread.error)}>{(error) => <p class="ai-error" role="alert">{error()}</p>}</Show>
+      <Show when={(store(), props.thread.error)}>{(error) => {
+        const fix = createMemo(() => settingFirst(error()));
+        return <p class="ai-error" role="alert">{fix()?.text ?? error()}<Show when={fix()}>{(page) => <>{" "}<a class="link ai-link" href={page().href}>{page().label}</a></>}</Show></p>;
+      }}</Show>
     </>
   );
 }

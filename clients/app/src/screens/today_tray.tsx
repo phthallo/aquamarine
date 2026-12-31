@@ -694,7 +694,7 @@ export function DayTray(props: {
     const sent = await ai.ask(text, context, thread.id, undefined, line);
     // Ask mode holds while the answer shows, so the next words reply to it.
     // The answer takes the place of a saved record's line.
-    if (sent || (anchoredAsk() && ai.find(thread.id)?.error)) {
+    if (sent || ai.find(thread.id)?.error) {
       from.landed[1](null);
       from.answerIn[1](trayFor(from, me));
     }

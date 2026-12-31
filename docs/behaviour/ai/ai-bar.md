@@ -117,7 +117,7 @@ In an encrypted workspace the daily note is sealed, but the assistant would read
 | Narrow window or phone | The composer and the answer card above it. | No effect. |
 | From an extension screen | The extension's records are context. | The assistant may ask with options. |
 | AI off | The shortcut and palette entry do nothing. | Turning off does not stop a running run. Not confirmed. |
-| No model | The run fails with the server's message. Not confirmed text. | No effect. |
+| No model | No run starts. The answer card reads "Add an AI provider first." with the link "Settings, Models" (`#/settings/models-and-tools/models`), also on a phone. | No effect. |
 | Model answers with an error | The run fails with the status and the provider's short reason, such as "Claude returned an error (400): the account's credit balance is too low." | Same. |
 | Encrypted workspace | Tools that would write sealed notes or events are not offered. | No effect. |
 | Web app | Same. | No effect. |
