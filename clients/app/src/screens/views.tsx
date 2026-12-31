@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, lazy, onCleanup, onMount, For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, lazy, onCleanup, onMount, For, Show, untrack, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { einkOn, onDisplayChange } from "../eink";
 import { Button } from "~/ui/button";
@@ -21,7 +21,7 @@ import { savedView, savedViews } from "../views/generic/saved";
 import { OpenView, openFromTab, stayHere, viewPanel, ViewTabs, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { DraftNotice } from "./tasks";
 import { BOX_VIEWS, VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, inProject, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
 import { Archive, CalendarClock, ChevronDown, Download, FolderPlus, LayoutGrid, List, ListFilter, MessageSquare, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
@@ -119,7 +119,10 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const [unsaved, setUnsaved] = createSignal<TaskFilter | null>(null);
   const [text, setText] = createSignal(typedText(props.store));
   const saved = () => ({ ...normalizeFilter(unsaved() ?? store().preferences.task_filter), text: "" });
-  const filter = createMemo(() => (scope() === "global" ? { ...saved(), text: text() } : normalizeFilter(local())));
+  const chosen = createMemo(() => (scope() === "global" ? { ...saved(), text: text() } : normalizeFilter(local())));
+  // A project made on this device gets another id once the server has it.
+  const filter = createMemo(() => { const f = chosen(), project_id = store().serverId(f.project_id); return project_id === f.project_id ? f : { ...f, project_id }; });
+  createEffect(() => { if (filter() !== chosen()) untrack(() => setFilter(filter())); });
   // The filter bar stays collapsed until asked for, unless text is applied;
   // the toggle shows when another filter is.
   const [filterToggled, setShowFilter] = createSignal(!!filter().text);
@@ -250,6 +253,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const ticker = setInterval(() => setNow(Date.now()), 60_000);
   onCleanup(() => clearInterval(ticker));
   const inForce = () => (savedId() ? normalizeFilter(openSaved()?.filter) : filter());
+  const newTask = (patch: Partial<Task>) => props.nav.newTask({ ...inProject(props.store, inForce().project_id), ...patch });
   const clock = () => filterClock(store(), now());
   const shown = createMemo(() => filterTasks(tasks(), inForce(), clock()));
   // The Open filter hides finished tasks, but a view with a Done group or
@@ -307,7 +311,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
               ...(ownerInMenu() ? [owner() === "mine"
                 ? { label: "Show everyone's tasks", icon: Users, collapse: "full" as const, run: () => setOwner("everyone") }
                 : { label: "Show only mine", icon: UserRound, collapse: "full" as const, run: () => setOwner("mine") }] : []),
-              { label: "New task", icon: Plus, primary: true, run: () => props.nav.newTask({}) }
+              { label: "New task", icon: Plus, primary: true, run: () => newTask({}) }
             ]} />
           </div>
         </header>
@@ -342,7 +346,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         <EmptyState size="line" title="No tasks are yours or unassigned" action={<Button variant="link" size="sm" onClick={() => setOwner("everyone")}>Show everyone's</Button>} />
       </Show>
       <Show when={props.own || allTasks().length > 0 || proposals().length > 0} fallback={
-        <EmptyState title="No tasks yet" action={<Button size="sm" variant="outline" onClick={() => props.nav.newTask({})}>New task</Button>}>
+        <EmptyState title="No tasks yet" action={<Button size="sm" variant="outline" onClick={() => newTask({})}>New task</Button>}>
           Tasks you add here, or write as <code>- [ ]</code> in a note, show up in this list.
         </EmptyState>
       }>
@@ -366,7 +370,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         onToggle={(task) => (isClosed(task) ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id))}
         onMove={(task, patch) => attempt(() => move(task, patch))}
         onReorder={(_task, ids) => attempt(() => props.store.reorderTasks(ids))}
-        onAdd={(patch) => props.nav.newTask(patch)}
+        onAdd={newTask}
         onNavigate={setAnchor}
         cardExtra={(task) => <><Show when={shownView() === "kanban"}><ClaimLine store={props.store} task={task} /></Show><TaskChanges store={props.store} task={task} /></>}
         agentOf={(task) => claimOf(task.id)?.agent ?? givenOf(task.id, store())?.text}

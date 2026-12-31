@@ -174,6 +174,9 @@ export function relink(entries: Entry[], local: string, id: string) {
     if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
     if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
     if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
+    // The filters of Lists and of saved views.
+    const filters = entry.kind === "prefs" ? [entry.prefs.task_filter] : entry.kind === "views" ? Object.values(entry.changes).map((view) => view?.filter) : [];
+    for (const filter of filters as (Record<string, unknown> | undefined)[]) if (filter?.project_id === local) filter.project_id = id;
     if ("attrs" in entry) {
       const attrs = entry.attrs as Record<string, unknown>;
       for (const key of ["parent_id", "project_id", "page_id", "series_id"]) if (attrs[key] === local) attrs[key] = id;

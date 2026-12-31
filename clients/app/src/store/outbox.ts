@@ -1131,6 +1131,7 @@ export abstract class StoreOutbox extends StoreSync {
     for (const [parent, list] of this.subtasks) if (list.some((t) => t.id === local)) this.subtasks.set(parent, list.map((t) => (t.id === local ? { ...t, id } : t)));
     for (const page of this.pages.values()) if (page.parent_id === local) page.parent_id = id;
     for (const record of [...this.tasks.values(), ...this.projects.values()]) if (record.page_id === local) record.page_id = id;
+    for (const task of this.tasks.values()) if (task.project_id === local) task.project_id = id;
     for (const routine of this.routines.values()) for (const step of routine.steps || []) if (step.page_id === local) step.page_id = id;
     relink(this.outbox, local, id);
   }
