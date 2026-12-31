@@ -95,7 +95,7 @@ A member can give a task to one of their own outside agents without an orchestra
 - **After that** all is as for a task that an orchestrator gave, but questions go to the member at once, and nobody checks the work: it waits for the member in [Needs you](../today/needs-you.md#channel-cards). The next occurrence of a repeating task is given to nobody.
 - **Who had it before.** Giving ends another agent's claim and a check, as assigning does. A task assigned to somebody else becomes the member's own. Given to the agent that has it, nothing changes.
 - **Channel off.** Nothing is given, and a note says "The channel of Garden is off", with "Turn on and give". In an archived project it is refused.
-- **Taking it back.** Choosing somebody else or "Anyone" ends the claim or the gift, and has "Undo", which gives the task again as a new message. The agent hears that its claim is over, and can't claim the task again until it is given to it. Any member can take a task back; Undo doesn't give it to another member's agent again.
+- **Taking it back.** Until the agent has claimed the task, "Take back" is beside "Assignee" for the member who gave it, in the sheet and the thread. One press ends the gift and leaves the assignee as it was. Choosing somebody else or "Anyone" ends the claim or the gift too. Both have "Undo", which gives the task again as a new message. The agent hears that its claim is over, and can't claim the task again until it is given to it. Any member can take a task back; Undo doesn't give it to another member's agent again.
 
 ## Own agents
 

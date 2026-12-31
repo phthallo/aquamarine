@@ -32,7 +32,7 @@ import { replyOf } from "../needs";
 import { PRIORITIES, REPEATS, durationChoices } from "../task_choices";
 import { parseLine } from "../quick_parse";
 import { discardDraft } from "./tasks";
-import { appOf, assign, AssigneePicker, loadApps, ownApps, whoHas } from "./assignee_picker";
+import { appOf, assign, AssigneePicker, loadApps, ownApps, TakeBack, whoHas } from "./assignee_picker";
 import { ClaimLine } from "./claim_line";
 import { holderOf, watchClaims } from "../claims";
 import { wasmLoaded, wasmReady } from "../wasm";
@@ -795,6 +795,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Field id="task-assignee" label="Assignee">
                 <AssigneePicker store={props.store} id="task-assignee" task={existing} value={assignee()} onChange={typed("assignee_id", setAssignee)} />
               </Field>
+              <Show when={store().tasks.get(id ?? "")}>{(task) => <TakeBack store={props.store} task={task()} />}</Show>
               <Show when={id}>{(id) => <ClaimLine store={props.store} task={id()} />}</Show>
             </EditorRow>
           </Show>

@@ -31,12 +31,13 @@ export function holderOf(task: string) {
   return { name: c.agent, app: !own, user_id: own || c.user_id };
 }
 
-// Where a given task stands, in words, and the agent that it is about.
+// Where a given task stands, in words, and the agent that it is about. `mine`: this
+// member gave it, and no orchestrator, so it waits for that agent until they take it back.
 export function givenOf(task: string, store: Store) {
   const given = claims().get(task);
   if (!given || !("state" in given)) return undefined;
   switch (given.state) {
-    case "given": return { agent: given.agent, text: `Given to ${given.agent}`, away: given.away };
+    case "given": return { agent: given.agent, text: `Given to ${given.agent}`, away: given.away, mine: !given.checker && given.user_id === store.me?.user.id };
     case "checking": return { agent: given.checker, text: `${given.checker} is checking` };
     case "yours": return { agent: given.agent, text: `Waits for ${given.user_id === store.me?.user.id ? "you" : given.member}` };
     default: return undefined;

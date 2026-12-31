@@ -39,7 +39,7 @@ import { AgentsButton, AgentsLine } from "./channel_agents";
 import { SinceYouLeft } from "./channel_left";
 import { LoadState } from "./load_state";
 import type { Nav } from "./shell";
-import { assign, AssigneePicker, loadApps, whoHas } from "./assignee_picker";
+import { assign, AssigneePicker, loadApps, TakeBack, whoHas } from "./assignee_picker";
 import { GivenLine } from "./claim_line";
 import { moveWithUndo, TaskViews } from "./views";
 import "../styles/channels.css";
@@ -410,6 +410,7 @@ function TaskHead(props: { store: Store; nav: Nav; task: MessageTask; known: Tas
               </DropdownMenuContent>
             </DropdownMenu>
             <AssigneePicker store={props.store} id="thread-assignee" task={known()} value={whoHas(store(), known())} onChange={(to) => void assign(props.store, known(), to)} />
+            <TakeBack store={props.store} task={known()} />
           </div>
         </>
       )}</Show>

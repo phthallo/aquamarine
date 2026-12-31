@@ -1,8 +1,9 @@
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
+import { Button } from "~/ui/button";
 import { MemberPicker } from "~/ui/member-picker";
 import { ApiError } from "../api";
 import { GENERAL, type OwnOrchestrators } from "../channels";
-import { holderOf, type Given } from "../claims";
+import { givenOf, holderOf, type Given } from "../claims";
 import { attempt, notice, updateWithUndo } from "../notify";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -59,6 +60,16 @@ export function AssigneePicker(props: { store: Store; id: string; task: Task | u
     onChange={(to) => { if (to !== props.value) props.onChange(to); }} />;
 }
 
+// Takes back in one press what this member gave to an agent that didn't take it yet.
+export function TakeBack(props: { store: Store; task: Held }) {
+  const store = useStore(props.store);
+  return (
+    <Show when={givenOf(props.task.id, store())?.mine}>
+      <Button type="button" variant="outline" size="sm" disabled={store().offline} onClick={() => void assign(props.store, props.task, props.task.assignee_id ?? "")}>Take back</Button>
+    </Show>
+  );
+}
+
 // Gives the task to `to` on the server, and answers whether an agent that gets it is away.
 async function put(store: Store, id: string, to: string) {
   const client = appOf(to);
@@ -81,6 +92,7 @@ export function assign(store: Store, task: Held, to: string): Promise<boolean> {
   const was = whoHas(store, task);
   const before = task.assignee_id ?? "";
   const client = appOf(to);
+  const had = appOf(was);
   if (to === was) return Promise.resolve(true);
   if (!client && !holderOf(id)) {
     return updateWithUndo(store, store.tasks.get(id) ?? (task as Task), { assignee_id: to || null }, to ? `Gave ${title} to ${store.memberName(to)}` : `${title} is anyone's`);
@@ -104,13 +116,13 @@ export function assign(store: Store, task: Held, to: string): Promise<boolean> {
       return;
     }
     const undo = async () => {
-      if (appOf(was)) {
+      if (had) {
         await put(store, id, was);
         // Giving it leaves nobody else's name on it.
         if (!before) await store.updateTask(id, { assignee_id: null });
       } else await put(store, id, before);
     };
-    const text = client ? `Gave ${title} to ${client}${away ? ", not connected now" : ""}` : to ? `Gave ${title} to ${store.memberName(to)}` : `${title} is anyone's`;
+    const text = client ? `Gave ${title} to ${client}${away ? ", not connected now" : ""}` : had && to === before ? `Took ${title} back from ${had}` : to ? `Gave ${title} to ${store.memberName(to)}` : `${title} is anyone's`;
     notice({ text, undo: { run: undo, redo: () => put(store, id, to) } });
   });
 }
