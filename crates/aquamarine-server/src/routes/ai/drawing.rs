@@ -720,14 +720,17 @@ fn quiz(input: &Value) -> Content {
         let answers: Vec<String> = answers.iter().map(|a| text(Some(a), LINE_LIMIT)).collect();
         lines.push(format!("{n}. {question}"));
         if answers.is_empty() {
+            // One that is cut could never be typed.
             let forms: Vec<String> = params::to_s(&one["right"])
                 .split('|')
-                .map(|form| text(Some(&json!(form)), NAME_LIMIT))
-                .filter(|form| !form.is_empty())
+                .map(|form| text(Some(&json!(form)), usize::MAX))
+                .filter(|form| !form.is_empty() && form.chars().count() <= NAME_LIMIT)
                 .take(FORMS_LIMIT)
                 .collect();
             let Some(first) = forms.first() else {
-                wrong.push(format!("question {n} has no right answer"));
+                wrong.push(format!(
+                    "question {n} needs answers to choose from, or a right one of at most {NAME_LIMIT} characters"
+                ));
                 continue;
             };
             rights.push(format!("{n}. {first}. {why}"));

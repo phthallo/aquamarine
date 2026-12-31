@@ -81,7 +81,9 @@
 .quiz-why b[data-mark="right"] { color: var(--ok); }
 .quiz-why b[data-mark="wrong"] { color: var(--danger); }
 .quiz-result { font-size: var(--text-2xl); font-weight: 600; }
-.ai-drawing .quiz-wrong { margin: 0; padding: 0; list-style: none; }
+.ai-drawing .quiz-wrong { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.quiz-right { display: flex; align-items: center; gap: 4px; color: var(--ok); }
+.quiz-right svg { flex: none; }
 .quiz-end { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (pointer: coarse) {

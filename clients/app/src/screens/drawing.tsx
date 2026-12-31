@@ -240,14 +240,20 @@ function Slider(props: { slider: GraphSlider; value: number; reads: string; set:
   );
 }
 
-// Letters, digits and signs of an answer, whatever its case and spaces.
-const plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s.!?]+$/, "").replace(/\s+/g, " ").trim();
-const asNumber = (text: string) => (/^[+-]?(\d+([.,]\d+)?|[.,]\d+)$/.test(text) ? Number(text.replace(",", ".")) : NaN);
+// Letters, digits and signs of an answer, whatever its case, accents, spaces,
+// hyphens between letters, quotes and article.
+const plain = (text: string) => text.replaceAll("−", "-").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/["'“”‘’`´]/g, "").trim()
+  .replace(/[\s.,;:!?]+$/, "").replace(/^(the|an?)\s+(?=\S)/, "").replace(/(\p{L})[-‐‑\s]+(?=\p{L})/gu, "$1").replace(/\s+/g, " ") || text.trim();
+// What a number can mean: a comma stands before thousands or decimals.
+const numbers = (text: string) => [
+  .../^[+-]?(\d+([.,]\d+)?|[.,]\d+)$/.test(text) && !/^[+-]?[1-9]\d{0,2},\d\d0$/.test(text) ? [Number(text.replace(",", "."))] : [],
+  .../^[+-]?[1-9]\d{0,2}([, ]\d{3})+(\.\d+)?$/.test(text) ? [Number(text.replace(/[, ]/g, ""))] : []
+];
 const rightAnswer = (q: QuizQuestion) => (q.answers ? q.answers[q.right]! : q.right[0]!);
 function isRight(q: QuizQuestion, given: string | number) {
   if (typeof given === "number") return given === q.right;
-  const said = plain(given.replaceAll("−", "-"));
-  return !q.answers && q.right.some((form) => plain(form.replaceAll("−", "-")) === said || asNumber(plain(form.replaceAll("−", "-"))) === asNumber(said));
+  const said = plain(given), values = numbers(said);
+  return !q.answers && q.right.some((form) => plain(form) === said || numbers(plain(form)).some((value) => values.includes(value)));
 }
 
 const CARDS = "flashcards", COLLECTION = "cards";
@@ -313,7 +319,7 @@ function Quiz(props: { store?: Store | undefined; part: QuizPart }) {
     <div class="quiz">
       <Show when={question()} fallback={<>
         <p class="quiz-result" tabIndex={-1} ref={(el) => (head = el)}>{questions.length - wrong().length} of {questions.length} right</p>
-        <Show when={wrong().length}><ul class="quiz-wrong"><For each={wrong()}>{(q) => <li dir="auto">{q.question}</li>}</For></ul></Show>
+        <Show when={wrong().length}><ul class="quiz-wrong"><For each={wrong()}>{(q) => <li><p dir="auto">{q.question}</p><p class="quiz-right"><Check size={16} aria-hidden="true" /><span class="sr-only">Right answer</span><span dir="auto">{rightAnswer(q)}</span></p></li>}</For></ul></Show>
         <div class="quiz-end">
           <Show when={wrong().length && cards()}><Button size="sm" disabled={!!added()} onClick={() => void add()}>{added() === "added" ? "Added to Cards" : "Add wrong answers to Cards"}</Button></Show>
           <Button variant="outline" size="sm" onClick={() => go(0)}>Try again</Button>
