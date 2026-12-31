@@ -143,13 +143,22 @@ impl Ws {
 
     pub(crate) fn new(account: &Account, zone: Tz) -> Self {
         Self {
-            account_id: account.id,
             zone,
-            home: time::zone_of(&account.preferences),
-            default_minutes: preferences::get(&account.preferences, "default_task_minutes")
+            ..Self::of_account(account.id, &account.preferences)
+        }
+    }
+
+    /// The workspace in its own zone.
+    pub(crate) fn of_account(account_id: Uuid, preferences: &Value) -> Self {
+        let home = time::zone_of(preferences);
+        Self {
+            account_id,
+            zone: home,
+            home,
+            default_minutes: preferences::get(preferences, "default_task_minutes")
                 .as_i64()
                 .unwrap_or(30),
-            date_order: date_order(&account.preferences),
+            date_order: date_order(preferences),
         }
     }
 }
@@ -1975,13 +1984,8 @@ pub(crate) async fn webhook_record(
 ) -> Result<Option<String>, ApiError> {
     let preferences = crate::preferences::of_account(conn, account_id).await?;
     let ws = Ws {
-        account_id,
         zone: Tz::UTC,
-        home: time::zone_of(&preferences),
-        default_minutes: preferences::get(&preferences, "default_task_minutes")
-            .as_i64()
-            .unwrap_or(30),
-        date_order: date_order(&preferences),
+        ..Ws::of_account(account_id, &preferences)
     };
     let Some(row) = sqlx::query(&format!("SELECT {COLUMNS} FROM tasks WHERE id = $1"))
         .bind(id)

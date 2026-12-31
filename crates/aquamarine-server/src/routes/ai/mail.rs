@@ -273,6 +273,12 @@ impl Conversation {
             .collect()
     }
 
+    /// When the member last sent a mail in it.
+    pub(super) fn own(&self) -> Option<NaiveDateTime> {
+        let own = self.messages.iter().filter(|m| m.mine);
+        own.filter_map(|m| m.at).max()
+    }
+
     pub(super) fn json(&self, thread: &str, shown: usize) -> Value {
         let total = self.messages.len();
         let answered = self.answered();

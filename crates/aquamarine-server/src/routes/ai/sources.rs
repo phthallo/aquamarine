@@ -1326,7 +1326,7 @@ pub(super) async fn replace_replies(
     ids: &[Uuid],
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE ai_actions SET status = 'replaced', updated_at = $2 WHERE id = ANY($1) \
+        "UPDATE ai_actions SET status = 'replaced', closed_at = NULL, updated_at = $2 WHERE id = ANY($1) \
          AND status = 'proposed' AND send_started_at IS NULL",
     )
     .bind(ids)

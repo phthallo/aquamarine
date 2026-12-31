@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("slack/reply-not-confirmed", not_confirmed),
     case("slack/reply-only-from-its-card", only_from_its_card),
     case("slack/reply-disconnected", disconnected),
+    case("slack/reply-and-its-task", of_task),
     case("slack/search-results-not-kept", search_not_kept),
     case("slack/old-text-emptied", old_text_emptied),
     case("slack/earlier-reply-sources", earlier_reply_sources),
@@ -400,6 +401,91 @@ fn disconnected(env: &Env) -> Outcome {
     late.same("/action/status", json!("rejected"))?;
     gone(late)?;
     slack.sent_exactly(&[])
+}
+
+/// Only a confirmed send finishes the reply's task, once and as Done does. A
+/// task closed another way closes its reply unsent, and opening it again
+/// brings the reply back with the member's words.
+fn of_task(env: &Env) -> Outcome {
+    let slack = Slack::start()?;
+    let ws = enabled(env)?;
+    let server = slack.connect(&ws)?;
+    let (run, _) = conversation(&ws)?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Reply to Priya", "due_on": "2027-01-04", "recurrence": "daily" }),
+    )?;
+    let action = drafted(&ws, server, run)?;
+    ws.env.exec(
+        sqlx::query("UPDATE tasks SET reply_action_id = $2 WHERE id = $1::uuid")
+            .bind(&task)
+            .bind(action),
+    )?;
+    let tasks = |status: &str| -> Result<i64, String> {
+        ws.env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM tasks WHERE account_id = $1 AND status = $2")
+                .bind(ws.account_id)
+                .bind(status.to_string()),
+        )
+    };
+    let waits = || -> Result<Value, String> {
+        let listed = ws.get("/ai/actions?status=proposed")?;
+        Ok(listed.at("/0/reply").clone())
+    };
+    let mut arguments = message("Monday works.");
+    arguments["reply_broadcast"] = json!(true);
+    let path = format!("/ai/actions/{action}");
+    ws.patch(&path, json!({ "arguments": arguments }))?
+        .status(200)?;
+    let seen = seen(&ws, action)?;
+    let body = json!({ "text": "Monday works.", "seen": seen });
+
+    ws.post(&format!("/tasks/{task}/wont_do"), json!({}))?
+        .status(200)?;
+    if waits()? != Value::Null {
+        return Err("the reply of a closed task still waits".into());
+    }
+    send(&ws, action, body.clone())?.refused(409, "The task of this reply is already closed.")?;
+    slack.sent_exactly(&[])?;
+    ws.post(&format!("/tasks/{task}/reopen"), json!({}))?
+        .status(200)?;
+    let back = waits()?;
+    if back["text"] != "Monday works." || back["original"] != DRAFT || back["task_id"] != task {
+        return Err(format!("the reply came back as {back}"));
+    }
+
+    slack.answers.lock().unwrap().refuse_sends = true;
+    send(&ws, action, body.clone())?.status(409)?;
+    slack.answers.lock().unwrap().refuse_sends = false;
+    slack.answers.lock().unwrap().drop_sends = true;
+    let lost = send(&ws, action, body.clone())?;
+    lost.status(409)?;
+    slack.answers.lock().unwrap().drop_sends = false;
+    if tasks("done")? != 0 {
+        return Err("a message that may not have arrived finished its task".into());
+    }
+    let mut again = body;
+    again["again"] = lost.at("/action/reply/started_at").clone();
+    let answers = std::thread::scope(|scope| {
+        let both = [(); 2].map(|()| scope.spawn(|| send(&ws, action, again.clone())));
+        both.map(|one| one.join().unwrap_or_else(|_| Err("a send panicked".into())))
+    });
+    for answer in answers {
+        let answer = answer?;
+        if answer.status == 200 {
+            answer.same("/result/task", json!(task))?;
+        }
+    }
+    let now = (tasks("done")?, tasks("inbox")?);
+    if now != (1, 1) {
+        return Err(format!("done and next tasks after the send: {now:?}"));
+    }
+    ws.post(&format!("/tasks/{task}/reopen"), json!({}))?
+        .status(200)?;
+    match waits()? {
+        Value::Null => Ok(()),
+        back => Err(format!("a sent reply waits again: {back}")),
+    }
 }
 
 /// A run's search of the service is not stored once the run has ended,
