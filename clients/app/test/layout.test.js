@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab, closeTab } from "../src/layout";
+import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, moveTab, openTab, closeTab } from "../src/layout";
 
 const kinds = (layout) => leaves(layout).map((n) => (n.type === "main" ? "main" : n.widgets.map((w) => w.kind).join("+")));
 
@@ -86,7 +86,7 @@ describe("layout", () => {
     // Resized in between: the pane it was taken from gets its share.
     layout = start();
     const canvas = dockWidget(layout, { kind: "note", page_id: "canvas" }, main(layout), "right");
-    resizeSplit(layout, layout.root, 1, 0.1);
+    layout.root.sizes = layout.root.sizes.map((s, i) => s + [0, 0.1, -0.1][i]);
     removeWidget(layout, canvas, 0);
     expect(layout.root.sizes.map((s) => Math.round(s * 1000))).toEqual([770, 230]);
 
@@ -140,14 +140,8 @@ describe("layout", () => {
     expect(kinds(layout)).toEqual(["toc+links+tags", "main"]);
   });
 
-  it("resizes within limits and reorders tabs", () => {
+  it("reorders tabs", () => {
     const layout = normalizeLayout(null);
-    dockWidget(layout, { kind: "links" }, layout.root, "right");
-    resizeSplit(layout, layout.root, 0, 0.2);
-    expect(layout.root.sizes).toEqual([0.7, 0.3]);
-    resizeSplit(layout, layout.root, 0, 0.9);
-    expect(layout.root.sizes[1]).toBeCloseTo(0.08);
-
     layout.tabs = [{ route: "today" }, { route: "inbox" }, { route: "pages" }];
     layout.active = 1;
     moveTab(layout, 0, 3);

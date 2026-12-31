@@ -53,6 +53,8 @@ async function setup(layout) {
   const ws = workspace(store, nav, { onTabChange: () => { changes++; } });
   // Pointer events reach the window only from an attached tree.
   document.body.replaceChildren(ws.widgetPicker, ws.el);
+  // The keys and drags of panes load after the first draw.
+  await wait(0);
   return { server, store, ws, tabChanges: () => changes };
 }
 const tiles = (ws) => {
@@ -63,7 +65,7 @@ const tiles = (ws) => {
 describe("workspace", () => {
   // Screens and extension widgets load with a dynamic import. A cold import can finish after
   // the file's jsdom is torn down, where Solid's module setup needs `window`.
-  beforeAll(() => preload("screens/routines", "screens/today", "screens/views", "screens/calendar", "screens/pages", "screens/pane_widgets", "screens/link_graph_widget", "screens/settings/extensions", "extensions/widget"));
+  beforeAll(() => preload("pane_moves", "screens/routines", "screens/today", "screens/views", "screens/calendar", "screens/pages", "screens/pane_widgets", "screens/link_graph_widget", "screens/settings/extensions", "extensions/widget"));
 
   it("lays leaves out as nested splits and follows the open note", async () => {
     const { ws } = await setup({

@@ -12,7 +12,7 @@ import { appShortcut, keysOf, withKeys } from "../shortcuts";
 import { NARROW } from "~/ui/responsive";
 import { arrowKeys } from "~/ui/arrow_keys";
 import { setBarFree, titleMenu } from "~/ui/bar_title";
-import { normalizeLayout, withoutText, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
+import { normalizeLayout, withoutText, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, fitted, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, preloadWidgets, type View, type WidgetDef } from "./widgets";
 import { draggable, dragging, dropTarget, markAt, type DropHandlers, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
@@ -186,6 +186,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // tabs, titles or the active tab changed.
   const [structure, setStructure] = createSignal(1);
   const [resized, setResized] = createSignal(0);
+  // The size of the box with the panes, in pixels, for their least sizes.
+  const [room, setRoom] = createSignal({ width: 0, height: 0, gap: 0 });
   const [tick, setTick] = createSignal(0);
   const [trayOpen, setTrayOpen] = createSignal(false);
   // The tab button of each widget, to refocus after a keyboard move.
@@ -322,18 +324,22 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
 
   // Dragging panes, loaded once a wide window has two.
   let moves: ReturnType<typeof import("../pane_moves").paneMoves> | undefined;
-  let asked = false;
+  let ready: Promise<void> | undefined;
   let mainStrip!: DropHandlers;
   const movesPane = (p: Payload) => p.type === "widget" && !!moves?.on();
   function loadMoves() {
-    if (asked || narrow() || panes().length < 2) return;
-    asked = true;
-    void import("../pane_moves").then((m) => {
+    if (narrow() || panes().length < 2) return;
+    ready ??= import("../pane_moves").then((m) => {
       if (disposed) return;
       moves = m.paneMoves({
         tiles: box.parentElement!,
+        room,
+        dividers,
+        resized: () => setResized((n) => n + 1),
+        save,
         layout: () => layout,
-        covered: () => narrow() || !!full(),
+        full,
+        narrow,
         rects: () => geometry().rects,
         style: rectStyle,
         paneEl: (node) => paneEls.get(node),
@@ -822,6 +828,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // reactive root, and a tree of a few panes is cheap to walk.
   const geometry = () => {
     structure(); resized();
+    const { width, height, gap } = room();
     const rects = new Map<LayoutNode, Rect>();
     const gaps = new Map<SplitNode, Length[]>();
     const lay = (node: LayoutNode, r: Rect) => {
@@ -833,8 +840,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       const [share, gaps0] = row ? r.w : r.h;
       let at = row ? r.x : r.y;
       const starts: Length[] = [];
+      const length = row ? share * width + gaps0 * gap : share * height + gaps0 * gap;
+      const sizes = length > 0 ? fitted(node, length - gap * (n - 1), gap) : node.sizes.map((s) => s / total);
       node.children.forEach((child, i) => {
-        const part = node.sizes[i] / total;
+        const part = sizes[i];
         const len: Length = [share * part, (gaps0 - (n - 1)) * part];
         lay(child, row ? { ...r, x: at, w: len } : { ...r, y: at, h: len });
         at = [at[0] + len[0], at[1] + len[1]];
@@ -845,15 +854,17 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     lay(layout.root, { x: [0, 0], y: [0, 0], w: [1, 0], h: [1, 0] });
     return { rects, gaps };
   };
+  let drawnDividers: Divider[] = [];
   const dividers = () => {
     structure();
     const out: Divider[] = [];
     const walk = (node: LayoutNode) => {
       if (node.type !== "split") return;
-      node.children.forEach((child, i) => { if (i) out.push({ split: node, a: i - 1 }); walk(child); });
+      // The same object for the same divider, so one with the focus stays.
+      node.children.forEach((child, i) => { if (i) out.push(drawnDividers.find((d) => d.split === node && d.a === i - 1) ?? { split: node, a: i - 1 }); walk(child); });
     };
     walk(layout.root);
-    return out;
+    return (drawnDividers = out);
   };
   // The panes in the order they first appeared: a new pane is appended and a
   // gone one removed, so rendering never takes an element that stays out of
@@ -912,8 +923,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={(resized(), share(split, a))}
-        onPointerDown={(e) => startResize(e, split, a, a + 1)}
-        onKeyDown={(e) => resizeByKey(e, split, a)}
+        onPointerDown={(e) => { e.preventDefault(); moves?.press(e, props.divider); }}
       />
     );
   }
@@ -1038,65 +1048,16 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (widget) tabEls.get(widget)?.focus();
   }
 
-  // Drags the divider between children `a` and `b` of a split.
-  function startResize(e: PointerEvent, split: SplitNode, a: number, b: number) {
-    e.preventDefault();
-    const divider = e.currentTarget as HTMLElement;
-    const row = split.dir === "row";
-    const total = splitPixels(divider.parentElement!, split);
-    const start = { x: e.clientX, y: e.clientY, a: split.sizes[a], b: split.sizes[b] };
-    resizing = true;
-    divider.setPointerCapture(e.pointerId);
-    divider.classList.add("dragging");
-    const move = (ev: PointerEvent) => {
-      if (!total || ev.pointerId !== e.pointerId) return;
-      const delta = (row ? ev.clientX - start.x : ev.clientY - start.y) / total;
-      split.sizes[a] = start.a;
-      split.sizes[b] = start.b;
-      resizeSplit(layout, split, a, delta);
-      setResized((n) => n + 1);
-    };
-    // On the window, so the drag still ends if the divider leaves the DOM
-    // and takes its pointer capture with it.
-    const win = divider.ownerDocument.defaultView!;
-    const up = (ev: PointerEvent) => {
-      if (ev.pointerId !== e.pointerId) return;
-      resizing = false;
-      divider.classList.remove("dragging");
-      win.removeEventListener("pointermove", move);
-      win.removeEventListener("pointerup", up);
-      win.removeEventListener("pointercancel", up);
-      save();
-    };
-    win.addEventListener("pointermove", move);
-    win.addEventListener("pointerup", up);
-    win.addEventListener("pointercancel", up);
-  }
-
-  // The split's length along its direction in pixels, in the `tiles` box.
-  function splitPixels(tiles: HTMLElement, split: SplitNode) {
-    const r = geometry().rects.get(split);
-    if (!r) return 0;
-    const row = split.dir === "row";
-    const gap = parseFloat(getComputedStyle(tiles).getPropertyValue("--split-gap")) || 0;
-    const [share, gaps] = row ? r.w : r.h;
-    return share * (row ? tiles.clientWidth : tiles.clientHeight) + gaps * gap;
-  }
-
   function share(split: SplitNode, a: number) {
     const total = split.sizes.reduce((x, y) => x + y, 0) || 1;
     return Math.round((split.sizes[a] / total) * 100);
   }
 
-  function resizeByKey(e: KeyboardEvent, split: SplitNode, a: number) {
-    const row = split.dir === "row";
-    const step = ({ [row ? "ArrowLeft" : "ArrowUp"]: -0.05, [row ? "ArrowRight" : "ArrowDown"]: 0.05 } as Record<string, number>)[e.key];
-    if (!step) return;
-    e.preventDefault();
-    const total = split.sizes.reduce((x, y) => x + y, 0) || 1;
-    resizeSplit(layout, split, a, step * total);
-    setResized((n) => n + 1);
-    save();
+  function measure(tiles: HTMLElement) {
+    if (typeof ResizeObserver !== "function") return;
+    const seen = new ResizeObserver(() => setRoom({ width: tiles.clientWidth, height: tiles.clientHeight, gap: parseFloat(getComputedStyle(tiles).getPropertyValue("--split-gap")) || 0 }));
+    seen.observe(tiles);
+    onCleanup(() => seen.disconnect());
   }
 
   function hold(on: boolean) {
@@ -1112,7 +1073,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     createEffect(() => el.classList.toggle("narrow", narrow()));
     createEffect(() => { structure(); sortPanes(); loadMoves(); });
     return (
-      <div class="tiles">
+      <div class="tiles" ref={measure}>
         <div class="panes" ref={box}>
           <For each={drawOrder()}>{(node) => (node.type === "main" ? <MainPane node={node} /> : <Leaf leaf={node} />)}</For>
         </div>
