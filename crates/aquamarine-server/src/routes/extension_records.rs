@@ -1324,28 +1324,37 @@ pub(crate) async fn destroy(
 }
 
 /// What the answer to a delete holds for its Undo: the values that the record
-/// of a plain own collection kept of removed fields, encrypted at rest and
-/// bound to the record. The server keeps nothing of them. `None` where there
-/// are none, and for an end-to-end encrypted record, whose device has them.
+/// of a plain own collection kept of removed fields, and whether it is outside
+/// text, encrypted at rest and bound to the record and its collection. The
+/// server keeps nothing of them. `None` where there is neither, and for an
+/// end-to-end encrypted record, whose device has the values.
 fn kept(records: &Records, record: &Record) -> Option<String> {
     if !records.install.own() || record.sealed() {
         return None;
     }
-    let hidden = record.hidden(records).ok().filter(|h| !h.is_empty())?;
-    let bound = json!({ "account": records.account_id, "record": record.id, "hidden": hidden });
+    let hidden = record.hidden(records).ok()?;
+    if hidden.is_empty() && !record.untrusted {
+        return None;
+    }
+    let bound = json!({
+        "account": records.account_id, "extension": record.extension_id, "record": record.id,
+        "hidden": hidden, "untrusted": record.untrusted,
+    });
     Some(records.at_rest.encrypt(&bound.to_string()))
 }
 
-/// The values that [`kept`] gave for the record `id`; null for any other text.
+/// What [`kept`] gave for the record `id`; null for any other text.
 fn given_back(records: &Records, params: &Params, id: Option<Uuid>) -> Value {
     let opened = || {
         let clear = records
             .at_rest
             .decrypt(params.get("kept")?.as_str()?)
             .ok()?;
-        let mut bound: Value = serde_json::from_str(&clear).ok()?;
-        let same = bound["account"] == json!(records.account_id) && bound["record"] == json!(id?);
-        same.then(|| bound["hidden"].take())
+        let bound: Value = serde_json::from_str(&clear).ok()?;
+        let same = bound["account"] == json!(records.account_id)
+            && bound["extension"] == json!(records.install.extension_id)
+            && bound["record"] == json!(id?);
+        same.then_some(bound)
     };
     opened().unwrap_or_default()
 }
@@ -1377,8 +1386,14 @@ async fn create_record(
         create_sealed(&mut tx, records, &mut changes, id, &ciphertext, key_version).await?
     } else {
         let payload = data(&params)?;
-        let hidden = given_back(records, &params, id);
-        create_over(&mut tx, records, &mut changes, &hidden, payload, id).await?
+        let was = given_back(records, &params, id);
+        let mut record =
+            create_over(&mut tx, records, &mut changes, &was["hidden"], payload, id).await?;
+        if was["untrusted"] == true {
+            mark_untrusted(&mut tx, record.id).await?;
+            record.untrusted = true;
+        }
+        record
     };
     let record = retag(
         &mut tx,

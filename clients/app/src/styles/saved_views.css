@@ -6,6 +6,8 @@
 .gview-actions { display: flex; align-items: center; gap: 6px; }
 .gview-none { color: var(--ink-3); font-size: var(--text-sm); text-align: center; padding: calc(var(--space) * 3) 0; }
 
+.gview .late { color: var(--ink); font-weight: 600; }
+
 /* Display menu */
 .gview-display { width: min(300px, calc(100vw - 24px)); max-height: var(--kb-popper-content-available-height); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: calc(var(--space) * 1.5); padding: calc(var(--space) * 1.5); }
 .gview-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
@@ -42,6 +44,15 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview-table td .chip { margin: 0 4px 2px 0; }
 .gview-widget .gview[data-size="compact"] .gview-table :is(th, td) { padding-inline: 4px; }
 @container pane (width < 260px) { .gview-widget .gview-table :is(th, td):nth-child(n + 2) { display: none; } }
+
+/* A collection made without an extension: up to 30 fields, with names of up to
+   60 characters and texts of up to 2,000, of which a row shows the first lines. */
+.gview[data-own] .gview-table { width: max-content; min-width: 100%; }
+.gview[data-own] .gview-table :is(th, td) { min-width: 6em; max-width: 18em; overflow-wrap: anywhere; }
+.gview[data-own] .gview-table thead th { white-space: normal; }
+.gview[data-own] .gview-table td.num { text-align: left; }
+:root[data-eink="on"] .gview[data-own] .gview-table td { vertical-align: middle; }
+.gview[data-own] :is(.gview-open, .gview-cell, .gview-card-title) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; unicode-bidi: plaintext; }
 
 /* Gallery, and the shelf of a Custom view. `--item` is the narrowest a card
    gets, by the layout's size and the tile's. */

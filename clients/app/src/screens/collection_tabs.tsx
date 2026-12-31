@@ -2,7 +2,7 @@
 // `listing` names, and the tabs of one collection.
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Check, ChevronDown, Ellipsis, Eye, EyeOff, Highlighter, PanelTop, Plus } from "lucide-solid";
+import { Check, ChevronDown, Ellipsis, Eye, EyeOff, Highlighter, PanelTop, Plus, Trash2 } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -11,7 +11,7 @@ import { hostFor } from "../extensions/hosts";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import { isOwn, keptViews } from "../extensions/kept_views";
 import { parseExtRoute, viewRoute } from "../ext_routes";
-import type { MenuEntry } from "../actions/action";
+import { SEPARATOR, type MenuEntry } from "../actions/action";
 import { extensionSettings } from "../actions/extension";
 import { ActionMenuItems } from "../actions/menu";
 import { COLLECTIONS, viewIcon } from "./nav";
@@ -43,9 +43,13 @@ function menuOf(store: Store, nav: Nav, view: ListedView): MenuEntry[] {
     isShown(store, route)
       ? { label: "Hide from sidebar", glyph: EyeOff, run: () => setShown(store, route, false) }
       : { label: "Show in sidebar", glyph: Eye, run: () => setShown(store, route, true) },
-    ...(isOwn(view.extensionId) ? [] : [extensionSettings(view.extensionId, nav.go)])
+    ...(!isOwn(view.extensionId) ? [extensionSettings(view.extensionId, nav.go)]
+      : hostFor(store)?.ownCollection(view.extensionId)?.can_delete
+        ? [SEPARATOR, deleteOwn(store, view.extensionId)] satisfies MenuEntry[] : [])
   ];
 }
+// The server deletes it, so not while it can't be reached.
+const deleteOwn = (store: Store, id: string): MenuEntry => ({ label: "Delete", glyph: Trash2, danger: true, disabled: store.offline, run: () => void import("./own_delete").then((m) => m.deleteCollection(store, id)) });
 const openInNewTab = (nav: Nav, route: string) => ({ label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(route) });
 
 const ALL = "all";
