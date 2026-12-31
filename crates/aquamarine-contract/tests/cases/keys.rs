@@ -1073,7 +1073,7 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
         ] {
             quoting.as_array_mut().ok_or("no blocks")?.push(block);
         }
-        let drawing = json!({ "type": "drawing", "parts": [{
+        let mut drawing = json!({ "type": "drawing", "parts": [{
             "kind": "diagram", "title": "Ideas", "notes": [{ "id": note }],
             "items": [{ "name": "Ideas" }], "arrows": [], "text": "Ideas\nIdeas\nFrom your notes.",
         }] });
@@ -1081,11 +1081,10 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
             .as_array_mut()
             .ok_or("no blocks")?
             .push(drawing.clone());
-        // One made from a note that was read before it was encrypted.
+        // One that doesn't name the record it was made from.
         let mut written = plain.clone();
-        if collection == "pages" {
-            written.as_array_mut().ok_or("no blocks")?.push(drawing);
-        }
+        drawing["parts"][0]["notes"] = json!([]);
+        written.as_array_mut().ok_or("no blocks")?.push(drawing);
         let run = |status: &str, tool: &str, blocks: &Value| -> Result<Uuid, String> {
             env.insert(
                 sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, transcript, blocks, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, 'What is on?', '{}', $4, $5, 'Done.', $6, now(), now()) RETURNING id")
