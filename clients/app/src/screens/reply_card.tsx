@@ -214,7 +214,7 @@ export default function ReplyCard(props: {
           {(t) => <Messages store={props.store} thread={t()} from={newerFrom()} />}
         </Show>
         <p class="reply-by"><b>You</b></p>
-      </>}>{(task) => <Quote store={props.store} source={task().source} thread={thread()} loading={!!talk()?.loading} newer={at() === "newer"} />}</Show>
+      </>}>{(task) => <Quote store={props.store} source={task().source} thread={thread()} loading={!!talk()?.loading} />}</Show>
       <Draft />
       <Status />
       <div class="reply-foot">
@@ -301,24 +301,19 @@ const More = (props: { open: boolean; all?: boolean; toggle: () => void }) => (
   <Button variant="link" size="sm" tone="quiet" class="reply-more" aria-expanded={props.open} onClick={props.toggle}>{props.open ? "Show less" : props.all ? "Show all" : "Show more"}</Button>
 );
 
-// The message that a task was made from, under the line that says who sent it
-// where. A press on that line opens it, and it opens by itself when more came
-// after it.
-function Quote(props: { store: Store; source: TaskSource; thread: ReplyThread | undefined; loading: boolean; newer: boolean }) {
-  const [pressed, setPressed] = createSignal<boolean>();
+// The message that a task was made from, with what came after it, under the
+// line that says who sent it where.
+function Quote(props: { store: Store; source: TaskSource; thread: ReplyThread | undefined; loading: boolean }) {
   const said = createMemo(() => {
     const all = props.thread?.messages ?? [];
     const at = all.findIndex((m) => m.id !== null && m.id === props.source.message_ts);
     return all.slice(at < 0 ? Math.max(0, all.map((m) => m.mine).lastIndexOf(false)) : at);
   });
-  const shown = () => pressed() ?? (props.newer || said().slice(1).some((m) => !m.mine));
   return (
     <>
-      <div class="task-source" data-whole="">{sourceLine(props.store, () => props.source, () => true, { shown, toggle: () => setPressed(!shown()) })}</div>
-      <Show when={shown()}>
-        <Show when={props.thread} fallback={<Show when={props.loading}><p class="reply-by">Loading the conversation…</p></Show>}>
-          <For each={said()}>{(m, i) => <Said store={props.store} message={m} quote unnamed={i() === 0 && !!props.source.person} />}</For>
-        </Show>
+      <div class="task-source" data-whole="">{sourceLine(props.store, () => props.source, () => true)}</div>
+      <Show when={props.thread} fallback={<Show when={props.loading}><p class="reply-by">Loading the conversation…</p></Show>}>
+        <For each={said()}>{(m, i) => <Said store={props.store} message={m} quote unnamed={i() === 0 && !!props.source.person} />}</For>
       </Show>
     </>
   );
