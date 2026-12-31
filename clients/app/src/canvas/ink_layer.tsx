@@ -434,7 +434,7 @@ export function InkLayer(props: { slot: InkSlot }) {
                 ["eraser", <Eraser size={16} />, "Eraser", "Eraser (E)"]
               ]}
             />
-            <IconButton size="sm" label="Add text card" title="Add text card (double-click)" onClick={() => slot.addText()}><Type size={16} /></IconButton>
+            <IconButton size="sm" label="Add text card" title="Add text card" onClick={() => slot.addText()}><Type size={16} /></IconButton>
             <Popover open={shapesOpen()} onOpenChange={setShapesOpen} placement="top">
               <PopoverTrigger as={IconButton} size="sm" label="Add shape"><Shapes size={16} /></PopoverTrigger>
               {/* A picked shape is being edited, so focus stays with it, not the trigger. */}
@@ -445,7 +445,7 @@ export function InkLayer(props: { slot: InkSlot }) {
                 )}</For>
               </PopoverContent>
             </Popover>
-            <Show when={slot.openAdd}>{(go) => <IconButton size="sm" label="Add note or record" title="Add note or record ([[)" onClick={() => go()()}><Plus size={16} /></IconButton>}</Show>
+            <IconButton size="sm" label="Add a card" aria-haspopup="menu" onClick={(e: MouseEvent) => slot.openAdd(e.currentTarget as HTMLElement)}><Plus size={16} /></IconButton>
             {/* The chosen tool's, so holding Ctrl does not shift the toolbar. */}
             <Show when={chosenTool() === "pen"}>
               <Show when={!narrow()}>{sizes()}</Show>

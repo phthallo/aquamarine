@@ -3,7 +3,7 @@
 
 import { createSignal, onCleanup, Show } from "solid-js";
 import { AddPicker } from "./add_picker";
-import { freeSpot, nodeId } from "./edit";
+import { freeSpot, nearSpot, nodeId } from "./edit";
 import { isImagePath } from "./cards/resolve";
 import type { Store } from "../store";
 import { useStore } from "../solid";
@@ -11,7 +11,7 @@ import { CanvasCard, cardLabel, type CardNav } from "./cards";
 import { acceptDrops } from "./cards/drop";
 import { cardPage } from "./cards/resolve";
 import { baseName, parseCanvas, type CanvasNode } from "./model";
-import Surface, { cardTitle, type SurfaceApi, type SurfaceProps } from "./surface";
+import Surface, { cardTitle, type AddKind, type AddSpot, type SurfaceApi, type SurfaceProps } from "./surface";
 import { pointSource } from "../point_context";
 import { canvasPointed } from "./point";
 import { canvasOpened } from "./hub";
@@ -29,8 +29,9 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
     } else if (node.type === "link") window.open(node.url, "_blank", "noopener,noreferrer");
   };
   let surface: SurfaceApi | undefined;
-  // Where the Add search puts its card, in canvas units, while it is open.
-  const [adding, setAdding] = createSignal<{ x: number; y: number } | null>(null);
+  // The kind the open search adds, and where its card goes.
+  const [adding, setAdding] = createSignal<{ kind: AddKind; spot: AddSpot } | null>(null);
+  const focus = () => surface?.root.focus({ preventScroll: true });
   // Pasted or dropped files go up as attachments, each a file card; an image
   // shows as itself.
   const files = (list: File[], at: { x: number; y: number }) => {
@@ -52,7 +53,9 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
       ink={props.ink}
       viewKey={props.pageId}
       imageUrl={(file) => (store(), props.store.attachments.lookup(baseName(file))?.url ?? null)}
-      onAddRecord={setAdding}
+      onAdd={(kind, spot) => setAdding({ kind, spot })}
+      hasPeople={() => !!hostFor(store())?.collections().some((c) => c.extensionId === "people" && c.collection === "people")}
+      adding={adding()?.spot}
       onFiles={files}
       onOpen={open}
       cardLabel={(node) => (store(), cardLabel(props.store, node) ?? cardTitle(node))}
@@ -63,12 +66,14 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
         onCleanup(pointAndPlace(api));
       }}
     />
-    <Show when={adding()}>{(at) => (
-      <AddPicker store={props.store} canvasId={props.pageId} at={at()} onClose={() => setAdding(null)}
+    <Show when={adding()} keyed>{(a) => (
+      <AddPicker store={props.store} kind={a.kind} canvasId={props.pageId} spot={a.spot}
+        onClose={() => { setAdding(null); focus(); }}
+        onBack={() => { setAdding(null); surface?.openKinds(a.spot); }}
         onPick={(node) => {
-          Object.assign(node, freeSpot(node, parseCanvas(props.body)?.nodes ?? []));
+          Object.assign(node, nearSpot(node, parseCanvas(props.body)?.nodes ?? []));
           surface?.add([node]);
-          surface?.root.focus({ preventScroll: true });
+          focus();
         }} />
     )}</Show>
     </>

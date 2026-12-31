@@ -15,7 +15,7 @@
 // drawn over the cards, a stroke within HIT of a press takes it first.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
-import { Copy, Spline, Trash2 } from "lucide-solid";
+import { CalendarDays, CircleCheck, Copy, FileText, Folder, Link, Search, Spline, Trash2, Type, User } from "lucide-solid";
 import { deleteNote } from "../notify";
 import { plainText } from "../markdown";
 import { Button } from "../ui/button";
@@ -24,12 +24,13 @@ import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, extract, freeSpot, groupAround, insert, itemBoxes, labelEdge, moveNodes, moving, newNode, recolour, resizeNode, restack, setBackground, SHAPE_NAMES, snap, type NewKind } from "./edit";
 import { readInk, strokeAt, strokeBox, writeInk, type Stroke } from "./ink";
 import { colourStyle, customLine } from "./colour";
-import { COLOURS, ConnectBar, PointMenu, SelectionBar, ZoomPill, type MenuEntry } from "./controls";
+import { COLOURS, ConnectBar, PointMenu, SelectionBar, ZoomPill, type MenuEntry, type MenuIcon } from "./controls";
 import { anchor, arrowPoints, Edges, facingSides, labelAt, snapEnd, type Point } from "./edges";
 import { allArrows, freeArrows, isFree, moveEnd, putArrow, writeArrows } from "./arrows";
 import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, imageOf, nodeField, parseCanvas, presetVar, serializeCanvas, shapeOf, type Arrow, type ArrowEnd, type Canvas, type CanvasNode, type Side } from "./model";
 import { pressTool, type Tool } from "./pen_input";
 import { palm, PEN_NEAR_MS, TouchGestures, type Gesture } from "./touch";
+import { nextTask } from "../next_task";
 import { tick } from "../ui/haptics";
 import { edgeStep, pageTurned, paging } from "../ui/press";
 import { bounds, cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, toScreen, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
@@ -52,9 +53,17 @@ export interface InkSlot {
   addText(): void;
   // A new card or frame of `kind` at the centre of the view, being edited.
   addNew(kind: NewKind): void;
-  // The search for a note or record to add, or null when the page has none.
-  readonly openAdd: (() => void) | null;
+  // The kinds of card to add, over the toolbar's `button`.
+  openAdd(button: HTMLElement): void;
 }
+
+// What the list of kinds adds through the page (SurfaceProps.onAdd): a kind
+// of record, or "all" for a search of every kind.
+export type AddKind = "note" | "task" | "project" | "person" | "event" | "all";
+const ADD_KINDS: [AddKind, string, MenuIcon][] = [["note", "Note", FileText], ["task", "Task", CircleCheck], ["project", "Project", Folder], ["person", "Person", User], ["event", "Event", CalendarDays]];
+// Where a card is added: the canvas point it goes to, and the client point its
+// menu and search open at, above it for a toolbar button.
+export interface AddSpot { at: Point; client: Point; above?: boolean | undefined }
 
 // What a card body (canvas/cards) gets from the surface. Its fields are
 // getters, so reading them in JSX tracks them.
@@ -77,6 +86,7 @@ export interface SurfaceApi {
   // panned into view.
   add(nodes: CanvasNode[]): void;
   edit(id: string): void;
+  openKinds(spot: AddSpot): void;
   // The ids of the selected cards and arrows.
   selected(): ReadonlySet<string>;
 }
@@ -97,8 +107,12 @@ export interface SurfaceProps {
   onReady?: ((api: SurfaceApi) => void) | undefined;
   // The pen layer, drawn above the cards.
   ink?: ((slot: InkSlot) => JSX.Element) | undefined;
-  // Opens the search for a note or record to put at `at`, in canvas units.
-  onAddRecord?: ((at: Point) => void) | undefined;
+  // Opens the search for a card of `kind` to put at `spot`.
+  onAdd?: ((kind: AddKind, spot: AddSpot) => void) | undefined;
+  // Whether there are people to add; the list of kinds has no Person without.
+  hasPeople?: (() => boolean) | undefined;
+  // Where an open search puts its card, marked on the surface.
+  adding?: AddSpot | null | undefined;
   // Files pasted or dropped on the surface, to be put at `at`.
   onFiles?: ((files: File[], at: Point) => void) | undefined;
   // The canvas the view is kept for: a surface opened again with the same
@@ -1062,13 +1076,14 @@ export default function Surface(props: SurfaceProps) {
       done();
       const sel = bounds(itemBoxes(canvas(), selectedItems()));
       const r = root.getBoundingClientRect();
+      if (!sel && !props.readOnly) { openKinds(middleSpot(), true); return; }
       const p = sel ? toScreen(view(), sel.x + sel.width, sel.y) : { x: size().width / 2, y: size().height / 2 };
       openMenu(r.left + p.x, r.top + p.y, true);
       return;
     }
-    if (e.key === "[" && !props.readOnly && props.onAddRecord) {
-      // [[ opens the search for a note or record, as in a note.
-      if (bracketAt && performance.now() - bracketAt < 1000) { done(); bracketAt = 0; props.onAddRecord(middle()); return; }
+    if (e.key === "[" && !props.readOnly && props.onAdd) {
+      // [[ opens the search of every kind, as in a note.
+      if (bracketAt && performance.now() - bracketAt < 1000) { done(); bracketAt = 0; props.onAdd("all", pointer ? spotAt(pointer.x, pointer.y) : middleSpot()); return; }
       bracketAt = performance.now();
     }
     switch (e.key) {
@@ -1263,6 +1278,11 @@ export default function Surface(props: SurfaceProps) {
   // The middle of the view, in canvas units.
   const middle = () => toCanvas(view(), size().width / 2, size().height / 2);
   let bracketAt = 0;
+  const spotAt = (x: number, y: number): AddSpot => ({ at: at(x, y), client: { x, y } });
+  const middleSpot = () => {
+    const r = root.getBoundingClientRect();
+    return spotAt(r.left + r.width / 2, r.top + r.height / 2);
+  };
 
   // A new card of `kind` at `at` (canvas units), stepped past any card
   // already there; text and shapes start being edited.
@@ -1341,12 +1361,44 @@ export default function Surface(props: SurfaceProps) {
 
   // The menu for what is at a client point: the card or arrow under it, the
   // selection when the point is on it, or the empty surface.
-  const [menu, setMenu] = createSignal<{ at: Point; label: string; entries: MenuEntry[] } | null>(null);
+  const [menu, setMenu] = createSignal<{ at: Point; label: string; entries: MenuEntry[]; spot?: AddSpot } | null>(null);
+  // The kinds of card to add at `spot`, with the canvas's own menu under them
+  // when `full`.
+  function openKinds(spot: AddSpot, full = false) {
+    if (props.readOnly) return;
+    setSelected(new Set<string>());
+    // Once the closing menu has handed the focus back, which would close the search.
+    const search = (kind: AddKind) => () => nextTask(() => props.onAdd!(kind, spot));
+    setMenu({
+      at: spot.client, label: "Add a card", spot,
+      entries: [
+        { label: "Text", icon: Type, run: () => addNew("text", spot.at, !!spot.above) },
+        ...(props.onAdd ? [
+          ...ADD_KINDS.filter(([kind]) => kind !== "person" || props.hasPeople?.()).map(([kind, label, icon]) => ({ label, icon, run: search(kind) })),
+          { label: "Search every kind", icon: Search, run: search("all"), keys: "[[" }
+        ] : []),
+        ...(full ? canvasEntries(spot.at) : [])
+      ]
+    });
+  }
+  // The empty surface's own menu, for a card put at `at`.
+  function canvasEntries(at: Point): MenuEntry[] {
+    const ro = !!props.readOnly;
+    const shape: MenuEntry = { label: "Add shape", items: (["rectangle", "ellipse", "diamond", "sticky", "frame"] as const).map((k) => ({ label: SHAPE_NAMES[k], run: () => addNew(k, at) })) };
+    const paste: MenuEntry = { label: "Paste", run: () => void pasteFromMenu(at), keys: "Mod+V" };
+    const rest: MenuEntry[] = [
+      { label: "Select all", run: selectAll, keys: "Mod+A" },
+      { label: "Zoom to fit", run: () => setView(fitView()), keys: "Shift+1" },
+      ...(ro ? [] : [{ label: "Background", value: backgroundOf(canvas()), options: BACKGROUNDS.map((b) => [b, BACKGROUND_NAMES[b]] as const), choose: (v: string) => commit(setBackground(canvas(), v as (typeof BACKGROUNDS)[number])) }])
+    ];
+    if (ro) return rest;
+    // On a phone the kinds take most of the sheet.
+    return narrow() ? ["-", paste, { label: "More", items: [shape, ...rest] }] : ["-", shape, paste, "-", ...rest];
+  }
   function openMenu(clientX: number, clientY: number, fromKeys = false, under?: Element) {
     const el = fromKeys ? null : under ?? document.elementFromPoint(clientX, clientY);
     const edgeId = el?.closest<SVGElement>("[data-edge]")?.dataset.edge;
     const itemId = fromKeys ? null : strokeHit(clientX, clientY) ?? el?.closest<HTMLElement>("[data-node]")?.dataset.node;
-    const spot = fromKeys ? middle() : at(clientX, clientY);
     if (edgeId) { if (!isSelected(edgeId)) setSelected(new Set([edgeId])); }
     else if (itemId) { if (!isSelected(itemId)) setSelected(new Set([itemId])); }
     else if (!fromKeys) setSelected(new Set<string>());
@@ -1396,19 +1448,9 @@ export default function Surface(props: SurfaceProps) {
         { label: "Delete", run: removeSelected, keys: "Delete", danger: true }
       ];
     } else {
+      if (!ro) return openKinds(spotAt(clientX, clientY), true);
       label = "Canvas";
-      entries = [
-        ...(ro ? [] : [
-          { label: "Add text", run: () => addNew("text", spot) },
-          { label: "Add shape", items: (["rectangle", "ellipse", "diamond", "sticky", "frame"] as const).map((k) => ({ label: SHAPE_NAMES[k], run: () => addNew(k, spot) })) },
-          ...(props.onAddRecord ? [{ label: "Add note or record…", run: () => props.onAddRecord!(spot), keys: "[[" }] : []),
-          { label: "Paste", run: () => void pasteFromMenu(spot), keys: "Mod+V" },
-          "-" as const
-        ]),
-        { label: "Select all", run: selectAll, keys: "Mod+A" },
-        { label: "Zoom to fit", run: () => setView(fitView()), keys: "Shift+1" },
-        ...(ro ? [] : [{ label: "Background", value: backgroundOf(canvas()), options: BACKGROUNDS.map((b) => [b, BACKGROUND_NAMES[b]] as const), choose: (v: string) => commit(setBackground(canvas(), v as (typeof BACKGROUNDS)[number])) }])
-      ];
+      entries = canvasEntries(middle());
     }
     if (entries.length) setMenu({ at: { x: clientX, y: clientY }, label, entries });
   }
@@ -1528,12 +1570,7 @@ export default function Surface(props: SurfaceProps) {
 
   // One card added from outside, such as an AI answer, is panned into view.
   const addShown = (nodes: CanvasNode[]) => { add(nodes); if (nodes.length === 1 && !props.readOnly) reveal(nodes[0]); };
-  onMount(() => props.onReady?.({ root, toCanvas: at, add: addShown, edit: (id) => { if (!props.readOnly) setEditing(id); }, selected }));
-
-  // A new empty text card centred on a client point, being edited.
-  function write(clientX: number, clientY: number) {
-    addNew("text", at(clientX, clientY), false);
-  }
+  onMount(() => props.onReady?.({ root, toCanvas: at, add: addShown, edit: (id) => { if (!props.readOnly) setEditing(id); }, openKinds, selected }));
 
   const inkSlot: InkSlot = {
     view,
@@ -1551,7 +1588,10 @@ export default function Surface(props: SurfaceProps) {
     },
     addText,
     addNew: (kind) => addNew(kind),
-    get openAdd() { const go = props.onAddRecord; return go && !props.readOnly ? () => go(middle()) : null; }
+    openAdd(button) {
+      const r = button.getBoundingClientRect();
+      openKinds({ at: middle(), client: { x: r.left, y: r.top }, above: true });
+    }
   };
   function addText() {
     addNew("text");
@@ -1579,6 +1619,7 @@ export default function Surface(props: SurfaceProps) {
       style={background() === "none" ? undefined : patternStyle()}
       onPointerDown={onPointerDown}
       onPointerMove={(e) => { pointer = { x: e.clientX, y: e.clientY }; onPointerMove(e); }}
+      onPointerLeave={() => { if (!drag()) pointer = null; }}
       onContextMenu={onContextMenu}
       onCopy={onCopy}
       onCut={onCopy}
@@ -1605,9 +1646,15 @@ export default function Surface(props: SurfaceProps) {
         const id = target.closest<HTMLElement>("[data-node]")?.dataset.node;
         const n = id ? node(id) : undefined;
         if (n) { if (editing() !== n.id) open(n); return; }
-        // A double-click on empty space starts a text card there. Not a
-        // double-tap: two quick taps while panning are common on phones.
-        if (!props.readOnly && lastPointer !== "touch") write(e.clientX, e.clientY);
+        // The second press became a drag, such as a selection box.
+        if (dragged) return;
+        const p = at(e.clientX, e.clientY);
+        // Far out a card is only painted, with no element to find.
+        const painted = level() === "rects" ? [...canvas().nodes].reverse().find((c) => c.type !== "group" && p.x >= c.x && p.x <= c.x + c.width && p.y >= c.y && p.y <= c.y + c.height) : undefined;
+        if (painted) { setSelected(new Set([painted.id])); reveal(painted); open(painted); return; }
+        // A double-click on empty space adds a card there. Not a double-tap:
+        // two quick taps while panning are common on phones.
+        if (lastPointer !== "touch") openKinds(spotAt(e.clientX, e.clientY));
       }}
     >
       <Show when={level() === "rects"}>
@@ -1701,7 +1748,10 @@ export default function Surface(props: SurfaceProps) {
           <ConnectBar x={b().x} y={b().y} below={b().below} hint={phone() ? "Tap a card or a spot" : "Click a card or a spot"} onCancel={cancelLinking} />
         </Show>
       )}</Show>
-      <Show when={menu()} keyed>{(m) => <PointMenu at={m.at} label={m.label} entries={m.entries} onClose={() => { setMenu(null); root.focus({ preventScroll: true }); }} />}</Show>
+      <Show when={(() => { const s = menu()?.spot ?? props.adding; return s && !s.above ? toScreen(view(), s.at.x, s.at.y) : null; })()}>
+        {(p) => <span class="canvas-spot" style={{ left: `${p().x}px`, top: `${p().y}px` }} />}
+      </Show>
+      <Show when={menu()} keyed>{(m) => <PointMenu at={m.at} above={m.spot?.above} sheet={m.spot ? m.label : undefined} first={!!m.spot} label={m.label} entries={m.entries} onClose={() => { setMenu(null); root.focus({ preventScroll: true }); }} />}</Show>
     </div>
   );
 }
