@@ -5,6 +5,7 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { workspace } from "../src/screens/workspace";
 import { leaves } from "../src/layout";
 import { begin } from "../src/dnd";
+import { undoLast } from "../src/notify";
 import { ExtensionHost } from "../src/extensions/host";
 import { ARRIVING_MS } from "../src/extensions/hosts";
 import { inlineSandbox } from "../src/extensions/sandbox";
@@ -515,6 +516,22 @@ describe("workspace", () => {
     expect(kinds(ws)).toEqual(["counts", "main", "tags"]);
     expect(ws.layout.root.dir).toBe("col");
     expect(document.activeElement.textContent).toBe("Tags");
+  });
+
+  it("undoes a change of the panes only while nothing was typed after it", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "tags" }), leaf({ kind: "counts" })], sizes: [0.4, 0.3, 0.3] } });
+    ws.setRoute("today");
+    const close = (kind) => ws.el.querySelector(`[data-kind="${kind}"] [aria-label="Close pane"]`).click();
+    close("tags");
+    await wait(0);
+    await undoLast();
+    expect(kinds(ws)).toEqual(["main", "tags", "counts"]);
+    close("tags");
+    await wait(0);
+    const field = document.body.appendChild(document.createElement("textarea"));
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await undoLast();
+    expect(kinds(ws)).toEqual(["main", "counts"]);
   });
 
   it("adds a widget from the tray with a click", async () => {
