@@ -589,7 +589,7 @@ function Waiting(props: NeedsProps) {
     // What has the focus, once it has moved.
     const typing = () => {
       const at = document.activeElement;
-      setWriting(listed() && isTyping(at) && !!at && (!!pane?.contains(at) || !!tray()?.contains(at) || !!at.closest(".reply-sheet")));
+      setWriting(listed() && isTyping(at) && !!at && (!!pane?.contains(at) || !!tray()?.contains(at)));
     };
     const moved = () => queueMicrotask(typing);
     const later = () => queueMicrotask(() => {
@@ -936,7 +936,7 @@ function Reply(props: { store: Store; nav: Nav; id: string }) {
     <Suspense>
       <ReplyCard store={props.store} action={action} away={needs.hidden()} primary={!needs.compact()} from={sourceOf(action)} ref={(el) => { keyed(key)(el); setCard(el); }} go={(route) => props.nav.go(route)}
         dismiss={(title) => void needs.dismissSet([action], title)}
-        sent={(text, url) => needs.say({ of: key, text, ...(url && { out: { label: `${draft ? "Open" : "Edit or delete"} in ${service}`, url } }) })} />
+        sent={(text, url, undo) => needs.say({ of: key, text, ...(undo && { undo }), ...(url && { out: { label: `${draft ? "Open" : "Edit or delete"} in ${service}`, url } }) })} />
     </Suspense>
   );
 }

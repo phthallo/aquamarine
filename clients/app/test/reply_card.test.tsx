@@ -337,9 +337,9 @@ describe("A reply in Needs you", () => {
     expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Edit", "Send anyway", "Dismiss", "Open in Slack"]);
     button(page.el, "Edit").click();
     const field = page.el.querySelector<HTMLTextAreaElement>(".reply-field")!;
-    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Send anyway", "Done"]);
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Send anyway", "Save"]);
     fireEvent.input(field, { target: { value: "Monday works." } });
-    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Send", "Done", "Restore draft"]);
+    expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Send", "Save", "Restore draft"]);
     fireEvent.input(field, { target: { value: DRAFT } });
     button(page.el, "Send anyway").click();
     await wait(5100);

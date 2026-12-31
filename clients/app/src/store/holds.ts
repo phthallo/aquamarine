@@ -38,7 +38,7 @@ export abstract class StoreHolds extends StoreOutbox {
     for (const { commit, until } of [...this.holds.values()]) if (until && undoWindowOver(until)) commit(true);
   }
 
-  protected heldBack(id: string) {
+  heldBack(id: string) {
     for (const key of this.holds.keys()) if (key === id || this.serverId(key) === id) return true;
     return false;
   }

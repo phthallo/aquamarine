@@ -3,6 +3,7 @@
 .task-source .from { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 6px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
 .task-source button.from { flex: 0 1 auto; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .task-source button.from:hover { color: var(--ink); text-decoration: underline; } }
+.task-source .from[aria-expanded="true"] .person { font-weight: 600; color: var(--ink); }
 .task-source .mark { flex: none; display: grid; place-items: center; width: 14px; height: 18px; }
 .task-source .mark svg { display: block; width: 14px; height: 14px; }
 .task-source .said { min-width: 0; overflow-wrap: anywhere; }

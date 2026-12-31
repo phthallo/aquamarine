@@ -1072,10 +1072,11 @@ export class AiSession {
     saved = [...saved, ...undoable ?? []];
     if (this.store.stale(generation)) return;
     // A change for a goal shows on the goal too, on every device, so what was
-    // decided on another one counts, unless this one decided it meanwhile.
+    // decided on another one counts, unless this one decided it meanwhile. So
+    // does what was saved of a reply, or closed with its task.
     const now = new Map(saved.map((a) => [a.id, a]));
     const known = new Map([...this.actions].flatMap(([id, a]) => {
-      if (!a.goal || !undoable || before.get(id) !== a) return [[id, a] as const];
+      if (!a.goal && (!a.reply || a.status !== "proposed") || !undoable || before.get(id) !== a) return [[id, a] as const];
       const newer = now.get(id);
       return newer ? [[id, withArguments(newer)] as const] : [];
     }));
