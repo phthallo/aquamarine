@@ -101,7 +101,7 @@ export function screenName(store: Store, given: Tab) {
     const { tag, from, project_id, status } = tab.filter || {};
     if (tag) return `#${tag}`;
     if (status === "inbox" && !project_id) return "Unscheduled";
-    if (project_id) return store.projects.get(String(project_id))?.name || "Project";
+    if (project_id) return store.project(String(project_id))?.name || "Project";
     return from ? String(from) : ROUTE_NAMES.tasks;
   }
   return ROUTE_NAMES[head] || head;
