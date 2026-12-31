@@ -19,6 +19,7 @@ use tokio::time::{Instant, timeout_at};
 use crate::frame;
 use crate::subagents::{self, Change};
 use crate::waits::{self, Saved};
+use crate::wake;
 
 const IN_ALL: Duration = Duration::from_secs(2);
 const CONNECT: Duration = Duration::from_secs(1);
@@ -78,15 +79,24 @@ fn hear(began: Instant, at: u64) -> Option<()> {
     let change = match event.hook_event_name.as_str() {
         // Once for each turn. One with `agent_id` is a subagent's, whom no
         // message is for.
-        "Stop" if !event.stop_hook_active && agent.is_none() => {
-            return runtime.block_on(stop(&event.session_id, began));
+        "Stop" if agent.is_none() => {
+            let goes_on = !event.stop_hook_active
+                && runtime.block_on(stop(&event.session_id, began)).is_some();
+            return if goes_on {
+                None
+            } else {
+                wake::start(&event.session_id)
+            };
         }
         "SubagentStart" => Change::Started {
             id: agent?,
             kind: event.agent_type.unwrap_or_default(),
         },
         "SubagentStop" => Change::Ended { id: agent? },
-        "SessionEnd" => Change::SessionEnded,
+        "SessionEnd" => {
+            wake::end(&event.session_id);
+            Change::SessionEnded
+        }
         // One that crashed and is resumed has none of its subagents any more.
         "SessionStart" if event.source.as_deref() != Some("compact") => Change::SessionEnded,
         _ => return None,
