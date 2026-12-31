@@ -158,12 +158,13 @@ function keepFocus(button: HTMLElement) {
 function Agents(props: Props & { rows: Row[] }) {
   const store = useStore(props.store);
   const doing = useDoing(props);
-  // Those that wait for this member first, then those that work. Else the last
-  // one here is first.
+  // Those that wait for this member first, in the order of the questions above the
+  // writing box, then those that work. Else the last one here is first.
+  const place = (doing: Doing) => (doing.asks ? askedIn(props.channels, props.channel.id).indexOf(doing.asks) : 0);
   const items = createMemo(() => props.rows.map((row) => ({
     id: row.key, row, doing: doing(row),
     subagents: (!store().offline && props.people.running?.find((r) => r.name === row.name && r.user_id === row.user_id)?.subagents) || []
-  })).sort((a, b) => (RANK[a.doing.is] ?? 2) - (RANK[b.doing.is] ?? 2)));
+  })).sort((a, b) => (RANK[a.doing.is] ?? 2) - (RANK[b.doing.is] ?? 2) || place(a.doing) - place(b.doing)));
   const lead = () => props.people.orchestrator;
   const leadKey = () => { const agent = lead()?.agent; return agent && agentKey(agent.user_id, agent.client); };
   // Only the member's own agents can be chosen, and none in an archived project.
