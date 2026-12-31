@@ -6,6 +6,7 @@ import { holdsEdit, mergeKeepingBoth, mergeWords } from "../word_merge";
 import { withEntriesOf } from "../journal";
 import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry, ORIGINAL_GONE, withSkip } from "./shared";
 import { StoreSync } from "./sync";
+import type { Store } from "../store";
 
 type QueuedNotes = Extract<Entry, { kind: "task.update" | "ext_record" }> & { base_notes: string };
 const editsNotes = (e: Entry): e is QueuedNotes => (e.kind === "task.update" || e.kind === "ext_record") && e.base_notes != null;
@@ -316,6 +317,22 @@ export abstract class StoreOutbox extends StoreSync {
         const refusal = e.status === 409 && entry.kind === "page.archive"
           ? new ApiError(409, "Not archived: this note was published from another device.")
           : e.status === 404 && entry.kind === "event.update" && entry.skip && !entry.skip.on ? new ApiError(404, ORIGINAL_GONE) : e;
+        // Its record was merged into another one meanwhile.
+        if (e.data?.merged_into) {
+          try {
+            await (await import("../late_changes")).passOn(this as unknown as Store, entry, e.data.merged_into);
+          } catch (failed) {
+            if (this.stale(generation)) return;
+            console.warn("A change to a merged record could not be passed on yet", failed);
+            this.retryLater(entry);
+            continue;
+          }
+          if (this.stale(generation)) return;
+          this.dequeue(entry);
+          this.snapshot();
+          this.changedFor(entry);
+          continue;
+        }
         // A skipped day whose event kept changing goes with the next flush, and
         // the writes behind it wait: one may be the event made in its place.
         if (staysQueued(e) || (e.status === 409 && e.data?.event)) {
@@ -327,10 +344,7 @@ export abstract class StoreOutbox extends StoreSync {
         // edit was merged and resent: the write stays queued, as a note edit
         // does, and its record's writes wait a while before the next try.
         if (e.status === 409 && (e.data?.task || (entry.kind === "ext_record" && entry.op === "update" && entry.changes))) {
-          entry.retries = (entry.retries ?? 0) + 1;
-          entry.retryAt = Date.now() + Math.min(RETRY_FIRST * 2 ** (entry.retries - 1), RETRY_MOST);
-          this.snapshot();
-          this.changed();
+          this.retryLater(entry);
           continue;
         }
         // Another member deleted the record: every change queued for it
@@ -417,6 +431,13 @@ export abstract class StoreOutbox extends StoreSync {
       this.snapshot();
       this.changedFor(entry);
     }
+  }
+
+  private retryLater(entry: Entry) {
+    entry.retries = (entry.retries ?? 0) + 1;
+    entry.retryAt = Date.now() + Math.min(RETRY_FIRST * 2 ** (entry.retries - 1), RETRY_MOST);
+    this.snapshot();
+    this.changed();
   }
 
   // Writes held for this device's key go again once it can seal their

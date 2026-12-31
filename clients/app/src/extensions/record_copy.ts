@@ -7,6 +7,7 @@
 
 import type { StoredRecord } from "../collection_keys";
 import { database, request } from "../idb";
+import { mergedPairs } from "../kept";
 import { COPY_FORGOTTEN, type CopyForgotten, type Store } from "../store";
 
 interface Collection {
@@ -68,6 +69,11 @@ export class RecordCopy {
   // list sent before that does not undo it.
   private touched = new Map<string, Map<string, number>>();
   private touches = 0;
+
+  // The merges as each collection was last taken under. The server gives its
+  // links by them, and that moves no record's `updated_at`.
+  private merges = new Map<string, unknown>();
+  private atStart = mergedPairs();
 
   constructor(private store: Store) {
     this.kept = typeof indexedDB === "undefined" || IN_STORAGE.has(store) ? storageKept(store) : indexedDbKept();
@@ -132,7 +138,9 @@ export class RecordCopy {
     const { copy, c } = await this.collection(ext, name);
     const next: Record<string, StoredRecord> = full ? Object.fromEntries(Object.entries(c.rows).filter(([id]) => waiting.has(id))) : { ...c.rows };
     // Most lists bring nothing new, and the copy is written whole.
-    let changed = full !== c.full;
+    const key = `${this.key}|${ext}/${name}`;
+    let changed = full !== c.full || (this.merges.get(key) ?? this.atStart) !== mergedPairs();
+    this.merges.set(key, mergedPairs());
     for (const row of rows) {
       if (waiting.has(row.id)) continue;
       const old = c.rows[row.id];

@@ -3,6 +3,7 @@
 // holds their titles. The server cannot read these links; it lists each
 // encrypted row's id and updated_at, and this device opens only the rows
 // that are new or changed.
+import { kept } from "./kept";
 import type { Api } from "./api";
 import type { Store } from "./store";
 import type { CollectionKeys, StoredRecord } from "./collection_keys";
@@ -22,6 +23,7 @@ export interface IndexSource {
 }
 
 const BATCH = 100;
+const links = (e: IndexEntry, ref: string) => e.refs.some((r) => kept(r) === kept(ref));
 
 type Sources = Record<string, Record<string, IndexEntry>>;
 
@@ -60,13 +62,13 @@ class LinkIndex {
   // The rows of `source` that link `ref`, once the index has caught up.
   async linking(source: IndexSource, ref: string): Promise<IndexEntry[]> {
     await this.update(source);
-    return Object.values(this.current()[source.key] || {}).filter((e) => e.refs.includes(ref));
+    return Object.values(this.current()[source.key] || {}).filter((e) => links(e, ref));
   }
 
   // The rows of every source that linked `ref` when the index last caught
   // up, read without asking the server or opening any row.
   known(ref: string): IndexEntry[] {
-    return Object.values(this.current()).flatMap((rows) => Object.values(rows).filter((e) => e.refs.includes(ref)));
+    return Object.values(this.current()).flatMap((rows) => Object.values(rows).filter((e) => links(e, ref)));
   }
 
   // Looks at the same source share one request while it runs.

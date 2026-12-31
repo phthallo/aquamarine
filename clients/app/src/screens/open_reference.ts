@@ -1,3 +1,4 @@
+import { kept } from "../kept";
 import type { Store } from "../store";
 import type { Answer, CalendarEvent, SearchRecord } from "../types";
 import type { Nav } from "./shell";
@@ -22,6 +23,7 @@ function openCore(store: Store, nav: Pick<Nav, "go">, kind: CoreKind, id: string
 // Opens an extension's record in the view its reference claim names: the
 // claim whose prefix starts `label`, else the extension's first.
 export function openRecord(store: Store, nav: Pick<Nav, "go">, extensionId: string, recordId: string, label = "") {
+  recordId = kept(recordId);
   const core = parseCoreRef(`${extensionId}/${recordId}`);
   if (core) return openCore(store, nav, core.kind, core.id);
   const host = hostFor(store);

@@ -1,3 +1,4 @@
+import { kept } from "./kept";
 import type { Store } from "./store";
 import { otherNamesOf } from "./other_names";
 import { allRecords } from "./views/generic/sources";
@@ -25,7 +26,7 @@ export async function linkedPeople(store: Store, question: string, noteIds: stri
     return note?.body != null ? note : store.loadPage(id).catch(() => null);
   }));
   for (const note of notes) {
-    for (const ref of note ? store.refsOf(note) : []) if (ref.startsWith("people/")) ids.push(ref.slice("people/".length));
+    for (const ref of note ? store.refsOf(note) : []) if (ref.startsWith("people/")) ids.push(kept(ref).slice("people/".length));
   }
   return [...new Set(ids)].flatMap((id) => people.filter((p) => p.id === id)).slice(0, SHOWN).map(({ id, names }) => ({ id, name: names[0]! }));
 }

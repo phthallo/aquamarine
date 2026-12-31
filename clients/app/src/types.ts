@@ -855,6 +855,8 @@ export interface Change {
   record_id: string;
   record: Record<string, unknown> | null;
   action: "created" | "updated" | "deleted";
+  // The record that this one, now hidden, was merged into.
+  merged_into?: string;
 }
 
 // Whether the member can ask on the Search page, and which of their own

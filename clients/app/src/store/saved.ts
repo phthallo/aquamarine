@@ -9,6 +9,7 @@ import { inTauri } from "../platform";
 import { type OutboxDb, storageOutbox } from "../outbox_db";
 import { nextTask } from "../next_task";
 import { keptWhere, uploadLock } from "../upload_queue";
+import { takeMerges } from "../kept";
 import { COPY, type CopyPart, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, byAge, relink, keptEntries, type SavedSeal, type Sealable, HOLD_WAIT, RECORDS_DELAY, RECORDS_IDLE_WAIT, SAVE_PASSES, WINDOWS, WINDOW_LOCK, type HeldAnswer, type HeldAsk, type Unkept, WITHHELD, KEY_WAIT, type Entry, isLocal, isCreate, LOCAL_IDS, madeIds, within, pick, withoutText, splitEntry, joinEntry } from "./shared";
 import { StoreViews } from "./views";
 
@@ -1022,6 +1023,7 @@ export abstract class StoreSaved extends StoreViews {
     const old = this.read("account") === this.accountId && this.read(this.copyKey("snapshot")) == null;
     const part = (name: CopyPart) => this.read(old ? name : this.copyKey(name));
     const raw = this.accountId ? part("snapshot") : null;
+    takeMerges(this.accountId && part("merges"));
     this._snapshot = old ? null : raw;
     this._cursor = raw ? Number(part("cursor") || 0) : 0;
     this.members = [];

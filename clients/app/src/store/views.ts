@@ -1,3 +1,4 @@
+import { kept } from "../kept";
 import type { Page } from "../types";
 import { canvasLinkTitle, fileName, withoutCopyNumber } from "../note_links";
 import { isNote, isNoteOrCanvas } from "../page_kind";
@@ -70,7 +71,7 @@ export abstract class StoreViews extends StoreState {
   // Notes marked as templates, by title.
   get templates() { return this.pageList.filter((p) => p.template).sort((a, b) => (a.title || "").localeCompare(b.title || "")); }
   get archivedPages() { return [...this.pages.values()].filter((p) => p.archived_at).sort(byRecent); }
-  project(id: string | null | undefined) { return id == null ? null : this.projects.get(id) || null; }
+  project(id: string | null | undefined) { return id == null ? null : this.projects.get(kept(id)) || null; }
   get projectList() { return [...this.projects.values()].filter((p) => !p.archived_at).sort(byPosition); }
   get archivedProjects() { return [...this.projects.values()].filter((p) => p.archived_at).sort(byPosition); }
   pageByTitle(title: string) {

@@ -2,6 +2,7 @@
 // sandboxed frame whose forms and buttons come back as the view's actions.
 // As with widgets, nothing that loads a remote resource survives the
 // cleaning.
+import { kept } from "../kept";
 import { createEffect, createMemo, createSignal, createUniqueId, lazy, on, onCleanup, onMount, Show, Suspense } from "solid-js";
 import DOMPurify from "dompurify";
 import { useStore, mountScreen } from "../solid";
@@ -314,6 +315,16 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       props.nav.go(route);
     }
   }
+
+  // The record on screen was merged into another one, here or by someone else.
+  // A form with unsaved words stays, and its Save says so.
+  createEffect(() => {
+    store();
+    const { path } = props, to = path.split("/").map(kept).join("/");
+    if (to === path || formWaits()) return;
+    if (props.main) goTo(to, { replace: true });
+    else props.setPath(to);
+  });
 
   let frame: Frame | null = null;
   // The changes that the page itself has buttons for: its rows, and a goal's
