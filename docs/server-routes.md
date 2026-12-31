@@ -3121,7 +3121,7 @@ posts nothing.
 `aq wait` and `aq hook` use four more. The first needs no sign-in and allows 30 tries a minute for each address. The others take only the key it answers, as a bearer token, and 401 says that the key is over.
 
 - [x] POST /api/v1/channel_waits (`code` from `channel_wait` with `command: true`; answers `id` and `key` once, then 401)
-- [x] POST /api/v1/channel_waits/look (`seconds`, at most 30, or 0 to look once; `messages`, `your_tasks`, `more`, `held`, and with news `agent`, `session` and `seen`. Marks nothing as heard. 403 when the token may not read tasks any more, 422 when notes are encrypted, 429 over the limits of waits)
+- [x] POST /api/v1/channel_waits/look (`seconds`, at most 30, or 0 to look once; `messages`, `your_tasks`, `more`, `held`, and with news `agent`, `session` and `seen`. Marks nothing as heard. With `woke`, null at first and then that of the last answer with news, such an answer has `woke`, and wakes for messages by agents only that no `seen` counted count towards the 20. 403 when the token may not read tasks any more, 422 when notes are encrypted, 429 over the limits of waits)
 - [x] POST /api/v1/channel_waits/seen (`seen` of the last look, whose messages and task changes then count as heard; another one changes nothing; 204)
 - [x] POST /api/v1/channel_waits/subagents (`subagents`, all that run now, each `id` and `kind`; at most 20 are kept, in place of those before; 204. 403 for an agent that may not change tasks, 429 within a second of the last)
 

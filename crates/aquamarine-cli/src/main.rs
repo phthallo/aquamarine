@@ -11,6 +11,7 @@ mod store;
 mod subagents;
 mod wait;
 mod waits;
+mod wake;
 
 use std::process::ExitCode;
 
@@ -35,7 +36,9 @@ async fn run(command: &Command) -> Result<Done, String> {
         Command::Search(query) => commands::search(&Session::open().await?, query).await,
         Command::Undo => commands::undo(&mut Session::open().await?).await,
         // `main` runs them, as they print on their own and have their own exit codes.
-        Command::Wait(_) | Command::Hook => Err("the command did not run".into()),
+        Command::Wait(_) | Command::Hook | Command::Wake(_) => {
+            Err("the command did not run".into())
+        }
     }
 }
 
@@ -63,6 +66,9 @@ fn main() -> ExitCode {
     };
     if let Command::Wait(options) = &parsed.command {
         return runtime.block_on(wait::run(options, parsed.json));
+    }
+    if let Command::Wake(id) = &parsed.command {
+        return runtime.block_on(wake::run(id));
     }
     match runtime.block_on(run(&parsed.command)) {
         Ok(done) if parsed.json => {

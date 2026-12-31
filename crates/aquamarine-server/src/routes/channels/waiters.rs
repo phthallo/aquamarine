@@ -394,17 +394,29 @@ struct Shown {
     wakes: i32,
 }
 
+/// The `woke` of an answer, which `aq hook` sends with its next look. It wakes an
+/// agent that may then read over MCP, and no `seen` counts that.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Woke {
+    times: i32,
+    at: NaiveDateTime,
+}
+
 /// `POST /channel_waits/look` with `seconds`, 30 at most and 0 to look once: what
 /// `channel_wait` answers, but nothing counts as heard until `seen` has the answer's `seen`.
 /// `more` says that others wait, and `held` that they wait for a member to
-/// write, because of [`AGENT_WAKES`].
+/// write, because of [`AGENT_WAKES`]. With `woke` the answer has it too.
 async fn look(
     State(state): State<AppState>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Json<Value>, ApiError> {
     let digest = key_of(&headers)?;
-    let seconds = params::integer(&body(&bytes)?["seconds"]);
+    let body = body(&bytes)?;
+    let seconds = params::integer(&body["seconds"]);
+    let woke = body.get("woke");
+    let counts = woke.is_some();
+    let woke = woke.and_then(|woke| Woke::deserialize(woke).ok());
     let pool = &state.pool;
     let (mut tx, waiter) = begin(pool, &digest).await?;
     let mut wait = Wait::start(pool, waiter.row.account_id, &waiter.who, seconds)?;
@@ -428,7 +440,10 @@ async fn look(
     }
     tx.commit().await?;
     loop {
-        let (answer, something) = look_once(pool, &digest).await?;
+        let (mut answer, something) = look_once(pool, &digest, woke).await?;
+        if !counts && let Some(answer) = answer.as_object_mut() {
+            answer.remove("woke");
+        }
         if something && waits {
             let mut tx = pool.begin().await?;
             super::waits(&mut tx, row.account_id, &who, None).await?;
@@ -441,8 +456,20 @@ async fn look(
 }
 
 /// One look, and whether it found something to wake the agent for.
-async fn look_once(pool: &PgPool, digest: &str) -> Result<(Value, bool), ApiError> {
-    let (mut tx, Waiter { row, who, zone, .. }) = begin(pool, digest).await?;
+async fn look_once(
+    pool: &PgPool,
+    digest: &str,
+    woke: Option<Woke>,
+) -> Result<(Value, bool), ApiError> {
+    let (
+        mut tx,
+        Waiter {
+            mut row, who, zone, ..
+        },
+    ) = begin(pool, digest).await?;
+    if let Some(woke) = woke.filter(|woke| woke.times > row.agent_wakes) {
+        (row.agent_wakes, row.woken_at) = (woke.times, Some(woke.at));
+    }
     let account = row.account_id;
     let (mut tasks, claims) = claims::changed(&mut tx, account, &who, None).await?;
     let (work, checks) = checks::changed(&mut tx, account, &who, false).await?;
@@ -545,6 +572,7 @@ async fn look_once(pool: &PgPool, digest: &str) -> Result<(Value, bool), ApiErro
         "more": more,
         "held": false,
         "seen": shown.id,
+        "woke": Woke { times: shown.wakes, at: time::now() },
     });
     Ok((answer, true))
 }

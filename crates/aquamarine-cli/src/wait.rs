@@ -14,8 +14,9 @@ use crate::args::{On, Wait};
 use crate::frame::{self, line};
 use crate::subagents;
 use crate::waits::{self, Saved};
+use crate::wake;
 
-const MINUTES: u64 = 480;
+pub const MINUTES: u64 = 480;
 /// The most that the server holds one request.
 const HELD: u64 = 30;
 const REQUEST: Duration = Duration::from_secs(45);
@@ -24,7 +25,7 @@ const MAX_PAUSE: u64 = 60;
 const TRADE: Duration = Duration::from_secs(60);
 /// A wait whose key was replaced looks at once when it is online, and else
 /// after its pause and its request.
-const REPLACED: Duration = Duration::from_secs(120);
+pub const REPLACED: Duration = Duration::from_secs(120);
 
 /// `aq hook` has the lock while it looks, for at most 2 seconds.
 const HOOKED: Duration = Duration::from_millis(2_500);
@@ -34,13 +35,14 @@ const ASK: &str = "If no other aq wait runs for this session, call channel_wait 
 const TOO_OLD: &str = "this server has no aq wait: it is too old, or the address is wrong";
 
 /// Why `aq wait` ends without a message: its exit code and what it says.
-struct Stop(u8, String);
+pub struct Stop(u8, String);
 
 const FAILED: u8 = 1;
 const WRONG: u8 = 2;
 const TIME_OVER: u8 = 3;
 const CANNOT: u8 = 4;
 const WAITING: u8 = 5;
+const WAITS: &str = "Already waiting. Nothing to do.";
 
 fn failed(what: &str, error: &io::Error) -> Stop {
     Stop(FAILED, format!("{what}: {error}"))
@@ -81,7 +83,7 @@ async fn wait(options: &Wait, json: bool) -> Result<(), Stop> {
         again.push_str(&format!(" --for {minutes}"));
     }
     let api = Api::new(client(), &saved.server, &saved.key);
-    let answer = look(&api, &saved, ends, minutes, &again).await?;
+    let answer = look(&api, &saved, ends, minutes, &again, None).await?;
     print(&answer, json, &again).map_err(|e| failed("could not print the messages", &e))?;
     // Printed again next time when this is lost.
     let seen = json!({ "seen": answer["seen"] });
@@ -160,11 +162,14 @@ async fn trade(server: &str, code: &str) -> Result<Saved, Stop> {
         pause *= 2;
     };
     let field = |name: &str| answer[name].as_str().unwrap_or_default().to_string();
+    let agent_session = agent_session();
+    let codex = std::env::var("CODEX_SESSION_ID").ok();
     let saved = Saved {
         id: field("id"),
         server: server.to_string(),
         key: field("key"),
-        agent_session: agent_session(),
+        codex: agent_session.is_some() && agent_session == codex,
+        agent_session,
     };
     if !waits::is_id(&saved.id) || saved.key.is_empty() {
         return Err(Stop(CANNOT, TOO_OLD.into()));
@@ -217,27 +222,29 @@ async fn open(id: &str) -> Result<(Saved, File), Stop> {
 }
 
 /// The lock of the wait `id`, if it is free within `patience`.
-async fn lock(id: &str, patience: Duration) -> Result<File, Stop> {
+pub async fn lock(id: &str, patience: Duration) -> Result<File, Stop> {
     let began = Instant::now();
     loop {
         if let Some(lock) = waits::hold(id).map_err(|e| failed("could not lock the wait", &e))? {
             return Ok(lock);
         }
         if began.elapsed() >= patience {
-            return Err(Stop(WAITING, "Already waiting. Nothing to do.".into()));
+            return Err(Stop(WAITING, WAITS.into()));
         }
         sleep(Duration::from_millis(50)).await;
     }
 }
 
 /// Asks until something concerns the agent, through lost connections and a
-/// server that starts again.
-async fn look(
+/// server that starts again. With `woke`, the count of the server's last answer,
+/// it looks for `aq hook` and not for the agent.
+pub async fn look(
     api: &Api,
     saved: &Saved,
     ends: SystemTime,
     minutes: u64,
     again: &str,
+    woke: Option<&Value>,
 ) -> Result<Value, Stop> {
     let mut pause = 1;
     let mut held = false;
@@ -259,11 +266,23 @@ async fn look(
             return Err(Stop(TIME_OVER, text));
         }
         subagents::catch_up(api, saved).await;
-        let body = json!({ "seconds": left.min(HELD) });
+        let mut body = json!({ "seconds": left.min(HELD) });
+        if let Some(woke) = woke {
+            body["woke"] = woke.clone();
+        }
         let began = Instant::now();
         let path = "/channel_waits/look";
         let sent = api.send_within(REQUEST, Method::POST, path, Some(&body));
-        match sent.await {
+        let sent = sent.await;
+        // Before anything is printed that nobody reads.
+        let taken = match woke {
+            Some(_) => wake::is_over(&saved.id),
+            None => saved.codex && wake::runs(&saved.id),
+        };
+        if taken {
+            return Err(Stop(WAITING, WAITS.into()));
+        }
+        match sent {
             // Something between may answer in the server's place, or cut it off.
             Ok((_, answer)) if answer["messages"].is_array() => {
                 let any = |key: &str| answer[key].as_array().is_some_and(|all| !all.is_empty());

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 use crate::store;
+use crate::wake::Woken;
 
 #[derive(Serialize, Deserialize)]
 pub struct Saved {
@@ -21,6 +22,9 @@ pub struct Saved {
     /// The agent's own session, which `aq wait` without an id finds.
     #[serde(default)]
     pub agent_session: Option<String>,
+    /// Whether that is a session of Codex, which `aq hook` has to wake.
+    #[serde(default)]
+    pub codex: bool,
 }
 
 impl Drop for Saved {
@@ -74,6 +78,25 @@ fn forget_subagents(id: &str) -> io::Result<()> {
     }
 }
 
+fn woken_file(id: &str) -> PathBuf {
+    dir().join(format!("{id}.wake"))
+}
+
+pub fn woken(id: &str) -> Woken {
+    private_file::read(&woken_file(id))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub fn change_woken(id: &str, change: impl FnOnce(&mut Woken)) -> io::Result<()> {
+    let _alone = alone()?;
+    let mut now = woken(id);
+    change(&mut now);
+    let bytes = serde_json::to_vec(&now).map_err(io::Error::other)?;
+    private_file::replace(&woken_file(id), bytes)
+}
+
 /// Without the subagents that were reported with an earlier key.
 pub fn write(saved: &Saved) -> io::Result<()> {
     let _alone = alone()?;
@@ -98,6 +121,7 @@ pub fn forget(saved: &Saved) -> io::Result<()> {
     let _alone = alone()?;
     if read(&saved.id)?.is_some_and(|now| now.key == saved.key) {
         forget_subagents(&saved.id)?;
+        let _ = fs::remove_file(woken_file(&saved.id));
         fs::remove_file(file(&saved.id))?;
     }
     Ok(())
@@ -134,6 +158,11 @@ pub fn hold(id: &str) -> io::Result<Option<File>> {
 /// The lock of the one `aq hook` that reports the subagents of the wait `id`.
 pub fn hold_reports(id: &str) -> io::Result<Option<File>> {
     try_lock(&format!("{id}.subagents"))
+}
+
+/// The lock of the one that wakes the agent of the wait `id` (`wake.rs`).
+pub fn hold_wake(id: &str) -> io::Result<Option<File>> {
+    try_lock(&format!("{id}.wake"))
 }
 
 fn try_lock(name: &str) -> io::Result<Option<File>> {
