@@ -277,7 +277,10 @@ fn quotes_no_encrypted_note(env: &Env) -> Outcome {
             ),
             make(
                 "tasks",
-                json!({ "text": secret, "tag": "garden", "project_id": secret }),
+                json!({
+                    "text": secret, "tag": "garden", "project_id": secret, "status": secret,
+                    "when": secret, "priority": secret, "from": secret, "made_by": secret, secret: "",
+                }),
             ),
         ],
     )?;

@@ -9,6 +9,8 @@
 //! layout again with the fields it has when it draws the card.
 use std::collections::BTreeSet;
 
+use aquamarine_core::views::TaskFilter;
+use chrono::NaiveDate;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -326,15 +328,7 @@ pub(super) async fn check(
     }
     if let Some(filter) = sent.get("filter").and_then(Value::as_object) {
         let of_tasks = source["key"] == "tasks";
-        let kept = filtered(
-            conn,
-            account,
-            (of_tasks, prompt),
-            &fields,
-            filter,
-            &mut left,
-        )
-        .await?;
+        let kept = filtered(conn, account, (of_tasks, prompt), &fields, filter, &mut left).await?;
         if !kept.is_empty() {
             args.insert("filter".into(), Value::Object(kept));
         }
@@ -560,7 +554,8 @@ async fn filtered(
         };
         let fits = match key.as_str() {
             // An empty value takes the filter off.
-            _ if value.is_empty() => of_tasks || key == "tag" || fields.find(key).is_some(),
+            _ if value.is_empty() && of_tasks => preferences::filters_tasks(key),
+            _ if value.is_empty() => key == "tag" || fields.find(key).is_some(),
             "tag" => exists(conn, "tags").await?,
             "project_id" if of_tasks => exists(conn, "projects").await?,
             "folder" if !of_tasks && fields.find("folder").is_some() && !offered("folder") => {
@@ -572,8 +567,7 @@ async fn filtered(
                         .await?
                         .is_none()
             }
-            // The app reads one it doesn't know as the default.
-            _ if of_tasks => preferences::filters_tasks(key),
+            _ if of_tasks => task_choice(key, &value),
             _ => offered(key),
         };
         if fits {
@@ -583,6 +577,22 @@ async fn filtered(
         }
     }
     Ok(kept)
+}
+
+/// Whether the task filter `key` has the choice `value`.
+fn task_choice(key: &str, value: &str) -> bool {
+    let read = TaskFilter::read(&json!({ key: value }));
+    match key {
+        "status" => read.status == value,
+        "when" => read.when == value,
+        "by" => read.by == value,
+        "from" | "to" => value
+            .parse()
+            .is_ok_and(|day: NaiveDate| day.to_string() == value),
+        "priority" => ["1", "2", "3"].contains(&value),
+        "made_by" => value == "agents",
+        _ => false,
+    }
 }
 
 /// `reading/books`, or `tasks`, `notes` and `events`.
