@@ -24,6 +24,11 @@ function display(field: ViewField, value: unknown, today = isoDate(new Date()), 
 // nothing.
 export const hasValue = (field: ViewField, value: unknown) => (field.type === "boolean" ? !!value : !!valueText(field, value));
 
+const isLate = (field: ViewField, value: unknown, today = isoDate(new Date())) => {
+  const day = field.due && dayOfValue(value);
+  return !!day && day < today;
+};
+
 // One field's value: tags, lists and choices as chips, a ticked box as a check
 // with the field's name, others as text. In a table's `cell`, whose column has
 // the name, only tags are chips.
@@ -31,7 +36,11 @@ export function FieldValue(props: { field: ViewField; value: unknown; tagColors:
   const chips = () => props.field.type === "tags" || (!props.cell && (props.field.type === "list" || props.field.type === "choices"));
   return (
     <Show when={chips()} fallback={
-      <Show when={props.field.type === "boolean" && !props.cell} fallback={display(props.field, props.value, props.today, props.day)}>
+      <Show when={props.field.type === "boolean" && !props.cell} fallback={
+        <Show when={isLate(props.field, props.value, props.today)} fallback={display(props.field, props.value, props.today, props.day)}>
+          <span class="late">{display(props.field, props.value, props.today, props.day)}, late</span>
+        </Show>
+      }>
         <Check size={12} aria-hidden="true" />{props.field.label}
       </Show>
     }>

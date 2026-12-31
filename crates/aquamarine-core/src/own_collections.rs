@@ -767,12 +767,16 @@ impl Shape {
     }
 
     /// The field that a removed one comes after now: the one before it then,
-    /// or where that one is removed too, the one before that.
+    /// also with another type since, or where that one is removed too, the one
+    /// before that.
     fn place_of(&self, gone: &Value) -> String {
         let mut after = gone["after"].as_str().unwrap_or(TITLE);
         for _ in 0..self.removed.len() {
             match self.removed.get(after) {
-                Some(before) => after = before["after"].as_str().unwrap_or(TITLE),
+                Some(before) => {
+                    let next = before["into"].as_str().or(before["after"].as_str());
+                    after = next.unwrap_or(TITLE);
+                }
                 None => break,
             }
         }

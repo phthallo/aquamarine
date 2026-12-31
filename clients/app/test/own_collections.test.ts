@@ -240,6 +240,23 @@ describe("collections made without an extension", () => {
     }
   });
 
+  it("puts a deleted encrypted record back whole after the collection moved to a new key", async () => {
+    const { at, store, host, rows } = await sealed();
+    await host.changeOwn(ID, { change: [{ field: "pages", type: "number" }] });
+    await host.collectionRecords(ID, "records");
+    const emma = rows[1].id;
+    vi.spyOn(store.api, "delete").mockResolvedValue(null as never);
+    await host.deleteRecord(ID, "records", emma);
+    const keys = keysFor(store);
+    const open = keys.open.bind(keys);
+    // The server drops the old key with the move.
+    vi.spyOn(keys, "open").mockImplementation(async (row) => { if (row.ciphertext === rows[1].ciphertext) throw new Error("no key"); return open(row); });
+    const post = vi.spyOn(store.api, "post").mockImplementation((async (_: string, body: any) => ({ ...body, updated_at: "" })) as typeof store.api.post);
+    await host.createRecord(ID, "records", { title: "Emma" }, emma);
+    expect((await open({ extension_id: ID, collection: "records", ...post.mock.calls[0]![1] as any })).data).toEqual({ title: "Emma", pages: "many" });
+    expect(at.own.key_version).toBe(1);
+  });
+
   it("sends nothing readable to an encrypted collection when the keys can't be loaded", async () => {
     const { at, store, host } = await sealed();
     vi.spyOn(keysFor(store), "ready").mockRejectedValue(new Error("The keychain is locked"));

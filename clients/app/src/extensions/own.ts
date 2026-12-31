@@ -7,7 +7,9 @@ import { EXTENSION_ICONS } from "./icons";
 import { VIEW_ICONS } from "../screens/nav";
 
 export const OWN_RECORDS = "records";
-const OWN_VIEW = "list";
+export const OWN_VIEW = "list";
+// The path of the form for a new record.
+export const OWN_NEW = "new";
 
 interface Removed { property?: Record<string, unknown>; at?: string; after?: string; into?: string }
 
@@ -26,6 +28,18 @@ export interface OwnCollection {
   // Null when the records are not end-to-end encrypted, 0 while the server
   // waits for a device to give them a key.
   key_version?: number | null;
+  // Whether this member may delete the collection.
+  can_delete?: boolean;
+}
+
+export type OwnKind = "text" | "person" | "date" | "number" | "checkbox";
+
+// The type of a field, as own_collections.rs `Kind::of` reads it.
+export function ownKind(property: Record<string, unknown> | undefined): OwnKind {
+  if (property?.type === "number") return "number";
+  if (property?.type === "boolean") return "checkbox";
+  if (property?.["x-ref"]) return "person";
+  return property?.format === "date" ? "date" : "text";
 }
 
 const isCollection = (c: any): c is OwnCollection =>
@@ -37,22 +51,22 @@ export function ownList(value: unknown): OwnCollection[] {
 
 export function ownView(c: OwnCollection): ViewEntry {
   const icon = Object.hasOwn(VIEW_ICONS, c.icon) ? c.icon : "box";
-  return { extensionId: c.id, id: OWN_VIEW, name: c.name, icon, wide: true, listing: { collection: OWN_RECORDS, name: c.name, icon } };
+  return { extensionId: c.id, id: OWN_VIEW, name: c.name, icon, wide: true, listing: { collection: OWN_RECORDS, name: c.name, icon, form: { singular: c.singular, path: OWN_NEW } } };
 }
 
 export const ownViews = (c: OwnCollection) => new Map<string, ViewEntry>([[OWN_VIEW, ownView(c)]]);
 
 export function ownManifest(c: OwnCollection): Manifest {
   const { title, subtitle = null } = c.listing;
-  // The code that draws a collection's records and their form is still to
-  // come, so no button leads to a new one.
-  const listing = { name: c.name, singular: c.singular, icon: ownView(c).icon, view: OWN_VIEW, title, subtitle, filters: [], new: null };
+  const listing = { name: c.name, singular: c.singular, icon: ownView(c).icon, view: OWN_VIEW, title, subtitle, filters: [], new: OWN_NEW };
   const schema = { ...c.schema, properties: Object.fromEntries(c.order.filter((id) => id in c.schema.properties).map((id) => [id, c.schema.properties[id]])) };
+  // A person is an id there, which a list of links has no name for.
+  const second = subtitle && ownKind(c.schema.properties[subtitle]) !== "person" ? subtitle : null;
   return {
     id: c.id, name: c.name, version: "1.0.0", minAppVersion: "0.1.0", description: "", capture: "", author: "", scopes: [], main: "",
     collections: { [OWN_RECORDS]: { schema, listing } },
     tools: c.tools ?? [],
-    references: [{ prefix: "@", keyword: null, icon: Object.hasOwn(EXTENSION_ICONS, c.icon) ? c.icon : null, collection: OWN_RECORDS, title, subtitle, view: OWN_VIEW }],
+    references: [{ prefix: "@", keyword: null, icon: Object.hasOwn(EXTENSION_ICONS, c.icon) ? c.icon : null, collection: OWN_RECORDS, title, subtitle: second, view: OWN_VIEW }],
     links: [], workflows: [], readings: [], scopeChoices: null, blueprints: [], parts: {}, partOf: null
   };
 }

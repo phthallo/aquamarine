@@ -16,6 +16,8 @@ import { dayLabel } from "../format";
 import { dayOf } from "../zone";
 import { UPDATED, updatedSince, updatedWords, type SearchFilters } from "../search_filters";
 import { valueText } from "../views/generic/model.js";
+import { isPerson, personNames } from "../views/generic/sources";
+import { isOwn } from "../extensions/kept_views";
 import { AdaptiveButton } from "~/ui/adaptive-button";
 import { Button } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -236,6 +238,15 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
     return <Pick label={field.label} words={words()} value={value()} options={[{ value: "", label: "Any" }, ...options]} onPick={(v) => set({ fields: { ...asked().fields, [id]: v } })} />;
   };
 
+  // An own collection's second line can be a person, whom its record only links.
+  const linked = (found: Found) => {
+    const c = named().get(found.key);
+    const value = c?.listing.subtitle && isOwn(c.extensionId) ? found.record.data?.[c.listing.subtitle] : null;
+    return isPerson(value) ? value : null;
+  };
+  const links = createMemo(() => [...new Set((shown()?.rows ?? []).flatMap((f) => linked(f) ?? []))].sort(), [], { equals: (a, b) => a.join() === b.join() });
+  const [people] = createResource(() => links().length > 0 && ([links(), version(), !!host()?.running.has("people")] as const), ([refs]) => personNames(props.store, refs));
+
   const row = (found: Found) => {
     const c = () => named().get(found.key);
     const data = found.record.data ?? {};
@@ -243,6 +254,8 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
       const l = c()!.listing;
       if (!answered().collection) return l.name;
       const field = l.subtitle ? fieldOf(c()!, l.subtitle) : null;
+      const person = linked(found);
+      if (person) return people.latest?.get(person) ?? "";
       return field ? valueText(field, data[field.id]) : "";
     };
     const when = () => {
