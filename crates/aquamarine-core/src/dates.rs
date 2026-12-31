@@ -14,6 +14,7 @@ use crate::recurrence::{self, JoinedDays};
 
 mod ago;
 mod asked;
+pub mod filter_words;
 pub mod intent;
 mod lead;
 pub(crate) mod past;
