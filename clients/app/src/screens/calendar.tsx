@@ -22,7 +22,7 @@ import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockTouchScroll, edgeScroll, edgeStep, holdScroll, press } from "~/ui/press";
 import { nextTask } from "../next_task";
 import { blockMinutes, isLocal, SWITCHED } from "../store";
-import { attempt, finishTask, notice, undoNote } from "../notify";
+import { attempt, EditedSince, eventEditedSince, finishTask, notice, Refused, sameValue, undoNote, type Step } from "../notify";
 import { CheckButton } from "~/ui/check-button";
 import { isClosed, isWontDo } from "../task_status";
 import { moveTask } from "../task_drop";
@@ -824,16 +824,22 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   // occurrence or every one moves; without its text (a locked event) a
   // single occurrence cannot be made, so every one moves.
   const retime = (event: CalendarEvent | undefined, id: string, times: Partial<CalendarEvent>, refused: string) => attempt(async () => {
+    if (event && (Object.keys(times) as (keyof CalendarEvent)[]).every((k) => sameValue(props.store, k, times[k], event[k]))) return;
     // A missing key doesn't stop a move: an event's times are not sealed.
     const problem = await props.store.writeBlocked("calendar_events");
     if (problem === SWITCHED) throw new Error(`${refused}. ${problem}`);
     if (!wasmLoaded()) await wasmReady;
+    let writes: SeriesWrites = { update: times };
     if (event && parseRule(event.recurrence)) {
       const scope = event.locked ? "all" : await choose("Change repeating event", [["one", "This event"], ["all", "All events"]] as const, { action: "Change" });
       if (!scope) return;
-      applySeries(props.store, event.id, seriesChange(event, times, scope, props.store.timezone));
-    } else props.store.updateEvent(id, times);
+      writes = seriesChange(event, times, scope, props.store.timezone);
+    }
+    const step = retimed(props.store, id, writes);
     reload();
+    if (!step) return;
+    const and = (run: () => unknown) => () => { run(); reload(); };
+    undoNote(`${"starts_at" in times ? "Moved" : "Changed"} ${event?.title || "event"}`, and(step.undo), and(step.redo));
   });
   const columnTarget = (col: HTMLElement, ymd: string) => {
     const startAt = (e: { clientY: number }) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
@@ -1262,6 +1268,41 @@ function applySeries(store: Store, id: string, writes: SeriesWrites, as?: string
   if (writes.update) store.updateEvent(id, writes.update);
   if (writes.remove) store.deleteEvent(id);
   return writes.create ? store.createEvent(writes.create, as, [id]) : undefined;
+}
+
+// Writes an event's new times. The undo puts back the times it had, and that of
+// one occurrence of a repeating event puts it back in the series. None for an
+// event whose times this device doesn't hold.
+function retimed(store: Store, id: string, writes: SeriesWrites): Step | undefined {
+  const event = () => store.serverId(id);
+  const { skip, create } = writes;
+  if (skip && create) {
+    let made = "";
+    let edited = () => false;
+    const redo = () => { made = applySeries(store, event(), writes)!; edited = eventEditedSince(store, made); };
+    redo();
+    return {
+      undo: () => {
+        if (edited()) throw new EditedSince("undo");
+        store.deleteEvent(store.serverId(made));
+        store.skipDay(event(), skip, false);
+      },
+      redo
+    };
+  }
+  const after = writes.update!;
+  const keys = Object.keys(after) as (keyof CalendarEvent)[];
+  const known = store.eventNow(event());
+  store.updateEvent(event(), after);
+  if (!known) return undefined;
+  const before: Partial<CalendarEvent> = Object.fromEntries(keys.map((k) => [k, known[k] ?? (k === "excluded_dates" ? [] : null)]));
+  const turn = (verb: "undo" | "redo", from: Partial<CalendarEvent>, to: Partial<CalendarEvent>) => () => {
+    const now = store.eventNow(event());
+    if (!now) throw new Refused("This event was deleted.");
+    if (keys.some((k) => !sameValue(store, k, from[k], now[k]))) throw new EditedSince(verb);
+    store.updateEvent(event(), to);
+  };
+  return { undo: turn("undo", after, before), redo: turn("redo", before, after) };
 }
 
 const NOTE_REF = coreRef("note", "");
