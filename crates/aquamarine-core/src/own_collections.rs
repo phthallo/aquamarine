@@ -270,12 +270,13 @@ pub enum Step {
         from: (String, Kind),
         to: (String, Kind),
     },
-    /// A field is back in the place of the one its values went into. Those
-    /// that were edited since `at` come from there, those that fit. `path` is
-    /// the fields they went through.
+    /// A field is back in the place of the one its values went into. `path` is
+    /// the fields they went through, and `at` when each of them but the last
+    /// changed into the next. Of a value that was edited on the way the newest
+    /// comes back, if it fits.
     Return {
         path: Vec<(String, Kind)>,
-        at: String,
+        at: Vec<String>,
     },
 }
 
@@ -323,35 +324,37 @@ impl Step {
                 let (Some(old), Some(new)) = (path.first(), path.last()) else {
                     return false;
                 };
-                let now = data.get(&new.0).cloned();
-                let was = data.get(&old.0).and_then(|value| along(value, path, names));
-                if saved <= at.as_str() || now == was {
-                    return false;
-                }
-                // Another name of the person is no edit. As the two can't be
-                // told apart, the reference stays: nothing else has it.
-                let person = data.get(&old.0).and_then(Value::as_str);
-                if person.is_some_and(|text| text.starts_with(PERSON) && renamed(text, at)) {
-                    return now.is_some_and(|value| !nothing(&value));
-                }
-                let back = now
-                    .as_ref()
-                    .and_then(|value| convert(value, new.1, old.1, names));
-                match &back {
-                    Some(value) => data.insert(old.0.clone(), value.clone()),
-                    None => data.remove(&old.0),
+                let seen = data.get(&new.0).is_some_and(|value| !nothing(value));
+                let edited = |step: &usize| {
+                    let (from, to) = (&path[*step], &path[step + 1]);
+                    let was = data
+                        .get(&from.0)
+                        .and_then(|value| convert(value, from.1, to.1, names));
+                    saved > at[*step].as_str() && data.get(&to.0) != was.as_ref()
                 };
-                back.is_none() && now.is_some_and(|value| !nothing(&value))
+                if let Some(step) = (0..at.len()).rev().find(edited) {
+                    // Another name of the person is no edit. As the two can't be
+                    // told apart, the reference stays: nothing else has it.
+                    let person = data.get(&old.0).and_then(Value::as_str);
+                    if step == 0
+                        && person.is_some_and(|text| {
+                            text.starts_with(PERSON) && renamed(text, &at[step])
+                        })
+                    {
+                        return seen;
+                    }
+                    let (id, kind) = &path[step + 1];
+                    let newest = data.get(id);
+                    match newest.and_then(|value| convert(value, *kind, old.1, names)) {
+                        Some(value) => data.insert(old.0.clone(), value),
+                        None => data.remove(&old.0),
+                    };
+                    return seen && !data.contains_key(&old.0);
+                }
+                false
             }
         }
     }
-}
-
-/// `value` of the first field of `path` as its last field holds it.
-fn along(value: &Value, path: &[(String, Kind)], names: Names) -> Option<Value> {
-    path.windows(2).try_fold(value.clone(), |value, step| {
-        convert(&value, step[0].1, step[1].1, names)
-    })
 }
 
 /// What an own collection declares, between reading its install and saving
@@ -737,13 +740,16 @@ impl Shape {
             let name = self.field_name(&new).to_string();
             let due = gone["property"]["x-due"] == true;
             let kind = Kind::of(&gone["property"]);
+            let changed = path.iter().take(path.len() - 1);
+            let at_each = changed
+                .map(|(id, _)| self.removed[id]["at"].as_str().unwrap_or_default().into())
+                .collect();
             self.removed.remove(id);
             self.properties.insert(id.into(), kind.property(&name, due));
             self.insert(id, &new);
             self.remove(&new, at)?;
             self.removed[&new]["into"] = json!(id);
-            let at = gone["at"].as_str().unwrap_or_default().to_string();
-            return Ok(Some(Step::Return { path, at }));
+            return Ok(Some(Step::Return { path, at: at_each }));
         }
         let name = self.field_name(id).to_string();
         self.free(&name, None)?;
@@ -854,7 +860,7 @@ impl Shape {
     /// What a write of `sent`, the whole data as its writer knows it, leaves
     /// in the record that holds `stored`. What is stored of removed fields
     /// stays, and a writer that doesn't know of the removal yet still
-    /// changes it: where the field's type changed, the field it is now too,
+    /// changes it: where the field's type changed, the ones it became too,
     /// as if the write had come before that change.
     pub fn settle(
         &self,
@@ -881,12 +887,18 @@ impl Shape {
                 }
                 continue;
             };
-            if let Some(path) = self.path(&id)
-                && let Some((now, _)) = path.last()
-            {
-                match along(&value, &path, names) {
-                    Some(value) => out.insert(now.clone(), value),
-                    None => out.remove(now),
+            let mut now = Some(value.clone());
+            for step in self.path(&id).unwrap_or_default().windows(2) {
+                let ((_, from), (to, kind)) = (&step[0], &step[1]);
+                now = now.and_then(|value| convert(&value, *from, *kind, names));
+                let into = if self.properties.contains_key(to) {
+                    &mut out
+                } else {
+                    &mut hidden
+                };
+                match &now {
+                    Some(value) => into.insert(to.clone(), value.clone()),
+                    None => into.remove(to),
                 };
             }
             let into = if live.is_some() {
@@ -1146,6 +1158,29 @@ mod tests {
             (books.field_name("back_by"), books.now(&new)),
             ("Due", "back_by")
         );
+    }
+
+    #[test]
+    fn the_newest_value_comes_back_through_two_changes_of_type() {
+        let mut books = books();
+        books.retype("back_by", Kind::Date, "2027-01-10").unwrap();
+        books
+            .retype("back_by_2", Kind::Number, "2027-01-20")
+            .unwrap();
+        let stored = |kept: &str| data(json!({ "back_by": "soon", "back_by_2": kept }));
+        // The one on the way is written too by a device that knows of neither.
+        let late = json!({ "title": "A", "back_by": "2027-05-05" });
+        let late = books.settle(&stored("2027-03-03"), data(late), &lee);
+        let edited = stored("2027-03-03");
+        let back = books.restore("back_by", "2027-01-30").unwrap().unwrap();
+        for (mut record, saved, now) in [
+            (edited.clone(), "2027-01-15", "2027-03-03"),
+            (data(json!({ "back_by": "soon" })), "2027-01-25", "soon"),
+            (late.unwrap(), "2027-01-25", "2027-05-05"),
+        ] {
+            assert!(!back.run(&mut record, saved, &lee, &same));
+            assert_eq!(record["back_by"], json!(now));
+        }
     }
 
     #[test]
