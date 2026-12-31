@@ -23,7 +23,7 @@ import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
 import { RoutineIcon } from "./routine_icon";
 import { Segmented } from "~/ui/segmented";
-import { NARROW, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
+import { COARSE, NARROW, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, notice, undoNote } from "../notify";
 import { fitTables } from "../table_fit";
@@ -840,6 +840,9 @@ function PageEditor(props: PageViewProps) {
         return true;
       }
       focusPending = true;
+      // On touch a note with text opens to be read, without the keyboard. One
+      // still loading that turns out empty takes the cursor by focusIfEmpty.
+      if (props.id && window.matchMedia?.(COARSE).matches && (loading() || withoutFrontmatter(body()).trim())) return false;
       focusWhenReady();
       return true;
     },
