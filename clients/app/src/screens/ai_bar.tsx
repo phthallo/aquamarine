@@ -12,7 +12,7 @@ import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_dates";
 import { fmtDay, noteTitle } from "../format";
-import { blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, makesView, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { answeredText, blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, makesView, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { changeText, doneWords } from "../done_words";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { createPlace, PAST, PlaceProvider, questionKey, TALK } from "../one_place";
@@ -171,6 +171,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
         return <For each={props.run.blocks}>{(b) => (
           <Switch>
             <Match when={b.type === "records" && !!(b.items.length || b.empty) && b}>{(b) => <Records store={store()} nav={nav} block={b()} />}</Match>
+            <Match when={b.type === "answered" && b}>{(b) => <p class="muted">{answeredText(b())}</p>}</Match>
             <Match when={b.type === "sources" && !!(b.notes.length || b.web) && b}>{(b) => <Sources store={store()} nav={nav} block={b()} />}</Match>
           </Switch>
         )}</For>;
@@ -446,6 +447,7 @@ function GroupRow(props: GroupProps) {
 
 type RecordsBlock = Extract<AiBlock, { type: "records" }>;
 type QuestionBlock = Extract<AiBlock, { type: "question" }>;
+type AnsweredBlock = Extract<AiBlock, { type: "answered" }>;
 type SourcesBlock = Extract<AiBlock, { type: "sources" }>;
 
 // Where a search-first answer came from, as one quiet line: the notes it
@@ -592,6 +594,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <Show when={b().items.length || b().empty || blocks().length === 1}><Records store={props.store} nav={props.nav} block={b()} /></Show>
         )}</Match>
         <Match when={block().type === "covered" && (block() as CoveredBlock)}>{(b) => <p class="muted"><CoveredLine store={props.store} nav={props.nav} tasks={b().tasks} /></p>}</Match>
+        <Match when={block().type === "answered" && (block() as AnsweredBlock)}>{(b) => <p class="muted">{answeredText(b())}</p>}</Match>
         <Match when={block().type === "link" && (block() as Extract<AiBlock, { type: "link" }>)}>{(link) => (
           <a class="ai-link-card" href={link().url} target="_blank" rel="noopener noreferrer" title={link().url}>
             <span class="title">{link().title}</span>

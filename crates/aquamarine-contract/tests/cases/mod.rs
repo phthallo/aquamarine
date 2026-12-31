@@ -79,6 +79,7 @@ mod search_first;
 mod service_jobs;
 mod services;
 mod settings;
+mod settled_questions;
 mod signin;
 mod site;
 mod slack;
@@ -145,6 +146,7 @@ pub fn all() -> Vec<Case> {
         extensions::CASES,
         collections::CASES,
         settings::CASES,
+        settled_questions::CASES,
         agent_access::CASES,
         agent_asks::CASES,
         agent_instructions::CASES,

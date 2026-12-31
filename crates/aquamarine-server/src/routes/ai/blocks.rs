@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::agent::data_text;
 use super::browser::suggest;
 use super::workspace::{array, of_workspace, task_agents};
-use super::{drawing, relied, reply_check, sign_in_offer, workflow_draft};
+use super::{drawing, relied, reply_check, settled, sign_in_offer, workflow_draft};
 use crate::routes::extensions::CORE;
 use crate::routes::identity::{kept_id, standing};
 use crate::routes::tasks::{self, Ws};
@@ -365,6 +365,7 @@ pub(super) fn is_display(name: &str) -> bool {
         || name == sign_in_offer::OFFER_SIGN_IN
         || name == workflow_draft::DRAFT_WORKFLOW
         || name == drawing::DRAW
+        || name == settled::TOOL
 }
 
 /// Offered only in capture runs, beside `journal_note`. The app takes the
