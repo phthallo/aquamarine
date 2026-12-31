@@ -2,6 +2,7 @@ import { Plugin, type EditorState, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import type { Node } from "prosemirror-model";
 import { schema, isList } from "./markdown_doc";
+import { listText } from "../live_list";
 import { markerWidth, shares, widthDigits, withWidth } from "../columns";
 import { draggable, dropTarget, type Payload } from "../dnd";
 
@@ -258,7 +259,7 @@ const down = (rect: DOMRect, left: number) => ({ left: left - 1, top: rect.top, 
 // Whether `moved` may land among the boxes inside `b`.
 function enters(b: Box, moved: Node) {
   if (isList(b.node) || b.node.type === n.list_item) return moved.type === n.list_item;
-  return moved.type !== n.columns;
+  return !moved.type.isInGroup("layout");
 }
 
 function locate(list: Box[], moved: Node, x: number, y: number): Target | null {
@@ -323,6 +324,7 @@ function scroller(host: HTMLElement): Element {
 
 function label(node: Node) {
   if (node.type === n.columns) return "Columns";
+  if (node.type === n.live_list) return listText(node.attrs.source)?.heading || "Live list";
   const text = node.textBetween(0, node.content.size, " ", " ").trim().replace(/\s+/g, " ");
   return text.length > 40 ? `${text.slice(0, 40)}…` : text || "Block";
 }
