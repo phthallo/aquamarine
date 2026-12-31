@@ -1,0 +1,12 @@
+/* ui/field-rows.tsx: rows of .ext-repeat with a type and buttons after the name. */
+.field-rows { display: flex; flex-direction: column; gap: 10px; }
+.field-row > .field-type { flex: 0 1 8em; min-width: 7em; }
+.field-row > span.field-type { padding-inline: 10px; color: var(--ink-2); }
+/* As wide in the first row, which has none, so that the types line up. */
+.field-row > .field-actions { display: flex; flex: none; justify-content: flex-end; width: 92px; margin-left: auto; }
+@media (pointer: coarse) { .field-row > .field-actions { width: 132px; } }
+[data-tile="compact"] .field-row > .field-actions { width: 44px; }
+[data-tile="compact"] .field-row > input { flex-basis: 110px; }
+[data-tile="compact"] .field-row > .field-type { flex-basis: 7em; }
+.field-row > .field-note { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.field-row > .field-note.error { color: var(--danger); }

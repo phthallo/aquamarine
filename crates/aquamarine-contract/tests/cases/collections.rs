@@ -25,6 +25,7 @@ pub const CASES: &[Case] = &[
     ),
     case("collections/outside-text-put-back", outside_text_put_back),
     case("collections/person-renamed-since", person_renamed_since),
+    case("collections/type-there-and-back", type_there_and_back),
     case(
         "collections/encrypted-while-changed",
         encrypted_while_changed,
@@ -479,6 +480,77 @@ fn person_renamed_since(env: &Env) -> Outcome {
     ws.get(&at("Dune"))?
         .same("/data/who_has_it", json!(to_lee))?;
     ws.get(&at("Emma"))?.same("/data/who_has_it", json!("Ann"))
+}
+
+/// The type of a field changes and an earlier one is put back, as choosing it
+/// again, Undo and Redo do: what was written last stays, on the way too.
+fn type_there_and_back(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create(
+        "/collections",
+        json!({
+            "name": "Lent books", "singular": "book",
+            "fields": [{ "name": "Book", "type": "text" }, { "name": "Back", "type": "text" }],
+            "records": [["Dune", "soon"], ["Emma", "2027-01-31"], ["Kim", "soon"]],
+        }),
+    )?;
+    let (path, list) = (format!("/collections/{id}"), records(&id));
+    let change = |ops: Value, dry: u64| -> Outcome {
+        let mut asked = ops.clone();
+        asked["dry"] = json!(true);
+        ws.patch(&path, asked)?.same("/values", json!(dry))?;
+        ws.patch(&path, ops)?.ok()
+    };
+    let backs = |field: &str| -> Result<Value, String> {
+        let read = ws.get(&list)?;
+        let rows = read.body.as_array().into_iter().flatten();
+        let of = |row: &Value| {
+            let title = row["data"]["title"].as_str().unwrap_or_default();
+            (title.to_string(), row["data"][field].clone())
+        };
+        Ok(Value::Object(rows.map(of).collect()))
+    };
+    let same = |found: Value, wanted: Value| match found == wanted {
+        true => Ok(()),
+        false => Err(format!("{found}, not {wanted}")),
+    };
+    let write = |title: &str, data: Value| -> Outcome {
+        let read = ws.get(&list)?;
+        let mut rows = read.body.as_array().into_iter().flatten();
+        let row = rows.find(|row| row["data"]["title"] == title);
+        let id = row.and_then(|row| row["id"].as_str()).unwrap_or_default();
+        ws.patch(&format!("{list}/{id}"), json!({ "data": data }))?
+            .ok()
+    };
+    let restore = |field: &str| json!({ "restore": [field] });
+
+    change(
+        json!({ "change": [{ "field": "back", "type": "date" }] }),
+        2,
+    )?;
+    write("Dune", json!({ "back_2": "2027-03-03" }))?;
+    write("Emma", json!({ "back_2": null }))?;
+    ws.create(
+        &list,
+        json!({ "data": { "title": "Mort", "back_2": "2027-04-04" } }),
+    )?;
+    change(restore("back"), 0)?;
+    let text = json!({ "Dune": "2027-03-03", "Emma": null, "Kim": "soon", "Mort": "2027-04-04" });
+    same(backs("back")?, text)?;
+    // A date again, where "soon" goes out of sight again.
+    change(restore("back_2"), 1)?;
+    write("Dune", json!({ "back_2": "2027-05-05" }))?;
+
+    // Through a number, which no date fits. The first text isn't the newest.
+    change(
+        json!({ "change": [{ "field": "back_2", "type": "number" }] }),
+        2,
+    )?;
+    // A device that still knows the first text only.
+    write("Mort", json!({ "back": "2027-06-06" }))?;
+    change(restore("back"), 0)?;
+    let text = json!({ "Dune": "2027-05-05", "Emma": null, "Kim": "soon", "Mort": "2027-06-06" });
+    same(backs("back")?, text)
 }
 
 /// What a device read before a field came back would replace its values.

@@ -1,6 +1,7 @@
 // The page of a collection made without an extension (extensions/own.ts):
-// its records under the tabs and actions of every listed collection, and one
-// record or the form of a new one (own_record.tsx).
+// its records under the tabs and actions of every listed collection, one
+// record or the form of a new one (own_record.tsx), and its fields
+// (own_fields.tsx).
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show } from "solid-js";
 import { Search, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
@@ -9,7 +10,7 @@ import type { Nav, Screen } from "./shell";
 import type { CollectionPane } from "../extensions/view";
 import { ARRIVING_MS, hostFor } from "../extensions/hosts";
 import { keptViews } from "../extensions/kept_views";
-import { OWN_NEW, OWN_RECORDS, OWN_VIEW, type OwnCollection } from "../extensions/own";
+import { OWN_FIELDS, OWN_NEW, OWN_RECORDS, OWN_VIEW, type OwnCollection } from "../extensions/own";
 import { parseExtRoute, viewRoute } from "../ext_routes";
 import { replaceHash } from "../history_nav";
 import { searchKey } from "../keys";
@@ -24,6 +25,7 @@ import { OpenView, stayHere, type RowSlot } from "../views/generic/view_tabs";
 import { CollectionActions, CollectionHead, collectionPanel, CollectionTabs, listedViews } from "./collection_tabs";
 import { LoadState } from "./load_state";
 import { COLLECTIONS } from "./nav";
+import { OwnFields } from "./own_fields";
 import { OwnRecord } from "./own_record";
 import "../styles/own_collection.css";
 
@@ -109,7 +111,9 @@ function Collection(props: Props) {
       <Show when={props.path} keyed fallback={
         <List {...props} own={own()} patch={patch()} setPatch={(next) => setPatch((now) => ({ ...now, ...next }))} words={words()} setWords={setWords} />
       }>
-        {(path) => <OwnRecord store={props.store} nav={props.nav} own={known()!} record={path === OWN_NEW ? null : path} main={props.main} show={props.show} />}
+        {(path) => (path === OWN_FIELDS
+          ? <OwnFields store={props.store} own={known()!} show={props.show} />
+          : <OwnRecord store={props.store} nav={props.nav} own={known()!} record={path === OWN_NEW ? null : path} main={props.main} show={props.show} />)}
       </Show>
     )}</Show>
   );
