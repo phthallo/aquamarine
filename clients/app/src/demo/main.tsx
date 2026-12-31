@@ -23,6 +23,7 @@ import { description as recipes } from "../../../../community/recipes/manifest.j
 import { description as study } from "../../../../community/study/manifest.json";
 import { DEMO_EXTENSIONS, DemoBackend } from "./backend";
 import { keptCollections } from "./collections";
+import { NOT_KEPT } from "./files";
 import { DemoShell } from "./demo_bar";
 import { openDemoStorage, prefixedStorage } from "./storage";
 import { storageOutbox } from "../outbox_db";
@@ -64,6 +65,11 @@ const fetchNote: typeof backend.fetch = async (input, init) => {
 // real app's outbox database.
 const store = await Store.open(local, { fetch: fetchNote, session, account: backend.account, deviceName: "Demo", outbox: storageOutbox(local) });
 store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
+// A file the demo doesn't keep leaves nothing in the note.
+backend.addEventListener("filerefused", (e) => {
+  store.attachments.discard((e as CustomEvent<string>).detail);
+  notice({ kind: "failed", text: NOT_KEPT });
+});
 markDemo(store);
 // The extensions, as their last run on this device would have left them, so
 // the sidebar draws them. Their host and code load when a screen shows one.
