@@ -1,4 +1,5 @@
-//! `draw`: a diagram, a graph or a quiz under the reply. The model gives the
+//! `draw`: a diagram, a graph, a quiz, a timeline, a comparison or worked
+//! steps under the reply. The model gives the
 //! content only, one part a call; the app lays it out and draws it
 //! (`clients/app/src/screens/drawing.tsx`). A run keeps one `drawing` block
 //! with its parts. Each part has a text version, for what can't draw it.
@@ -25,7 +26,14 @@ pub(super) const STEP: &str = "Drawing";
 pub(super) const TEXT_SQL: &str = "(SELECT string_agg(part #>> '{}', E'\\n\\n') FROM \
      jsonb_path_query(r.blocks, '$[*] ? (@.type == \"drawing\").parts[*].text') drawn(part))";
 
-const KINDS: [&str; 3] = ["diagram", "graph", "quiz"];
+const KINDS: [&str; 6] = [
+    "diagram",
+    "graph",
+    "quiz",
+    "timeline",
+    "comparison",
+    "steps",
+];
 /// The refused calls of one kind before the model is told to use words.
 const TRIES: usize = 2;
 /// The things to put right that one refusal names.
@@ -51,6 +59,8 @@ const QUESTIONS_LIMIT: usize = 10;
 const ANSWERS_LIMIT: usize = 4;
 /// The other ways to write a typed answer.
 const FORMS_LIMIT: usize = 5;
+const COLUMNS_LIMIT: usize = 8;
+const ROWS_LIMIT: usize = 30;
 
 pub(super) fn definition() -> Value {
     let axis = json!({
@@ -65,7 +75,7 @@ pub(super) fn definition() -> Value {
     });
     json!({
         "name": DRAW,
-        "description": "Show a diagram, a graph or a quiz under your reply, when the user asks for one or for help to understand or revise a topic. Call it once for each kind that helps. Look the topic up in the user's notes first, and draw what they say even where you know otherwise. To change a drawing, send the whole new one. Keep your reply to one or two sentences that don't repeat it.",
+        "description": "Show a drawing under your reply, when the user asks for one or for help to understand or revise a topic. Call it once for each kind that helps. Look the topic up in the user's notes first, and draw what they say even where you know otherwise. To change a drawing, send the whole new one. Keep your reply to one or two sentences that don't repeat it.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -77,7 +87,7 @@ pub(super) fn definition() -> Value {
                 "differs": { "type": "string", "description": "Where they differ from what you know" },
                 "items": {
                     "type": "array",
-                    "description": "diagram: its parts, each name once",
+                    "description": "diagram, also a flow or decision: its parts, each name once",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -100,6 +110,20 @@ pub(super) fn definition() -> Value {
                         "required": ["from", "to"],
                     },
                 },
+                "entries": {
+                    "type": "array",
+                    "description": "timeline: in order. steps: a worked answer line by line, the result last",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": { "type": "string", "description": "timeline: the date" },
+                            "text": { "type": "string" },
+                        },
+                        "required": ["text"],
+                    },
+                },
+                "columns": { "type": "array", "items": { "type": "string" }, "description": "comparison: the things compared" },
+                "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "comparison: each its name, then a cell for each column" },
                 "x": axis,
                 "y": axis,
                 "curves": {
@@ -178,8 +202,10 @@ pub(super) async fn part(
     let content = match kind {
         Some(&"diagram") => diagram(input),
         Some(&"graph") => graph(input),
-        Some(_) => quiz(input),
-        None => Err("kind must be diagram, graph or quiz".into()),
+        Some(&"quiz") => quiz(input),
+        Some(&"comparison") => comparison(input),
+        Some(kind) => entries(input, *kind == "timeline"),
+        None => Err(format!("kind must be one of {}", KINDS.join(", "))),
     };
     let title = text(input.get("title"), TITLE_LIMIT);
     let content = content.and_then(|content| match title.is_empty() {
@@ -468,6 +494,86 @@ fn diagram(input: &Value) -> Content {
         })
         .collect();
     Ok((fields(json!({ "items": items, "arrows": arrows })), lines))
+}
+
+/// The entries of a timeline, each with its date, or the lines of a worked
+/// answer, which the app numbers.
+fn entries(input: &Value, dated: bool) -> Content {
+    let given = array(input.get("entries"));
+    if given.is_empty() {
+        return Err("entries is empty".into());
+    }
+    at_most(&given, ITEMS_LIMIT, "entries")?;
+    let mut entries: Vec<Value> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    let mut wrong: Vec<String> = Vec::new();
+    for (n, entry) in given.iter().enumerate() {
+        let n = n + 1;
+        let label = text(entry.get("label"), NAME_LIMIT);
+        let said = text(
+            entry.get("text").or(Some(entry).filter(|e| e.is_string())),
+            LINE_LIMIT,
+        );
+        if said.is_empty() {
+            wrong.push(format!("entry {n} has no text"));
+        } else if dated && label.is_empty() {
+            wrong.push(format!("entry {n} has no label; give its date"));
+        } else if dated {
+            lines.push(format!("{label}: {said}"));
+            entries.push(json!({ "label": label, "text": said }));
+        } else {
+            lines.push(format!("{n}. {said}"));
+            entries.push(json!({ "text": said }));
+        }
+    }
+    none_wrong(&wrong)?;
+    Ok((fields(json!({ "entries": entries })), lines))
+}
+
+fn comparison(input: &Value) -> Content {
+    let texts = |list: &[Value], limit: usize| -> Vec<String> {
+        list.iter().map(|one| text(Some(one), limit)).collect()
+    };
+    let columns = array(input.get("columns"));
+    at_most(&columns, COLUMNS_LIMIT, "columns")?;
+    let columns = texts(&columns, NAME_LIMIT);
+    if columns.is_empty() || columns.iter().any(String::is_empty) {
+        return Err("columns needs a name for each thing compared".into());
+    }
+    let given = array(input.get("rows"));
+    if given.is_empty() {
+        return Err("rows is empty".into());
+    }
+    at_most(&given, ROWS_LIMIT, "rows")?;
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    let mut wrong: Vec<String> = Vec::new();
+    for (n, row) in given.iter().enumerate() {
+        let n = n + 1;
+        let mut row = texts(&array(Some(row)), LINE_LIMIT);
+        if row.len() != columns.len() + 1 {
+            wrong.push(format!(
+                "row {n} has {} texts, not its name and {} cells",
+                row.len(),
+                columns.len()
+            ));
+            continue;
+        }
+        row[0] = cut_at_word(&row[0], NAME_LIMIT);
+        if row[0].is_empty() {
+            wrong.push(format!("row {n} has no name"));
+            continue;
+        }
+        let cells = columns.iter().zip(&row[1..]);
+        let cells = cells.filter(|(_, cell)| !cell.is_empty());
+        let cells: Vec<String> = cells
+            .map(|(name, cell)| format!("{name}: {cell}"))
+            .collect();
+        lines.push(format!("{}. {}", row[0], cells.join("; ")));
+        rows.push(row);
+    }
+    none_wrong(&wrong)?;
+    Ok((fields(json!({ "columns": columns, "rows": rows })), lines))
 }
 
 /// `label (unit)`.

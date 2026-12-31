@@ -1,4 +1,4 @@
-import type { DiagramPart, DrawingPart, GraphPart, QuizPart } from "../types";
+import type { ComparisonPart, DiagramPart, DrawingPart, EntriesPart, GraphPart, QuizPart } from "../types";
 import { type Formula, readFormula } from "./formula";
 import { HUGE } from "./lines";
 
@@ -7,9 +7,13 @@ import { HUGE } from "./lines";
 export type Readable =
   | { kind: "diagram"; part: DiagramPart }
   | { kind: "graph"; part: GraphPart; formulas: (Formula | null)[] }
-  | { kind: "quiz"; part: QuizPart };
+  | { kind: "quiz"; part: QuizPart }
+  | { kind: "timeline"; part: EntriesPart }
+  | { kind: "steps"; part: EntriesPart }
+  | { kind: "comparison"; part: ComparisonPart };
 
-const text = (v: unknown): v is string => typeof v === "string";
+// The longest that the server stores is 240 characters and "…".
+const text = (v: unknown): v is string => typeof v === "string" && v.length <= 500;
 const number = (v: unknown): v is number => typeof v === "number" && Math.abs(v) < HUGE;
 const list = (v: unknown, most: number): v is unknown[] => Array.isArray(v) && v.length <= most;
 const span = (v: { min?: unknown; max?: unknown }) => number(v?.min) && number(v?.max) && v.min < v.max;
@@ -43,13 +47,22 @@ const quiz = (part: QuizPart) => list(part.questions, 20) && part.questions.leng
   && (q.answers === undefined ? list(q.right, 10) && q.right.length > 0 && q.right.every(text)
     : list(q.answers, 6) && q.answers.every(text) && Number.isInteger(q.right) && text(q.answers[q.right])));
 
+const entries = ({ entries }: EntriesPart, dated: boolean) => list(entries, 60) && entries.length > 0
+  && entries.every((e) => text(e?.text) && (dated ? text(e.label) : e.label === undefined));
+
+const comparison = ({ columns, rows }: ComparisonPart) => list(columns, 12) && columns.length > 0 && columns.every(text)
+  && list(rows, 60) && rows.length > 0 && rows.every((row) => list(row, 13) && row.length === columns.length + 1 && row.every(text));
+
 export function readPart(part: DrawingPart): Readable | null {
+  if (![part.title, part.say ?? "", part.added ?? "", part.differs ?? ""].every(text)) return null;
   if (part.kind === "diagram" && diagram(part as DiagramPart)) return { kind: "diagram", part: part as DiagramPart };
   if (part.kind === "graph") {
     const formulas = graph(part as GraphPart);
     return formulas && { kind: "graph", part: part as GraphPart, formulas };
   }
   if (part.kind === "quiz" && quiz(part as QuizPart)) return { kind: "quiz", part: part as QuizPart };
+  if ((part.kind === "timeline" || part.kind === "steps") && entries(part as EntriesPart, part.kind === "timeline")) return { kind: part.kind, part: part as EntriesPart };
+  if (part.kind === "comparison" && comparison(part as ComparisonPart)) return { kind: "comparison", part: part as ComparisonPart };
   return null;
 }
 
