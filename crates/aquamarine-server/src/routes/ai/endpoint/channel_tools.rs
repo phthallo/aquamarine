@@ -133,7 +133,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
         tool(
             WAIT,
             "read:tasks",
-            "Wait until something concerns you: a mention, an answer in a thread you wrote in, or a change to a task you claimed. Covers every channel you have read or posted in, or General if there is none yet. Answers at once when there is something already, and with no messages when nothing comes. Then call it again. With `command`, it doesn't wait: it answers a command that waits for hours in the background.",
+            "Wait until something concerns you: a mention, an answer in a thread you wrote in, or a change to a task you claimed. Covers every channel you have read or posted in, or General if there is none yet. Answers at once when there is something already, and with no messages when nothing comes. Then call it again. A message for one of your subagents says so: pass its words on with SendMessage, and answer it with its id as `thread`. With `command`, it doesn't wait: it answers a command that waits for hours in the background.",
             json!({
                 "session": session,
                 "seconds": { "type": "integer", "minimum": 1, "maximum": MAX_WAIT, "description": "30 by default" },

@@ -12,7 +12,7 @@ import { COARSE, useMedia } from "~/ui/responsive";
 import { Tabs } from "~/ui/tabs";
 import { WhoPicture } from "~/ui/who";
 import { channelPanel } from "../channel_panel";
-import { channelsOf, GENERAL, MAX_CHARS, type Author, type Brief, type Channel, type Channels, type Left, type Mentionable, type Message, type MessageTask, type Question, type Row, type Unsent, type Waiting } from "../channels";
+import { channelsOf, GENERAL, MAX_CHARS, placeFor, subagentAt, type Author, type Brief, type Channel, type Channels, type Left, type Mentionable, type Message, type MessageTask, type People, type Question, type Row, type Unsent, type Waiting } from "../channels";
 import { claimOf, timeOf, watchClaims } from "../claims";
 import { followBottom } from "../follow_bottom";
 import { dayLabel } from "../format";
@@ -46,18 +46,23 @@ const NEAR_TOP = 400;
 const AWAY_MS = 30 * 60_000;
 // How long after coming back the chat may still go to what came in between.
 const OPENS_MS = 1000;
+// The column of Next.
+const NEXT = 1;
 // The most characters that the server takes for a task's title.
 const TITLE_CHARS = 300;
 
 // `channels/<general or a project's id>`, with `/board` for its board and
-// `/thread/<a message or a task>` for the thread open beside either.
+// `/thread/<a message or a task>` for the thread open beside either, or
+// `/subagent/<its id>` for a subagent there, which `thread` then has the place of.
 interface Place { id: string | undefined; board: boolean; thread: string | undefined }
 function placeOf(route: string): Place {
   const [, id, ...rest] = route.split("/");
-  const thread = rest.indexOf("thread");
-  return { id: id || undefined, board: rest[0] === "board", thread: thread < 0 ? undefined : rest[thread + 1] };
+  const at = rest.findIndex((part) => part === "thread" || part === "subagent");
+  const beside = at < 0 ? undefined : rest[at + 1];
+  return { id: id || undefined, board: rest[0] === "board", thread: beside && rest[at] === "subagent" ? placeFor(beside) : beside };
 }
-const routeOf = (p: Place) => ["channels", p.id, p.board && "board", p.thread && `thread/${p.thread}`].filter(Boolean).join("/");
+const besideOf = (place: string) => { const subagent = subagentAt(place); return subagent ? `subagent/${subagent}` : `thread/${place}`; };
+const routeOf = (p: Place) => ["channels", p.id, p.board && "board", p.thread && besideOf(p.thread)].filter(Boolean).join("/");
 
 const threadOf = (m: Message) => m.thread ?? m.id;
 // What an agent asks access for in the chat, or what became of it.
@@ -243,7 +248,9 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
           </Show>
         </div>
       </section>
-      <Show when={thread()} keyed>{(id) => (
+      <Show when={thread()} keyed>{(id) => subagentAt(id) ? (
+        <SubagentPanel store={props.store} channels={props.channels} channel={props.channel} place={id} people={people()} onOpen={focusThread} onClose={closeThread} />
+      ) : (
         <Thread store={props.store} nav={props.nav} channels={props.channels} channel={props.channel} id={id} mention={people()?.mention ?? []} onOpen={focusThread} onClose={closeThread} />
       )}</Show>
     </div>
@@ -275,6 +282,65 @@ function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Ch
         <Show when={!deleted()} fallback={<p class="channel-line">This task was deleted.</p>}>
           <Write store={props.store} channels={props.channels} channel={props.channel} thread={props.id} mention={props.mention} />
         </Show>
+      </Show>
+    </aside>
+  );
+}
+
+// A subagent, by what its agent's program reported, and what this channel has of the
+// messages to it. Nothing here comes from the subagent itself.
+function SubagentPanel(props: { store: Store; channels: Channels; channel: Channel; place: string; people: People | null; onOpen: (el: HTMLElement) => void; onClose: () => void }) {
+  const store = useStore(props.store);
+  const log = props.channels.log(props.channel.id, props.place);
+  const now = createMemo(() => props.people?.running?.flatMap((agent) => agent.subagents.map((one) => ({ one, agent }))).find(({ one }) => one.id === subagentAt(props.place)));
+  // It stays as it was once it ended.
+  const last = createMemo<ReturnType<typeof now>>((was) => now() ?? was);
+  const written = () => log.rows[0]()[0]?.message[0]().subagent;
+  const name = () => (last() ? last()!.one.kind : written()?.name) || "Subagent";
+  const agent = () => last()?.agent.name ?? written()?.agent;
+  const user = () => last()?.agent.user_id ?? written()?.user_id;
+  const mine = () => user() === store().me?.user.id;
+  const closed = () => {
+    if (!props.people || store().offline) return undefined;
+    if (!now()) return `${name()} has ended`;
+    return props.people.mention.some((m) => m.user_id === user() && (m.name === agent() || m.name.startsWith(`${agent()}/`))) ? undefined : `You can’t write to ${agent()} here`;
+  };
+  // A task as the form makes any, in Next, where an agent can take it, and its words
+  // to the subagent in the task's thread.
+  const giveTask = () => {
+    const patch = { board_column: NEXT, ...(props.channel.project_id && { project_id: props.channel.project_id }) };
+    const onCreated = (_: string, id: string) => {
+      const task = props.store.knownTask(id);
+      if (!task) return;
+      const words = [task.title, task.notes?.trim()].filter(Boolean).join("\n\n");
+      props.channels.post(props.channel.id, props.place, [...words].length > MAX_CHARS ? task.title : words, id);
+    };
+    void import("./task_editor").then((form) => form.taskEditor(props.store, { patch, onCreated }));
+  };
+  let el!: HTMLElement;
+  onMount(() => props.onOpen(el));
+  // The box that had the focus is closed now.
+  createEffect(on(closed, (why) => { if (why && (document.activeElement === document.body || el.querySelector(".channel-write")?.contains(document.activeElement))) el.focus({ preventScroll: true }); }, { defer: true }));
+  return (
+    <aside class="channel-thread channel-subagent" aria-labelledby="channel-subagent" ref={el} tabIndex={-1}>
+      <header>
+        <IconButton class="thread-back" size="touch" label="Back" onClick={() => props.onClose()}><ArrowLeft size={16} aria-hidden="true" /></IconButton>
+        <WhoPicture name={name()} agent size="sm" />
+        <h2 id="channel-subagent">{name()}</h2>
+        <IconButton class="thread-close" label={`Close ${name()}`} onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>
+      </header>
+      <Show when={agent()}>
+        <div class="subagent-about">
+          <p>Run by {agent()}{!mine() && user() ? ` for ${store().memberName(user()!)}` : ""}<Show when={!store().offline && now()?.one.waits === false && now()!.one.at}>{(at) => `, last here ${timeOf(at(), store())}`}</Show></p>
+          <Show when={last()?.one.description}>{(what) => <p>“{what()}”</p>}</Show>
+          <Show when={mine() && now() && props.channel.on && !props.channel.read_only}>
+            <Button variant="outline" size="sm" disabled={store().offline} onClick={giveTask}>Give task</Button>
+          </Show>
+        </div>
+      </Show>
+      <Show when={props.channel.on} fallback={<p class="channel-line">{props.channel.read_only ? ARCHIVED : "This channel is off."}</p>}>
+        <Talk store={props.store} channels={props.channels} channel={props.channel.id} thread={props.place} />
+        <Write store={props.store} channels={props.channels} channel={props.channel} thread={props.place} mention={props.people?.mention ?? []} to={name()} closed={closed()} />
       </Show>
     </aside>
   );
@@ -568,7 +634,7 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
   return (
     <div class="channel-talk">
       <div class="sr-only" role="status">{said()}</div>
-      <div class="channel-log" ref={(el) => { list = el; follow.watch(el); }} onScroll={scrolled} role="group" aria-label={props.thread ? "Thread" : "Messages"} tabIndex={0}>
+      <div class="channel-log" ref={(el) => { list = el; follow.watch(el); }} onScroll={scrolled} role="group" aria-label={props.thread && !subagentAt(props.thread) ? "Thread" : "Messages"} tabIndex={0}>
         <Show when={log.loaded[0]()} fallback={<LoadState error={log.error[0]()} retry={() => void log.load()} />}>
           <Show when={rows().length || unsent().length || asks().size} fallback={<EmptyState size="line" title="No messages yet" action={props.onConnect && <Button variant="link" tone="quiet" size="sm" onClick={props.onConnect}>Connect an agent</Button>} />}>
             <Show when={leftUnder() === null}>{lines()}</Show>
@@ -576,7 +642,7 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
             <For each={rows()}>{(row) => (
               <>
                 <Show when={days().get(row.id)}>{(day) => <p class="channel-day">{dayLabel(day(), dayOf(new Date(), store().timezone))}</p>}</Show>
-                <MessageView store={props.store} channels={props.channels} onReply={reply} message={row.message[0]()} open={!!props.open && threadOf(row.message[0]()) === props.open} onThread={props.onThread} onTask={props.onTask} />
+                <MessageView store={props.store} channels={props.channels} onReply={reply} message={row.message[0]()} to={!subagentAt(props.thread)} open={!!props.open && threadOf(row.message[0]()) === props.open} onThread={props.onThread} onTask={props.onTask} />
                 <Show when={leftUnder() === row.id}>{lines()}</Show>
                 {cardOf("plans", row.id)}
                 {cardOf("check", row.id)}
@@ -595,7 +661,7 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
 const nameWithKind = (author: Author) => (author.kind === "agent" ? `${author.name}, agent` : author.name);
 const own = (store: Store, m: Message) => m.author.kind === "member" && m.author.user_id === store.me?.user.id;
 
-function MessageView(props: { store: Store; channels: Channels; onReply: (question: Question) => void; message: Message; open: boolean; onThread: ((id: string, reply?: boolean) => void) | undefined; onTask: ((m: Message) => void) | undefined }) {
+function MessageView(props: { store: Store; channels: Channels; onReply: (question: Question) => void; message: Message; to: boolean; open: boolean; onThread: ((id: string, reply?: boolean) => void) | undefined; onTask: ((m: Message) => void) | undefined }) {
   const store = useStore(props.store);
   const author = () => props.message.author;
   // Whom an agent works for, when that isn't the reader.
@@ -627,6 +693,7 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
             </span>
           </Show>
         </header>
+        <Show when={props.to && props.message.subagent && !props.message.subagent.answers && props.message.subagent}>{(to) => <p class="message-to">To {to().name}, run by {to().agent}</p>}</Show>
         <Show when={question()} fallback={
           <Show when={props.message.brief} fallback={
             // A choice is the asking agent's words, so it is only text.
@@ -637,6 +704,7 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
             {(plan) => <PlanView store={props.store} channels={props.channels} plan={plan()} inThread={!props.onThread} />}
           </Show>
         )}</Show>
+        <Show when={props.message.subagent?.ended && props.message.subagent}>{(to) => <p class="message-to">{to().name} ended before {to().agent} got this</p>}</Show>
         <Show when={props.onThread && props.message.task}>{(task) => (
           <Chip size="md" class="message-task" onClick={() => props.onThread!(task().id)}>
             <CircleCheck size={16} aria-hidden="true" /><span class="name">{known()?.title ?? task().title ?? "Deleted task"}</span><Show when={column()}><span class="message-column">{column()}</span></Show>
@@ -713,7 +781,7 @@ function boldNames(el: HTMLElement, names: string[]) {
 
 const folded = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-function Write(props: { store: Store; channels: Channels; channel: Channel; thread: string | null; mention: Mentionable[] }) {
+function Write(props: { store: Store; channels: Channels; channel: Channel; thread: string | null; mention: Mentionable[]; to?: string; closed?: string | undefined }) {
   const store = useStore(props.store);
   const draft = props.channels.draft(props.channel.id, props.thread);
   const count = createMemo(() => [...draft[0]().trim()].length);
@@ -771,15 +839,15 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
     if (question) return props.channels.answer(question, { text });
     props.channels.post(props.channel.id, props.thread, text);
   };
-  const label = () => (answering() ? "Answer" : props.thread ? "Reply" : "Message");
+  const label = () => (props.to ? `Message ${props.to}` : answering() ? "Answer" : props.thread ? "Reply" : "Message");
   const stop = () => { props.channels.replying[1](null); input.focus(); };
   return (
     <Show when={!props.channel.read_only} fallback={<p class="channel-line">{ARCHIVED}</p>}>
-      <fieldset class="channel-write" data-bottom-chrome disabled={store().offline}>
+      <fieldset class="channel-write" data-bottom-chrome disabled={store().offline || !!props.closed}>
         <Composer placeholder={label()} label={props.thread ? label() : `Message ${nameOf(store(), props.channel)}`} text={draft} onSend={send as (text: string) => Promise<boolean>} onChange={changed}
           ref={(el) => { input = el; el.addEventListener("keydown", keys); el.addEventListener("blur", () => setTyped(null)); }}
           onEscape={answering() && stop}
-          context={context(store().offline, count()) ?? (answering() && <><p>{answering()?.text}</p><IconButton label="Stop answering" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>)} />
+          context={context(store().offline, count(), props.closed) ?? (answering() && <><p>{answering()?.text}</p><IconButton label="Stop answering" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>)} />
       </fieldset>
       <Show when={choices().length}>
         <Portal>
@@ -791,8 +859,9 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
   );
 }
 
-function context(offline: boolean, count: number): JSX.Element {
+function context(offline: boolean, count: number, closed?: string): JSX.Element {
   if (offline) return <p class="channel-offline"><CloudOff size={16} aria-hidden="true" />Offline</p>;
+  if (closed) return <p role="status">{closed}</p>;
   if (count > MAX_CHARS) return <p role="status">{count.toLocaleString("en")} characters. A message can have at most {MAX_CHARS.toLocaleString("en")}.</p>;
   return undefined;
 }

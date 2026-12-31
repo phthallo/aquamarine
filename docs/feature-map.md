@@ -41,7 +41,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Channels
 - **Reach:** sidebar item Channels; bottom nav Channels; Lists, a project's tab, "Open channel". Not shown while notes are end-to-end encrypted.
-- **Route:** `go channels`, `go channels/general`, `go channels/<project id>`, with `/board` and `/thread/<message or task id>`
+- **Route:** `go channels`, `go channels/general`, `go channels/<project id>`, with `/board` `/thread/<message or task id>` and `/subagent/<its id>`
 - **Behaviour:** [channels](behaviour/ai/channels.md).
 - **Agents and the orchestrator:** the button "Agents" in a channel's head. The default is in Settings > Workspace, group Agents.
 - **Connect an agent:** a channel's ⋯ menu, the button under "No messages yet", or the Agents panel while it has no agents.
