@@ -102,14 +102,14 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
 
   return (
     <>
+      <Show when={allDay()}>
+        <ol class="tl" data-clock={store().timeFormat}><AllDayRows store={props.store} nav={props.nav} date={props.date} events={props.events} /></ol>
+      </Show>
       <Show when={empty()}>
         <div class="tl-zoom" role="group" aria-label="Zoom">
           <IconButton size="sm" label="Zoom out" aria-disabled={zoom() === 0} onClick={() => zoomBy(-1)}><ZoomOut size={16} /></IconButton>
           <IconButton size="sm" label="Zoom in" aria-disabled={zoom() === ZOOMS.length - 1} onClick={() => zoomBy(1)}><ZoomIn size={16} /></IconButton>
         </div>
-      </Show>
-      <Show when={allDay()}>
-        <ol class="tl" data-clock={store().timeFormat}><AllDayRows store={props.store} nav={props.nav} date={props.date} events={props.events} /></ol>
       </Show>
       <div class="day-hours" style={{ "min-height": `${boxHeight()}px` }} ref={(el) => { observer.observe(el); el.addEventListener("wheel", onWheel, { passive: false }); }}>
         <div class="tl" data-clock={store().timeFormat}>
