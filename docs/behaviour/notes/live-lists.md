@@ -33,7 +33,7 @@ A note holds the list "Craft fair, due this week". Under that heading are the op
 - Ten rows show at first. "Show all 43" opens Lists with the filter. For notes and records, and for tasks when the workspace's notes are encrypted, the rows open in the note, 50 at a time, as a tab keeps its filter where the server can read it.
 - **Ticking** a task is the same as in Lists: a blocked task asks first, a repeating one makes its next, and Undo and Ctrl+Z reopen it. After a tick with the keyboard the focus goes to the next row's box.
 - A line that this version can't read, or a project or folder that is gone, leaves the list without rows, as leaving out a filter would show more than was asked for. The list says which: "Craft fair was deleted", "Nothing has the tag garden", "“Colour: green” is not a filter".
-- With no match it says "Nothing matches these filters". A failed read says why, with "Try again". When the extension is off: "Turn on the extension that keeps People: Contacts to see this list."
+- With no match it says "Nothing matches these filters". A failed read says why, with "Try again". When the extension is off: "Turn on the extension that keeps People: Contacts to see this list." When a collection made without an extension was deleted: "This collection was deleted."
 
 ## Making one
 

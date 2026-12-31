@@ -8,6 +8,7 @@ import { draggable, dropTarget, markAt, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
 import { inDemo } from "../extensions/hosts";
 import { ExtensionSettingsItem } from "../extensions/menu";
+import { isOwn } from "../extensions/kept_views";
 import { attempt } from "../notify";
 import { einkOn } from "../eink";
 import { moveTask, routeDestination } from "../task_drop";
@@ -269,7 +270,7 @@ export function SidebarNav(props: {
               </ContextMenuSubContent>
             </ContextMenuSub>
           </Show>
-          <Show when={item.extensionId}>{(id) => (
+          <Show when={!isOwn(item.extensionId ?? "") && item.extensionId}>{(id) => (
             <>
               <ContextMenuSeparator />
               <ExtensionSettingsItem extensionId={id()} go={props.go} />
