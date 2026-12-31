@@ -636,11 +636,15 @@ pub(super) fn summary(
     if tool == CREATE {
         return format!("Add saved view {}", super::toolbox::quoted(&text("name")));
     }
-    let name = params::to_s(&stored[text("id").as_str()]["name"]);
+    let view = &stored[text("id").as_str()];
+    let name = super::toolbox::quoted(&params::to_s(&view["name"]));
     let mut changed: BTreeSet<String> = args
-        .keys()
-        .filter(|key| !["id", "clear", "layout"].contains(&key.as_str()))
-        .cloned()
+        .iter()
+        .filter(|(key, value)| {
+            !["id", "clear", "layout"].contains(&key.as_str())
+                && view.get(key.as_str()) != Some(*value)
+        })
+        .map(|(key, _)| key.clone())
         .collect();
     let within = args.get("layout").and_then(Value::as_object);
     let differs = |(key, value): &(&String, &Value)| {
@@ -650,11 +654,33 @@ pub(super) fn summary(
     changed.extend(within.map(|(key, _)| key.clone()));
     let cleared = array(args.get("clear"));
     changed.extend(cleared.iter().map(params::to_s));
-    let changed: Vec<String> = changed.into_iter().collect();
-    let name = super::toolbox::quoted(&name);
-    match changed.is_empty() {
-        true => format!("Change saved view {name}"),
-        false => format!("Change saved view {name}: {}", changed.join(", ")),
+    // Another kind brings its own settings, so only what any kind has is named.
+    let to = match changed.remove("kind") {
+        true => {
+            changed.retain(|key| ["name", "filter", "sort"].contains(&key.as_str()));
+            match text("kind").as_str() {
+                "custom" => " to a custom view".into(),
+                kind => format!(" to a {kind}"),
+            }
+        }
+        false => String::new(),
+    };
+    let words: Vec<&str> = changed.iter().map(|key| setting_word(key)).collect();
+    match words.is_empty() {
+        true => format!("Change saved view {name}{to}"),
+        false => format!("Change saved view {name}{to}: {}", words.join(", ")),
+    }
+}
+
+fn setting_word(key: &str) -> &str {
+    match key {
+        "group" => "grouping",
+        "end" => "end date",
+        "subtitle" => "what cards show",
+        "measure" => "what is summed",
+        "parts" => "fields",
+        "arrange" => "arrangement",
+        _ => key,
     }
 }
 
