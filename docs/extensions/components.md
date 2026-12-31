@@ -76,7 +76,8 @@ checkbox and its text), `ext-toggle` (a segmented choice), `ext-inline`,
 pieces work in your markup too: `ext-inline-field` (a checkbox and its
 label on one line), `ext-repeat` (one row of a repeated group), and
 `ext-more` holding a `summary` and an `ext-more-items` list (a menu that
-opens under its button).
+opens under its button, and closes when one of its own buttons is pressed; it
+may hold a form instead, which stays open while its fields are used).
 
 Buttons and layout: `btn`, `btn-primary`, `btn-danger`, `btn-quiet`,
 `small`, `muted`, `empty`, `sr-only` (text only screen readers read),

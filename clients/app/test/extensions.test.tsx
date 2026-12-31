@@ -320,8 +320,8 @@ describe("install, enable, disable, uninstall", () => {
       dialogButton("Install")!.click();
       await vi.waitFor(() => expect(host.states().find((s) => s.id === "word-count")).toMatchObject({ enabled: true }));
 
-      install("Recipes").click();
-      await vi.waitFor(() => expect(host.states().find((s) => s.id === "recipes")).toMatchObject({ enabled: true }));
+      install("Trackers").click();
+      await vi.waitFor(() => expect(host.states().find((s) => s.id === "trackers")).toMatchObject({ enabled: true }));
       expect(document.querySelector(".confirm")).toBeNull();
     } finally {
       dispose();
@@ -332,7 +332,7 @@ describe("install, enable, disable, uninstall", () => {
   describe("a gallery link's ?install=", () => {
     const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text);
     async function openSettings(store: Store, search: string) {
-      history.replaceState(null, "", `/a1/app${search}#/settings/extensions/recipes`);
+      history.replaceState(null, "", `/a1/app${search}#/settings/extensions/trackers`);
       const el = document.createElement("div");
       document.body.append(el);
       const dispose = render(() => <Extensions store={store} />, el);
@@ -343,11 +343,11 @@ describe("install, enable, disable, uninstall", () => {
 
     it("asks before installing, even an extension that wants no access, and asks once", async () => {
       const { host, store } = await workspace();
-      let close = await openSettings(store, "?install=recipes");
-      await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Install Recipes?"));
+      let close = await openSettings(store, "?install=trackers");
+      await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Install Trackers?"));
       expect(document.querySelector(".confirm")?.textContent).toContain("It asks for no access to your data.");
       expect(location.search).toBe("");
-      expect(location.hash).toBe("#/settings/extensions/recipes");
+      expect(location.hash).toBe("#/settings/extensions/trackers");
       dialogButton("Cancel")!.click();
       await vi.waitFor(() => expect(document.querySelector(".confirm")).toBeNull());
       close();
@@ -357,14 +357,14 @@ describe("install, enable, disable, uninstall", () => {
       expect(host.states()).toEqual([]);
       close();
 
-      close = await openSettings(store, "?install=recipes");
+      close = await openSettings(store, "?install=trackers");
       await vi.waitFor(() => expect(dialogButton("Install")).toBeTruthy());
       dialogButton("Install")!.click();
-      await vi.waitFor(() => expect(host.states()).toMatchObject([{ id: "recipes", enabled: true, official: true }]));
+      await vi.waitFor(() => expect(host.states()).toMatchObject([{ id: "trackers", enabled: true, official: true }]));
       close();
 
       // Already installed: nothing to ask.
-      close = await openSettings(store, "?install=recipes");
+      close = await openSettings(store, "?install=trackers");
       expect(document.querySelector(".confirm")).toBeNull();
       expect(location.search).toBe("");
       close();
@@ -459,12 +459,12 @@ describe("install, enable, disable, uninstall", () => {
     const installedNames = (el: HTMLElement) => [...el.querySelector("#extensions")!.querySelectorAll(".row label")].map((l) => l.firstChild?.textContent?.trim());
     const page = mount();
     try {
-      await vi.waitFor(() => { if (!available(page.el).includes("Recipes")) throw new Error("not shown yet"); });
-      const row = [...group(page.el).querySelectorAll(".row")].find((r) => r.querySelector("label")?.firstChild?.textContent === "Recipes")!;
+      await vi.waitFor(() => { if (!available(page.el).includes("Trackers")) throw new Error("not shown yet"); });
+      const row = [...group(page.el).querySelectorAll(".row")].find((r) => r.querySelector("label")?.firstChild?.textContent === "Trackers")!;
       [...row.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Install")!.click();
-      await vi.waitFor(() => expect(host.states().map((s) => s.id)).toContain("recipes"));
-      await vi.waitFor(() => expect(available(page.el)).not.toContain("Recipes"));
-      expect(installedNames(page.el)).toContain("Recipes");
+      await vi.waitFor(() => expect(host.states().map((s) => s.id)).toContain("trackers"));
+      await vi.waitFor(() => expect(available(page.el)).not.toContain("Trackers"));
+      expect(installedNames(page.el)).toContain("Trackers");
     } finally {
       page.close();
     }
@@ -1080,7 +1080,7 @@ describe("install, enable, disable, uninstall", () => {
       return screen;
     };
     const close = (screen: { el: HTMLElement; dispose?: () => void }) => { screen.dispose?.(); screen.el.remove(); };
-    const approved = { recipes: { scopes: [] as string[], source: "official" } };
+    const approved = { recipes: { scopes: ["write:tasks"], source: "official" } };
 
     // Its code is on its way: Loading, then the tab itself.
     let release!: () => void;
@@ -1185,7 +1185,7 @@ describe("install, enable, disable, uninstall", () => {
     expect(newTokens).toBe(0);
     expect(states).toMatchObject([{ id: "recipes", enabled: true, running: true }, { id: "word-count", enabled: true, running: true }]);
     expect(approvals).toEqual({
-      recipes: { scopes: [], source: "official" },
+      recipes: { scopes: ["write:tasks"], source: "official" },
       "word-count": { scopes: ["read:notes"], source: "official" }
     });
 
@@ -4096,7 +4096,7 @@ describe("extension tabs", () => {
     expect(typing.querySelector(".ext-error")).toBeNull();
     // Up to ten ingredients are one list; more are grouped.
     const groups = async () => [...(await render(bread)).querySelectorAll(".recipe-ingredients h3")].map((h) => `${h.textContent}: ${[...h.nextElementSibling!.querySelectorAll("li")].map((li) => li.textContent).join("; ")}`);
-    expect((await render(bread)).querySelectorAll(".recipe-ingredients li")).toHaveLength(8);
+    expect((await render(bread)).querySelectorAll(".recipe-checks li")).toHaveLength(8);
     expect(await groups()).toEqual([]);
     ingredients[5] += "\n1/2 cup raisins #baking\n1 tsp cinnamon #spice\n2 tbsp milk #dairy";
     await act("save", { ...BANANA_BREAD, step_ingredients: ingredients, op: "save" }, `${bread}/edit`);

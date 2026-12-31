@@ -21,7 +21,7 @@ An entry with `"built_in": true`, which is part of the app, is left out: Highlig
 
 ## The simple case
 
-A signed-in member opens `/extensions`, reads that Recipes reaches only its own records and adds four MCP tools, and presses Install. The app opens on Settings → Extensions with the Recipes row in view and asks "Install Recipes?" with "It asks for no access to your data." They press Install. Recipes is installed and turned on, and a Recipes tab appears on the Collections screen.
+A signed-in member opens `/extensions`, reads that Recipes can change tasks and adds four MCP tools, and presses Install. The app opens on Settings → Extensions with the Recipes row in view and asks "Install Recipes?" with "It asks to: change tasks. It can do only these things." They press Install. Recipes is installed and turned on, and a Recipes tab appears on the Collections screen.
 
 ## The interaction, event by event
 
