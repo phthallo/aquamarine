@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { ChevronRight, GripVertical, SquareCheckBig } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
@@ -38,6 +38,20 @@ import "../styles/related.css";
 const SignIn = lazy(() => import("./ai_sign_in").then((m) => ({ default: m.SignIn })));
 const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
 const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default: m.SuggestedTask })));
+
+type DrawingBlock = Extract<AiBlock, { type: "drawing" }>;
+
+// Its code loads with the first drawing. When it can't, Try again loads it anew.
+function Drawn(props: { store?: Store | undefined; nav?: Pick<Nav, "page">; block: DrawingBlock }) {
+  return (
+    <ErrorBoundary fallback={(_, again) => <p class="muted">This drawing stopped working. <Button variant="link" size="sm" onClick={again}>Try again</Button></p>}>
+      {(() => {
+        const Drawing = lazy(() => import("./drawing").then((m) => ({ default: m.Drawing })));
+        return <Suspense><Drawing store={props.store} nav={props.nav} block={props.block} /></Suspense>;
+      })()}
+    </ErrorBoundary>
+  );
+}
 
 const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
 const LIST_NAMES: [RefKey, string][] = [["task_ids", "task"], ["event_ids", "event"], ["page_ids", "note"], ["project_ids", "project"], ["days", "day"], ["records", "record"]];
@@ -143,6 +157,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
         <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
       </Show>
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop", dates: true })} />}</Show>
+      <Show when={props.run.blocks?.find((b): b is DrawingBlock => b.type === "drawing")}>{(b) => <Drawn store={props.store} block={b()} />}</Show>
       <Show when={props.run.blocks?.find((b): b is CoveredBlock => b.type === "covered")?.text}>{(text) => <p class="muted">{text()}</p>}</Show>
       {props.detail}
       <Show when={props.run.status === "failed"}><RunFailure run={props.run} store={props.store} retry={props.retry} workflow={props.workflow} /></Show>
@@ -533,6 +548,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
             <ToCanvas store={props.store} route={props.route} run={props.run} block={blockIndex(props.run, block())} text={text()} />
           </>
         )}</Match>
+        <Match when={block().type === "drawing" && (block() as DrawingBlock)}>{(b) => <Drawn store={props.store} nav={props.nav} block={b()} />}</Match>
         <Match when={block().type === "sources" && (block() as SourcesBlock)}>{(b) => <Sources store={props.store} nav={props.nav} block={b()} />}</Match>
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => (
           <Show when={b().items.length || b().empty || blocks().length === 1}><Records store={props.store} nav={props.nav} block={b()} /></Show>
