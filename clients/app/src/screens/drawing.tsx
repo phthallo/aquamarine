@@ -14,13 +14,13 @@ import { noteTitle } from "../format";
 import { attempt, notice } from "../notify";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { AiBlock, DiagramPart, DrawingPart, GraphPart, GraphSlider, QuizPart, QuizQuestion } from "../types";
+import type { AiBlock, ComparisonPart, DiagramPart, DrawingPart, EntriesPart, GraphPart, GraphSlider, QuizPart, QuizQuestion } from "../types";
 import type { Nav } from "./shell";
 import "../styles/drawing.css";
 
 type DrawingBlock = Extract<AiBlock, { type: "drawing" }>;
 
-const KINDS = new Map([["diagram", "Diagram"], ["graph", "Graph"], ["quiz", "Quiz"]]);
+const KINDS = new Map([["diagram", "Diagram"], ["graph", "Graph"], ["quiz", "Quiz"], ["timeline", "Timeline"], ["comparison", "Comparison"], ["steps", "Steps"]]);
 
 // What the AI drew, one part at a time. All words in it are the model's, which
 // may have read outside text, so they are only ever text nodes.
@@ -76,6 +76,8 @@ function Part(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | unde
 function Picture(props: { store?: Store | undefined; read: Readable }): JSX.Element {
   const { read } = props;
   if (read.kind === "quiz") return <Quiz store={props.store} part={read.part} />;
+  if (read.kind === "comparison") return <Comparison part={read.part} />;
+  if (read.kind === "timeline" || read.kind === "steps") return <Entries part={read.part} />;
   return (
     <>
       <div class="sr-only"><For each={pictureLines(read.part)}>{(line) => <p>{line}</p>}</For></div>
@@ -105,6 +107,35 @@ function From(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | unde
       <Show when={!notes().length || props.part.added}>
         <p class="related-strip"><span class="related-label">Not from your notes</span><Show when={props.part.added}><span class="related-site" dir="auto">{props.part.added}</span></Show></p>
       </Show>
+    </div>
+  );
+}
+
+// A timeline, or the lines of a worked answer, the last of which is the result.
+function Entries(props: { part: EntriesPart }) {
+  return (
+    <ol class="entries" data-kind={props.part.kind}><For each={props.part.entries}>{(entry, n) => (
+      <li><b dir="auto">{entry.label ?? n() + 1}</b><span dir="auto">{entry.text}</span></li>
+    )}</For></ol>
+  );
+}
+
+// One that is wider than its place scrolls sideways, by keys too.
+function Comparison(props: { part: ComparisonPart }) {
+  const { title, columns, rows } = props.part;
+  let box!: HTMLDivElement;
+  const [wide, setWide] = createSignal(false);
+  onMount(() => {
+    const sized = new ResizeObserver(() => setWide(box.scrollWidth > box.clientWidth));
+    sized.observe(box);
+    onCleanup(() => sized.disconnect());
+  });
+  return (
+    <div class="comparison-scroll" ref={box} {...(wide() ? { tabindex: 0, role: "region", "aria-label": title } : {})}>
+      <table class="comparison">
+        <thead><tr><td /><For each={columns}>{(name) => <th scope="col" dir="auto">{name}</th>}</For></tr></thead>
+        <tbody><For each={rows}>{([name, ...cells]) => <tr><th scope="row" dir="auto">{name}</th><For each={cells}>{(cell) => <td dir="auto">{cell || "–"}</td>}</For></tr>}</For></tbody>
+      </table>
     </div>
   );
 }
