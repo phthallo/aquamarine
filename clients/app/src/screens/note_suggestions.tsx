@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown, referenceOver } from "../references";
-import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, plainLine, refKey, saysEnough, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
@@ -1511,7 +1511,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const d = decide({ kind, p, autonomy: autonomy[kind], moment: at, counts: counts[kind], context });
       // Only on a line that reads as a to-do: a day in a paragraph of prose
       // stays a suggestion.
-      if (d === "auto" && kind === "task" && block && todoMap.has(frame.blocks.indexOf(block)) && block !== caretBlock && !opened!.has(block.text) && !declined.has(block.text) && !pasted.has(block.text) && !edit.composing()) {
+      if (d === "auto" && kind === "task" && block && saysEnough(block) && todoMap.has(frame.blocks.indexOf(block)) && block !== caretBlock && !opened!.has(block.text) && !declined.has(block.text) && !pasted.has(block.text) && !edit.composing()) {
         const auto = held.has(holdKey(kind, v)) ? null : localAuto(s, v, block, p);
         if (auto) { localAutos.push(auto); return false; }
       }
@@ -1622,7 +1622,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const kept = item.key.startsWith("todo|") && opened!.has(item.block.text);
       // As with a day the app read itself, two readings wait for the person.
       const twoReadings = (sug.kind === "task" || sug.kind === "event") && !!weekdayReadings(maskedText(item), s.dateOrder());
-      if (d === "auto" && !held.has(holdKey(kind, item)) && !twoReadings && !short && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !pasted.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
+      const enough = viaLink || (kind !== "task" && kind !== "event") || saysEnough(item.block);
+      if (d === "auto" && enough && !held.has(holdKey(kind, item)) && !twoReadings && !short && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !pasted.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
         applied.add(item.key);
         const block = frame.blocks.indexOf(item.block);
         const plan = autoPlan(item);

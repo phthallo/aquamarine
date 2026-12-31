@@ -341,13 +341,13 @@ function spansIn(text: string) {
 // is a checked item or a struck-out line, which gets no suggestions;
 // `ticked` is a checked checkbox item.
 // `row` is a table's row in the source editor; in the rich one each cell is a
-// block.
+// block. `head` is a table's heading row, or a cell of it.
 // `linked` holds the words and targets of links the rich editor masks in
 // `text`, at their offsets and with the length they take there.
 // `words` is `text` with the inline code that the rich editor masks in it, at
 // the same offsets: what titles are made of.
 // `entry` is the time in the stamp of the journal entry it is part of.
-export interface Block { from: number; text: string; words?: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; row?: boolean; entry?: string; linked?: { at: number; size: number; text: string; href: string }[] }
+export interface Block { from: number; text: string; words?: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; row?: boolean; head?: boolean; entry?: string; linked?: { at: number; size: number; text: string; href: string }[] }
 
 // The lines a block sits under, outermost first: its headings, the line
 // ending in ":" that its list or lines follow, and the bullets it is nested
@@ -371,6 +371,12 @@ export function lineAt(text: string, at: number) {
 export function plainLine(text: string) {
   return text.replace(LINE_MARKERS, "").replaceAll(MASK, "").trim();
 }
+
+// Whether a record may be made from `block` without asking: a table's heading
+// names its column, and one word is as likely a name ("Book") as a task.
+// Writing without spaces between words counts by its characters.
+const WORDS = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Thai}]|[\p{L}\p{N}][\p{L}\p{N}'’.:-]*/gu;
+export const saysEnough = (block: Block) => !block.head && (plainLine(typedText(block)).match(WORDS)?.length ?? 0) > 1;
 
 export function noteStructure(blocks: Block[]): Place[] {
   const places: Place[] = blocks.map(() => ({ chain: [], leadIn: false }));
@@ -731,7 +737,9 @@ export function sourceBlocks(doc: string): Block[] {
     }
     if (open) { fence = open[1]; return; }
     table = line.includes("|") && (table || TABLE_DASHES.test(line));
-    const row = table || TABLE_ROW.test(line) || (line.includes("|") && TABLE_DASHES.test(lines[i + 1] ?? ""));
+    const above = line.includes("|") && TABLE_DASHES.test(lines[i + 1] ?? "");
+    const head = above && !table;
+    const row = table || TABLE_ROW.test(line) || above;
     const task = line.match(/^(\s*(?:[-*+]|\d+[.)])\s+\[ \]\s)/);
     const item = line.match(/^([\t ]*)(?:[-*+]|\d+[.)])\s/);
     const heading = line.match(/^ {0,3}(#{1,6})\s/);
@@ -739,7 +747,7 @@ export function sourceBlocks(doc: string): Block[] {
     const text = line.slice(stamp);
     const done = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[xX]\]\s|~~.+~~\s*$)/.test(text);
     const ticked = /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]\s/.test(line);
-    blocks.push({ from: from + stamp, text, task: !done && (!!task || isTodo(text)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading && !entry ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}), ...(row ? { row } : {}), ...(entry ? { entry } : {}) });
+    blocks.push({ from: from + stamp, text, task: !done && (!!task || isTodo(text)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading && !entry ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}), ...(row ? { row } : {}), ...(head ? { head } : {}), ...(entry ? { entry } : {}) });
   });
   return blocks;
 }
