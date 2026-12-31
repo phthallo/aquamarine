@@ -24,8 +24,9 @@ export function withoutBlock(body: string, block: string) {
   for (let at = body.lastIndexOf(block); at >= 0; at = at ? body.lastIndexOf(block, at - 1) : -1) {
     const before = body.slice(0, at), after = body.slice(at + block.length);
     if (/(^|\n)$/.test(before) && /^(\n|$)/.test(after)) {
-      // The blank line that came with it goes too.
-      return after.trim() ? before + after.replace(/^\n+/, "") : before.replace(/\n\n$/, "\n");
+      // The blank line that came with it goes too, and no other.
+      if (!before) return after.replace(/^\n+/, "");
+      return after.trim() ? before.replace(/\n\n$/, "") + after : before.replace(/\n\n$/, "\n");
     }
   }
   return null;

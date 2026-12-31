@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { fromMarkdown, openFence, schema, toMarkdown } from "../src/editor/markdown_doc";
-import { withBlock } from "../src/drawing/block";
+import { withBlock, withoutBlock } from "../src/drawing/block";
 
 const DRAWING = "```drawing\ntimeline: The cell theory\n- 1665 | Hooke names cells\n```";
 
@@ -30,4 +30,9 @@ test("code that was never closed doesn't take in what is put after it", () => {
     expect(withBlock(body, DRAWING, openFence(body))).toBe(`${closed.trimEnd()}\n\n${DRAWING}\n`);
   }
   for (const body of ["```js\ncode\n```", "- a\n  ```\n  code", "> ```\n> code", "A"]) expect(openFence(body)).toBe("");
+});
+
+test("Undo takes a drawing out of a note and leaves every other line", () => {
+  expect(withoutBlock(`A\n\n${DRAWING}\n\n\n\nB\n`, DRAWING)).toBe("A\n\n\n\nB\n");
+  expect(withoutBlock(`A\n\n${DRAWING}\n`, DRAWING)).toBe("A\n");
 });
