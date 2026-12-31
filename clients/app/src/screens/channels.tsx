@@ -17,6 +17,7 @@ import { claimOf, timeOf, watchClaims } from "../claims";
 import { followBottom } from "../follow_bottom";
 import { dayLabel } from "../format";
 import { plainText } from "../markdown";
+import { cardKey, channelNeeds, countLabel, remoteQuestions, waitingCards } from "../needs";
 import { renderMessage } from "../markdown_render";
 import { attempt, undoNote, updateWithUndo } from "../notify";
 import { mountScreen, useStore } from "../solid";
@@ -78,6 +79,14 @@ function useChannels(given: Store) {
   return { store, channels };
 }
 
+// How many cards of Needs you are about the channel. A question that only its
+// typed words keep there waits no more.
+const waitingIn = (store: Store, channel: string) => {
+  const cards = waitingCards(store);
+  return remoteQuestions(store).filter((q) => !q.gone && q.channel_question?.channel === channel && cards.includes(cardKey.question(q.id))).length
+    + channelNeeds(store).filter((n) => n.channel === channel && cards.includes(cardKey.channel(n))).length;
+};
+
 // The channels, in the panel beside the icon column and as the phone's page.
 export function ChannelList(props: { store: Store; route: string; page?: boolean }) {
   const { store, channels } = useChannels(props.store);
@@ -92,10 +101,12 @@ export function ChannelList(props: { store: Store; route: string; page?: boolean
           <For each={ids()}>{(id) => {
             let last: Channel;
             const channel = () => (last = listed().find((c) => c.id === id) ?? last);
+            const waits = createMemo(() => waitingIn(store(), id));
             return (
-              <a href={`#/channels/${id}`} class="tree-row channel-row" aria-current={current() === id ? "page" : undefined} data-unread={channel().unread ? "" : undefined} data-off={channel().on ? undefined : ""}>
+              <a href={`#/channels/${id}`} class="tree-row channel-row" aria-current={current() === id ? "page" : undefined} data-unread={channel().unread || waits() ? "" : undefined} data-off={channel().on ? undefined : ""}>
                 <Hash size={16} aria-hidden="true" />
                 <span class="title">{nameOf(store(), channel())}</span>
+                <Show when={waits()}><span class="count" aria-hidden="true">{countLabel(waits())}</span><span class="sr-only">, {waits()} waiting</span></Show>
                 <Show when={channel().unread}><span class="presence-dot" aria-hidden="true" /><span class="sr-only">, unread</span></Show>
                 <Show when={!channel().on}><span class="sr-only">, off</span></Show>
               </a>
