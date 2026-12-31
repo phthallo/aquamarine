@@ -4,7 +4,7 @@ import { dayOf } from "../zone";
 import { CORE, keysFor, loadedKeys } from "../collection_keys";
 import { retryStored } from "../note_words";
 import { takeBootMe } from "../boot_me";
-import { editingText, withApprovals } from "./shared";
+import { editingText, withApprovals, withViews } from "./shared";
 import { StoreSession } from "./session";
 import { Live } from "../live";
 import { desktopKeys } from "../platform";
@@ -475,6 +475,7 @@ export abstract class StoreSync extends StoreSession {
     let preferences = older ? this.me!.account.preferences : me.account.preferences;
     for (const entry of this.outbox) {
       if (entry.kind === "prefs") preferences = { ...preferences, ...entry.prefs };
+      if (entry.kind === "views") preferences = { ...preferences, saved_views: withViews(preferences?.saved_views, entry.changes) };
       if (entry.kind === "ext_approvals") preferences = { ...preferences, extensions: withApprovals(preferences?.extensions, entry.approvals) };
     }
     this.me = !preferences || preferences === me.account.preferences ? me : { ...me, account: { ...me.account, preferences } };

@@ -81,6 +81,7 @@ The settings live in one "Display" menu (option C). Two other options were drawn
 ## Limits
 
 - The row of tabs is one line in both looks. What doesn't fit goes under "More", and the chosen tab always shows. Once a longer chosen name would get less than 96 px, Filter and Display go under "More" as items that open the same panels, with a dot on "More" and on the item while a filter is on. Where that is not enough, "New view" ("Add a view" on a tag's page or a collection) and the view's ⋯ menu go there too, and last "More" shows only its arrow. The focus moves to "More" from a button that goes there. A name is cut at 220 px, or sooner where the row has less room, all of which it takes; its tooltip has it whole.
+- Two devices that change two views, or two settings of one, both keep theirs. An app from before that sends all its views at once; when that would lose a view or a change it hasn't seen, it is refused with "Your saved views changed on another device, so this was not saved. Update Aquamarine here to delete a view." and the app then has the current views.
 - 100 saved views per member, and 60,000 characters for all of them together.
 - A board or chart shows 30 groups; the rest join one "Other" group, which takes no drops.
 - Rows show 50 at a time, with "Show more".
@@ -91,4 +92,4 @@ The settings live in one "Display" menu (option C). Two other options were drawn
 - `clients/app/src/views/generic/` (the row of tabs in `view_tabs.tsx`, screen, widget and palette commands, record view, sources, saved, model, view items; `parts/` has what the kinds draw an item with, `layout.ts` and `layout_parts.tsx` the parts of a gallery or custom view and their rows in Display)
 - `crates/aquamarine-core/src/views.rs` (the task filter the feed applies), `ics.rs`
 - `crates/aquamarine-server/src/routes/view_feeds.rs`, migration `20261219041000`
-- Proof: `saved_views.test.tsx`, `collections.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx` (cases shared with `views_cases.json`); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`.
+- Proof: `saved_views.test.tsx`, `collections.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx` (cases shared with `views_cases.json`); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*` and `views/*`.

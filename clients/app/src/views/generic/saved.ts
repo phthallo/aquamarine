@@ -3,8 +3,8 @@ import { attempt, notice, silentUndo, undoNote } from "../../notify";
 import { VIEW_KINDS, type SavedView, type ViewKind, type ViewSource } from "./types";
 
 // Saved views live in the member's `saved_views` preference, by id. Each
-// change writes the whole map, as the sidebar's preference does, and puts
-// its opposite on the undo list.
+// change names the views and settings it changes, and puts its opposite on the
+// undo list.
 
 const MAX_VIEWS = 100;
 
@@ -40,13 +40,7 @@ export function savedView(store: Store, id: string): SavedView | null {
   return Object.hasOwn(map, id) ? read(id, map[id]) : null;
 }
 
-function write(store: Store, change: (map: Record<string, unknown>) => void) {
-  const map = { ...savedViewMap(store) };
-  change(map);
-  return store.updatePreferences({ saved_views: map });
-}
-
-function stored(view: SavedView) {
+function stored(view: SavedView): Record<string, unknown> {
   const { id: _id, ...rest } = view;
   return rest;
 }
@@ -63,9 +57,7 @@ export const tagPatch = (source: ViewSource, tag: string): ViewPatch => (source.
 export async function retagViews(store: Store, from: string, to: string) {
   const views = savedViews(store).filter((v) => viewTag(v) === from);
   if (!views.length) return;
-  await write(store, (map) => {
-    for (const v of views) map[v.id] = { ...held(map, v.id), ...(v.source.kind === "events" ? { tag: to } : { filter: { ...v.filter, tag: to } }) };
-  });
+  await store.updateViews(Object.fromEntries(views.map((v) => [v.id, v.source.kind === "events" ? { tag: to } : { filter: { ...v.filter, tag: to } }])));
 }
 
 function newId() {
@@ -83,8 +75,8 @@ export function roomForView(store: Store) {
 export function createView(store: Store, given: ViewPatch & Pick<SavedView, "name" | "source" | "kind">): SavedView | null {
   if (!roomForView(store)) return null;
   const view = defined({ ...given, id: newId(), created_at: new Date().toISOString() });
-  const put = () => write(store, (map) => { map[view.id] = stored(view); });
-  const take = () => write(store, (map) => { delete map[view.id]; });
+  const put = () => store.updateViews({ [view.id]: stored(view) });
+  const take = () => store.updateViews({ [view.id]: null });
   void attempt(put);
   undoNote(`Saved view ${view.name}`, take, put);
   return view;
@@ -102,12 +94,12 @@ export function duplicateView(store: Store, view: SavedView) {
 export async function addViews(store: Store, views: Omit<SavedView, "id" | "created_at">[]): Promise<string[]> {
   const at = new Date().toISOString();
   const made = views.map((v) => ({ ...v, id: newId(), created_at: at }));
-  await write(store, (map) => { for (const view of made) map[view.id] = stored(view); });
+  await store.updateViews(Object.fromEntries(made.map((view) => [view.id, stored(view)])));
   return made.map((v) => v.id);
 }
 
 export async function removeViews(store: Store, ids: string[]) {
-  if (ids.length) await write(store, (map) => { for (const id of ids) delete map[id]; });
+  if (ids.length) await store.updateViews(Object.fromEntries(ids.map((id) => [id, null])));
 }
 
 // A change to a view's settings; a key set to undefined is cleared.
@@ -123,7 +115,7 @@ export function updateView(store: Store, id: string, patch: ViewPatch, text?: st
   const was = held(savedViewMap(store), id);
   const old = Object.fromEntries(Object.keys(patch).map((k) => [k, was[k as keyof ViewPatch]])) as ViewPatch;
   const set = (p: ViewPatch) => async () => {
-    if (savedView(store, id)) await write(store, (map) => { map[id] = defined({ ...held(map, id), ...p }); });
+    if (savedView(store, id)) await store.updateViews({ [id]: Object.fromEntries(Object.entries(p).map(([key, value]) => [key, value ?? null])) });
   };
   void attempt(set(patch));
   if (text) undoNote(text, set(old), set(patch));
@@ -141,11 +133,11 @@ export async function deleteView(store: Store, id: string, hasFeed: boolean) {
   if (!view) return;
   const kept = held(savedViewMap(store), id);
   const take = async () => {
-    await write(store, (map) => { delete map[id]; });
+    await store.updateViews({ [id]: null });
     if (hasFeed) await stopFeed(store, id).catch(() => {});
   };
   const put = async () => {
-    await write(store, (map) => { map[id] = kept; });
+    await store.updateViews({ [id]: kept });
     if (hasFeed) await resumeFeed(store, id);
   };
   await attempt(take);
