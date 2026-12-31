@@ -4,8 +4,10 @@ import { listShortcut } from "./shortcuts";
 // Rows that arrow keys move between. Each must be focusable.
 export const ROW = ".task, .project-row, .routine-row, .page-row, [data-row]";
 
+const TEXT_FIELD = "input:not([type=checkbox], [type=radio], [type=button]), textarea, select";
 export function isTyping(target: EventTarget | null) {
-  return target instanceof Element && !!target.closest("input:not([type=checkbox], [type=radio], [type=button]), textarea, select, [contenteditable=true], .cm-editor");
+  // The rows of a live list are no text, though the note around them is.
+  return target instanceof Element && !!target.closest(target.closest(".live-list") ? TEXT_FIELD : `${TEXT_FIELD}, [contenteditable=true], .cm-editor`);
 }
 
 // Key presses relayed from an extension's frame (./extensions/frame_host.ts)

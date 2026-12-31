@@ -76,6 +76,8 @@ export interface ViewOptions {
   filtered?: boolean;
   // The project the view is filtered to, which its rows leave out.
   project?: string | undefined;
+  // The List as its rows only, in the order of `tasks`, done ones too.
+  plain?: boolean;
   // Tasks the AI proposes, each drawn by `drawProposed` in the box where the
   // view would put it. For the views in BOX_VIEWS only.
   proposed?: Task[];
@@ -107,6 +109,7 @@ interface Ctx {
   pageTitle?: ((id: string) => string | undefined) | undefined;
   onSource?: ((task: Task) => void) | undefined;
   filtered: boolean;
+  plain: boolean;
   project: string | undefined;
   // One of the view's tasks, by id.
   task: (id: string) => Task | undefined;
@@ -184,6 +187,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       proposed: new Set(proposed().map((t) => t.id)),
       drawProposed: props.drawProposed,
       filtered: !!props.filtered,
+      plain: !!props.plain,
       project: props.project || undefined,
       task: (task) => props.tasks.find((t) => t.id === task),
       doneOpen: doneOpen(),
@@ -255,6 +259,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
 const RENDER: Record<ViewId, (tasks: Task[], ctx: Ctx) => JSX.Element> = { list, kanban, grid, planner, skyline, stream, workload, matrix, calendar };
 
 function list(tasks: Task[], ctx: Ctx) {
+  if (ctx.plain) return keep(ctx, "rows", tasks.map((t) => card(t, ctx)), (nodes) => <div class="vlist"><div class="vgroup" role="list"><Rows nodes={nodes()} /></div></div>);
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   const tomorrow = addDays(ctx.today, 1);
   const after = addDays(ctx.today, 2);
@@ -660,6 +665,7 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
   return (
     <div
       class={["vcard", done() ? "done" : "", compact ? "compact" : ""].join(" ").trim()}
+      role={ctx().plain ? "listitem" : undefined}
       tabIndex={-1}
       data-id={id}
       data-row=""
