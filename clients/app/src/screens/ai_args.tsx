@@ -3,7 +3,7 @@ import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { diffText } from "../text_diff";
 import { fmtDay, isoDate, noteTitle } from "../format";
-import { CORE } from "../ai_session";
+import { CORE, makesView } from "../ai_session";
 import { changeClock, labelOf, moment, taskDetail } from "../change_detail";
 import { changeTime } from "../event_times";
 import { openNoteLine } from "../journal_link";
@@ -113,7 +113,8 @@ const listed = (action: AiAction, inDiff: boolean) => Object.entries((!action.me
 
 // Whether ActionArgs shows anything for the action.
 export function hasDetails(action: AiAction, store: Store | undefined): boolean {
-  if (!Object.keys(action.arguments || {}).length) return false;
+  // A saved view is drawn, or named by its summary.
+  if (!Object.keys(action.arguments || {}).length || makesView(action)) return false;
   if (isTask(action)) return !!(taskLine(action, store) || cutTitle(action));
   const change = noteChange(action, store);
   return !!(change && (change.before || change.after)) || !!unread(action, store) || listed(action, !!change).length > 0;

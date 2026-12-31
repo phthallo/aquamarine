@@ -57,11 +57,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Autoplan:** header menu ⋯ › "Autoplan" on Lists and Today opens the plan as one set of changes; the Calendar draws it dashed on the grid. The scheduler is `aquamarine-core` `schedule`, called by `POST /tasks/autoplan`. Behaviour: [autoplan](behaviour/tasks/autoplan.md). Proof: `cargo test -p aquamarine-core schedule`; `autoplan.test.tsx`; contract cases `tasks/autoplan*`.
 
 ### Saved views
-- **Reach:** palette "New view", "Saved views" and each view by name; the tabs of Lists, a collection and a tag's page, with "+" ("Add a view"); Lists ⋯ › "Saved views"; the Saved view widget; an extension blueprint's change set ([templates from extensions](behaviour/notes/templates.md#templates-from-extensions)). Not in the sidebar.
+- **Reach:** palette "New view", "Saved views" and each view by name; the tabs of Lists, a collection and a tag's page, with "+" ("Add a view"); Lists ⋯ › "Saved views"; the Saved view widget; asking the AI for one, or to change the open one; an extension blueprint's change set ([templates from extensions](behaviour/notes/templates.md#templates-from-extensions)). Not in the sidebar.
 - **Route:** `go view` (the list), `go view/<id>`, `go tasks/view/<id>`, `go collections/<extension>/<collection>/<id>`, `go tag/<name>/view/<id>`
 - **Does:** tasks, notes, events or an extension collection as a table, board, gallery, timeline, calendar, chart or custom view (list, shelf or days, from chosen parts); per member; a secret calendar feed for tasks and events views. Extensions get the same table, board and gallery in `ui.crud` (`views`).
 - **Behaviour:** [saved views](behaviour/tasks/saved-views.md)
-- **Proof:** `saved_views.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx`, `importers.test.ts` (blueprint views); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`
+- **Proof:** `saved_views.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx`, `importers.test.ts` (blueprint views); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`, `views/*`
 
 ### Snooze, blocked by and estimates
 - **Reach:** the task editor's Add row, "Snooze" and "Blocked by"; the estimate shows as "About <length>" in the empty Duration choice. Blocked rows read "Blocked by <title>"; marking one done offers "Done anyway".

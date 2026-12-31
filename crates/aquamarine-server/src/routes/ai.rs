@@ -68,6 +68,7 @@ pub(crate) mod reviewer;
 pub(crate) mod rule_passes;
 pub mod runs;
 mod same_section;
+mod saved_views;
 pub(crate) mod sealed_changes;
 pub(crate) mod self_tuning;
 pub mod servers;

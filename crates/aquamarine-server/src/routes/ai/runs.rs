@@ -18,6 +18,7 @@ use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::agent::{self, AGREED_HOST, ANSWERS, SELECTION_LIMIT};
+use super::saved_views;
 use super::toolbox::Outside;
 use super::{
     actions, blocks, browser, browser::suggest, fixed_step, left_off, line_changes, member_memory,
@@ -1001,6 +1002,12 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
         if key == member_memory::PICKED {
             if let Some(kept_sections) = member_memory::permitted(value) {
                 kept.insert(key.clone(), kept_sections);
+            }
+            continue;
+        }
+        if key == saved_views::CONTEXT {
+            if let Some(kept_views) = saved_views::permitted(value) {
+                kept.insert(key.clone(), kept_views);
             }
             continue;
         }
