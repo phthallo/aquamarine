@@ -543,7 +543,7 @@ pub(crate) async fn delete(
     for task in tasks {
         changes.updated("Task", task);
     }
-    merges::forget(conn, changes.account(), PROJECT, id, &group).await?;
+    merges::forget(conn, changes.account(), PROJECT, id, &group, None).await?;
     sqlx::query("DELETE FROM projects WHERE id = ANY($1)")
         .bind(&group)
         .execute(&mut *conn)

@@ -1024,6 +1024,7 @@ async fn index(
     let extension = token_extension(&ctx).or_else(|| params::filled(p.extension_id));
     let merges = identity::standing(&mut conn, account).await?;
     let shown = shown(&mut conn, account, "id").await?;
+    let own = extension.is_some();
     let found = if let Some(extension) = extension {
         // Those of one record are all listed, so that its extension can change
         // or delete each: the record's own first.
@@ -1091,9 +1092,16 @@ async fn index(
     let mut found = events(&found)?;
     let keys = ring(&mut conn, &ctx).await?;
     found.iter_mut().for_each(|e| e.open(keys.as_ref()));
-    Ok(Json(
-        answer_all(&mut conn, account, &found, ctx.zone).await?,
-    ))
+    let mut answer = answer_all(&mut conn, account, &found, ctx.zone).await?;
+    // As an extension's records say it (`Record::add_stored`).
+    if own {
+        for (json, event) in answer.iter_mut().zip(&found) {
+            if json["record_id"].as_str() != event.record_id.as_deref() {
+                json["stored"] = json!({ "record_id": event.record_id });
+            }
+        }
+    }
+    Ok(Json(answer))
 }
 
 async fn show(

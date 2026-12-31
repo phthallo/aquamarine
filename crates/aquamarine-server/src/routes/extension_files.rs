@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::extension_records::require_extension_data_scope;
 use super::extensions;
+use super::identity::deleted::needs_file;
 use crate::auth::{Controller, Ctx, Rule, Storage, read_verb};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
@@ -192,14 +193,22 @@ fn taken_id() -> ApiError {
     ApiError::new(StatusCode::CONFLICT, "a file with that id already exists")
 }
 
+/// `DELETE .../files/:id`. A file that Undo of a delete may still need goes
+/// with what is kept for that Undo.
 async fn destroy(access: Access, State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+    let id = file_id(&access)?;
+    let (account, extension) = (access.ctx.account.id, &access.extension_id);
+    let mut conn = state.pool.acquire().await?;
+    if needs_file(&mut conn, account, extension, id).await? {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let deleted = sqlx::query(
         "DELETE FROM extension_files WHERE account_id = $1 AND extension_id = $2 AND id = $3",
     )
-    .bind(access.ctx.account.id)
-    .bind(&access.extension_id)
-    .bind(file_id(&access)?)
-    .execute(&state.pool)
+    .bind(account)
+    .bind(extension)
+    .bind(id)
+    .execute(&mut *conn)
     .await?;
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found());
