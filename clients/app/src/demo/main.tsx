@@ -19,6 +19,7 @@ import { watchKeyboardInset } from "../ui/keyboard-inset";
 import { markDemo } from "../extensions/hosts";
 import { keptViewsKey } from "../extensions/kept_views";
 import { DEMO_EXTENSIONS, DemoBackend } from "./backend";
+import { keptCollections } from "./collections";
 import { DemoShell } from "./demo_bar";
 import { openDemoStorage, prefixedStorage } from "./storage";
 import { storageOutbox } from "../outbox_db";
@@ -64,6 +65,7 @@ if (!local.getItem(keptViewsKey(backend.account))) {
     { extensionId: "study", id: "study", name: "Study", icon: "graduation-cap", wide: false }
   ]));
 }
+if (!local.getItem(store.copyKey("own_collections"))) local.setItem(store.copyKey("own_collections"), keptCollections());
 let started = false;
 function startShown() {
   if (started || !(/^#\/(collections|ext\/|settings\/extensions)/.test(location.hash) || /"(ext[:/]|collections)/.test(JSON.stringify(store.preferences.layout ?? null)))) return;
