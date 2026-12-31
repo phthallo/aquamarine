@@ -402,8 +402,12 @@ fn made(
             let done = format!("Added the event “{title}”{}", when("on"));
             (vec![make], None, done)
         }
-        (Make::Task { .. }, "task") => {
-            let done = format!("Added the task “{title}”{}", when("for"));
+        (Make::Task { due_on, .. }, "task") => {
+            let day = match (day, due_on) {
+                (None, Some(due)) => format!(" for {}", due.format("%A %-d %B")),
+                _ => when("for"),
+            };
+            let done = format!("Added the task “{title}”{day}");
             (vec![task(title)], None, done)
         }
         _ => return None,
