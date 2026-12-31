@@ -20,6 +20,7 @@ import { noteLinkMarkdown } from "../note_links";
 import { firstLine, type AttachmentSource, type KeptEditors } from "./page_editor_common";
 import { sourceTextBefore, sourceTriggerHint } from "../editor/source_trigger";
 import { COARSE, useMedia } from "../ui/responsive";
+import "../styles/later/note_editor.css";
 
 // Source mode: the whole body, frontmatter included, as Markdown text.
 export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {

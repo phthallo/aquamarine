@@ -49,7 +49,6 @@
 .notes-head { align-items: center; flex-wrap: nowrap; }
 .notes-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notes-head .actions { flex: none; gap: 8px; }
-.notes-view.segment button { justify-content: center; }
 
 /* Phones: the top bar names the screen, and in a screen widget the
    widget's tab does. A heading that repeats it (.repeats-bar) stays only
@@ -67,4 +66,3 @@
 :root[data-phone="on"] .page > header.tl-head > .sub { display: inline; }
 :root[data-phone="on"] .page > header.tl-head > h1.repeats-bar + .sub { color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
 :root[data-phone="on"] .notes-head .actions { margin-left: auto; }
-:root[data-phone="on"] .doc .title-heading { font-size: 28px; }

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, For, onCleanup, Show, type JSX } from "solid-js";
 import type { ReferenceElement } from "@floating-ui/dom";
 import { anchor } from "../ui/anchored";
+import "../styles/later/note_editor.css";
 
 // The row after ArrowDown or ArrowUp in a list of `n`, or null for any
 // other key.

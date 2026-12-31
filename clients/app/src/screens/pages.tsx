@@ -109,6 +109,7 @@ import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
 import { isClosed } from "../task_status";
 import { inSaved } from "../saved_folder";
+import "../styles/later/note_editor.css";
 import "../styles/notes.css";
 import { Facts } from "~/ui/facts";
 
