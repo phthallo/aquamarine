@@ -1324,18 +1324,21 @@ pub(crate) async fn destroy(
 }
 
 /// What the answer to a delete holds for its Undo: the values that the record
-/// of a plain own collection kept of removed fields, encrypted at rest and
-/// bound to the record and its collection. The server keeps nothing of them.
-/// `None` where there are none, and for an end-to-end encrypted record, whose
-/// device has them.
+/// of a plain own collection kept of removed fields, and whether it is outside
+/// text, encrypted at rest and bound to the record and its collection. The
+/// server keeps nothing of them. `None` where there is neither, and for an
+/// end-to-end encrypted record, whose device has the values.
 fn kept(records: &Records, record: &Record) -> Option<String> {
     if !records.install.own() || record.sealed() {
         return None;
     }
-    let hidden = record.hidden(records).ok().filter(|h| !h.is_empty())?;
+    let hidden = record.hidden(records).ok()?;
+    if hidden.is_empty() && !record.untrusted {
+        return None;
+    }
     let bound = json!({
         "account": records.account_id, "extension": record.extension_id, "record": record.id,
-        "hidden": hidden,
+        "hidden": hidden, "untrusted": record.untrusted,
     });
     Some(records.at_rest.encrypt(&bound.to_string()))
 }
@@ -1384,7 +1387,13 @@ async fn create_record(
     } else {
         let payload = data(&params)?;
         let was = given_back(records, &params, id);
-        create_over(&mut tx, records, &mut changes, &was["hidden"], payload, id).await?
+        let mut record =
+            create_over(&mut tx, records, &mut changes, &was["hidden"], payload, id).await?;
+        if was["untrusted"] == true {
+            mark_untrusted(&mut tx, record.id).await?;
+            record.untrusted = true;
+        }
+        record
     };
     let record = retag(
         &mut tx,

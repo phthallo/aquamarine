@@ -23,6 +23,7 @@ pub const CASES: &[Case] = &[
         "collections/kept-for-its-collection",
         kept_for_its_collection,
     ),
+    case("collections/outside-text-put-back", outside_text_put_back),
     case("collections/person-renamed-since", person_renamed_since),
     case(
         "collections/encrypted-while-changed",
@@ -419,6 +420,23 @@ fn kept_for_its_collection(env: &Env) -> Outcome {
     let body = json!({ "id": dune, "data": { "title": "Dune" }, "kept": kept });
     ws.post(&records(&other), body)?
         .same("/data", json!({ "title": "Dune" }))
+}
+
+/// A record from a public form is still outside text after a delete and Undo.
+fn outside_text_put_back(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = books(&ws, json!([["Dune", null, null]]))?;
+    let list = records(&id);
+    let dune = ws.get(&list)?.at("/0/id").clone();
+    env.exec(
+        sqlx::query("UPDATE extension_records SET untrusted = true WHERE id::text = $1")
+            .bind(dune.as_str().unwrap_or_default().to_string()),
+    )?;
+    let at = format!("{list}/{}", dune.as_str().unwrap_or_default());
+    let kept = ws.delete(&at)?.at("/kept").clone();
+    let body = json!({ "id": dune, "data": { "title": "Dune" }, "kept": kept });
+    ws.post(&list, body)?.same("/untrusted", json!(true))?;
+    ws.get(&at)?.same("/untrusted", json!(true))
 }
 
 /// A person field that was text for a while still names its person, whose own
