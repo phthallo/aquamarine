@@ -37,12 +37,24 @@ pub(super) fn run(url: &str, limit: usize) -> Result<(String, Option<String>), S
         None => fetch(url)?,
     };
     // What a reader of the page would not see goes before the text is read.
+    let mut told = page.told.clone();
     let text = match page.kind {
         Kind::Html => {
-            if let Some(why) = wall(&page) {
-                return Err(why.into());
+            let html = aquamarine_core::untrusted::drop_hidden_html(&page.body);
+            let whole = html_text(&html);
+            if let Some(wants) = wall(&page, &whole) {
+                let title = web_read::inner(&html, &html.to_ascii_lowercase(), "title");
+                if whole == title.map(html_text).unwrap_or_default() {
+                    return Err(format!(
+                        "The page shows no text without {wants}, so it can't be read here."
+                    ));
+                }
+                // It can be a short page that only mentions this, so what it
+                // says is given all the same.
+                told = Some(format!(
+                    "The page has little text and mentions {wants}, so the rest of it may be missing here."
+                ));
             }
-            let whole = html_text(&aquamarine_core::untrusted::drop_hidden_html(&page.body));
             // Of a long page, the menus around its text go first. A short
             // main part can be the first of many, as on a page of cards.
             let main = (whole.chars().count() > limit)
@@ -55,7 +67,7 @@ pub(super) fn run(url: &str, limit: usize) -> Result<(String, Option<String>), S
     if text.is_empty() {
         return Err("The page has no text.".into());
     }
-    Ok((answer(&page.url, &text, page.cut, limit), page.told))
+    Ok((answer(&page.url, &text, page.cut, limit), told))
 }
 
 type Response = ureq::http::Response<ureq::Body>;
@@ -248,10 +260,10 @@ fn kind(content_type: &str) -> Option<Kind> {
 }
 
 /// What a page says in place of its text when it wants scripts, a sign-in or
-/// a person, each with what is said of it.
+/// a person, each with what it wants.
 const WALLS: &[(&str, &[&str])] = &[
     (
-        "The page shows its text only to a browser that runs JavaScript, so it can't be read here.",
+        "a browser that runs JavaScript",
         &[
             "enable javascript",
             "enable js",
@@ -265,7 +277,7 @@ const WALLS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "The page asks to prove that a person opens it, so it can't be read here.",
+        "proof that a person opens it",
         &[
             "not a robot",
             "not a bot",
@@ -278,7 +290,7 @@ const WALLS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "The page asks for a sign-in, so it can't be read here.",
+        "a sign-in",
         &[
             "log in to continue",
             "login to continue",
@@ -299,28 +311,28 @@ const OWN_TEXT: usize = 250;
 /// Lines of such a request with its menu. A short list has more.
 const WALL_LINES: usize = 10;
 
-/// Why an HTML page has nothing to read, when all it says is one of `WALLS`.
+/// What an HTML page wants, when it has one of `WALLS` and little beside it.
 /// What it says only to a browser without scripts counts for that too.
-pub(crate) fn wall(page: &Page) -> Option<&'static str> {
+/// `shown` is its text.
+fn wall(page: &Page, shown: &str) -> Option<&'static str> {
     // A site gave the text of a post, whatever its words are.
     if page.kind != Kind::Html || page.told.is_some() {
         return None;
     }
-    let shown = html_text(&aquamarine_core::untrusted::drop_hidden_html(&page.body));
     let asks = |line: &str| {
         let line = line.to_lowercase().replace('\u{2019}', "'");
         WALLS
             .iter()
             .find(|(_, words)| words.iter().any(|word| line.contains(word)))
-            .map(|(why, _)| *why)
+            .map(|(wants, _)| *wants)
     };
-    let mut why = None;
+    let mut wants = None;
     let mut own = 0;
     for line in shown.lines() {
         let length = line.chars().count();
         match asks(line) {
             // A long paragraph that has the words is about them.
-            Some(found) if length < OWN_TEXT * 2 => why = why.or(Some(found)),
+            Some(found) if length < OWN_TEXT * 2 => wants = wants.or(Some(found)),
             _ if length >= SENTENCE => own += length,
             _ => {}
         }
@@ -332,7 +344,7 @@ pub(crate) fn wall(page: &Page) -> Option<&'static str> {
     if lines > WALL_LINES {
         return None;
     }
-    why.or_else(|| {
+    wants.or_else(|| {
         let lower = page.body.to_ascii_lowercase();
         let unseen = web_read::inner(&page.body, &lower, "noscript")?;
         asks(&html_text(unseen)).filter(|_| lines <= 2)
@@ -615,7 +627,11 @@ mod tests {
             cut: false,
             told: None,
         };
-        let says = |body: &str| wall(&page(body)).unwrap_or_default().to_string();
+        let says = |body: &str| {
+            wall(&page(body), &html_text(body))
+                .unwrap_or_default()
+                .to_string()
+        };
         let x = "<title>X</title><h1>JavaScript is not available.</h1><p>We\u{2019}ve detected that \
              JavaScript is disabled in this browser. Please enable JavaScript or switch to a supported \
              browser to continue using x.com. You can see a list of supported browsers in our Help \
