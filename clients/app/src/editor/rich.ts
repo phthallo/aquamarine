@@ -12,7 +12,7 @@ import { EmbedImageView, ImageView } from "./image_view";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
 import { dateWords } from "./date_words";
-import { CellView, TableView, cellAt, deleteColumn, deleteRow, downFromTable, enterInCell, goToCell, newTable, tableFit, type CellAt } from "./tables";
+import { CellView, TableView, cellAt, deleteColumn, deleteRow, downFromTable, enterInCell, goToCell, newTable, tableFit, markEmptyColumns, pressUnder, EMPTY_LINE, type CellAt } from "./tables";
 import { cleanPastedHtml, pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { DESCRIBE_EVENT, type Described } from "./marks";
@@ -901,7 +901,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
       dateWords(),
       footnotes(),
       columnWidths(),
-      tableFit(),
+      tableFit(), markEmptyColumns(),
       blockHandles(),
       rules(),
       history(),
@@ -1079,6 +1079,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
         options.onOpen({ wiki: words.dataset.day! });
         return true;
       },
+      click: (v, event) => pressUnder(v, event),
       contextmenu(v, event) {
         const object = (event.target as HTMLElement).closest?.<HTMLElement>(OBJECTS);
         if (object && options.onObjectMenu && v.dom.contains(object)) {
@@ -1115,7 +1116,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       if (tr.selectionSet) chosen = next.selection instanceof NodeSelection && next.selection.node.isBlock ? Date.now() : 0;
       view.updateState(next);
       if (tr.selectionSet) openDraftAt(view, view.state.selection.from);
-      if (tr.docChanged) options.onChange(next.doc);
+      if (tr.docChanged && !tr.getMeta(EMPTY_LINE)) options.onChange(next.doc);
       options.onSelection(view);
     }
   });
