@@ -30,11 +30,12 @@ use uuid::Uuid;
 use aquamarine_core::untrusted::invisible;
 
 use super::claims::{self, Told};
+use super::subagents::KEY;
 use super::{
     CONCERNS, HEARD, PAGE_CHARS, PLACE_LASTS, Who, arrive, heard, last_of_each, live, refused,
     shown,
 };
-use super::{checks, questions, refuse_encrypted, tell, unheard};
+use super::{checks, questions, refuse_encrypted, subagents as to_subagents, tell, unheard};
 use crate::auth;
 use crate::{ApiError, AppState, params, time};
 
@@ -55,7 +56,7 @@ const MAX_DESCRIPTION: usize = 100;
 const MAX_AGENT_ID: usize = 100;
 /// Subagents are gone this long after the last sign of their session, which
 /// then ended without a word.
-const SUBAGENTS_LAST: TimeDelta = TimeDelta::minutes(30);
+pub(super) const SUBAGENTS_LAST: TimeDelta = TimeDelta::minutes(30);
 /// The most agents that a channel says are waiting.
 const MAX_WAITING: i64 = 20;
 
@@ -544,6 +545,7 @@ async fn look_once(
     };
     // Here and not at `seen`, so that no Undo comes between them.
     let found = questions::given(&mut tx, account, &who, found).await?;
+    to_subagents::handed(&mut tx, &who, &found).await?;
     // The claims are free again first: who deletes the waiter may want them.
     tx.commit().await?;
     if found.is_empty() && tasks.is_empty() {
@@ -566,6 +568,10 @@ async fn look_once(
             let mut message = m.for_agent(&who, zone);
             // Whether it is by the agent's own member, or by an agent of theirs.
             message["author"]["yours"] = json!(m.author_id == Some(who.user));
+            // One for a subagent of it. A newer `aq` quotes only the words.
+            if message["subagent"]["id"].is_string() {
+                message["subagent"]["words"] = json!(m.body);
+            }
             message
         })
         .collect();
@@ -623,7 +629,7 @@ async fn seen(
 
 /// That the session of subagent `s` gave a sign since `$1`: a report, a call or a
 /// look.
-const FRESH: &str = "(s.seen_at >= $1 OR EXISTS (SELECT 1 FROM channel_places p \
+pub(super) const FRESH: &str = "(s.seen_at >= $1 OR EXISTS (SELECT 1 FROM channel_places p \
        JOIN channels c ON c.id = p.channel_id WHERE c.account_id = w.account_id \
        AND p.reader_id = w.user_id AND p.client = w.client AND p.session = w.session \
        AND p.used_at > $1))";
@@ -665,7 +671,7 @@ pub(super) async fn subagents_of(
 }
 
 /// Words that others wrote, on one line, without what shows nothing.
-fn cleaned(text: &str, most: usize) -> String {
+pub(super) fn cleaned(text: &str, most: usize) -> String {
     let shows: String = text
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
@@ -788,15 +794,28 @@ pub(super) async fn waiting_in(
         .collect())
 }
 
+/// A subagent that runs now. `waits` and `at` are of the session that runs it:
+/// whether it waits, and when it last used the channel.
+#[derive(Deserialize)]
+struct Running {
+    id: Option<String>,
+    kind: String,
+    description: String,
+    waits: bool,
+    at: NaiveDateTime,
+}
+
 /// The subagents that the agents of `channel` run now, whether these wait or not,
 /// for each app of a member that has any.
 pub(super) async fn running_in(
     conn: &mut PgConnection,
     channel: Uuid,
+    zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
-    let found: Vec<(Uuid, String, Value)> = sqlx::query_as(&format!(
-        "SELECT r.reader_id, r.client, jsonb_agg(jsonb_build_object('kind', s.kind, \
-           'description', s.description) ORDER BY s.waiter_id, s.agent_id) \
+    let found: Vec<(Uuid, String, sqlx::types::Json<Vec<Running>>)> = sqlx::query_as(&format!(
+        "SELECT r.reader_id, r.client, jsonb_agg(jsonb_build_object('id', {KEY}, 'kind', s.kind, \
+           'description', s.description, 'waits', COALESCE(r.waits_until > $4, false), \
+           'at', r.used_at) ORDER BY s.waiter_id, s.agent_id) \
          FROM channel_places r JOIN channels o ON o.id = r.channel_id \
          JOIN channel_waiters w ON w.account_id = o.account_id AND w.user_id = r.reader_id \
            AND w.client = r.client AND w.session = r.session \
@@ -807,11 +826,21 @@ pub(super) async fn running_in(
     .bind(time::now() - SUBAGENTS_LAST)
     .bind(channel)
     .bind(MAX_WAITING)
+    .bind(time::now())
     .fetch_all(conn)
     .await?;
     Ok(found
         .into_iter()
         .map(|(user, client, subagents)| {
+            let subagents: Vec<Value> = subagents
+                .iter()
+                .map(|s| {
+                    json!({
+                        "id": s.id, "kind": s.kind, "description": s.description,
+                        "waits": s.waits, "at": time::json(s.at, zone),
+                    })
+                })
+                .collect();
             json!({ "name": client, "user_id": user, "subagents": subagents })
         })
         .collect())
