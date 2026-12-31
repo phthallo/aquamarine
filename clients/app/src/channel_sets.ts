@@ -77,7 +77,7 @@ export class Deck {
     const { generation } = this.store;
     let plan: Question | undefined;
     try {
-      if (item.plan) plan = await this.store.api.post<Question>(`/channels/questions/${item.id}/answer`, { ...body, choice: 0 });
+      if (item.plan) plan = await this.store.api.post<Question>(`/channels/questions/${item.id}/answer`, { ...body, ...(text === undefined ? { choice: 0 } : { text }) });
       else await this.store.api.post(`/channels/checks/${item.id}`, { ...body, ...(text === undefined ? { done: true } : { text }) });
     } catch (e) {
       if (this.store.stale(generation)) return false;
@@ -103,7 +103,8 @@ export class Deck {
     return true;
   }
 
-  // Approves the plans, closes the tasks, or with `text` sends one task back. One
+  // Approves the plans, closes the tasks, or with `text` sends one task back or
+  // refuses one plan. One
   // after the other, and what failed stays: only those that were sent are done.
   async decide(items: Item[], { text, anyway = false }: { text?: string; anyway?: boolean } = {}): Promise<Done | null> {
     if (untrack(this.busy[0]) || !items.length) return null;
@@ -121,10 +122,10 @@ export class Deck {
     const [first] = sent, n = sent.length;
     if (this.kind === "check") void this.store.sync();
     const done: Done = {
-      text: text !== undefined ? `Sent ${quoteTitle(first!.title)} back to ${first!.agent}`
+      text: text !== undefined ? (first!.plan ? `Replied to ${first!.agent}` : `Sent ${quoteTitle(first!.title)} back to ${first!.agent}`)
         : this.kind === "plans" ? `Approved ${n} ${n > 1 ? "plans" : "plan"}` : n > 1 ? `Moved ${n} tasks to Done` : `Moved ${quoteTitle(first!.title)} to Done`,
       undo: () => this.undo(sent, done, text),
-      // An approval until an agent has it.
+      // An answer to a plan until an agent has it.
       undoes: () => this.kind === "check" || sent.some((item) => this.channels.question(item.id)?.undo)
     };
     this.done[1](done);
