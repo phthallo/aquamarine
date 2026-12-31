@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, expect, it, vi } from "vitest";
+import { ApiError } from "../src/api";
 import { Store } from "../src/store";
 import { registerHost } from "../src/extensions/hosts";
 import type { ExtensionHost } from "../src/extensions/host";
@@ -107,4 +108,47 @@ it("names a newer value that an edit replaces, and Undo puts that one back", asy
   await vi.waitFor(() => expect(note()).toContain("Saved “Shelf” in place of “C”"));
   await undoLast();
   expect(at.data!.shelf).toBe("C");
+});
+
+it("saves what was changed in a new record between a lost answer and the next try", async () => {
+  const { at, show, type, createRecord, updateRecord } = book();
+  at.data = null;
+  createRecord.mockImplementationOnce(async (_e, _c, data) => { at.data = data; throw new ApiError(502, "Bad gateway"); });
+  show(null);
+  await type("Book", "Emma");
+  await type("Shelf", "A");
+  fireEvent.click(screen.getByRole("button", { name: "Add book" }));
+  await screen.findByRole("alert");
+  await type("Shelf", "B");
+  createRecord.mockRejectedValueOnce(new ApiError(409, "a record with that id already exists"));
+  fireEvent.click(screen.getByRole("button", { name: "Add book" }));
+  await vi.waitFor(() => expect(note()).toContain("Added “Emma”"));
+  expect(updateRecord).toHaveBeenCalledTimes(1);
+  expect(at.data).toEqual({ title: "Emma", shelf: "B" });
+});
+
+it("keeps what is typed in a new record while it is being added", async () => {
+  const { show, type, createRecord } = book();
+  let go!: () => void;
+  createRecord.mockImplementationOnce(async (_e, _c, _data, id) => { await new Promise<void>((done) => { go = done; }); return id; });
+  const page = show(null);
+  await type("Book", "Emma");
+  fireEvent.click(screen.getByRole("button", { name: "Add book" }));
+  await type("Shelf", "B");
+  go();
+  await vi.waitFor(() => expect(note()).toContain("Added “Emma”"));
+  const id = createRecord.mock.calls[0]![3];
+  page.unmount();
+  show(id);
+  expect((await screen.findByLabelText<HTMLTextAreaElement>("Shelf")).value).toBe("B");
+});
+
+it("puts text that was kept for a field into the field its type's change made", async () => {
+  const { store, show, type } = book();
+  const page = show(null);
+  await type("Shelf", "Top");
+  page.unmount();
+  const retyped = { ...BOOKS, order: ["title", "row"], removed: { shelf: { property: { type: "string", title: "Shelf" }, into: "row" } }, schema: { properties: { title: BOOKS.schema.properties.title, row: { type: "number", title: "Row" } } } } as unknown as OwnCollection;
+  render(() => <OwnRecord store={store} nav={{} as never} own={retyped} main record={null} show={() => {}} />);
+  expect((await screen.findByLabelText<HTMLInputElement>("Row")).value).toBe("Top");
 });

@@ -248,8 +248,8 @@ export function OwnRecord(props: {
 
   // What is typed in a field that gets another type goes on in the new one.
   // What was typed in one that is removed is saved out of sight with it.
-  let form!: HTMLFormElement;
-  createEffect(on(() => props.own, (own) => {
+  let form: HTMLFormElement | undefined;
+  createEffect(on(() => props.own, (own, before) => {
     const moved = movedFields(own);
     for (const [field, text] of Object.entries(drafts())) {
       if (field in own.schema.properties) continue;
@@ -257,14 +257,14 @@ export function OwnRecord(props: {
       const typing = form?.querySelector(`[data-field="${field}"]`)?.contains(document.activeElement);
       if (now) {
         batch(() => { drop(field); if (drafts()[now] === undefined) type(now, text); });
-        if (typing || document.activeElement === document.body) queueMicrotask(() => control(now)?.focus());
+        if (typing || (before && document.activeElement === document.body)) queueMicrotask(() => control(now)?.focus());
       } else {
         notice({ kind: "warning", text: `${quoted(label(field))} was removed from ${quoted(own.name)}.` });
         commit(field);
       }
     }
-  }, { defer: true }));
-  const control = (field: string) => form.querySelector<HTMLElement>(`[data-field="${CSS.escape(field)}"] :is(input, textarea)`);
+  }));
+  const control = (field: string) => form?.querySelector<HTMLElement>(`[data-field="${CSS.escape(field)}"] :is(input, textarea)`);
 
   async function add() {
     if (busy()) return;
@@ -276,6 +276,7 @@ export function OwnRecord(props: {
       if ("wrong" in found) wrong[field] = found.wrong;
       else if (found.value !== null) values[field] = found.value;
     }
+    const sent = drafts();
     setErrors(wrong);
     setProblem("");
     const first = props.own.order.find((field) => wrong[field]);
@@ -283,9 +284,11 @@ export function OwnRecord(props: {
     setBusy(true);
     try {
       const make = () => host().createRecord(props.own.id, OWN_RECORDS, values, id);
-      await make().then((made) => { if (!made) throw new Error(host().ownMissing()); }).catch((e) => {
-        // The first try reached the server and its answer didn't come back.
+      await make().then((made) => { if (!made) throw new Error(host().ownMissing()); }).catch(async (e) => {
         if (!(e instanceof ApiError && e.status === 409 && !e.data?.fields_changed)) throw e;
+        // The first try reached the server and its answer didn't come back.
+        // What was typed since goes over it.
+        await host().updateRecord(props.own.id, OWN_RECORDS, id, { ...Object.fromEntries(props.own.order.map((field) => [field, null])), ...values });
       });
       const made = filled((await host().record(props.own.id, OWN_RECORDS, id).catch(() => null))?.data ?? values);
       const { own } = props;
@@ -297,7 +300,10 @@ export function OwnRecord(props: {
         await host().deleteRecord(own.id, OWN_RECORDS, id);
         if (location.hash === `#/${route}`) replaceHash(viewRoute(own.id, OWN_VIEW));
       }, () => host().createRecord(own.id, OWN_RECORDS, made, id));
+      // What was typed while it was added waits on the record's page.
+      const since = Object.fromEntries(Object.entries(drafts()).filter(([field, text]) => sent[field] !== text));
       finish();
+      if (Object.keys(since).length) kept.set(`${own.id}/${id}`, { drafts: since, over: Object.fromEntries(Object.keys(since).map((field) => [field, values[field] ?? null])), id });
       if (!left) props.show(id);
     } catch (e) {
       setProblem(errorText(e));
