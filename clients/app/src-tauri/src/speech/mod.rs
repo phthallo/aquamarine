@@ -14,6 +14,7 @@ mod whisper;
 
 use sentences::Sentences;
 use serde::Serialize;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -328,7 +329,9 @@ impl Listening {
         let (heard, sentences) = channel();
         let failed = std::thread::scope(|threads| {
             let recording = threads.spawn(|| self.record(heard));
-            let written = self.write(speech, sentences);
+            // A panic here would leave the microphone on.
+            let written = catch_unwind(AssertUnwindSafe(|| self.write(speech, sentences)))
+                .unwrap_or(Err(Failure::Stopped));
             // Without a model there is nothing to listen for.
             if written.is_err() {
                 self.leave.store(true, Ordering::Relaxed);
