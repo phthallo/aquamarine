@@ -7,6 +7,7 @@ import { tagChipClass } from "../views/task_day";
 import { Button } from "~/ui/button";
 import { ChipCombobox } from "~/ui/chip-combobox";
 import { DateButton, DateInput } from "./when_field";
+import "../styles/later/task_editor.css";
 
 // A labelled control. The id ties the label to the input. With an icon the
 // label shows the icon and keeps its text for screen readers.
