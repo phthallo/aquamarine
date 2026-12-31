@@ -40,3 +40,14 @@ it("keeps the notes typed offline in a record that was merged meanwhile, and say
   expect(data(KEPT).notes).toContain("Owes me a book.");
   expect(document.body.textContent).toContain("Not changed there: job (Head of the evening class).");
 });
+
+it("keeps a file that a merged record still has, for Undo", async () => {
+  const { server, host } = await merged({ name: "Ana B" }, { name: "Ana Bell" });
+  const put = () => host.call("probe", "files.put", ["data:image/png;base64,iVBORw0KGgo="]) as Promise<string>;
+  const [shared, own] = [await put(), await put()];
+  server.state.records.find((r) => r.id === HIDDEN)!.data.photo = shared;
+  await host.call("probe", "files.delete", [shared]);
+  expect(server.state.files).toHaveLength(2);
+  await host.call("probe", "files.delete", [own]);
+  expect(server.state.files.map((f) => shared.includes(f.id))).toEqual([true]);
+});
