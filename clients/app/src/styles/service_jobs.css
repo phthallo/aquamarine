@@ -1,0 +1,13 @@
+/* The jobs of a connected service (screens/settings/service_jobs.tsx). */
+.service-job { display: flex; gap: 12px; padding: 10px 0; cursor: pointer; }
+.service-job + .service-job { border-top: 1px solid var(--line); }
+.service-job > input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.service-job > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.service-job .label { font-size: var(--text-base); font-weight: 500; }
+.service-job .hint { font-size: var(--text-sm); color: var(--ink-3); }
+.service-jobs-allows { margin: 10px 0 0; max-width: 64ch; color: var(--ink-2); }
+.service-jobs > .group > .hint { margin: 6px 0 0; font-size: var(--text-sm); color: var(--ink-3); }
+.service-jobs .form-actions { margin-top: 14px; }
+.service-jobs-said { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 44px; margin: 0; color: var(--ink-2); }
+.service-jobs-said:focus { outline: none; }
+.service-jobs-said:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

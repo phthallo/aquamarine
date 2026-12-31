@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::actions::Action;
 use super::actions::reply::sent_at;
 use super::toolbox::Tool;
-use super::{mail, workspace};
+use super::{mail, service_jobs, workspace};
 use crate::verifier::signing_key;
 use crate::{params, time};
 
@@ -1095,6 +1095,72 @@ async fn before(
     })
 }
 
+/// Whether the run is of a job of a connected service (`service_jobs`).
+async fn in_job(conn: &mut PgConnection, by: By) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ai_runs WHERE id = $1 AND context ? $2)")
+        .bind(by.run)
+        .bind(service_jobs::CONTEXT)
+        .fetch_one(conn)
+        .await
+}
+
+/// The change that the member has about one of these mail threads, when it or
+/// this one is a job's and no message is known to have come since. Elsewhere
+/// one thread can ask for two things ([`before`]), but a job never makes a
+/// second task of a message. A message came since when its date says so, or
+/// without one, when the workflow had a good run after that change: "What's
+/// new" gives only what came after it.
+async fn same_mail(
+    conn: &mut PgConnection,
+    by: By,
+    kind: Kind,
+    about: &About,
+    job: bool,
+) -> Result<Option<(Before, Place)>, sqlx::Error> {
+    let mail = |named: &&Named| named.service == "gmail" && named.reporter == "gmail";
+    let named: Vec<&Named> = about.items.iter().flatten().filter(mail).collect();
+    let keys: Vec<&[u8]> = named.iter().map(|named| named.key.as_slice()).collect();
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let dated = named.iter().filter(|named| named.dated);
+    let newest = dated.map(|named| named.activity_at).max();
+    let earlier: Option<(Uuid, Option<Uuid>, i32, String)> = sqlx::query_as(
+        "SELECT a.id, h.record_id, h.item, a.status FROM handled_items h \
+         JOIN ai_actions a ON a.id = h.ai_action_id JOIN ai_runs r ON r.id = a.ai_run_id \
+         WHERE h.account_id = $1 AND h.user_id = $2 AND h.kind = $3 AND h.key = ANY($4) \
+         AND a.status NOT IN ('failed', 'replaced') AND ($5 OR r.context ? $6) \
+         AND CASE WHEN $7::timestamp IS NOT NULL THEN $7 <= a.created_at \
+          ELSE NOT EXISTS (SELECT 1 FROM ai_runs me JOIN ai_runs last \
+           ON last.workflow_id = me.workflow_id AND last.id <> me.id AND last.status = 'done' \
+           WHERE me.id = $8 AND last.created_at > a.created_at) END \
+         ORDER BY a.created_at DESC LIMIT 1",
+    )
+    .bind(by.account)
+    .bind(by.user)
+    .bind(kind.name())
+    .bind(&keys)
+    .bind(job)
+    .bind(service_jobs::CONTEXT)
+    .bind(newest)
+    .bind(by.run)
+    .fetch_optional(conn)
+    .await?;
+    Ok(earlier.map(|(action, record, item, status)| {
+        let before = match status.as_str() {
+            "proposed" => Before::Waits(action),
+            "rejected" | "undone" => Before::Dismissed,
+            _ => Before::Done(record),
+        };
+        let place = Place {
+            action: Some(action),
+            record,
+            item,
+        };
+        (before, place)
+    }))
+}
+
 /// The replies about these items through a service other than `server`: a
 /// comment on GitHub and an answer to GitHub's mail about it are one reply.
 /// The comment wins, since the mail's answer becomes that comment anyway.
@@ -1201,6 +1267,12 @@ pub(super) enum Checked {
     },
 }
 
+/// Until the transaction ends, no other run of the member saves a change
+/// about an item, so that a [`check`] made now still holds.
+pub(super) async fn lock(conn: &mut PgConnection, by: By) -> Result<(), sqlx::Error> {
+    crate::routes::client_ids::xact_lock(conn, &format!("items:{}", by.user)).await
+}
+
 /// Whether the member has a change like this about the same item. A check
 /// that fails lets the change through: a repeat is better than a message
 /// that never comes. `attended`: the member asked for it in a chat.
@@ -1265,10 +1337,17 @@ async fn checked(
     // Two jobs in one thread are named alike; one item that two services
     // reported is not.
     let name = (kind, named_in(args));
-    if kind != Kind::Notice && made.0.contains(&name) {
+    let job = in_job(conn, by).await?;
+    if kind != Kind::Notice && !job && made.0.contains(&name) {
         return go(about, Vec::new(), apart);
     }
-    let found = before(conn, by, kind, &about).await?;
+    let mut found = before(conn, by, kind, &about).await?;
+    if matches!(found.before, Before::Nothing)
+        && let Some((change, place)) = same_mail(conn, by, kind, &about, job).await?
+    {
+        found.before = change;
+        found.places = vec![Some(place); about.items.len()];
+    }
     apart.changes.extend(found.kept);
     let news = matches!(found.before, Before::Nothing | Before::Older(_));
     about.news = news && !about.items.is_empty();

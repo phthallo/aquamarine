@@ -1,4 +1,4 @@
-import { createSignal, For, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Index, lazy, onCleanup, onMount, Show, Suspense, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { ChevronRight } from "lucide-solid";
 import { openExternal } from "../../platform";
@@ -14,6 +14,9 @@ import { ConnectionChip, status, syncNow, useConnect } from "./connections";
 import { CalendarPicker, EarlierEvents } from "./google_calendar";
 import { Field, FormActions, LoadState, NEEDS_AI, Row, Secret, SwitchRow, useLoad } from "./row";
 import { ManagersOnly, PrefRow } from "./prefs";
+
+const OwnJobs = lazy(() => import("./service_connection").then((m) => ({ default: m.OwnJobs })));
+const WorkspaceJobs = lazy(() => import("./service_connection").then((m) => ({ default: m.WorkspaceJobs })));
 
 // One service. `provider` is the workspace's connection to it, `service`
 // the member's own; Slack and Todoist can have both.
@@ -53,6 +56,9 @@ function useIntegrations(store: Store) {
 const signedInOnce = (s: AiServer | null | undefined) => !!s && (s.status !== "needs_sign_in" || !!s.tools_refreshed_at);
 const expired = (s: AiServer | null | undefined) => signedInOnce(s) && s!.status === "needs_sign_in";
 const connected = (i: Integration) => !!i.provider?.connection || signedInOnce(i.service?.server);
+// The workspace's connections whose page has jobs (service_connection.tsx).
+const WITH_AGENTS = ["google_calendar", "todoist"];
+const asks = (i: Integration) => !!i.service?.offers_jobs || (WITH_AGENTS.includes(i.key) && !!i.provider?.connection?.offers_jobs);
 
 // Opens the service's sign-in page, saving the connection first if there is none.
 async function signIn(store: Store, service: AiService) {
@@ -81,8 +87,19 @@ export function Integrations(props: { store: Store; open: (key: string, from: El
     if (i.service) return store().aiEnabled || i.provider ? undefined : NEEDS_AI;
     return store().manager ? undefined : "Only the workspace owner and admins can connect it.";
   };
+  // Coming back from the sign-in opens the page, which asks what it does.
+  let left: { key: string; from: Element } | undefined;
+  createEffect(() => {
+    const now = all();
+    if (!left || !now?.some((i) => i.key === left!.key && asks(i))) return;
+    const { key, from } = left;
+    left = undefined;
+    // Its row moved to the list of connected ones.
+    props.open(key, from.isConnected ? from : (document.querySelector(`[data-subpage="${key}"]`) ?? from));
+  });
   // With one way to connect and nothing to fill in, Connect starts it.
   function start(i: Integration, from: Element) {
+    left = { key: i.key, from };
     if (i.provider && !i.service) return connect(() => props.store.api.connect(i.key));
     if (i.service && !i.provider && !i.service.needs_app) return connect(() => signIn(props.store, i.service!)).then(load);
     props.open(i.key, from);
@@ -137,12 +154,17 @@ export function Integrations(props: { store: Store; open: (key: string, from: El
 export function IntegrationPage(props: { store: Store; id: string }) {
   const { all, error, load, connect } = useIntegrations(props.store);
   const shown = () => all()?.find((i) => i.key === props.id);
+  // While the first runs go and their results are decided, only they show.
+  const [busy, setBusy] = createSignal(false);
   return (
     <Show when={all()} fallback={<div class="group"><LoadState error={error()} retry={load} /></div>}>
       <Show when={shown()} fallback={<div class="group"><div class="row empty">Not set up on this server</div></div>}>{(i) => (
         <>
-          <Show when={i().service}>{(service) => <OwnConnection store={props.store} service={service()} load={load} connect={connect} />}</Show>
-          <Show when={i().provider}>{(provider) => (
+          <Show when={WITH_AGENTS.includes(i().key) && i().provider?.connection ? i().provider : null}>{(provider) => (
+            <Suspense><WorkspaceJobs store={props.store} provider={provider()} load={load} busy={setBusy} /></Suspense>
+          )}</Show>
+          <Show when={i().service}>{(service) => <OwnConnection store={props.store} service={service()} load={load} connect={connect} busy={busy()} setBusy={setBusy} />}</Show>
+          <Show when={!busy() && i().provider}>{(provider) => (
             <ManagersOnly store={props.store}>
               <WorkspaceConnection store={props.store} provider={provider()} load={load} connect={connect} />
             </ManagersOnly>
@@ -156,7 +178,7 @@ export function IntegrationPage(props: { store: Store; id: string }) {
 type Connect = ReturnType<typeof useConnect>;
 
 // The member's own connection, which the AI uses.
-function OwnConnection(props: { store: Store; service: AiService; load: () => Promise<void>; connect: Connect }) {
+function OwnConnection(props: { store: Store; service: AiService; load: () => Promise<void>; connect: Connect; busy: boolean; setBusy: (busy: boolean) => void }) {
   const store = useStore(props.store);
   const api = () => props.store.api;
   const server = () => props.service.server;
@@ -180,43 +202,51 @@ function OwnConnection(props: { store: Store; service: AiService; load: () => Pr
     if (!store().aiEnabled) return NEEDS_AI;
     return s?.last_error || (expired(s) ? null : signedInOnce(s) ? props.service.account || "Connected" : "Not connected");
   };
+  // The connection works, so what it does comes before the account.
+  const settled = () => !!props.service.jobs?.length && signedInOnce(server()) && server()!.status === "ready" && props.service.installed !== false;
+  const account = () => (
+    <div class="group">
+      <Show when={!noApp()}>
+        <Row label="Your account" hint={accountHint()}>
+          <div class="row">
+            <OwnChip server={server()} />
+            <Show when={!signedInOnce(server()) || expired(server())}>
+              <Button size="sm" variant="outline" disabled={!store().aiEnabled} title={store().aiEnabled ? undefined : NEEDS_AI} onClick={start}>{expired(server()) ? "Sign in again" : "Connect"}</Button>
+            </Show>
+            <Show when={server()?.status === "error"}>
+              <Button size="sm" variant="outline" disabled={!store().aiEnabled} title={store().aiEnabled ? undefined : NEEDS_AI}
+                onClick={() => attempt(() => api().refreshAiServer(server()!.id)).then(props.load)}>Try again</Button>
+            </Show>
+            <Show when={server()}><Button size="sm" variant="outline" onClick={disconnect}>Disconnect</Button></Show>
+          </div>
+        </Row>
+      </Show>
+      <Show when={signedInOnce(server()) && !expired(server()) && (props.service.install_url || props.service.installed === false)}>
+        <Repositories store={props.store} service={props.service} load={props.load} />
+      </Show>
+      <Show when={props.service.manifest}>{(manifest) => (
+        <>
+          <Show when={!noApp()}>
+            <Row label={`Use your own ${props.service.name} app`} hint={server()?.oauth_client_id ? `Client ID ${server()!.oauth_client_id}` : null}>
+              <Button size="sm" variant="outline" aria-expanded={settingUp()} onClick={() => setSettingUp(!settingUp())}>{server()?.oauth_client_id ? "Change" : "Set up"}</Button>
+            </Row>
+          </Show>
+          <Show when={noApp() || settingUp()}>
+            <OwnApp store={props.store} service={props.service} manifest={manifest()} connect={props.connect} load={props.load}
+              onDone={async () => { setSettingUp(false); await props.load(); }}
+              onCancel={noApp() ? undefined : () => setSettingUp(false)} />
+          </Show>
+        </>
+      )}</Show>
+    </div>
+  );
   return (
     <>
-      <div class="group">
-        <Show when={!noApp()}>
-          <Row label="Your account" hint={accountHint()}>
-            <div class="row">
-              <OwnChip server={server()} />
-              <Show when={!signedInOnce(server()) || expired(server())}>
-                <Button size="sm" variant="outline" disabled={!store().aiEnabled} title={store().aiEnabled ? undefined : NEEDS_AI} onClick={start}>{expired(server()) ? "Sign in again" : "Connect"}</Button>
-              </Show>
-              <Show when={server()?.status === "error"}>
-                <Button size="sm" variant="outline" disabled={!store().aiEnabled} title={store().aiEnabled ? undefined : NEEDS_AI}
-                  onClick={() => attempt(() => api().refreshAiServer(server()!.id)).then(props.load)}>Try again</Button>
-              </Show>
-              <Show when={server()}><Button size="sm" variant="outline" onClick={disconnect}>Disconnect</Button></Show>
-            </div>
-          </Row>
-        </Show>
-        <Show when={signedInOnce(server()) && !expired(server()) && (props.service.install_url || props.service.installed === false)}>
-          <Repositories store={props.store} service={props.service} load={props.load} />
-        </Show>
-        <Show when={props.service.manifest}>{(manifest) => (
-          <>
-            <Show when={!noApp()}>
-              <Row label={`Use your own ${props.service.name} app`} hint={server()?.oauth_client_id ? `Client ID ${server()!.oauth_client_id}` : null}>
-                <Button size="sm" variant="outline" aria-expanded={settingUp()} onClick={() => setSettingUp(!settingUp())}>{server()?.oauth_client_id ? "Change" : "Set up"}</Button>
-              </Row>
-            </Show>
-            <Show when={noApp() || settingUp()}>
-              <OwnApp store={props.store} service={props.service} manifest={manifest()} connect={props.connect} load={props.load}
-                onDone={async () => { setSettingUp(false); await props.load(); }}
-                onCancel={noApp() ? undefined : () => setSettingUp(false)} />
-            </Show>
-          </>
-        )}</Show>
-      </div>
-      <Show when={signedInOnce(server()) && (reads().length || props.service.asks.length)}>
+      <Show when={!props.busy && !settled()}>{account()}</Show>
+      <Show when={props.service.jobs?.length && signedInOnce(server()) && !(props.service.offers_jobs && expired(server()))}>
+        <Suspense><OwnJobs store={props.store} service={props.service} load={props.load} busy={props.setBusy} /></Suspense>
+      </Show>
+      <Show when={!props.busy && !props.service.offers_jobs && signedInOnce(server()) && (reads().length || props.service.asks.length)}>
         <div class="group">
           <h2>Allowed without asking</h2>
           {/* Index: the rows outlive the reload after a change, so focus stays. */}
@@ -226,6 +256,7 @@ function OwnConnection(props: { store: Store; service: AiService; load: () => Pr
           <For each={props.service.asks}>{(label) => <Row label={label}><span class="hint">Always asks</span></Row>}</For>
         </div>
       </Show>
+      <Show when={!props.busy && settled()}>{account()}</Show>
     </>
   );
 }

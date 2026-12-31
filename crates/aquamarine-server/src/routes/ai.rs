@@ -72,6 +72,7 @@ mod saved_views;
 pub(crate) mod sealed_changes;
 pub(crate) mod self_tuning;
 pub mod servers;
+pub(crate) mod service_jobs;
 pub mod settings;
 mod sign_in_offer;
 mod slack_names;
