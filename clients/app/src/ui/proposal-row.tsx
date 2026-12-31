@@ -1,19 +1,16 @@
-import { createMemo, createSignal, lazy, Show, splitProps, Suspense, useContext, type JSX } from "solid-js"
-import { Dynamic } from "solid-js/web"
-import { Check, ChevronRight, Undo2, X } from "lucide-solid"
-import type { MenuEntry } from "~/actions/action"
-import { ownMenu } from "~/menu_target"
+import { createMemo, createSignal, lazy, Show, Suspense, useContext } from "solid-js"
+import { Check, ChevronRight, X } from "lucide-solid"
 
 import type { Store } from "~/store"
 import type { AiAction } from "~/types"
-import { acceptVerb, countLabel, doneText, makesView, ownVerbs, summaryText, type BulkVerb, type Verb } from "~/ai_session"
+import { acceptVerb, countLabel, doneText, makesView, ownVerbs, summaryText, type Verb } from "~/ai_session"
 import { ApiError } from "~/api"
 import { TIME_PASSED, timePassed } from "~/event_times"
 import { UsesPassed } from "~/linked_changes"
 import { openNeeds } from "~/needs"
 import { pressAccept } from "~/keep_focus"
 import { NOTHING, notice, partly, Refused, silentUndo } from "~/notify"
-import { createPlace, drawsIn, PlaceProvider, ROW, usePlaced } from "~/one_place"
+import { createPlace, drawsIn, ROW, usePlaced } from "~/one_place"
 import { useNow, useStore } from "~/solid"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
@@ -33,13 +30,7 @@ export function acceptLabel(action: AiAction) {
   return object ? `${verb} ${object}` : verb
 }
 
-const dismissLabel = (action: AiAction) => ownVerbs(action)?.dismiss ?? "Dismiss"
-
-// Why a workflow's change that would have been saved at once waits for
-// a decision, while it waits. One that takes values out of sight says which.
-export function heldReason(action: AiAction) {
-  return action.status === "proposed" && !action.collection?.loses ? action.wait_reason ?? null : null
-}
+export const dismissLabel = (action: AiAction) => ownVerbs(action)?.dismiss ?? "Dismiss"
 
 export function usePassed(store: Store, action: () => AiAction) {
   const live = useStore(store)
@@ -58,14 +49,14 @@ export function TimePassed(props: { store: Store; action: AiAction; id?: string 
 // The Undo of each accepted change or set that Ctrl+Z can still reach, by
 // the ids of its actions. The card's Undo runs the same one, so that the
 // change leaves the Ctrl+Z list with it.
-const undos = new Map<string, () => Promise<boolean>>()
-const idsOf = (actions: AiAction[]) => actions.map((a) => a.id).sort().join()
+export const undos = new Map<string, () => Promise<boolean>>()
+export const idsOf = (actions: AiAction[]) => actions.map((a) => a.id).sort().join()
 
 const namesOf = (actions: AiAction[]) => (actions.length === 1 ? summaryText(actions[0]) : countLabel(actions))
 
 // Runs `accept` with its changes on the Ctrl+Z list from the start, and Undo
 // waits for it to end: a press before then would undo an older change.
-function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>, undo: (applied: AiAction[]) => Promise<void>): Promise<T> {
+export function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>, undo: (applied: AiAction[]) => Promise<void>): Promise<T> {
   const own = actions.filter((a) => !a.remote)
   if (!own.length) return accept()
   const here = store.ai.fromHere()
@@ -106,7 +97,7 @@ function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>
 // Accepts still running, by the action's id or the set's key. A row or a set
 // offers Undo before its accept ends, and the Undo that takes the change off
 // the Ctrl+Z list is known only then.
-const accepting = new Map<string, Promise<unknown>>()
+export const accepting = new Map<string, Promise<unknown>>()
 
 // Undoes one change. Answers what the server left, as it was edited since.
 export async function undoOne(store: Store, id: string, text?: string) {
@@ -150,37 +141,9 @@ export async function decideWithUndo(store: Store, action: AiAction, verb: Verb,
   return here() && store.ai.decide(store.ai.latest(action), verb)
 }
 
-// `store.ai.bulk`, with an accepted set as one entry on the Ctrl+Z list.
-// `before` is awaited first, as in `decideWithUndo`.
-export async function bulkWithUndo(store: Store, key: string, actions: AiAction[], verb: BulkVerb, retry = false, before?: () => Promise<unknown>): Promise<void> {
-  const here = store.ai.fromHere()
-  if (verb === "undo" || retry) await accepting.get(key)?.catch(() => {})
-  if (store.ai.bulks.get(key)?.running || accepting.has(key)) return
-  const undo = verb === "undo" && undos.get(idsOf(actions))
-  if (undo) return void await undo()
-  const run = async () => {
-    await before?.()
-    if (here()) await store.ai.bulk(key, actions, verb, retry)
-  }
-  if (verb !== "apply") return run()
-  const done = undoably(store, actions, run, async (applied) => {
-    const failed = await store.ai.bulk(key, applied, "undo")
-    // One that failed for another reason, such as no connection, can be tried again.
-    const again = failed.find((f) => !f.refused)
-    if (again) throw new Error(again.error)
-    if (failed.length) throw new Refused(failed[0].error)
-  })
-  accepting.set(key, done)
-  try {
-    await done
-  } finally {
-    accepting.delete(key)
-  }
-}
-
 const Leads = lazy(() => import("~/one_place_links").then((m) => ({ default: m.Leads })))
 
-type DecideProps = {
+export type DecideProps = {
   store: Store
   action: AiAction
   icons?: boolean | undefined
@@ -237,37 +200,5 @@ function DecideButtons(props: DecideProps & { ref: (el: HTMLElement) => void }) 
         </Show>
       </Show>
     </span>
-  )
-}
-
-type ProposalRowProps = Omit<JSX.HTMLAttributes<HTMLElement>, "children" | "ref"> & DecideProps & {
-  as?: "div" | "li"
-  name: JSX.Element
-  state?: JSX.Element
-  // Drawn after the buttons, such as the action's arguments.
-  children?: JSX.Element
-}
-
-// One proposed change: its name, its state, then Decide.
-export function ProposalRow(props: ProposalRowProps) {
-  const [local, others] = splitProps(props, ["as", "name", "state", "children", "store", "action", "icons", "before"])
-  const [el, setEl] = createSignal<HTMLElement>()
-  const place = usePlaced() ?? createPlace(ROW, el)
-  // Right-clicking the row offers Decide's own buttons.
-  const decide = (verb: Verb) => () => decideWithUndo(local.store, local.action, verb, local.before)
-  const menu = (): MenuEntry[] => {
-    const a = local.action
-    if (a.status === "proposed") return place.elsewhere(a.id) ? [] : [a.reply ? { label: acceptLabel(a), glyph: ChevronRight, run: openNeeds } : { label: acceptLabel(a), glyph: Check, run: decide("apply") },{ label: dismissLabel(a), glyph: X, run: decide("reject") }]
-    return a.status === "applied" && a.undoable ? [{ label: "Undo", glyph: Undo2, run: decide("undo") }] : []
-  }
-  return (
-    <Dynamic component={local.as ?? "div"} data-status={local.action.status} ref={(row: HTMLElement) => { ownMenu(row, menu); setEl(row) }} {...others}>
-      {local.name}
-      {local.state}
-      <PlaceProvider value={place}><Decide store={local.store} action={local.action} icons={local.icons} before={local.before} /></PlaceProvider>
-      <TimePassed store={local.store} action={local.action} />
-      <Show when={heldReason(local.action)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
-      {local.children}
-    </Dynamic>
   )
 }
