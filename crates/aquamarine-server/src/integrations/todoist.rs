@@ -945,7 +945,7 @@ async fn apply_project(
                     .bind(id)
                     .execute(&mut *tx)
                     .await?;
-                identity::forget(&mut tx, ws.account_id, PROJECT, id, &group).await?;
+                identity::forget(&mut tx, ws.account_id, PROJECT, id, &group, None).await?;
                 sqlx::query("DELETE FROM projects WHERE id = ANY($1)")
                     .bind(&group)
                     .execute(&mut *tx)

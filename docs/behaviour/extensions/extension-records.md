@@ -44,7 +44,7 @@ An extension checks its own fields and shows a problem beside a field or on the 
 
 ### Finishing
 
-On success the tab goes to the record or back to the list. An update merges its fields into the record, and a field set to `null` is removed. Listing supports `limit`, `offset`, a text `query`, a `filter` of contained values and a `tag`. The server returns at most 500 records a call. A record that was [merged into another](../records/merge.md) is left out; the app asks for it as well (`merged=1`) when it moves the collection to a new key. Such a record can't be changed or deleted, and goes when the kept one is deleted.
+On success the tab goes to the record or back to the list. An update merges its fields into the record, and a field set to `null` is removed. Listing supports `limit`, `offset`, a text `query`, a `filter` of contained values and a `tag`. The server returns at most 500 records a call. A record that was [merged into another](../records/merge.md) is left out; the app asks for it as well (`merged=1`) when it moves the collection to a new key. Such a record can't be changed or deleted, and goes when the kept one is deleted. Undo of that delete, which makes the record again under its id, brings both back for a day.
 
 A collection holds at most 5000 records of at most 256 KB each. An extension declares at most 5 collections and 20 tools, and a schema is at most 32 KB. Images are PNG, JPEG, WebP or GIF of at most 1 MB, at most 5000 for each extension.
 

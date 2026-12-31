@@ -19,7 +19,7 @@ use crate::json_schema::ruby_to_s;
 use crate::key_ring::{KeySource, Keys};
 use crate::routes::extension_records::{self, LIST_LIMIT, Narrow, Records};
 use crate::routes::extensions::{self, Install};
-use crate::routes::identity;
+use crate::routes::identity::{self, deleted::bring_back};
 use crate::{ApiError, encryption, params, tags};
 
 /// `ExtensionInstall::READ_ACTIONS`.
@@ -328,6 +328,7 @@ async fn execute(
                 filter,
                 tag,
                 merged: false,
+                stored: false,
             };
             Value::Array(extension_records::search(conn, &records, narrow, limit, offset).await?)
         }
@@ -358,7 +359,7 @@ async fn execute(
         }
         "delete" => {
             let record = extension_records::find(conn, &records, id.as_deref()).await?;
-            extension_records::destroy(conn, changes, record.id).await?;
+            extension_records::destroy(conn, &records, changes, record.id, &[]).await?;
             json!({ "deleted": args.get("id") })
         }
         _ => Value::Null,
@@ -713,8 +714,9 @@ pub(super) async fn revert(
             extension_records::retag(conn, &records, changes, record, names).await?;
         }
         Some("destroy_extension_record") => {
-            let (id, _, _) = located(conn, account, &text("id")).await?;
-            extension_records::destroy(conn, changes, id).await?;
+            let (id, extension_id, collection) = located(conn, account, &text("id")).await?;
+            let records = declared_records(conn, account, zone, &extension_id, collection).await?;
+            extension_records::destroy(conn, &records, changes, id, &[]).await?;
         }
         Some("recreate_extension_record") => {
             let id = Uuid::parse_str(&text("id")).map_err(|_| ApiError::not_found())?;
@@ -738,6 +740,7 @@ pub(super) async fn revert(
             .await?;
             let record =
                 extension_records::create(conn, &records, changes, payload, Some(id)).await?;
+            bring_back(conn, &records, changes, id).await?;
             extension_records::retag(conn, &records, changes, record, names).await?;
         }
         _ => return Ok(false),

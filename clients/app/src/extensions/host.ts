@@ -20,7 +20,7 @@
 // `ext_enabled` lists what runs on this device. The member's `extensions`
 // preference syncs what they enabled, with the scopes, scope option and
 // source approved; a device that has the same code turns those on by itself.
-import { isHidden, kept, mergedPairs } from "../kept";
+import { hiddenLinks, isHidden, kept, mergedGone, mergedPairs } from "../kept";
 import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, effectiveScopes, tokenScopes, APP_VERSION, API_VERSION, KIND, VIEW_PATH, type Listing, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
@@ -2640,7 +2640,11 @@ export class ExtensionHost extends EventTarget {
   // changed since.
   private async sendRecordWrite(ext: Running, write: ExtensionRecordWrite, queued = false) {
     const path = write.collection === TASKS ? "/tasks" : `/extensions/${write.ext}/records/${write.collection}`;
-    if (write.op === "create") return ext.api.post<StoredRecord>(path, write.body);
+    if (write.op === "create") {
+      const made = await ext.api.post<StoredRecord & { merged?: number }>(path, write.body);
+      if (mergedGone.has(write.record)) await (await import("../deleted_merges")).afterUndo(this.store, write.record, made.merged);
+      return made;
+    }
     if (write.op === "update") {
       try {
         if (write.base_notes != null) {
@@ -2653,7 +2657,8 @@ export class ExtensionHost extends EventTarget {
         throw e instanceof ApiError && e.status === 404 ? deleted(write.collection, e.data) : e;
       }
     }
-    await ext.api.delete(`${path}/${write.record}`);
+    const files = mergedPairs().some(([, into]) => into === write.record) ? await (await import("../deleted_merges")).beforeDelete(this.store, ext.api, write) : "";
+    await ext.api.delete(`${path}/${write.record}${files}`);
     return null;
   }
 
@@ -2926,9 +2931,13 @@ const ofRecord = (e: CalendarEvent, record: string) => kept(e.record_id ?? "") =
 
 // Records read here, with each link to a hidden record made one to the kept
 // record, as the server does in what it can read.
-async function followLinks<T extends Pick<StoredRecord, "id" | "data">>(rows: T[]): Promise<T[]> {
-  return mergedPairs().length ? (await import("../merges")).followed(rows) : rows;
+async function followLinks<T extends Pick<StoredRecord, "id" | "data"> & { stored?: unknown }>(rows: T[]): Promise<T[]> {
+  return mergedPairs().length || rows.some((r) => r.stored) ? (await import("../merges")).readFollowed(rows as (T & { stored?: Record<string, unknown> })[]) : rows;
 }
+
+// What an extension saves of a record, with the links to hidden records that it
+// read as they are stored.
+const asStored = async (recordId: string, data: Record<string, unknown>, made = false) => (hiddenLinks.has(recordId) ? (await import("../deleted_merges")).asStored(recordId, data, made) : data);
 
 // The data of the sealed record `row` with `changes`, of which a null one
 // goes. A link they leave alone stays as it is stored.
@@ -3104,12 +3113,16 @@ const HANDLERS: Record<string, Handler> = {
       return fromCopy();
     }
     this.tookEvents(extId, rows, record);
+    if (rows.some((e) => "stored" in e)) await followLinks(rows.map((e) => ({ id: e.id, data: { record_id: e.record_id }, stored: (e as { stored?: unknown }).stored })));
     const waiting = this.eventsWaiting();
     return [...copy.rows.keys()].some((eventId) => waiting.has(eventId)) ? fromCopy() : rows;
   },
   async "calendar.create"(ext, [attrs]) {
     const a = await eventAttrs(attrs);
     str(a.title, "title");
+    // An event with an id is a deleted one that Undo makes again.
+    const was = (attrs as { id?: unknown }).id;
+    if (typeof was === "string" && hiddenLinks.has(was)) Object.assign(a, await asStored(was, { record_id: a.record_id }, true));
     const body = { location: "", meeting_url: "", description: "", ...a, extension_id: ext.manifest.id };
     const rows = this.eventCopy(ext.manifest.id).rows;
     // Picked here, so a create sent twice makes one event.
@@ -3124,6 +3137,7 @@ const HANDLERS: Record<string, Handler> = {
   async "calendar.update"(ext, [eventId, attrs]) {
     const current = await this.ownEvent(ext, eventId);
     const a = await eventAttrs(attrs);
+    if (hiddenLinks.has(current.id)) Object.assign(a, await asStored(current.id, a as Record<string, unknown>));
     const text = ["title", "location", "meeting_url", "description"].some((f) => f in a)
       ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "", description: current.description ?? "", record_refs: current.record_refs ?? [] }
       : {};
@@ -3362,7 +3376,7 @@ const HANDLERS: Record<string, Handler> = {
       await this.records.took(extId, collection, rows, !narrowed && rows.length < Math.min(Number(query.limit ?? LIST_LIMIT), LIST_LIMIT), waiting);
       this.listRead(extId, collection);
       if (rows.some((r) => r?.ciphertext != null)) return onDevice(await this.sealedKeys(ext, name));
-      return waiting.size ? fromCopy() : rows;
+      return waiting.size ? fromCopy() : followLinks(rows);
     } catch (e) {
       if (!(e instanceof ApiError && e.unreachable) || !(await this.records.knows(extId, collection))) throw e;
       return fromCopy();
@@ -3375,8 +3389,8 @@ const HANDLERS: Record<string, Handler> = {
     recordsPath(ext, name);
     const tags = tagOption(options);
     const wanted = options == null || obj(options, "options").id === undefined ? null : id(obj(options, "options").id);
-    const values = obj(data, "data");
     const recordId = wanted ?? crypto.randomUUID();
+    const values = await asStored(recordId, obj(data, "data"), true);
     const keys = await this.collectionKeys(ext, name);
     const body = keys ? { ...await keys.seal(ext.manifest.id, String(name), recordId, values), ...tags } : { data: values, ...tags, id: recordId };
     const now = new Date().toISOString();
@@ -3389,7 +3403,7 @@ const HANDLERS: Record<string, Handler> = {
     const collection = String(name);
     const wanted = id(recordId);
     const tags = tagOption(options);
-    const changes = obj(data, "data");
+    const changes = await asStored(wanted, obj(data, "data"));
     const keys = await this.collectionKeys(ext, name);
     if (isHidden(wanted)) throw new Error(MERGED);
     const write: ExtensionRecordWrite = { ext: extId, collection, record: wanted, op: "update" };
