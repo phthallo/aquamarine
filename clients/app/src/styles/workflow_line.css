@@ -1,7 +1,0 @@
-/* The workflow an entry asked for has a line of its own, after the note's
-   status, and the reason it was refused goes under it. */
-.tray-asked { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; margin: 0; color: var(--ink-3); font-size: var(--text-sm); }
-.tray-asked-name { min-width: 0; max-width: calc(100% - 8em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tray-asked > .error { flex-basis: 100%; color: var(--danger); overflow-wrap: anywhere; }
-@media (pointer: coarse) { .tray-asked-name { line-height: 44px; } }
-@container tray-entry (max-width: 520px) { .tray-asked { font-size: var(--text-xs); } }
