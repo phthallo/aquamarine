@@ -946,7 +946,7 @@ function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: Gap
         )}</For>
         <form class="tl-slot-at" onSubmit={(e) => { e.preventDefault(); scheduleAt(); }}>
           <label>At <input type="time" value={time()} onInput={(e) => setTime(e.currentTarget.value)} /></label>
-          <Button type="submit" variant="outline" size="sm" disabled={!time()}>Add</Button>
+          <Button type="submit" variant="outline" size="sm" disabled={!time()}>{props.task.scheduled_at ? "Move" : "Add"}</Button>
         </form>
       </PopoverContent>
     </Popover>
