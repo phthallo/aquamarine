@@ -40,7 +40,7 @@
 .workflows-result > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The button cuts its own text, and its focus outline must show whole. */
 .workflows-result > span:has(> .workflows-failed) { overflow: visible; }
-.workflows-row.off :is(td, .gview-open) { color: var(--ink-3); }
+.workflows-row.off :is(td, .gview-open), .workflows-off { color: var(--ink-3); }
 .workflows-table .workflows-row[aria-current="true"] { background: var(--selected); }
 /* A row's fill starts 8px before its text, which lines up with the page title. */
 .workflows-table tbody tr:hover > :first-child { box-shadow: -8px 0 var(--surface); }

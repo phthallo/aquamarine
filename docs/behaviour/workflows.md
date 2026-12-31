@@ -87,7 +87,7 @@ Above the list are a search box, which finds workflows by their own name or an a
 | Column | Shows |
 |---|---|
 | Name | The name, "From <extension>" for one that an extension brought, and a line when something needs the member (below) |
-| Starts | How it starts. Its title has the full hint. |
+| Starts | How it starts. One that is off says so first, "Off. Every day at 07:30", in the quiet ink. Its title has the full hint. |
 | Runs with | "Default model", the agent's name, or "No AI" |
 | Changes | The level, a menu that sets another one |
 | Last run | "Running", "Failed 07:00", "Stopped 07:00", or the time of a run today and the day of an older one |
