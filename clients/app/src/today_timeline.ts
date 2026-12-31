@@ -239,6 +239,15 @@ export function pastDay(input: { events: CalendarEvent[]; scheduled: Task[]; don
   return rows.sort((a, b) => a.at - b.at);
 }
 
+// The all-day events shown before the rest fold, and the rest. A fold for one
+// event would be as tall as the event.
+const ALL_DAY_SHOWN = 2;
+export function allDayRows(events: CalendarEvent[]) {
+  const all = events.filter((e) => e.all_day);
+  const shown = all.length > ALL_DAY_SHOWN + 1 ? ALL_DAY_SHOWN : all.length;
+  return { shown: all.slice(0, shown), more: all.slice(shown) };
+}
+
 // The questions to page through: every overdue task, then the finished
 // tasks to ask the time taken of, then the task with no deadline that has
 // waited longest past the stale limit.

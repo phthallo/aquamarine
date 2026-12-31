@@ -7,7 +7,7 @@ import { fmtMinutes } from "../format";
 import { dayOf, instant } from "../zone";
 import { reuse } from "../calendar_grid";
 import { buildTimeline, pastDay, type PastRow, type Row } from "../today_timeline";
-import { createOpenRow, dayTasks, defaultMinutes, keepRows, LEFT, PlainRow, QuietRow, unscheduledTasks, workWindow } from "./today_timeline";
+import { AllDayRows, createOpenRow, dayTasks, defaultMinutes, keepRows, LEFT, PlainRow, QuietRow, unscheduledTasks, workWindow } from "./today_timeline";
 import { PastDay } from "./past_day";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
@@ -35,7 +35,7 @@ export default function OtherDay(props: { store: Store; nav: Nav; date: string; 
   const total = () => past().filter((r) => r.kind !== "event").length;
   return (
     <Show when={props.past} fallback={<LaterDay store={props.store} nav={props.nav} date={props.date} events={events() || []} loading={events.loading} scheduled={tasks().scheduled} />}>
-      <PastDay store={props.store} nav={props.nav} date={props.date} rows={past()} loading={events.loading} />
+      <PastDay store={props.store} nav={props.nav} date={props.date} rows={past()} events={events() || []} loading={events.loading} />
       <Show when={total()}>
         <div class="tl-progress">
           <Progress label="Tasks done that day" value={done()} max={total()} tone="ok" />
@@ -71,8 +71,9 @@ function LaterDay(props: { store: Store; nav: Nav; date: string; events: Calenda
   ]);
   return (
     <ol class="tl" data-clock={store().timeFormat} ref={free.settle}>
+      <AllDayRows store={props.store} nav={props.nav} date={props.date} events={props.events} />
       <For each={rows()} fallback={props.loading ? <li class="tl-empty" /> : (
-        <Show when={!plan().left.length}><li class="tl-empty">
+        <Show when={!plan().left.length && !props.events.some((e) => e.all_day)}><li class="tl-empty">
           <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: props.date })}>Add a task</Button>} />
         </li></Show>
       )}>{(row) => (
