@@ -110,12 +110,24 @@ export function WaitingCard(props: Props) {
   const about = () => (live().length ? live() : rows().map((r) => r.item));
   const from = () => `${plans ? agentNames(about()) : workBy(works(about()))}${need ? ` in ${need.where}` : ""}`;
   const lead = () => (plans ? (live().length > 1 ? `${live().length} plans` : "Plan") : live().length > 1 ? workCount(works(live())) : live()[0]?.work!.why === "stopped" ? "Task" : "Finished task");
+  // Not done, so the filled button is Reply, and the title comes first.
+  const stopped = () => !plans && about().every((i) => i.work!.why === "stopped");
+  // The rows say that it stopped, where they show.
+  const under = () => (need ? need.where : elsewhere() && !props.inThread ? workBy(works(about())) : null);
   const open = (item: Item) => (props.onThread ? () => props.onThread!(item.thread) : undefined);
+  const filled = () => (need && !need.primary ? "outline" : "default");
+  const reply = (variant: "default" | "ghost") => (
+    <Show when={!plans && !many() && live()[0]}>{(item) => {
+      const [replying, setReplying] = deck.mark(item()).replying;
+      return <Button variant={variant === "default" ? filled() : variant} size="sm" data-key="e" {...off()} aria-expanded={replying()} onClick={() => setReplying(!replying())}>Reply</Button>;
+    }}</Show>
+  );
   return (
     <section class={need ? "needs-card" : "channel-card"} data-kind={props.kind} data-state="waiting" data-need={need && ""} aria-busy={deck.busy[0]()} tabindex={-1} role={need ? undefined : "group"} aria-labelledby={titleId} onFocusIn={focus} onFocusOut={focus}
       ref={(el) => { card = el; setDrawn(el); need?.ref(el); }}>
-      <Show when={!props.inThread || !plans}><p class="needs-from">{from()}</p></Show>
+      <Show when={!stopped() && (!props.inThread || !plans)}><p class="needs-from">{from()}</p></Show>
       <p class="needs-question" id={titleId}><Show when={!plans && !many() && props.onThread && rows()[0]} fallback={title()}>{(row) => <Button variant="link" tone="quiet" onClick={() => props.onThread!(row().item.thread)}>{title()}</Button>}</Show></p>
+      <Show when={stopped() && under()}>{(text) => <p class="needs-from">{text()}</p>}</Show>
       {/* A thread has what its agent wrote, also where the buttons are elsewhere. */}
       <Show when={!elsewhere() || props.inThread}>
         <ul class="card-rows">
@@ -131,11 +143,9 @@ export function WaitingCard(props: Props) {
         <Show when={deck.failed[0]()}>{(why) => <p class="card-refused" role="alert">Not sent. {why()}</p>}</Show>
         <Show when={live().length}>
           <div class="needs-actions">
-            <Button variant={need && !need.primary ? "outline" : "default"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => press(ticked(), !!changed())}>{label()}</Button>
-            <Show when={!plans && !many() && live()[0]}>{(item) => {
-              const [replying, setReplying] = deck.mark(item()).replying;
-              return <Button variant="ghost" size="sm" data-key="e" {...off()} aria-expanded={replying()} onClick={() => setReplying(!replying())}>Reply</Button>;
-            }}</Show>
+            <Show when={stopped()}>{reply("default")}</Show>
+            <Button variant={!stopped() ? filled() : many() ? "outline" : "ghost"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => press(ticked(), !!changed())}>{label()}</Button>
+            <Show when={!stopped()}>{reply("ghost")}</Show>
           </div>
         </Show>
       </Show>
