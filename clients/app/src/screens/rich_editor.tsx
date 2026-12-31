@@ -321,7 +321,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   const takes: TakesText = {
     ready(body) {
       if (!view) return true;
-      if (view.composing || view.dragging || pressed) return false;
+      if (view.composing || view.dragging || pressed || host.querySelector(".drag-source")) return false;
       const now = performance.now();
       if (now - typedAt < PAUSE_MS) {
         waitedAt ||= now;
@@ -817,7 +817,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     });
     const press = () => { pressed = true; };
     const letGo = () => { pressed = false; };
-    view.dom.addEventListener("pointerdown", press);
+    // The handles that drag a block stand beside the text, in the host.
+    host.addEventListener("pointerdown", press);
     for (const type of ["pointerup", "pointercancel", "dragend", "drop"]) window.addEventListener(type, letGo, true);
     onCleanup(() => { for (const type of ["pointerup", "pointercancel", "dragend", "drop"]) window.removeEventListener(type, letGo, true); });
     props.takeRef?.(takes);
