@@ -7,6 +7,7 @@ import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { removeItem, SettingsList, useLoad } from "./row";
+import "../../styles/later/tag_menu.css";
 
 export const TAG_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 const SEARCH_FROM = 10;

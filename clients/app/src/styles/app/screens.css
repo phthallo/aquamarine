@@ -164,8 +164,6 @@
 .routine-editor .step .check { white-space: nowrap; }
 
 /* Tag screen */
-.tag-edit { margin-bottom: 4px; }
-.tag-edit input { flex: 0 1 240px; min-width: 0; }
 .project-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .project-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
 .project-link { cursor: pointer; }
