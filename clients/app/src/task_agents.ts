@@ -8,7 +8,7 @@ import type { FollowUp, StuckTask } from "./types";
 import { attempt, deleteNote } from "./notify";
 import { fetchAgents, type Agent } from "./agents";
 import { hostFor } from "./extensions/hosts";
-import { awake, cardKey } from "./needs";
+import { awake, cardKey } from "./needs_keys";
 
 const [held, setHeld] = createSignal<{ store: Store; generation: number; items: StuckTask[] } | null>(null);
 

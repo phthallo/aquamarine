@@ -5,7 +5,8 @@ import { CONFLICT_COPY, needsAttention, notificationRow, taskBlock, type LinkEdg
 import { StoreState } from "./state";
 import { isClosed } from "../task_status";
 import { dayOf } from "../zone";
-import { isOffer, laterDismissed } from "../ai_session";
+import { isOffer } from "../ai_session";
+import { laterDismissed } from "../later_dismissed";
 
 export abstract class StoreViews extends StoreState {
   // Views ------------------------------------------------------------------
