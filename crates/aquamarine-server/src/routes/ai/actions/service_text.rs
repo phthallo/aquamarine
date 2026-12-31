@@ -167,7 +167,7 @@ pub(crate) async fn forget_old(conn: &mut PgConnection) -> Result<(), sqlx::Erro
     );
     sqlx::query(&format!(
         "UPDATE ai_actions SET arguments = '{{}}'::jsonb, summary = {}, \
-         result = NULL, error = NULL, \
+         result = NULL, error = NULL, drafted = NULL, \
          status = CASE status WHEN 'proposed' THEN 'rejected' ELSE status END \
          WHERE id IN (SELECT a.id FROM ai_actions a WHERE {message} \
          AND a.arguments <> '{{}}'::jsonb AND a.updated_at <= $1 \
