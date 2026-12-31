@@ -248,10 +248,18 @@ export function markBlocks(body: string, marks: Mark[]): MarkedBlock[] {
 // elements that read so are not as many as the blocks: the source view draws
 // one element per line, and of a long note only the lines near the screen.
 // Compared without spaces, since a list's element has none between its items.
-export function findBlock(elements: Iterable<Element>, texts: string[], index: number): Element | null {
+export const findBlock = (elements: Iterable<Element>, texts: string[], index: number) => blockFinder(elements, texts)(index);
+
+// `findBlock` for several blocks of one note, whose text is read once.
+export function blockFinder(elements: Iterable<Element>, texts: string[]) {
   const bare = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, "");
   const list = [...elements].map((el) => ({ el, text: bare(el.textContent) }));
-  const all = texts.map(bare), text = all[index] ?? "", start = text.slice(0, 40);
+  const all = texts.map(bare);
+  return (index: number) => elementOfBlock(list, all, index);
+}
+
+function elementOfBlock(list: { el: Element; text: string }[], all: string[], index: number): Element | null {
+  const text = all[index] ?? "", start = text.slice(0, 40);
   // Undefined when no element reads so.
   const find = (reads: (t: string) => boolean) => {
     const found = list.filter((e) => reads(e.text));
