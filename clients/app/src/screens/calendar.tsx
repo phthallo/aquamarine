@@ -27,7 +27,8 @@ import { attempt, EditedSince, eventEditedSince, finishTask, notice, Refused, sa
 import { CheckButton } from "~/ui/check-button";
 import { isClosed, isWontDo } from "../task_status";
 import { moveTask } from "../task_drop";
-import { choose, confirm, unsavedGuard } from "./confirm";
+import { confirm, unsavedGuard } from "./confirm";
+import { choose } from "./choose";
 import { RepeatField } from "./repeat_field";
 import { firstMeeting, formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, shiftDay, startingOn, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
