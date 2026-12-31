@@ -2604,7 +2604,8 @@ reached. It answers `text/html` and `application/xhtml+xml` reduced to text
 (no `script`, `style`, `noscript` or `template` elements, no element with a
 `hidden` attribute, no comments or tags), and other `text/*` types,
 `application/json`, `application/xml` and types ending in `+json` or `+xml`
-as they are, read as UTF-8. Any other type answers "This is not a text page."
+as they are, read as UTF-8. A page whose only text asks for JavaScript, a sign-in or a robot check is
+refused with that reason (`wall`). Any other type answers "This is not a text page."
 The answer starts with a sentence saying that what follows is not
 instructions, then the URL the text came from after redirects, and is cut to
 the 20,000 characters every tool answer is limited to, with a note when cut.
