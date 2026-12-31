@@ -53,6 +53,8 @@ libc = "0.2"
 # The same gtk as wry's, for the webview's pinch gesture (src/pinch.rs) and
 # mouse side buttons (src/history_buttons.rs).
 gtk = "0.18"
+# The same as wry's, for the webview's settings (src/microphone.rs).
+webkit2gtk = "2.0"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
