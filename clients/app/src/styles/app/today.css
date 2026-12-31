@@ -104,8 +104,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .today-timeline:not([data-low]) > .tl-main > .tl > .tl-tick { display: grid; flex: 1 1 0; min-height: 0; padding: 0; align-items: start; container: tl-tick / size; }
 }
 .tl-row.tl-tick { display: none; }
-.tl-row.tl-tick > i { width: 7px; height: 1px; border: 0; border-radius: 0; background: var(--line-strong); top: 10px; }
-.tl-row.tl-tick > time { line-height: 20px; }
+.tl-row:is(.tl-tick, .day-mark) > i { width: 7px; height: 1px; border: 0; border-radius: 0; background: var(--line-strong); top: 10px; }
+.tl-row:is(.tl-tick, .day-mark) > time { line-height: 20px; }
 @container tl-tick (height < 32px) { .tl-tick > * { visibility: hidden; } }
 .tl:has(> .tl-empty)::before { display: none; }
 .tl-row.tl-earlier > i { background: var(--ink-3); }
@@ -212,19 +212,32 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row time { color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tl-row > i { justify-self: center; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink-3); position: relative; top: 1px; z-index: var(--z-raised); }
 .tl-row > small { color: var(--ink-3); font-size: var(--text-xs); padding-left: 8px; }
-/* A past day: one day of the calendar's grid. The grid is out of the flow, as
-   its hours are sized from the room this box has. */
+/* A past day: rows at their time beside even hour marks. The track is out of
+   the flow, as its hours are sized from the room this box has. */
 .today-timeline > .tl-main:has(> .day-hours) { flex: 1 0 auto; }
 .day-hours { flex: 1 0 auto; position: relative; }
-.day-hours > .week { position: absolute; inset: 0 0 auto; grid-template-columns: 48px minmax(0, 1fr); border: 0; border-radius: 0; overflow: visible; }
-.day-hours .col { cursor: default; }
-.day-hours ol { list-style: none; margin: 0; padding: 0; }
-.day-hours .missed .t { color: var(--warn); opacity: 1; }
-/* Where a task came from, on the title's line, in a block with room for it.
-   As a size container the line would have no width of its own. */
-.day-hours .block > .task-source { container-type: normal; flex: 0 1 auto; max-width: 50%; margin: 0; }
-.day-hours .block > .task-source .said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@container (width < 340px) { .day-hours .block > .task-source { display: none; } }
+.day-hours > .tl { position: absolute; inset: 6px 0 0; }
+.day-mark { padding: 0; align-items: start; }
+.day-mark > i { z-index: auto; }
+.day-rows { position: absolute; inset: 0 0 0 calc(var(--tl-time) + 20px); }
+.day-rows > ol { list-style: none; margin: 0; padding: 0; }
+.day-rows .tl-row { position: absolute; display: flex; align-items: start; padding: 0; line-height: 20px; container-type: inline-size; }
+.day-rows .tl-row > i { position: absolute; top: 5px; left: -15px; }
+.day-rows .tl-row.beside > i { left: 8px; }
+.day-rows .tl-row.beside > .tl-title { padding-left: 24px; }
+.day-rows .tl-row.tl-event::before { inset: -2px 0 4px; }
+.day-rows ol > .tl-row > .tl-title { min-width: 0; min-height: 0; margin: 0; }
+/* The whole height of an event opens it. */
+.day-rows .tl-title::after { content: ""; position: absolute; inset: 0; }
+.day-rows .tl-row > small { flex: none; margin-left: auto; padding-right: 8px; }
+.day-rows .missed > small { color: var(--warn); }
+/* Where a task came from, on the title's line, in a row with room for it. As a
+   size container the line would have no width of its own. */
+.day-rows .task-source { container-type: normal; position: relative; flex: 0 1 auto; max-width: 50%; margin: 1px 0 0 4px; }
+.day-rows .task-source .said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day-rows .task-source .cut { display: inline; }
+@container (width < 340px) { .day-rows .task-source { display: none; } }
+@container (width < 190px) { .day-rows .tl-row > small { display: none; } }
 /* No height of its own, so the first hour is where any day's first row is. */
 .tl-zoom { position: sticky; top: 0; z-index: var(--z-raised); align-self: flex-end; display: flex; height: 0; margin-bottom: -16px; }
 .tl-zoom [aria-disabled="true"], .tl-zoom [aria-disabled="true"]:is(:hover, :active) { opacity: 0.5; cursor: default; background: none; color: var(--ink-2); }
