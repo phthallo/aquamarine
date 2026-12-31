@@ -20,17 +20,36 @@ export function keepEnd(el: HTMLElement) {
   onCleanup(() => observer.disconnect());
 }
 
-// Leaves out the preview of what a message adds when, next to it, the typed
-// words have less than three times the box's lowest height and do not fit.
-function fitPreview(composer: HTMLElement) {
-  const preview = composer.querySelector<HTMLElement>(".tray-preview");
-  const box = composer.querySelector("textarea");
-  if (!preview || !box) return;
-  preview.style.display = "";
-  if (box.clientHeight >= Math.min(box.scrollHeight, 3 * parseFloat(getComputedStyle(box).minHeight))) return;
-  preview.style.display = "none";
-  // The height that keepHeight set includes the preview.
-  preview.parentElement!.style.minHeight = "";
+// Gives the write box the room that its words need: first what the strip next to
+// it only kept (keepHeight), then what is above both, which they cover, and while
+// there is less than three times the box's lowest height, the preview of what a
+// message adds. A box that still can't show all words ends at a whole line, so
+// that its edge cuts none.
+function fitBox(tray: HTMLElement, composer: HTMLElement) {
+  const text = composer.querySelector("textarea");
+  const box = text?.closest<HTMLElement>(".composer-box");
+  if (!text || !box) return;
+  const strip = composer.querySelector<HTMLElement>(".tray-reading");
+  const preview = strip?.querySelector<HTMLElement>(".tray-preview");
+  const at = text.scrollTop;
+  box.style.minHeight = text.style.maxHeight = "";
+  if (preview) preview.style.display = "";
+  const words = text.scrollHeight;
+  if (text.clientHeight >= words) return;
+  if (strip) strip.style.minHeight = "";
+  const { minHeight, maxHeight, paddingTop, lineHeight } = getComputedStyle(text);
+  const room = () => {
+    if (tray.matches(".docked")) return text.clientHeight;
+    const { paddingTop, paddingBottom } = getComputedStyle(tray);
+    const others = [...composer.children].reduce((sum, el) => sum + (el === box ? 0 : el.getBoundingClientRect().height), 0);
+    return Math.min(parseFloat(maxHeight) || Infinity, tray.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom) - others - (box.offsetHeight - text.offsetHeight));
+  };
+  if (preview && room() < Math.min(words, 3 * parseFloat(minHeight))) preview.style.display = "none";
+  const pad = parseFloat(paddingTop), line = parseFloat(lineHeight), most = room();
+  const height = Math.max(parseFloat(minHeight), words <= most ? words : pad + Math.floor((most - pad) / line) * line);
+  if (!tray.matches(".docked")) box.style.minHeight = `${height + box.offsetHeight - text.offsetHeight}px`;
+  if (height < words) text.style.maxHeight = `${height}px`;
+  text.scrollTop = text.selectionEnd === text.value.length ? words : at;
 }
 
 // Hides what the write box and its strip cover when a note's tray runs out of
@@ -40,14 +59,14 @@ function fitPreview(composer: HTMLElement) {
 // that is removed reports its new size once more. A docked tray gives a hidden
 // log's room to the write box.
 export function hideCovered(tray: () => HTMLElement) {
-  const observer = new ResizeObserver(() => {
+  const fit = () => {
     const parts = [...tray().children] as HTMLElement[];
     const composer = parts.find((el) => el.matches(".composer"));
     if (!composer) return;
     const log = parts.find((el) => el.matches(".tray-log"));
     const closed = log?.style.display === "none";
     if (log) log.style.display = "";
-    if (tray().matches(".docked")) fitPreview(composer);
+    fitBox(tray(), composer);
     const top = Math.min(...[...composer.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height).map((r) => r.top));
     for (const el of parts.slice(0, parts.indexOf(composer))) {
       const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
@@ -57,9 +76,14 @@ export function hideCovered(tray: () => HTMLElement) {
     if (!log || !tray().matches(".docked")) return;
     if (log.style.visibility) log.style.display = "none";
     else if (closed) log.scrollTop = log.scrollHeight;
-  });
+  };
+  const observer = new ResizeObserver(fit);
   onCleanup(() => observer.disconnect());
-  return (el: HTMLElement) => observer.observe(el);
+  return (el: HTMLElement) => {
+    observer.observe(el);
+    // A box that has no room doesn't get higher as its words do.
+    if (el.matches("textarea")) el.addEventListener("input", fit);
+  };
 }
 
 // While a log shows its end, hides the entry that its top edge cuts. What has
