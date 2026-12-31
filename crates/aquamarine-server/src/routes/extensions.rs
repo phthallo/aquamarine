@@ -102,8 +102,11 @@ pub(crate) struct Install {
 
 impl Install {
     /// A collection made without an extension's code (`routes::collections`).
+    /// Not an extension that had such an id before it was reserved: it lists
+    /// no order of fields.
     pub(crate) fn own(&self) -> bool {
         own_collections::own(&self.extension_id)
+            && self.declaration["collections"][own_collections::COLLECTION]["order"].is_array()
     }
 
     /// The fields of an own collection; `None` for an extension.
@@ -331,14 +334,14 @@ async fn index(
 /// `refuse_core`, and the ids of own collections, which `/collections`
 /// makes, changes and deletes. An extension that had such an id before it
 /// was reserved can still be removed.
-fn refuse_reserved(id: &str, new: bool) -> Result<(), ApiError> {
+fn refuse_reserved(id: &str, own: bool) -> Result<(), ApiError> {
     if id == CORE {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("{CORE} is reserved for the app itself"),
         ));
     }
-    if own_collections::own(id) || new && id.starts_with(own_collections::PREFIX) {
+    if own && id.starts_with(own_collections::PREFIX) {
         return Err(ApiError::unprocessable(format!(
             "{}* is reserved for collections made without an extension",
             own_collections::PREFIX
@@ -532,7 +535,13 @@ async fn destroy(
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
     super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
-    refuse_reserved(&extension_id, false)?;
+    let install = find(
+        &mut *state.pool.acquire().await?,
+        ctx.account.id,
+        &extension_id,
+    )
+    .await?;
+    refuse_reserved(&extension_id, install.is_some_and(|install| install.own()))?;
     match destroy_once(&ctx, &state, &extension_id).await {
         Err(error) if error.deadlock() => {
             super::goal_keeper::again(destroy_once(&ctx, &state, &extension_id).await)
