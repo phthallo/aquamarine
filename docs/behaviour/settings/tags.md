@@ -56,7 +56,7 @@ The tag's own page ("Delete tag") holds the delete instead: it goes to Today and
 
 Saved views narrowed to the tag follow a rename ([saved views](../tasks/saved-views.md#finishing)).
 
-Renaming or deleting also rewrites note bodies and task titles (`crates/aquamarine-server/src/routes/settings_tags.rs`, `retag`). A rename from `reading` to `books` turns `#reading` into `#books`; a delete drops the `#` and leaves the word. In a note this covers inline tags and the frontmatter `tags:` list, where a delete removes the item. Tags inside code spans and code blocks are left alone. Encrypted notes are skipped because the server can't read them: they keep the old `#name`, and the next save of such a note from a device with the key makes the old tag again.
+Renaming or deleting also rewrites note bodies and task titles (`crates/aquamarine-server/src/routes/settings_tags.rs`, `retag`). A rename from `reading` to `books` turns `#reading` into `#books`; a delete drops the `#` and leaves the word. In a note this covers inline tags and the frontmatter `tags:` list, where a delete removes the item. A rename also changes the "Tag:" lines of [live lists](../notes/publishing.md#live-lists), which give their note no tag; a delete leaves those lines. Tags inside code spans and code blocks are left alone. Encrypted notes are skipped because the server can't read them: they keep the old `#name`, and the next save of such a note from a device with the key makes the old tag again.
 
 ## The tag's own page
 

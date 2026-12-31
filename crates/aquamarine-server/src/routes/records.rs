@@ -2,18 +2,17 @@
 //! ring, for the change feed, today and search: a sealed row answers its
 //! ciphertext with its sealed fields null when blank.
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use aquamarine_core::identity::Merges;
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
-use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::{focus, identity, projects, routines, tasks};
+use super::{focus, identity, pages, projects, routines, tasks};
 use crate::public_form::form;
 use crate::{ApiError, params, time};
 
@@ -86,7 +85,7 @@ pub(crate) async fn pages(
                         title.as_str()
                     };
                     shown != p.try_get::<String, _>("title")?
-                        || strip_comments(&text) != p.try_get::<String, _>("body")?
+                        || pages::changed(row.try_get("kind")?, &text, p.try_get("body")?)
                 } else {
                     page_edited_at > edited_at
                 };
@@ -136,72 +135,6 @@ pub(crate) async fn pages(
         out.push(page);
     }
     Ok(out)
-}
-
-/// `Publication::RAW_HTML_BLOCK`: HTML blocks that run across blank lines
-/// and swallow fences.
-static RAW_HTML_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?mi)^ {0,3}(?:<(?:pre|script|style|textarea)\b|<[?!])").expect("a valid pattern")
-});
-
-/// `Publication.strip_comments`: `%%` and `<!-- -->` comments go, an
-/// unclosed one running to the end; comments inside a fenced code block
-/// stay unless the text has a raw HTML block.
-pub(crate) fn strip_comments(text: &str) -> String {
-    let fences = !RAW_HTML_BLOCK.is_match(text);
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < text.len() {
-        let rest = &text[i..];
-        if fences
-            && (i == 0 || text[..i].ends_with("\n\n"))
-            && let Some(end) = fence_end(text, i)
-        {
-            out.push_str(&text[i..end]);
-            i = end;
-        } else if let Some(after) = rest.strip_prefix("%%") {
-            i = after.find("%%").map_or(text.len(), |j| i + 2 + j + 2);
-        } else if let Some(after) = rest.strip_prefix("<!--") {
-            i = after.find("-->").map_or(text.len(), |j| i + 4 + j + 3);
-        } else {
-            let ch = rest.chars().next().expect("a character");
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    out
-}
-
-/// Where `Publication::FENCE` matching at `start` ends: a run of three or
-/// more backticks (with no backtick after it on the line) or tildes, the
-/// rest of that line, then up to the first line opening with the same run
-/// after at most three spaces, or the end of the text.
-fn fence_end(text: &str, start: usize) -> Option<usize> {
-    let rest = &text[start..];
-    let mark = rest.chars().next().filter(|c| *c == '`' || *c == '~')?;
-    let run = rest.chars().take_while(|c| *c == mark).count();
-    if run < 3 {
-        return None;
-    }
-    let newline = rest[run..].find('\n')?;
-    if mark == '`' && rest[run..run + newline].contains('`') {
-        return None;
-    }
-    let fence = &rest[..run];
-    let mut line = start + run + newline + 1;
-    while line < text.len() {
-        let spaces = text[line..]
-            .bytes()
-            .take(3)
-            .take_while(|b| *b == b' ')
-            .count();
-        let line_end = text[line..].find('\n').map_or(text.len(), |j| line + j);
-        if text[line + spaces..].starts_with(fence) {
-            return Some(line_end);
-        }
-        line = line_end + 1;
-    }
-    Some(text.len())
 }
 
 /// A calendar event, or one occurrence of a repeating one with its times.
@@ -554,32 +487,4 @@ pub(crate) async fn by_ids(
         _ => return Ok(None),
     };
     Ok(Some(found.into_iter().zip(values).collect()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn comments_go_and_fenced_code_keeps_them() {
-        assert_eq!(strip_comments("a %%hidden%% b"), "a  b");
-        assert_eq!(strip_comments("a <!-- x --> b %% open"), "a  b ");
-        assert_eq!(
-            strip_comments("```\n%% kept %%\n```\nafter %%x%%"),
-            "```\n%% kept %%\n```\nafter "
-        );
-        assert_eq!(
-            strip_comments("text\n```\n%% x %%\n```"),
-            "text\n```\n\n```"
-        );
-        assert_eq!(
-            strip_comments("p\n\n~~~~ rust\n%%a%%\n  ~~~~\n%%b%%"),
-            "p\n\n~~~~ rust\n%%a%%\n  ~~~~\n"
-        );
-        assert_eq!(strip_comments("```\n%%open"), "```\n%%open");
-        assert_eq!(
-            strip_comments("<pre>\n\n```\n%%a%%\n```"),
-            "<pre>\n\n```\n\n```"
-        );
-    }
 }

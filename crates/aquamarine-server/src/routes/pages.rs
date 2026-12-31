@@ -331,12 +331,19 @@ fn stale(page: &PageRow, title: &str, body: &str, edited_at: NaiveDateTime) -> b
     if !page.readable() {
         return page.edited_at > edited_at;
     }
-    let snapshot = if page.kind == canvas::KIND {
-        canvas::published(&page.body).body
+    page.display_title() != title || changed(&page.kind, &page.body, body)
+}
+
+/// Whether publishing `text`, of a page of `kind`, now would replace the
+/// stored snapshot `body` with another.
+pub(super) fn changed(kind: &str, text: &str, body: &str) -> bool {
+    let body = publications::without_live_lists(body.to_string(), kind);
+    let snapshot = if kind == canvas::KIND {
+        canvas::published(text).body
     } else {
-        publish::snapshot(&page.body)
+        publish::snapshot(text)
     };
-    page.display_title() != title || snapshot != body
+    snapshot != body
 }
 
 pub(crate) fn live(

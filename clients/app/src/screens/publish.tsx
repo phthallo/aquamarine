@@ -27,7 +27,7 @@ const DEFAULT_DISPLAY = Object.fromEntries(PUBLICATION_DISPLAY.map((k) => [k, k 
 const REASONS: Record<string, string> = {
   missing: "no such page", file: "file not included", archived: "archived", private: "not published",
   taken_down: "unpublished", expired: "expired", expires_first: "expires before this page",
-  password: "needs a password", shown: "visible to readers"
+  password: "needs a password", shown: "visible to readers", left_out: "live list, left out"
 };
 
 const EXPIRY = [["", "Never"], ["1", "1 day"], ["7", "7 days"], ["30", "30 days"]] as const;
@@ -274,7 +274,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
           <ul>
             <For each={check()}>{(item: PublicationCheckItem) => (
               <li data-blocking={item.blocking}>
-                <span class="title">{item.kind === "properties" ? `Properties: ${item.title}` : item.kind === "embed" ? `![[${item.title}]]` : `[[${item.title}]]`}</span>
+                <span class="title">{item.kind === "live_list" ? item.title || "Live list" : item.kind === "properties" ? `Properties: ${item.title}` : item.kind === "embed" ? `![[${item.title}]]` : `[[${item.title}]]`}</span>
                 <span class="reason">{item.reason === "missing" && props.store.attachments.find(item.title) ? "file, not published" : item.host ? `links to ${item.host}` : REASONS[item.reason] || item.reason}</span>
               </li>
             )}</For>

@@ -759,6 +759,37 @@ pub fn viewed(
     canvas
 }
 
+/// The text of each text card, in order.
+pub fn card_texts(body: &str) -> Vec<String> {
+    (nodes(body).0.iter())
+        .filter(|node| field(node, "type") == "text")
+        .map(|node| field(node, "text").to_string())
+        .collect()
+}
+
+/// A [`published`] body from before live lists were left out, without them.
+pub fn without_live_lists(published: String) -> String {
+    let Ok(mut canvas) = serde_json::from_str::<Value>(&published) else {
+        return published;
+    };
+    let mut changed = false;
+    let nodes = canvas.get_mut("nodes").and_then(Value::as_array_mut);
+    for text in (nodes.into_iter().flatten()).filter_map(|node| node.get_mut("text")) {
+        if let Value::String(card) = text {
+            let kept = publish::without_live_lists(card.clone());
+            if kept != *card {
+                *card = kept;
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        canvas.to_string()
+    } else {
+        published
+    }
+}
+
 /// The Markdown a published canvas's links are checked and resolved from,
 /// read from its [`published`] body: the text cards, then a link for each
 /// note card and an embed for each file card.

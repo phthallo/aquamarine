@@ -11,8 +11,8 @@
 //! `<?` or `<!` at a line start) no code is kept.
 
 use super::{
-    Kept, LinkView, RenderOptions, Settle, Token, WikiLink, render_html, replace_tokens, scan,
-    settle,
+    Kept, LinkView, RenderOptions, Settle, Token, WikiLink, live_list, render_html, replace_tokens,
+    scan, settle,
 };
 
 /// The note a wikilink resolves to, as the caller found it.
@@ -32,9 +32,37 @@ pub enum Target {
 /// code (`Publication.strip_comments`). Unlike [`super::parse`], a `%%` in
 /// the frontmatter opens a comment too, which ends with the frontmatter. A column layout keeps its marker
 /// lines and loses the lines before its first column, which are not shown.
+/// Live lists are left out whole, with their headings.
 pub fn snapshot(source: &str) -> String {
-    let text = settle(source.to_string(), true, Settle::Comments, Kept::Published).0;
-    super::columns::without_heads(&text)
+    let mut text = source.to_string();
+    // Taking either out can leave the other behind it.
+    loop {
+        let (settled, _, code) = settle(text, true, Settle::Comments, Kept::Published);
+        match live_list::without(&settled, &code) {
+            Some(kept) => text = kept,
+            None => return super::columns::without_heads(&settled),
+        }
+    }
+}
+
+/// A snapshot taken by any version, without live lists: before
+/// [`snapshot`] left them out, they were kept as callouts.
+pub fn without_live_lists(snapshot: String) -> String {
+    let mut text = snapshot;
+    while live_list::opens(&text) {
+        let code = super::code_ranges(&text, true, Kept::Published);
+        match live_list::without(&text, &code) {
+            Some(kept) => text = kept,
+            None => break,
+        }
+    }
+    text
+}
+
+/// The headings of the live lists that [`snapshot`] leaves out of `source`.
+pub fn live_list_headings(source: &str) -> Vec<String> {
+    let (text, _, code) = settle(source.to_string(), true, Settle::Comments, Kept::Published);
+    live_list::headings(&text, &code)
 }
 
 /// The text without the marker lines of column layouts, for a summary of
