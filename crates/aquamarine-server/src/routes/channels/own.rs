@@ -455,11 +455,13 @@ async fn wake(pool: &PgPool, account: Uuid, agent: Uuid) -> Result<(), ApiError>
     }
     let by_member = !said.is_empty() || by_owner;
     match workflows::room(&mut tx, own.workflow, now, by_member).await? {
-        Room::Start => {}
         Room::Wait => return Ok(()),
-        Room::Capped => {
-            tx.rollback().await?;
-            return workflows::tell_capped(pool, own.workflow, now).await;
+        // Asked before anything counts as heard, so that it waits.
+        Room::Start | Room::Capped => {
+            if let Some(why) = workflows::held_back(&mut tx, own.workflow, now).await? {
+                tx.rollback().await?;
+                return workflows::tell_held(pool, own.workflow, now, why).await;
+            }
         }
     }
     let ws = Ws::of_account(account, &preferences::of_account(&mut tx, account).await?);
@@ -533,7 +535,7 @@ async fn wake(pool: &PgPool, account: Uuid, agent: Uuid) -> Result<(), ApiError>
     let events = changes.save(&mut tx).await?;
     let started = workflows::start_in_channel(&mut tx, own.workflow, now, &wake).await?;
     // Anything else changes nothing, and is looked at again in a minute.
-    if let Some(Started::Run(_) | Started::Failed { .. }) = started {
+    if let Some(Started::Run(_)) = started {
         tx.commit().await?;
         events.send(pool);
     }

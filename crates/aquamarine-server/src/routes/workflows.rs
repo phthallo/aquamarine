@@ -4205,12 +4205,59 @@ pub(crate) async fn room(
     })
 }
 
-/// Tells the owner of `workflow` once in 24 hours that it reached the daily limit.
-pub(crate) async fn tell_capped(
+/// Tells the owner of `workflow` `why` nothing starts it, as [`held_back`] has it: of
+/// the daily limit once in 24 hours, of the others once until it ran again. Not that
+/// they paused all.
+pub(crate) async fn tell_held(
     pool: &PgPool,
     workflow: Uuid,
     now: NaiveDateTime,
+    why: &str,
 ) -> Result<(), ApiError> {
+    let error = match why {
+        "capped" => return tell_capped(pool, workflow, now).await,
+        "runs" => RUN_CAP,
+        "tokens" => TOKEN_CAP,
+        "ai_off" => AI_OFF,
+        "no_model" => NO_MODEL,
+        _ => return Ok(()),
+    };
+    let mut tx = pool.begin().await?;
+    let (account, user, name): (Uuid, Uuid, String) =
+        sqlx::query_as("SELECT account_id, user_id, name FROM workflows WHERE id = $1")
+            .bind(workflow)
+            .fetch_one(&mut *tx)
+            .await?;
+    let path = path(account, workflow);
+    let told: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM notifications WHERE user_id = $1 AND account_id = $2 \
+         AND path = $3 AND body = $4 AND created_at > COALESCE((SELECT max(created_at) \
+           FROM ai_runs WHERE workflow_id = $5), '-infinity'))",
+    )
+    .bind(user)
+    .bind(account)
+    .bind(&path)
+    .bind(error)
+    .bind(workflow)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !told {
+        let title = format!("{name} didn't run");
+        let notice = ForMember {
+            account,
+            user,
+            kind: "workflow_failed",
+            title: &title,
+            body: Some(error),
+            path: &path,
+        };
+        notifications::notify_member(&mut tx, notice).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+async fn tell_capped(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
     let mut tx = pool.begin().await?;
     let found: Option<(Uuid, Uuid, String)> = sqlx::query_as(
         "SELECT account_id, user_id, name FROM workflows WHERE id = $1 \
@@ -5364,12 +5411,8 @@ async fn begin(
     let provider = match (ai_enabled, chosen, model_free) {
         (None, _, _) => Err("The workflow's owner is no longer a member of this workspace."),
         (Some(_), _, true) => Ok(None),
-        (Some(false), _, false) => {
-            Err("The workflow's owner has AI turned off. Turn on Use AI in Settings > Behaviour.")
-        }
-        (Some(true), None, false) => {
-            Err("The workflow's owner has no AI model. Add one in Settings > Models and tools.")
-        }
+        (Some(false), _, false) => Err(AI_OFF),
+        (Some(true), None, false) => Err(NO_MODEL),
         (Some(true), Some(provider), false) => Ok(Some(provider)),
     };
     let capped = !model_free && over_token_cap(conn, account, user, now, zone, 0).await?;
@@ -6860,6 +6903,11 @@ pub(crate) const TOKEN_CAP: &str = "This month's AI token limit for workflows is
 /// which, like [`TOKEN_CAP`], pauses nothing.
 pub(crate) const RUN_CAP: &str = "Today's limit of workflow runs that use AI is used up. \
     Raise it in Settings > Models and tools, or wait for tomorrow.";
+
+const AI_OFF: &str =
+    "The workflow's owner has AI turned off. Turn on Use AI in Settings > Behaviour.";
+const NO_MODEL: &str =
+    "The workflow's owner has no AI model. Add one in Settings > Models and tools.";
 
 /// One of the member's limits (`workflow_token_cap`,
 /// `workflow_daily_runs`), 0 when off or the member has left.

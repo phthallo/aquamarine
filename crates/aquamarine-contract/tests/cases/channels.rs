@@ -74,6 +74,7 @@ pub const CASES: &[Case] = &[
     case("channels/an-own-agent-leads-for-its-owner", own_leads),
     case("channels/an-own-agent-starts-once", own_starts_once),
     case("channels/an-own-agent-leaves-its-task", own_leaves),
+    case("channels/an-own-agent-waits-at-a-limit", own_waits),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -2474,4 +2475,62 @@ fn own_leaves(env: &Env) -> Outcome {
     workflows_job(env)?;
     led.is(&ws, "yours", "inbox")?;
     ws.get("/channels/checks")?.same("/0/why", json!("stopped"))
+}
+
+/// While AI is off or the owner's runs of the day are used up, what they wrote waits:
+/// they are told once, and one run has all of it afterwards.
+fn own_waits(env: &Env) -> Outcome {
+    let model = Holding::new(|_| None)?;
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let (agent, workflow) = scout(&ws, model.port)?;
+    choose_own(&ws, &garden, &agent)?.ok()?;
+    let path = format!("/channels/{garden}/messages");
+    let told = || -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM notifications WHERE user_id = $1")
+                .bind(ws.user_id),
+        )
+    };
+    let ai = |on: bool| {
+        env.exec(
+            sqlx::query("UPDATE users SET ai_enabled = $2 WHERE id = $1")
+                .bind(ws.user_id)
+                .bind(on),
+        )
+    };
+    let most = |runs: i64| {
+        ws.patch(
+            "/me",
+            json!({ "preferences": { "workflow_daily_runs": runs } }),
+        )?
+        .ok()
+    };
+    ai(false)?;
+    ws.create(&path, json!({ "text": "@Scout the beds" }))?;
+    minute(&ws, workflow, 0)?;
+    minute(&ws, workflow, 0)?;
+    ai(true)?;
+    let first = minute(&ws, workflow, 1)?;
+    over(&ws, workflow)?;
+    most(1)?;
+    // Of today, also just after midnight.
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET created_at = now() AT TIME ZONE 'UTC' WHERE id = $1::uuid")
+            .bind(first["id"].as_str().unwrap_or_default().to_string()),
+    )?;
+    ws.create(&path, json!({ "text": "@Scout the path" }))?;
+    minute(&ws, workflow, 1)?;
+    minute(&ws, workflow, 1)?;
+    if told()? != 2 {
+        return Err(format!("the owner was told {} times", told()?));
+    }
+    most(9)?;
+    let second = minute(&ws, workflow, 2)?;
+    for (run, text) in [(first, "the beds"), (second, "the path")] {
+        if !run["prompt"].as_str().unwrap_or_default().contains(text) {
+            return Err(format!("the run's prompt: {}", run["prompt"]));
+        }
+    }
+    Ok(())
 }
