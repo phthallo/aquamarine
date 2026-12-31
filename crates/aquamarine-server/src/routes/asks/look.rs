@@ -166,7 +166,7 @@ pub(crate) async fn look(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     if asleep || !away && !first_today(&mut conn, &member, now).await? {
         return Ok(());
     }
-    let paused = super::pauses(&mut conn, account, user, now).await?;
+    let paused = super::pauses(&mut conn, account, user, member.zone, now).await?;
     let mut new = Vec::new();
     for moment in found {
         let kind = json!(moment.kind);
