@@ -15,7 +15,7 @@ import { conversationOf, titleOf } from "./reply_send";
 import { followUps, stuckTasks } from "./task_agents";
 import { dayOf } from "./zone";
 import {
-  accessNeeds, answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, samePairs, todayOf, workflowRef, workflowsToStart,
+  accessNeeds, answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, samePairs, todayOf, workCount, workflowRef, workflowsToStart,
   type AgentRef, type ChannelNeed, type PausedWorkflow, type RemoteQuestion, type ToStart
 } from "./needs";
 import { isTalk, setTitle } from "./needs_titles";
@@ -142,10 +142,6 @@ export function workBy(work: readonly { agent: string; why: string | null }[]) {
 }
 
 // "2 finished tasks", or "2 tasks" when one of them isn't.
-export function workCount(work: readonly { why: string | null }[]) {
-  return `${work.length} ${work.some((w) => w.why === "stopped") ? "" : "finished "}${work.length === 1 ? "task" : "tasks"}`;
-}
-
 function channelRow({ plans, checks = [] }: ChannelNeed): NeedRow {
   if (!plans) return { title: checks.length > 1 ? workCount(checks) : checks[0]!.title, why: workBy(checks), mark: "client" };
   const agents = new Set(plans.map((p) => p.agent)).size;

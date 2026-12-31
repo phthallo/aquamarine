@@ -257,6 +257,27 @@ export function accessNeeds(store: Store): AccessNeed[] {
   return store.stale(generation) ? [] : access.filter((n) => awake(store, cardKey.access(n)));
 }
 
+export function workCount(work: readonly { why: string | null }[]) {
+  return `${work.length} ${work.some((w) => w.why === "stopped") ? "" : "finished "}${work.length === 1 ? "task" : "tasks"}`;
+}
+
+// What agents wait for the member to do: a question to answer, else the plans and
+// the finished work to decide.
+export function waitsText(asked: Question | undefined, plans: readonly Question[], work: readonly Finished[]) {
+  const text = asked ? `“${asked.text}”` : [plans.length && (plans.length > 1 ? `Approve ${plans.length} plans` : "Approve a plan"), work.length && workCount(work)].filter(Boolean).join(", ");
+  return text && `Waits for you: ${text}`;
+}
+
+// The same for one task, with the agent, also when the member put the card off.
+export function waitsOnTask(store: Store, task: string) {
+  const { generation, items, channels } = remote();
+  if (store.stale(generation)) return undefined;
+  const asked = items.flatMap((q) => q.channel_question ?? []).filter((q) => q.task?.id === task)[0];
+  const plans = channels.flatMap((n) => n.plans ?? []).filter((q) => q.task?.id === task), work = channels.flatMap((n) => n.checks ?? []).filter((w) => w.task_id === task);
+  const agent = (asked ?? plans[0] ?? work[0])?.agent;
+  return agent ? { agent, text: waitsText(asked, plans, work) } : undefined;
+}
+
 // Fetched when Today shows and after an answer; a failure keeps the last.
 export async function refreshNeeds(store: Store) {
   const generation = store.generation;
