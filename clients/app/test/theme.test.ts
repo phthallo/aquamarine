@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
-import {
-  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, cssProblem, exportTheme, importTheme, matchingPreset, presetPrefs, snapshot, snapshotPrefs, tokenCss
-} from "../src/theme";
+import { PRESETS, applyTheme, cleanSchemeTokens, contrast, tokenCss } from "../src/theme";
+import { activeScheme, cssProblem, exportTheme, importTheme, matchingPreset, presetPrefs, snapshot, snapshotPrefs } from "../src/theme_edit";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { declarations as cssDeclarations, repoRoot } from "./css_rules";

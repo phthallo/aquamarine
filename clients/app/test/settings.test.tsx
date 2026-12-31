@@ -5,7 +5,8 @@ import { CODE_REFUSALS, fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "
 import { settingsScreen } from "../src/screens/settings";
 import { settingsTabSlug, SETTINGS_TABS } from "../src/screens/settings_tabs";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
-import { PRESETS, exportTheme, snapshot } from "../src/theme";
+import { PRESETS } from "../src/theme";
+import { exportTheme, snapshot } from "../src/theme_edit";
 import { saveFile } from "../src/platform.js";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
