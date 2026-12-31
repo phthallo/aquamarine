@@ -285,23 +285,19 @@ pub(super) fn text_of(block: &Value) -> String {
 }
 
 /// The ids of the notes that the drawings of `blocks` are made from.
-/// `plain`: only those that were not encrypted when they were drawn.
-pub(super) fn notes_of(blocks: &Value, plain: bool) -> Vec<Uuid> {
-    let blocks = blocks.as_array().into_iter().flatten();
+pub(super) fn notes_of(blocks: &[Value]) -> Vec<Uuid> {
     blocks
+        .iter()
         .filter(|block| block["type"] == json!(BLOCK))
         .filter_map(|block| block["parts"].as_array())
         .flatten()
         .filter_map(|part| part["notes"].as_array())
         .flatten()
-        .filter(|note| !plain || note["sealed"] != json!(true))
         .filter_map(|note| Uuid::parse_str(note["id"].as_str()?).ok())
         .collect()
 }
 
 /// The notes that a call names, by id only: a title may be encrypted later.
-/// `sealed` marks one that is end-to-end encrypted already, of which the run
-/// had only what the member sent.
 async fn cited(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -322,23 +318,16 @@ async fn cited(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let found: Vec<(Uuid, bool)> = sqlx::query_as(
-        "SELECT id, COALESCE(ciphertext, '') <> '' FROM pages \
+    let found: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM pages \
          WHERE account_id = $1 AND id = ANY($2) AND kind = 'page'",
     )
     .bind(ws.account_id)
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
-    let sealed = |id: &Uuid| found.iter().find(|(known, _)| known == id);
-    Ok(ids
-        .iter()
-        .filter_map(sealed)
-        .map(|(id, sealed)| match sealed {
-            true => json!({ "id": id, "sealed": true }),
-            false => json!({ "id": id }),
-        })
-        .collect())
+    ids.retain(|id| found.contains(id));
+    Ok(ids.iter().map(|id| json!({ "id": id })).collect())
 }
 
 /// A part's own fields, and the lines of its text version.
@@ -654,7 +643,9 @@ fn graph(input: &Value) -> Content {
         }
     }
     // An axis that is too short would cut points off.
-    let (min, max) = x.ends.map_or((from, to), |(min, max)| (min.min(from), max.max(to)));
+    let (min, max) = x
+        .ends
+        .map_or((from, to), |(min, max)| (min.min(from), max.max(to)));
     if min >= max {
         return Err("the points need at least two different values of x".into());
     }
