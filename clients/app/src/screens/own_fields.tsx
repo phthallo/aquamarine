@@ -104,6 +104,7 @@ function fieldChanges(store: Store, id: string) {
     return at;
   };
   const save = (ops: FieldOps & Record<string, unknown>) => host().changeOwn(id, ops);
+  const countLost = async (ops: FieldOps & Record<string, unknown>) => (await host().changeOwn(id, ops, true)).values;
 
   // What a page typed for a field, whatever type it got since.
   const typed = (now: OwnCollection, field: string) => Object.entries(edits().names).find(([at]) => fieldNow(now, at) === field)?.[1];
@@ -161,9 +162,13 @@ function fieldChanges(store: Store, id: string) {
     undoNote(`Moved ${quoted(fieldName(after, at))} to ${after.order.indexOf(at) + 1} of ${after.order.length}`, place(at, after.order, now.order, "undo"), place(at, now.order, after.order, "redo"));
   });
 
-  const hide = (field: string) => () => queued(async () => {
-    const at = fieldNow(own(), field);
+  // `made`: the name it was added with. Its Undo takes back no more than that.
+  const hide = (field: string, made?: string) => () => queued(async () => {
+    if (made) await host().readOwn();
+    const now = own();
+    const at = fieldNow(now, field);
     if (!at) return NOTHING;
+    if (made && (at !== field || fieldName(now, at) !== made || await countLost({ remove: [at] }))) throw new EditedSince("undo");
     await save({ remove: [at] });
     focusField(id, at);
     return undefined;
@@ -181,25 +186,26 @@ function fieldChanges(store: Store, id: string) {
     undoNote(`Removed ${quoted(name)}`, show(at), hide(at));
   });
 
-  // A change of the type of `at`, which gives it a new id. Says what doesn't
-  // fit, as counted before.
-  async function convert(at: string, ops: FieldOps & Record<string, unknown>) {
-    const { values } = await host().changeOwn(id, ops, true);
-    const of = values ? (await host().changeOwn(id, { remove: [at] }, true)).values : 0;
+  // A change of the type of `at`, which gives it a new id. Answers how many
+  // values don't fit, as counted before. More than `most` were edited since.
+  async function convert(at: string, ops: FieldOps & Record<string, unknown>, most = Infinity, verb: "undo" | "redo" = "undo") {
+    const values = await countLost(ops);
+    if (values > most) throw new EditedSince(verb);
+    const of = values ? Math.max(values, await countLost({ remove: [at] })) : 0;
     await save(ops);
     const { [at]: _, ...lost } = edits().lost;
-    edit({ lost: values ? { ...lost, [at]: { values, of: Math.max(values, of) } } : lost });
+    edit({ lost: values ? { ...lost, [at]: { values, of } } : lost });
     focusField(id, live(own(), at));
-    return values ? `. ${lostText({ values, of: Math.max(values, of) })}` : "";
+    return { values, of };
   }
   // From `was`, whose values went into `to`, back to `was`, unless its type
-  // changed again since.
-  const back = (was: string, to: string, verb: "undo" | "redo") => () => queued(async () => {
+  // changed again since. `most`: how many values don't fit without an edit.
+  const back = (was: string, to: string, most: number, verb: "undo" | "redo") => () => queued(async () => {
     await host().readOwn();
     const now = own();
     if (was in now.schema.properties) return NOTHING;
     if (live(now, to) !== to) throw new EditedSince(verb);
-    await convert(to, { restore: [was] });
+    await convert(to, { restore: [was] }, most, verb);
     return undefined;
   });
   const retype = (field: string, kind: OwnKind) => queued(async () => {
@@ -210,7 +216,8 @@ function fieldChanges(store: Store, id: string) {
     const was = earlier(now, at, kind);
     const lost = await convert(at, was ? { restore: [was] } : { change: [{ field: at, type: kind }] });
     const to = live(own(), at);
-    undoNote(`Changed ${quoted(fieldName(own(), to))} to ${typeLabel(kind).toLowerCase()}${lost}`, back(at, to, "undo"), back(to, at, "redo"));
+    undoNote(`Changed ${quoted(fieldName(own(), to))} to ${typeLabel(kind).toLowerCase()}${lost.values ? `. ${lostText(lost)}` : ""}`,
+      back(at, to, 0, "undo"), back(to, at, lost.values, "redo"));
   });
 
   const putBack = async (field: string) => {
@@ -225,7 +232,8 @@ function fieldChanges(store: Store, id: string) {
     if (!at) throw new Error(`${own().name} already has ${oneLine(name)}`);
     // The box for a new one goes with the last that fits.
     focusField(id, at);
-    undoNote(`Added ${quoted(fieldName(own(), at))}`, hide(at), show(at));
+    const made = fieldName(own(), at);
+    undoNote(`Added ${quoted(made)}`, hide(at, made), show(at));
   });
 
   return { edits, edit, typed, type, saveName, move, remove, retype, putBack, add };

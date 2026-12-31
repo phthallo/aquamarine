@@ -3,6 +3,7 @@ import { createSignal } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api";
 import { Store } from "../src/store";
+import { undoLast } from "../src/notify";
 import { registerHost } from "../src/extensions/hosts";
 import type { ExtensionHost } from "../src/extensions/host";
 import type { OwnCollection } from "../src/extensions/own";
@@ -22,7 +23,7 @@ const RETYPED = {
 
 afterEach(cleanup);
 
-function fields(own: OwnCollection, after = own) {
+function fields(own: OwnCollection, after = own, readOwn: (store: Store) => void = () => {}) {
   const store = new Store(memoryStorage({ server: "https://s", token: "t", account: "a1" }), { fetch: fakeServer().fetch, session: memoryStorage() });
   const [now, setNow] = createSignal(own);
   const changeOwn = vi.fn(async (_id: string, ops: any, dry?: boolean) => {
@@ -30,7 +31,7 @@ function fields(own: OwnCollection, after = own) {
     setNow(after);
     return undefined;
   });
-  registerHost(store, { ownCollection: now, readOwn: async () => {}, changeOwn, ownMissing: () => "" } as unknown as ExtensionHost);
+  registerHost(store, { ownCollection: now, readOwn: async () => readOwn(store), changeOwn, ownMissing: () => "" } as unknown as ExtensionHost);
   return { changeOwn, setNow, show: () => render(() => <OwnFields store={store} own={now()} show={() => {}} />) };
 }
 
@@ -55,4 +56,23 @@ it("keeps a name that is typed while its type changes elsewhere, when it can't b
   page.unmount();
   show();
   expect(screen.getByLabelText<HTMLInputElement>("Pages").value).toBe("Book");
+});
+
+it("refuses an Undo that would take values out of sight that were written since", async () => {
+  const added = { ...BOOKS, order: [...BOOKS.order, "shelf"], schema: { properties: { ...BOOKS.schema.properties, shelf: text("Shelf") } } } as unknown as OwnCollection;
+  const adding = fields(BOOKS, added);
+  adding.show();
+  fireEvent.input(screen.getByLabelText("New field"), { target: { value: "Shelf" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await vi.waitFor(() => expect(screen.getByText("Added “Shelf”")).toBeTruthy());
+  await undoLast();
+  expect(adding.changeOwn).toHaveBeenLastCalledWith(BOOKS.id, { remove: ["shelf"] }, true);
+  cleanup();
+
+  const typing = fields(BOOKS, RETYPED);
+  typing.show();
+  fireEvent.change(screen.getByLabelText("Type of Pages"), { target: { value: "number" } });
+  await vi.waitFor(() => expect(screen.getByText("Changed “Pages” to number. 2 of 3 values don't fit")).toBeTruthy());
+  await undoLast();
+  expect(typing.changeOwn).toHaveBeenLastCalledWith(BOOKS.id, { restore: ["pages"] }, true);
 });
