@@ -1183,6 +1183,8 @@ export function Workflows(props: {
   };
   const toReview = (w: Workflow) => (!proposed(w) && w.waiting) || 0;
   const startsText = (w: Workflow) => startsPhrase(w.starts ?? [], store().timeFormat, names.records);
+  // One that is off starts at no time.
+  const startsLine = (w: Workflow) => (w.level === "off" && !proposed(w) ? <span class="workflows-off">Off. {startsText(w)}</span> : startsText(w));
   const lastRun = (w: Workflow) => {
     const run = w.last_run;
     if (!run) return "";
@@ -1215,7 +1217,7 @@ export function Workflows(props: {
           <button type="button" class="gview-open" onClick={() => openRow(w())}>{w().name}</button>
           <Show when={w().extension}>{(ext) => <span class="hint">From {ext().name ?? ext().id}</span>}</Show>
           <span class="hint workflows-under">
-            <Facts of={[(running(w()) || failed(w())) && lastRunText(w), startsText(w())]} />
+            <Facts of={[(running(w()) || failed(w())) && lastRunText(w), startsLine(w())]} />
           </span>
           <Show when={toReview(w())}>{(n) => (
             <Button variant="link" class="workflows-review" aria-label={`${waitingText(n())}, ${w().name}`} onClick={() => review(w())}>{waitingText(n())}</Button>
@@ -1226,7 +1228,7 @@ export function Workflows(props: {
             <span class="hint workflows-attention">{w().week!.kept}% kept <Button variant="link" onClick={() => void changeLevel(w(), "suggest")}>Lower to Suggest</Button></span>
           </Show>
         </td>
-        <td class="workflows-starts" title={hintOf(w())}>{startsText(w())}</td>
+        <td class="workflows-starts" title={hintOf(w())}>{startsLine(w())}</td>
         <td class="workflows-with">{runsWithOf(w())[1]}</td>
         <Show when={!proposed(w())} fallback={
           <td class="workflows-level" colSpan={3}><Button size="sm" variant="outline" onClick={() => openRow(w())}>Review</Button></td>
