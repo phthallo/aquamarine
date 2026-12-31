@@ -27,6 +27,7 @@ pub const CASES: &[Case] = &[
         follow_up_lists,
     ),
     case("ai/record-lists-of-a-run-on-a-device", device_run_lists),
+    case("ai/record-lists-of-a-workflow-run", workflow_run_lists),
     case(
         "ai/record-lists-of-a-device-run-are-forgotten-when-it-ends",
         device_run_forgets,
@@ -329,7 +330,10 @@ fn device_run_lists(env: &Env) -> Outcome {
         json!({ "name": "Ollama", "kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3.1", "local": true, "selected": true }),
     )?;
     let task = ws.create("/tasks", json!({ "title": "Water beds" }))?;
-    let note = ws.create("/pages", json!({ "title": "Garden" }))?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Garden", "body": "The **pump** broke on Monday.\n\nBuy seeds." }),
+    )?;
     let unread = ws.create("/pages", json!({ "title": "Attic" }))?;
     let started = ws.post(
         "/ai/runs",
@@ -346,23 +350,66 @@ fn device_run_lists(env: &Env) -> Outcome {
         Ok(content.unwrap_or_default().to_string())
     };
     call("tasks_list", json!({}))?;
+    call("notes_get", json!({ "id": note }))?;
     let (name, input) = shows(json!([
-        { "kind": "task", "id": task },
-        { "kind": "note", "id": note },
+        { "kind": "task", "id": task, "quote": "The pump broke on Monday." },
+        { "kind": "note", "id": note, "quote": "the pump broke on monday" },
         { "kind": "note", "id": unread },
     ]));
     let told = call(name, input)?;
     if !told.contains("with 2 records.") || !told.contains(" 1 id(s) are left out because") {
         return Err(format!("the model was told: {told}"));
     }
-    ws.post(
+    // A later request keeps the list.
+    call("tasks_list", json!({}))?;
+    let done = ws.post(
         &format!("/ai/runs/{run}/finish"),
         json!({ "reply": "Done." }),
-    )?
-    .same("/status", json!("done"))
+    )?;
+    done.same("/status", json!("done"))?;
+    let done = ws.get(&format!("/ai/runs/{run}"))?;
+    done.same("/blocks/1/items/0/id", json!(task))?;
+    done.same("/blocks/1/items/0/quote", Value::Null)?;
+    done.same(
+        "/blocks/1/items/1/quote",
+        json!("The pump broke on Monday."),
+    )
 }
 
-/// However a device's run ends, the ids that it read leave its row, and a
+/// A workflow's run lists what it read, with words of it only.
+fn workflow_run_lists(env: &Env) -> Outcome {
+    with_model(env, |model| {
+        let ws = &model.ws;
+        let note = ws.create(
+            "/pages",
+            json!({ "title": "Garden", "body": "Buy seeds.\n\nThe pump broke." }),
+        )?;
+        let other = ws.create("/pages", json!({ "title": "Attic", "body": "Sweep it." }))?;
+        let workflow = ws.create(
+            "/workflows",
+            json!({ "name": "Digest", "instructions": "Read the garden note.", "level": "ask" }),
+        )?;
+        *model.turns.lock().unwrap() = VecDeque::from([
+            turn(&[
+                ("notes_get", json!({ "id": note })),
+                ("notes_get", json!({ "id": other })),
+            ]),
+            turn(&[shows(json!([
+                { "kind": "note", "id": note, "quote": "The pump broke." },
+                { "kind": "note", "id": other, "quote": "The pump broke." },
+            ]))]),
+        ]);
+        let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
+        let run = started.at("/run_id").as_str().ok_or("no run")?;
+        let done = super::ai::finished(ws, run)?;
+        done.same("/status", json!("done"))?;
+        done.same("/blocks/1/items/0/quote", json!("The pump broke."))?;
+        done.same("/blocks/1/items/1/id", json!(other))?;
+        done.same("/blocks/1/items/1/quote", Value::Null)
+    })
+}
+
+/// However a device's run ends, the ids and text that it read leave its row, and a
 /// request that is still going then is refused and does not write them back.
 fn device_run_forgets(env: &Env) -> Outcome {
     let ws = super::ai::enabled(env)?;
@@ -374,7 +421,7 @@ fn device_run_forgets(env: &Env) -> Outcome {
     let kept = |run: &str| -> Result<Value, String> {
         env.scalar(
             sqlx::query_scalar(
-                "SELECT COALESCE(context->'records_read', 'null') FROM ai_runs WHERE id::text = $1",
+                "SELECT COALESCE(context->'records_text', context->'records_read', 'null') FROM ai_runs WHERE id::text = $1",
             )
             .bind(run.to_string()),
         )
@@ -388,8 +435,8 @@ fn device_run_forgets(env: &Env) -> Outcome {
     let start = || -> Result<String, String> {
         let run = ws.create("/ai/runs", json!({ "prompt": "What is left?" }))?;
         call(&run, "tasks_list", json!({}))?.same("/results/0/is_error", json!(false))?;
-        if kept(&run)?.as_array().is_none_or(Vec::is_empty) {
-            return Err("a run that is going keeps no list".into());
+        if !kept(&run)?.to_string().contains("Water beds") {
+            return Err("a run that is going keeps nothing".into());
         }
         Ok(run)
     };

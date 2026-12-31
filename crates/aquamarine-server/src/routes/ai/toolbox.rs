@@ -666,6 +666,10 @@ pub(super) struct Toolbox {
     outside: std::sync::Mutex<Outside>,
     /// The records the run has read; only ever added to.
     relied: std::sync::Mutex<Relied>,
+    /// Whether a run nobody watches is offered `show_records`.
+    lists: bool,
+    /// Whether an answer may quote the records it lists.
+    quotes: bool,
     /// The hosts of the messages that Slack's searches linked.
     slack_hosts: std::sync::Mutex<BTreeSet<String>>,
     /// The Slack threads read for a task's source.
@@ -1089,6 +1093,8 @@ impl Toolbox {
             links: None,
             outside: Default::default(),
             relied: Default::default(),
+            lists: false,
+            quotes: false,
             slack_hosts: Default::default(),
             named: Default::default(),
             rules,
@@ -1198,6 +1204,27 @@ impl Toolbox {
     /// has read, and may read.
     pub(super) fn may_list(&self, kind: &str, id: &Uuid) -> bool {
         self.relied().holds(id) && self.allows(&relied::scope(kind))
+    }
+
+    /// Offers a workflow's run `show_records`, and lets an answer quote what
+    /// it lists. Neither once the run has read encrypted data (`has_read`).
+    pub(super) fn listing(&mut self, quotes: bool) {
+        self.lists = !self.has_read();
+        self.quotes = quotes && self.lists;
+    }
+
+    /// Whether a run nobody watches may list records now.
+    pub(super) fn lists(&self) -> bool {
+        self.lists && !self.has_read()
+    }
+
+    pub(super) fn quotes(&self) -> bool {
+        self.quotes
+    }
+
+    /// What the answer keeps of the quote `asked` from the record `id`.
+    pub(super) fn quote(&self, id: &Uuid, asked: &str) -> Option<String> {
+        self.quotes.then(|| self.relied().quote(id, asked))?
     }
 
     /// The system prompt's list of the extensions the member turned on that
@@ -1416,7 +1443,7 @@ impl Toolbox {
         let mut out = Vec::new();
         if !self.bare {
             out.push(ask_definition());
-            let mut display = blocks::definitions();
+            let mut display = blocks::definitions(self.quotes);
             if self.drafts {
                 // The draft's own button opens Workflows.
                 let action = &mut display[1]["input_schema"]["properties"]["actions"]["items"];
@@ -1444,6 +1471,9 @@ impl Toolbox {
             if let Some(offers) = self.sign_ins().filter(|offers| !offers.is_empty()) {
                 out.push(sign_in_offer::definition(offers));
             }
+        }
+        if self.bare && self.lists {
+            out.extend(blocks::definitions(self.quotes).into_iter().take(1));
         }
         if self.left_off {
             out.push(left_off::definition());
