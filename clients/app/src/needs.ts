@@ -15,7 +15,7 @@ import { eventTimes } from "./event_times";
 import { isClosed } from "./task_status";
 import { askLater, type AskLater } from "./ask_later";
 import { laterDismissed } from "./later_dismissed";
-import { awake, cardKey, laterKey, mergedInto, putOff, setKey, takeBack, todayOf } from "./needs_keys";
+import { asksItself, asMoment, awake, cardKey, laterKey, mergedInto, putOff, setKey, takeBack, todayOf } from "./needs_keys";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone,
 // except those over its limit, which are one set.
@@ -219,19 +219,12 @@ export function remoteQuestions(store: Store): RemoteQuestion[] {
   return [...listed, ...kept].filter((q) => awake(store, laterKey.question(q.id)));
 }
 
-// Personal asks about the member by itself. A tracker asks as its member set it to.
-export const asksItself = (o: { extensionId: string }) => o.extensionId === "personal";
-export const placeOf = (o: { extensionId: string; id: string }) => `offer:${o.extensionId}:${o.id}`;
-
-export const asMoment = (id: string, at: string, moment: MomentCard): RemoteQuestion =>
-  ({ id, at, workflow_name: "Aquamarine", question: { text: moment.title, options: [] }, conversation_id: "", moment });
-
 // The questions extensions ask, and those that went while the box answers them
 // or has words for them, with the reason in `gone`.
 export function offersOf(store: Store): (TrayOffer & { gone?: string })[] {
   const host = hostFor(store);
   if (!host) return [];
-  const listed = host.trayRows(todayOf(store)).filter((o) => !asksItself(o) || remote().places?.has(placeOf(o)));
+  const listed = host.trayRows(todayOf(store)).filter((o) => !asksItself(o) || remote().places?.has(laterKey.offer(o)));
   const typed = [...store.trayDrafts.get(store.keptKey("draft") ?? "")?.answers.values() ?? []];
   const left = ({ offer, words }: (typeof typed)[number]) => {
     if (listed.some((o) => laterKey.offer(o) === laterKey.offer(offer))) return false;
@@ -321,7 +314,7 @@ export async function refreshNeeds(store: Store) {
     if (oldest) runsOut = setTimeout(() => void refreshNeeds(store), Math.min(Math.max(Date.parse(oldest.at) + 7 * 864e5 - Date.now(), 6e4), 6048e5));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
     void import("./same_person").then((m) => m.look(store)).catch(() => {});
-    void import("./asks_here").then((m) => m.askHere(store));
+    void import("./asks_here").then((m) => m.askHere(store, change)).catch(() => {});
     void store.captureChat.takeAnswers(new Set(remote().items.map((q) => q.id)));
   } catch {
     // Offline or a scoped session: the count leaves these out.

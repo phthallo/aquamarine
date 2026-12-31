@@ -29,7 +29,7 @@ import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
 import { acceptedLast } from "../notification_rows";
-import { accessNeeds, asksToAnswer, browserNeeds, cardKey, cardToShow, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AccessNeed, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
+import { accessNeeds, asksToAnswer, browserNeeds, cardKey, cardToShow, change, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AccessNeed, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
 import { overdueWords } from "../views/slipped";
 import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
 import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, projectOfSet, projectOfTask, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
@@ -594,7 +594,7 @@ function Waiting(props: NeedsProps) {
     void refreshFollowUps(props.store);
   }));
   // An extension's own question shows once it has a place.
-  void askHere(props.store);
+  void askHere(props.store, change);
   onMount(() => {
     const shown = { shown: () => !props.hidden && !props.store.stale(generation), decided };
     lists.add(shown);
