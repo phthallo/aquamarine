@@ -13,7 +13,8 @@ import type { Store } from "./store";
 export const FRAME = 0, ROW = 1, TALK = 2, CARD = 3, PAST = 4, ABOVE = 5, LAST = 6;
 type Rank = typeof FRAME | typeof ROW | typeof TALK | typeof CARD | typeof PAST | typeof ABOVE | typeof LAST;
 // `at`: the box with the buttons of a change, where a row or a bar drew them.
-export interface Spot { el: Element; rank: Rank; ids: () => readonly string[]; at: (id: string) => Element | undefined; go?: ((id: string) => void) | undefined }
+// `shows`: the one of `ids` that is in view, where only one is.
+export interface Spot { el: Element; rank: Rank; ids: () => readonly string[]; at: (id: string) => Element | undefined; go?: ((id: string) => void) | undefined; shows?: (() => string) | undefined }
 
 export const questionKey = (run: string) => `question:${run}`;
 
@@ -79,7 +80,7 @@ export const usePlaced = () => useContext(PlaceContext);
 // Makes `el` a place that could have the buttons of `ids`, or without them of
 // what the rows and bars in it draw. `go` shows one of them there, where
 // scrolling to it is not enough.
-export function createPlace(rank: Rank, el: Accessor<Element | undefined>, ids?: Accessor<readonly string[]>, go?: (id: string) => void): Place {
+export function createPlace(rank: Rank, el: Accessor<Element | undefined>, ids?: Accessor<readonly string[]>, go?: (id: string) => void, shows?: () => string): Place {
   const [own, setOwn] = createSignal<Spot>();
   const parts = new Map<Element, readonly string[]>();
   const drawn = () => [...parts].filter(([part]) => part.isConnected && isDrawn(part));
@@ -88,7 +89,7 @@ export function createPlace(rank: Rank, el: Accessor<Element | undefined>, ids?:
     if (!at || list === "") return void setOwn(undefined);
     const all = list?.split(" ");
     const spot: Spot = {
-      el: at, rank, go,
+      el: at, rank, go, shows,
       ids: () => all ?? drawn().flatMap(([, of]) => of),
       // A change's own row before a bar for several.
       at: (id) => drawn().filter(([, of]) => of.includes(id)).sort((a, b) => a[1].length - b[1].length)[0]?.[0]
