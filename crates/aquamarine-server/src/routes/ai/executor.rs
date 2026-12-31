@@ -38,6 +38,7 @@ use crate::key_ring::KeySource;
 use crate::meaning::Asked;
 use crate::params::{self, Params};
 use crate::queue::boxed;
+use crate::reminders::{self, Choice};
 use crate::routes::goal_keeper;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{
@@ -343,7 +344,7 @@ async fn sealed_before(
         Err(error) => return Err(error),
     };
     if tool.name == "notes_archive" {
-        return snapshot(conn, ws, &tool.name, id).await;
+        return snapshot(conn, ws, None, &tool.name, id).await;
     }
     let row = sqlx::query(
         "SELECT ciphertext, key_version, category, note_date, parent_id, position, updated_at \
@@ -962,7 +963,7 @@ async fn run_workspace(
         // The append made the note, so its undo removes the note, as the
         // undo of `notes_create` does.
         None if made_daily => Ok(Some(json!({ "kind": "archive_page", "id": id }))),
-        None => snapshot(conn, ws, name, &id).await,
+        None => snapshot(conn, ws, writes.user, name, &id).await,
     };
     let before = match before {
         Ok(before) => before,
@@ -1316,6 +1317,7 @@ pub(super) async fn call_claimed(pool: &PgPool, claimed: Claimed) -> Result<(), 
 async fn snapshot(
     conn: &mut PgConnection,
     ws: &Ws,
+    user: Option<Uuid>,
     name: &str,
     id: &str,
 ) -> Result<Option<Value>, ApiError> {
@@ -1377,7 +1379,8 @@ async fn snapshot(
         }
         "events_update" => {
             let event = workspace::find_id(conn, "calendar_events", account, id).await?;
-            json!({ "kind": "event", "id": event.to_string(), "attrs": event_attrs(conn, event).await? })
+            json!({ "kind": "event", "id": event.to_string(), "reminder_user": user,
+                "attrs": event_attrs(conn, event, user).await? })
         }
         "events_delete" => {
             let event = workspace::find_id(conn, "calendar_events", account, id).await?;
@@ -1412,13 +1415,14 @@ async fn snapshot(
             .await?;
             let mut occurrences = Vec::with_capacity(replaced.len());
             for id in replaced {
-                let mut attrs = event_attrs(conn, id).await?;
+                let mut attrs = event_attrs(conn, id, None).await?;
                 attrs["id"] = Value::String(id.to_string());
                 occurrences.push(attrs);
             }
             json!({
                 "kind": "recreate_event",
-                "attrs": event_attrs(conn, event).await?,
+                "was": event,
+                "attrs": event_attrs(conn, event, None).await?,
                 "links": links,
                 "occurrences": occurrences,
             })
@@ -1498,8 +1502,13 @@ pub(super) async fn task_attrs(
     }))
 }
 
-/// `EVENT_ATTRS` and `tag_names`, as event params.
-async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
+/// `EVENT_ATTRS` and `tag_names`, as event params, with the reminder that
+/// `user` chose.
+async fn event_attrs(
+    conn: &mut PgConnection,
+    id: Uuid,
+    user: Option<Uuid>,
+) -> Result<Value, sqlx::Error> {
     let row = sqlx::query(
         "SELECT title, starts_at, ends_at, all_day, location, meeting_url, description, \
          record_refs, source, task_id, recurrence, excluded_dates, timezone, series_id, \
@@ -1510,7 +1519,8 @@ async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::E
     .fetch_one(&mut *conn)
     .await?;
     let refs: String = row.try_get("record_refs")?;
-    Ok(json!({
+    let mut attrs = json!({
+        "id": id,
         "title": row.try_get::<String, _>("title")?,
         "starts_at": at_text(row.try_get("starts_at")?),
         "ends_at": at_text(row.try_get("ends_at")?),
@@ -1530,7 +1540,13 @@ async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::E
             .map(|d| d.to_string()),
         "outside_from": row.try_get::<Option<Uuid>, _>("outside_from")?.map(|c| c.to_string()),
         "tag_names": tag_names(conn, "CalendarEvent", id).await?,
-    }))
+    });
+    if let Some(user) = user {
+        attrs["reminder"] = Value::Null;
+        reminders::show_choices(conn, user, [&mut attrs]).await?;
+    }
+    attrs.as_object_mut().map(|attrs| attrs.remove("id"));
+    Ok(attrs)
 }
 
 /// `spawned_ids`: the next occurrence a repeating task made when it was
@@ -2440,7 +2456,15 @@ async fn revert(
         }
         Some("event") => {
             let params = event_params(&attrs);
+            let reminder = Choice::sent(&params)?;
             calendar::update_event(conn, changes, account, ws.zone, &id, &params, None).await?;
+            // The member's whose assistant made the change, whoever undoes it.
+            if let (Ok(user), Ok(event)) = (
+                Uuid::parse_str(&field(undo, "reminder_user")),
+                Uuid::parse_str(&id),
+            ) {
+                Choice::keep(reminder, conn, (account, user), event).await?;
+            }
         }
         Some("destroy_event") => {
             calendar::destroy_event(conn, changes, account, ws.zone, &id, None).await?;
@@ -2612,6 +2636,9 @@ async fn recreate_event(
     };
     let event = id_of(&event)?;
     keep_outside_from(conn, event, attrs).await?;
+    if let Ok(was) = Uuid::parse_str(&field(undo, "was")) {
+        reminders::copy_choices(conn, ws.account_id, &[was], event).await?;
+    }
     // The events that replaced single occurrences come back under the
     // recreated event's id; one the delete kept only points at it again.
     for occurrence in undo
@@ -2645,7 +2672,9 @@ async fn recreate_event(
             None,
         )
         .await?;
-        keep_outside_from(conn, id_of(&made)?, occurrence).await?;
+        let made = id_of(&made)?;
+        keep_outside_from(conn, made, occurrence).await?;
+        reminders::copy_choices(conn, ws.account_id, was.as_slice(), made).await?;
     }
     for link in undo
         .get("links")

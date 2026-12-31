@@ -27,7 +27,7 @@ use crate::params::{self, Params};
 use crate::routes::about::{self, Kind};
 use crate::routes::tasks::{self, Fields, Locks, Ws};
 use crate::routes::{calendar, sealed};
-use crate::{ApiError, AppState, tags, time};
+use crate::{ApiError, AppState, reminders, tags, time};
 
 pub struct CoversController;
 
@@ -179,7 +179,8 @@ impl New<'_> {
             return Ok(Map::new());
         }
         if self.event {
-            let event = calendar::created_event(conn, account, zone, self.id).await?;
+            let mut event = calendar::created_event(conn, account, zone, self.id).await?;
+            reminders::show_choices(conn, self.user, [&mut event]).await?;
             let title = text(&event, "title").to_lowercase();
             let event = event.as_object().cloned().unwrap_or_default();
             let has = |key: &str| event.get(key).is_some_and(params::present);

@@ -2,9 +2,11 @@
 //! reminder as a notification once its time comes. A task's time is its
 //! scheduled time, or the workspace's "Work starts" time in its zone on its
 //! due date; the reminder comes `reminder_minutes` before it. Each member
-//! is also reminded of every event that starts at a time, the member's
-//! `event_reminder` minutes before it. The same job releases notifications
+//! is also reminded of every event that starts at a time, as long before it as
+//! the member chose for that event, or else in `event_reminder`. The same job releases notifications
 //! held for quiet hours and digests.
+use std::collections::HashMap;
+
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -13,11 +15,12 @@ use sqlx::{Connection, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::changes::Changes;
+use crate::params::{self, Params, Patch};
 use crate::queue::Failure;
 use crate::routes::calendar;
 use crate::routes::notifications::{self, ForMember};
-use crate::routes::tasks::Stored;
-use crate::{preferences, time};
+use crate::routes::tasks::{MAX_REMINDER_MINUTES, Stored};
+use crate::{ApiError, preferences, time};
 
 /// The time a task with a due date and no scheduled time is reminded at
 /// when the workspace's `work_start` doesn't read.
@@ -522,8 +525,9 @@ fn task_path(account: Uuid, task: Uuid) -> String {
     format!("/{account}/tasks/{task}")
 }
 
-/// The longest `event_reminder` lead, in minutes.
-const EVENT_LEAD_MAX: i64 = 60;
+/// The longest `event_reminder` lead, in minutes. A member can choose up to
+/// [`MAX_REMINDER_MINUTES`] for one event.
+const EVENT_LEAD_MAX: i32 = 60;
 /// An event reminder found this long after the event started is not sent.
 const EVENT_LATE: TimeDelta = TimeDelta::minutes(5);
 /// What an event's reminder is titled when the server cannot read its
@@ -538,10 +542,193 @@ pub(crate) fn event_lead(stored: &Value) -> Option<i64> {
         .ok()
 }
 
+/// When a member is reminded of one event: minutes before it starts, or `None`
+/// for no reminder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Choice(Option<i32>);
+
+impl Choice {
+    /// As the API writes it, in the words of `event_reminder`.
+    fn text(self) -> String {
+        self.0.map_or_else(|| "off".into(), |m| m.to_string())
+    }
+
+    /// The `reminder` that `params` sends for an event. Null follows the
+    /// member's setting again.
+    pub(crate) fn sent(params: &Params) -> Result<Patch<Self>, ApiError> {
+        let Some(value) = params.get("reminder") else {
+            return Ok(Patch::Keep);
+        };
+        let text = params::to_s(value);
+        match text.trim() {
+            "" => Ok(Patch::Clear),
+            "off" => Ok(Patch::Set(Self(None))),
+            text => match text.parse::<i32>() {
+                Ok(m) if (0..=MAX_REMINDER_MINUTES).contains(&i64::from(m)) => {
+                    Ok(Patch::Set(Self(Some(m))))
+                }
+                _ => Err(params::invalid(&[format!(
+                    "Reminder must be off or 0 to {MAX_REMINDER_MINUTES} minutes"
+                )])),
+            },
+        }
+    }
+
+    /// Keeps `sent` as `user`'s own for `event`. The job then sends, or takes
+    /// back, what no longer fits it ([`withdraw_moved`]).
+    pub(crate) async fn keep(
+        sent: Patch<Self>,
+        conn: &mut PgConnection,
+        (account, user): (Uuid, Uuid),
+        event: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        match sent.sent() {
+            None => {}
+            Some(None) => {
+                sqlx::query(
+                    "DELETE FROM event_reminder_choices WHERE event_id = $1 AND user_id = $2",
+                )
+                .bind(event)
+                .bind(user)
+                .execute(conn)
+                .await?;
+            }
+            Some(Some(Self(minutes))) => {
+                sqlx::query(
+                    "INSERT INTO event_reminder_choices \
+                       (event_id, user_id, account_id, minutes, updated_at) \
+                     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (event_id, user_id) \
+                     DO UPDATE SET minutes = excluded.minutes, updated_at = excluded.updated_at",
+                )
+                .bind(event)
+                .bind(user)
+                .bind(account)
+                .bind(minutes)
+                .bind(time::now())
+                .execute(conn)
+                .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Gives the event `to` what every member chose for the events `from` that it
+/// is made from, also ones that are deleted by now.
+pub(crate) async fn copy_choices(
+    conn: &mut PgConnection,
+    account: Uuid,
+    from: &[Uuid],
+    to: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO event_reminder_choices (event_id, user_id, account_id, minutes, updated_at) \
+         SELECT DISTINCT ON (user_id) $3, user_id, account_id, minutes, $4 \
+         FROM event_reminder_choices WHERE account_id = $1 AND event_id = ANY($2) \
+         ORDER BY user_id, updated_at DESC \
+         ON CONFLICT (event_id, user_id) DO UPDATE SET minutes = excluded.minutes",
+    )
+    .bind(account)
+    .bind(from)
+    .bind(to)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Adds `reminder` to each of `events`, as the API answers them, that `user`
+/// chose one for. Nobody else sees it.
+pub(crate) async fn show_choices<'a>(
+    conn: &mut PgConnection,
+    user: Uuid,
+    events: impl IntoIterator<Item = &'a mut Value>,
+) -> Result<(), sqlx::Error> {
+    let mut events: Vec<(Uuid, &mut Value)> = events
+        .into_iter()
+        .filter_map(|e| Some((Uuid::parse_str(e["id"].as_str()?).ok()?, e)))
+        .collect();
+    if events.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = events.iter().map(|(id, _)| *id).collect();
+    let chosen: HashMap<Uuid, Option<i32>> = sqlx::query_as(
+        "SELECT event_id, minutes FROM event_reminder_choices \
+         WHERE user_id = $1 AND event_id = ANY($2)",
+    )
+    .bind(user)
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .collect();
+    for (id, event) in &mut events {
+        if let Some(minutes) = chosen.get(id) {
+            event["reminder"] = json!(Choice(*minutes).text());
+        }
+    }
+    Ok(())
+}
+
+/// How long before an event each member of a workspace is reminded.
+struct Leads {
+    /// By member: their `event_reminder`.
+    settings: HashMap<Uuid, Option<i64>>,
+    /// By event and member: what they chose for it.
+    choices: HashMap<(Uuid, Uuid), Option<i32>>,
+}
+
+impl Leads {
+    async fn of(
+        conn: &mut PgConnection,
+        account: Uuid,
+        workspace: &Value,
+    ) -> Result<Self, sqlx::Error> {
+        let members: Vec<(Uuid, Value)> =
+            sqlx::query_as("SELECT user_id, preferences FROM memberships WHERE account_id = $1")
+                .bind(account)
+                .fetch_all(&mut *conn)
+                .await?;
+        let settings = members
+            .into_iter()
+            .map(|(user, own)| (user, event_lead(&preferences::merge(workspace, &own))))
+            .collect();
+        let choices: Vec<(Uuid, Uuid, Option<i32>)> = sqlx::query_as(
+            "SELECT event_id, user_id, minutes FROM event_reminder_choices WHERE account_id = $1",
+        )
+        .bind(account)
+        .fetch_all(&mut *conn)
+        .await?;
+        let choices = choices
+            .into_iter()
+            .map(|(event, user, minutes)| ((event, user), minutes))
+            .collect();
+        Ok(Self { settings, choices })
+    }
+
+    fn get(&self, event: Uuid, user: Uuid) -> Option<i64> {
+        match self.choices.get(&(event, user)) {
+            Some(minutes) => minutes.map(i64::from),
+            None => self.settings.get(&user).copied().flatten(),
+        }
+    }
+
+    /// Whether a reminder of `event` that `user` got before `now` still fits
+    /// what they chose. Turning the setting off takes none back.
+    fn stands(&self, event: Uuid, user: Uuid, starts: NaiveDateTime, now: NaiveDateTime) -> bool {
+        match self.get(event, user) {
+            Some(lead) => starts - TimeDelta::minutes(lead) <= now,
+            None => !self.choices.contains_key(&(event, user)),
+        }
+    }
+}
+
 /// Whether an occurrence starting at `starts` is due its reminder `lead`
-/// minutes before, at `now`: from that time until shortly after it starts.
+/// minutes before, at `now`: from that time until shortly after it starts, and
+/// not when that time is long past, as for an event made the day it is on.
 fn event_due(starts: NaiveDateTime, lead: i64, now: NaiveDateTime) -> bool {
-    starts - TimeDelta::minutes(lead) <= now && now <= starts + EVENT_LATE
+    let due = starts - TimeDelta::minutes(lead);
+    due <= now && now - due <= LATE && now <= starts + EVENT_LATE
 }
 
 /// What an event's reminder is titled. Nothing of a sealed event's text
@@ -553,58 +740,63 @@ fn event_title(event: &calendar::Starting) -> &str {
     }
 }
 
-/// The occurrences that a member may be reminded of at `now`.
-fn soon(now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
-    (now - EVENT_LATE, now + TimeDelta::minutes(EVENT_LEAD_MAX))
-}
-
 /// Deletes the reminders of occurrences that no longer start when they say,
-/// because the event was moved, deleted or made all-day, and gives the others
-/// their event's title. One for a start more than [`EVENT_LATE`] ago stays as
+/// because the event was moved, deleted or made all-day, and those that come
+/// later or not at all since the member chose another time for the event. Gives
+/// the others their event's title. One for a start more than [`EVENT_LATE`] ago stays as
 /// it is. The claim goes too, so an event moved back is reminded of again.
 async fn withdraw_moved(pool: &PgPool) -> Result<(), Failure> {
     let now = time::now();
-    let (from, to) = soon(now);
+    let from = now - EVENT_LATE;
     // No reminder of a start after `from` was made before this.
-    let since = from - TimeDelta::minutes(EVENT_LEAD_MAX);
+    let since = from - TimeDelta::minutes(MAX_REMINDER_MINUTES);
+    // A day's room for the zone that `starts_at` is written in.
+    let on = (from.date() - TimeDelta::days(1)).to_string();
     let accounts: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT account_id FROM notifications \
-         WHERE kind = 'event_reminder' AND created_at >= $1",
+         WHERE kind = 'event_reminder' AND created_at >= $1 AND data->>'starts_at' >= $2",
     )
     .bind(since)
+    .bind(&on)
     .fetch_all(pool)
     .await?;
     for account in accounts {
         let mut tx = pool.begin().await?;
-        let zone = time::zone_of(&preferences::of_account(&mut tx, account).await?);
-        let events = calendar::starting(&mut tx, account, (from, to), zone).await?;
-        let sent: Vec<(Uuid, Option<Uuid>, Value)> = sqlx::query_as(
+        let rows: Vec<(Uuid, Option<Uuid>, Value)> = sqlx::query_as(
             "SELECT id, user_id, data FROM notifications \
              WHERE account_id = $1 AND kind = 'event_reminder' AND created_at >= $2 \
-             AND data ? 'event_id'",
+             AND data->>'starts_at' >= $3 AND data ? 'event_id'",
         )
         .bind(account)
         .bind(since)
+        .bind(&on)
         .fetch_all(&mut *tx)
         .await?;
+        let sent: Vec<(Uuid, Option<Uuid>, Uuid, NaiveDateTime)> = rows
+            .into_iter()
+            .filter_map(|(id, user, data)| {
+                let event = Uuid::parse_str(data["event_id"].as_str()?).ok()?;
+                let starts = DateTime::parse_from_rfc3339(data["starts_at"].as_str()?).ok()?;
+                Some((id, user, event, starts.naive_utc()))
+            })
+            .filter(|(.., starts)| *starts >= from)
+            .collect();
+        let Some(last) = sent.iter().map(|(.., starts)| *starts).max() else {
+            continue;
+        };
+        let workspace = preferences::of_account(&mut tx, account).await?;
+        let zone = time::zone_of(&workspace);
+        // `data` keeps the start to the millisecond.
+        let end = |starts: NaiveDateTime| starts + TimeDelta::milliseconds(1);
+        let events = calendar::starting(&mut tx, account, (from, end(last)), zone).await?;
+        let leads = Leads::of(&mut tx, account, &workspace).await?;
         let mut changes = Changes::new(account);
-        for (id, user, data) in sent {
-            let text = |key: &str| data[key].as_str().unwrap_or_default();
-            let (Ok(event), Ok(starts)) = (
-                Uuid::parse_str(text("event_id")),
-                DateTime::parse_from_rfc3339(text("starts_at")),
-            ) else {
-                continue;
-            };
-            // `data` keeps the start to the millisecond.
-            let starts = starts.naive_utc();
-            let next = starts + TimeDelta::milliseconds(1);
-            if starts < from {
-                continue;
-            }
+        for (id, user, event, starts) in sent {
+            let next = end(starts);
             let stands = events
                 .iter()
-                .find(|e| e.id == event && !e.all_day && (starts..next).contains(&e.starts_at));
+                .find(|e| e.id == event && !e.all_day && (starts..next).contains(&e.starts_at))
+                .filter(|_| user.is_none_or(|user| leads.stands(event, user, starts, now)));
             if let Some(event) = stands {
                 let title = event_title(event);
                 notifications::reword_in(&mut tx, &mut changes, id, title, None, None).await?;
@@ -642,45 +834,36 @@ async fn withdraw_moved(pool: &PgPool) -> Result<(), Failure> {
 /// `event_reminders` row is claimed in the transaction that sends it.
 async fn send_events(pool: &PgPool) -> Result<(), Failure> {
     let now = time::now();
-    let (from, to) = soon(now);
+    let from = now - EVENT_LATE;
     sqlx::query("DELETE FROM event_reminders WHERE starts_at < $1")
         .bind(now - TimeDelta::days(1))
         .execute(pool)
         .await?;
-    let accounts: Vec<(Uuid, Value)> = sqlx::query_as(
-        "SELECT id, preferences FROM accounts WHERE id IN (SELECT account_id \
-           FROM calendar_events WHERE all_day = false \
-           AND (recurrence IS NOT NULL OR (starts_at >= $1 AND starts_at <= $2)))",
+    // Each workspace is read as far ahead as the longest that one of its
+    // members chose.
+    let accounts: Vec<(Uuid, Value, i32)> = sqlx::query_as(
+        "SELECT a.id, a.preferences, l.minutes FROM accounts a \
+         CROSS JOIN LATERAL (SELECT GREATEST(max(c.minutes), $3) AS minutes \
+           FROM event_reminder_choices c WHERE c.account_id = a.id) l \
+         WHERE EXISTS (SELECT 1 FROM calendar_events e WHERE e.account_id = a.id \
+           AND e.all_day = false AND (e.recurrence IS NOT NULL OR (e.starts_at >= $1 \
+             AND e.starts_at <= $2 + make_interval(mins => l.minutes))))",
     )
     .bind(from)
-    .bind(to)
+    .bind(now)
+    .bind(EVENT_LEAD_MAX)
     .fetch_all(pool)
     .await?;
-    for (account, workspace) in accounts {
+    for (account, workspace, longest) in accounts {
         let zone = time::zone_of(&workspace);
+        let to = now + TimeDelta::minutes(longest.into());
         let mut conn = pool.acquire().await?;
         let events = calendar::starting(&mut conn, account, (from, to), zone).await?;
         if events.is_empty() {
             continue;
         }
         let mut tx = conn.begin().await?;
-        let members: Vec<(Uuid, i64)> =
-            sqlx::query("SELECT user_id, preferences FROM memberships WHERE account_id = $1")
-                .bind(account)
-                .fetch_all(&mut *tx)
-                .await?
-                .iter()
-                .map(|row| {
-                    let stored = preferences::merge(&workspace, &row.try_get("preferences")?);
-                    Ok((row.try_get("user_id")?, event_lead(&stored)))
-                })
-                .collect::<Result<Vec<(Uuid, Option<i64>)>, sqlx::Error>>()?
-                .into_iter()
-                .filter_map(|(user, lead)| lead.map(|lead| (user, lead)))
-                .collect();
-        if members.is_empty() {
-            continue;
-        }
+        let leads = Leads::of(&mut tx, account, &workspace).await?;
         let tasks: Vec<Uuid> = events.iter().filter_map(|e| e.task_id).collect();
         let reminded_tasks: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM tasks WHERE id = ANY($1) AND reminder_minutes IS NOT NULL",
@@ -692,8 +875,9 @@ async fn send_events(pool: &PgPool) -> Result<(), Failure> {
             if event.all_day || event.task_id.is_some_and(|t| reminded_tasks.contains(&t)) {
                 continue;
             }
-            for &(user, lead) in &members {
-                if !event_due(event.starts_at, lead, now) {
+            for &user in leads.settings.keys() {
+                let lead = leads.get(event.id, user);
+                if !lead.is_some_and(|lead| event_due(event.starts_at, lead, now)) {
                     continue;
                 }
                 let claimed = sqlx::query(
@@ -718,7 +902,7 @@ async fn send_events(pool: &PgPool) -> Result<(), Failure> {
                         user,
                         kind: notifications::EVENT_REMINDER,
                         title: event_title(&event),
-                        body: Some(&starts_at(event.starts_at, zone, &workspace)),
+                        body: Some(&when(Some(event.starts_at), None, now, zone, &workspace)),
                         path: &format!("/{account}/today"),
                     },
                 )
@@ -788,6 +972,8 @@ mod tests {
             (0, "2026-12-18 05:00", true),
             (60, "2026-12-18 05:05", true),
             (60, "2026-12-18 05:06", false),
+            (1440, "2026-12-17 17:00", true),
+            (1440, "2026-12-17 17:01", false),
         ];
         for (lead, now, due) in cases {
             assert_eq!(event_due(starts, lead, at(now)), due, "{lead} min, {now}");

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::{focus, identity, pages, projects, routines, tasks};
 use crate::public_form::form;
-use crate::{ApiError, params, time};
+use crate::{ApiError, params, reminders, time};
 
 fn at(value: Option<NaiveDateTime>, zone: Tz) -> Value {
     value.map_or(Value::Null, |t| json!(time::json(t, zone)))
@@ -367,7 +367,11 @@ pub(crate) async fn by_ids(
                 .into_iter()
                 .map(Event::from)
                 .collect::<Result<Vec<_>, _>>()?;
-            (found, events(conn, ws.account_id, zone, &list).await?)
+            let mut events = events(conn, ws.account_id, zone, &list).await?;
+            if let Some(user) = user {
+                reminders::show_choices(conn, user, &mut events).await?;
+            }
+            (found, events)
         }
         "FocusSession" => {
             let rows = fetch!(format!(
