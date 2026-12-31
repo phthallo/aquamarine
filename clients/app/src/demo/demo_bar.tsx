@@ -7,6 +7,7 @@ import { Button } from "~/ui/button"
 import { OverflowMenu, type Action } from "~/ui/overflow-menu"
 import { useMedia } from "~/ui/responsive"
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog"
+import { isTyping, overlayOpen } from "~/keys"
 import { taskSheet } from "~/screens/tasks"
 import type { DemoBackend } from "./backend"
 import { FIXTURES, playable, type Fixture, type Lookup } from "./fixtures"
@@ -18,6 +19,8 @@ const AnswerCard = lazy(() => loadCard().then((m) => ({ default: m.AnswerCard })
 // Writes before the demo offers an account once by itself.
 export const OFFER_AFTER = 5
 const OFFERED = "demo_offered"
+// How long nothing was typed before it does.
+const QUIET_MS = 5000
 
 const ROOMY = "(min-width: 1024px)"
 
@@ -32,16 +35,28 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
   const [offer, setOffer] = createSignal(false)
   const [route, setRoute] = createSignal(routeNow())
 
+  // It never opens over what the person is doing: it waits until no field has
+  // the focus, nothing else is open and nothing was typed for a while.
+  let typedAt = 0
+  let waiting: ReturnType<typeof setInterval> | undefined
+  const onKey = () => { typedAt = Date.now() }
+  const offerOnce = () => {
+    if (document.hidden || isTyping(document.activeElement) || overlayOpen() || Date.now() - typedAt < QUIET_MS) return
+    clearInterval(waiting)
+    waiting = undefined
+    props.session.setItem(OFFERED, "1")
+    setOffer(true)
+  }
   const onWrite = () => {
-    if (props.backend.writes >= OFFER_AFTER && !props.session.getItem(OFFERED)) {
-      props.session.setItem(OFFERED, "1")
-      setOffer(true)
-    }
+    if (props.backend.writes >= OFFER_AFTER && !props.session.getItem(OFFERED)) waiting ??= setInterval(offerOnce, 1000)
   }
   const onHash = () => setRoute(routeNow())
   props.backend.addEventListener("write", onWrite)
   addEventListener("hashchange", onHash)
+  addEventListener("keydown", onKey, true)
   onCleanup(() => {
+    clearInterval(waiting)
+    removeEventListener("keydown", onKey, true)
     props.backend.removeEventListener("write", onWrite)
     removeEventListener("hashchange", onHash)
   })
@@ -134,7 +149,7 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
         </Show>
       </div>
       <Dialog open={offer()} onOpenChange={setOffer}>
-        <DialogContent class="demo-offer" sheet={false}>
+        <DialogContent class="demo-offer" sheet={false} onOpenAutoFocus={(e: Event) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus() }}>
           <DialogTitle>Keep using Aquamarine</DialogTitle>
           <p>What you made here stays in this browser.</p>
           <div class="form-actions">
