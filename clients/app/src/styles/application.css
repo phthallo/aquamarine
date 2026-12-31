@@ -872,7 +872,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root :is(.tz-trigger, .preset) { min-height: 44px; }
   :root button.more { min-width: 44px; }
   :root .format-menu :is(button, .link-form input) { min-width: 44px; height: 44px; }
-  :root .tag-menu .open { min-height: 44px; }
   :root :is(.segment, .ext-toggle) button { min-height: 44px; min-width: 44px; }
   :root .split-btn > .split-more { width: 44px; }
   :root :is(.adaptive-btn.icon-only, .view-picker, .filter-btn) { min-width: 44px; }
@@ -918,11 +917,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   /* Records an answer lists sit one under another, too close for an area. */
   :root .ai-records .ai-ref { min-height: 44px; }
   :root .ai-context button.link { min-height: 44px; }
-  /* Targets closer together than 44px take real size instead, or spacing
-     that leaves room for the area. */
-  :root .color-pick { gap: 12px; }
-  :root .color-pick button { position: relative; width: 32px; height: 32px; }
-  :root .color-pick button::after { content: ""; position: absolute; inset: -6px; }
   :root .search-filters .chip { min-height: 44px; }
   :root .vfilter :is(input, select) { min-height: 44px; }
   :root .search-filters .chip button { align-self: stretch; }
