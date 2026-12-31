@@ -701,6 +701,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               <li class="tl-row now" data-band={bandOf().get(row)} data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}<small>to {clock(end(), tf(), tz())}</small></time><i />
                 <div class="tl-now" role="group" aria-label={label()}>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
+                  <Show when={r().task.project_id ? store().project(r().task.project_id) : null}>{(p) => <span class="tl-project">{p().name}</span>}</Show>
                   <span class="tl-ends" data-missed={missed() ? "" : undefined}>{missed() ? label() : `Until ${clock(end(), tf(), tz())}`}</span>
                   <WithReply store={props.store} task={props.hidden || props.at != null ? undefined : r().task} before={about()} typing={(on) => { typing = on; if (!on) setNow(Date.now()); }} after={<>
                     <Button variant="ghost" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task.id, e.detail > 0)}>Done</Button>
