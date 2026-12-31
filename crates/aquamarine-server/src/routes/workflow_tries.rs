@@ -22,7 +22,7 @@ use super::ai::{require_ai_enabled, runs};
 use super::workflows::{self, Started, WorkflowsController};
 use crate::auth::Ctx;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, time};
+use crate::{ApiError, AppState, queue, time};
 
 /// How far back "Try on last week" reads changes.
 const REPLAY_DAYS: i64 = 7;
@@ -117,6 +117,7 @@ async fn create(
     .await?;
     let started = workflows::tried(&mut tx, id, now, &records).await?;
     tx.commit().await?;
+    queue::wake_now();
     let unprocessable = |body: Value| (StatusCode::UNPROCESSABLE_ENTITY, Json(body));
     Ok(match started {
         Started::Run(run) => (
