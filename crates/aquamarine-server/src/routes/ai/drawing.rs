@@ -226,7 +226,7 @@ pub(super) async fn part(
     };
     let notes = cited(conn, ws, input, may_cite).await?;
     let say = text(input.get("say"), LINE_LIMIT);
-    let added = text(input.get("added"), LINE_LIMIT);
+    let added = after_label(text(input.get("added"), LINE_LIMIT));
     let differs = match notes.is_empty() {
         true => String::new(),
         false => text(input.get("differs"), LINE_LIMIT),
@@ -331,6 +331,24 @@ pub(super) fn without_label(reply: &str, block: &Value) -> String {
     };
     let kept = sentences(reply).into_iter().filter(|s| !label(s));
     kept.collect::<String>().trim_end().into()
+}
+
+/// `added` without "Not from your notes" at its start: the app puts that label
+/// before it. The label takes the rest of its sentence along, except after a
+/// colon.
+fn after_label(added: String) -> String {
+    const LABEL: &str = "not from your notes";
+    let Some(rest) = (added.get(..LABEL.len()))
+        .filter(|start| start.eq_ignore_ascii_case(LABEL))
+        .map(|_| &added[LABEL.len()..])
+    else {
+        return added;
+    };
+    let rest = match rest.strip_prefix(':') {
+        Some(after) => after,
+        None => rest.split_once(". ").map_or("", |(_, after)| after),
+    };
+    rest.trim().into()
 }
 
 /// The ids of the notes that the drawings of `blocks` are made from.
