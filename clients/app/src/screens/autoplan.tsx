@@ -8,6 +8,7 @@ import { Button } from "~/ui/button";
 import { fmtDay, fmtDayMonth, fmtMinutes, fmtTime } from "../format";
 import { dayOf } from "../zone";
 import { attempt, EditedSince, editedSince, exceptText, notice, runAll } from "../notify";
+import "../styles/later/views_screen.css";
 
 const REASONS: Record<AutoplanUnplaced["reason"], string> = {
   too_long: "longer than work hours",
