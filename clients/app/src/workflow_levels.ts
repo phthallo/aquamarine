@@ -12,9 +12,8 @@ export const LEVELS: [Level, string][] = [["off", "Off"], ["suggest", "Suggest"]
 
 export const levelName = (level: Level) => LEVELS.find(([l]) => l === level)?.[1] ?? level;
 
-// Under each level in its menu.
-export const LEVEL_NOTES: Record<Level, string> = {
-  off: "Starts only with Run now",
+// Under each level in its menu, which has no "Off": the switch beside it is that.
+export const LEVEL_NOTES: Record<Exclude<Level, "off">, string> = {
   suggest: "Changes wait as suggestions, not in Needs you",
   ask: "Changes wait in Needs you",
   auto: "Saves what can be undone, asks for the rest"
@@ -38,4 +37,11 @@ export function autoSinceText(w: Pick<Workflow, "level" | "auto_since">, tz?: st
 export async function setLevel(api: Api, w: { id: string; name: string; level: Level }, level: Level, saved: (w: Workflow) => void = () => {}) {
   saved(await api.updateWorkflow(w.id, { level }));
   undoNote(`${w.name} set to ${levelName(level)}`, async () => saved(await api.updateWorkflow(w.id, { level: w.level })));
+}
+
+// Turns one workflow on, at the level it had, or off, with Undo. `saved` gets each answer.
+export async function turnWorkflow(api: Api, w: { id: string; name: string }, on: boolean, saved: (w: Workflow) => void) {
+  const turn = async (enabled: boolean) => saved(await api.updateWorkflow(w.id, { enabled }));
+  await turn(on);
+  undoNote(`${w.name} turned ${on ? "on" : "off"}`, () => turn(!on));
 }

@@ -137,7 +137,7 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
       </div>
       <div {...panel("agents")} hidden={props.tab !== "agents"}>
         <Show when={settings.value()} fallback={<LoadState error={settings.error()} retry={() => void settings.load()} />}>{(s) => (
-          <AgentsTab store={props.store} list={agents} providers={s().providers} focus={props.links.agent} bindAdd={(add) => { addAgent = add; }}
+          <AgentsTab store={props.store} list={agents} workflows={workflows} aiOff={!s().ai_enabled} providers={s().providers} focus={props.links.agent} bindAdd={(add) => { addAgent = add; }}
             onWorkflow={showWorkflow} onPage={(id) => props.nav.go(`page/${id}`)} onChanged={reload} />
         )}</Show>
       </div>

@@ -3,7 +3,7 @@
 import { batch, createEffect, createResource, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { ChevronRight } from "lucide-solid";
 import type { Store } from "../../store";
-import type { AiProvider, Members } from "../../types";
+import type { AiProvider, Members, Workflow } from "../../types";
 import { useStore } from "../../solid";
 import { attempt, holdDelete } from "../../notify";
 import { costText, weekText, type Agent, type AgentList } from "../../agents";
@@ -16,10 +16,11 @@ import { keptEdits } from "../../kept_edits";
 import { MoreMenu, UNSAVED } from "../settings/row";
 import { unsavedGuard } from "../confirm";
 import { listed } from "../settings/workflow_blocks";
+import { WorkflowSwitch } from "../settings/workflows";
 import { Pane, Table, type Loaded } from "./shared";
 
 export function AgentsTab(props: {
-  store: Store; list: Loaded<AgentList>; providers: AiProvider[]; focus?: string | undefined; bindAdd: (add: () => void) => void;
+  store: Store; list: Loaded<AgentList>; workflows: Loaded<Workflow[]>; aiOff: boolean; providers: AiProvider[]; focus?: string | undefined; bindAdd: (add: () => void) => void;
   onWorkflow: (id: string) => void; onPage: (id: string) => void; onChanged: () => Promise<unknown>;
 }) {
   const store = useStore(props.store);
@@ -108,6 +109,10 @@ export function AgentsTab(props: {
   }
   onCleanup(() => { for (const commit of [...held.values()]) void commit(); });
 
+  // An agent's workflow as the Workflows tab has it. A proposal is turned on by its review, not by a switch.
+  const switched = (id: string) => props.workflows.value()?.find((w) => w.id === id && !w.proposed_by);
+  const changed = (w: Workflow) => props.workflows.setValue((props.workflows.value() ?? []).map((x) => (x.id === w.id ? w : x)));
+
   const assigned = (id: string) => [...store().tasks.values()].filter((t) => t.assignee_id === id && t.status !== "done" && t.status !== "wont_do").length;
 
   return (
@@ -152,7 +157,10 @@ export function AgentsTab(props: {
               <Show when={a().workflows.length}>
                 <h3>Workflows</h3>
                 <For each={a().workflows}>{(w) => (
-                  <Button variant="ghost" class="workflows-fact" onClick={() => props.onWorkflow(w.id)}><span>{w.name}</span><span class="hint">{levelName(w.level)}</span><ChevronRight aria-hidden="true" /></Button>
+                  <div class="workflows-fact">
+                    <Button variant="ghost" class="workflows-fact" onClick={() => props.onWorkflow(w.id)}><span>{w.name}</span><Show when={switched(w.id)?.level !== "off"}><span class="hint">{levelName(switched(w.id)?.level ?? w.level)}</span></Show><ChevronRight aria-hidden="true" /></Button>
+                    <Show when={switched(w.id)}>{(full) => <WorkflowSwitch store={props.store} workflow={full()} aiOff={props.aiOff} saved={changed} />}</Show>
+                  </div>
                 )}</For>
               </Show>
               <h3>Details</h3>
