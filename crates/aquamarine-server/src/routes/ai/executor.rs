@@ -2643,7 +2643,7 @@ async fn recreate_event(
     let event = id_of(&event)?;
     keep_outside_from(conn, event, attrs).await?;
     if let Ok(was) = Uuid::parse_str(&field(undo, "was")) {
-        reminders::copy_choices(conn, ws.account_id, &[was], event).await?;
+        reminders::take_over(conn, ws.account_id, &[was], event).await?;
     }
     // The events that replaced single occurrences come back under the
     // recreated event's id; one the delete kept only points at it again.
@@ -2680,7 +2680,7 @@ async fn recreate_event(
         .await?;
         let made = id_of(&made)?;
         keep_outside_from(conn, made, occurrence).await?;
-        reminders::copy_choices(conn, ws.account_id, was.as_slice(), made).await?;
+        reminders::take_over(conn, ws.account_id, was.as_slice(), made).await?;
     }
     for link in undo
         .get("links")

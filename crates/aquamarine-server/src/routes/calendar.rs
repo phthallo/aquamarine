@@ -794,7 +794,7 @@ async fn write(
             // An event that replaces one occurrence starts with what each
             // member chose for the repeating event.
             if let Some(series) = saved.series_id {
-                reminders::copy_choices(conn, account, &[series], saved.id).await?;
+                reminders::take_over(conn, account, &[series], saved.id).await?;
             }
             changes.created("CalendarEvent", saved.id);
             saved
@@ -1176,7 +1176,7 @@ async fn create(
     .await?;
     client_ids::keep_outside_from(&mut tx, "calendar_events", account, event.id, &params).await?;
     let from = client_ids::made_from(&params);
-    reminders::copy_choices(&mut tx, account, &from, event.id).await?;
+    reminders::take_over(&mut tx, account, &from, event.id).await?;
     Choice::keep(reminder, &mut tx, (account, ctx.user.id), event.id).await?;
     let events = changes.save(&mut tx).await?;
     let body = answer(&mut tx, (ctx.account.id, ctx.user.id), &event, ctx.zone).await?;

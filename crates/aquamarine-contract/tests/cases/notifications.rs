@@ -22,6 +22,10 @@ pub const CASES: &[Case] = &[
         event_reminder_chosen,
     ),
     case(
+        "notifications/event-reminder-sent-once-and-kept",
+        event_reminder_kept,
+    ),
+    case(
         "notifications/task-reminder-follows-its-task",
         task_reminder_follows,
     ),
@@ -646,6 +650,105 @@ fn event_reminder_chosen(env: &Env) -> Outcome {
     if !shown {
         return Err(format!("the calendar lacks Lee's choice: {}", days.body));
     }
+    Ok(())
+}
+
+/// A reminder that a member got stays, and is not sent a second time, when
+/// they lower their setting or when an event made from another takes over its
+/// start. An event moved to a start whose reminder is long past is still
+/// reminded of. What a member chose outlives the clean-up after a delete.
+fn event_reminder_kept(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let start = now();
+    let at = |minutes: i64| start + TimeDelta::minutes(minutes);
+    let times = |minutes: i64| {
+        let ends = at(minutes + 30).and_utc().to_rfc3339();
+        json!({ "starts_at": at(minutes).and_utc().to_rfc3339(), "ends_at": ends })
+    };
+    let setting = |lead: &str| -> Outcome {
+        ws.patch("/me", json!({ "preferences": { "event_reminder": lead } }))?
+            .ok()?;
+        Ok(())
+    };
+    // The reminders, by title, once the job has run.
+    let sent = || -> Result<Vec<(String, String)>, String> {
+        run_job(env, REMINDERS, json!({}))?;
+        let mut all: Vec<(String, String)> = ws
+            .get("/notifications")?
+            .body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| n["kind"] == "event_reminder")
+            .map(|n| (n["title"].to_string(), n["id"].to_string()))
+            .collect();
+        all.sort();
+        Ok(all)
+    };
+    setting("60")?;
+    let walked = at(40) - TimeDelta::days(3);
+    let walk = event(env, ws.account_id, "Walk", walked, false, Some("daily"))?;
+    let run = event(env, ws.account_id, "Run", walked, false, Some("daily"))?;
+    let first = sent()?;
+    if first.len() != 2 {
+        return Err(format!("sent {first:?}"));
+    }
+    setting("10")?;
+    let lowered = sent()?;
+    if lowered != first {
+        return Err(format!("a lower setting: {lowered:?}, not {first:?}"));
+    }
+    // "This and following" for one, only this occurrence for the other.
+    let today = at(40).date();
+    let until = (today - TimeDelta::days(1)).format("%Y%m%d");
+    let split = json!({ "recurrence": format!("FREQ=DAILY;UNTIL={until}") });
+    ws.patch(&format!("/calendar_events/{walk}"), split)?.ok()?;
+    let mut following = times(40);
+    following["title"] = json!("Walk");
+    following["recurrence"] = json!("FREQ=DAILY");
+    following["made_from"] = json!([walk]);
+    ws.create("/calendar_events", following)?;
+    let skip = json!({ "excluded_dates": [today.to_string()] });
+    ws.patch(&format!("/calendar_events/{run}"), skip)?.ok()?;
+    let mut one = times(40);
+    one["title"] = json!("Run");
+    one["series_id"] = json!(run);
+    one["original_date"] = json!(today.to_string());
+    let one = ws.create("/calendar_events", one)?;
+    let remade = sent()?;
+    if remade != first {
+        return Err(format!("made from another: {remade:?}, not {first:?}"));
+    }
+    ws.patch(&format!("/calendar_events/{one}"), times(300))?
+        .ok()?;
+    if sent()?.len() != 1 {
+        return Err("the changed occurrence's reminder outlives its move".into());
+    }
+
+    let flight = event(env, ws.account_id, "Flight", at(20 * 60), false, None)?;
+    let path = format!("/calendar_events/{flight}");
+    ws.patch(&path, json!({ "reminder": "1440" }))?.ok()?;
+    let before = sent()?;
+    ws.patch(&path, times(8 * 60))?.ok()?;
+    let after = sent()?;
+    if before.len() != 2 || after.len() != 2 || before == after {
+        return Err(format!("moved to an earlier start: {before:?}, {after:?}"));
+    }
+
+    env.exec(
+        sqlx::query(
+            "UPDATE event_reminder_choices SET updated_at = now() - interval '100 days' \
+             WHERE event_id = $1",
+        )
+        .bind(flight),
+    )?;
+    ws.delete(&path)?.ok()?;
+    run_job(env, "SessionCleanupJob", json!({}))?;
+    let mut again = times(8 * 60);
+    again["title"] = json!("Flight");
+    again["made_from"] = json!([flight]);
+    ws.post("/calendar_events", again)?
+        .same("/reminder", json!("1440"))?;
     Ok(())
 }
 

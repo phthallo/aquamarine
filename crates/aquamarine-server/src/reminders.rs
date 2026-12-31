@@ -614,8 +614,9 @@ impl Choice {
 }
 
 /// Gives the event `to` what every member chose for the events `from` that it
-/// is made from, also ones that are deleted by now.
-pub(crate) async fn copy_choices(
+/// is made from, also ones that are deleted by now, and the reminders already
+/// sent of a start that is now its own, so that none is sent twice.
+pub(crate) async fn take_over(
     conn: &mut PgConnection,
     account: Uuid,
     from: &[Uuid],
@@ -627,6 +628,32 @@ pub(crate) async fn copy_choices(
          FROM event_reminder_choices WHERE account_id = $1 AND event_id = ANY($2) \
          ORDER BY user_id, updated_at DESC \
          ON CONFLICT (event_id, user_id) DO UPDATE SET minutes = excluded.minutes",
+    )
+    .bind(account)
+    .bind(from)
+    .bind(to)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    // `data` keeps the start to the millisecond, `event_reminders` as the event
+    // has it. A deleted event's rows there are gone.
+    sqlx::query(
+        "WITH sent AS (SELECT n.id, e.starts_at, e.recurrence, \
+             date_trunc('milliseconds', e.starts_at) AS first, \
+             (n.data->>'starts_at')::timestamptz AT TIME ZONE 'utc' AS starts \
+           FROM notifications n JOIN calendar_events e ON e.id = $3 \
+           WHERE n.account_id = $1 AND n.kind = 'event_reminder' \
+             AND n.data->>'event_id' = ANY($2::uuid[]::text[])), \
+         moved AS (UPDATE notifications n \
+           SET data = n.data || jsonb_build_object('event_id', $3::uuid) FROM sent s \
+           WHERE n.id = s.id \
+             AND (s.starts = s.first OR (s.starts > s.first AND s.recurrence IS NOT NULL)) \
+           RETURNING n.user_id, s.starts, s.starts + (s.starts_at - s.first) AS exact), \
+         given AS (DELETE FROM event_reminders r USING moved m WHERE r.event_id = ANY($2) \
+           AND r.user_id = m.user_id AND date_trunc('milliseconds', r.starts_at) = m.starts) \
+         INSERT INTO event_reminders (event_id, user_id, starts_at, created_at) \
+         SELECT $3, user_id, exact, $4 FROM moved WHERE user_id IS NOT NULL \
+         ON CONFLICT DO NOTHING",
     )
     .bind(account)
     .bind(from)
@@ -802,6 +829,19 @@ async fn withdraw_moved(pool: &PgPool) -> Result<(), Failure> {
                 notifications::reword_in(&mut tx, &mut changes, id, title, None, None).await?;
                 continue;
             }
+            // Another server that took it back may have sent the next one.
+            let deleted = sqlx::query(
+                "DELETE FROM notifications WHERE id = $1 AND data->>'event_id' = $2::text",
+            )
+            .bind(id)
+            .bind(event)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            if deleted == 0 {
+                continue;
+            }
+            changes.deleted("Notification", id);
             sqlx::query(
                 "DELETE FROM event_reminders WHERE event_id = $1 AND user_id = $2 \
                  AND starts_at >= $3 AND starts_at < $4",
@@ -812,14 +852,6 @@ async fn withdraw_moved(pool: &PgPool) -> Result<(), Failure> {
             .bind(next)
             .execute(&mut *tx)
             .await?;
-            let deleted = sqlx::query("DELETE FROM notifications WHERE id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-            if deleted > 0 {
-                changes.deleted("Notification", id);
-            }
         }
         // Notifications reach no webhook.
         let _ = changes.save(&mut tx).await?;
