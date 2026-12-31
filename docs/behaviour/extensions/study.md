@@ -7,7 +7,7 @@ Study is a community extension (`community/study`) with a "Study" tab for course
 | | |
 |---|---|
 | Scopes | `read:tasks`, `write:tasks`, `read:calendar`, `write:calendar`, `read:workspace`, `write:notes` |
-| Collections | `courses`, `assessments`, `syllabi` |
+| Collections | `courses`, `assessments`, `terms`, `syllabi` |
 | MCP tools | `study_courses_list`, `_get`, `_add`, `_update`; `study_assessments_list`, `_get`, `_add`, `_update`; `study_syllabi_list`, `_update` |
 | Reference | prefix `^`, keyword `course:`, opens the course |
 | Workflow | "Read a course outline" (manual, server, asks first) |
@@ -27,7 +27,8 @@ The person opens Study, presses "New course" and saves "Cell biology" with code 
 
 | Path | Shows |
 |---|---|
-| `""` | "Next two weeks" (assessments neither done nor marked, due in the next 14 days, across courses), then "Courses" with each course's grade so far |
+| `""` | "Next two weeks" (assessments neither done nor marked, due in the next 14 days, across courses), then a section for each [term](#terms) with its courses, and "Courses" for those without a term, each with its grade so far |
+| `term/<its dates or a course>` | The term's name and dates |
 | `new` | The course form |
 | `<course>` | The course page: grade lines, "Cards" (its decks, with "Review N" for them; nothing when it has none), "Upcoming", "Done", "Marked", "Linked from" |
 | `<course>/edit`, `<course>/new` | The course form; a new assessment's form |
@@ -46,6 +47,14 @@ On every visit to the tab, and after each save, Study brings each assessment's t
 - **No due date:** neither. Removing a due date or adding a time deletes an open task, and removing a time deletes the event. A finished task is kept and the assessment stays under "Done". Setting a due date again, or removing the time, uses the same task.
 
 An assessment added over MCP or by the outline workflow gets its task or event on the next visit.
+
+### Terms
+
+A term is the name in "Term" of its courses, in any case. It has one pair of dates, "Starts" and "Ends", which its courses share. The Courses tab has a section for each term, such as "Spring term 4 Jan to 26 Mar" with "Edit". One without dates, as all are from before Study kept them, has "Add dates". The latest start comes first, and terms without dates last. A term with dates that hasn't ended shows without courses too, with "No courses yet".
+
+The form has "Name", "Starts" and "Ends". All are needed, and an end before the start is refused with "The end is before the start". A new name goes on all the term's courses. The name of another term joins the two, with the dates just saved. Around its start, a term without courses is [asked about in Needs you](../today/asks-by-itself.md).
+
+An app with an older Study shows its courses as before and leaves the dates alone. Where courses are end-to-end encrypted, the terms are encrypted before the first is saved; when that fails, nothing is saved.
 
 ### Grades
 
