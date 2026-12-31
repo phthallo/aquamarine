@@ -375,7 +375,7 @@ function Workspace(props: { store: Store }) {
 
 function Encryption(props: { store: Store }) {
   const store = useStore(props.store);
-  const states = () => (store(), hostFor(props.store)?.states() || []);
+  const states = () => (store(), hostFor(props.store)?.encryptable() || []);
   // Workflows the server holds key copies for, shown on each collection's
   // row to every member. An older server has no such route.
   const [copies, { refetch }] = createResource(() => props.store.signedIn, () => props.store.api.workflowKeys().catch(() => []));

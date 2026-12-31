@@ -162,6 +162,8 @@ export abstract class StoreState extends EventTarget {
   // Counts extension record changes from the feed, so an open extension tab
   // knows to render again.
   extensionRecordsVersion = 0;
+  // The same for own collections (extensions/own.ts) and their fields.
+  collectionsVersion = 0;
   // Counts task and event changes from the feed and every full read, so the
   // Android widgets' days are asked for again only after one.
   calendarVersion = 0;

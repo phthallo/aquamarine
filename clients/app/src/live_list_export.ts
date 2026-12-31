@@ -6,7 +6,7 @@ import { fmtDayLabel, localDay } from "./format";
 import { isClosed } from "./task_status";
 import { LIST_MARK, listText } from "./live_list";
 import { linkedIn, listParts, readLines, sourceOf } from "./live_list_filter";
-import { missingText, rowsOf, unreadText, useList } from "./screens/live_list";
+import { rowsOf, unreadText, useList } from "./screens/live_list";
 
 // The live lists of an exported or printed note, with their rows as they are
 // now and nothing to press.
@@ -40,7 +40,7 @@ function rows(store: Store, pageId: string, text: string): Promise<string[] | st
         return `${task && isClosed(task) ? "✓ " : ""}${item.title}${more && ` (${more})`}`;
       });
       if (items.length > ROWS) texts.push(`${items.length - ROWS} more`);
-      const failed = s.missing() ? missingText(s.missing()!) : s.failed?.error() || (lines().unread.length ? unreadText(lines().unread[0]) : "");
+      const failed = s.missing("list") || s.failed?.error() || (lines().unread.length ? unreadText(lines().unread[0]) : "");
       resolve(failed || (texts.length ? texts : "Nothing matches these filters"));
       queueMicrotask(dispose);
     };

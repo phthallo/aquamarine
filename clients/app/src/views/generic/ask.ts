@@ -4,7 +4,7 @@ import { defaultsFor } from "./defaults";
 import { OWN_FIELDS } from "./fields";
 import { layoutOf } from "./layout";
 import { savedView, savedViews, viewTag } from "./saved";
-import { humanize, recordFields, sourceChoices } from "./sources";
+import { followed, humanize, recordFields, sourceChoices } from "./sources";
 import { dated, groupable } from "./view_items";
 import type { SavedView, ViewField, ViewSource } from "./types";
 
@@ -84,7 +84,7 @@ export function viewsContext(store: Store, prompt: string, open: string | undefi
   if (!picked.length) picked = choices.filter((c) => own(c.source));
   const keys = new Set(picked.slice(0, TOLD).map((c) => sourceKey(c.source)));
   return {
-    ...(view && { view: settings(store, view, view.id === open) }),
+    ...(view && { view: settings(store, followed(store, view), view.id === open) }),
     sources: choices.map(({ source }) => {
       const { image: _image, ...start } = defaultsFor(store, source);
       const key = sourceKey(source);

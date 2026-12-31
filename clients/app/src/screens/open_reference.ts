@@ -3,6 +3,7 @@ import type { Store } from "../store";
 import type { Answer, CalendarEvent, SearchRecord } from "../types";
 import type { Nav } from "./shell";
 import { hostFor } from "../extensions/hosts";
+import { isOwn } from "../extensions/kept_views";
 import { viewRoute } from "./routes";
 import { attempt, notice } from "../notify";
 import { parseCoreRef, type CoreKind } from "../links";
@@ -29,6 +30,7 @@ export function openRecord(store: Store, nav: Pick<Nav, "go">, extensionId: stri
   const host = hostFor(store);
   const claim = host?.referenceFor(extensionId, label);
   if (claim) return nav.go(viewRoute(extensionId, claim.view, recordId));
+  if (isOwn(extensionId)) return void notice({ text: host?.ownMissing() ?? "Still loading. Try again." });
   const name = host?.states().find((s) => s.id === extensionId)?.manifest.name;
   notice({ text: name ? `Turn on ${name} under Settings, Extensions to open this.` : `This links to the ${extensionId} extension, which is not installed.` });
 }
