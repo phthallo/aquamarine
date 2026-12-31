@@ -181,13 +181,14 @@ function Agents(props: Props & { rows: Row[] }) {
     const text = [plans.length && (plans.length > 1 ? `Approve ${plans.length} plans` : "Approve a plan"), work.length && workCount(work)].filter(Boolean).join(", ");
     return { text: `Waits for you: ${text}`, thread: plans[0] ? threadOf(plans[0]) : work[0]!.task_id };
   };
-  // Those that wait for this member first, then those that work. Else the last
-  // one here is first.
+  // Those that wait for this member first, with their questions in the order of those
+  // above the writing box, then those that work. Else the last one here is first.
+  const place = (doing: Doing) => (doing.asks ? askedIn(props.channels, props.channel.id).indexOf(doing.asks) : 0);
   const rank = ({ doing, waits }: { doing: Doing; waits: unknown }) => (doing.asks ? 0 : waits ? 1 : doing.is === "works" ? 2 : 3);
   const items = createMemo(() => props.rows.map((row) => ({ row, doing: doing(row) })).map(({ row, doing }) => ({
     id: row.key, row, doing, waits: doing.asks ? { text: doing.text, thread: threadOf(doing.asks) } : decides(row),
     subagents: (!store().offline && props.people.running?.find((r) => r.name === row.name && r.user_id === row.user_id)?.subagents) || []
-  })).sort((a, b) => rank(a) - rank(b)));
+  })).sort((a, b) => rank(a) - rank(b) || place(a.doing) - place(b.doing)));
   const lead = () => props.people.orchestrator;
   const leadKey = () => { const agent = lead()?.agent; return agent && agentKey(agent.user_id, agent.client); };
   // Only the member's own agents can be chosen, and none in an archived project.
