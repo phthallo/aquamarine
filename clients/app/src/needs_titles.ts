@@ -4,7 +4,7 @@ import type { Store } from "./store";
 import type { AiAction } from "./types";
 import { eventTimes, nextTimes, serverDay } from "./event_times";
 import { allDayDays, dayOf } from "./zone";
-import { extensionTitle, kindsOf, kindSummary, summaryText, titleDate } from "./ai_session";
+import { isTalk, kindsOf,kindSummary, summaryText, titleDate } from "./ai_session";
 import { noteTitle } from "./format";
 import { fieldWord } from "./field_labels";
 
@@ -30,11 +30,6 @@ export function setTitle(store: Store, actions: AiAction[]): string {
   return `Add ${parts.length ? `${parts.join(", ")} and ` : ""}${last}`;
 }
 
-// A talk a workflow found in a note, such as People pages' "Maya Chen ·
-// last talked about: budget, 18 Dec": one row each, not a change set. An
-// added one leaves; Activity keeps its Undo.
-export const isTalk = (a: AiAction) => a.tool === "people_log_interaction" && !!a.workflow_name;
-
 // The summaries of these start with a name: "Linear: create issue “Bug”",
 // "Sprint planner, dismissed 5 times in 14 days", "Reading list: add “Dune”".
 function oneTitle(store: Store, action: AiAction): string {
@@ -44,7 +39,7 @@ function oneTitle(store: Store, action: AiAction): string {
     return `${text.charAt(0).toUpperCase()}${text.slice(1)} in ${action.server}`;
   }
   const tuned = tuning(action);
-  return tuned ? `Change the instructions of “${tuned.name}”` : extensionTitle(action) ?? changeLine(store, action);
+  return tuned ? `Change the instructions of “${tuned.name}”` : changeLine(store, action);
 }
 
 // The workflow a tuning proposal is for, and why it was made.

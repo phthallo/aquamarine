@@ -7,7 +7,7 @@ import { accessTitle } from "./access_words";
 import { askText } from "./browser_task";
 import { askedLine } from "./screens/ai_args";
 import { hostFor } from "./extensions/hosts";
-import { kindsOf, kindSummary } from "./ai_session";
+import { isTalk, kindsOf, kindSummary } from "./ai_session";
 import { eventTimes, timePassed } from "./event_times";
 import { pageOf } from "./filing";
 import { fmtDay, noteTitle } from "./format";
@@ -18,7 +18,7 @@ import {
   accessNeeds, answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, samePairs, todayOf, workCount, workflowRef, workflowsToStart,
   type AgentRef, type ChannelNeed, type PausedWorkflow, type RemoteQuestion, type ToStart
 } from "./needs";
-import { isTalk, setTitle } from "./needs_titles";
+import { setTitle } from "./needs_titles";
 
 export type Mark = "ai" | "workflow" | "agent" | "client" | "browser" | "message" | "booking" | "extension" | "journal" | "note" | "people" | "place" | "study" | "goal" | "project" | "date";
 export interface NeedRow { title: string; project?: string | undefined; why: string; mark: Mark }

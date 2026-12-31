@@ -6,6 +6,8 @@ import { itemLabel } from "./ai_session";
 import { eventTimes, serverDay, workspaceTime } from "./event_times";
 import { FIELD_LABELS } from "./field_labels";
 import { fmtBefore, fmtDay, fmtMinutes, fmtTime, noteTitle, parseTime } from "./format";
+import type { OwnCollection } from "./extensions/own";
+import { ownLabel, ownOf, ownPerson } from "./own_words";
 import { parseRule } from "./recurrence";
 import { repeatText } from "./repeat";
 import { PRIORITIES } from "./task_choices";
@@ -202,6 +204,23 @@ export function taskDetail(store: Store | undefined, action: AiAction, leaveOut:
   return linesOf(first, rest);
 }
 
+// The fields of a new record of an own collection, in its order: "Lent to
+// Priya Raman, Date lent Sat 12 Dec, Returned". An update's summary has its
+// changes, but for an encrypted record's.
+function ownDetail(store: Store, own: OwnCollection, action: AiAction): string[] {
+  const updates = !action.tool.endsWith("_create");
+  if (updates && action.summary.includes("“")) return [];
+  const { today } = clockOf(store);
+  return linesOf(own.order.map((key) => {
+    const value = action.arguments[key];
+    const label = ownLabel(own, key) ?? labelOf(key);
+    if (isBlank(value) || action.summary.includes(`“${value}”`)) return "";
+    if (typeof value === "boolean") return updates ? `${label} ${value ? "yes" : "no"}` : value ? label : "";
+    const shown = ownPerson(store, value) ?? (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? fmtDay(value, today) : String(value));
+    return shown && `${label} ${shown}`;
+  }));
+}
+
 const DAY_OR_TIME = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}.*)?$/;
 
 // What a change's row says after its name, in up to two lines. None when the
@@ -222,6 +241,8 @@ export function changeDetail(store: Store, action: AiAction, leaveOut: string[] 
       if (action.tool === "notes_upsert" && args.source_text) return linesOf([args.entries].flat().map(String), [newField(store, "source_text", args.source_text)]);
       // A daily note's name is its day.
       if (action.tool.startsWith("notes_")) return [];
+      const own = ownOf(store, action);
+      if (own) return ownDetail(store, own, action);
       // An extension's record: its days and times.
       const clock = clockOf(store);
       return linesOf(shownFields(args).flatMap(([key, value]) => {
