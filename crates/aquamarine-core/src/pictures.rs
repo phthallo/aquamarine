@@ -46,7 +46,7 @@ fn problem(kind: &str) -> &'static str {
         "limit" => "was left out, because the request can hold no more pictures",
         "failed" => "couldn't be loaded. It helps to try again",
         _ => {
-            "was not sent, because no device had the app open. It helps to keep the app open and try again"
+            "did not arrive from the app. It helps to keep the app open on the device that it was added on, and to try again there"
         }
     }
 }
