@@ -49,6 +49,7 @@ pub const CASES: &[Case] = &[
         "collections/agent-undo-keeps-values",
         agent_undo_keeps_values,
     ),
+    case("collections/agent-copies-encrypted", agent_copies_encrypted),
 ];
 
 /// "Lent books" with Book, Who has it and Back by, and the records `rows`.
@@ -1162,4 +1163,48 @@ fn later(env: &Env, ws: &Workspace) -> Outcome {
         .bind(ws.account_id),
     )?;
     Ok(())
+}
+
+/// Once a collection is encrypted, nothing readable is left of the records that
+/// an agent sent for it: in a create that another took the place of, in a call
+/// that changed nothing, and in a run whose change lost its records before.
+fn agent_copies_encrypted(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let clip = "---\nuntrusted: true\n---\nMy books";
+    let note = ws.create("/pages", json!({ "title": "Clip", "body": clip }))?;
+    let (mut first, mut second) = (lent_books(), lent_books());
+    first["records"] = json!([["Zanzibar One"]]);
+    second["records"] = json!([["Zanzibar Two"]]);
+    let answers = [
+        calls("notes_get", &json!({ "id": note })),
+        calls("collections_create", &first),
+        calls("collections_create", &second),
+        says("It waits."),
+    ];
+    let (run, _) = ask(&ws, "Track them", json!({}), &answers)?;
+    let actions = run["actions"].as_array().cloned().unwrap_or_default();
+    let waits = actions.iter().find(|a| a["status"] == "proposed");
+    let waits = waits
+        .and_then(|a| a["id"].as_str())
+        .ok_or("nothing waits")?;
+    ws.post(&format!("/ai/actions/{waits}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    let id = ws.get("/collections")?.at("/0/id").clone();
+    let id = id.as_str().ok_or("no id")?;
+    ws.patch(
+        &format!("/collections/{id}"),
+        json!({ "remove": ["back_by"] }),
+    )?
+    .ok()?;
+    let add = json!({ "collection": format!(" {id}"), "records": [["Zanzibar Three"]] });
+    for _ in 0..2 {
+        let answers = [calls("collections_change", &add), says("Done.")];
+        ask(&ws, "Add it", json!({}), &answers)?;
+    }
+    later(env, &ws)?;
+    keys::encrypt(env, &ws, id, "records")?;
+    match kept(env, "Zanzibar")? {
+        0 => Ok(()),
+        n => Err(format!("{n} readable copies are left")),
+    }
 }

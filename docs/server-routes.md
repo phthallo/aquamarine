@@ -863,7 +863,8 @@ The tools `collections_create` and `collections_change` call the same functions
 a saved one, or its Undo, is done by the job `CollectionChangedJob`. Cases:
 `collections/made-from-one-sentence`, `collections/agent-after-outside-text`,
 `collections/agent-removes-values`, `collections/agent-where-notes-are-sealed`,
-`collections/agent-undo-keeps-values`.
+`collections/agent-undo-keeps-values`,
+`collections/agent-copies-encrypted`.
 
 - [x] GET /api/v1/collections
 - [x] POST /api/v1/collections (`name`, `singular`, `icon`, `fields`: 1 to 30 of `{ name, type, due }`, the first a text that names the record; `records`: up to 100 lists of values in the order of the fields)

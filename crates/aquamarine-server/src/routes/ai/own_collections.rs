@@ -464,9 +464,12 @@ pub(super) async fn trial(
     }
     args.remove(COLUMNS);
     if name == CHANGE {
+        let id = collection_id(args);
         // Held until the caller's transaction ends, so that nobody gives a
         // field its first value between this and a save in that transaction.
-        found(conn, ws.account_id, &collection_id(args)).await?;
+        found(conn, ws.account_id, &id).await?;
+        // As `of_collection` finds it again.
+        args.insert("collection".into(), json!(id));
     }
     let done = tried(conn, ws, user, (name, args)).await?;
     if !done.changed {
@@ -921,10 +924,17 @@ impl Back<'_> {
 }
 
 /// SQL for whether the change `a` is one of these tools' to the collection
-/// `id`, a parameter.
+/// `id`, a parameter, or a create that the one which made it took the place of,
+/// with the same records.
 pub(crate) fn of_collection(id: &str) -> String {
     format!(
         "(a.tool = '{CHANGE}' AND replace(a.arguments ->> 'collection', '_', '-') = {id} \
-         OR a.tool = '{CREATE}' AND (a.result ->> 'id' = {id} OR a.undo ->> 'id' = {id}))"
+         OR a.tool = '{CREATE}' AND (a.result ->> 'id' = {id} OR a.undo ->> 'id' = {id} \
+         OR a.status IN ('rejected', 'replaced', 'failed') AND EXISTS (SELECT 1 FROM ai_runs ar \
+         JOIN ai_runs mr ON mr.conversation_id = ar.conversation_id \
+         JOIN ai_actions m ON m.ai_run_id = mr.id WHERE ar.id = a.ai_run_id \
+         AND m.account_id = a.account_id AND m.tool = '{CREATE}' AND m.result ->> 'id' = {id} \
+         AND (a.status <> 'rejected' \
+         OR lower(a.arguments ->> 'name') = lower(m.arguments ->> 'name')))))"
     )
 }

@@ -1327,14 +1327,17 @@ async fn redact_ai_history(
     .await?;
     if install.own() {
         sqlx::query(&format!(
-            "UPDATE ai_runs SET {REMOVED} WHERE account_id = $1 AND id IN (SELECT a.ai_run_id \
-             FROM ai_actions a WHERE a.account_id = $1 AND a.arguments ? 'records' AND {})",
+            "UPDATE ai_runs SET {REMOVED} WHERE account_id = $1 AND (id IN (SELECT a.ai_run_id \
+             FROM ai_actions a WHERE a.account_id = $1 AND {}) \
+             OR transcript::text LIKE $5 AND transcript::text LIKE '%collections\\_c%')",
             ai::own_collections::of_collection("$4")
         ))
         .bind(account)
         .bind(removed(&install.name))
         .bind(time::now())
         .bind(&install.extension_id)
+        // A call that was refused, or changed nothing, is in no change.
+        .bind(format!("%{}%", install.extension_id.replace('-', "_")))
         .execute(&mut *tx)
         .await?;
         // The fields that they made or change stay readable, as the
