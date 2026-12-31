@@ -124,7 +124,7 @@ pub struct Facts {
     pub events: Vec<Event>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Dates,
@@ -134,14 +134,14 @@ pub enum Kind {
 
 /// Something that an answer makes. In a reply's, `title` is empty: it is what
 /// the member typed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Make {
     Task {
         title: String,
         due_on: Option<NaiveDate>,
         /// `HH:MM` on that day; none for only the day.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         time: Option<String>,
         project_id: Option<String>,
         tag: Option<String>,
@@ -172,61 +172,61 @@ pub enum Make {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Answer {
     pub label: String,
     /// Where the app has it from, under a tick.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// Whether its tick is on.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub on: bool,
     pub make: Vec<Make>,
     /// What the app says once it is made. Empty under a tick.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub done: String,
 }
 
 /// What a card shows and does.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
     pub title: String,
     /// The project, person or extension it belongs to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
     pub why: String,
     /// The reason in the list of cards.
     pub row: String,
     /// The day it is about, by which the cards are ordered.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<NaiveDate>,
     /// The icon: `people`, `study`, `goal` or `date`.
     pub mark: String,
     pub answers: Vec<Answer>,
     /// Whether the answers are ticks, taken together.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ticks: bool,
     pub reply: Make,
     /// Whether a model worded it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ai: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Moment {
     pub key: String,
     pub kind: Kind,
     /// The last day it is asked on.
     pub until: NaiveDate,
     /// Not asked once the moment with this key was answered or dismissed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
     /// What this person is called. A note that names them and is [`touchy`]
     /// means that they are not asked about.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,
     /// What a notification says, for a birthday on its day.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tell: Option<String>,
     pub card: Card,
 }
@@ -1284,7 +1284,7 @@ fn later(day: NaiveDate, by: i64) -> NaiveDate {
 
 /// The day a birthday, `YYYY-MM-DD` or `--MM-DD`, comes next: today or later.
 /// 29 February is 1 March in a year without one, as in People.
-pub fn next(birthday: &str, today: NaiveDate) -> Option<NaiveDate> {
+fn next(birthday: &str, today: NaiveDate) -> Option<NaiveDate> {
     let day = birthday.strip_prefix("--").or_else(|| birthday.get(5..))?;
     let (month, day) = day.split_once('-')?;
     let (month, day): (u32, u32) = (month.parse().ok()?, day.parse().ok()?);
