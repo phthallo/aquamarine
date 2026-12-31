@@ -22,6 +22,7 @@ import { Groups } from "./parts/groups";
 import { BoardCard, ItemCard, type CardLook } from "./parts/item_card";
 import type { LoadPicture } from "./parts/picture";
 import { valueOf, type Layout, type SavedView, type ViewField, type ViewItem, type ViewKind } from "./types";
+import "../../styles/later/views_screen.css";
 
 // One saved view drawn as its kind over its source's items. The board and
 // calendar use the task views' classes (`.vboard`, `.vcol`, `.vcard`,

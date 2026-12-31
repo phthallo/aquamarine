@@ -58,18 +58,9 @@
 .plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .plan-count { flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .plan-count .link svg { vertical-align: -1px; }
-.left-for-later { font-size: var(--text-sm); }
-.left-for-later ul { list-style: none; margin: 0; padding: 0; }
-.left-for-later li { padding: 2px 0; overflow-wrap: anywhere; }
-.left-for-later .why { color: var(--ink-3); }
 /* The Autoplan sheet's fold (autoplan.tsx LeftForLater): quiet text under a
    line, the rows indented under its label. */
 .autoplan-sheet > .left-for-later { border-top: 1px solid var(--line); padding-top: 10px; }
-.left-for-later .lfl-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; border: 0; background: none; padding: 0; font: inherit; color: var(--ink-2); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .left-for-later .lfl-toggle:hover { color: var(--ink); } }
-.left-for-later .lfl-toggle .chev { transition: transform var(--t-state) var(--ease-out); }
-.left-for-later .lfl-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
-.left-for-later .lfl-toggle ~ :is(p, ul) { padding-left: 20px; }
 .autoplan-sheet .left-for-later ul { max-height: 40vh; }
 .autoplan-sheet .form-actions { flex-wrap: wrap; margin-top: 4px; }
 
@@ -171,28 +162,6 @@
 .routine-editor .steps { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .routine-editor .step { display: grid; grid-template-columns: 52px 1fr 76px auto auto auto auto; gap: 6px; align-items: center; width: 100%; }
 .routine-editor .step .check { white-space: nowrap; }
-.vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Lists in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
-   Today and Lists): each task is its checkbox, title and day. Not in the
-   phone layout, as for Today above. */
-@media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
-@container pane (width < 341px) {
-  .page.lists-page .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
-  /* The day stays beside the title while the title keeps 60% of the row, and wraps under it after. */
-  .page.lists-page .vcard .vtitle { flex: 1 0 60%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .page.lists-page .vcard .vbody > .vmeta, .page.lists-page .vcard .vbody > .vextra { display: none; }
-  .page.lists-page .vcard .vbody > .task-source { flex: 1 0 100%; }
-  /* The Undo in .vextra is hidden, so the row needs no room for it. */
-  .page.lists-page .view-list .vlist .vcard:has(.ai-change.applied) { padding-right: 2px; }
-  .page.lists-page .vcard .vbody > .draft-error { flex-basis: 100%; }
-  .page.lists-page .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
-  /* One line: the header's New task is the action. */
-  .page.lists-page .empty-state :is(.empty-state-art, .empty-state-text > :not(.empty-state-title)) { display: none; }
-  @media (pointer: coarse) {
-    .page.lists-page > header .actions button { min-width: 44px; }
-  }
-}
-}
 
 /* Tag screen */
 .tag-edit { margin-bottom: 4px; }
