@@ -24,6 +24,7 @@ import { refreshNeeds } from "../../needs";
 import { handwritingOn, saveHandwriting } from "../../ink/setting";
 import { aboutCost, NOT_ALL_REPORTED } from "../../agents";
 import { fitText } from "~/lib/fit_text";
+import { longDay } from "../../long_day";
 import { checkFields } from "~/ui/check_fields";
 
 const FactsPart = lazy(() => import("../facts_part"));
@@ -108,13 +109,13 @@ export function AiSettingsPanel(props: { store: Store }) {
             <Suspense><FactsPart store={props.store} of="me" /></Suspense>
           </Row>
           <Suspense><Corrections store={props.store} /></Suspense>
-          <QuestionsAboutYou store={props.store} enabled={s().ai_enabled} />
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="memory_tidy" requests={2} sends="Sends lines of your notes and facts from them to your model. "
             title="Sends lines of your Memory note and of your newer notes, and facts from your notes about you, people and projects, to your model, and suggests what to change." />
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="note_conflicts"
             title="Sends lines of your notes that may contradict each other to your model, and suggests what to change. Also asks about old instructions that a newer note contradicts." />
           <NightlyLook store={props.store} enabled={s().ai_enabled} name="fact_look" estimate />
         </div>
+        <AsksAbout store={props.store} enabled={s().ai_enabled} />
         <div class="group">
           <h2>While writing</h2>
           <p class="group-hint">Saved on this device.</p>
@@ -246,16 +247,41 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
   );
 }
 
-// The server can't tell what encrypted notes say already, so it asks nothing
-// there.
-function QuestionsAboutYou(props: { store: Store; enabled: boolean }) {
+// What Needs you asks by itself (routes/asks.rs), with a switch for each kind.
+// Two dismissals pause a kind. Its switch then shows off, and turning it on ends
+// the pause.
+function AsksAbout(props: { store: Store; enabled: boolean }) {
   const store = useStore(props.store);
+  // The server can't tell what encrypted notes say already, so it asks nothing
+  // about the member there.
   const [sealed] = createResource(() => notesSealed(props.store));
-  const { key, label } = prefField("questions_about_me");
+  const [paused, { mutate }] = createResource(() => props.store.api.get<{ paused: Record<string, string> }>("/asks").then((a) => a.paused, () => ({} as Record<string, string>)));
+  const kind = (name: string, pref: string, hint: string | null, usable = () => true) => {
+    const { key, label } = prefField(pref);
+    const until = () => (store().preferences[key] !== false && usable() && paused.state === "ready" ? paused()[name] : undefined);
+    const toggle = (on: boolean) => attempt(async () => {
+      if (on && until()) {
+        await props.store.api.delete<null>(`/asks/pauses/${name}`);
+        mutate((all) => ({ ...all, [name]: "" }));
+      }
+      if (on !== (store().preferences[key] !== false)) await props.store.updatePreferences({ [key]: on });
+      void refreshNeeds(props.store);
+    });
+    return (
+      <SwitchRow id={`pref-${key}`} label={label} disabled={!usable()} checked={usable() && store().preferences[key] !== false && !until()}
+        title={name === "you" && !props.enabled ? NEEDS_AI : undefined} onChange={toggle}
+        hint={until() ? `Paused until ${longDay(props.store, until()!)}, after 2 dismissals` : name === "you" && sealed() ? "Off because your notes are encrypted." : hint} />
+    );
+  };
   return (
-    <SwitchRow id={`pref-${key}`} label={label} disabled={!props.enabled || sealed() !== false} checked={props.enabled && sealed() === false && store().preferences[key] !== false}
-      title={props.enabled ? undefined : NEEDS_AI} hint={sealed() ? "Off because your notes are encrypted." : null}
-      onChange={(on) => attempt(() => props.store.updatePreferences({ [key]: on }))} />
+    <div class="group">
+      <h2>Aquamarine asks about</h2>
+      <p class="group-hint">At most two cards a day and six a week in Needs you.</p>
+      {kind("dates", "asks_dates", "Terms, exams, birthdays, holidays, trips and renewals")}
+      {kind("people", "asks_people", "When you haven’t talked to someone close or worked on a goal for a while")}
+      {kind("periods", "asks_periods", null)}
+      {kind("you", "questions_about_me", null, () => props.enabled && sealed() === false)}
+    </div>
   );
 }
 
