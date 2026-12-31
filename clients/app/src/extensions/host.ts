@@ -2204,6 +2204,16 @@ export class ExtensionHost extends EventTarget {
     return Object.fromEntries(Object.entries(properties).flatMap(([name, field]) => (field.maxItems ? [[name, field.maxItems]] : [])));
   }
 
+  // Whether a record that a merge hides has the file. It keeps it, as Undo
+  // shows the record again.
+  private async hiddenHolds(ext: Running, fileId: string) {
+    const name = ext.manifest.id;
+    if (!mergedPairs().length || !ext.manifest.collections[name]) return false;
+    const keys = keysFor(this.store);
+    const hidden = (await keys.readAll(ext.api, name, name, true)).filter((row) => isHidden(row.id));
+    return (await keys.openAll(hidden)).some((row) => JSON.stringify(row.data ?? {}).includes(fileId));
+  }
+
   // The collections running extensions declare, for saved views
   // (views/generic/sources.ts): each with its schema and the field its
   // reference claim titles records by, when it has one. `listing` is null
@@ -3485,7 +3495,9 @@ const HANDLERS: Record<string, Handler> = {
   },
   async "files.delete"(ext, [handle]) {
     if (ATTACHMENT_HANDLE.test(String(handle))) throw new Error("files.delete keeps workspace files, since a note may show them");
-    await ext.api.delete(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
+    const { fileId } = fileHandle(handle);
+    if (await this.hiddenHolds(ext, fileId)) return;
+    await ext.api.delete(`${filesPath(ext)}/${fileId}`);
     forgetImage(ext.manifest.id, handle);
   },
   // The answer keeps `untrusted: true`: what a page says is never an

@@ -90,6 +90,7 @@ The kept record changes like this:
 - A list gets the items it lacks. Case and spacing don't count for other names, nor case for an email address or a GitHub name, nor a label.
 - A field that both have keeps its value. The other value stays on the hidden record, and so does the hidden record's name. The app can ask for the other value instead (`take`), and always asks for the name to be added to the other names. A value of the kept record that was replaced this way is then only in what Undo needs, and a value that stays on the hidden record is in the workspace export. No screen shows either.
 - A link from the hidden record to the kept one is not copied.
+- A file of the hidden record, such as a photo, is kept when an extension deletes it from the kept one.
 - It gets the tags of both.
 - If the hidden record holds text from outside, such as a public form's answers, the kept one is marked as holding it too.
 
