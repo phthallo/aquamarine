@@ -3,8 +3,14 @@
 // Loaded on the first request for a record.
 import { search, type StoredRecord } from "../collection_keys";
 import { isClosed } from "../task_status";
-import type { CalendarEvent, Task } from "../types";
-import { OWN_RECORDS } from "../extensions/own";
+import type { CalendarEvent, SearchRecord, Task } from "../types";
+import { OWN_RECORDS, ownManifest } from "../extensions/own";
+import { otherNamesOf } from "../other_names";
+import { updatedSince, type SearchFilters } from "../search_filters";
+import { byMatch, byRecent, holdsWords } from "../store/shared";
+import { references as people } from "../../../../community/people/manifest.json";
+import { references as recipes } from "../../../../community/recipes/manifest.json";
+import { references as study } from "../../../../community/study/manifest.json";
 import { LENT_BOOKS } from "./collections";
 import { addDays, at, ymd } from "./starter";
 import { MARINE_ECOLOGY, MIDTERMS, SESSIONS } from "./study_seed";
@@ -160,4 +166,32 @@ export function answerRecords(records: StoredRecord[], { method, extension, coll
     row.updated_at = stamp;
   }
   return { status: 200, body: row };
+}
+
+// The collections that a search reads, in the server's order: by extension.
+const SEARCHED = [...ownManifest(LENT_BOOKS).references.map((r) => ({ ...r, extension: LENT_BOOKS.id })),
+  ...people.map((r) => ({ ...r, extension: "people" })), ...recipes.map((r) => ({ ...r, extension: "recipes" })), ...study.map((r) => ({ ...r, extension: "study" }))];
+
+// `GET /search`'s records, as views.rs `matching_records` finds them: by title
+// and other names in the 500 newest of each collection, best match first, at
+// most 20. A filter other than "updated" leaves them out.
+export function foundRecords(records: StoredRecord[], params: URLSearchParams): SearchRecord[] {
+  const query = (params.get("q") ?? "").trim().toLowerCase();
+  if (!query || ["kind", "tag", "not_tag", "status", "archived"].some((name) => params.has(name))) return [];
+  const updated = params.get("updated") as SearchFilters["updated"] | null;
+  const since = updated ? updatedSince(updated) : 0;
+  const names = (r: StoredRecord) => otherNamesOf(r.data).join("\n");
+  const others = new Map<string, string>();
+  const found = SEARCHED.flatMap(({ extension, collection, title: field, view }) => records
+    .filter((r) => r.extension_id === extension && r.collection === collection && Date.parse(r.updated_at) >= since)
+    .sort(byRecent)
+    .slice(0, 500)
+    .flatMap((r) => {
+      const title = r.data?.[field];
+      if (typeof title !== "string" || !holdsWords(query, title, names(r))) return [];
+      others.set(r.id, names(r));
+      const { data: _data, ...row } = r;
+      return [{ ...row, title, view } as SearchRecord];
+    }));
+  return byMatch(query, found, (r) => [r.title, others.get(r.id)], () => 0).slice(0, 20);
 }
