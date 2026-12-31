@@ -127,7 +127,7 @@ ${E}[data-theme] {
   /* As tall as the 56 px icon buttons, so the tab strip and the Notes
      panel's action row end on one line. */
   --bar: 56px; --head: 48px; --foot: 48px;
-  --text-2xs: 15px; --text-xs: 15px; --text-sm: 16px; --text-base: 17px; --text-md: 17px; --text-lg: 18px; --text-xl: 18px; --text-line: 25px; --note-text: 17px; --note-h2: 20px;
+  --text-2xs: calc(15px * var(--text-scale)); --text-xs: calc(15px * var(--text-scale)); --text-sm: calc(16px * var(--text-scale)); --text-base: calc(17px * var(--text-scale)); --text-md: calc(17px * var(--text-scale)); --text-lg: calc(18px * var(--text-scale)); --text-xl: calc(18px * var(--text-scale)); --text-line: calc(25px * var(--text-scale)); --note-text: calc(17px * var(--text-scale)); --note-h2: calc(20px * var(--text-scale));
   color-scheme: light;
 }
 ${E} :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: #000000; --c-dark: #000000; --c-ink: #000000; }

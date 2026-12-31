@@ -30,6 +30,7 @@ import { isClosed } from "../task_status";
 import { atLeast, COARSE, rowsThatFit, useBox, useMedia } from "~/ui/responsive";
 import { monthLayout } from "./month_fit";
 import { einkOn, onDisplayChange } from "../eink";
+import { textScale } from "../text_size";
 import "../styles/later/pane_widgets.css";
 
 const CalendarView = lazy(() => import("./calendar").then((m) => ({ default: m.CalendarView })));
@@ -320,9 +321,10 @@ function MonthCalendar(props: WidgetProps) {
   const coarse = useMedia(COARSE);
   // E-ink text is larger (eink.ts).
   const lineHeight = () => (einkOn() ? 20 : 16);
-  const [line, setLine] = createSignal(lineHeight());
-  onCleanup(onDisplayChange(() => setLine(lineHeight())));
-  const layout = createMemo(() => monthLayout({ ...room(), line: line(), weeks: cells().length / 7, items: coming().length, full: props.size() === "full", touch: coarse() }));
+  const [usual, setUsual] = createSignal(lineHeight());
+  onCleanup(onDisplayChange(() => setUsual(lineHeight())));
+  const line = () => usual() * textScale();
+  const layout = createMemo(() => monthLayout({ ...room(), line: line(), weeks: cells().length / 7, items: coming().length, full: props.size() === "full", touch: coarse(), scale: textScale() }));
   const oneWeek = () => layout().shape !== "month";
   // The week holding today in this month, else the month's first week.
   const week = () => {
@@ -613,7 +615,7 @@ export function ProjectsWidget(props: WidgetProps) {
     });
     if (!box().height) return { columns, lines: needs.map(() => 3) };
     const lines = needs.map(() => 0);
-    let left = Math.floor((box().height - BODY_PAD - needs.length * (coarse() ? 46 : ROW + 2)) / (coarse() ? 44 : 23));
+    let left = Math.floor((box().height - BODY_PAD - needs.length * (coarse() ? 46 : ROW * textScale() + 2)) / (coarse() ? 44 : 23 * textScale()));
     while (left > 0 && lines.some((n, row) => n < needs[row])) {
       for (let row = 0; row < lines.length && left > 0; row++) {
         if (lines[row] < needs[row]) { lines[row]++; left--; }
@@ -663,7 +665,7 @@ export function RecentWidget(props: WidgetProps) {
   const [root, setRoot] = createSignal<HTMLDivElement>();
   const box = useBox(root);
   const columns = () => (props.size() === "full" ? 2 : 1);
-  const pages = () => (store().openableList as Page[]).slice(0, columns() * rowsThatFit(box().height - BODY_PAD, ROW, 8));
+  const pages = () => (store().openableList as Page[]).slice(0, columns() * rowsThatFit(box().height - BODY_PAD, ROW * textScale(), 8));
   return (
     <WidgetBody class="recent-list" ref={setRoot}>
       <OpenButton head={props.head} label="Open notes" onOpen={() => props.nav.open("pages")} />

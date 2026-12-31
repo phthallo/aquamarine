@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { applyTheme, LOOK_KEYS } from "../theme";
+import { setTextScale } from "../text_size";
 import { onDisplayChange } from "../eink";
 import { Circle, FileText, Folder, Link, NotebookPen, Repeat, Search, Settings, Timer } from "lucide-solid";
 import "../styles/launcher.css";
@@ -128,8 +129,8 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
   // As in App: the theme sheets are rewritten only when the look changes.
   const [display, setDisplay] = createSignal(0);
   onCleanup(onDisplayChange(() => setDisplay((n) => n + 1)));
-  const look = createMemo(() => JSON.stringify([...LOOK_KEYS.map((k) => store().preferences[k]), store().preferences.theme_tokens, store().preferences.theme_style, store().preferences.custom_css, display()]));
-  createEffect(on(look, () => applyTheme(document, props.store.preferences)));
+  const look = createMemo(() => JSON.stringify([...LOOK_KEYS.map((k) => store().preferences[k]), store().preferences.text_size, store().preferences.theme_tokens, store().preferences.theme_style, store().preferences.custom_css, display()]));
+  createEffect(on(look, () => { setTextScale(props.store.preferences.text_size); applyTheme(document, props.store.preferences); }));
   const [tab, setTab] = createSignal<LauncherTab>(props.tab ?? "search");
   // The tab the person last picked, for a show that asks for none. Being
   // opened on Write doesn't change it, so the search key still opens Search.

@@ -153,7 +153,7 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview-bar-title { padding: 4px 8px; overflow-wrap: anywhere; pointer-events: auto; cursor: pointer; }
 /* A title beside its bar can wrap. The bar keeps its height, level with the
    first line. */
-.gview-bar.beside { align-self: start; height: 32px; }
+.gview-bar.beside { align-self: start; height: calc(32px * var(--text-scale)); }
 .gview-bar-title.beside { justify-self: start; padding-block: calc((var(--span-bar, 32px) - 1.5em) / 2); line-height: 1.5; }
 .gview-bar-title.beside:first-child { justify-self: end; }
 .gview-span:hover .gview-bar { background: color-mix(in srgb, var(--ink) 6%, var(--surface-2)); }

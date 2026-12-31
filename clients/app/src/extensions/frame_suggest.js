@@ -12,7 +12,7 @@
 var ROW_TOKENS = [
   "--accent", "--accent-ink", "--accent-text", "--background", "--bg", "--btn-h", "--btn-h-sm", "--btn-pad", "--btn-pad-sm", "--btn-text", "--btn-text-sm", "--btn-weight",
   "--ease-out", "--check-size", "--focus", "--font", "--font-sans", "--ink", "--ink-2", "--ink-3", "--key", "--key-pressed", "--key-pressed-ink", "--line",
-  "--input", "--line-strong", "--primary", "--radius", "--radius-key", "--radius-lg", "--radius-sm", "--state-hover", "--surface", "--t-state", "--text-base", "--text-md", "--text-sm"
+  "--input", "--line-strong", "--primary", "--radius", "--radius-key", "--radius-lg", "--radius-sm", "--state-hover", "--surface", "--t-state", "--text-base", "--text-md", "--text-scale", "--text-sm"
 ];
 
 // The element of a node of app_parts.ts, also in the app itself. `pressed` gets

@@ -155,7 +155,7 @@
 /* A value holding a link is 44px tall on touch, so the ones beside it are too. */
 @media (pointer: coarse) { .ext-facts-list:has(> dd > :is(.ext-link, .ext-ref, a, button)) > dd { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.3em; min-height: 44px; } }
 .ext-inline { display: inline-flex; align-items: center; gap: 6px; }
-.ext-inline input[type="number"] { width: 72px; min-height: 28px; }
+.ext-inline input[type="number"] { width: calc(72px * var(--text-scale)); min-height: 28px; }
 .ext-pre { white-space: pre-wrap; margin: 0; max-width: 65ch; }
 .ext-quote { margin: 0 0 4px; font-size: var(--text-lg); line-height: 1.5; max-width: 65ch; }
 /* A tint that groups one thing, such as a step being edited or a card
@@ -234,7 +234,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-photo-field { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
 .ext-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .ext-field.ext-inline-field { flex-direction: row; align-items: center; gap: 8px; font-size: var(--text-base); color: var(--ink); }
-.ext-inline-field input[type="number"] { width: 80px; }
+.ext-inline-field input[type="number"] { width: calc(80px * var(--text-scale)); }
 .ext-field abbr { text-decoration: none; color: var(--danger); }
 /* Chrome draws a date field 1px taller than a text field. */
 .ext-field input:is([type="date"], [type="time"], [type="datetime-local"]) { box-sizing: border-box; height: var(--btn-h); }
@@ -389,7 +389,7 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-tag-input:focus-within { background: var(--field-fill-on); }
 .ext-tag-input .ext-chips { margin: 0; }
 .ext-tag-input .ext-chips > li { display: inline-flex; align-items: center; gap: 2px; padding-right: 2px; color: var(--ink); }
-.ext-tag-input > input { flex: 1 1 120px; min-width: 0; border: 0; outline: 0; height: 30px; min-height: 0; padding: 0 4px; background: none; box-shadow: none; }
+.ext-tag-input > input { flex: 1 1 120px; min-width: 0; border: 0; outline: 0; height: calc(30px * var(--text-scale)); min-height: 0; padding: 0 4px; background: none; box-shadow: none; }
 .ext-chip-remove { border: 0; background: none; padding: 0 4px; font: inherit; line-height: 1; color: var(--ink-3); cursor: pointer; border-radius: 50%; }
 @media (hover: hover) and (pointer: fine) { .ext-chip-remove:hover { color: var(--ink); background: var(--state-hover); } }
 .ext-chart { position: relative; margin: 0 0 16px; min-width: 0; }

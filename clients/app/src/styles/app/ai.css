@@ -170,18 +170,18 @@ p.wait-reason { margin: 0; }
 /* The field and the hidden copy of its text share one grid cell, so the
    field is as wide as the title and wraps it at max-width. */
 .ai-title { display: inline-grid; min-width: 4ch; max-width: 100%; margin-left: -4px; }
-.ai-title > textarea, .ai-title::after { grid-area: 1 / 1; min-width: 0; padding: 0 4px; border: 1px solid transparent; font: inherit; line-height: 22px; white-space: pre-wrap; overflow-wrap: break-word; }
+.ai-title > textarea, .ai-title::after { grid-area: 1 / 1; min-width: 0; padding: 0 4px; border: 1px solid transparent; font: inherit; line-height: calc(22px * var(--text-scale)); white-space: pre-wrap; overflow-wrap: break-word; }
 .ai-title::after { content: attr(data-value) " "; visibility: hidden; }
 /* As application.css sizes the field on narrow screens. */
-@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-title::after { font-size: 16px; } }
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-title::after { font-size: calc(16px * var(--text-scale)); } }
 .ai-title > textarea { width: 100%; height: 100%; min-height: 24px; margin: 0; overflow: hidden; resize: none; border-radius: var(--radius-sm); background: none; color: var(--ink); }
 .ai-title > textarea:focus { background: var(--field-fill-on); }
 @media (hover: hover) and (pointer: fine) { .ai-title > textarea:hover:not(:focus) { background: var(--state-hover); } }
-.ai-due { flex: none; height: 22px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-2); font: inherit; font-size: var(--text-xs); cursor: pointer; }
-span.ai-due { cursor: default; line-height: 22px; }
+.ai-due { flex: none; height: calc(22px * var(--text-scale)); padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-2); font: inherit; font-size: var(--text-xs); cursor: pointer; }
+span.ai-due { cursor: default; line-height: calc(22px * var(--text-scale)); }
 .ai-due.empty { background: none; color: var(--ink-3); text-decoration: underline dotted; text-underline-offset: 3px; }
 @media (hover: hover) and (pointer: fine) { .ai-due:hover { color: var(--ink); } }
-.ai-date { height: 24px; font: inherit; font-size: var(--text-xs); }
+.ai-date { height: calc(24px * var(--text-scale)); font: inherit; font-size: var(--text-xs); }
 
 /* The AI's answer above the composer (screens/ai_answer.tsx). */
 .ai-convo { font-size: var(--text-sm); color: var(--ink); }

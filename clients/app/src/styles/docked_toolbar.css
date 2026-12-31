@@ -4,7 +4,7 @@
 .format-menu.docked { left: 0; right: 0; bottom: max(var(--kb-inset), var(--bnav-h, 0px), var(--safe-bottom)); gap: 0; padding: 0 var(--safe-right) 0 var(--safe-left); border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--surface); box-shadow: none; }
 .format-menu.docked > * { flex: none; }
 .format-menu.docked > .link-form { flex: 1 1 auto; padding: 4px 8px; }
-.format-menu.docked .link-form input { flex: 1; width: auto; min-width: 0; font-size: 16px; }
+.format-menu.docked .link-form input { flex: 1; width: auto; min-width: 0; font-size: calc(16px * var(--text-scale)); }
 .format-menu.docked .format-row { flex: 1 1 auto; display: flex; align-items: center; gap: 2px; min-width: 0; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .format-menu.docked button { flex: none; min-width: 44px; height: 44px; }
 .format-menu.docked button[aria-expanded="true"] { background: var(--surface-2); color: var(--ink); }

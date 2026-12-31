@@ -1,6 +1,8 @@
 // How the Calendar widget draws a month in the room its tile leaves, so the
 // month always fits the tile and only the list of coming items scrolls.
 
+import { textScale } from "../text_size";
+
 interface MonthRoom {
   // The room under the month's name, in pixels. 0 × 0 before it is measured.
   width: number;
@@ -50,7 +52,14 @@ const FULL_WEEKDAYS = 25;
 const FULL_DAY = 33;
 const FULL_GAP = 1;
 
-export function monthLayout({ width, height, weeks, items, full, touch, line }: MonthRoom): MonthLayout {
+// `scale` is how much larger than usual the text is (text_size.ts): the month is
+// laid out in a room that much smaller, then drawn that much larger.
+export function monthLayout({ scale = 1, ...room }: MonthRoom & { scale?: number }): MonthLayout {
+  const layout = fitMonth({ ...room, width: room.width / scale, height: room.height / scale, line: room.line / scale });
+  return { ...layout, row: Math.floor(layout.row * scale), number: Math.floor(layout.number * scale) };
+}
+
+function fitMonth({ width, height, weeks, items, full, touch, line }: MonthRoom): MonthLayout {
   if (!width || !height) return { shape: "month", row: 40, number: NUMBER, gap: 2, weekdays: true, dots: true, small: false, agenda: "none", lines: full ? 4 : 0 };
   if (full) {
     const row = Math.floor((height - FULL_WEEKDAYS - (weeks - 1)) / weeks);
@@ -88,5 +97,5 @@ export function monthLayout({ width, height, weeks, items, full, touch, line }: 
 // widgets) can be read in a widget's box: a day wide enough for a title, and
 // tall enough for its number and one card. A smaller tile lists the days.
 export function fitsMonthOfCards(box: { width: number; height: number }) {
-  return !box.height || (box.width >= 560 && box.height >= 330);
+  return !box.height || (box.width >= 560 * textScale() && box.height >= 330 * textScale());
 }

@@ -20,7 +20,7 @@
 .card-tick > .uc-tick { appearance: none; display: grid; place-content: center; margin-top: 2px; border: 1.5px solid var(--line-strong); border-radius: 4px; background: var(--bg); }
 .card-tick > .uc-tick:checked::after { content: ""; width: 8px; height: 4px; border: solid var(--ink-2); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
 @media (forced-colors: active) { .card-tick > .uc-tick { appearance: auto; } }
-.card-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; line-height: 20px; color: var(--ink-2); overflow-wrap: anywhere; }
+.card-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; line-height: calc(20px * var(--text-scale)); color: var(--ink-2); overflow-wrap: anywhere; }
 .card-text p { margin: 0; }
 .card-text > .card-main { color: var(--ink); font-weight: 600; }
 .card-row[data-gone] :is(.card-text, .card-main) { color: var(--ink-3); }

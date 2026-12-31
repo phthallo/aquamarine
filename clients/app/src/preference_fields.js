@@ -20,6 +20,7 @@ export const PREFERENCE_GROUPS = [
       { key: "accent", label: "Accent", type: "accent", options: ACCENTS },
       { key: "font", label: "Font", type: "segment", options: [["sans", "Sans"], ["serif", "Serif"], ["mono", "Mono"]] },
       { key: "density", label: "Density", type: "segment", options: [["comfortable", "Comfortable"], ["compact", "Compact"]] },
+      { key: "text_size", label: "Text size", type: "segment", options: [["default", "Default"], ["large", "Large"], ["larger", "Larger"]] },
       { key: "panels", label: "Panels", type: "segment", options: [["rounded", "Separate"], ["flush", "Joined"]] },
       { key: "tabs", label: "Tabs", type: "segment", options: [["text", "Text"], ["tiles", "Tiles"]] },
       { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["calendar", "Calendar"], ["tasks", "Lists"], ["pages", "Notes"], ["routines", "Routines"]] },
