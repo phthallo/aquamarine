@@ -70,7 +70,7 @@ pub(super) const UNTIL: &str = until!();
 
 /// `end_reason` also says why a claim counts as over that no one could end yet,
 /// because someone else had it locked (`end_project_claims`, `member_left`).
-const COLUMNS: &str = concat!(
+pub(super) const COLUMNS: &str = concat!(
     "id, task_id, project_id, holder_id, holder_name, client, session, \
      expires_at AS reported_until, ",
     until!(),
