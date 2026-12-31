@@ -5,6 +5,7 @@
 .channel-row { flex: none; }
 .channel-row > svg { flex: none; color: var(--ink-3); }
 .channel-row > .presence-dot { --dot-ring: transparent; }
+.channel-row > .count { flex: none; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 /* The list as a page of its own, on a phone or with the panel closed. */
 .channels-page > .channel-list { padding: 32px 24px; }
 .channels-page > .channel-list > h1 { margin: 0 0 12px; }
