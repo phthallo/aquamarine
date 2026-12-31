@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::executor::{self, Failure};
 use super::toolbox::{self, Tool, Toolbox, Wrong};
 use super::workspace::versions;
-use super::{actions, agent, clock_words, origins, servers, whats_new};
+use super::{actions, agent, clock_words, origins, own_collections, servers, whats_new};
 use crate::queue::boxed;
 use crate::routes::tasks::Ws;
 use crate::webhooks::Events;
@@ -342,7 +342,10 @@ fn in_words(name: &str) -> String {
 /// tools, reads too, of the member's own servers that are turned on and
 /// signed in.
 async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec<Tool>, ApiError> {
-    let own = toolbox::own_tools(conn, account).await?;
+    let mut own = toolbox::own_tools(conn, account).await?;
+    // Whether a change of a collection waits is told by what it would do, which
+    // a step doesn't look at.
+    own.retain(|tool| !own_collections::is(tool));
     let mut remote = toolbox::server_tools(conn, user, &own).await?;
     for tool in &mut remote {
         // The model's description starts with the server's name, which the

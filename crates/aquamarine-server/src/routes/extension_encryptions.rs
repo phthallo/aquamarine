@@ -1325,6 +1325,45 @@ async fn redact_ai_history(
     .bind(&told)
     .execute(&mut *tx)
     .await?;
+    if install.own() {
+        sqlx::query(&format!(
+            "UPDATE ai_runs SET {REMOVED} WHERE account_id = $1 AND (id IN (SELECT a.ai_run_id \
+             FROM ai_actions a WHERE a.account_id = $1 AND {}) \
+             OR transcript::text LIKE $5 AND transcript::text LIKE '%collections\\_c%')",
+            ai::own_collections::of_collection("$4")
+        ))
+        .bind(account)
+        .bind(removed(&install.name))
+        .bind(time::now())
+        .bind(&install.extension_id)
+        // A call that was refused, or changed nothing, is in no change.
+        .bind(format!("%{}%", install.extension_id.replace('-', "_")))
+        .execute(&mut *tx)
+        .await?;
+        // The fields that they made or change stay readable, as the
+        // collection's declaration is.
+        sqlx::query(&format!(
+            "UPDATE ai_actions a SET arguments = a.arguments - 'records' - 'why' \
+             WHERE a.account_id = $1 AND {}",
+            ai::own_collections::of_collection("$2")
+        ))
+        .bind(account)
+        .bind(&install.extension_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    // A collection that waits to be made is encrypted from the start now, and
+    // takes no records from the server.
+    if install.core() && collection == PAGES.table {
+        sqlx::query(
+            "UPDATE ai_actions SET arguments = arguments - 'records' - 'from' \
+             WHERE account_id = $1 AND tool = $2",
+        )
+        .bind(account)
+        .bind(ai::own_collections::CREATE)
+        .execute(&mut *tx)
+        .await?;
+    }
     // The rest were told of a record at the start and may not have used it.
     if let Some(told) = told {
         sqlx::query(&format!(

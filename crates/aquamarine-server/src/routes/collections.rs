@@ -16,11 +16,14 @@ use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use chrono_tz::Tz;
+
+use super::ai::existing_records;
 use super::extension_encryptions as encryptions;
 use super::extension_records::{self, Records};
 use super::extensions::{self, Install};
@@ -29,9 +32,9 @@ use crate::auth::{Controller, Ctx, Rule, reads_decrypted_notes};
 use crate::changes::{COLLECTION as CHANGED, Changes};
 use crate::params::{self, Params, Patch};
 use crate::public_form::form;
-use crate::queue::Failure;
+use crate::queue::{self, Failure, Job};
 use crate::webhooks::Events;
-use crate::{ApiError, AppState, at_rest, encryption, time};
+use crate::{ApiError, AppState, at_rest, encryption, jobs, time};
 
 pub struct CollectionsController;
 
@@ -128,8 +131,26 @@ async fn index(
     ))
 }
 
+/// Who makes or changes a collection, and where.
+#[derive(Clone, Copy)]
+pub(crate) struct By {
+    pub(crate) account: Uuid,
+    pub(crate) user: Uuid,
+    pub(crate) zone: Tz,
+}
+
+impl By {
+    fn of(ctx: &Ctx<CollectionsController>) -> Self {
+        Self {
+            account: ctx.account.id,
+            user: ctx.user.id,
+            zone: ctx.zone,
+        }
+    }
+}
+
 #[derive(Deserialize)]
-struct Field {
+pub(crate) struct Field {
     name: String,
     r#type: String,
     #[serde(default)]
@@ -137,24 +158,51 @@ struct Field {
 }
 
 #[derive(Deserialize)]
-struct Made {
-    name: String,
+pub(crate) struct Made {
+    pub(crate) name: String,
     singular: String,
     icon: Option<String>,
     fields: Vec<Field>,
     #[serde(default)]
     records: Vec<Vec<Value>>,
+    #[serde(skip)]
+    pub(crate) from_ai: FromAi,
 }
 
 #[derive(Deserialize)]
-struct Change {
-    field: String,
+pub(crate) struct Change {
+    pub(crate) field: String,
     name: Option<String>,
     r#type: Option<String>,
     due: Option<bool>,
     /// The field it comes after; null is right after the first.
     #[serde(default)]
-    after: Patch<String>,
+    pub(crate) after: Patch<String>,
+}
+
+/// What the AI's tools (`ai::own_collections`) ask beside what the API takes.
+#[derive(Default)]
+pub(crate) struct FromAi {
+    /// The field of each value of a record, where the change was proposed for
+    /// the fields as they were then.
+    pub(crate) columns: Option<Vec<Column>>,
+    /// Leaves out a record whose title the collection has already.
+    pub(crate) once: bool,
+    /// The records may hold text from outside the workspace.
+    pub(crate) outside: bool,
+}
+
+/// The field that one value of each record is for.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Column {
+    /// A field that was there. One that got another type or was removed since
+    /// is written to as by a device that doesn't know of it yet.
+    Id(String),
+    /// What this field is once the change gave it another type.
+    Now(String),
+    /// A field of this name, which the change adds.
+    Added(String),
 }
 
 /// What `PATCH /collections/:id` does, in the order of these fields but for
@@ -162,24 +210,26 @@ struct Change {
 /// of two devices at once both stay.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Ops {
+pub(crate) struct Ops {
     name: Option<String>,
     singular: Option<String>,
     icon: Option<String>,
-    remove: Vec<String>,
+    pub(crate) remove: Vec<String>,
     restore: Vec<String>,
-    change: Vec<Change>,
+    pub(crate) change: Vec<Change>,
     add: Vec<Field>,
-    records: Vec<Vec<Value>>,
+    pub(crate) records: Vec<Vec<Value>>,
     /// Changes nothing, and answers what would no longer be seen.
     dry: bool,
     sealed: Option<Converted>,
+    #[serde(skip)]
+    pub(crate) from_ai: FromAi,
 }
 
 /// The records of an end-to-end encrypted collection after a change of its
 /// fields' types, which only a device that has the key can make.
 #[derive(Deserialize)]
-struct Converted {
+pub(crate) struct Converted {
     key_version: i64,
     /// The field that the values of each changed one are in now, in the order
     /// that [`apply`] changes them.
@@ -198,15 +248,15 @@ struct ConvertedRecord {
 
 /// What a change of the fields takes out of sight.
 #[derive(Default)]
-struct Loses {
-    values: usize,
+pub(crate) struct Loses {
+    pub(crate) values: usize,
     /// The first three records with one.
     titles: Vec<String>,
 }
 
 /// Before anything that counts the workspace's own collections. Not `FOR
 /// UPDATE`, which would wait for every write that logs a change.
-async fn lock_count(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiError> {
+pub(crate) async fn lock_count(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiError> {
     sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE")
         .bind(account)
         .execute(&mut *conn)
@@ -274,55 +324,145 @@ async fn check(
 
 const VERSION: &str = "1.0.0";
 
+/// The records that a call added, and those it left out as the collection has
+/// one of that title: each its place in the call and the record there.
+#[derive(Default)]
+pub(crate) struct Added {
+    pub(crate) ids: Vec<Uuid>,
+    pub(crate) there: Vec<(usize, Uuid)>,
+}
+
+/// The problems with the records of one call that its answer names.
+const PROBLEMS: usize = 5;
+
+/// Adds all of `rows`, or none.
 async fn add_records(
     conn: &mut PgConnection,
-    ctx: &Ctx<CollectionsController>,
-    state: &AppState,
+    by: By,
     install: &Install,
     shape: &Shape,
     changes: &mut Changes,
-    rows: &[Vec<Value>],
-) -> Result<(), ApiError> {
+    (rows, from_ai): (&[Vec<Value>], &FromAi),
+) -> Result<Added, ApiError> {
+    let mut added = Added::default();
     if rows.is_empty() {
-        return Ok(());
+        return Ok(added);
     }
     if rows.len() > MAX_RECORDS {
         return Err(refused(format!(
             "One call can add at most {MAX_RECORDS} records"
         )));
     }
+    let mut there = HashMap::new();
+    if from_ai.once && !install.encrypted(COLLECTION) {
+        let of = (install.extension_id.as_str(), COLLECTION);
+        let saved = existing_records::readable(conn, by.account, of, None).await?;
+        for (id, data) in saved {
+            let title = existing_records::squashed(data["title"].as_str().unwrap_or_default());
+            there.entry(title).or_insert(id);
+        }
+    }
     let records = Records {
-        account_id: ctx.account.id,
-        zone: ctx.zone,
+        account_id: by.account,
+        zone: by.zone,
         install: install.clone(),
         collection: COLLECTION.into(),
         keys: None,
-        at_rest: state.at_rest.clone(),
+        at_rest: encryption::key()?.clone(),
         merges: Arc::default(),
     };
+    let mut problems = Vec::new();
     for (at, row) in rows.iter().enumerate() {
-        let data = shape.row(row).map_err(refused)?;
-        extension_records::create(conn, &records, changes, data, None)
-            .await
-            .map_err(|error| match error.body()["error"].as_str() {
-                Some(why) if error.status() == StatusCode::UNPROCESSABLE_ENTITY => {
-                    refused(format!("Record {}: {why}", at + 1))
+        let data = match &from_ai.columns {
+            Some(columns) => under(shape, columns, row),
+            None => shape.row(row),
+        }
+        .map_err(refused);
+        if let Ok(data) = &data
+            && let Some(id) = data
+                .get("title")
+                .and_then(Value::as_str)
+                .and_then(|title| there.get(&existing_records::squashed(title)))
+        {
+            added.there.push((at + 1, *id));
+            continue;
+        }
+        let made = match data {
+            Ok(data) => extension_records::create(conn, &records, changes, data, None).await,
+            Err(error) => Err(error),
+        };
+        match made {
+            Ok(record) => {
+                if from_ai.outside {
+                    extension_records::mark_untrusted(conn, record.id).await?;
                 }
-                _ => error,
-            })?;
+                added.ids.push(record.id);
+            }
+            // Refused before anything of it was written, so the others can
+            // still be checked. The caller takes back those that were added.
+            Err(error) if error.status() == StatusCode::UNPROCESSABLE_ENTITY => {
+                let body = error.body();
+                let why = body["error"].as_str().unwrap_or_default();
+                problems.push(format!("Record {}: {why}", at + 1));
+                if problems.len() == PROBLEMS {
+                    break;
+                }
+            }
+            Err(error) => return Err(error),
+        }
     }
-    Ok(())
+    if !problems.is_empty() {
+        return Err(refused(problems.join(". ")));
+    }
+    Ok(added)
 }
 
-/// `POST /collections`, with up to 100 records, each a list of values in the
-/// order of `fields`.
-async fn create(
-    ctx: Ctx<CollectionsController>,
-    State(state): State<AppState>,
-    params: Params,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
-    refuse_extensions(&ctx)?;
-    let sent: Made = params.parse()?;
+/// `row` as the data of a record, each value under the field of `columns`.
+fn under(shape: &Shape, columns: &[Column], row: &[Value]) -> Result<Map<String, Value>, String> {
+    if row.len() > columns.len() {
+        return Err(format!(
+            "A record has {} values for {} fields",
+            row.len(),
+            columns.len()
+        ));
+    }
+    let mut data = Map::new();
+    for (column, value) in columns.iter().zip(row) {
+        if value.is_null() || *value == "" {
+            continue;
+        }
+        let id = match column {
+            Column::Id(id) => id.clone(),
+            Column::Now(id) => shape.now(id).to_string(),
+            Column::Added(name) => {
+                let mut fields = shape.order().iter();
+                let named = |id: &&String| {
+                    shape.field_name(id).to_lowercase() == name.trim().to_lowercase()
+                };
+                let found = fields.find(named);
+                found
+                    .cloned()
+                    .ok_or_else(|| format!("{} has no field \"{}\"", shape.name, name.trim()))?
+            }
+        };
+        data.insert(id, value.clone());
+    }
+    Ok(data)
+}
+
+/// A collection that was just made.
+pub(crate) struct New {
+    pub(crate) install: Install,
+    pub(crate) added: Added,
+}
+
+/// Makes a collection with its records, or nothing.
+pub(crate) async fn make(
+    conn: &mut PgConnection,
+    by: By,
+    changes: &mut Changes,
+    sent: &Made,
+) -> Result<New, ApiError> {
     let mut shape = Shape::new(&sent.name, &sent.singular).map_err(refused)?;
     if let Some(icon) = &sent.icon {
         shape.draw(icon).map_err(refused)?;
@@ -342,14 +482,13 @@ async fn create(
             )));
         }
     }
-    let account = ctx.account.id;
-    let mut tx = state.pool.begin().await?;
-    lock_count(&mut tx, account).await?;
-    let id = new_id(&mut tx, account).await?;
-    let declaration = check(&mut tx, account, None, &id, &shape).await?;
+    let account = by.account;
+    lock_count(conn, account).await?;
+    let id = new_id(conn, account).await?;
+    let declaration = check(conn, account, None, &id, &shape).await?;
     // End-to-end encrypted where the notes are. The server can't make a key,
     // so it takes no record until a device has.
-    let waits = sealed::current_version(&mut tx, account, "pages")
+    let waits = sealed::current_version(conn, account, "pages")
         .await?
         .is_some();
     let encrypted = if waits {
@@ -358,44 +497,61 @@ async fn create(
         json!({})
     };
     let install = extensions::insert(
-        &mut tx,
+        conn,
         account,
         (Uuid::new_v4(), &id, &shape.name),
         (&declaration, &encrypted),
-        Some(ctx.user.id),
+        Some(by.user),
     )
     .await?;
-    let mut changes = Changes::new(account);
     changes.created(CHANGED, install.id);
-    if !waits {
-        add_records(
-            &mut tx,
-            &ctx,
-            &state,
-            &install,
-            &shape,
-            &mut changes,
-            &sent.records,
-        )
-        .await?;
-    }
+    let added = if waits {
+        Added::default()
+    } else {
+        let rows = (&sent.records[..], &sent.from_ai);
+        add_records(conn, by, &install, &shape, changes, rows).await?
+    };
+    Ok(New { install, added })
+}
+
+/// What a new collection's maker is told where it takes no record yet.
+pub(crate) fn not_added(install: &Install) -> String {
+    format!(
+        "No records were added. Notes are end-to-end encrypted here, so this collection is too. {}.",
+        install.waiting()
+    )
+}
+
+/// `POST /collections`, with up to 100 records, each a list of values in the
+/// order of `fields`.
+async fn create(
+    ctx: Ctx<CollectionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    refuse_extensions(&ctx)?;
+    let sent: Made = params.parse()?;
+    let mut tx = state.pool.begin().await?;
+    let mut changes = Changes::new(ctx.account.id);
+    let New { install, .. } = make(&mut tx, By::of(&ctx), &mut changes, &sent).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
     let mut made = json(&install, &ctx, true);
-    if waits && !sent.records.is_empty() {
+    if install.waits_for_key(COLLECTION) && !sent.records.is_empty() {
         made["records_added"] = json!(0);
-        made["note"] = json!(format!(
-            "The records were not added. Notes are end-to-end encrypted here, so this collection is too. {}.",
-            install.waiting()
-        ));
+        made["note"] = json!(not_added(&install));
     }
     Ok((StatusCode::CREATED, Json(made)))
 }
 
 /// The own collection `id`, its row locked against changes of its fields and
 /// writes of its records.
-async fn locked(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Install, ApiError> {
+pub(crate) async fn locked(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: &str,
+) -> Result<Install, ApiError> {
     if !own(id) {
         return Err(ApiError::not_found());
     }
@@ -405,7 +561,7 @@ async fn locked(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Inst
         .ok_or_else(ApiError::not_found)
 }
 
-fn shape_of(install: &Install) -> Result<Shape, ApiError> {
+pub(crate) fn shape_of(install: &Install) -> Result<Shape, ApiError> {
     install.shape().ok_or_else(ApiError::internal)
 }
 
@@ -434,82 +590,224 @@ async fn update_once(
 ) -> Result<Json<Value>, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
-    let install = locked(&mut tx, account, id).await?;
-    let before = shape_of(&install)?;
-    let mut shape = before.clone();
-    let steps = apply(&mut shape, ops).map_err(refused)?;
-    let sealed = install.encrypted(COLLECTION);
-    let writes = steps.iter().any(Step::writes);
-    if !sealed
-        && !ops.records.is_empty()
-        && reads_decrypted_notes(&mut tx, &ctx.session, account).await?
-    {
-        return Err(ApiError::forbidden(format!(
-            "notes are end-to-end encrypted, so {} must be encrypted before this token writes to it",
-            install.name
-        )));
-    }
-    if ops.dry && sealed {
-        // Not 0: the server can't tell.
-        return Ok(Json(
-            json!({ "values": null, "titles": [], "encrypted": true }),
-        ));
-    }
-    if sealed && writes {
-        // One that waits for its key has no records.
-        if !install.waits_for_key(COLLECTION) {
-            let converted = ops.sealed.as_ref().ok_or_else(|| {
-                refused(format!(
-                    "{} is end-to-end encrypted, so only the app can change the type of a field with its values",
-                    install.name
-                ))
-            })?;
-            save_converted(&mut tx, account, &install, &steps, converted).await?;
-        }
-    } else if writes || ops.dry {
-        let loses = run(&mut tx, state, account, &install, steps, !ops.dry).await?;
-        if ops.dry {
-            return Ok(Json(
-                json!({ "values": loses.values, "titles": loses.titles }),
-            ));
+    if !ops.records.is_empty() {
+        let install = locked(&mut tx, account, id).await?;
+        if !install.encrypted(COLLECTION)
+            && reads_decrypted_notes(&mut tx, &ctx.session, account).await?
+        {
+            return Err(ApiError::forbidden(format!(
+                "notes are end-to-end encrypted, so {} must be encrypted before this token writes to it",
+                install.name
+            )));
         }
     }
     let mut changes = Changes::new(account);
-    let install = if shape == before {
-        install
-    } else {
-        let declaration = check(&mut tx, account, Some(install.id), id, &shape).await?;
-        changes.updated(CHANGED, install.id);
-        if shape.removed() != before.removed() {
-            changes.changed_fields(CHANGED, install.id, &[SHOWN]);
-        }
-        extensions::declare(&mut tx, install.id, &shape.name, &declaration).await?
-    };
-    add_records(
-        &mut tx,
-        ctx,
-        state,
-        &install,
-        &shape,
-        &mut changes,
-        &ops.records,
-    )
-    .await?;
+    let mode = if ops.dry { Mode::Count } else { Mode::Save };
+    let done = change(&mut tx, By::of(ctx), &mut changes, (id, ops), mode).await?;
+    if ops.dry {
+        return Ok(Json(match done.loses {
+            Some(loses) => json!({ "values": loses.values, "titles": loses.titles }),
+            // Not 0: the server can't tell.
+            None => json!({ "values": null, "titles": [], "encrypted": true }),
+        }));
+    }
     let manager = manager(&mut tx, ctx).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    let gone: Vec<String> = shape
-        .removed()
-        .keys()
-        .filter(|id| !before.removed().contains_key(*id))
-        .cloned()
-        .collect();
+    let Changed { install, gone, .. } = done;
     // The change is saved, so it isn't answered as failed.
     if let Err(error) = forget_shown(&state.pool, account, (id, &install.name), &gone).await {
         tracing::error!(error = %error.body(), "earlier AI changes still show a removed field");
     }
     Ok(Json(json(&install, ctx, manager)))
+}
+
+/// How much of a change [`change`] makes.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Mode {
+    /// Nothing: it only counts what would no longer be seen.
+    Count,
+    /// All but the values that move to another field, which are counted. The
+    /// caller rolls it back.
+    Try,
+    Save,
+}
+
+pub(crate) struct Changed {
+    pub(crate) before: Shape,
+    pub(crate) shape: Shape,
+    pub(crate) install: Install,
+    pub(crate) added: Added,
+    /// What is no longer seen, `None` where the server can't count it. Not
+    /// counted for [`Mode::Save`].
+    pub(crate) loses: Option<Loses>,
+    /// The fields that were removed.
+    pub(crate) gone: Vec<String>,
+}
+
+/// Changes the collection `id`, its fields and its records together, or
+/// nothing: every way to change one comes here.
+pub(crate) async fn change(
+    conn: &mut PgConnection,
+    by: By,
+    changes: &mut Changes,
+    (id, ops): (&str, &Ops),
+    mode: Mode,
+) -> Result<Changed, ApiError> {
+    let account = by.account;
+    let install = locked(conn, account, id).await?;
+    let before = shape_of(&install)?;
+    let mut shape = before.clone();
+    let steps = apply(&mut shape, ops).map_err(refused)?;
+    let sealed = install.encrypted(COLLECTION);
+    let mut done = Changed {
+        gone: gone(&before, &shape),
+        before,
+        shape,
+        install,
+        added: Added::default(),
+        loses: Some(Loses::default()),
+    };
+    if sealed && (mode == Mode::Count || !steps.is_empty()) {
+        done.loses = None;
+    }
+    if sealed && mode == Mode::Count {
+        return Ok(done);
+    }
+    let writes = steps.iter().any(Step::writes);
+    if sealed && writes {
+        // One that waits for its key has no records.
+        if !done.install.waits_for_key(COLLECTION) {
+            let converted = ops.sealed.as_ref().ok_or_else(|| {
+                refused(format!(
+                    "{} is end-to-end encrypted, so only the app can change the type of a field with its values",
+                    done.install.name
+                ))
+            })?;
+            save_converted(conn, account, &done.install, &steps, converted).await?;
+        }
+    } else if !sealed && (writes || mode != Mode::Save) {
+        let save = mode == Mode::Save;
+        done.loses = Some(run(conn, account, &done.install, steps, save).await?);
+        if mode == Mode::Count {
+            return Ok(done);
+        }
+    }
+    done.install = store(conn, changes, done.install, (&done.before, &done.shape)).await?;
+    let rows = (&ops.records[..], &ops.from_ai);
+    done.added = add_records(conn, by, &done.install, &done.shape, changes, rows).await?;
+    Ok(done)
+}
+
+fn gone(before: &Shape, after: &Shape) -> Vec<String> {
+    let removed = after.removed().keys();
+    removed
+        .filter(|id| !before.removed().contains_key(*id))
+        .cloned()
+        .collect()
+}
+
+/// Saves what the collection declares, where that changed.
+async fn store(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    install: Install,
+    (before, after): (&Shape, &Shape),
+) -> Result<Install, ApiError> {
+    if after == before {
+        return Ok(install);
+    }
+    let account = changes.account();
+    let id = &install.extension_id;
+    let declaration = check(conn, account, Some(install.id), id, after).await?;
+    changes.updated(CHANGED, install.id);
+    if after.removed() != before.removed() {
+        changes.changed_fields(CHANGED, install.id, &[SHOWN]);
+    }
+    extensions::declare(conn, install.id, &after.name, &declaration).await
+}
+
+/// What a step does to a plain collection's records, without doing it.
+pub(crate) async fn count(
+    conn: &mut PgConnection,
+    account: Uuid,
+    install: &Install,
+    step: Step,
+) -> Result<usize, ApiError> {
+    Ok(run(conn, account, install, vec![step], false).await?.values)
+}
+
+/// Whether a record of the collection was saved after `at`.
+pub(crate) async fn saved_since(
+    conn: &mut PgConnection,
+    account: Uuid,
+    install: &Install,
+    at: Option<NaiveDateTime>,
+) -> Result<bool, ApiError> {
+    let saved = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM extension_records WHERE account_id = $1 \
+         AND extension_id = $2 AND ($3::timestamp IS NULL OR updated_at > $3))",
+    )
+    .bind(account)
+    .bind(&install.extension_id)
+    .bind(at)
+    .fetch_one(conn)
+    .await?;
+    Ok(saved)
+}
+
+/// Saves the fields that an Undo leaves, with the values that `steps` move.
+/// The caller holds the collection's row.
+pub(crate) async fn put_back(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    install: Install,
+    (before, after): (&Shape, &Shape),
+    steps: Vec<Step>,
+) -> Result<(), ApiError> {
+    let account = changes.account();
+    if !steps.is_empty() {
+        run(conn, account, &install, steps, true).await?;
+    }
+    let install = store(conn, changes, install, (before, after)).await?;
+    tidy_later(conn, account, &install, &gone(before, after)).await
+}
+
+/// Has the rest of a change that an agent or an Undo made done once it is
+/// committed: what [`forget_shown`] takes out of earlier changes, and where
+/// workflows run once a collection is gone.
+pub(crate) async fn tidy_later(
+    conn: &mut PgConnection,
+    account: Uuid,
+    install: &Install,
+    fields: &[String],
+) -> Result<(), ApiError> {
+    let args = json!({
+        "account": account, "id": install.extension_id, "name": install.name, "fields": fields,
+    });
+    let job = Job::new(jobs::COLLECTION_CHANGED, args).attempts(3);
+    Ok(queue::enqueue(conn, job).await?)
+}
+
+/// The job of [`tidy_later`].
+pub(crate) async fn tidy(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    #[derive(Deserialize)]
+    struct Tidy {
+        account: Uuid,
+        id: String,
+        name: String,
+        fields: Vec<String>,
+    }
+    let left = Tidy::deserialize(args).map_err(|error| Failure::Fail(error.to_string()))?;
+    let of = (left.id.as_str(), left.name.as_str());
+    let done = async {
+        forget_shown(pool, left.account, of, &left.fields).await?;
+        let mut conn = pool.acquire().await?;
+        super::workflows::resolve_auto(&mut conn, pool, left.account).await
+    };
+    done.await
+        .map_err(|error: ApiError| Failure::Retry(error.body().to_string()))
 }
 
 /// Before a plain collection takes the records that a device sealed: refused
@@ -598,7 +896,6 @@ fn apply(shape: &mut Shape, ops: &Ops) -> Result<Vec<Step>, String> {
 /// each: the app reads the records again on the collection's own.
 async fn run(
     conn: &mut PgConnection,
-    state: &AppState,
     account: Uuid,
     install: &Install,
     steps: Vec<Step>,
@@ -607,7 +904,8 @@ async fn run(
     if steps.is_empty() {
         return Ok(Loses::default());
     }
-    let names = people(conn, account, &state.at_rest).await?;
+    let at_rest = encryption::key()?;
+    let names = people(conn, account, at_rest).await?;
     if save {
         // The ids by which a published form names its fields.
         for step in &steps {
@@ -638,7 +936,7 @@ async fn run(
     let mut loses = Loses::default();
     each_batch(
         conn,
-        &state.at_rest,
+        at_rest,
         (account, &install.extension_id),
         save,
         |saved, data| {
@@ -991,6 +1289,16 @@ async fn forget_kept(
     fields: Option<&[String]>,
 ) -> Result<(), ApiError> {
     let tools = tools_of(id);
+    let together = super::ai::own_collections::of_collection("$2");
+    // The runs that added records together, which name no tool of its own.
+    let runs: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT DISTINCT a.ai_run_id FROM ai_actions a WHERE a.account_id = $1 \
+         AND a.ai_run_id IS NOT NULL AND {together}"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
     if let Some(fields) = fields {
         forget_shown(pool, account, (id, name), fields).await?;
         // An Undo that is still offered stays, without these fields.
@@ -1021,18 +1329,27 @@ async fn forget_kept(
         .bind(format!("{name}: "))
         .execute(pool)
         .await?;
+        sqlx::query(&format!(
+            "UPDATE ai_actions a SET arguments = '{{}}', result = NULL, undo = NULL \
+             WHERE a.account_id = $1 AND {together}"
+        ))
+        .bind(account)
+        .bind(id)
+        .execute(pool)
+        .await?;
     }
     let mut conn = pool.acquire().await?;
     super::ai::corrections::forget_collection(&mut conn, account, (id, COLLECTION)).await?;
     sqlx::query(&format!(
         "UPDATE ai_runs SET {} WHERE account_id = $1 AND status <> 'running' \
-         AND (transcript::text LIKE $2 OR question::text LIKE $2)",
+         AND (transcript::text LIKE $2 OR question::text LIKE $2 OR id = ANY($3))",
         super::extension_encryptions::UNTOLD
     ))
     .bind(account)
     // By a tool, or by a record it was shown, which names the id itself: `_`
     // stands for the dash of that too.
     .bind(format!("%{}%", id.replace('-', "_")))
+    .bind(runs)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -1065,6 +1382,16 @@ async fn forget_shown(
     .bind(tools_of(id))
     .bind(fields)
     .bind(format!("{name}: update"))
+    .execute(pool)
+    .await?;
+    // The records that an agent added together, each a list of values.
+    sqlx::query(&format!(
+        "UPDATE ai_actions a SET arguments = a.arguments - 'records' \
+         WHERE a.account_id = $1 AND a.status <> 'proposed' AND a.arguments ? 'records' AND {}",
+        super::ai::own_collections::of_collection("$2")
+    ))
+    .bind(account)
+    .bind(id)
     .execute(pool)
     .await?;
     // What a member refused of the AI's changes has the values too.
@@ -1115,7 +1442,25 @@ async fn destroy_once(
             install.name
         )));
     }
-    let closed = form::closed_over(&mut tx, account, id).await?;
+    let mut changes = Changes::new(account);
+    take_out(&mut tx, &mut changes, &install, ctx.user.id).await?;
+    super::workflows::resolve_auto(&mut tx, &state.pool, account).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Puts the collection, whose row the caller holds, with the deleted ones. The
+/// caller chooses anew where workflows run.
+pub(crate) async fn take_out(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    install: &Install,
+    user: Uuid,
+) -> Result<(), ApiError> {
+    let (account, id) = (changes.account(), install.extension_id.as_str());
+    let closed = form::closed_over(conn, account, id).await?;
     sqlx::query(
         "WITH gone AS (DELETE FROM extension_installs WHERE id = $1 RETURNING *) \
          INSERT INTO removed_collections (id, account_id, extension_id, name, declaration, \
@@ -1124,20 +1469,17 @@ async fn destroy_once(
          $2, $3 FROM gone",
     )
     .bind(install.id)
-    .bind(ctx.user.id)
+    .bind(user)
     .bind(time::now())
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    let mut changes = Changes::new(account);
     changes.deleted(CHANGED, install.id);
-    let events = settle_reach(&mut tx, state, id, &closed, changes).await?;
-    tx.commit().await?;
-    events.send(&state.pool);
-    Ok(StatusCode::NO_CONTENT)
+    form::note_closed(conn, account, id, &closed, changes).await?;
+    Ok(())
 }
 
-/// What else follows from a collection that comes or goes: forms close or
-/// open, and workflows that can run in either place choose again.
+/// What else follows from a collection that comes back: forms open, and
+/// workflows that can run in either place choose again.
 async fn settle_reach(
     conn: &mut PgConnection,
     state: &AppState,
