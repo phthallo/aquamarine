@@ -228,7 +228,7 @@ describe("the AI beside what it is about, on a wide window", () => {
 
     type(pill, "call the dentist");
     await titleField();
-    pill.blur();
+    (document.activeElement as HTMLElement).blur();
     fireEvent.keyDown(document.body, { key: "Escape" });
     await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
 
@@ -430,7 +430,7 @@ describe("the AI beside what it is about, on a wide window", () => {
     store.stop();
   });
 
-  it("Escape in the pill closes the card it opened, then gives the focus back to where it was", async () => {
+  it("Escape in the card that the pill opened closes it, and in the pill gives the focus back to where it was", async () => {
     const { store } = await open("inbox");
     const from = button(document.querySelector(".app")!, "Full screen");
     from.focus();
@@ -438,8 +438,8 @@ describe("the AI beside what it is about, on a wide window", () => {
     pill.focus();
     fireEvent.focus(pill, { relatedTarget: from });
     type(pill, "what's overdue?");
-    await vi.waitFor(() => expect(document.querySelector(".ai-card .ai-prompt")).not.toBeNull());
-    fireEvent.keyDown(pill, { key: "Escape" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(".ai-card textarea")));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
     expect(document.activeElement).toBe(pill);
     fireEvent.keyDown(pill, { key: "Escape" });
@@ -447,9 +447,10 @@ describe("the AI beside what it is about, on a wide window", () => {
     store.stop();
   });
 
-  it("Enter held or pressed twice in the pill sends once, and each pill message starts its own conversation", async () => {
+  it("Enter held or pressed twice in the pill sends once, the next message typed goes on with that conversation, and one in the pill starts another", async () => {
     const { store, runs } = await open();
     const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    pill.focus();
     fireEvent.input(pill, { target: { value: "remind me" } });
     fireEvent.keyDown(pill, { key: "Enter" });
     fireEvent.keyDown(pill, { key: "Enter" });
@@ -458,10 +459,23 @@ describe("the AI beside what it is about, on a wide window", () => {
     expect(runs()).toHaveLength(1);
     expect(pill.value).toBe("");
 
-    type(pill, "and another");
+    type(document.activeElement as HTMLTextAreaElement, "on Friday");
     await wait(400);
     expect(runs()).toHaveLength(2);
-    expect(runs()[1].body.conversation_id).toBeUndefined();
+    expect(runs()[1].body.conversation_id).toBeTruthy();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+
+    // Ctrl+J goes to the open conversation, and from there to the pill.
+    const ctrlJ = () => fireEvent.keyDown(document.activeElement!, { key: "j", ctrlKey: true });
+    (document.activeElement as HTMLElement).blur();
+    ctrlJ();
+    expect(document.activeElement).toBe(document.querySelector(".ai-card textarea"));
+    ctrlJ();
+    expect(document.activeElement).toBe(pill);
+    type(pill, "and another");
+    await wait(400);
+    expect(runs()).toHaveLength(3);
+    expect(runs()[2].body.conversation_id).toBeUndefined();
     expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
     store.stop();
   });

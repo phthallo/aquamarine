@@ -167,12 +167,14 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; on
     props.onOpen?.();
     const run = item.status === "failed" ? `run=${item.id}` : "";
     if (item.workflow_id && !item.asks) return props.nav.go(`workflows?workflow=${item.workflow_id}${run && `&${run}`}`);
+    const thread = props.store.ai.threads.find((t) => t.runs.some((r) => r.id === item.id));
+    // An open conversation has the buttons of what waits in it.
+    if (thread && props.nav.aiReply?.(thread.id)) return;
     if (item.waiting || item.asks) {
       setCardToShow(item.asks ? laterKey.question(item.id) : null);
       setTodayTab("needs");
       return props.nav.open("today");
     }
-    const thread = props.store.ai.threads.find((t) => t.runs.some((r) => r.id === item.id));
     if (thread && props.nav.aiThread) props.nav.aiThread(thread.id);
     else props.nav.go(`settings/history?run=${item.id}`);
   };

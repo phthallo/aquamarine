@@ -691,6 +691,13 @@ function Waiting(props: NeedsProps) {
       if (!at) return false;
       at.focus({ preventScroll: true });
       at.scrollIntoView?.({ block: "nearest" });
+      flash(at);
+    }
+    // One with no answers to pick from is typed in the box.
+    const id = undo ? null : questionOf(key), q = id && askedAs(id);
+    if (q && !q.question.options?.length && !q.channel_question && !q.moment) {
+      turnQuestion(q);
+      focusBox();
     }
     return true;
   };
