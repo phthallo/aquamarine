@@ -8,6 +8,7 @@
 //! somewhere else in between. A URL a model chose ([`chosen`]) is checked
 //! whatever either variable says.
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -345,8 +346,65 @@ fn addresses_within(host: &str, within: Duration) -> Vec<IpAddr> {
 pub fn agent(url: &str, config: ureq::config::Config) -> Result<ureq::Agent, String> {
     match check(url) {
         Err(problem) => Err(format!("The URL {problem}.")),
-        Ok(None) => Ok(ureq::Agent::new_with_config(config)),
-        Ok(Some(addresses)) => Ok(pinned(config, addresses)),
+        Ok(addresses) => Ok(connecting(config, addresses)),
+    }
+}
+
+fn connecting(config: ureq::config::Config, addresses: Option<Vec<IpAddr>>) -> ureq::Agent {
+    match addresses {
+        None => ureq::Agent::new_with_config(config),
+        Some(addresses) => pinned(config, addresses),
+    }
+}
+
+/// The agent of the last request, whose connection the next one can use. It
+/// belongs to one loaded endpoint and its clones, so no other key or workspace
+/// gets it, and its connection closes with the last of them.
+#[derive(Clone, Default)]
+pub struct Kept(Arc<Mutex<Option<KeptAgent>>>);
+
+struct KeptAgent {
+    url: String,
+    addresses: Option<Vec<IpAddr>>,
+    agent: ureq::Agent,
+}
+
+impl Kept {
+    /// Like [`agent`], with the same check and lookup for each request. The
+    /// kept connection is used only for the same URL, and only while its host
+    /// resolves to the same addresses. Every call must pass an equal `config`.
+    pub fn agent(&self, url: &str, config: ureq::config::Config) -> Result<ureq::Agent, String> {
+        self.after(url, check(url), config)
+    }
+
+    fn after(
+        &self,
+        url: &str,
+        checked: Result<Option<Vec<IpAddr>>, &'static str>,
+        config: ureq::config::Config,
+    ) -> Result<ureq::Agent, String> {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut addresses = checked.map_err(|problem| {
+            *kept = None;
+            format!("The URL {problem}.")
+        })?;
+        // A resolver may answer the same addresses in another order.
+        if let Some(addresses) = &mut addresses {
+            addresses.sort_unstable();
+        }
+        if let Some(last) = &*kept
+            && last.url == url
+            && last.addresses == addresses
+        {
+            return Ok(last.agent.clone());
+        }
+        let agent = connecting(config, addresses.clone());
+        *kept = Some(KeptAgent {
+            url: url.to_string(),
+            addresses,
+            agent: agent.clone(),
+        });
+        Ok(agent)
     }
 }
 
@@ -440,6 +498,58 @@ impl ureq::unversioned::resolver::Resolver for Pinned {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_connection_is_used_only_while_the_host_has_the_same_allowed_addresses() {
+        use std::io::{BufRead, BufReader, Write};
+
+        // Answers each request with the number of the connection it came on.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://model.test:{}/",
+            listener.local_addr().unwrap().port()
+        );
+        std::thread::spawn(move || {
+            for (number, stream) in listener.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                std::thread::spawn(move || {
+                    let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                    while let Some(Ok(line)) = lines.next() {
+                        if line.is_empty() {
+                            write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\ncontent-length: 1\r\n\r\n{number}"
+                            )
+                            .unwrap();
+                        }
+                    }
+                });
+            }
+        });
+        let ask = |kept: &Kept, url: &str, checked| {
+            let config = ureq::Agent::config_builder().proxy(None).build();
+            let agent = kept.after(url, checked, config)?;
+            let mut answer = agent.get(url).call().unwrap();
+            Ok::<_, String>(answer.body_mut().read_to_string().unwrap())
+        };
+        let at = |ips: &[&str]| Ok(Some(ips.iter().map(|ip| ip.parse().unwrap()).collect()));
+        let kept = Kept::default();
+        let one = || at(&["127.0.0.1"]);
+        assert_eq!(ask(&kept, &url, one()).unwrap(), "0");
+        assert_eq!(ask(&kept.clone(), &url, one()).unwrap(), "0");
+        assert_eq!(ask(&Kept::default(), &url, one()).unwrap(), "1");
+        // Refused, and not used again once the name is allowed.
+        assert!(ask(&kept, &url, Err(Refused::Private.problem())).is_err());
+        assert_eq!(ask(&kept, &url, one()).unwrap(), "2");
+        let two = || at(&["127.0.0.1", "127.0.0.2"]);
+        assert_eq!(ask(&kept, &url, two()).unwrap(), "3");
+        assert_eq!(
+            ask(&kept, &url, at(&["127.0.0.2", "127.0.0.1"])).unwrap(),
+            "3"
+        );
+        // Another URL of the same host opens its own.
+        assert_eq!(ask(&kept, &format!("{url}other"), two()).unwrap(), "4");
+    }
 
     // Expected readings are Ruby 3.4's `URI.parse` on the same strings.
     #[test]

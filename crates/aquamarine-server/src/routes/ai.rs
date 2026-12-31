@@ -224,6 +224,10 @@ fn http_config(timeout: Duration, open_timeout: Duration) -> ureq::config::Confi
         .build()
 }
 
+/// How long a connection may wait for the next request. Common model servers
+/// close one after 5 seconds, and a request sent just then would fail.
+const KEPT_FOR: Duration = Duration::from_secs(4);
+
 /// `http_config` for a streamed answer: it fails when nothing arrives for
 /// `idle`, or once the whole call passes `limit`.
 fn stream_http_config(
@@ -239,6 +243,8 @@ fn stream_http_config(
         .user_agent("Aquamarine")
         .timeout_connect(Some(open_timeout))
         .timeout_per_read(Some(idle))
+        .max_idle_connections(1)
+        .max_idle_age(KEPT_FOR)
         .timeout_global(Some(limit))
         .build()
 }
