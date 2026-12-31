@@ -5,10 +5,13 @@
 //! The app knows the fields of every source, so it sends them with the
 //! question (`views` in the run's context, `views/generic/ask.ts`): each
 //! field's name, type, choices and what it can be used for. A call is checked
-//! against that list, so no list of fields is kept here. The app checks the
-//! layout again with the fields it has when it draws the card.
+//! against that list, so no list of fields is kept here. Only the fields of a
+//! collection made without an extension are read here (`own_source`), as the
+//! same answer can make it or change them. The app checks the layout again with
+//! the fields it has when it draws the card.
 use std::collections::BTreeSet;
 
+use aquamarine_core::own_collections::{self, Kind, Shape};
 use aquamarine_core::views::TaskFilter;
 use chrono::NaiveDate;
 use serde_json::{Map, Value, json};
@@ -24,6 +27,8 @@ use crate::{ApiError, preferences, time};
 
 pub(super) const CREATE: &str = "views_create";
 pub(super) const UPDATE: &str = "views_update";
+/// Why there is no view of a deleted collection made without an extension.
+const DELETED: &str = "This collection was deleted.";
 /// The undo of both.
 pub(super) const UNDO: &str = "saved_view";
 /// The run context key with what the app sent.
@@ -103,7 +108,7 @@ pub(super) fn create_schema() -> Value {
     let mut properties = settings();
     properties.insert(
         "source".into(),
-        json!({ "type": "string", "description": "A source's key in <views>" }),
+        json!({ "type": "string", "description": "A source's key in <views>, or <id>/records for a collection made here" }),
     );
     Value::Object(properties)
 }
@@ -247,18 +252,28 @@ pub(super) async fn check(
         };
         now.clone_from(view);
         args.insert("id".into(), json!(id));
-        by_key(&source_key(&stored[id.as_str()]["source"]))
+        source_key(&stored[id.as_str()]["source"])
     } else {
-        by_key(&text("source"))
+        text("source")
     };
-    let Some(source) = source else {
+    let sent_source = by_key(&source);
+    // One that the app didn't list was made since, and its fields told.
+    let told = sent_source.is_none_or(|source| source["told"] == true);
+    let own = match own_id(&source) {
+        Some(id) => match own_source(conn, account, id).await? {
+            Some(own) => Some(own),
+            None => return Ok(Err(DELETED.into())),
+        },
+        None => None,
+    };
+    let Some(source) = own.as_ref().or(sent_source) else {
         let keys: Vec<String> = sources.iter().map(|s| params::to_s(&s["key"])).collect();
         return Ok(Err(format!(
             "No source fits. There are: {}.",
             keys.join(", ")
         )));
     };
-    if tool == CREATE && source["told"] != true {
+    if tool == CREATE && !told {
         return Ok(Err(format!(
             "Choose from the fields of this source and call again. {}",
             described(source)
@@ -598,6 +613,59 @@ fn task_choice(key: &str, value: &str) -> bool {
     }
 }
 
+/// The id of the collection made without an extension that a source's key names.
+fn own_id(key: &str) -> Option<&str> {
+    let (id, collection) = key.split_once('/')?;
+    (own_collections::own(id) && collection == own_collections::COLLECTION).then_some(id)
+}
+
+/// The collection `id` as the app would send it (`views/generic/ask.ts`), with
+/// the fields it has now. None once it is deleted.
+async fn own_source(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: &str,
+) -> Result<Option<Value>, ApiError> {
+    let install = extensions::find(conn, account, id).await?;
+    let shape = install.and_then(|install| install.shape());
+    Ok(shape.map(|shape| own_fields(id, &shape)))
+}
+
+fn own_fields(id: &str, shape: &Shape) -> Value {
+    let mut fields = Vec::new();
+    let mut start = json!({ "group": "tags" });
+    let mut columns = Vec::new();
+    for field in shape.order() {
+        if field == own_collections::TITLE {
+            fields.push(json!({ "id": field, "type": "text", "label": shape.field_name(field), "for": ["sort"] }));
+            continue;
+        }
+        let (kind, uses, starts) = match shape.kind(field) {
+            Ok(Kind::Text | Kind::Person) => ("text", &["group"][..], "subtitle"),
+            Ok(Kind::Date) => ("date", &["date", "end"][..], "date"),
+            Ok(Kind::Number) => ("number", &["measure"][..], ""),
+            Ok(Kind::Checkbox) => ("boolean", &["group"][..], "group"),
+            Err(_) => continue,
+        };
+        if !starts.is_empty() && (start[starts].is_null() || start[starts] == "tags") {
+            start[starts] = json!(field);
+        }
+        // `defaultPick` in the app.
+        if kind == "boolean" && field == "archived" {
+            start["filter"] = json!({ "archived": "false" });
+        }
+        columns.push(json!(field));
+        let uses = [uses, &["sort", "subtitle", "columns", "field"]].concat();
+        fields.push(
+            json!({ "id": field, "type": kind, "label": shape.field_name(field), "for": uses }),
+        );
+    }
+    columns.truncate(4);
+    start["columns"] = Value::Array(columns);
+    fields.push(json!({ "id": "tags", "type": "tags", "for": ["group", "sort", "subtitle", "columns", "field"] }));
+    json!({ "key": format!("{id}/{}", own_collections::COLLECTION), "fields": fields, "start": start })
+}
+
 /// `reading/books`, or `tasks`, `notes` and `events`.
 fn source_key(source: &Value) -> String {
     match source["kind"].as_str() {
@@ -737,6 +805,15 @@ async fn made(
     let views = stored(prefs);
     let mut views = views.as_object().cloned().unwrap_or_default();
     let text = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
+    let key = match args.get("source") {
+        Some(source) => params::to_s(source),
+        None => source_key(&views.get(&text("id")).unwrap_or(&Value::Null)["source"]),
+    };
+    if let Some(own) = own_id(&key)
+        && extensions::find(conn, account, own).await?.is_none()
+    {
+        return Ok(Err(DELETED.into()));
+    }
     let (id, view, undo) = if let Some(source) = args.get("source") {
         let source = source_of(&params::to_s(source));
         if source["kind"] == "records" {

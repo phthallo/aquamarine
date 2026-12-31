@@ -10,6 +10,7 @@ use super::{Case, case, keys};
 pub const CASES: &[Case] = &[
     case("views/changed-by-name", changed_by_name),
     case("views/made-in-chat", made_in_chat),
+    case("views/of-an-own-collection", of_an_own_collection),
     case("views/undo-keeps-later-changes", undo_keeps_later_changes),
     case("views/quotes-no-encrypted-note", quotes_no_encrypted_note),
 ];
@@ -190,6 +191,56 @@ fn made_in_chat(env: &Env) -> Outcome {
         if request.to_string().contains("views_create") {
             return Err(format!("{who} is offered the tool"));
         }
+    }
+    Ok(())
+}
+
+/// A view of a collection made without an extension is checked by the fields
+/// that it has now, also when the app didn't list it, as in the answer that
+/// made it. One that was deleted gets none, nor does a view that waits.
+fn of_an_own_collection(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    for sealed in [false, true] {
+        let ws = enabled(env)?;
+        services.connect(&ws)?;
+        if sealed {
+            keys::encrypt_pages(env, &ws)?;
+        }
+        let fields = json!([
+            { "name": "Book", "type": "text" }, { "name": "Back by", "type": "date" },
+            { "name": "Returned", "type": "checkbox" }, { "name": "Paid", "type": "checkbox" },
+        ]);
+        let body = json!({ "name": "Lent books", "singular": "book", "fields": fields });
+        let id = ws.create("/collections", body)?;
+        let path = format!("/collections/{id}");
+        ws.patch(&path, json!({ "remove": ["paid"] }))?.ok()?;
+        let ask = |filter: &str| {
+            let board = json!({
+                "source": format!("{id}/records"), "name": "Lent", "kind": "board", "group": "returned",
+                "date": "returned", "filter": { filter: "false" },
+            });
+            let body = json!({ "prompt": "a board of my lent books", "context": sent(None) });
+            services.ask(&ws, body, vec![call("views_create", board)])
+        };
+        let made = proposal(&ws, &ask("paid")?)?;
+        let args = &made["arguments"];
+        if args["group"] != "returned" || !args["date"].is_null() || !args["filter"].is_null() {
+            return Err(format!("proposed {args}"));
+        }
+        let told = services.told();
+        if !told.contains("date returned (fits: back_by)") || !told.contains("filter paid") {
+            return Err(format!("the model was told {told}"));
+        }
+        ws.delete(&path)?.ok()?;
+        let deleted = "This collection was deleted.";
+        decide(&ws, &made, "apply")?.refused(409, deleted)?;
+        let run = ask("returned")?;
+        if !services.told().ends_with(deleted) {
+            return Err(format!("the model was told {}", services.told()));
+        }
+        finished(&ws, &run)?.same("/actions", json!([]))?;
+        ws.post(&format!("{path}/restore"), json!({}))?.ok()?;
+        decide(&ws, &made, "apply")?.same("/status", json!("applied"))?;
     }
     Ok(())
 }

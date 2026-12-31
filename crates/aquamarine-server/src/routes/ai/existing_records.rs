@@ -393,7 +393,7 @@ async fn followed(
 
 /// The records of a collection the server can read and no merge hides, oldest
 /// first, with their links followed; with `since`, those saved from then on.
-pub(super) async fn readable(
+pub(crate) async fn readable(
     conn: &mut PgConnection,
     account: Uuid,
     (extension, collection): (&str, &str),
@@ -510,7 +510,7 @@ fn plain(text: &str) -> String {
 }
 
 /// The letters and digits of a name, or all of a name that has none.
-fn squashed(text: &str) -> String {
+pub(crate) fn squashed(text: &str) -> String {
     let letters: String = plain(text).chars().filter(|c| letter(*c)).collect();
     if letters.is_empty() {
         text.to_string()
