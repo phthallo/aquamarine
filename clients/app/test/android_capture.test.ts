@@ -1228,7 +1228,7 @@ describe("text from the phone's capture box", () => {
       await vi.waitFor(() => expect(told()).toEqual(["", null]));
       expect(tokens(phone)).toEqual([]);
 
-      const agreed = ["Anthropic", { host: "api.example", terms: 3 }];
+      const agreed = ["Anthropic", { host: "api.example", terms: 4 }];
       saveCaptureAiHost(store, { name: "Anthropic", host: "api.example" });
       store.changed();
       await vi.waitFor(() => expect(told()).toEqual(agreed));

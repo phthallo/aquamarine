@@ -694,7 +694,7 @@ fn host(ws: &Workspace) -> Result<String, String> {
 
 fn agreed(mut entry: Value, host: &str) -> Value {
     entry["host"] = json!(host);
-    entry["terms"] = json!(3);
+    entry["terms"] = json!(4);
     entry
 }
 
@@ -838,9 +838,9 @@ fn sealed_without_consent(env: &Env) -> Outcome {
         entry["terms"] = json!(terms);
         ws.post("/journal", entry)?.status(409)
     };
-    reads(&host, 3, true)?;
-    reads("api.example.com", 3, false)?;
-    reads(&host, 2, false)?;
+    reads(&host, 4, true)?;
+    reads("api.example.com", 4, false)?;
+    reads(&host, 3, false)?;
     let long = agreed(to_read(&"long ".repeat(1_700)), &host);
     ws.post("/journal", long)?.status(422)?;
     ws.post("/journal", to_read("walk"))?
@@ -854,10 +854,10 @@ fn sealed_without_consent(env: &Env) -> Outcome {
         )
     };
     set("ai_providers", "local = true", "user_id")?;
-    reads(&host, 3, false)?;
+    reads(&host, 4, false)?;
     set("ai_providers", "local = false", "user_id")?;
     set("users", "ai_enabled = false", "id")?;
-    reads(&host, 3, false)?;
+    reads(&host, 4, false)?;
 
     let saved: i64 = env.scalar(
         sqlx::query_scalar(

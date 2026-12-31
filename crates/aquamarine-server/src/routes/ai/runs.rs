@@ -1668,7 +1668,7 @@ async fn reader(
 
 /// The version of the wording that asks to send an encrypted workspace's
 /// entries to a provider: `CAPTURE_TERMS` in `clients/app/src/suggest_setting.ts`.
-const ENTRY_TERMS: i64 = 3;
+const ENTRY_TERMS: i64 = 4;
 
 /// What a member agreed to on the device that sends an encrypted workspace's
 /// entry: the host that gets the text, and the wording's version.

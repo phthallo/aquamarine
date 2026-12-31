@@ -22,7 +22,7 @@ const LINE = "The selected text will be sent to your AI model.";
 const WORDS = "Theo wants the posters by Friday.";
 const CONSENT = "aquamarine.capture-ai.u1.a1";
 const QUESTION = [{ type: "text", text: "Yes." }, { type: "question", text: "Which day?", options: ["Monday"] }];
-const agree = (host = "api.anthropic.com") => localStorage.setItem(CONSENT, JSON.stringify({ terms: 3, hosts: [host] }));
+const agree = (host = "api.anthropic.com") => localStorage.setItem(CONSENT, JSON.stringify({ terms: 4, hosts: [host] }));
 
 const wait = (ms = 50) => new Promise((r) => setTimeout(r, ms));
 const found = <T extends Element>(selector: string) => vi.waitFor(() => document.querySelector<T>(selector) ?? Promise.reject(new Error(`no ${selector}`)));

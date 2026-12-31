@@ -71,7 +71,7 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     const keys = keysFor(store);
     keys.ready = async () => {};
     keys.encrypted = () => true;
-    localStorage.setItem("aquamarine.capture-ai.u1.a1", JSON.stringify({ terms: 2, hosts: ["api.anthropic.com"] }));
+    localStorage.setItem("aquamarine.capture-ai.u1.a1", JSON.stringify({ terms: 3, hosts: ["api.anthropic.com"] }));
 
     await store.captureChat.send("lunch with Sam");
     expect(store.captureChat.consent).toEqual({ name: "Claude", host: "api.anthropic.com" });
