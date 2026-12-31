@@ -65,7 +65,7 @@
     "@types/node": "^26.6.11",
     "jsdom": "^26.1.0",
     "oxlint": "^1.96.0",
-    "oxlint-tsgolint": "^7.0.2009",
+    "oxlint-tsgolint": "^7.1.2000",
     "playwright-core": "1.61.1",
     "tailwindcss": "^4.3.5",
     "tw-animate-css": "^1.5.0",
