@@ -2,6 +2,7 @@
 use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 
+use super::agent_access::suggest;
 use super::mcp::{call_tool, structured};
 use super::{Case, case, crossed_on, keys, run_job};
 
@@ -178,6 +179,11 @@ fn removed_field_unseen(env: &Env) -> Outcome {
         json!({ "id": record, "who_has_it": "Zebedee" }),
     )?;
     structured(&changed)?;
+    let suggests = ws.scoped(&["read:extensions", "suggest:extensions"])?;
+    let args = json!({ "id": record, "who_has_it": "Zebedias" });
+    let refused = suggest(&ws, &suggests, &tool(&id, "update"), args)?;
+    ws.post(&format!("/ai/actions/{refused}/reject"), json!({}))?
+        .ok()?;
     let path = format!("/collections/{id}");
     ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
     let unseen = |what: &str, resp: Resp| match resp.body.to_string().contains("Zebed") {
@@ -194,6 +200,7 @@ fn removed_field_unseen(env: &Env) -> Outcome {
         return Err("the tool finds the record by the value".into());
     }
     unseen("Activity", ws.get("/activity")?)?;
+    unseen("what was refused", ws.get("/corrections")?)?;
     // A save by someone who doesn't know the field keeps its value.
     ws.patch(
         &format!("{list}/{record}"),

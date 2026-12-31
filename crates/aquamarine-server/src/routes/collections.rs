@@ -947,6 +947,16 @@ async fn forget_shown(
     .bind(format!("{name}: update"))
     .execute(pool)
     .await?;
+    // What a member refused of the AI's changes has the values too.
+    sqlx::query(
+        "DELETE FROM suggestion_decisions WHERE account_id = $1 AND data ->> 'of' = $2 \
+         AND data -> 'fields' ?| $3::text[]",
+    )
+    .bind(account)
+    .bind(format!("{id}/{COLLECTION}"))
+    .bind(fields)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
