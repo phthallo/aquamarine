@@ -224,7 +224,7 @@ describe("a workflow's key to encrypted data", () => {
       ["The server's copy of this key for Bob's workflow \"Team digest\" ended on 1 Dec 2026.", false]
     ]);
     const hint = (label: string) => rowOf(el, label).querySelector(".hint")!.textContent;
-    expect([hint("Notes"), hint("Calendar event text")]).toEqual(["End-to-end encrypted, key 1. The server can read it for workflows. This device has no key", "Not end-to-end encrypted"]);
+    expect([hint("Notes"), hint("Calendar event text")]).toEqual(["End-to-end encrypted, key 1. The server can read it for workflows. This device has no key", "Not end-to-end encrypted. Readable by members and by whoever runs this server"]);
     button(lines()[0], "Remove").click();
     await wait();
     await answer("Remove");
