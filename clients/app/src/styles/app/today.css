@@ -263,7 +263,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row.now > i { top: calc(14px * var(--text-scale)); border-color: var(--accent); background: var(--accent); }
 /* The Now card: a flat tile with a hairline; the accent stays on its
    Start focus button. */
-.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--now-bg); box-shadow: 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--now-bg); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-3xl); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
 .tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
 .tl-now .tl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-sm); }
@@ -281,7 +281,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-item > .task-source { flex: 1 0 100%; }
 .tl-now-when { display: none; color: var(--accent-text); font-size: var(--text-sm); }
 /* The event going on now: the Now card's size with an event's tint, and no accent. */
-.tl-running > .tl-now { background: var(--surface); box-shadow: none; }
+.tl-running > .tl-now { background: var(--surface); border-color: transparent; }
 .tl-running small { font-size: inherit; }
 .tl-row.tl-running :is(time, .tl-now-when) { color: var(--ink-2); }
 .tl-row.tl-running > i { border-color: var(--c, var(--ink-3)); background: var(--c, var(--ink-3)); }
