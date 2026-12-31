@@ -163,8 +163,9 @@ struct AiRun {
 }
 
 impl AiRun {
-    /// A search-first run whose blocks the server keeps. A device that
-    /// drives the run keeps none, so where its answer came from is unknown.
+    /// A search-first run whose blocks the server keeps. A run that a device
+    /// drives keeps only the records it listed, so an answer without any may
+    /// still be from them.
     fn searched_first(&self) -> bool {
         self.context.as_object().is_some_and(|context| {
             super::agent::searches_first(context)
@@ -506,8 +507,9 @@ pub(crate) enum Stale {
     Run(Uuid),
     /// Every run of this workflow.
     Workflow(Uuid),
-    /// Every run of every workflow.
-    Workflows,
+    /// Every run of every workflow, and every run whose device may be gone
+    /// while its row holds the text it read (`relied::TEXT_KEY`).
+    Unwatched,
 }
 
 /// Fails the runs left `running` for longer than a run's job may take, and
@@ -524,7 +526,10 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
     let (scope, id) = match which {
         Stale::Run(id) => ("id = $5", Some(id)),
         Stale::Workflow(id) => ("workflow_id = $5", Some(id)),
-        Stale::Workflows => ("workflow_id IS NOT NULL", None),
+        Stale::Unwatched => (
+            "(workflow_id IS NOT NULL OR context ? 'records_text')",
+            None,
+        ),
     };
     let now = time::now();
     let job_limit = TimeDelta::from_std(crate::jobs::timeout(crate::jobs::AI_RUN))

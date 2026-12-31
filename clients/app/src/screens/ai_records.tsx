@@ -100,15 +100,23 @@ function whenText(when: string | null, allDay: boolean, today: string, timeForma
   return allDay ? day : `${day} ${fmtTime(when, timeFormat, tz)}`;
 }
 
+// Opens a note, at the line of the words that the answer quotes. The line is
+// looked for once the note is there, and one that has changed isn't marked.
+export function openNote(nav: Pick<Nav, "page">, { id, quote }: { id: string; quote?: string }) {
+  nav.page(id);
+  if (quote) void import("../journal_link").then((m) => m.openNoteLine(() => {}, id, quote.split("\n")[0]));
+}
+
 // Records the assistant looked up, under a heading such as "Next week": the
 // first five, most urgent first, then the rest on request. Tasks, events and
-// people are rows; a list of only notes is chips in the order given. Each
+// people are rows; a list of only notes is chips in the order given, unless
+// one has a quote. Each
 // opens its record. A row follows the record as it is now when this device
 // has it.
 export function Records(props: { store: Store; nav: Navigate; block: Extract<AiBlock, { type: "records" }> }) {
   const store = useStore(props.store);
   const [all, setAll] = createSignal(false);
-  const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note");
+  const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note" && !i.quote);
   const titleOf = (item: AiRecordItem) =>
     item.kind === "note" ? noteTitle({ title: store().pages.get(item.id)?.title || item.title })
       : (item.kind === "task" ? store().tasks.get(item.id)?.title : null) || item.title || "Untitled";
@@ -133,7 +141,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
   });
   const open = (item: AiRecordItem) => {
     if (item.kind === "task") props.nav.task(item.id);
-    else if (item.kind === "note") props.nav.page(item.id);
+    else if (item.kind === "note") openNote(props.nav, item);
     else if (item.kind === "person") openRecord(props.store, props.nav, "people", item.id);
     else if (item.kind === "conversation") props.nav.go(`settings/history?run=${item.id}`);
     else props.nav.go("calendar");
@@ -158,6 +166,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
                   <span class="about">
                     <Show when={when()}>{(text) => <span class="when"><Show when={state().late}><span class="late">Overdue</span>{" "}</Show>{text()}</span>}</Show>
                     <Show when={item.reason}><span class="why">{item.reason}</span></Show>
+                    <Show when={item.quote}><q class="why" dir="auto">{item.quote}</q></Show>
                   </span>
                 </button>
               </li>

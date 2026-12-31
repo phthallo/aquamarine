@@ -376,6 +376,9 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Us
   used.endpoint = key.base_url.replace(/\/+$/, "");
   let transcript: Message[] = [{ role: "user", content: userText }];
   let said = "";
+  // Not offered where notes are encrypted, so one that comes anyway can be a
+  // note's own words, which the server must not get.
+  const quotes = offer.tools.some((t) => t.name === "show_records" && JSON.stringify(t).includes('"quote"'));
   while (budget.left > 0) {
     budget.left--;
     const asked = await ask(offer.system_prompt, offer.tools, transcript);
@@ -391,6 +394,7 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Us
     if (!blank(turn.text)) said = turn.text;
     const sent = turn.calls.slice(0, CALLS_PER_REQUEST);
     for (const [i, call] of sent.entries()) if (call.name === "left_off") sent[i] = await api.sealedLeftOff(call, (offer.left_off ??= []));
+    if (!quotes) for (const call of sent) if (call.name === "show_records") call.arguments = JSON.parse(JSON.stringify(call.arguments, (key, value) => (key === "quote" ? undefined : value)));
     stop.throwIfAborted();
     const results = answer ? await answer(sent) : (await api.deviceToolCalls(offer.run_id, sent)).results;
     const read: DeviceToolResult[] = [];

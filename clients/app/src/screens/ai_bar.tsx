@@ -29,7 +29,8 @@ import { placedViews } from "../extensions/placed";
 import { ActionArgs, askedLine, hasDetails, isTask, taskText } from "./ai_args";
 import { changeDetail } from "../change_detail";
 import { type CoveredBlock, CoveredLine } from "./covered_line";
-import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
+import { openNote, Records, repeatedNames, Reply, savedWhen } from "./ai_records";
+import { taskSheet } from "./tasks";
 import { RunFailure } from "./run_failure";
 import { Chip } from "~/ui/chip";
 import type { AsksAgain } from "./ai_sign_in";
@@ -161,6 +162,15 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
       </Show>
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop", dates: true })} />}</Show>
       <Show when={props.run.blocks?.find((b): b is DrawingBlock => b.type === "drawing")}>{(b) => <Drawn store={props.store} block={b()} />}</Show>
+      <Show when={props.store}>{(store) => {
+        const nav: Navigate = { go: (path) => { location.hash = `#/${path}`; }, page: (id) => nav.go(`page/${id}`), task: (id) => taskSheet(store(), id) };
+        return <For each={props.run.blocks}>{(b) => (
+          <Switch>
+            <Match when={b.type === "records" && !!(b.items.length || b.empty) && b}>{(b) => <Records store={store()} nav={nav} block={b()} />}</Match>
+            <Match when={b.type === "sources" && !!(b.notes.length || b.web) && b}>{(b) => <Sources store={store()} nav={nav} block={b()} />}</Match>
+          </Switch>
+        )}</For>;
+      }}</Show>
       <Show when={props.run.blocks?.find((b): b is CoveredBlock => b.type === "covered")?.text}>{(text) => <p class="muted">{text()}</p>}</Show>
       {props.detail}
       <Show when={props.run.status === "failed"}><RunFailure run={props.run} store={props.store} retry={props.retry} workflow={props.workflow} /></Show>
@@ -427,7 +437,7 @@ function Sources(props: { store: Store; nav: Navigate; block: SourcesBlock }) {
       <Show when={props.block.notes.length}>
         <span class="related-label">From your notes</span>
         <For each={props.block.notes}>{(note) => (
-          <button type="button" class="link related-link" data-tone="quiet" title={titleOf(note)} onClick={() => props.nav.page(note.id)}>{titleOf(note)}</button>
+          <button type="button" class="link related-link" data-tone="quiet" title={titleOf(note)} onClick={() => openNote(props.nav, note)}>{titleOf(note)}</button>
         )}</For>
       </Show>
       <Show when={props.block.web}>
