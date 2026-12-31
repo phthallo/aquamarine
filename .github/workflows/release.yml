@@ -80,7 +80,7 @@ jobs:
         uses: ./.github/actions/rust
         with:
           cache-key: release-app
-          packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2 file xdg-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2 file xdg-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav xvfb x11-utils dbus
 
       - name: Set up wasm-bindgen
         uses: ./.github/actions/wasm-bindgen
@@ -121,6 +121,11 @@ jobs:
             sign=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
           fi
           AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm tauri build --ci --bundles deb,rpm,appimage "${sign[@]}"
+
+      - name: Check that the app starts
+        run: |
+          script/desktop-start-check clients/app/src-tauri/target/release/aquamarine
+          script/desktop-start-check clients/app/src-tauri/target/release/bundle/appimage/*.AppImage
 
       # The Linux productName has a space in it, so the bundles are renamed.
       - name: Collect the bundles
