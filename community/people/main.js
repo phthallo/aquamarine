@@ -130,6 +130,8 @@ const logDrafts = new Map();
 const PHOTO_KEPT_MS = 2 * 60 * 1000;
 // The add form open on the Gifts or Money tab, as "gift:<id>" or "debt:<id>".
 let adding = "";
+// How long before a birthday its task reminds.
+const REMIND_DAYS = 2;
 
 const { escape } = aquamarine.ui;
 
@@ -1337,9 +1339,14 @@ aquamarine.views.register({
       const title = birthday ? `${person.name}'s birthday` : `${person.name}: ${d.label}`;
       const spoke = await lastSpoke(id);
       const source = { place: person.name, ...(spoke && { date: spoke, date_kind: "last_spoke" }) };
-      await aquamarine.tasks.create({ title, due_on: iso(next.date), ...(next.years ? { notes: `Turns ${next.years}` } : {}), record_id: id, source });
+      const task = { title, due_on: iso(next.date), ...(next.years ? { notes: `Turns ${next.years}` } : {}), record_id: id, source };
+      // In time to buy something. Closer to the day it would come at once.
+      const soon = !birthday || next.days <= REMIND_DAYS;
+      const made = await aquamarine.tasks.create(soon ? task : { ...task, reminder_minutes: REMIND_DAYS * 24 * 60 });
+      // An app that doesn't know the field leaves it out.
+      const reminded = !soon && made?.reminder_minutes != null;
       const day = next.date.toLocaleDateString(undefined, { day: "numeric", month: "long" });
-      return { toast: `Added the task “${title}” for ${day}` };
+      return { toast: `Added the task “${title}” for ${day}${reminded ? `, with a reminder ${REMIND_DAYS} days before` : ""}` };
     }
   }
 });
