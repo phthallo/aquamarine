@@ -33,6 +33,24 @@ A client sends `{"url": "https://example.com/tides", "as": "metadata"}`. The ser
 - **Addresses** in `image` and `canonical` are made absolute against the page and kept only when they are http or https.
 - **Every string** in every answer, keys of JSON included, loses invisible characters (zero-width, bidirectional controls, tag characters) and HTML comments. Every answer has `"untrusted": true`.
 
+## Sites that are asked elsewhere
+
+The pages of some sites say nothing without scripts. For these the server asks the site's own public address for embedding, with no key, and no other company. The table is in `routes/ai/web_fetch/embeds.rs`.
+
+| A link to | Is asked at | Gives | For |
+|---|---|---|---|
+| A post on `x.com` or `twitter.com`, also with `www.`, `mobile.` or `m.` | `publish.x.com/oembed` | author, date, text with its links | every reader |
+| A post on `bsky.app` | `embed.bsky.app/oembed` | author, date, text with its links | every reader |
+| A video on `youtube.com` or `youtu.be` | `www.youtube.com/oembed` | title and channel | the AI |
+| A document on `docs.google.com` that anyone with the link can read | its own `/export?format=txt` | its text | the AI |
+
+- **What the site learns:** that the server asks for this post, video or document. What else the link held, such as `?s=20`, `/photo/1` or a tracking part, is not sent. The site sees the server's address, not the member's.
+- **Every reader** means the AI, Saved, "Save page" without the browser's copy of the page, and the cards for links. A saved post is titled "<author> on X" and its note has the author, the date and the text. For a video, Saved and the cards read the page itself, whose tags hold the picture and the length.
+- **What is missing** is told to the AI: the rest of a thread, replies, a quoted post's words, the end of a long post, and what a picture or a video shows.
+- The same checks hold as for a page, on redirects too: https, no private address, 10 seconds, 1 MB. A short link that leads to a post on X is read as that post.
+- When X gives nothing, the reading is refused with the reason: "The page answered an error (404). X has no such post: it was deleted, or its address is wrong.", and in the same way for a post that isn't public (401, 403) and for too many requests (429). An answer that isn't one says "X gave no text of this post.". For the other sites the page itself is read then.
+- Mastodon's embed address gives a frame without the post's text, so it isn't asked. Neither is Reddit's.
+
 ## Refusals
 
 Each is a 422 with the sentence as `error`, unless noted.

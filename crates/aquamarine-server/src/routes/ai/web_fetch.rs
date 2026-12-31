@@ -11,6 +11,8 @@ use super::{http_config, web_search};
 use crate::outbound::{self, Unusable};
 use crate::routes::web_read;
 
+mod embeds;
+
 /// For the whole fetch, redirects included.
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REDIRECTS: usize = 3;
@@ -26,10 +28,14 @@ const PICTURE_ACCEPT: &str = "image/jpeg, image/png, image/webp";
 const UNREACHABLE: &str = "Could not reach the page.";
 const CUT_NOTE: &str = "\n\n[The page is longer. This is the first part.]";
 
-/// The text of the page at `url` in at most `limit` characters, or the
-/// sentence that says why there is none. Blocks on DNS and HTTP.
-pub(super) fn run(url: &str, limit: usize) -> Result<String, String> {
-    let page = fetch(url)?;
+/// The text of the page at `url` in at most `limit` characters, with what the
+/// server says of it, or the sentence that says why there is none. Blocks on
+/// DNS and HTTP.
+pub(super) fn run(url: &str, limit: usize) -> Result<(String, Option<String>), String> {
+    let page = match embeds::text(url) {
+        Some(page) => page,
+        None => fetch(url)?,
+    };
     // What a reader of the page would not see goes before the text is read.
     let text = match page.kind {
         Kind::Html => {
@@ -43,10 +49,16 @@ pub(super) fn run(url: &str, limit: usize) -> Result<String, String> {
         }
         Kind::Text => page.body.trim().to_string(),
     };
-    Ok(answer(&page.url, &text, page.cut, limit))
+    Ok((answer(&page.url, &text, page.cut, limit), page.told))
 }
 
 type Response = ureq::http::Response<ureq::Body>;
+
+enum Answer {
+    Page(String, Response),
+    /// A redirect led to this address, which is not to be requested.
+    Stopped(String),
+}
 
 /// A page as it was answered, after any redirect.
 pub(crate) struct Page {
@@ -55,6 +67,8 @@ pub(crate) struct Page {
     pub(crate) body: String,
     /// The page is longer than `MAX_BYTES`, and `body` is its first part.
     pub(crate) cut: bool,
+    /// What the server says that `body` leaves out.
+    pub(crate) told: Option<String>,
 }
 
 /// The page at `url`, or the sentence that says why there is none. Blocks
@@ -64,8 +78,17 @@ pub(crate) fn fetch(url: &str) -> Result<Page, String> {
     let escaped = (!url.is_ascii())
         .then(|| url::Url::parse(url).ok().map(String::from))
         .flatten();
-    let url = escaped.as_deref().unwrap_or(url);
-    let (url, mut response) = answered(url, ACCEPT, TIMEOUT)?;
+    let asked = escaped.as_deref().unwrap_or(url);
+    if let Some(post) = embeds::post(asked) {
+        return post;
+    }
+    // A short link, such as one of t.co, can lead to a post.
+    let (url, mut response) = match answered(asked, ACCEPT, TIMEOUT, embeds::only_post)? {
+        Answer::Page(url, response) => (url, response),
+        Answer::Stopped(url) => {
+            return embeds::post(&url).unwrap_or_else(|| Err(UNREACHABLE.into()));
+        }
+    };
     let kind = response
         .headers()
         .get("content-type")
@@ -80,13 +103,17 @@ pub(crate) fn fetch(url: &str) -> Result<Page, String> {
         kind,
         body,
         cut,
+        told: None,
     })
 }
 
 /// The file at `url`, an address a page gave for its picture. `None` when it
 /// can't be fetched or is larger than `PICTURE_BYTES`. Blocks on DNS and HTTP.
 pub(crate) fn picture(url: &str) -> Option<Vec<u8>> {
-    let (_, mut response) = answered(url, PICTURE_ACCEPT, PICTURE_TIMEOUT).ok()?;
+    let answer = answered(url, PICTURE_ACCEPT, PICTURE_TIMEOUT, |_| false).ok()?;
+    let Answer::Page(_, mut response) = answer else {
+        return None;
+    };
     let bytes = body(&mut response, PICTURE_BYTES + 1)?;
     (bytes.len() as u64 <= PICTURE_BYTES).then_some(bytes)
 }
@@ -104,8 +131,14 @@ fn body(response: &mut Response, limit: u64) -> Option<Vec<u8>> {
 }
 
 /// What `url` answers after its redirects, with the address of that answer.
-/// Each address is checked before it is requested.
-fn answered(url: &str, accept: &str, timeout: Duration) -> Result<(String, Response), String> {
+/// Each address is checked before it is requested, and a redirect to one that
+/// `stops` says is not followed.
+fn answered(
+    url: &str,
+    accept: &str,
+    timeout: Duration,
+    stops: impl Fn(&str) -> bool,
+) -> Result<Answer, String> {
     if url.chars().count() > URL_LIMIT {
         return Err("The URL is too long.".into());
     }
@@ -144,12 +177,15 @@ fn answered(url: &str, accept: &str, timeout: Duration) -> Result<(String, Respo
                 followed,
             )?;
             followed += 1;
+            if stops(&url) {
+                return Ok(Answer::Stopped(url));
+            }
             continue;
         }
         if !(200..300).contains(&status) {
             return Err(format!("The page answered an error ({status})."));
         }
-        return Ok((url, response));
+        return Ok(Answer::Page(url, response));
     }
 }
 
