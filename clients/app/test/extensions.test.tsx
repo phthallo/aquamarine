@@ -5683,6 +5683,38 @@ describe("note references", () => {
     expect(server.state.events.filter((e: CalendarEvent) => e.record_id === anna)).toMatchObject([{ id: made.id, title: "Anna's birthday", location: "Park", extension_id: "probe" }]);
   });
 
+  // Recipes' "Add to a list": one request for each subtask left part of the
+  // list when the page closed meanwhile.
+  it("makes a task and its subtasks in one request, and offline in one queued write that keeps their ids", async () => {
+    const { server, store, call } = await running("", ["write:tasks"]);
+    const creates = () => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/tasks");
+    const titles = (id: string) => store.subtasks.get(id)?.map((t) => t.title);
+    const list = ["2 eggs", "Flour", "2 eggs"];
+    const online = await call("tasks.create", { title: "Pancakes", subtasks: list }) as { id: string };
+    expect(creates()).toHaveLength(1);
+    expect(titles(online.id)).toEqual(list);
+    expect(online).toMatchObject({ subtasks_total: 3 });
+
+    for (const subtasks of [["Flour", " "], ["a".repeat(301)], Array(201).fill("Egg"), "Flour"]) {
+      await expect(call("tasks.create", { title: "Refused", subtasks })).rejects.toThrow(/subtask/);
+    }
+    await expect(call("tasks.create", { title: "Refused", parent_id: online.id, subtasks: list })).rejects.toThrow(/can't have subtasks/);
+
+    server.state.down = true;
+    const queued = await call("tasks.create", { title: "Waffles", subtasks: list }) as { id: string };
+    expect(store.pending).toBe(1);
+    expect(titles(queued.id)).toEqual(list);
+    expect(store.tasks.get(queued.id)).toMatchObject({ subtasks_total: 3 });
+    const ids = store.subtasks.get(queued.id)!.map((t) => t.id);
+    await store.flush();
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(store.subtasks.get(queued.id)!.map((t) => t.id)).toEqual(ids);
+    expect(server.state.tasks.filter((t: any) => t.parent_id === queued.id).map((t: any) => t.id)).toEqual(ids);
+  });
+
   it("deletes a task the extension made, and says so when the server refuses another", async () => {
     const { server, store, call } = await running("", ["read:tasks", "write:tasks"]);
     server.state.tasks.push({ id: uuid(90), title: "Buy stakes", status: "inbox", position: 2, tags: [] });

@@ -2659,7 +2659,13 @@ export class ExtensionHost extends EventTarget {
     return page;
   }
 
-  private adoptTask(task: Task) {
+  // `subtasks`: those made with the task, which the list here may already
+  // hold beside ones added since.
+  private adoptTask({ subtasks, ...task }: Task & { subtasks?: Task[] }): Task {
+    if (subtasks) {
+      const list = this.store.subtasks.get(task.id);
+      this.store.subtasks.set(task.id, list?.length ? list.map((t) => subtasks.find((s) => s.id === t.id) ?? t) : subtasks);
+    }
     // Subtasks stay out of the task lists, as in the store, and in their
     // parent's list when this device has it whole.
     if (task.parent_id == null) this.store.tasks.set(task.id, task);
@@ -3306,18 +3312,24 @@ const HANDLERS: Record<string, Handler> = {
     return task;
   },
   async "tasks.create"(ext, [attrs]) {
-    const a = taskAttrs(ext, pick(attrs, [...TASK_FIELDS, "parent_id"], "task"));
+    const { subtasks: titles, ...a } = taskAttrs(ext, pick(attrs, [...TASK_FIELDS, "parent_id", "subtasks"], "task"));
     str(a.title, "title");
+    const subtasks = newSubtasks(titles);
+    if (subtasks.length && a.parent_id != null) throw new Error("a subtask can't have subtasks");
     if (a.parent_id != null) a.parent_id = this.store.serverId(id(a.parent_id));
     // Picked here, so a create sent twice makes one task.
     const taskId = crypto.randomUUID();
     const now = new Date().toISOString();
-    const task = await this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: taskId, op: "create", body: { ...a, id: taskId } },
+    const task = await this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: taskId, op: "create", body: { ...a, id: taskId, ...(subtasks.length && { subtasks }) } },
       () => {
         // The server puts it under the top task and refuses a parent it doesn't have.
         const parent = a.parent_id == null ? null : this.store.knownTask(a.parent_id);
         if (parent === undefined) return undefined;
-        return { status: "inbox", position: 1e9, priority: 0, tags: [], created_at: now, updated_at: now, ...a, ...(parent && { parent_id: parent.parent_id ?? parent.id }), id: taskId, extension_id: ext.manifest.id } as unknown as Task;
+        const made = { status: "inbox", position: 1e9, priority: 0, tags: [], created_at: now, updated_at: now, extension_id: ext.manifest.id };
+        return {
+          ...made, ...a, ...(parent && { parent_id: parent.parent_id ?? parent.id }), id: taskId,
+          ...(subtasks.length && { subtasks_done: 0, subtasks_total: subtasks.length, subtasks: subtasks.map((s) => ({ ...made, ...s, parent_id: taskId })) })
+        } as unknown as Task;
       });
     if (task) ext.tasksRead.set(task.id, task);
     // A new task has no subtasks but those added from now on.
@@ -3906,6 +3918,21 @@ function taskAttrs(ext: Running, a: Record<string, unknown>): Record<string, unk
     ...("record_id" in a && { record_refs: record == null ? [] : [`${extension}/${id(record)}`] }),
     ...("source" in a && { source: source == null ? null : { ...pick(source, ["place", "url", "date", "date_kind"], "source"), extension, name: extension, ...(record != null && { record_id: id(record) }) } })
   };
+}
+
+// The server's limits (routes/tasks.rs), checked here too: a list that waits
+// in the outbox would be refused, and lost, long after the person left.
+const SUBTASK_LIMIT = 200;
+const TITLE_LIMIT = 300;
+// A new task's subtasks from their titles, each with an id picked here, so
+// that this device shows them under the ids the server will keep.
+function newSubtasks(titles: unknown): { id: string; title: string }[] {
+  if (titles == null) return [];
+  if (!Array.isArray(titles) || titles.length > SUBTASK_LIMIT) throw new Error(`subtasks must be a list of at most ${SUBTASK_LIMIT} titles`);
+  return titles.map((title) => {
+    if (typeof title !== "string" || !title.trim() || [...title].length > TITLE_LIMIT) throw new Error(`a subtask's title must be 1 to ${TITLE_LIMIT} characters`);
+    return { id: crypto.randomUUID(), title };
+  });
 }
 
 const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "record_id", "tags"];
