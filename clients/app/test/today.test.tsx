@@ -1172,7 +1172,7 @@ describe("today tray readings", () => {
     await vi.waitFor(() => expect(title()).toBe("Saved: call the florist"));
     enter("order chairs tomorrow");
     await vi.waitFor(() => expect(title()).toBe("Saved: order chairs"));
-    button(line()!, "Open task").click();
+    line()!.querySelector<HTMLButtonElement>("button.landed-title")!.click();
     expect(nav.task).toHaveBeenCalledWith(server.state.tasks.find((t: { title: string }) => t.title === "order chairs").id);
     expect(line()).toBeNull();
 
@@ -1249,7 +1249,7 @@ describe("today tray readings", () => {
     await vi.waitFor(() => expect(under(server)).toEqual(saved));
     const line = () => document.querySelector<HTMLElement>(".landed");
     await vi.waitFor(() => expect(line()?.querySelector(".landed-title")?.textContent).toBe("Saved: 3 tasks"));
-    expect(button(line()!, "Open task")).toBeUndefined();
+    expect(line()!.querySelector("button.landed-title")).toBeNull();
     button(line()!, "Undo all").click();
     await vi.waitFor(() => expect(server.state.tasks).toEqual([]));
     await redoLast();

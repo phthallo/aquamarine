@@ -3,7 +3,8 @@ import { X } from "lucide-solid";
 import type { Store } from "../store";
 import type { CalendarEvent, Task } from "../types";
 import type { Nav } from "./shell";
-import type { silentUndo } from "../notify";
+import { attempt, type silentUndo } from "../notify";
+import { convertRecord, type Original } from "../convert";
 import { coveredBy, shownLines } from "../near_open";
 import { useStore } from "../solid";
 import { dayLabel, fmtMinutes } from "../format";
@@ -52,11 +53,33 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
     setUndoing(true);
     try { if (await landed.undo()) props.onClose(landed); } finally { setUndoing(false); }
   }
+  // The event as it is now, with the server's id once it has one.
+  const eventNow = (): CalendarEvent => {
+    const id = props.store.serverId((props.landed as Landed & { kind: "event" }).id);
+    return props.store.eventNow(id) ?? { source: "aquamarine", ...event()!, id } as CalendarEvent;
+  };
   const open = () => {
-    if (event()) props.nav.go("calendar");
-    else props.nav.task(tasks()[0]!.id);
+    if (event()) {
+      const now = eventNow();
+      void attempt(async () => (await import("./calendar")).eventEditor(props.store, { event: now }));
+    } else props.nav.task(tasks()[0]!.id);
     props.onClose(props.landed);
   };
+  const [converting, setConverting] = createSignal(false);
+  async function convert() {
+    const { landed } = props;
+    if (converting()) return;
+    toBox();
+    setConverting(true);
+    const from = (): Original => {
+      if (event()) return { kind: "event", event: eventNow() };
+      const now = tasks()[0]!;
+      return { kind: "task", task: now, subtasks: props.store.subtasks.get(now.id) ?? [] };
+    };
+    try {
+      await attempt(async () => { if (await convertRecord(props.store, from(), event() ? "task" : "event", "convert")) props.onClose(landed); });
+    } finally { setConverting(false); }
+  }
   const today = () => store().today?.date || undefined;
   const day = (at: string) => dayLabel(dayOf(new Date(at), props.store.timezone), today());
   const title = () => event() ? event()!.title || "Event" : events() ? `${events()} events` : many() ? `${tasks().length} tasks` : tasks()[0]?.title || "Task";
@@ -86,13 +109,15 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
       onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <div class="landed-row">
         <Show when={!covered()} fallback={<span class="landed-title"><CoveredLine store={props.store} nav={props.nav} tasks={[covered()!]} /></span>}>
-          <span class="landed-title" title={title()}><span class="sr-only">Saved: </span>{title()}</span>
+          <Show when={!many()} fallback={<span class="landed-title" title={title()}><span class="sr-only">Saved: </span>{title()}</span>}>
+            <button type="button" class="landed-title" title={title()} disabled={check()() === "taking"} onClick={open}><span class="sr-only">Saved: </span>{title()}</button>
+          </Show>
           <Show when={when()}><span class="landed-when">{when()}</span></Show>
           <Show when={details().length}><span class="landed-more"><For each={details()}>{(text) => <span>{text}</span>}</For></span></Show>
         </Show>
         <span class="landed-actions">
           <Button variant="link" tone="quiet" size="sm" disabled={undoing()} onClick={() => void undo()}>{many() ? "Undo all" : "Undo"}</Button>
-          <Show when={!many() && !covered()}><Button variant="link" tone="quiet" size="sm" disabled={check()() === "taking"} aria-label={event() ? "Open calendar" : "Open task"} onClick={open}>Open</Button></Show>
+          <Show when={!many() && !covered()}><Button variant="link" tone="quiet" size="sm" disabled={converting() || check()() === "taking"} onClick={() => void convert()}>{event() ? "Make it a task" : "Make it an event"}</Button></Show>
           <IconButton label="Close" size="sm" onClick={close}><X size={16} aria-hidden="true" /></IconButton>
         </span>
       </div>
