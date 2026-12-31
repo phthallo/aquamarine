@@ -782,15 +782,16 @@ async fn thread(
     }
     Ok(match answer {
         // Its task was closed and is open again, and the member wrote there
-        // since the draft was made.
+        // since the draft was made. Words of their own are kept.
         Ok(read)
             if action.closed_at.is_some()
+                && action.drafted.is_none()
                 && action.send_started_at.is_none()
                 && read.own > Some(action.created_at) =>
         {
             sqlx::query(
                 "UPDATE ai_actions SET status = 'replaced', closed_at = NULL, updated_at = $2 \
-                 WHERE id = $1 AND status = 'proposed' AND send_started_at IS NULL",
+                 WHERE id = $1 AND status = 'proposed' AND send_started_at IS NULL AND drafted IS NULL",
             )
             .bind(action.id)
             .bind(time::now())
