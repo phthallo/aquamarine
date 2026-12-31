@@ -14,11 +14,12 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::ai::actions;
+use super::collections::RESTORABLE;
 use super::deleted_items;
 use super::identity::{PROJECT_SHOWN, RECORD_SHOWN};
 use super::views::family;
 use crate::auth::{Controller, Ctx, Rule};
-use crate::changes::EXTENSION_RECORD;
+use crate::changes::{COLLECTION, EXTENSION_RECORD};
 use crate::params::Params;
 use crate::{ApiError, AppState, at_rest, presence, time};
 
@@ -48,6 +49,8 @@ const TYPES: &[&str] = &[
     "Routine",
     "Attachment",
     EXTENSION_RECORD,
+    // Only its delete ([`list`]).
+    COLLECTION,
 ];
 /// Saves of one record by one writer this close together are one receipt,
 /// so typing in a note is not a receipt per keystroke.
@@ -249,12 +252,17 @@ pub(crate) async fn list(
              (array_agg(c.id ORDER BY c.id))[1:{ITEMS}] AS change_ids \
            FROM changes c \
            WHERE c.account_id = $1 AND c.record_type = ANY($3) \
+             AND (c.record_type <> '{COLLECTION}' OR c.action = 'deleted') \
              AND ($6::text IS NULL OR (c.record_type = $6 AND c.record_id = $7)) \
              AND ($8::text IS NULL OR c.record_id IN ( \
                SELECT id FROM tasks WHERE account_id = $1 AND title ILIKE $8 \
                UNION ALL SELECT id FROM pages WHERE account_id = $1 AND title ILIKE $8 \
                UNION ALL SELECT id FROM calendar_events WHERE account_id = $1 AND title ILIKE $8 \
-               UNION ALL SELECT id FROM projects WHERE account_id = $1 AND name ILIKE $8) \
+               UNION ALL SELECT id FROM projects WHERE account_id = $1 AND name ILIKE $8 \
+               UNION ALL SELECT id FROM extension_installs WHERE account_id = $1 \
+                 AND name ILIKE $8 \
+               UNION ALL SELECT r.id FROM removed_collections r WHERE $15 AND r.account_id = $1 \
+                 AND r.name ILIKE $8 AND {RESTORABLE}) \
                OR ($15 AND c.action = 'deleted' AND c.title ILIKE $8 AND EXISTS ( \
                  SELECT 1 FROM deleted_items d WHERE d.account_id = $1 \
                  AND c.record_id = ANY(d.record_ids) AND c.created_at >= d.deleted_at))) \
@@ -385,8 +393,9 @@ async fn items(
 ) -> Result<HashMap<i64, Item>, sqlx::Error> {
     let mut items: HashMap<i64, Item> = HashMap::new();
     for row in sqlx::query(
-        "SELECT id, record_type, record_id, action, finished, fields, extension_id, collection, \
-         title \
+        "SELECT id, record_type, record_id, action, finished, fields, \
+         COALESCE(extension_id, (SELECT i.extension_id FROM extension_installs i \
+           WHERE i.id = record_id AND i.account_id = $1)) AS extension_id, collection, title \
          FROM changes WHERE account_id = $1 AND id = ANY($2)",
     )
     .bind(account)
@@ -450,7 +459,7 @@ async fn receipts(
         let deleted = items.values().filter(|item| item.action == "deleted");
         let mut ids: Vec<Uuid> = deleted.map(|item| item.record_id).collect();
         ids.extend(by_action.values().filter_map(deleted_event));
-        deleted_items::offers(conn, reader.account_id, &ids).await?
+        deleted_items::offers(conn, reader.account_id, reader.user_id, &ids).await?
     } else {
         Vec::new()
     };
@@ -503,7 +512,8 @@ async fn receipts(
                 .zip(&mut list)
             {
                 if item.action == "deleted" && offer.record_ids.contains(&item.record_id) {
-                    shown["title"] = json!(item.title);
+                    let own = item.record_id == offer.id;
+                    shown["title"] = json!(if own { &offer.title } else { &item.title });
                     here = true;
                 }
             }
@@ -586,6 +596,9 @@ fn offer_json(offer: &deleted_items::Offer) -> Value {
     if offer.title.is_none() {
         out["sealed"] = json!(true);
     }
+    if let Some(collection) = &offer.extension_id {
+        out["extension_id"] = json!(collection);
+    }
     out
 }
 
@@ -656,6 +669,10 @@ async fn names<'a>(
             "Attachment" => {
                 "SELECT id, name AS title, ciphertext IS NOT NULL AS sealed, true AS present \
                  FROM attachments WHERE account_id = $1 AND id = ANY($2)"
+            }
+            COLLECTION => {
+                "SELECT id, name AS title, false AS sealed, true AS present \
+                 FROM extension_installs WHERE account_id = $1 AND id = ANY($2)"
             }
             EXTENSION_RECORD => &format!(
                 "SELECT id, CASE WHEN ciphertext IS NULL THEN data END AS title, \

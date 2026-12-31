@@ -33,7 +33,7 @@ export interface Receipt {
   saves?: number;
   items: ReceiptItem[];
   actions: AiAction[];
-  // The deleted tasks and events it can bring back, each with what went with it.
+  // The deleted tasks, events and collections it can bring back, each with what went with it.
   restore?: ReceiptItem[];
 }
 
@@ -70,7 +70,7 @@ export { RECORD_TYPES } from "./record_types";
 
 const NOUNS: Record<string, [string, string]> = {
   Task: ["task", "tasks"], Page: ["note", "notes"], CalendarEvent: ["event", "events"], Project: ["project", "projects"],
-  Routine: ["routine", "routines"], Attachment: ["file", "files"], ExtensionRecord: ["record", "records"]
+  Routine: ["routine", "routines"], Attachment: ["file", "files"], Collection: ["collection", "collections"], ExtensionRecord: ["record", "records"]
 };
 const PAST: Record<ReceiptItem["action"], string> = { created: "added", updated: "updated", deleted: "deleted", completed: "completed" };
 

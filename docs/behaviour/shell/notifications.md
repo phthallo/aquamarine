@@ -263,7 +263,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 
 **Extensions.** An extension update makes a notification.
 
-**AI and MCP.** The "Changes" tab lists changes the AI, a workflow or an MCP client made, with Undo for those the member's own AI made and for a deleted task or event ([activity](activity.md)).
+**AI and MCP.** The "Changes" tab lists changes the AI, a workflow or an MCP client made, with Undo for those the member's own AI made and for a deleted task, event or collection ([activity](activity.md)).
 
 **Notifications and webhooks.** Reminders, digests and three kinds of workflow notification also show as system notifications ([which events alert](#which-events-alert)). The server marks a notification of any kind read or unread.
 
