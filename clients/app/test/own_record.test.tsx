@@ -2,10 +2,11 @@ import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api";
 import { Store } from "../src/store";
-import { registerHost } from "../src/extensions/hosts";
+import { hostFor, registerHost } from "../src/extensions/hosts";
 import type { ExtensionHost } from "../src/extensions/host";
 import type { OwnCollection } from "../src/extensions/own";
 import { undoLast } from "../src/notify";
+import { ownCollectionScreen } from "../src/screens/own_collection";
 import { OwnRecord } from "../src/screens/own_record";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
@@ -151,4 +152,22 @@ it("puts text that was kept for a field into the field its type's change made", 
   const retyped = { ...BOOKS, order: ["title", "row"], removed: { shelf: { property: { type: "string", title: "Shelf" }, into: "row" } }, schema: { properties: { title: BOOKS.schema.properties.title, row: { type: "number", title: "Row" } } } } as unknown as OwnCollection;
   render(() => <OwnRecord store={store} nav={{} as never} own={retyped} main record={null} show={() => {}} />);
   expect((await screen.findByLabelText<HTMLInputElement>("Row")).value).toBe("Top");
+});
+
+it("says so when typed text that doesn't fit is left behind, and when the collection is deleted meanwhile", async () => {
+  const { show, type, store, updateRecord } = book();
+  const page = show();
+  await type("Book", "");
+  page.unmount();
+  await vi.waitFor(() => expect(note()).toContain("“Book” wasn't saved. Book can't be blank"));
+  updateRecord.mockRejectedValue(new Error("This collection was deleted."));
+  let own: OwnCollection | null = BOOKS;
+  Object.assign(hostFor(store)!, { ownCollection: () => own, arriving: () => false });
+  const { el } = ownCollectionScreen(store, {} as never, `ext/${BOOKS.id}/list/${ID}`);
+  document.body.append(el);
+  await type("Shelf", "B");
+  own = null;
+  store.changed();
+  await vi.waitFor(() => expect(note()).toContain("“Shelf” wasn't saved. This collection was deleted."));
+  expect(el.textContent).toContain("This collection was deleted.");
 });

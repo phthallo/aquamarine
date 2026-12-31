@@ -205,9 +205,13 @@ export function OwnRecord(props: {
     const text = drafts()[field];
     if (fresh || done || text === undefined) return;
     const found = read(field, text);
-    if ("wrong" in found) return void setError(field, found.wrong);
-    const { value } = found;
     const name = label(field);
+    const failed = (why: string) => {
+      if (drafts()[field] === text) setError(field, why);
+      if (left) notice({ kind: "failed", text: `${quoted(name)} wasn't saved. ${why}` });
+    };
+    if ("wrong" in found) return failed(found.wrong);
+    const { value } = found;
     void queued(async () => {
       // Another workspace, or signed out.
       if (props.store.stale(generation)) return;
@@ -224,9 +228,7 @@ export function OwnRecord(props: {
       try {
         await write(field, value);
       } catch (e) {
-        if (drafts()[field] === text) setError(field, errorText(e));
-        if (left) notice({ kind: "failed", text: `${quoted(name)} wasn't saved. ${errorText(e)}` });
-        return;
+        return failed(errorText(e));
       }
       batch(() => {
         mutate((now) => now && { ...now, data: { ...now.data, [field]: value } });

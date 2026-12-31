@@ -81,6 +81,9 @@ function Collection(props: Props) {
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
   const own = createMemo(() => host()?.ownCollection(props.id) ?? null);
+  // What a record's page saves as it closes still needs the fields when the
+  // collection is gone.
+  const known = createMemo<OwnCollection | null>((before) => own() ?? before, null);
   const [waited, setWaited] = createSignal(false);
   const waiting = setTimeout(() => setWaited(true), ARRIVING_MS);
   onCleanup(() => clearTimeout(waiting));
@@ -106,7 +109,7 @@ function Collection(props: Props) {
       <Show when={props.path} keyed fallback={
         <List {...props} own={own()} patch={patch()} setPatch={(next) => setPatch((now) => ({ ...now, ...next }))} words={words()} setWords={setWords} />
       }>
-        {(path) => <OwnRecord store={props.store} nav={props.nav} own={own()} record={path === OWN_NEW ? null : path} main={props.main} show={props.show} />}
+        {(path) => <OwnRecord store={props.store} nav={props.nav} own={known()!} record={path === OWN_NEW ? null : path} main={props.main} show={props.show} />}
       </Show>
     )}</Show>
   );
