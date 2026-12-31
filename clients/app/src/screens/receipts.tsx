@@ -42,6 +42,7 @@ export function opener(store: Store, nav: Go, item: ReceiptItem): (() => void) |
     case "Routine": return () => nav.go(`routines/${id}`);
     case "Project": return () => nav.go(`project/${id}`);
     case "CalendarEvent": return () => openRecord(store, nav, "aquamarine", `event-${id}`);
+    case "Collection": return item.extension_id ? () => nav.go(`ext/${item.extension_id}`) : null;
     case "ExtensionRecord": return item.extension_id ? () => openRecord(store, nav, item.extension_id!, id) : null;
     default: return null;
   }
@@ -59,6 +60,8 @@ export function writerName(store: Store, r: Receipt): string {
 
 const HELD: Record<string, "task" | "project" | "routine"> = { Task: "task", Project: "project", Routine: "routine" };
 
+const restorePath = (item: ReceiptItem) => (item.record_type === "Collection" ? `/collections/${item.extension_id}`
+  : `/${item.record_type === "Task" ? "tasks" : "calendar_events"}/${item.record_id}`) + "/restore";
 const listed = new Intl.ListFormat("en-GB");
 
 // Takes a receipt back where that can work; answers the receipt as it
@@ -71,7 +74,7 @@ export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | n
     const left = new Set<string>();
     const back = await attempt(async () => {
       for (const item of plan.items) {
-        const answer = await store.api.post<{ left_out?: string[] } | null>(`/${item.record_type === "Task" ? "tasks" : "calendar_events"}/${item.record_id}/restore`);
+        const answer = await store.api.post<{ left_out?: string[] } | null>(restorePath(item));
         for (const field of answer?.left_out ?? []) left.add(fieldWord(field));
       }
       void store.sync();
