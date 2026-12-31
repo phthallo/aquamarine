@@ -823,7 +823,7 @@ Cases: `collections/made-by-a-member`, `collections/two-devices-add-at-once`,
 `collections/older-extension`, `collections/undo-loses-no-value`,
 `collections/person-renamed-since`, `collections/encrypted-while-changed`,
 `collections/deleted-with-workspace`, `collections/type-of-5000-records`,
-`collections/gone-after-30-days`. Each is an extension install with the
+`collections/gone-after-30-days`, `collections/deleted-in-the-app`. Each is an extension install with the
 id `own-<8 hex>`, so the record routes above serve its records, in the
 collection `records`. `PUT` and `DELETE /extensions/own-*` answer 422. A
 removed field, or a deleted collection, can be put back for 30 days; then the
@@ -832,13 +832,31 @@ in the place of the old one, so its id changes; a value that doesn't fit stays
 with the old one for the 30 days. A `PATCH` with `dry` changes nothing and
 answers how many values would no longer be seen (`values`, null where they are
 end-to-end encrypted) and the `titles` of the first three records with one.
+`DELETE` of a plain record that still holds values of removed fields answers 200
+with `kept`, those values encrypted for this server and bound to the record. A
+`POST` of the record with the same `id` and `kept` brings them back; the server
+stores nothing of a deleted record for this. In an encrypted collection the
+device seals them into the record again.
 Encryption of the collection answers 409 for 5 minutes after a field was
 removed, put back or got another type, as the device may have read its records
 before that.
 
+Where notes are end-to-end encrypted a new collection is too. `key_version` is
+0 until a device gives it a key with `PUT /extensions/:id/encryption/records`
+(version 1, no records, wrapped for its own account key and for each member it
+has verified). Until then a record is refused with 403 and why, and `POST
+/collections` leaves out `records` and answers `records_added: 0` and a `note`.
+In an encrypted collection a field's type changes only with `sealed`:
+`{ key_version, into, records }`, where `into` is the new field of each changed
+one and `records` is every record as `{ id, updated_at, ciphertext }`, the last
+only where it changed. It answers 409 when a record or the fields changed since.
+A sealed record can be sent with `fields`, the ids it was made for; other fields
+answer 409 with `fields_changed`. Cases: `collections/encrypted-from-the-start`,
+`collections/type-of-sealed-records`.
+
 - [x] GET /api/v1/collections
 - [x] POST /api/v1/collections (`name`, `singular`, `icon`, `fields`: 1 to 30 of `{ name, type, due }`, the first a text that names the record; `records`: up to 100 lists of values in the order of the fields)
-- [x] PATCH /api/v1/collections/:id (`name`, `singular`, `icon`, `remove` and `restore`: field ids, `change`: `{ field, name, type, due, after }`, `add`, `records`, `dry`)
+- [x] PATCH /api/v1/collections/:id (`name`, `singular`, `icon`, `remove` and `restore`: field ids, `change`: `{ field, name, type, due, after }`, `add`, `records`, `dry`, `sealed`)
 - [x] DELETE /api/v1/collections/:id (who made it, an admin or the owner)
 - [x] POST /api/v1/collections/:id/restore
 

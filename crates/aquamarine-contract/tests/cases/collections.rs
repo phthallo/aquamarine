@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::agent_access::suggest;
 use super::asked_twice::{ask, says};
+use super::keys::{blob, encrypt_pages, first_key};
 use super::mcp::{call_tool, structured};
 use super::{Case, case, crossed_on, keys, run_job};
 
@@ -17,11 +18,17 @@ pub const CASES: &[Case] = &[
     case("collections/type-of-5000-records", type_of_5000_records),
     case("collections/gone-after-30-days", gone_after_30_days),
     case("collections/undo-loses-no-value", undo_loses_no_value),
+    case("collections/deleted-in-the-app", deleted_in_the_app),
     case("collections/person-renamed-since", person_renamed_since),
     case(
         "collections/encrypted-while-changed",
         encrypted_while_changed,
     ),
+    case(
+        "collections/encrypted-from-the-start",
+        encrypted_from_the_start,
+    ),
+    case("collections/type-of-sealed-records", type_of_sealed_records),
 ];
 
 /// "Lent books" with Book, Who has it and Back by, and the records `rows`.
@@ -347,6 +354,53 @@ fn undo_loses_no_value(env: &Env) -> Outcome {
     )
 }
 
+/// The app's Undo of a delete makes the record again with what the delete
+/// answered, by which the values of removed fields come back.
+fn deleted_in_the_app(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let rows = json!([["Dune", "Zebedee", "2027-01-31"], ["Emma", null, null]]);
+    let id = books(&ws, rows)?;
+    let (path, list) = (format!("/collections/{id}"), records(&id));
+    let found = ws.get(&list)?;
+    let named = |title: &str| {
+        let rows = found.body.as_array().cloned().unwrap_or_default();
+        let row = rows.into_iter().find(|row| row["data"]["title"] == title);
+        row.map(|row| row["id"].clone()).unwrap_or_default()
+    };
+    let (dune, emma) = (named("Dune"), named("Emma"));
+    let at = |id: &Value| format!("{list}/{}", id.as_str().unwrap_or_default());
+    ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
+    ws.delete(&at(&emma))?.status(204)?;
+    let gone = ws.delete(&at(&dune))?;
+    gone.status(200)?;
+    if gone.body.to_string().contains("Zebedee") {
+        return Err(format!("the delete shows the value: {}", gone.body));
+    }
+    let kept = gone.at("/kept").clone();
+    let data = json!({ "title": "Dune", "back_by": "2027-01-31" });
+    // It is of no use for another record.
+    ws.post(
+        &list,
+        json!({ "id": emma, "data": { "title": "Emma" }, "kept": kept }),
+    )?
+    .status(201)?;
+    ws.post(&list, json!({ "id": dune, "data": data, "kept": kept }))?
+        .same("/data", data.clone())?;
+    ws.patch(&path, json!({ "restore": ["who_has_it"] }))?
+        .ok()?;
+    ws.get(&at(&emma))?
+        .same("/data", json!({ "title": "Emma" }))?;
+    ws.get(&at(&dune))?
+        .same("/data/who_has_it", json!("Zebedee"))?;
+    // The field comes back between the delete and its Undo.
+    ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
+    let kept = ws.delete(&at(&dune))?.at("/kept").clone();
+    ws.patch(&path, json!({ "restore": ["who_has_it"] }))?
+        .ok()?;
+    ws.post(&list, json!({ "id": dune, "data": data, "kept": kept }))?
+        .same("/data/who_has_it", json!("Zebedee"))
+}
+
 /// A person field that was text for a while still names its person, whose own
 /// name changed meanwhile, but in the record where the text was edited.
 fn person_renamed_since(env: &Env) -> Outcome {
@@ -549,4 +603,141 @@ fn gone_after_30_days(env: &Env) -> Outcome {
         "/0/data",
         json!({ "title": "Dune", "back_by": "2027-01-31" }),
     )
+}
+
+/// How many rows anywhere that a record's text could be kept hold `text`.
+fn kept(env: &Env, text: &str) -> Result<i64, String> {
+    env.scalar(
+        sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM ai_actions a WHERE a::text LIKE $1) \
+             + (SELECT count(*) FROM ai_runs r WHERE r::text LIKE $1) \
+             + (SELECT count(*) FROM changes c WHERE c::text LIKE $1) \
+             + (SELECT count(*) FROM extension_records r WHERE r::text LIKE $1)",
+        )
+        .bind(format!("%{text}%")),
+    )
+}
+
+/// Where notes are encrypted a new collection is too: it takes no record from
+/// anybody until a device gave it a key, and says why.
+fn encrypted_from_the_start(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let desktop = encrypt_pages(env, &ws)?;
+    // Lee has no account key, and the collection doesn't wait for one.
+    let _lee = member(env, &ws)?;
+    let made = ws.post(
+        "/collections",
+        json!({
+            "name": "Lent books", "singular": "book",
+            "fields": [{ "name": "Book", "type": "text" }, { "name": "Shelf", "type": "text" },
+                { "name": "Pages", "type": "text" }],
+            "records": [["Quixotic Dune", "B", "412"]],
+        }),
+    )?;
+    made.status(201)?;
+    made.same("/key_version", json!(0))?;
+    made.same("/records_added", json!(0))?;
+    let why = "Lent books takes no records yet: it waits for its encryption key. Open Aquamarine on a computer that has your account key";
+    made.same(
+        "/note",
+        json!(format!("The records were not added. Notes are end-to-end encrypted here, so this collection is too. {why}.")),
+    )?;
+    let id = made.at("/id").as_str().ok_or("no id")?.to_string();
+    let path = format!("/collections/{id}");
+    let data = json!({ "title": "Quixotic Dune" });
+    ws.post(&records(&id), json!({ "data": data }))?
+        .refused(403, why)?;
+    let sealed = json!({ "id": uuid::Uuid::new_v4(), "ciphertext": blob()?, "key_version": 0 });
+    ws.post(&records(&id), sealed)?.refused(403, why)?;
+    ws.patch(&path, json!({ "records": [["Quixotic Dune"]] }))?
+        .refused(403, why)?;
+    let answer = call_tool(&ws, &tool(&id, "create"), data)?;
+    if !answer
+        .body
+        .to_string()
+        .contains("waits for its encryption key")
+    {
+        return Err(format!("the tool doesn't say why: {}", answer.body));
+    }
+    if kept(env, "Quixotic")? != 0 {
+        return Err("a readable record was kept".into());
+    }
+    // Its fields change meanwhile, and one removed can still come back.
+    ws.patch(
+        &path,
+        json!({ "remove": ["shelf"], "change": [{ "field": "pages", "type": "number" }] }),
+    )?
+    .same("/order", json!(["title", "pages_2"]))?;
+    first_key(env, &ws, &desktop, &id, "records")?
+        .same("/encrypted_collections/records", json!(1))?;
+    // The device that came second is told, and takes the first one's key.
+    first_key(env, &ws, &desktop, &id, "records")?.refused(422, "key version must be 2")?;
+    ws.patch(&path, json!({ "restore": ["shelf"] }))?
+        .same("/order", json!(["title", "shelf", "pages_2"]))?;
+    ws.post(
+        &records(&id),
+        json!({ "data": { "title": "Quixotic Dune" } }),
+    )?
+    .status(403)
+}
+
+/// The type of a field in an encrypted collection changes with the records
+/// that a device converted, or not at all.
+fn type_of_sealed_records(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let desktop = encrypt_pages(env, &ws)?;
+    let id = books(&ws, json!([]))?;
+    first_key(env, &ws, &desktop, &id, "records")?.ok()?;
+    let path = format!("/collections/{id}");
+    let fields = json!(["title", "who_has_it", "back_by"]);
+    let add = |fields: &Value| -> Result<Resp, String> {
+        ws.post(
+            &records(&id),
+            json!({ "id": uuid::Uuid::new_v4(), "ciphertext": blob()?, "key_version": 1, "fields": fields }),
+        )
+    };
+    let stale = add(&json!(["title"]))?;
+    stale.status(409)?;
+    stale.same("/fields_changed", json!(true))?;
+    for _ in 0..2 {
+        add(&fields)?.status(201)?;
+    }
+    let read = ws.get(&records(&id))?;
+    let text = |at: &str| read.at(at).as_str().unwrap_or_default().to_string();
+    let (first, second) = (text("/0/id"), text("/1/id"));
+    let to_text = json!([{ "field": "back_by", "type": "text" }]);
+    let change = |into: &str, rows: Value| {
+        ws.patch(
+            &path,
+            json!({ "change": to_text, "sealed": { "key_version": 1, "into": [into], "records": rows } }),
+        )
+    };
+    let converted = blob()?;
+    let rows = json!([
+        { "id": first, "updated_at": text("/0/updated_at"), "ciphertext": converted },
+        { "id": second, "updated_at": text("/1/updated_at") },
+    ]);
+    let conflict = "records changed since they were read; read them again and retry";
+    ws.patch(&path, json!({ "change": to_text }))?.status(422)?;
+    change("back_by_2", json!([rows[0]]))?.refused(409, conflict)?;
+    change("back_by_3", rows.clone())?.refused(409, conflict)?;
+    let mut old = rows.clone();
+    old[1]["updated_at"] = json!("2026-01-01T00:00:00.000Z");
+    change("back_by_2", old)?.refused(409, conflict)?;
+    let mut plain = rows.clone();
+    plain[0]["ciphertext"] = json!("Dune");
+    change("back_by_2", plain)?.status(422)?;
+    ws.get("/collections")?.same("/0/order", fields)?;
+    ws.get(&records(&id))?.same("", read.body.clone())?;
+
+    change("back_by_2", rows)?.same("/order", json!(["title", "who_has_it", "back_by_2"]))?;
+    let after = ws.get(&records(&id))?;
+    after.same("/0/ciphertext", json!(converted))?;
+    after.same("/1", read.at("/1").clone())?;
+    // A save that a device made of the record as it was before.
+    ws.patch(
+        &format!("{}/{first}", records(&id)),
+        json!({ "ciphertext": blob()?, "key_version": 1, "base_updated_at": text("/0/updated_at") }),
+    )?
+    .status(409)
 }

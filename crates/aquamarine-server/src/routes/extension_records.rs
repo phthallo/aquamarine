@@ -6,13 +6,14 @@
 //! `ciphertext` and `key_version` instead of `data`. A token that carries
 //! the key reads and writes `data`, which is sealed under the collection's
 //! current key on save.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use aquamarine_core::identity::{self, Merges};
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use base64::Engine;
@@ -196,6 +197,11 @@ impl FromRequestParts<AppState> for Access {
                 "a runner reads only end-to-end encrypted records",
             ));
         }
+        if matches!(parts.method, Method::POST | Method::PATCH)
+            && records.install.waits_for_key(&records.collection)
+        {
+            return Err(locked(&records));
+        }
         // A token that carries keys reaches only the collections it has
         // the current key for.
         if records.keys.is_some()
@@ -262,6 +268,9 @@ pub(crate) fn require_extension_data_scope<C>(
 
 /// `ExtensionRecord::Locked`.
 fn locked(records: &Records) -> ApiError {
+    if records.install.waits_for_key(&records.collection) {
+        return ApiError::forbidden(records.install.waiting());
+    }
     ApiError::forbidden(format!(
         "{}'s {} are end-to-end encrypted, and this token does not carry their key",
         records.install.extension_id, records.collection
@@ -787,9 +796,14 @@ fn data(params: &Params) -> Result<Map<String, Value>, ApiError> {
 }
 
 /// `ciphertext_is_acceptable`, as full messages.
-fn ciphertext_problems(records: &Records, ciphertext: &str, key_version: i64) -> Option<String> {
-    let install = &records.install;
-    let collection = &records.collection;
+pub(super) fn ciphertext_problems(
+    (install, collection): (&Install, &str),
+    ciphertext: &str,
+    key_version: i64,
+) -> Option<String> {
+    if install.waits_for_key(collection) {
+        return Some(install.waiting());
+    }
     if !install.encrypted(collection) {
         return Some("Ciphertext is only for an end-to-end encrypted collection".into());
     }
@@ -943,6 +957,31 @@ fn sealed(params: &Params) -> (String, i64) {
     (ciphertext, key_version)
 }
 
+/// Refuses with 409 a ciphertext that a device made for other `fields` than
+/// the own collection has now. The server can't bring it up to date, as it
+/// does with plain data (`Shape::settle`), so the device does and retries.
+fn require_same_fields(records: &Records, params: &Params) -> Result<(), ApiError> {
+    let (Some(shape), Some(sent)) = (records.install.shape(), params.list("fields")) else {
+        return Ok(());
+    };
+    let now: HashSet<&str> = shape.order().iter().map(String::as_str).collect();
+    if sent
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<HashSet<_>>()
+        == now
+    {
+        return Ok(());
+    }
+    Err(ApiError::with(
+        StatusCode::CONFLICT,
+        json!({
+            "error": format!("The fields of {} changed. Read them again and retry.", shape.name),
+            "fields_changed": true,
+        }),
+    ))
+}
+
 /// `require_key_for_payload`: data for an end-to-end encrypted collection
 /// is sealed under its current key, which the request must carry. Answers
 /// that key version, or `None` for a plain collection.
@@ -982,16 +1021,23 @@ pub(crate) async fn create(
 }
 
 /// [`create`] of a deleted record of an own collection, which held `hidden`
-/// of removed fields.
+/// of removed fields. One that was put back since is seen again.
 pub(crate) async fn create_over(
     conn: &mut PgConnection,
     records: &Records,
     changes: &mut Changes,
     hidden: &Value,
-    payload: Map<String, Value>,
+    mut payload: Map<String, Value>,
     id: Option<Uuid>,
 ) -> Result<Record, ApiError> {
     let sealing = sealing(records)?;
+    if let (Some(shape), Some(hidden)) = (records.install.shape(), hidden.as_object()) {
+        for (field, value) in hidden {
+            if shape.kind(field).is_ok() && !payload.contains_key(field) {
+                payload.insert(field.clone(), value.clone());
+            }
+        }
+    }
     let payload = settled(conn, records, hidden, payload).await?;
     let mut errors = data_problems(records, &payload);
     errors.extend(room_problem(conn, records).await?);
@@ -1062,9 +1108,13 @@ pub(crate) async fn create_sealed(
     ciphertext: &str,
     key_version: i64,
 ) -> Result<Record, ApiError> {
-    let mut errors: Vec<String> = ciphertext_problems(records, ciphertext, key_version)
-        .into_iter()
-        .collect();
+    let mut errors: Vec<String> = ciphertext_problems(
+        (&records.install, &records.collection),
+        ciphertext,
+        key_version,
+    )
+    .into_iter()
+    .collect();
     errors.extend(room_problem(conn, records).await?);
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
@@ -1095,7 +1145,11 @@ pub(crate) async fn save_sealed(
     base: Option<chrono::NaiveDateTime>,
 ) -> Result<Record, ApiError> {
     merges::refuse_hidden(conn, records.account_id, RECORD, record.id).await?;
-    if let Some(error) = ciphertext_problems(records, ciphertext, key_version) {
+    if let Some(error) = ciphertext_problems(
+        (&records.install, &records.collection),
+        ciphertext,
+        key_version,
+    ) {
         return Err(params::invalid(&[error]));
     }
     let same = record.data.is_none()
@@ -1269,9 +1323,37 @@ pub(crate) async fn destroy(
     Ok(())
 }
 
+/// What the answer to a delete holds for its Undo: the values that the record
+/// of a plain own collection kept of removed fields, encrypted at rest and
+/// bound to the record. The server keeps nothing of them. `None` where there
+/// are none, and for an end-to-end encrypted record, whose device has them.
+fn kept(records: &Records, record: &Record) -> Option<String> {
+    if !records.install.own() || record.sealed() {
+        return None;
+    }
+    let hidden = record.hidden(records).ok().filter(|h| !h.is_empty())?;
+    let bound = json!({ "account": records.account_id, "record": record.id, "hidden": hidden });
+    Some(records.at_rest.encrypt(&bound.to_string()))
+}
+
+/// The values that [`kept`] gave for the record `id`; null for any other text.
+fn given_back(records: &Records, params: &Params, id: Option<Uuid>) -> Value {
+    let opened = || {
+        let clear = records
+            .at_rest
+            .decrypt(params.get("kept")?.as_str()?)
+            .ok()?;
+        let mut bound: Value = serde_json::from_str(&clear).ok()?;
+        let same = bound["account"] == json!(records.account_id) && bound["record"] == json!(id?);
+        same.then(|| bound["hidden"].take())
+    };
+    opened().unwrap_or_default()
+}
+
 /// `POST .../records/:collection`: `data`, or `ciphertext` and
 /// `key_version` with the record's `id`. Plain data may name an `id` too,
-/// so Undo after a delete brings the record back under the same id.
+/// so Undo after a delete brings the record back under the same id, with
+/// `kept` as the delete answered it.
 async fn create_record(
     mut access: Access,
     State(state): State<AppState>,
@@ -1290,11 +1372,13 @@ async fn create_record(
     };
     let record = if params.has("ciphertext") {
         let id = id.ok_or_else(params::bad_request)?;
+        require_same_fields(records, &params)?;
         let (ciphertext, key_version) = sealed(&params);
         create_sealed(&mut tx, records, &mut changes, id, &ciphertext, key_version).await?
     } else {
         let payload = data(&params)?;
-        create(&mut tx, records, &mut changes, payload, id).await?
+        let hidden = given_back(records, &params, id);
+        create_over(&mut tx, records, &mut changes, &hidden, payload, id).await?
     };
     let record = retag(
         &mut tx,
@@ -1362,6 +1446,7 @@ async fn update_once(
     let record = if names.is_some() && !params.has("ciphertext") && !params.has("data") {
         record
     } else if params.has("ciphertext") {
+        require_same_fields(records, params)?;
         let (ciphertext, key_version) = sealed(params);
         save_sealed(
             &mut tx,
@@ -1388,23 +1473,27 @@ async fn update_once(
 async fn destroy_record(
     access: Access,
     State(state): State<AppState>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     match destroy_once(&access, &state).await {
         Err(error) if error.deadlock() => goal_keeper::again(destroy_once(&access, &state).await),
         done => done,
     }
 }
 
-async fn destroy_once(access: &Access, state: &AppState) -> Result<StatusCode, ApiError> {
+async fn destroy_once(access: &Access, state: &AppState) -> Result<Response, ApiError> {
     let records = &access.records;
     let mut tx = state.pool.begin().await?;
     let record = find(&mut tx, records, access.id.as_deref()).await?;
+    let kept = kept(records, &record);
     let mut changes = Changes::new(records.account_id);
     destroy(&mut tx, &mut changes, record.id).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok(StatusCode::NO_CONTENT)
+    Ok(match kept {
+        Some(kept) => Json(json!({ "kept": kept })).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
 }
 
 #[cfg(test)]

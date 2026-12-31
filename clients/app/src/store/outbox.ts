@@ -326,7 +326,7 @@ export abstract class StoreOutbox extends StoreSync {
         // An encrypted record or a task's notes that kept changing while the
         // edit was merged and resent: the write stays queued, as a note edit
         // does, and its record's writes wait a while before the next try.
-        if (e.status === 409 && (e.data?.task || (entry.kind === "ext_record" && entry.op === "update" && entry.changes))) {
+        if (e.status === 409 && (e.data?.task || (entry.kind === "ext_record" && (e.data?.fields_changed || (entry.op === "update" && entry.changes))))) {
           entry.retries = (entry.retries ?? 0) + 1;
           entry.retryAt = Date.now() + Math.min(RETRY_FIRST * 2 ** (entry.retries - 1), RETRY_MOST);
           this.snapshot();
