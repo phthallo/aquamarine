@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::ai_hours;
+use crate::{ai_hours, time};
 
 /// The stored preferences of workspace `account`, which must exist.
 pub(crate) async fn of_account(
@@ -451,6 +451,56 @@ pub(crate) fn write(stored: &mut Value, key: &str, value: Value) {
     if let Value::Object(map) = stored {
         map.insert(key.to_string(), cast(key, value));
     }
+}
+
+/// In a saved view: a number that is new each time the view is changed by its
+/// name ([`change_views`]). An app that sends the whole
+/// map copies it as it is, so the map tells which views its sender has seen.
+pub(crate) const VIEW_REV: &str = "rev";
+
+pub(crate) fn view_rev() -> i64 {
+    time::now().and_utc().timestamp_micros()
+}
+
+/// The saved views `stored` with each view that `changes` names changed: the
+/// settings given are set, null takes one away, and null for a view deletes
+/// it. A change of a view that is gone, which has no `source`, does nothing.
+pub(crate) fn change_views(stored: Value, changes: &Map<String, Value>) -> Value {
+    let mut views = match stored {
+        Value::Object(views) => views,
+        _ => Map::new(),
+    };
+    for (id, change) in changes {
+        let Value::Object(settings) = change else {
+            if change.is_null() {
+                views.remove(id);
+            }
+            continue;
+        };
+        let mut view = match views.get(id) {
+            Some(Value::Object(view)) => view.clone(),
+            _ if settings.get("source").is_some_and(Value::is_object) => Map::new(),
+            _ => continue,
+        };
+        for (key, value) in settings {
+            if value.is_null() {
+                view.remove(key);
+            } else {
+                view.insert(key.clone(), value.clone());
+            }
+        }
+        view.insert(VIEW_REV.into(), json!(view_rev()));
+        views.insert(id.clone(), Value::Object(view));
+    }
+    Value::Object(views)
+}
+
+/// Whether saving the whole map `sent` would lose a view, or a change of one,
+/// that its sender has not seen. An app from before [`change_views`] sends the
+/// map, from its own copy.
+pub(crate) fn loses_views(stored: &Value, sent: &Value) -> bool {
+    let mut views = stored.as_object().into_iter().flatten();
+    views.any(|(id, view)| view[VIEW_REV].is_number() && sent[id][VIEW_REV] != view[VIEW_REV])
 }
 
 /// `Account::Preferences`' validations, in order, as full messages.
