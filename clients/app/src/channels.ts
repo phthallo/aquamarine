@@ -270,6 +270,9 @@ export class Channels {
   private refusals = new Map<string, Signal<Refused | null>>();
   // The question that the box of its thread answers.
   readonly replying = createSignal<Question | null>(null);
+  // The questions above a channel's writing box that its box doesn't answer, as the
+  // member writes an ordinary message.
+  readonly aside = createSignal<ReadonlySet<string>>(new Set());
   // What waits for this member in all channels, once a screen shows its cards.
   readonly plans = createSignal<string[]>([]);
   // The questions that wait, for whomever.
@@ -437,13 +440,26 @@ export class Channels {
       // being typed now.
       for (const [place, { draft: [words, write] }] of [...this.drafts]) {
         const [channel, thread, reply] = place.split("/");
-        if (!reply || this.typed.has(place) || !untrack(words).trim() || found.some((w) => w.task_id === thread)) continue;
-        const [there, put] = this.draft(channel!, thread!);
-        put([untrack(there), untrack(words)].filter((text) => text.trim()).join("\n"));
-        write("");
+        if (reply !== "reply" || this.typed.has(place) || !untrack(words).trim() || found.some((w) => w.task_id === thread)) continue;
+        this.moveWords([words, write], this.draft(channel!, thread!));
       }
     });
   }
+
+  // Puts typed words after those of another box.
+  moveWords([words, write]: Signal<string>, [there, put]: Signal<string>) {
+    put([untrack(there), untrack(words)].filter((text) => text.trim()).join("\n"));
+    write("");
+  }
+
+  // What is typed in a channel's own box to answer the question above it.
+  answerTo(q: Question) { return this.draft(q.channel, `${q.id}/answer`); }
+
+  // For `undoAnswer`, where that box shows the question again.
+  readonly backAbove = (now: Question, words: string) => {
+    const [draft, write] = this.answerTo(now);
+    if (words && now.state === "waiting" && !untrack(draft).trim()) write(words);
+  };
 
   // What is typed to send the work on `task` back.
   words(channel: string, task: string) { return this.draft(channel, `${task}/reply`); }
@@ -455,6 +471,13 @@ export class Channels {
     this.questionsAt = found.at;
     batch(() => {
       for (const question of found.questions) this.hear(question);
+      // An answer typed for a question that ended goes to the box of its thread, as
+      // the words for finished work do.
+      for (const [place, { draft }] of [...this.drafts]) {
+        const [, id, answer] = place.split("/");
+        const question = answer === "answer" && !this.typed.has(place) && untrack(draft[0]).trim() ? untrack(() => this.question(id!)) : undefined;
+        if (question && question.state !== "waiting") this.moveWords(draft, this.draft(question.channel, question.thread ?? question.id));
+      }
       this.asked[1](found.questions.filter((q) => q.kind !== "plan" && q.state === "waiting").map((q) => q.id));
       this.plans[1](found.questions.filter((q) => q.kind === "plan" && q.for_you && q.state === "waiting").map((q) => q.id));
     });

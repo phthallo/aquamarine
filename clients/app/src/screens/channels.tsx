@@ -1,4 +1,4 @@
-import { createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { batch, createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { ArrowDown, ArrowLeft, ChevronDown, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plug, Plus, PowerOff, Reply, X } from "lucide-solid";
 import { Button } from "~/ui/button";
@@ -17,9 +17,11 @@ import { claimOf, timeOf, watchClaims } from "../claims";
 import { followBottom } from "../follow_bottom";
 import { dayLabel } from "../format";
 import { plainText } from "../markdown";
-import { cardKey, channelNeeds, countLabel, remoteQuestions, waitingCards } from "../needs";
+import { cardKey, channelNeeds, countLabel, GONE, remoteQuestions, waitingCards } from "../needs";
+import { nextTask } from "../next_task";
 import { renderMessage } from "../markdown_render";
 import { attempt, undoNote, updateWithUndo } from "../notify";
+import { signalPer } from "../signal_per";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import { columnOf } from "../task_status";
@@ -29,7 +31,7 @@ import { dayOf } from "../zone";
 import { CaretMenu, stepIndex } from "./caret_menu";
 import { askWord, QuestionCard, standingFrom, WhereItStands } from "./channel_question";
 import { deckOf, planItem, workItem, type Item, type Kind } from "../channel_sets";
-import { AskedAbove } from "./channel_asked";
+import { answerAbove, AskedAbove } from "./channel_asked";
 import { DecidedInChannel, PlanView, WaitingCard } from "./channel_cards";
 import { AgentsButton, AgentsLine } from "./channel_agents";
 import { SinceYouLeft } from "./channel_left";
@@ -195,6 +197,8 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
     const patch = { title: [...title].slice(0, TITLE_CHARS).join("").trim(), notes: m.text, ...(props.channel.project_id && { project_id: props.channel.project_id }) };
     void import("./task_editor").then((form) => form.taskEditor(props.store, { patch, parseTitle: false }));
   };
+  // The question that shows above the writing box.
+  const [above, setAbove] = createSignal<Question>();
   const connect = () => void attempt(async () => { void (await import("./connect_agent")).connectAgent(props.store, props.id, name()); });
   const off = () => (
     <EmptyState size="line" title={props.channel.read_only ? ARCHIVED : "This channel is off"}
@@ -239,9 +243,9 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
           <Show when={board()} fallback={
             <Show when={props.channel.on} fallback={off()}>
               <Talk store={props.store} channels={props.channels} channel={props.id} thread={null} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} onConnect={props.channel.read_only ? undefined : connect} />
-              <AskedAbove store={props.store} channels={props.channels} channel={props.id} onThread={openThread} />
+              <AskedAbove store={props.store} channels={props.channels} channel={props.id} onThread={openThread} onShown={setAbove} />
               <p class="channel-waiting"><Show when={!props.channel.read_only && !store().offline && people()}>{(people) => <AgentsLine store={props.store} channels={props.channels} channel={props.channel} people={people()} />}</Show></p>
-              <Write store={props.store} channels={props.channels} channel={props.channel} thread={null} mention={people()?.mention ?? []} />
+              <Write store={props.store} channels={props.channels} channel={props.channel} thread={null} mention={people()?.mention ?? []} above={above} />
             </Show>
           }>
             <div class="channel-board">
@@ -696,13 +700,33 @@ function boldNames(el: HTMLElement, names: string[]) {
 
 const folded = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-function Write(props: { store: Store; channels: Channels; channel: Channel; thread: string | null; mention: Mentionable[] }) {
+function Write(props: { store: Store; channels: Channels; channel: Channel; thread: string | null; mention: Mentionable[]; above?: () => Question | undefined }) {
   const store = useStore(props.store);
-  const draft = props.channels.draft(props.channel.id, props.thread);
-  const count = createMemo(() => [...draft[0]().trim()].length);
+  const { channels } = props;
+  const draft = channels.draft(props.channel.id, props.thread);
+  // The question that the chat's box answers: the one above it, unless a message was
+  // begun or the member turned the box back. Words typed for one that ended, or that
+  // shows elsewhere now, stay its answer, and the box is still its while it is sent.
+  const [sending, setSending] = createSignal<string>();
+  const above = createMemo<Question | undefined>((last) => {
+    const busy = sending();
+    if (busy) return channels.question(busy);
+    const now = props.above?.();
+    const was = last && channels.question(last.id);
+    if (was && was.id !== now?.id && (!now || was.state !== "waiting") && channels.answerTo(was)[0]().trim()) return was;
+    return now && (channels.answerTo(now)[0]().trim() || (!draft[0]().trim() && !channels.aside[0]().has(now.id))) ? now : undefined;
+  });
+  const aboveId = createMemo(() => above()?.id);
+  // Turned back for one question, the box answers the next.
+  createEffect(on(() => props.above?.()?.id, (id, was: string | undefined) => {
+    if (id && was && id !== was) channels.aside[1]((all) => new Set([...all].filter((one) => one !== was)));
+    return id ?? was;
+  }));
+  const text = () => { const q = above(); return q ? channels.answerTo(q) : draft; };
+  const count = createMemo(() => [...text()[0]().trim()].length);
   const coarse = useMedia(COARSE);
   // The "@" before the caret and what is typed after it.
-  const [typed, setTyped] = createSignal<{ from: number; query: string } | null>(null);
+  const [typed, setTyped] = signalPer<{ from: number; query: string } | null>(aboveId, null);
   const [index, setIndex] = createSignal(0);
   let input!: HTMLTextAreaElement;
   const choices = createMemo(() => {
@@ -748,23 +772,53 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
     const question = answering();
     if (question && question.state !== "waiting" && !untrack(draft[0]).trim()) props.channels.replying[1](null);
   });
+  // Set as the member sends, before the box empties.
+  let to: string | undefined;
+  const start = () => {
+    setSending(to = aboveId());
+    // Nothing was sent.
+    nextTask(() => { if (!answers) setSending(undefined); });
+  };
+  let answers = 0;
+  const answerIt = async (q: Question, text: string) => {
+    answers++;
+    try {
+      if (q.state !== "waiting" || !await answerAbove(props.store, channels, q, { text })) return false;
+      // What was typed meanwhile is a message.
+      if (untrack(channels.answerTo(q)[0]).trim()) channels.moveWords(channels.answerTo(q), draft);
+      return true;
+    } finally {
+      // After the box took back words that weren't sent.
+      nextTask(() => { if (!--answers) setSending(undefined); });
+    }
+  };
   // Answers false for a text that wasn't sent, which then stays in the box.
   const send = (text: string) => {
     text = text.trim();
     if ([...text].length > MAX_CHARS) return Promise.resolve(false);
+    const one = to && channels.question(to);
+    if (one) return answerIt(one, text);
     const question = answering();
     if (question) return props.channels.answer(question, { text });
     props.channels.post(props.channel.id, props.thread, text);
   };
-  const label = () => (answering() ? "Answer" : props.thread ? "Reply" : "Message");
-  const stop = () => { props.channels.replying[1](null); input.focus(); };
+  const label = () => (above() ? `Reply to ${above()!.agent}` : answering() ? "Answer" : props.thread ? "Reply" : "Message");
+  const stop = () => {
+    const q = above();
+    if (q) batch(() => {
+      channels.aside[1]((all) => new Set([...all, q.id]));
+      channels.moveWords(channels.answerTo(q), draft);
+    });
+    else channels.replying[1](null);
+    input.focus();
+  };
   return (
     <Show when={!props.channel.read_only} fallback={<p class="channel-line">{ARCHIVED}</p>}>
       <fieldset class="channel-write" data-bottom-chrome disabled={store().offline}>
-        <Composer placeholder={label()} label={props.thread ? label() : `Message ${nameOf(store(), props.channel)}`} text={draft} onSend={send as (text: string) => Promise<boolean>} onChange={changed}
+        <Composer placeholder={label()} label={above() ? `${label()}: ${above()!.text}` : props.thread ? label() : `Message ${nameOf(store(), props.channel)}`} text={text()} onStart={start} onSend={send as (text: string) => Promise<boolean>} onChange={changed}
           ref={(el) => { input = el; el.addEventListener("keydown", keys); el.addEventListener("blur", () => setTyped(null)); }}
-          onEscape={answering() && stop}
-          context={context(store().offline, count()) ?? (answering() && <><p>{answering()?.text}</p><IconButton label="Stop answering" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>)} />
+          onEscape={(answering() ?? above()) && stop}
+          context={context(store().offline, count()) ?? ((answering() ?? above()) && <><p><Show when={above()} fallback={answering()?.text}>{(q) => <><span class="write-asked">{q().text}</span><Show when={q().state !== "waiting"}><span role="alert">{GONE}</span></Show></>}</Show></p><IconButton label="Stop answering" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>)} />
       </fieldset>
       <Show when={choices().length}>
         <Portal>
