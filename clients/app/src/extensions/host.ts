@@ -2969,8 +2969,11 @@ export class ExtensionHost extends EventTarget {
   // data for an encrypted collection, so nothing leaks that way.
   private async collectionKeys(ext: Running, name: unknown) {
     const keys = keysFor(this.store);
-    try { await keys.ready(); } catch { return null; }
     const own = this.ownCollection(ext.manifest.id);
+    try { await keys.ready(); } catch (e) {
+      if (own?.key_version != null) throw e;
+      return null;
+    }
     // The server can have said so before the keys were loaded for it: nothing
     // readable is sent meanwhile.
     if (own?.key_version == null && !keys.encrypted(ext.manifest.id, String(name))) return null;

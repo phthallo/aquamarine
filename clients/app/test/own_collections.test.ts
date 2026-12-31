@@ -187,6 +187,14 @@ describe("collections made without an extension", () => {
     expect(store.extensionWrites(ID)).toHaveLength(1);
   });
 
+  it("sends nothing readable to an encrypted collection when the keys can't be loaded", async () => {
+    const { at, store, host } = await sealed();
+    vi.spyOn(keysFor(store), "ready").mockRejectedValue(new Error("The keychain is locked"));
+    const post = vi.spyOn(store.api, "post");
+    await expect(host.createRecord(ID, "records", { title: "Persuasion" })).rejects.toThrow("The keychain is locked");
+    expect([post.mock.calls, at.sent, store.extensionWrites(ID)]).toEqual([[], [], []]);
+  });
+
   it("takes no record for a collection that waits for its key, says why, and sends nothing", async () => {
     const { store, host, asked } = await started((path) => (path === "/collections" ? json([{ ...BOOKS, key_version: 0 }]) : undefined));
     await expect(host.createRecord(ID, "records", { title: "Dune" })).rejects.toThrow("Lent books takes no records yet: it waits for its encryption key.");
