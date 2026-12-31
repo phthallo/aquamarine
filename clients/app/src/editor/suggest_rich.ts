@@ -73,8 +73,9 @@ export function richBlocks(doc: Node): Block[] {
     let level = 0;
     for (let d = at.depth; d > 0; d--) if (at.node(d).type === schema.nodes.list_item) level++;
     const shape = level ? { level } : node.type === schema.nodes.heading && !entry ? { heading: node.attrs.level as number } : {};
+    const head = node.type === schema.nodes.table_cell && node.attrs.header === true;
     const checked = parent?.type === schema.nodes.list_item && parent.attrs.checked === true && parent.firstChild === node;
-    blocks.push({ from: pos + 1 + stamp, text, ...(code.length ? { words } : {}), task, ...(box ? { box } : {}), ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(checked ? { ticked: true } : {}), ...(entry ? { entry } : {}), ...(linked.length ? { linked } : {}) });
+    blocks.push({ from: pos + 1 + stamp, text, ...(code.length ? { words } : {}), task, ...(box ? { box } : {}), ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(checked ? { ticked: true } : {}), ...(head ? { head } : {}), ...(entry ? { entry } : {}), ...(linked.length ? { linked } : {}) });
     return false;
   });
   return blocks;
