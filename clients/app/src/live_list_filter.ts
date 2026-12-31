@@ -5,6 +5,7 @@ import { sourceChoices } from "./views/generic/sources";
 import { filterChips, pickParts, readChip, taskParts, type FilterPart } from "./views/generic/filter_parts";
 import { listWords, plainWords, type ListLine, type ListText } from "./live_list";
 import { noteTitle } from "./format";
+import { typoName } from "./fuzzy";
 import { referenceMarkdown, unescaped } from "./references";
 import { isLocal } from "./store/shared";
 
@@ -17,29 +18,48 @@ type Values = Record<string, string>;
 export interface UnreadLine { raw: string; words: string; gone?: string }
 export interface ReadLines { filter: Values; unread: UnreadLine[] }
 
-const COLLECTION = /\]\(#\/collections\/([^\s()/]+)\/([^\s()/]+)\)$/;
+const COLLECTION = /\]\(#\/collections\/([\w-]+)\/([\w-]+)\)$/;
 const RECORD = /^(Project|Folder): (?:\[(.*)\]\(aquamarine:aquamarine\/(?:project|note)-([\w-]+)\)|(.*))$/;
 
 export function sourceOf(words: string): ViewSource {
   const [, extension, collection] = COLLECTION.exec(words) ?? [];
-  return extension ? { kind: "records", extension: decodeURIComponent(extension), collection: decodeURIComponent(collection) } : { kind: words === "Notes" ? "notes" : "tasks" };
+  return extension ? { kind: "records", extension, collection } : { kind: words === "Notes" ? "notes" : "tasks" };
 }
 
 export function sourceWords(store: Store, source: ViewSource) {
   if (source.kind !== "records") return source.kind === "notes" ? "Notes" : "Tasks";
   const name = sourceChoices(store).find((c) => sameSource(c.source, source))?.name ?? source.collection;
-  return `[${name.replace(/[\\[\]]/g, "\\$&")}](#/collections/${encodeURIComponent(source.extension)}/${encodeURIComponent(source.collection)})`;
-}
-
-// The parts a list's filter can have: those of the source, with the project
-// that `lines` name when it is archived.
-export function listParts(store: Store, source: ViewSource, fields: ViewField[], tags: string[], lines: readonly ListLine[] = []): FilterPart[] {
-  if (source.kind !== "tasks") return pickParts(fields, tags);
-  const named = lines.flatMap((l) => store.projects.get(store.serverId(RECORD.exec(l.words ?? "")?.[3] ?? "")) ?? []).filter((p) => p.archived_at);
-  return taskParts({ projects: [...store.projectList, ...named], tags });
+  return `[${name.replace(/[\\[\]]/g, "\\$&")}](#/collections/${source.extension}/${source.collection})`;
 }
 
 const recordOf = (store: Store, key: string, id: string) => (key === "project_id" ? store.projects.get(id) : store.pages.get(id));
+const nameOf = (record: { name?: string; title?: string } | undefined) => record?.name ?? noteTitle(record);
+// The projects and folders that `lines` link.
+export const linkedIn = (store: Store, lines: readonly ListLine[]) => lines.flatMap((l) => RECORD.exec(l.words ?? "")?.[3] ?? []).map((id) => store.serverId(id));
+
+// The parts a list's filter can have: those of the source, and `linked` also
+// where it is archived or holds no note.
+export function listParts(store: Store, source: ViewSource, fields: ViewField[], tags: string[], linked: string[] = []): FilterPart[] {
+  const parts = source.kind === "tasks" ? taskParts({ projects: store.projectList, tags }) : pickParts(fields, tags);
+  return parts.map((part) => {
+    if (part.key !== "project_id" && !(part.key === "folder" && source.kind === "notes")) return part;
+    const more = linked.filter((id) => recordOf(store, part.key, id) && !part.choices.some(([value]) => value === id));
+    return more.length ? { ...part, choices: [...part.choices, ...more.map((id) => { const name = nameOf(recordOf(store, part.key, id)); return [id, name, `${part.label}: ${name}`] as const; })] } : part;
+  });
+}
+
+// Projects, folders, tags and choices with a name like `words`, up to four.
+export function nearChoices(parts: readonly FilterPart[], words: string) {
+  const typed = words.replace(/^[^:]+: /, "").trim().toLowerCase();
+  const count = typed.split(/\s+/).length;
+  const like = (name: string) => {
+    const at = name.toLowerCase().split(/\s+/);
+    return at.some((_, i) => { const run = at.slice(i, i + count).join(" "); return run === typed || typoName(typed, run) || (typed.length > 2 && run.startsWith(typed)); });
+  };
+  return parts.filter((p) => !["status", "priority", "made_by", "when", "by"].includes(p.key))
+    .flatMap((part) => part.choices.filter(([value, name]) => value && like(name.replace(/^#/, ""))).map(([value, name, chip]) => ({ key: part.key, value, words: chip ?? name })))
+    .slice(0, 4);
+}
 
 function readLine(store: Store, parts: readonly FilterPart[], words: string): Values | { gone: string } | null {
   const named = RECORD.exec(words);
@@ -82,7 +102,7 @@ export function filterLines(store: Store, parts: readonly FilterPart[], filter: 
   const lines = chips.map(({ key, words }) => {
     if (key === "project_id" || key === "folder") {
       const record = recordOf(store, key, filter[key]);
-      const name = key === "project_id" ? (record as { name?: string } | undefined)?.name ?? "" : noteTitle(record as { title?: string } | undefined);
+      const name = nameOf(record);
       if (record && !isLocal(filter[key])) return `${key === "folder" ? "Folder" : "Project"}: ${referenceMarkdown("", name, "aquamarine", `${key === "folder" ? "note" : "project"}-${filter[key]}`)}`;
     }
     const line = listWords(words);
@@ -92,10 +112,12 @@ export function filterLines(store: Store, parts: readonly FilterPart[], filter: 
   return filter.status === "all" ? ["Any status", ...lines] : lines;
 }
 
+const upper = (words: string, change: boolean) => (change ? words.charAt(0).toUpperCase() + words.slice(1) : words);
+
 // The heading a list has until the member types another: its filter's words.
 export function headingOf(parts: readonly FilterPart[], filter: Values, source: string) {
   const words = filterChips(parts, filter).filter((c) => c.key !== "status" || filter.status !== "open")
-    .map((c) => (["project_id", "tag", "folder", "text"].includes(c.key) ? { rank: 0, words: c.words.slice(c.words.indexOf(": ") + 2) } : { rank: 1, words: c.words }))
+    .map((c) => (["project_id", "tag", "folder", "text"].includes(c.key) ? { rank: 0, words: upper(c.words.slice(c.words.indexOf(": ") + 2), c.key === "tag" || c.key === "text") } : { rank: 1, words: c.words }))
     .sort((a, b) => a.rank - b.rank)
     .map((c, i) => (i && c.rank ? c.words.charAt(0).toLowerCase() + c.words.slice(1) : c.words));
   return words.join(", ") || source.slice(source.indexOf(": ") + 1).trim();

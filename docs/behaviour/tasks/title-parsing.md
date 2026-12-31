@@ -148,14 +148,14 @@ The same parser also says what else a typed line could be for, as a list of read
 
 ### Words for a list's filter
 
-A second reading turns a line into the filter of a list of tasks, of notes or of one collection's records. No screen uses it yet. It runs only on the device, in `crates/aquamarine-core/src/dates/filter_words.rs` (`clients/app/src/filter_words.ts`), and the "Filter" row above stays as it is.
+A second reading turns a line into the filter of a list of tasks, of notes or of one collection's records, for [making a live list](../notes/live-lists.md#making-one). It runs only on the device, in `crates/aquamarine-core/src/dates/filter_words.rs` (`clients/app/src/filter_words.ts`), and the "Filter" row above stays as it is.
 
 It gives the source, the filter as a [saved view](saved-views.md) keeps it, and every run of words that it did not use, with its place in the line. Words that change nothing ("show", "the", "and") are not named.
 
 - "This week" and the like are the filter's [days that move](task-filters.md#days-that-move). "Due" before a day means the due date. A day that would be another date tomorrow ("Friday", "in 3 days", "last week") and a date with a time are not used.
 - Projects, tags, folders, collections and choices are found by their whole name, in any capitals, the longest first. A project or folder goes before a tag of the same name, unless the line has "tag garden" or "#garden". A name that two projects have is not used.
 - A typo is not guessed at, but for "tomorrow".
-- "Not done" and "not planned" are statuses. Any other "not", "without", "except", "to be" or "before this week" is not used, together with what it is about.
+- "Not done" and "not planned" are statuses. Any other "not", "don't show", "hiding", "without", "except", "to be" or "before this week" is not used, together with what it is about.
 - A part has one value, so the second of two projects is not used, and neither is "or".
 - "Low priority" is not used without "and up", as the filter always shows the priorities above too.
 - "All tasks" includes done ones. Without it or a status, the status is "Not done".
