@@ -63,6 +63,7 @@ export abstract class StoreSync extends StoreSession {
     missed: () => {
       this.syncSoon();
       this.ai.heard();
+      this.ai.refreshQuestions();
       this.needsChanged();
       this.workWatch?.changed();
       this.tellRuns(null);

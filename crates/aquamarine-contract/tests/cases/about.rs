@@ -977,6 +977,9 @@ fn encrypted_since(env: &Env) -> Outcome {
             let asks = ask(&ws, json!({}))?;
             let id = lee.trim_start_matches("people/");
             let told = ask(&ws, json!({ "records": [format!("people/people/{id}")] }))?;
+            // A run is told of the questions that wait, so none may.
+            ws.post(&format!("/ai/runs/{asks}/dismiss_question"), json!({}))?
+                .status(204)?;
             let other = ask(&ws, json!({}))?;
             for run in [&looked_up, &asks, &told] {
                 let (read, _) = stored(env, run)?;

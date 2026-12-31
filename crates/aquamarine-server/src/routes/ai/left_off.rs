@@ -100,7 +100,7 @@ async fn text_of(conn: &mut PgConnection, account: Uuid) -> Result<Text, ApiErro
 }
 
 /// SQL for whether any collection of `account` is end-to-end encrypted.
-fn encrypted_sql(account: &str) -> String {
+pub(super) fn encrypted_sql(account: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM extension_installs i, jsonb_each(CASE \
          WHEN jsonb_typeof(i.encrypted_collections) = 'object' THEN i.encrypted_collections \
@@ -109,11 +109,13 @@ fn encrypted_sql(account: &str) -> String {
 }
 
 /// SQL for the finished runs, by `ai_runs` row `r`, whose transcript holds a
-/// call of the tool with its readable titles.
-const TOLD: &str = "r.status <> 'running' AND r.transcript::text LIKE '%\"left\\_off\"%'";
+/// call of the tool with its readable titles, or the list of the member's
+/// questions that wait (`settled::listing`), which names its tool.
+const TOLD: &str = "r.status <> 'running' AND (r.transcript::text LIKE '%\"left\\_off\"%' \
+     OR r.transcript::text LIKE '%`mark\\_answered`%')";
 
 /// Clears the transcript of the finished `run` when its workspace was
-/// encrypted since the run reported items in it.
+/// encrypted since the run reported items in it or was told of questions.
 pub(super) async fn forget_transcript(
     conn: &mut PgConnection,
     run: Uuid,
