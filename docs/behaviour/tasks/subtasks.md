@@ -98,7 +98,7 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 **Publishing.** No interaction.
 
-**Extensions.** No interaction.
+**Extensions.** An extension can make a task with up to 200 subtasks in one request (`tasks.create` with `subtasks`): all of them are saved or none. Repeated titles make a subtask each; an empty one, or one over 300 characters, refuses the whole list. Contract case `tasks/create-with-subtasks`.
 
 **AI and MCP.** The API's task show answer and the MCP tool "tasks_get" include the subtasks. The AI and MCP can create a subtask by giving a parent, one level deep (see Depth below).
 

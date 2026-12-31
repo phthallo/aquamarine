@@ -808,15 +808,19 @@ aquamarine.views.register({
       // An app older than the picker's `kinds` offers every record.
       if (projects.length > 1 || !projects.every((ref) => PROJECT_REF.test(ref))) throw new Error("Choose one project.");
       const { data: recipe } = await aquamarine.records.get(COLLECTION, id);
-      const task = await aquamarine.tasks.create({ title: recipe.name, project_id: projects[0]?.replace(PROJECT_REF, "") }).catch((e) => {
+      const task = await aquamarine.tasks.create({ title: recipe.name, project_id: projects[0]?.replace(PROJECT_REF, ""), subtasks: lines }).catch((e) => {
         throw e.message === "not found" ? new Error("This project was deleted.") : e;
       });
       const takeBack = () => aquamarine.tasks.delete(task.id);
-      try {
-        for (const title of lines) await aquamarine.tasks.create({ title, parent_id: task.id });
-      } catch (e) {
-        await takeBack().catch(() => {});
-        throw e;
+      // Aquamarine 0.1.12 and older make the task without `subtasks`. Drop
+      // this once minAppVersion is past 0.1.12.
+      if (!task.subtasks_total) {
+        try {
+          for (const title of lines) await aquamarine.tasks.create({ title, parent_id: task.id });
+        } catch (e) {
+          await takeBack().catch(() => {});
+          throw e;
+        }
       }
       return { toast: { text: `${lines.length} added to the list`, undo: undoToast(async () => { await takeBack(); }) } };
     }

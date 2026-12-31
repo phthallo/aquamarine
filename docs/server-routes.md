@@ -281,7 +281,7 @@ enqueue `Integrations::PushJob` when a provider is connected. No webhook event.
 ### Unit 5: Tasks
 
 Cases: `tasks/index`, `tasks/index-by-reference`, `tasks/show-and-destroy`,
-`tasks/create`, `tasks/update`, `tasks/complete-and-reopen`,
+`tasks/create`, `tasks/create-with-subtasks`, `tasks/update`, `tasks/complete-and-reopen`,
 `tasks/pause-and-resume`, `tasks/unschedule`, `tasks/reorder`,
 `tasks/autoplan`, `tasks/refuse-other-workspaces`, `tasks/change-feed`.
 Writes record changes, enqueue `DeliverWebhookJob` for subscribed webhooks
@@ -289,7 +289,7 @@ and enqueue `Integrations::PushJob` when a provider is connected.
 
 - [x] GET /api/v1/tasks
 - [x] GET /api/v1/tasks/:id
-- [x] POST /api/v1/tasks
+- [x] POST /api/v1/tasks (Rust only: `subtasks`, a list of up to 200 `{ id?, title }`, makes them with the task in one transaction, all or none, and the answer then has `subtasks`; refused with `parent_id`; case `tasks/create-with-subtasks`)
 - [x] PATCH /api/v1/tasks/:id (Rust only: `notes` sent with a `base_updated_at` that is no longer the task's answers 409 with the current `task`; case `tasks/notes-stale-base`)
 - [x] DELETE /api/v1/tasks/:id (Rust only: with `only_subtasks`, a list of ids, a task that has any other subtask answers 409 and stays, and so does a subtask of a task in the list; case `tasks/show-and-destroy`)
 - [x] POST /api/v1/tasks/:id/complete

@@ -305,7 +305,17 @@ export class DemoBackend extends EventTarget {
     else if (at >= 0) rows[at] = record;
     else rows.push(record);
     this.log(type, record, action);
+    if (type === "Task") this.countSubtasks((record as unknown as Task).parent_id);
     return record;
+  }
+
+  private countSubtasks(parentId: string | null | undefined) {
+    const parent = parentId && this.state.tasks.find((t) => t.id === parentId);
+    if (!parent) return;
+    const counted = this.state.tasks.filter((t) => t.parent_id === parentId && t.status !== "wont_do");
+    parent.subtasks_total = counted.length;
+    parent.subtasks_done = counted.filter((t) => t.status === "done").length;
+    this.log("Task", parent, "updated");
   }
 
   private changeTask(task: Task, attrs: Partial<Task>, undo?: Undo[]) {
@@ -672,8 +682,10 @@ export class DemoBackend extends EventTarget {
     if (path === "/tasks" && method === "POST") {
       const kept = known(s.tasks);
       if (kept) return json(kept);
-      const { tag_names: _t, ...attrs } = body;
-      return json(this.write("Task", taskRow({ position: s.tasks.length, ...attrs, title: String(attrs.title || "").trim() || "Untitled" }), "created"), 201);
+      const { tag_names: _t, subtasks: sent = [], ...attrs } = body;
+      const task = this.write("Task", taskRow({ position: s.tasks.length, ...attrs, title: String(attrs.title || "").trim() || "Untitled" }), "created");
+      const subtasks = sent.map((sub: { id: string; title: string }) => this.write("Task", taskRow({ position: s.tasks.length, ...sub, parent_id: task.id }), "created"));
+      return json(sent.length ? { ...task, subtasks } : task, 201);
     }
     if (path === "/tasks/reorder") {
       for (const t of s.tasks) if (body.ids?.includes(t.id)) this.changeTask(t, { position: body.ids.indexOf(t.id), ...(body.board_column != null ? { board_column: body.board_column } : {}) });
