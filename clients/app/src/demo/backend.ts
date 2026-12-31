@@ -436,7 +436,7 @@ export class DemoBackend extends EventTarget {
     const records = path.match(/^\/extensions\/([^/]+)\/records\/([^/]+)(?:\/([^/]+))?$/);
     const headers = new Headers(init.headers);
     const byExtension = headers.get("X-Aquamarine-Extension") || headers.get("Authorization")?.match(/^Bearer demo-ext-(.+)/)?.[1] || null;
-    if (records || path === "/about") await this.loadRecords();
+    if (records || path === "/about" || path === "/search") await this.loadRecords();
     // Nothing below waits, so `touched` holds this request's changes only.
     this.touched.clear();
     const answer = records
@@ -570,7 +570,7 @@ export class DemoBackend extends EventTarget {
             projects: s.projects.filter((p) => hit(p.name)),
             routines: [],
             events: s.events.filter((e) => hit(e.title) || hit(e.location)),
-            records: [],
+            records: this.samples!.foundRecords(s.records!, q),
             messages: query ? foundMessages(s, query) : []
           });
         }
