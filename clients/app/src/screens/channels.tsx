@@ -752,7 +752,7 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
   const stop = () => { props.channels.replying[1](null); input.focus(); };
   return (
     <Show when={!props.channel.read_only} fallback={<p class="channel-line">{ARCHIVED}</p>}>
-      <fieldset class="channel-write" disabled={store().offline}>
+      <fieldset class="channel-write" data-bottom-chrome disabled={store().offline}>
         <Composer placeholder={label()} label={props.thread ? label() : `Message ${nameOf(store(), props.channel)}`} text={draft} onSend={send as (text: string) => Promise<boolean>} onChange={changed}
           ref={(el) => { input = el; el.addEventListener("keydown", keys); el.addEventListener("blur", () => setTyped(null)); }}
           onEscape={answering() && stop}
