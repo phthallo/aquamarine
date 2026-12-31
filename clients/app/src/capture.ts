@@ -2260,7 +2260,8 @@ export class CaptureChat {
   }
 
   // After the run, done or failed: saves the events the server left to
-  // this device (an encrypted calendar) and fetches what the run changed.
+  // this device (an encrypted calendar), but none that waits for the person
+  // (`wait_reason`), and fetches what the run changed.
   // A finished run then links the entry's words. A message that made a task
   // keeps its words in the journal; a request, or a lone checkbox line,
   // leaves it.
@@ -2269,7 +2270,7 @@ export class CaptureChat {
     const store = this.store;
     const run = message.run;
     if (!run || run.status === "running") return;
-    const waiting = run.actions.filter((a) => a.tool === "events_create" && store.ai.latest(a).status === "proposed");
+    const waiting = run.actions.filter((a) => a.tool === "events_create" && !a.wait_reason && store.ai.latest(a).status === "proposed");
     for (const action of waiting) {
       await store.ai.decide(store.ai.latest(action), "apply");
       if (store.stale(generation)) return;

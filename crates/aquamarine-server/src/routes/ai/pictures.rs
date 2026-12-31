@@ -105,6 +105,27 @@ pub(super) async fn keep(
     Ok(())
 }
 
+/// Whether the run, or one before it in the conversation, opened pictures. The
+/// notes on them stay in what the model is given.
+pub(super) async fn opened_before(
+    conn: &mut PgConnection,
+    run: Uuid,
+    conversation: Uuid,
+    context: &Map<String, Value>,
+) -> Result<bool, sqlx::Error> {
+    // The first run's id is the conversation's.
+    if run == conversation || context.contains_key(OPENED) {
+        return Ok(context.contains_key(OPENED));
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs \
+         WHERE conversation_id = $1 AND context ? 'pictures_opened')",
+    )
+    .bind(conversation)
+    .fetch_one(conn)
+    .await
+}
+
 /// The pictures a run may open: its message's, then those of the message that
 /// it replies to and those opened before in the conversation, the newest first.
 /// The entries of a day share a conversation, so the pictures of another line,

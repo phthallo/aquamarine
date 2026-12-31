@@ -94,6 +94,14 @@ async function chat(blocks: unknown[], actions: unknown[] = [], more: { pages?: 
   return { store, body, ai, server };
 }
 
+it("leaves an event to the person when the AI's change waits for them", async () => {
+  const event = { id: "a1", tool: "events_create", summary: "Create event “Dentist”", arguments: { title: "Dentist", starts_at: "2026-11-04T10:00:00Z", ends_at: "2026-11-04T11:00:00Z" }, wait_reason: "This change waits for you because the AI opened a picture first." };
+  const { store, ai } = await chat([], [event]);
+  await store.captureChat.send("what does this say?");
+  expect(ai.requests.filter((r: { path: string }) => r.path.startsWith("/ai/actions/") && r.path.endsWith("/apply"))).toEqual([]);
+  store.stop();
+});
+
 it("sends a picture of encrypted notes only for a message from this device", async () => {
   const { store } = await chat([]);
   const keys = keysFor(store);

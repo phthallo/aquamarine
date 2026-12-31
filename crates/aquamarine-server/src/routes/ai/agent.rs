@@ -2089,6 +2089,12 @@ async fn prepare(
         let answers = run.context.get(ANSWERS).and_then(Value::as_str);
         tools.opening_pictures(pictures::Reach::of(conn, of, &run.context, answers).await?);
     }
+    // A later message's run has the notes on them too, whoever sent it.
+    if !unattended
+        && pictures::opened_before(conn, run.id, run.conversation_id, &run.context).await?
+    {
+        tools.opened_pictures();
+    }
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
     }
@@ -2313,6 +2319,12 @@ impl Calls<'_> {
                     self.seen.outside_stored = outside;
                 }
                 results.push(answer);
+            } else if capture
+                && [JOURNAL_NOTE, NOT_JOURNAL, SUGGEST_FILING].contains(&call.name.as_str())
+                && (self.seen.pictured > 0 || self.tools.has_opened_pictures())
+            {
+                // The app does what these say without asking.
+                results.push(result(&call.id, NOTE_STAYS, false));
             } else if call.name == left_off::TOOL
                 && let Some(tool) = self.tools.leaves_off()
             {
@@ -5223,7 +5235,8 @@ async fn handle(
     }
     // An allowed tool of a remote server waits like a write, unless it is a
     // listed read.
-    let asks_first = verdict.rule == Rule::Ask && tool.kind() == Kind::Remote;
+    let pictured = seen.pictured > 0 || tools.has_opened_pictures();
+    let asks_first = (verdict.rule == Rule::Ask || pictured) && tool.kind() == Kind::Remote;
     let reader = sources::By {
         run: run.id,
         user: run.user_id,
@@ -5873,21 +5886,22 @@ async fn handle(
         && tools.holds_plain_saves();
     // Once a capture run has read a web page, the page may have steered
     // it, so its changes wait for the user instead of being saved.
-    let after = |read: bool| {
-        read && save.is_some()
-            && !held
-            && !sealed_note
-            && !on_device
-            && saves_at_once(tool)
-            && mode(&run.context).capture
-    };
-    let after_fetch = after(seen.fetched);
-    // A device's run answers each request with a new `seen`.
-    let after_pictures =
-        after(seen.pictured > 0 || run.context.contains_key(pictures::OPENED)) && !after_fetch;
+    let after_fetch = save.is_some()
+        && !held
+        && !sealed_note
+        && !on_device
+        && saves_at_once(tool)
+        && seen.fetched
+        && mode(&run.context).capture;
+    // So does what follows a picture, in a chat too, where a new note or a
+    // collection would be saved.
+    let after_pictures = pictured && save.is_some() && !held && saves_at_once(tool) && !after_fetch;
     // Text from outside may have steered what a collection is called and holds.
-    let after_outside =
-        save.is_some() && !held && own_collections::is(tool) && tools.outside().any();
+    let after_outside = save.is_some()
+        && !held
+        && !after_pictures
+        && own_collections::is(tool)
+        && tools.outside().any();
     let loses = loses.filter(|_| save.is_some() && !held && !after_outside);
     // A list is sent whole, so an item the model left out by mistake would
     // be lost unseen.
@@ -6158,7 +6172,10 @@ async fn handle(
     }
     // By the rules as they are now, since `verdict` leaves out the refusals of
     // limited and keyed runs.
-    if matches!(tool.kind(), Kind::Offered(_)) && tools.verdict(tool, false).rule == Rule::Allow {
+    if matches!(tool.kind(), Kind::Offered(_))
+        && !pictured
+        && tools.verdict(tool, false).rule == Rule::Allow
+    {
         drop(acquired);
         if actions::reply::save_allowed(pool, action).await? {
             let text = format!("Saved as change {action}: {summary}. Don't make it again.");
@@ -6201,7 +6218,7 @@ async fn handle(
     } else if after_pictures {
         Some((
             PICTURES_WAIT_REASON,
-            "this run read a picture, so its changes are not saved at once.",
+            "a picture was opened in this conversation, so its changes are not saved at once.",
         ))
     } else if after_outside {
         Some((
@@ -7872,9 +7889,13 @@ pub(super) const OFF_HOURS_WAIT_REASON: &str = "In your hours without AI schedul
 /// Why a capture run's change waits once it has read a web page.
 const FETCH_WAIT_REASON: &str = "This change waits for you because the AI read a web page first.";
 
-/// Why it waits once it has read a picture of the message.
+/// Why any change waits once a picture was opened in the conversation.
 const PICTURES_WAIT_REASON: &str =
-    "This change waits for you because the AI read it from a picture.";
+    "This change waits for you because the AI opened a picture first.";
+
+/// What a capture run is told after that for a call that would change the note.
+const NOTE_STAYS: &str = "Today's note stays as it is, because a picture was opened in this \
+    conversation. Don't call this again.";
 
 /// Why an update waits in a run that saves at once, when a list loses an item.
 const DROPS_WAIT_REASON: &str =

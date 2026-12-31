@@ -672,6 +672,8 @@ pub(super) struct Toolbox {
     outside: std::sync::Mutex<Outside>,
     /// The pictures the run may open.
     pictures: Reach,
+    /// Whether it, or a run before it in the conversation, opened any.
+    opened_pictures: bool,
     /// The records the run has read; only ever added to.
     relied: std::sync::Mutex<Relied>,
     /// Whether a run nobody watches is offered `show_records`.
@@ -1102,6 +1104,7 @@ impl Toolbox {
             links: None,
             outside: Default::default(),
             pictures: Reach::default(),
+            opened_pictures: false,
             relied: Default::default(),
             lists: false,
             quotes: false,
@@ -1930,6 +1933,14 @@ impl Toolbox {
 
     pub(super) fn pictures(&self) -> &Reach {
         &self.pictures
+    }
+
+    pub(super) fn opened_pictures(&mut self) {
+        self.opened_pictures = true;
+    }
+
+    pub(super) fn has_opened_pictures(&self) -> bool {
+        self.opened_pictures
     }
 
     /// The tool that adds what the run reports with `left_off`, when it is

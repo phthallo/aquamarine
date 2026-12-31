@@ -625,6 +625,11 @@ fn pictures_of_a_question(env: &Env) -> Outcome {
         )],
         vec![("tasks_create", json!({ "title": "Buy milk" }))],
         vec![],
+        vec![
+            ("not_journal", json!({})),
+            ("tasks_create", json!({ "title": "Call the plumber" })),
+        ],
+        vec![],
     ];
     with_model(&ws, turns, || {
         let send = |text: &str, picture: &str, conversation: &Value| {
@@ -668,6 +673,18 @@ fn pictures_of_a_question(env: &Env) -> Outcome {
         done.same("/actions/0/status", json!("proposed"))?;
         done.same("/pictures_wanted", Value::Null)?;
         copy(&asked, JPEG)?.status(409)?;
+        // The notes on the picture are still in what the next line's run reads.
+        let next = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "call the plumber", "conversation_id": first.at("/conversation_id"),
+                "context": { "capture": true, "written_at": WRITTEN } }),
+        )?;
+        next.status(202)?;
+        let next = finished(&ws, &id_of(next.at(""))?)?;
+        next.same("/actions/0/status", json!("proposed"))?;
+        if next.at("/blocks").to_string().contains("not_journal") {
+            return Err("a line left the note after a picture was opened".into());
+        }
         let kept: bool = env.scalar(
             sqlx::query_scalar(
                 "SELECT bool_or(r::text LIKE '%4AAQSkZJRg%') FROM ai_runs r WHERE account_id = $1",
