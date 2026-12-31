@@ -25,6 +25,7 @@ describe("mergeLines", () => {
     ["interleaved: lines added and changed on both sides", "alpha\nnew A\n\nbravo\n\ncharlie C\n\ndelta\n", "alpha\n\nbravo B\nnew B\n\ncharlie\n\ndelta\n", "alpha\nnew A\n\nbravo B\nnew B\n\ncharlie C\n\ndelta\n"],
     ["both deleted the same line", "alpha\n\n\ncharlie\n\ndelta\n", "alpha\n\n\ncharlie\n\ndelta\n", "alpha\n\n\ncharlie\n\ndelta\n"],
     ["one deleted a line, the other changed another", "alpha\n\n\ncharlie\n\ndelta\n", "alpha\n\nbravo\n\ncharlie\n\ndelta!\n", "alpha\n\n\ncharlie\n\ndelta!\n"],
+    ["one added a paragraph below a line, the other changed its words", "alpha\n\nbravo!\n\ncharlie\n\ndelta\n", "alpha\n\nbravo\n\nnew\n\ncharlie\n\ndelta\n", "alpha\n\nbravo!\n\nnew\n\ncharlie\n\ndelta\n"],
     ["a last line with no line break", "alpha\n\nbravo\n\ncharlie\n\ndelta", "alpha?\n\nbravo\n\ncharlie\n\ndelta\n", "alpha?\n\nbravo\n\ncharlie\n\ndelta"]
   ])("merges when %s", (_, mine, theirs, merged) => {
     expect(mergeLines(base, mine, theirs)).toBe(merged);
@@ -37,6 +38,17 @@ describe("mergeLines", () => {
     ["both added different lines in one place", "alpha\nA\n\nbravo\n\ncharlie\n\ndelta\n", "alpha\nB\n\nbravo\n\ncharlie\n\ndelta\n"]
   ])("gives up when %s", (_, mine, theirs) => {
     expect(mergeLines(base, mine, theirs)).toBeNull();
+  });
+
+  // The paragraph would join the line above it or land in another block.
+  it.each([
+    ["took the line break after it", "a\n", "b", "a\n\nnew\n"],
+    ["removed the closing fence above it", "```\nx\n```\n", "```\nx\n", "```\nx\n```\n\nnew\n"],
+    ["removed the item it belongs to", "- a\n- b\n", "- a\n", "- a\n- b\n\n  new\n"],
+    ["split the line in two", "a b\n", "a\n\nb\n", "a b\n\nnew\n"]
+  ])("gives up on a paragraph added at a line when the other side %s", (_, from, mine, theirs) => {
+    expect(mergeLines(from, mine, theirs)).toBeNull();
+    expect(mergeLines(from, theirs, mine)).toBeNull();
   });
 });
 

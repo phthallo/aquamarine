@@ -64,12 +64,24 @@ export function matches(a: string[], b: string[]): Map<number, number> | null {
 
 export const same = (x: string[], y: string[]) => x.length === y.length && x.every((line, i) => line === y[i]);
 
+// What a line is to the ones around it: its indent and quotes, its bullet or
+// number, and whether it is a table's, a fence, a marker or HTML.
+const shapeOf = (line: string) => {
+  const [, lead, mark, rest] = /^((?:[ \t]|>)*)([-*+](?=\s)|\d+[.)](?=\s))?(.*)/.exec(line)!;
+  const own = /^\s*(?:`{3,}|~{3,}|%%|\$\$|<|\||#{1,6}(?=\s)|(?:[-*_=]\s*){2,}$)/.exec(rest);
+  return `${lead}\0${mark?.replace(/\d+/, "1") ?? ""}\0${own?.[0].trim() ?? ""}\0${rest.trim() ? "" : "blank"}`;
+};
+const sameShape = (x: string[], y: string[]) => x.length === y.length
+  && x.every((line, i) => shapeOf(line) === shapeOf(y[i]) && line.endsWith("\n") === y[i].endsWith("\n"));
+
 // A paragraph that only one side added right above or below lines that the
-// other side changed, with the changed ones. Null when `added` isn't that: a
-// line added without a blank one between may belong with the line it is at.
+// other side changed the words of, with the changed ones. Null when `added`
+// isn't that: a line added without a blank one between may belong with the line
+// it is at. So may one beside lines that were split, joined, removed or made
+// something else, which can change what the paragraph is part of.
 const beside = (was: string[], changed: string[], added: string[]) => {
   const more = added.length - was.length;
-  if (!was.length || more <= 0) return null;
+  if (!was.length || more <= 0 || !sameShape(was, changed)) return null;
   if (!added[more - 1].trim() && same(added.slice(more), was)) return [...added.slice(0, more), ...changed];
   if (!added[was.length].trim() && same(added.slice(0, was.length), was)) return [...changed, ...added.slice(was.length)];
   return null;

@@ -46,7 +46,7 @@ When the edit reaches the front of the outbox, the app compares the server's bod
 
 Several edits made offline to the same note in a row do not make copies of each other. After each edit is accepted, the next queued edit of the same note takes the sent body and the new server time as its starting point.
 
-When the server's body differs from both, the app merges the two edits, with the remembered body as the text both started from. Lines that only one side changed are taken from that side. When both changed the same line, its words are merged in the same way, so a sentence added at the start of a paragraph here and one added at its end elsewhere both stay in the note. The merged body is sent, and no copy is made.
+When the server's body differs from both, the app merges the two edits, with the remembered body as the text both started from. Lines that only one side changed are taken from that side. So is a paragraph that one side added right above or below a line of which the other changed only words. When both changed the same line, its words are merged in the same way, so a sentence added at the start of a paragraph here and one added at its end elsewhere both stay in the note. The merged body is sent, and no copy is made.
 
 In a daily note, when the server's side only gained Journal entries, each goes into this device's Journal section at its time. Two devices that each start the day's Journal therefore end with one section.
 
