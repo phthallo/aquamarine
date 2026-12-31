@@ -267,7 +267,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-ends { font-size: var(--text-sm); color: var(--ink-3); }
 .tl-ends:not([data-missed]) { display: none; }
 .tl-now > .tl-meta:empty { display: none; }
-.tl-now-title + .tl-ends { margin-top: -4px; }
+.tl-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
+.tl-now-title ~ :is(.tl-project, .tl-ends) { margin-top: -4px; }
 .tl-now > .task-source { font-size: var(--text-sm); }
 .tl-row > .task-source { grid-column: 3 / -1; padding-left: 8px; }
 .tl-item { flex-wrap: wrap; }
