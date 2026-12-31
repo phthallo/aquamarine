@@ -2409,6 +2409,23 @@ impl Calls<'_> {
                     };
                     boxed(|| self.tools.read_named(by, &call.input)).await?;
                 }
+                let quoted;
+                let call = match service_jobs::of_run(&run.context) {
+                    Some(job) if job.adds_to_event() && call.name == job.makes => {
+                        let by = sources::By {
+                            run: run.id,
+                            user: run.user_id,
+                            account: run.account_id,
+                        };
+                        quoted = Call {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            input: boxed(|| self.tools.quoted(by, &call.input)).await?,
+                        };
+                        &quoted
+                    }
+                    _ => call,
+                };
                 let mut answer =
                     handle(pool, ws, run, &self.tools, &mut self.seen, call, now).await?;
                 if let Some(more) = self.seen.asks_for_reply.take()
@@ -5101,7 +5118,7 @@ async fn handle(
                 account: run.account_id,
             };
             match service_jobs::ready(conn, by, &mut input).await? {
-                Ok(messages) => added = Some(messages),
+                Ok(ready) => added = Some(ready),
                 Err(refused) => return Ok(result(&call.id, refused, true)),
             }
         }
@@ -5724,8 +5741,8 @@ async fn handle(
                 Some(summary) => summary,
                 None => toolbox::summary(conn, tool, &args, run.account_id, ws.zone, None).await?,
             };
-            let summary = match added {
-                Some(messages) => service_jobs::summary(messages, &summary),
+            let summary = match &added {
+                Some(added) => service_jobs::summary(added.messages, &summary),
                 None => summary,
             };
             (summary, Effect::Unknown)
@@ -5997,6 +6014,17 @@ async fn handle(
                 seen.asks_for_reply = origins::asks_for_reply(tools, &source);
             }
             made_from = true;
+        }
+    } else if let Some(added) = &added {
+        if let Some(source) = &added.source {
+            origins::set(&mut tx, action, source).await?;
+        }
+    } else if own_tool && job.is_some() && action_tool == "events_create" {
+        // The member decides on it in the list of what the job found.
+        if let Some(named) = input.as_object()
+            && let Some(source) = boxed(|| origins::find(&mut tx, reader, named, None)).await?
+        {
+            origins::set(&mut tx, action, &source).await?;
         }
     } else if tool.server.is_some() {
         if !replies.is_empty() {
