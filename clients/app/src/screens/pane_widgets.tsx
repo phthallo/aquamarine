@@ -27,6 +27,7 @@ import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
 import { isClosed } from "../task_status";
+import { timesOf } from "../task_times";
 import { atLeast, COARSE, rowsThatFit, useBox, useMedia } from "~/ui/responsive";
 import { monthLayout } from "./month_fit";
 import { einkOn, onDisplayChange } from "../eink";
@@ -289,8 +290,7 @@ function MonthCalendar(props: WidgetProps) {
     const byDay = new Map<string, DayItem[]>();
     const add = (d: string, item: DayItem) => byDay.set(d, [...(byDay.get(d) || []), item]);
     for (const [d, list] of events()) for (const e of list) add(d, { title: e.title || "Untitled", time: e.all_day ? "" : store().clock(e.starts_at), rank: eventRank(e) });
-    for (const t of store().tasks.values() as Iterable<Task>) {
-      if (isClosed(t) || t.parent_id) continue;
+    for (const t of openTimes(store())) {
       const d = taskDay(t, store().pref("timezone"));
       if (d) add(d, { title: t.title, time: hasTime(t) ? store().clock(t.scheduled_at!) : "", rank: taskRank(t) });
     }
@@ -409,6 +409,9 @@ const eventRank = (e: CalendarEvent) => (e.all_day ? "" : new Date(e.starts_at).
 const taskRank = (t: Task) => (hasTime(t) ? new Date(t.scheduled_at!).toISOString() : "~");
 const byRank = (a: { rank: string }, b: { rank: string }) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
 
+// The open top-level tasks, once for each of their open times.
+const openTimes = (s: Store) => ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id).flatMap((t) => timesOf(t)).filter((t) => !isClosed(t));
+
 // Today and the six days after it: each day's events, then its open tasks.
 // Tasks come from the store so edits show at once; events are fetched.
 export function WeekWidget(props: WidgetProps) {
@@ -423,8 +426,7 @@ export function WeekWidget(props: WidgetProps) {
   }
   const tasks = createMemo(() => {
     const byDay = new Map<string, Task[]>();
-    for (const t of store().tasks.values() as Iterable<Task>) {
-      if (isClosed(t) || t.parent_id) continue;
+    for (const t of openTimes(store())) {
       const d = taskDay(t, store().pref("timezone"));
       if (d) byDay.set(d, [...(byDay.get(d) || []), t]);
     }

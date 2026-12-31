@@ -27,6 +27,8 @@ import { coreRef } from "../link_search";
 import { openRecord } from "./open_reference";
 import { dayOf, fromInput, instant, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
+import { timeId } from "../task_times";
+import { AddTime, TaskTimeRows, taskTimes } from "./task_times_field";
 import { askForAlerts } from "../push_state";
 import { nextTask } from "../next_task";
 import { replyOf } from "../needs";
@@ -143,6 +145,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const toLocalInput = (iso: string | null | undefined) => (iso ? toInput(new Date(iso), zone) : "");
   const [scheduled, setScheduled] = createSignal(toLocalInput(task.scheduled_at));
   const [duration, setDuration] = createSignal(task.duration_minutes ? String(task.duration_minutes) : "");
+  const times = taskTimes(props.store, task, {
+    at: scheduled, setAt: (value) => typed("scheduled_at", setScheduled)(value),
+    minutes: duration, setMinutes: (value) => typed("duration_minutes", setDuration)(value)
+  });
+  onCleanup(times.close);
   const [took, setTook] = createSignal(task.actual_minutes ? String(task.actual_minutes) : "");
   const [priority, setPriority] = createSignal(String(task.priority ?? 0));
   const [projectId, setProjectId] = createSignal(task.project_id || "");
@@ -260,7 +267,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     ];
     const offered: { key: string; value: string; was: string }[] = [];
     for (const [key, get, set, value] of fields) {
-      if (touched.has(key)) continue;
+      if (touched.has(key) || (key === "recurrence" && times.several())) continue;
       if (!unparsed.has(key)) unparsed.set(key, get());
       const was = unparsed.get(key)!;
       // Renaming never overwrites a field the task already had; tags only add.
@@ -387,7 +394,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     const now = values();
     return Object.keys(now).some((key) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]));
   };
-  props.unsaved(() => unsavedFields() || pending().length > 0 || !!subtaskText().trim());
+  props.unsaved(() => unsavedFields() || times.unsaved() || pending().length > 0 || !!subtaskText().trim());
 
   // Saves first so edits made in the sheet are not lost on the way out.
   async function openPage() {
@@ -427,8 +434,15 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       else if (Object.keys(changes).length) {
         const replaced = Object.fromEntries(Object.keys(changes).map((key) => [key, before[key as keyof Task]])) as Partial<Task>;
         saves.push(replaced);
-        await props.store.updateTask(id, changes, before.notes ?? "", () => refused(replaced));
+        // Another time can be the next one since the sheet opened.
+        const known = props.store.tasks.get(id), time = store().serverId(times.own);
+        await props.store.updateTask(id, known && timeId(known) !== time ? { ...changes, time_id: time } : changes, before.notes ?? "", () => refused(replaced));
         before = { ...before, ...changes };
+      }
+      if (times.unsaved()) {
+        const all = times.finished() && !(existing && isClosed(existing));
+        await times.save(parentId!);
+        if (all) void finishTask(props.store, parentId!);
       }
       if (id && props.store.draftError(id)) void props.store.retryDraft(id);
       for (const line of pending()) await props.store.createTask({ title: line, parent_id: parentId });
@@ -503,11 +517,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const paused = !!existing?.paused_at;
   // Edits made in the sheet save first, so ticking the box doesn't drop them.
   async function finish() {
-    if (unsavedFields() && !(await persist())) return;
+    if ((unsavedFields() || times.unsaved()) && !(await persist())) return;
     if (await (closed ? attempt(() => props.store.reopenTask(id!)) : finishTask(props.store, id!))) props.onClose(true);
   }
   async function wontDo() {
-    if (unsavedFields() && !(await persist())) return;
+    if ((unsavedFields() || times.unsaved()) && !(await persist())) return;
     if (await skipTask(props.store, id!)) props.onClose(true);
   }
   async function pause() {
@@ -573,7 +587,8 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     const set = EXTRAS.filter((x) => has[x.key]() && !opened().includes(x.key)).map((x) => x.key);
     if (set.length) setOpened((list) => [...list, ...set]);
   });
-  const extras = EXTRAS.filter((x) => x.key !== "subtasks" || !isSubtask);
+  // A task that repeats has one time.
+  const extras = () => EXTRAS.filter((x) => (x.key !== "subtasks" || !isSubtask) && (x.key !== "recurrence" || !times.several()));
   const shows = (key: Extra) => opened().includes(key) || has[key]();
   // A rule that isn't one of the words shows as Custom, with its form.
   const repeatChoice = () => (REPEATS.some(([value]) => value === recurrence()) ? recurrence() : "custom");
@@ -710,6 +725,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         </div>
         <div class="te-props">
           <EditorRow icon={<Clock />}>
+            <Show when={!times.several()} fallback={<TaskTimeRows store={props.store} times={times} />}>
             <Field id="task-scheduled-date" label="Scheduled" class="shown">
               <DateButton id="task-scheduled-date" label="Scheduled date" empty="No time" value={scheduled().slice(0, 10)}
                 onPick={(day) => typed("scheduled_at", setScheduled)(`${day}T${scheduled().slice(11) || "09:00"}`)}
@@ -726,7 +742,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                 <For each={durationChoices(Number(duration()))}>{(m) => <option value={String(m)}>{fmtMinutes(m)}</option>}</For>
               </select>
             </Field>
-            <Show when={biasLine()}>{(line) => (
+            </Show>
+            <Show when={!recurrence() && !isSubtask}><AddTime times={times} /></Show>
+            <Show when={!times.several() && biasLine()}>{(line) => (
               <p class="te-bias muted">{line().text}{" "}
                 <Button variant="link" size="sm" onClick={() => typed("duration_minutes", setDuration)(String(line().took))}>Use {fmtMinutes(line().took)}</Button>
               </p>
@@ -838,9 +856,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <SnoozeField id="task-snooze" value={snooze()} onChange={typed("snoozed_until", setSnooze)} />
             </EditorRow>
           </Show>
-          <Show when={extras.some((x) => !shows(x.key))}>
+          <Show when={extras().some((x) => !shows(x.key))}>
             <div class="te-add" role="group" aria-label="Add">
-              <For each={extras}>{(x) => (
+              <For each={extras()}>{(x) => (
                 <Show when={!shows(x.key)}>
                   <button type="button" onClick={() => reveal(x)}><Dynamic component={x.icon} aria-hidden="true" />{x.label}</button>
                 </Show>
@@ -860,7 +878,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
             <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "icon" })} aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
             <DropdownMenuContent class="[&_svg]:size-4">
               <Show when={!closed}><DropdownMenuItem onSelect={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</DropdownMenuItem></Show>
-              <Show when={!closed && existing!.scheduled_at}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
+              <Show when={!closed && existing!.scheduled_at && !existing!.other_times?.length}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
               <Show when={!closed}><DropdownMenuItem onSelect={wontDo}><X /> Won't do</DropdownMenuItem></Show>
               <Show when={!closed}><DropdownMenuSeparator /></Show>
               <Show when={props.store.aiEnabled}><DropdownMenuItem onSelect={askAbout}><MessageSquare /> Ask about this</DropdownMenuItem></Show>

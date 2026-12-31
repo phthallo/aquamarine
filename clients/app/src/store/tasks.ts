@@ -1,4 +1,4 @@
-import type { JournalSource, Task } from "../types";
+import type { JournalSource, Task, TaskTime } from "../types";
 import type { AutoplanPlacement } from "../types";
 import { ApiError, Superseded } from "../api";
 import { EditedSince, Refused } from "../notify";
@@ -6,6 +6,7 @@ import { isLocal, localId, captureLines, headingContext } from "./shared";
 import { StoreCalendar } from "./calendar";
 import { isClosed } from "../task_status";
 import { restoredFields } from "../task_restore";
+import { timeEdits, timeId } from "../task_times";
 
 export abstract class StoreTasks extends StoreCalendar {
   // One task per line the server will make, so an unsent capture of a list
@@ -45,13 +46,31 @@ export abstract class StoreTasks extends StoreCalendar {
 
   // `editedNotes`: the notes the change started from, when the store may have
   // newer ones by now. `whenRefused` runs if the server refuses the change.
-  async updateTask(id: string, attrs: Partial<Task>, editedNotes?: string, whenRefused?: () => void) {
+  // A `scheduled_at` or `duration_minutes` is of the time `time_id`, else of
+  // the next one.
+  async updateTask(id: string, { time_id, ...attrs }: Partial<Task>, editedNotes?: string, whenRefused?: () => void): Promise<Task> {
     const known = this.knownTask(id);
+    const time = known && ("scheduled_at" in attrs || "duration_minutes" in attrs) ? time_id ?? timeId(known) : undefined;
+    if (known && time && (known.other_times?.length || time !== timeId(known))) {
+      return (await timeEdits()).updateTime(this.store, known, time, attrs, editedNotes, whenRefused);
+    }
     const baseNotes = editedNotes ?? (known && (known.notes ?? ""));
     // The server plans or unplans an open task to match its time.
     const planned = attrs.scheduled_at !== undefined && !attrs.status && !this.closed(id);
     const task = this.patchTask(id, planned ? { ...attrs, status: attrs.scheduled_at ? "planned" : "inbox" } : attrs);
+    // The time that was changed, if another is the next one when this is sent.
+    if (known?.scheduled_at && time) attrs = { ...attrs, time_id: time } as Partial<Task>;
     this.enqueue({ kind: "task.update", id, attrs, ...(attrs.notes !== undefined && baseNotes !== undefined && { base_notes: baseNotes }) }, whenRefused);
+    return task;
+  }
+
+  // Changes one of a task's times, adds it, or without `set` removes it.
+  async changeTime(id: string, time: string, set: Partial<TaskTime> | null, add = false) {
+    const { withTime } = await timeEdits();
+    id = this.serverId(id);
+    const known = this.knownTask(id);
+    const task = this.patchTask(id, known ? withTime(known, time, set, add) : {});
+    this.enqueue({ kind: "task.time", id, time, set, ...(add && { add }) });
     return task;
   }
 
@@ -167,6 +186,7 @@ export abstract class StoreTasks extends StoreCalendar {
   // for the old.
   async remakeTask(task: Task, attrs: Partial<Task> = {}) {
     const made = await this.createTask({ ...restoredFields(task), ...attrs, status: isClosed(task) ? "inbox" : task.status }, [task.id]);
+    if (task.other_times?.length) await (await timeEdits()).remakeTimes(this.store, task, made.id);
     if (task.status === "done") await this.completeTask(made.id);
     else if (task.status === "wont_do") await this.wontDoTask(made.id);
     this.remade.set(task.id, made.id);
@@ -186,8 +206,10 @@ export abstract class StoreTasks extends StoreCalendar {
   }
 
   async unscheduleTask(id: string) {
+    const known = this.knownTask(id);
+    if (known?.other_times?.length) return this.updateTask(id, { scheduled_at: null });
     const task = this.patchTask(id, { scheduled_at: null, ...(!this.closed(id) && { status: "inbox" }) });
-    this.enqueue({ kind: "task.unschedule", id });
+    this.enqueue({ kind: "task.unschedule", id, time: known && timeId(known) });
     return task;
   }
 

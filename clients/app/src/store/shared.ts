@@ -1,4 +1,4 @@
-import type { Calendar, CalendarEvent, FocusThen, JournalSource, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, Task } from "../types";
+import type { Calendar, CalendarEvent, FocusThen, JournalSource, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, Task, TaskTime } from "../types";
 import { clockNow, isoDate, parseTime } from "../format";
 import type { OutboxDb } from "../outbox_db";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
@@ -8,6 +8,7 @@ import { derivedFields, linkTargets } from "../markdown";
 import { referencesIn } from "../references";
 import { canvasTexts, fileNotes, parseCanvas } from "../canvas/model";
 import { NO_FORMS, otherForms, type WordForms } from "../word_forms";
+import { blockMinutes } from "../task_times";
 
 export const SYNC_EVERY = 30000;
 // While the window is visible and focused, so another member's or device's
@@ -53,18 +54,10 @@ export const needsAttention = (n: Notification, started = eventStarted(n)) => n.
 const FOLDED = ["workflow_review", "workflow_failed", "workflow_paused"];
 // The path of a failure also names its run, which differs each time.
 export const notificationRow = (n: Notification) => (FOLDED.includes(n.kind) && n.path ? `${n.kind} ${n.path.replace(/&run=[^&]*/, "")}` : n.id);
-// A scheduled task without a length, as the calendar draws it.
-const BLOCK_MINUTES = 30;
 // `memory::ALWAYS_LIMIT` on the server, in code points.
 export const MEMORY_LIMIT = 2000;
 
-// Without its own length a task takes the workspace default, which the
-// server's `scheduled_end` reflects.
-export function blockMinutes(task: Task) {
-  if (task.duration_minutes) return Number(task.duration_minutes);
-  if (task.scheduled_at && typeof task.scheduled_end === "string") return Math.round((Date.parse(task.scheduled_end) - Date.parse(task.scheduled_at)) / 60000);
-  return BLOCK_MINUTES;
-}
+export { blockMinutes };
 
 // A task's calendar block in epoch milliseconds, when it is scheduled.
 export function taskBlock(task: Task): { start: number; end: number } | null {
@@ -180,7 +173,7 @@ export function relink(entries: Entry[], local: string, id: string) {
     for (const filter of filters as (Record<string, unknown> | undefined)[]) if (filter?.project_id === local) filter.project_id = id;
     if ("attrs" in entry) {
       const attrs = entry.attrs as Record<string, unknown>;
-      for (const key of ["parent_id", "project_id", "page_id", "series_id"]) if (attrs[key] === local) attrs[key] = id;
+      for (const key of ["parent_id", "project_id", "page_id", "series_id", "time_id"]) if (attrs[key] === local) attrs[key] = id;
       if (entry.kind === "routine.create" || entry.kind === "routine.update") {
         for (const step of entry.attrs.steps_attributes || []) if (step.page_id === local) step.page_id = id;
       }
@@ -272,7 +265,9 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   // `made_from`: the tasks and events whose text the new record takes over.
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task>; made_from?: string[] }
   | ({ kind: "task.update"; id: string; attrs: Partial<Task> } & NotesEdit)
-  | { kind: "task.complete" | "task.wont_do" | "task.reopen" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
+  | { kind: "task.complete" | "task.wont_do" | "task.reopen" | "task.pause" | "task.resume"; id: string }
+  | { kind: "task.unschedule"; id: string; time?: string | undefined }
+  | { kind: "task.time"; id: string; time: string; set: Partial<TaskTime> | null; add?: boolean }
   // `only`: refused while it has a subtask not among these. `unless`: not
   // sent once the server refused a write to one of these records.
   | { kind: "task.delete"; id: string; only?: string[]; unless?: string[] }
@@ -390,7 +385,7 @@ export function sameRecord(a: Entry, b: Entry) {
 }
 // Writes that change a record already on the server, so a 404 says another
 // member deleted it.
-const TASK_EDITS = new Set(["task.update", "task.complete", "task.wont_do", "task.reopen", "task.pause", "task.resume", "task.unschedule"]);
+const TASK_EDITS = new Set(["task.update", "task.complete", "task.wont_do", "task.reopen", "task.pause", "task.resume", "task.unschedule", "task.time"]);
 export const editsRecord = (e: Entry) => TASK_EDITS.has(e.kind) || (e.kind === "ext_record" && e.op === "update");
 export const DELETES = new Set(["task.delete", "project.delete", "routine.delete", "event.delete"]);
 // How long a write the server refused for now waits before it is sent

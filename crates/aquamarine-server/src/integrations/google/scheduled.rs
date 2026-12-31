@@ -97,7 +97,8 @@ pub(super) async fn cancelled(
     changes.by_provider(&connection.provider);
     if open {
         let mut after = before.clone();
-        after.f.scheduled_at = None;
+        // The event was the next time, and any other time is still planned.
+        after.remove_time(after.time_id(), ws);
         tasks::save(conn, &mut changes, ws, &before, after, None).await?;
     }
     Ok(changes.save(conn).await?)

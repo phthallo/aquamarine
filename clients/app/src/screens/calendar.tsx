@@ -27,6 +27,8 @@ import { attempt, EditedSince, eventEditedSince, finishTask, notice, Refused, sa
 import { CheckButton } from "~/ui/check-button";
 import { isClosed, isWontDo } from "../task_status";
 import { moveTask } from "../task_drop";
+import { finishTime, placeIn, reopenTime } from "../task_time_edits";
+import { timeId, timesOf } from "../task_times";
 import { confirm, unsavedGuard } from "./confirm";
 import { choose } from "./choose";
 import { RepeatField } from "./repeat_field";
@@ -315,7 +317,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const syncedAt = createMemo(() => store().syncedAt?.getTime());
   // The days and times of the tasks, as one value: a drop, its undo, or a
   // sync of many tasks asks for the days once.
-  const taskTimes = createMemo(() => [...store().tasks.values()].flatMap((t) => [t.scheduled_at ? Date.parse(t.scheduled_at) : "", t.due_on ?? ""]).join());
+  const taskTimes = createMemo(() => [...store().tasks.values()].flatMap((t) => [t.scheduled_at ? Date.parse(t.scheduled_at) : "", t.due_on ?? "", ...(t.other_times ?? []).map((x) => x.starts_at + x.minutes + x.done)]).join());
   // Each sync asks again. An answer shows unless a later one for the same
   // days already has, so syncs landing one after another do not hold the
   // days back.
@@ -802,6 +804,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     window.addEventListener("pointercancel", finish);
     window.addEventListener("keydown", escape);
   };
+  // The time of a dragged block, of a task that has several.
+  const draggedTime = (p: Payload) => {
+    if (p.type !== "task" || !p.time_id) return undefined;
+    const task = props.store.tasks.get(p.task_id!);
+    return task && timesOf(task, zone()).find((t) => timeId(t) === p.time_id);
+  };
   // A task dropped on a column is scheduled at the quarter hour under the
   // pointer, keeping its length. Blocks dragged within the calendar move the
   // same way.
@@ -809,7 +817,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const dropMinutes = (p: Payload) => {
     if (p.type === "event") return p.minutes;
     const task = p.type === "task" && p.task_id ? props.store.tasks.get(p.task_id) : null;
-    return task ? blockMinutes(task) : 30;
+    return task ? blockMinutes(draggedTime(p) ?? task) : 30;
   };
   // Events from a connected calendar stay where that calendar put them,
   // unless changes here are sent to it. An extension's event follows its
@@ -867,7 +875,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           return;
         }
         if (p.type !== "task" || !p.task_id) return;
-        attempt(() => moveTask(props.store, p.task_id!, { kind: "slot", at }));
+        attempt(() => moveTask(props.store, p.task_id!, { kind: "slot", at }, draggedTime(p)));
       },
       // The keyboard lands on the hours, each at its start.
       spots: () => {
@@ -1163,18 +1171,19 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   // A div, so the tick is not a button inside a button.
                   const task = block.item.task;
                   const done = isClosed(task);
+                  const when = () => timeOf(block.start) + placeIn(task);
                   return (
                     <div
                       class={`block task${done ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}${short(block) ? " short" : ""}${notSaved(block.item) ? " not-saved" : ""}`}
                       data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                       style={blockBox(block)}
-                      title={`${task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
-                      {...draggable({ type: "task", task_id: task.id }, task.title)}
+                      title={`${task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : when()}`}
+                      {...draggable({ type: "task", task_id: task.id, ...(task.other_times?.length && { time_id: timeId(task) }) }, task.title)}
                     >
-                      <CheckButton done={done} wontDo={isWontDo(task)} label={task.title} onCheck={(e) => { e.stopPropagation(); void (done ? attempt(() => props.store.reopenTask(task.id)) : finishTask(props.store, task.id)); }} />
+                      <CheckButton done={done} wontDo={isWontDo(task)} label={task.other_times?.length ? `${task.title}, ${when()}` : task.title} onCheck={(e) => { e.stopPropagation(); void (done ? reopenTime : finishTime)(props.store, task); }} />
                       <button type="button" class="open" onClick={() => open(block.item)}>
                         <span class="n">{task.title}</span>
-                        <span class="t">{notSaved(block.item) ? "Not saved" : timeOf(block.start)}</span>
+                        <span class="t">{notSaved(block.item) ? "Not saved" : when()}</span>
                       </button>
                     </div>
                   );

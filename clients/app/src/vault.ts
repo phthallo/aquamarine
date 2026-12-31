@@ -1353,8 +1353,9 @@ export class Vault extends EventTarget {
     if ([...line.tags].sort().join(" ") !== [...(task.tags || [])].sort().join(" ")) attrs.tags = line.tags;
     if (line.priority !== (task.priority || 0)) attrs.priority = line.priority;
     if (line.due_on !== (task.due_on || null)) attrs.due_on = line.due_on;
+    // A list written before the next time moved on can name another one.
     const scheduled = task.scheduled_at ? task.scheduled_at.slice(0, 10) : null;
-    if (line.scheduled_on && line.scheduled_on !== scheduled) attrs.scheduled_at = line.scheduled_on;
+    if (line.scheduled_on && line.scheduled_on !== scheduled && !task.other_times?.some((t) => t.starts_at.slice(0, 10) === line.scheduled_on)) attrs.scheduled_at = line.scheduled_on;
     const snoozed = wakeDay(task, store.timezone);
     if (line.snoozed_on !== snoozed) attrs.snoozed_until = line.snoozed_on ? instant(line.snoozed_on, 0, 0, store.timezone).toISOString() : null;
     if ([...line.blocked_by].sort().join(",") !== [...(task.blocked_by || [])].sort().join(",")) attrs.blocked_by = line.blocked_by;

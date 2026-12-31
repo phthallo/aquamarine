@@ -28,6 +28,8 @@ stateDiagram-v2
 - **A task row or calendar block**: a left-button press on the row or block, then a move of 5 px. A press on a text field, close button or the check button does not start a drag. A press that stays under 5 px is a click and opens the task ([actions and input](../foundations/actions-and-input.md)).
 - **The "next up" card** on Today is dragged the same way.
 
+A task with [several times](task-editor.md#several-times) moves the time of the calendar block or the row of Today that is dragged; from anywhere else, its next time. The others stay.
+
 A drag of a task that is already done from a row does nothing when dropped on a day, project, "Unscheduled" or calendar slot. Cards in Kanban can be dragged when done.
 
 ### Ending at once

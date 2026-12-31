@@ -16,7 +16,7 @@ export type Payload =
   // A folder moving within the page tree; it opens nowhere else.
   | { type: "folder"; page_id: string }
   | { type: "project"; project_id: string }
-  | { type: "task"; task_id: string | null }
+  | { type: "task"; task_id: string | null; time_id?: string | null | undefined }
   // A calendar event moving to another time on the calendar grid.
   // `starts_at`: which occurrence of a repeating event it is.
   | { type: "event"; event_id: string; starts_at?: string; minutes: number }

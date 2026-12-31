@@ -706,6 +706,7 @@ async fn merge_tasks(
     }
     task.f.blocked_by.retain(|b| *b != from.id);
     let not_kept = fill_task(conn, ws, (into.id, &mut task.f), &from.f).await?;
+    task.merge_times(&from);
     let names = tags::split(&union(
         steps[0]["attrs"]["tag_names"].as_str().unwrap_or_default(),
         from_attrs["tag_names"].as_str().unwrap_or_default(),

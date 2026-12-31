@@ -271,7 +271,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* The end is under the start beside the card. Without that column, or once it
    has passed, it is under the title. */
 .tl-ends { font-size: var(--text-sm); color: var(--ink-3); }
-.tl-ends:not([data-missed]) { display: none; }
+.tl-ends:not([data-wide]) { display: none; }
 .tl-now > .tl-meta:empty { display: none; }
 .tl-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
 .tl-now-title ~ :is(.tl-project, .tl-ends) { margin-top: -4px; }
@@ -290,7 +290,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-row.now { grid-template-columns: minmax(0, 1fr); }
   .tl-row.now > :is(time, i), .tl-now .tl-until { display: none; }
   .tl-now { grid-column: 1 / -1; margin-left: 0; }
-  .tl-now-when, .tl-ends:not([data-missed]) { display: block; }
+  .tl-now-when, .tl-ends:not([data-wide]) { display: block; }
 }
 .tl-due { display: inline-flex; align-items: center; gap: 4px; }
 .tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }
