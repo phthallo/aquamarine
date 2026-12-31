@@ -2,7 +2,8 @@
 // app uses from records kept in this browser's storage. Nothing leaves the
 // page: every request is answered here, and a route the demo doesn't have
 // is refused here too.
-import type { AiAction, AiRun, CalendarEvent, Change, FocusSession, Me, Page, Project, Task, Workflow } from "../types";
+import { answerFiles } from "./files";
+import type { AiAction, AiRun, CalendarEvent, Change, FocusSession, Me, Page, Project, StoredAttachment, Task, Workflow } from "../types";
 import { STARTER_SETS, SET_NAMES, addDays, at, eventDay, noteBody, ymd, type StarterSet } from "./starter";
 import { RUN_AT, seedStudy, WORKFLOW_TOOLS } from "./study_seed";
 import { activityPage, itemOf, keepActions, keepReceipt, type KeptItem, type KeptReceipt } from "./receipts";
@@ -59,6 +60,7 @@ interface DemoState {
   claims: Omit<Claim, "report">[];
   // What changed since the seeding, newest first, for Activity.
   receipts: KeptReceipt[];
+  files?: StoredAttachment[];
   actions: AiAction[];
   undo: Record<string, Undo[]>;
   preferences: Record<string, unknown>;
@@ -423,6 +425,14 @@ export class DemoBackend extends EventTarget {
     if (typeof init.body === "string") {
       try { body = JSON.parse(init.body); } catch { body = null; }
     }
+    const file = path.match(/^\/attachments(?:\/([^/]+))?$/);
+    if (file) {
+      const answer = await answerFiles(this.storage, this.state.files ?? [], method, file[1], url.searchParams, init);
+      if (!answer) return refuse(method === "GET" ? 404 : 403, NOT_IN_DEMO);
+      if (answer.files) { this.state.files = answer.files; this.save(); }
+      if (answer.status === 413) this.dispatchEvent(new CustomEvent("filerefused", { detail: url.searchParams.get("id") }));
+      return new Response(answer.body, { status: answer.status, headers: { "Content-Type": answer.type ?? "application/json" } });
+    }
     const records = path.match(/^\/extensions\/([^/]+)\/records\/([^/]+)(?:\/([^/]+))?$/);
     const headers = new Headers(init.headers);
     const byExtension = headers.get("X-Aquamarine-Extension") || headers.get("Authorization")?.match(/^Bearer demo-ext-(.+)/)?.[1] || null;
@@ -564,7 +574,6 @@ export class DemoBackend extends EventTarget {
             messages: query ? foundMessages(s, query) : []
           });
         }
-        case "/attachments": return json({ attachments: [] });
         case "/settings/tags": {
           const uses = new Map<string, number>();
           for (const tag of [...s.pages, ...s.tasks].flatMap((r) => r.tags || [])) uses.set(tag, (uses.get(tag) || 0) + 1);
