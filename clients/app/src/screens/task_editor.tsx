@@ -85,7 +85,9 @@ async function listedAs(store: Store, id: string) {
 export async function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated, signal }: TaskEditorOptions = {}): Promise<true | null> {
   // Its repeat rule is read and written by the WebAssembly.
   if (!wasmLoaded()) await wasmReady;
-  if (id && !store.tasks.has(id)) id = await listedAs(store, id);
+  // One made on this device may have its server id by now.
+  if (id && !store.tasks.has(id = store.serverId(id))) id = await listedAs(store, id);
+  if (signal?.aborted) return null;
   return openDialog<true | null>((close) => {
     signal?.addEventListener("abort", () => close(null), { once: true });
     // Subtasks save as they are made, so only the sheet's own fields count.

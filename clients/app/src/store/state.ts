@@ -495,6 +495,9 @@ export abstract class StoreState extends EventTarget {
   // The entry `send` is sending. A refused create ahead of it stays in the
   // outbox, so it is not always the first.
   protected _sending: Entry | null = null;
+  // The records this device's writes were answered with while a refresh is on:
+  // its lists may have been read before.
+  protected answered: Set<string> | null = null;
 
   // Whether the server still has a task that unsent subtasks are under, as
   // it last said. Asked again after a full refresh or a restart.

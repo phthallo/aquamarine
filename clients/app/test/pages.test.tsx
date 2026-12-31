@@ -2286,6 +2286,30 @@ describe("convert", () => {
     screen.dispose!();
     store.stop();
   });
+
+  // The app fetches all lists at a start, at Sync now and after some saves.
+  it("keeps the new task while a refresh brings the tasks from before it", async () => {
+    const page = { id: "p1", title: "Trip", body: "Pack bags\n", updated_at: "2026-11-01T10:00:00Z" };
+    const server = fakeServer({ pages: [page] });
+    let hold = false, bring = () => {};
+    const fetch: typeof server.fetch = async (url: string, init: { method?: string } = {}) => {
+      const answer = await server.fetch(url, init);
+      if (hold && init.method === "GET" && url.endsWith("/tasks")) await new Promise<void>((go) => { bring = go; hold = false; });
+      return answer;
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    hold = true;
+    const refreshed = store.refresh();
+    await vi.waitFor(() => expect(hold).toBe(false));
+    expect(await convertRecord(store, { kind: "note", page: store.pages.get("p1")!, body: page.body }, "task", "convert")).toBe(true);
+    await store.flush();
+    bring();
+    await refreshed;
+    expect([...store.tasks.values()].map((t) => t.title)).toContain("Trip");
+    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
+  });
 });
 
 describe("converting a published note", () => {
