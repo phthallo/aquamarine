@@ -1170,7 +1170,7 @@ export function Shell(props: { store: Store }) {
 
   const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
   const SCREEN_ALIASES: Record<string, string[]> = { workflows: ["weekly summary", "every monday", "repeat", "automation", "automate", "schedule"] };
-  const SETTINGS_ALIASES: Record<string, string[]> = { Data: ["export", "import", "backup", "download"] };
+  const SETTINGS_ALIASES: Record<string, string[]> = { Workday: ["notifications", "quiet", "reminders"], Data: ["export", "import", "backup", "download"] };
   const THEMES: [string, string, Icon, string[]][] = [
     ["light", "Light theme", Sun, ["light mode"]],
     ["dark", "Dark theme", Moon, ["dark mode", "night"]],
@@ -1239,7 +1239,7 @@ export function Shell(props: { store: Store }) {
       })),
       { label: "New workspace", kind: "Workspace", glyph: Plus, run: () => setNewWorkspaceOpen(true) },
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
-      ...ownViews(s).map((v) => go(v.name, viewIcon(v.icon), viewRoute(v.extensionId, v.id))),
+      ...ownViews(s).map((v) => ({ ...go(v.name, viewIcon(v.icon), viewRoute(v.extensionId, v.id)), about: hostFor(s)?.installed.get(v.extensionId)?.manifest.description ?? v.about })),
       ...extensionCommands(s),
       ...viewCommands(),
       ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id), of: { "data-ref": `page:${p.id}` } })),

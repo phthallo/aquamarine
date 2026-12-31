@@ -40,7 +40,7 @@ export function keptExtensionViews(store: Storage): ViewEntry[] {
   const installed = list(store, `ext_installed:${account}`);
   return list(store, keptViewsKey(account)).filter(isEntry)
     .filter((v) => enabled.includes(v.extensionId) && installed.includes(v.extensionId))
-    .map(({ extensionId, id, name, icon, wide, listing, within }) => ({ extensionId, id, name, icon, wide: wide === true, ...(typeof within === "string" && { within }), ...(isListing(listing) && { listing }) }));
+    .map(({ extensionId, id, name, icon, wide, listing, within, about }) => ({ extensionId, id, name, icon, wide: wide === true, ...(typeof about === "string" && { about }), ...(typeof within === "string" && { within }), ...(isListing(listing) && { listing }) }));
 }
 
 export function keptView(store: Storage, extensionId: string, viewId: string): ViewEntry | null {

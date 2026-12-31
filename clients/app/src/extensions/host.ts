@@ -100,7 +100,9 @@ export interface CommandEntry { extensionId: string; extensionName: string; id: 
 // listing's name and icon, and its form for a new record if it has one.
 // `within`: the extension it is a part of, whose link in the sidebar stands
 // for this view too.
-export interface ViewEntry { within?: string; extensionId: string; id: string; name: string; icon: string; wide: boolean; ink?: boolean; listing?: { collection: string; name: string; icon: string; form?: { singular: string; path: string } } }
+// `about`: the extension's description, in tabs kept for an app whose host
+// waits for a screen that needs it, as the demo's does.
+export interface ViewEntry { within?: string; about?: string; extensionId: string; id: string; name: string; icon: string; wide: boolean; ink?: boolean; listing?: { collection: string; name: string; icon: string; form?: { singular: string; path: string } } }
 export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
 // `saved` is the name written into the note when it must not be the title.
 export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
