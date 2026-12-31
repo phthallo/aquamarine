@@ -32,6 +32,8 @@ use crate::{ApiError, AppState, time};
 
 /// The run's context key for the job it is of.
 pub(crate) const CONTEXT: &str = "service_job";
+/// The id of the job that makes a task of each review.
+pub(super) const REVIEWS: &str = "github/reviews";
 /// How far back a job reads.
 pub(super) const DAYS: i64 = 7;
 
@@ -738,6 +740,7 @@ mod tests {
 
     #[test]
     fn each_job_names_reads_of_its_service_and_one_source_that_whats_new_takes() {
+        assert!(find(REVIEWS).is_some());
         for job in JOBS {
             let service = catalog::service(job.service).unwrap();
             for label in job.reads {
