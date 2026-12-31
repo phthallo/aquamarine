@@ -355,6 +355,13 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // The fields as last saved. Read through values() so a field's untouched
   // form value equals its baseline.
   let before = values();
+  // A project made on this device gets another id once the server has it.
+  createComputed(() => {
+    const was = projectId(), now = store().serverId(was);
+    if (now === was) return;
+    if (before.project_id === was) before.project_id = now;
+    setProjectId(now);
+  });
   // The sheet's saves, each with the values its fields had before it.
   const saves: Partial<Task>[] = [];
   // A refused save's fields count as unsaved again. A later save of the same
@@ -793,7 +800,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
             <Field id="task-project_id" label="Project">
               <select id="task-project_id" value={projectId()} onInput={edit("project_id", setProjectId)}>
                 <option value="">No project</option>
-                <For each={store().projectList}>{(p) => <option value={p.id}>{p.name}</option>}</For>
+                <For each={store().projectList}>{(p) => <option value={p.id} selected={p.id === projectId()}>{p.name}</option>}</For>
               </select>
             </Field>
             <Show when={shows("category")}>

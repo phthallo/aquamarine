@@ -76,6 +76,9 @@ export function keepTypedText(store: Store, text: string) {
   TYPED.set(store, { generation: store.generation, text });
 }
 
+// What a new task takes from a list of the project `id`, unless that one is archived or gone.
+export const inProject = (store: Store, id: string): Partial<Task> => (store.projectList.some((p) => p.id === id) ? { project_id: id } : {});
+
 // The days count as one part.
 export function filterCount(filter: unknown) {
   const f = normalizeFilter(filter);

@@ -23,7 +23,7 @@ import { attempt, notice } from "../../notify";
 import { fmtRelative } from "../../format";
 import { todayOf } from "../../needs";
 import { hostFor } from "../../extensions/hosts";
-import { FilterBar, filterCount, normalizeFilter, withUnread } from "../task_filters";
+import { FilterBar, filterCount, inProject, normalizeFilter, withUnread } from "../task_filters";
 import { FilterButton } from "~/ui/filter-button";
 import type { Panel } from "~/ui/view-picker";
 import { fieldsOf } from "./model.js";
@@ -149,7 +149,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
               { label: "Duplicate", icon: Copy, collapse: "full", run: () => { const made = duplicateView(props.store, view()); if (made) props.nav.go(`view/${made.id}`); } },
               ...(feedable(view()) ? [{ label: "Calendar feed", icon: CalendarPlus, collapse: "full" as const, run: () => feedDialog(props.store, view()) }] : []),
               { label: "Delete", icon: Trash2, collapse: "full", run: () => void removeView(props.store, view()).then((gone) => { if (gone) props.nav.replace("view"); }) },
-              ...(view().source.kind === "tasks" ? [{ label: "New task", icon: Plus, primary: true, run: () => props.nav.newTask({}) }]
+              ...(view().source.kind === "tasks" ? [{ label: "New task", icon: Plus, primary: true, run: () => props.nav.newTask(inProject(props.store, filter().project_id)) }]
                 : view().source.kind === "notes" ? [{ label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage() }] : [])
             ]} />
           </Show>
