@@ -311,6 +311,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-proposed", workflow_proposed),
     case("ai/workflows-proposed-refused", workflow_proposed_refused),
     case("ai/workflows-device-loop", workflow_device_loop),
+    case("ai/workflows-keyed-lists", keyed_run_lists_nothing),
     case("ai/tasks-proposed-once", tasks_proposed_once),
 ];
 
@@ -21030,6 +21031,78 @@ impl KeyedWorkflow<'_> {
             None => Ok(started),
         }
     }
+}
+
+/// A run that read an encrypted note lists no record, also none that it
+/// listed before the read.
+fn keyed_run_lists_nothing(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let port = free_port()?;
+        let keyed = keyed_workflow(env, port, true)?;
+        let task = keyed.ws.create("/tasks", json!({ "title": "Pack" }))?;
+        let call = |name: &str, arguments: Value| {
+            let call = json!({ "id": name, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [call] } }] })
+        };
+        let show = |kind: &str, id: &str| {
+            let quote = "SECRET-NOTE";
+            call(
+                "show_records",
+                json!({ "title": "Read", "records": [{ "kind": kind, "id": id, "quote": quote }] }),
+            )
+        };
+        let answers: Vec<&'static str> = [
+            call("tasks_list", json!({})),
+            show("task", &task),
+            call("notes_get", json!({ "id": keyed.note })),
+            show("note", &keyed.note),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Read it." } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            port,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        keyed.give(&keyed.given(true))?;
+        let done = keyed.run()?;
+        done.same("/status", json!("done"))?;
+        let blocks = done.at("/blocks").to_string();
+        let sent = requests.lock().unwrap();
+        let shown = sent
+            .iter()
+            .any(|r| r.body.contains("Shown under your reply"));
+        let read = sent
+            .iter()
+            .filter(|r| r.body.contains("SECRET-NOTE"))
+            .count();
+        let told = sent
+            .iter()
+            .any(|r| r.body.contains("The list under your reply was removed"));
+        if !shown
+            || !told
+            || read < 2
+            || blocks.contains("records")
+            || blocks.contains("SECRET-NOTE")
+        {
+            return Err(format!("listed: {shown}, read: {read}, kept: {blocks}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
 }
 
 /// A workflow given a copy of the Notes key from the desktop: only a desktop

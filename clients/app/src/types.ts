@@ -1371,6 +1371,8 @@ export interface AiRecordItem {
   title: string | null;
   // Why the record is in the list, in a few words.
   reason?: string;
+  // The words of the record that the answer relied on, its lines apart.
+  quote?: string;
   // A task's scheduled time or due date, an event's or a conversation's start.
   when: string | null;
   all_day: boolean;
@@ -1399,7 +1401,7 @@ export type AiBlock =
   | { type: "link"; url: string; title: string; site: string }
   // Where a search-first answer came from: the notes it showed, and the
   // web. None of either: not from the notes.
-  | { type: "sources"; notes: { id: string; title: string | null }[]; web: boolean; urls: string[] }
+  | { type: "sources"; notes: { id: string; title: string | null; quote?: string }[]; web: boolean; urls: string[] }
   // A task the AI suggests for the member's own browser. Nothing runs until
   // the member starts it. `sites`: addresses it named, which may be none.
   | { type: "browser_task"; title: string; prompt: string; sites: string[] }
