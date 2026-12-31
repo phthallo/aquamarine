@@ -21,10 +21,10 @@ const LABELS: Record<string, string> = {
   close: "To you", how_met: "How you met", next_time: "Next time", stay_in_touch_days: "Stay in touch every", page_id: "Note", part_of: "Part of"
 };
 // Not a detail that anyone knows a record by, or shown as the question itself.
-const UNSHOWN = new Set(["name", "kind", "archived", "favorite"]);
+export const UNSHOWN = new Set(["name", "kind", "archived", "favorite"]);
 const CONTACTS = [["email", "Email", "Emails"], ["phone", "Phone", "Phones"], ["address", "Address", "Addresses"]] as const;
 
-const labelOf = (field: string) => LABELS[field] ?? fieldWord(field).replace(/^./, (c) => c.toUpperCase());
+export const labelOf = (field: string) => LABELS[field] ?? fieldWord(field).replace(/^./, (c) => c.toUpperCase());
 const some = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // A detail that needs no choice. `first`: shown without asking for more.

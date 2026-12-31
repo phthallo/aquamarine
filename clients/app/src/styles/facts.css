@@ -30,3 +30,8 @@
   .facts-also { margin-top: 26px; }
   .facts-more, .facts summary { min-height: 44px; line-height: 44px; }
 }
+/* "Merged from Ana B" (merged_line.ts). */
+.merged-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: var(--text-sm); color: var(--ink-3); }
+.merged-line > .facts-more { min-width: 0; margin: 0; text-align: start; overflow-wrap: anywhere; }
+.merged-line > [aria-disabled] { opacity: 1; color: inherit; cursor: default; }
+.project-editor .merged-line { margin-top: 0; }
