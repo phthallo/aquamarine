@@ -205,7 +205,7 @@ describe("the Google Calendar page", () => {
   it("offers the earlier events once sending is on, and says how many are being sent", async () => {
     const { el, button, fake } = await page({}, { googleCalendars: { calendars }, earlierEvents: { ready: 12, repeating: 3, encrypted: 1 } });
     expect(rowOf(el, "Earlier events")).toBeUndefined();
-    el.querySelector<HTMLInputElement>("[role=switch]")!.click();
+    rowOf(el, "Send calendar events to Google")!.querySelector<HTMLInputElement>("[role=switch]")!.click();
     await settle();
     expect(rowOf(el, "Earlier events")!.textContent).toContain("3 repeating and 1 encrypted can't be sent");
 

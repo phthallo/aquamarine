@@ -256,7 +256,10 @@ async fn finish(
         return Ok(redirect("/accounts"));
     }
     let app = if attempt.web {
-        web_app_path(attempt.account_id, "settings/integrations")
+        web_app_path(
+            attempt.account_id,
+            &format!("settings/integrations/{provider}"),
+        )
     } else {
         app_path(attempt.account_id)
     };
@@ -269,7 +272,7 @@ async fn finish(
     match oauth::complete(
         &state.pool,
         provider,
-        attempt.account_id,
+        (attempt.account_id, user),
         code,
         attempt.verifier,
     )

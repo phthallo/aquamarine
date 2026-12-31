@@ -91,6 +91,40 @@ pub struct Service {
     /// Where on GitHub to install the app or choose its repositories.
     pub install_url: Option<String>,
     pub server: Option<McpServer>,
+    /// What the service can do for the person in this workspace. Empty for a
+    /// service without such jobs.
+    #[serde(default)]
+    pub jobs: Vec<ServiceJob>,
+    /// The person signed in to it and hasn't chosen among `jobs` yet.
+    #[serde(default)]
+    pub offers_jobs: bool,
+}
+
+/// A ready-made workflow over what a service tells.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ServiceJob {
+    pub key: String,
+    pub title: String,
+    pub example: String,
+    /// The labels of the `reads` it needs, which turning it on allows.
+    pub reads: Vec<String>,
+    pub on: bool,
+    /// Null until it was turned on once.
+    pub workflow_id: Option<String>,
+}
+
+/// `POST /ai/services/:key/jobs`: the first runs it started.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ServiceJobsSet {
+    pub runs: Vec<ServiceJobRun>,
+}
+
+/// The first run of a job, with the error of one that couldn't start.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ServiceJobRun {
+    pub job: String,
+    pub run_id: String,
+    pub error: Option<String>,
 }
 
 /// Tools that only read, allowed to run without asking or not together.

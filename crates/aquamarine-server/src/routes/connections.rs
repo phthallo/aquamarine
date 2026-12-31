@@ -40,6 +40,7 @@ pub fn router() -> Router<AppState> {
             patch(update).put(update).delete(destroy),
         )
         .route("/settings/connections/{provider}/sync", post(sync))
+        .route("/settings/connections/{provider}/jobs", post(jobs_chosen))
 }
 
 pub(crate) enum Kind {
@@ -175,9 +176,11 @@ struct Stored {
     settings: Value,
     last_synced_at: Option<NaiveDateTime>,
     last_error: Option<String>,
+    /// The member who connected it, until they chose what it does.
+    offers_jobs_to: Option<Uuid>,
 }
 
-const COLUMNS: &str = "id, provider, status, settings, last_synced_at, last_error";
+const COLUMNS: &str = "id, provider, status, settings, last_synced_at, last_error, offers_jobs_to";
 
 impl Stored {
     fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
@@ -187,12 +190,13 @@ impl Stored {
             settings: row.try_get("settings")?,
             last_synced_at: row.try_get("last_synced_at")?,
             last_error: row.try_get("last_error")?,
+            offers_jobs_to: row.try_get("offers_jobs_to")?,
         })
     }
 }
 
 /// The controller's `entry`.
-fn entry(provider: &Provider, connection: Option<&Stored>, zone: Tz) -> Connection {
+fn entry(provider: &Provider, connection: Option<&Stored>, user: Uuid, zone: Tz) -> Connection {
     Connection {
         provider: provider.key.into(),
         name: provider.name.into(),
@@ -229,6 +233,7 @@ fn entry(provider: &Provider, connection: Option<&Stored>, zone: Tz) -> Connecti
                 .iter()
                 .map(|s| (s.key.to_string(), setting(&c.settings, s)))
                 .collect(),
+            offers_jobs: c.offers_jobs_to == Some(user),
         }),
     }
 }
@@ -264,7 +269,7 @@ async fn index(
         .iter()
         .map(|p| {
             let connection = stored.iter().find(|(key, _)| key == p.key).map(|(_, c)| c);
-            entry(p, connection, ctx.zone)
+            entry(p, connection, ctx.user.id, ctx.zone)
         })
         .collect();
     Ok(Json(entries))
@@ -348,7 +353,12 @@ async fn update(
         .await?
         .ok_or_else(ApiError::not_found)?;
     }
-    Ok(Json(entry(provider, Some(&connection), ctx.zone)))
+    Ok(Json(entry(
+        provider,
+        Some(&connection),
+        ctx.user.id,
+        ctx.zone,
+    )))
 }
 
 /// `POST /settings/connections/:provider/sync`: enqueues
@@ -366,6 +376,26 @@ async fn sync(
     )
     .await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// `POST /settings/connections/:provider/jobs`: the member who connected it
+/// chose what it does for them, so its page asks no more. The jobs are agents
+/// that the app adds.
+async fn jobs_chosen(
+    ctx: Ctx<ConnectionsController>,
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    sqlx::query(
+        "UPDATE connections SET offers_jobs_to = NULL WHERE account_id = $1 AND provider = $2 \
+         AND offers_jobs_to = $3",
+    )
+    .bind(ctx.account.id)
+    .bind(key)
+    .bind(ctx.user.id)
+    .execute(&state.pool)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `DELETE /settings/connections/:provider`: tells the provider to revoke
