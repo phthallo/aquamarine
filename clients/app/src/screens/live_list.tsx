@@ -66,7 +66,6 @@ export function rowsOf(host: ListHost, kind: ViewSource["kind"], source: Source,
 }
 
 export const unreadText = (l: UnreadLine) => (l.gone ? `${l.gone} was deleted` : l.words.startsWith("Tag: ") ? `Nothing has the tag ${l.words.slice(5)}` : `“${l.words}” is not a filter`);
-export const missingText = (name: string) => `Turn on the extension that keeps ${name} to see this list.`;
 
 // The rows of a filter, with what to say in their place.
 export function ListRows(props: { host: ListHost; kind: ViewSource["kind"]; source: Source; lines: ReadLines; leave?: (() => void) | undefined }) {
@@ -125,7 +124,7 @@ export function ListRows(props: { host: ListHost; kind: ViewSource["kind"]; sour
   return (
     <div ref={(el) => { root = el; el.addEventListener("click", (e) => { byKey = e.detail === 0; }, true); }} class="live-rows">
       <Show when={store().syncedAt || store().tasks.size || store().pages.size}>
-        <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={missingText(props.source.missing()!)} />}>
+        <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={props.source.missing("list")!} />}>
         <Show when={!props.source.failed?.error()} fallback={<LoadState error={props.source.failed!.error()} retry={props.source.failed!.retry} />}>
         <Show when={!props.source.loading() || items().length} fallback={<LoadState retry={() => {}} />}>
         <Show when={!props.lines.unread.length} fallback={<Line>{unreadText(props.lines.unread[0])}</Line>}>

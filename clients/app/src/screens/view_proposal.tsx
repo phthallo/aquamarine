@@ -12,7 +12,7 @@ import { tileSizeOf, useBox } from "~/ui/responsive";
 import { filterCount } from "../views/task_filters";
 import { daysOfEvents, KIND_OPTIONS, RecordView } from "../views/generic/record_view";
 import { savedView } from "../views/generic/saved";
-import { pictures, sourceName, useSource } from "../views/generic/sources";
+import { followed, pictures, sourceName, useSource } from "../views/generic/sources";
 import type { SavedView, ViewSource } from "../views/generic/types";
 import "../styles/saved_views.css";
 import "../styles/view_proposal.css";
@@ -36,7 +36,7 @@ export function proposedView(store: Store, action: AiAction): SavedView | null {
   for (const [key, value] of Object.entries(set)) now[key] = key === "layout" || key === "filter" ? { ...(now[key] as object), ...(value as object) } : value;
   for (const key of clear ?? []) delete now[key];
   if (from.kind === "events") now.tag = set.filter?.tag ?? (clear?.includes("filter") ? undefined : before?.tag);
-  return { name: "", kind: "table", created_at: "", ...now, id: `ai-${action.id}`, source: from } as SavedView;
+  return followed(store, { name: "", kind: "table", created_at: "", ...now, id: `ai-${action.id}`, source: from } as SavedView);
 }
 
 // The proposed view over the person's own records. It is only to look at.

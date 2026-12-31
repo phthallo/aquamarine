@@ -2,14 +2,16 @@ import { Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "~/ui/context-menu";
 import { extensionSettings } from "../actions/extension";
+import { isOwn } from "./kept_views";
 import type { FrameMenuItem } from "./frame_host";
 
 export { extensionSettingsRoute } from "../actions/extension";
 
 // The extension behind a widget kind (ext:<id>:<kind>) or a route (ext/<id>/…).
+// An own collection has none.
 export function extensionOf(kindOrRoute: string | null | undefined) {
   const match = /^ext[:/]([^:/]+)[:/]/.exec(kindOrRoute || "");
-  return match ? match[1] : null;
+  return match && !isOwn(match[1]) ? match[1] : null;
 }
 
 // The items an extension view gave for the record its frame now stands
