@@ -718,6 +718,7 @@ export abstract class StoreOutbox extends StoreSync {
   // write's own answer, so an older answer never undoes a newer edit.
   // A record whose delete is held back stays out.
   protected accept<T extends { id: string }>(map: Map<string, T>, record: T) {
+    this.answered?.add(record.id);
     if (this.heldBack(record.id) || this.outbox.some((e) => e !== this._sending && "id" in e && e.id === record.id)) return;
     map.set(record.id, record);
   }
