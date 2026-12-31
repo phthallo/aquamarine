@@ -188,8 +188,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const [room, setRoom] = createSignal({ width: 0, height: 0, gap: 0 });
   const [tick, setTick] = createSignal(0);
   const [trayOpen, setTrayOpen] = createSignal(false);
-  // The tab button of each widget, to refocus after a keyboard move.
-  const tabEls = new WeakMap<Widget, HTMLElement>();
   // On a narrow screen one pane is shown: this index into `leaves(layout)`.
   // It is not saved, so the tiled layout comes back unchanged when the
   // window widens.
@@ -998,10 +996,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                     role="tab"
                     aria-selected={index() === active() ? "true" : "false"}
                     title="Drag to move. Shift+arrows dock it to an edge of the screen. Delete closes it."
-                    ref={(b) => { tabEls.set(w, b); paneTabMenu(b, () => ({ route: routeFor(w), close: remove })); }}
+                    ref={(b) => { paneTabMenu(b, () => ({ route: routeFor(w), close: remove })); }}
                     onClick={() => selectWidget(leaf, index())}
                     aria-keyshortcuts="Delete"
-                    onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); remove(); } else widgetKeys(e, leaf, index()); }}
+                    onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); remove(); } else moves?.titleKeys(e, leaf, index()); }}
                     {...draggable(() => ({ type: "widget", leaf, index: index() }), () => widgetTitle(store, w))}
                   >
                     <span class="title" data-bold={(tick(), s(), widgetTitle(store, w))}>{(tick(), s(), widgetTitle(store, w))}</span>
@@ -1049,23 +1047,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         </div>
       </section>
     );
-  }
-
-  // Arrow keys on a widget tab walk the widget tabs; with Shift they dock
-  // the widget to that edge of the screen, as a leaf of its own.
-  function widgetKeys(e: KeyboardEvent, leaf: LeafNode, index: number) {
-    const side = ({ ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" } as Record<string, Side>)[e.key];
-    if (!side) return;
-    e.preventDefault();
-    if (!e.shiftKey) {
-      const tabs = visualOrder().flatMap((n) => [...(paneEls.get(n)?.querySelectorAll<HTMLElement>(".wtab") || [])]);
-      const step = side === "top" || side === "left" ? -1 : 1;
-      tabs[(tabs.indexOf(e.currentTarget as HTMLElement) + step + tabs.length) % tabs.length]?.focus();
-      return;
-    }
-    const widget = leaf.widgets[index];
-    change(`${widgetTitle(store, widget)} moved`, () => { moveWidget(layout, leaf, index, { node: layout.root, side }); });
-    tabEls.get(widget)?.focus();
   }
 
   function share(split: SplitNode, a: number) {
@@ -1277,16 +1258,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         const bar = el.querySelector<HTMLElement>(".leaf-head.over:hover");
         if (bar) bar.dataset.shut = "";
       }
-      // F6 and Shift+F6 move focus to the next or previous pane on screen.
-      if (e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey && !narrow()) {
-        const order = visualOrder().map((n) => paneEls.get(n)).filter((p): p is HTMLElement => !!p);
-        if (order.length < 2) return false;
-        e.preventDefault();
-        const at = order.findIndex((p) => p.contains(document.activeElement));
-        const next = order[at < 0 ? (e.shiftKey ? order.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + order.length) % order.length];
-        next.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-        return true;
-      }
+      if (e.key === "F6" && moves?.nextPane(e)) return true;
       const asked = appShortcut(e);
       if (asked === "reopen-tab") { e.preventDefault(); reopenTab(); return true; }
       if (asked === "new-tab") { e.preventDefault(); tools.openTab(store.pref("start_page") || "today"); return true; }
