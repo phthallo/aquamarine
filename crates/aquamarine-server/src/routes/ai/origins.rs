@@ -203,62 +203,93 @@ pub(super) fn slack_name(pool: &PgPool, action: Uuid) {
 }
 
 async fn look_up_name(pool: &PgPool, action: Uuid) -> Result<(), ApiError> {
+    // One at a time, so that the tasks of one person ask once.
+    static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _asking = ASKING.lock().await;
     let mut conn = pool.acquire().await?;
-    let unconfirmed: Option<(Uuid, Uuid, String)> = sqlx::query_as(
-        "SELECT user_id, account_id, source ->> 'person_id' FROM ai_actions WHERE id = $1 \
-         AND source ->> 'service' = 'slack' AND source ->> 'person_id' IS NOT NULL \
-         AND source -> 'person_unconfirmed' = 'true'::jsonb",
+    let unconfirmed: Option<(Uuid, Uuid, String, Option<String>)> = sqlx::query_as(
+        "SELECT a.user_id, a.account_id, a.source ->> 'person_id', \
+         (SELECT b.source ->> 'person' FROM ai_actions b WHERE b.user_id = a.user_id \
+          AND b.account_id = a.account_id AND b.created_at > a.created_at - interval '1 day' \
+          AND b.source ->> 'service' = 'slack' AND b.source -> 'person_id' = a.source -> 'person_id' \
+          AND b.source ->> 'person' IS NOT NULL \
+          AND COALESCE(b.source -> 'person_unconfirmed' <> 'true'::jsonb, true) \
+          ORDER BY b.created_at DESC LIMIT 1) FROM ai_actions a WHERE a.id = $1 \
+         AND a.source ->> 'service' = 'slack' AND a.source ->> 'person_id' IS NOT NULL \
+         AND a.source -> 'person_unconfirmed' = 'true'::jsonb",
     )
     .bind(action)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((user, account, person)) = unconfirmed else {
+    let Some((user, account, person, mut found)) = unconfirmed else {
         return Ok(());
     };
-    let connected: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM remote_mcp_servers WHERE user_id = $1 AND enabled ORDER BY created_at, id",
-    )
-    .bind(user)
-    .fetch_all(&mut *conn)
-    .await?;
     let mut slack = Vec::new();
-    for id in connected {
-        let server = servers::load(&mut conn, id)
-            .await?
-            .map(|(server, _)| server);
-        slack.extend(server.filter(|s| s.reached().is_some_and(|s| s.key == "slack")));
+    if found.is_none() {
+        let connected: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM remote_mcp_servers WHERE user_id = $1 AND enabled ORDER BY created_at, id",
+        )
+        .bind(user)
+        .fetch_all(&mut *conn)
+        .await?;
+        for id in connected {
+            let server = servers::load(&mut conn, id)
+                .await?
+                .map(|(server, _)| server);
+            slack.extend(server.filter(|s| s.reached().is_some_and(|s| s.key == "slack")));
+        }
     }
     drop(conn);
-    let mut found = None;
     for server in slack {
         found = slack_names::display_name(pool, &server, &person).await;
         if found.is_some() {
             break;
         }
     }
-    let Some(name) = found.as_deref().and_then(task_source::name) else {
+    match found {
+        Some(name) => save_name(pool, user, account, &person, &name).await,
+        None => Ok(()),
+    }
+}
+
+/// Gives the member's tasks from the Slack user `person`, made or proposed,
+/// the name that Slack shows, where they still have the full one.
+pub(super) async fn save_name(
+    pool: &PgPool,
+    user: Uuid,
+    account: Uuid,
+    person: &str,
+    name: &str,
+) -> Result<(), ApiError> {
+    let Some(name) = task_source::name(name) else {
         return Ok(());
     };
     let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE ai_actions SET source = source - 'person_unconfirmed' \
-         || jsonb_build_object('person', $2::text) WHERE id = $1",
+         || jsonb_build_object('person', $4::text) WHERE user_id = $1 AND account_id = $2 \
+         AND source ->> 'service' = 'slack' AND source ->> 'person_id' = $3 \
+         AND source -> 'person_unconfirmed' = 'true'::jsonb",
     )
-    .bind(action)
+    .bind(user)
+    .bind(account)
+    .bind(person)
     .bind(&name)
     .execute(&mut *tx)
     .await?;
-    // It is made by now when the run saves at once.
+    // They are made by now when the run saves at once.
     let tasks: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE tasks t SET source = t.source - 'person_unconfirmed' \
-         || jsonb_build_object('person', $2::text) FROM ai_actions a WHERE a.id = $1 \
-         AND a.status = 'applied' AND t.account_id = $3 AND t.id::text = a.result ->> 'id' \
-         AND t.source ->> 'person_id' = $4 RETURNING t.id",
+         || jsonb_build_object('person', $4::text) FROM ai_actions a WHERE a.user_id = $1 \
+         AND a.account_id = $2 AND a.source ->> 'person_id' = $3 AND a.tool = 'tasks_create' \
+         AND a.status = 'applied' AND t.account_id = $2 AND t.id::text = a.result ->> 'id' \
+         AND t.source ->> 'service' = 'slack' AND t.source ->> 'person_id' = $3 \
+         AND t.source -> 'person_unconfirmed' = 'true'::jsonb RETURNING t.id",
     )
-    .bind(action)
-    .bind(&name)
+    .bind(user)
     .bind(account)
-    .bind(&person)
+    .bind(person)
+    .bind(&name)
     .fetch_all(&mut *tx)
     .await?;
     let mut changes = Changes::new(account);

@@ -21,6 +21,7 @@ pub const CASES: &[Case] = &[
     case("slack/reply-only-from-its-card", only_from_its_card),
     case("slack/reply-disconnected", disconnected),
     case("slack/reply-and-its-task", of_task),
+    case("slack/reply-keeps-own-words", keeps_own_words),
     case("slack/search-results-not-kept", search_not_kept),
     case("slack/old-text-emptied", old_text_emptied),
     case("slack/earlier-reply-sources", earlier_reply_sources),
@@ -40,6 +41,8 @@ const FOUND: &str = "Budget is forty thousand";
 #[derive(Default)]
 pub(super) struct Answers {
     newer: bool,
+    /// The thread has a later message of the member's.
+    answered: bool,
     /// Answers a search with messages of the member and of someone else.
     pub(super) own: bool,
     /// Closes the connection on a send without an answer.
@@ -106,6 +109,9 @@ impl Slack {
                 Some("slack_send_message") => text(format!("Message sent: {LINK}")),
                 Some("slack_read_thread") => {
                     let newer = match now.newer {
+                        _ if now.answered => {
+                            "\n--- Reply 1 of 1 ---\nFrom: Sam (U0ME)\nMessage TS: 4102444800.000100\nLet me check."
+                        }
                         true => {
                             "\n--- Reply 1 of 1 ---\nFrom: Priya (U0PRIYA)\nMessage TS: 1766350030.000200\nActually, Monday."
                         }
@@ -486,6 +492,49 @@ fn of_task(env: &Env) -> Outcome {
         Value::Null => Ok(()),
         back => Err(format!("a sent reply waits again: {back}")),
     }
+}
+
+/// When the member wrote in the conversation meanwhile, a reply whose task is
+/// opened again goes only if they changed nothing in it.
+fn keeps_own_words(env: &Env) -> Outcome {
+    for changed in [true, false] {
+        let slack = Slack::start()?;
+        slack.answers.lock().unwrap().answered = true;
+        let ws = enabled(env)?;
+        let server = slack.connect(&ws)?;
+        signed_in(&ws, server, &json!([]))?;
+        let (run, _) = conversation(&ws)?;
+        let task = ws.create("/tasks", json!({ "title": "Reply to Priya" }))?;
+        let action = drafted(&ws, server, run)?;
+        ws.env.exec(
+            sqlx::query("UPDATE tasks SET reply_action_id = $2 WHERE id = $1::uuid")
+                .bind(&task)
+                .bind(action),
+        )?;
+        if changed {
+            let mut arguments = message("Monday works.");
+            arguments["reply_broadcast"] = json!(true);
+            ws.patch(
+                &format!("/ai/actions/{action}"),
+                json!({ "arguments": arguments }),
+            )?
+            .status(200)?;
+        }
+        for path in ["complete", "reopen"] {
+            ws.post(&format!("/tasks/{task}/{path}"), json!({}))?
+                .status(200)?;
+        }
+        ws.get(&format!("/ai/actions/{action}/thread"))?
+            .status(if changed { 200 } else { 409 })?;
+        let listed = ws.get("/ai/actions?status=proposed")?;
+        let expected = if changed {
+            json!("Monday works.")
+        } else {
+            Value::Null
+        };
+        listed.same("/0/reply/text", expected)?;
+    }
+    Ok(())
 }
 
 /// A run's search of the service is not stored once the run has ended,

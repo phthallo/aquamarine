@@ -29,13 +29,14 @@ import { dayOf, fromInput, instant, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
 import { askForAlerts } from "../push_state";
 import { nextTask } from "../next_task";
+import { replyOf } from "../needs";
 import { PRIORITIES, REPEATS, durationChoices } from "../task_choices";
 import { parseLine } from "../quick_parse";
 import { discardDraft } from "./tasks";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { handwritingOn } from "../ink/setting";
 import { Facts } from "~/ui/facts";
-import { SourceLine } from "~/ui/source-line";
+import { SourceLine, WithReply } from "~/ui/source-line";
 
 // Handwriting over a task's notes, only once the setting is on.
 const InkSurface = lazy(() => import("../ink/surface"));
@@ -618,7 +619,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               />
             </Field>
           </div>
-          <SourceLine store={props.store} source={existing?.source} open whole />
+          <WithReply store={props.store} task={id ? store().tasks.get(id) : undefined} finished={() => { if (!unsavedFields()) props.onClose(true); }}><SourceLine store={props.store} source={existing?.source} open whole /></WithReply>
           <Show when={!duration() && estimate()}>{(m) => (
             <div class="te-suggest">
               <Chip onClick={() => typed("duration_minutes", setDuration)(String(m()))}><Facts of={[`Tasks like this took about ${fmtMinutes(m())}`, `Use ${fmtMinutes(m())}`]} /></Chip>
@@ -861,7 +862,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           </DropdownMenu>
         </Show>
         <span class="muted end" aria-live="polite">{status()}</span>
-        <Button type="submit">Save</Button>
+        <Button type="submit" variant={existing && replyOf(store(), existing) ? "outline" : "default"}>Save</Button>
       </div>
     </form>
   );

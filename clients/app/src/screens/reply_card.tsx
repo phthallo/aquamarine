@@ -1,17 +1,18 @@
-// A message to another person that waits in Needs you: what it answers, read
-// from the service now, the draft in full, and Send with Undo
-// (reply_send.ts).
-import { createComputed, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+// A message to another person that waits in Needs you, or on the card of the
+// task that the message was made into: what it answers, read from the service
+// now, the draft in full, and Send with Undo (reply_send.ts).
+import { createComputed, createEffect, createMemo, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { Store } from "../store";
-import type { AiAction, ReplyThread } from "../types";
+import type { AiAction, ReplyThread, TaskSource } from "../types";
 import { useStore } from "../solid";
 import { fmtDay, parseTime } from "../format";
 import { dayOf } from "../zone";
 import { todayOf } from "../needs";
-import { conversationOf, draftOf, flowOf, follow, loadConversation, online, RECHECK_MS, saveDraft, sentTo, setDraft, showCard, signedOut, startSend, titleOf, undoSend } from "../reply_send";
+import { conversationOf, draftOf, flowOf, follow, leaveOpen, loadConversation, online, RECHECK_MS, saveDraft, sentTo, setDraft, showCard, signedOut, startSend, takeOver, titleOf, undoSend } from "../reply_send";
+import { Pencil } from "lucide-solid";
 import { Button } from "~/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
-import { NARROW, useMedia } from "~/ui/responsive";
+import { IconButton } from "~/ui/icon-button";
+import { sourceLine } from "~/ui/task-source";
 
 import "../styles/reply_card.css";
 
@@ -29,12 +30,15 @@ export default function ReplyCard(props: {
   action: AiAction;
   primary: boolean;
   // Who drafted it.
-  from: string;
+  from?: string;
   // Drawn, but out of sight: a wait to send then has its notice.
-  away: boolean;
-  ref: (el: HTMLElement) => void;
+  away?: boolean;
+  // On its task's card, where the task has the title. `after`: the task's own
+  // buttons. `typing`: the box is open.
+  task?: { source: TaskSource; after?: JSX.Element; typing?: (on: boolean) => void };
+  ref?: (el: HTMLElement) => void;
   dismiss: (title: string) => void;
-  sent: (text: string, link: string) => void;
+  sent?: (text: string, link: string, undo?: () => Promise<unknown>) => void;
   go: (route: string) => void;
 }) {
   const store = useStore(props.store);
@@ -63,8 +67,11 @@ export default function ReplyCard(props: {
   const text = () => draftOf(action());
   const title = () => titleOf(action(), thread());
   const link = () => thread()?.link;
+  const original = () => reply().original ?? reply().text;
   const [editing, setEditing] = createSignal(false);
-  const narrow = useMedia(NARROW);
+  // On a task's card a long draft is cut.
+  const [whole, setWhole] = createSignal(false);
+  const draft = cutText(whole);
   const tooLong = () => [...text()].length > reply().limit;
   // The service said neither who it goes to nor where.
   const unnamed = () => !!thread() && !thread()!.person && !thread()!.channel;
@@ -73,7 +80,6 @@ export default function ReplyCard(props: {
     const f = flow();
     return f?.at === "newer" && f.text === text();
   };
-  const inline = () => editing() && !narrow();
   const canSend = () => online() && !!thread() && !unnamed() && !talk()?.error && !talk()?.loading && !!text().trim() && !tooLong();
 
   let card!: HTMLElement;
@@ -93,9 +99,17 @@ export default function ReplyCard(props: {
   }, { defer: true }));
 
   onMount(() => {
+    if (takeOver(props.store, action())) edit();
     void loadConversation(props.store, id);
   });
-  createEffect(() => { if (!props.away) onCleanup(showCard(id, (name, to) => props.sent(sentTo(words.draft, name), to))); });
+  createEffect(on(editing, (now) => props.task?.typing?.(now), { defer: true }));
+  onCleanup(() => {
+    if (!editing()) return;
+    leaveOpen(id);
+    const task = props.task;
+    queueMicrotask(() => task?.typing?.(false));
+  });
+  createEffect(() => { if (!props.away) onCleanup(showCard(id, props.sent && ((name, to, undo) => props.sent!(sentTo(words.draft, name), to, undo)))); });
   // What was sent may show in the conversation, which tells the member
   // whether to send it again.
   createEffect(on(at, (now) => { if (now === "unconfirmed") void loadConversation(props.store, id); }, { defer: true }));
@@ -113,11 +127,27 @@ export default function ReplyCard(props: {
     startSend(props.store, action(), text(), thread()!);
     focusNext();
   };
-  const done = () => {
+  const field = () => card.querySelector<HTMLTextAreaElement>(".reply-field");
+  const edit = () => {
+    setEditing(true);
+    // At once, inside the press, as iOS opens the keyboard only then.
+    const box = field();
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
+  };
+  // Words that were not saved stay on this device.
+  const close = () => {
     setEditing(false);
     if (!text().trim()) setDraft(props.store, action(), null);
-    else if (!tooLong()) void saveDraft(props.store, action());
-    focusNext();
+    queueMicrotask(() => card.querySelector<HTMLElement>("[data-edit]")?.focus());
+  };
+  const save = () => {
+    close();
+    void saveDraft(props.store, action());
+  };
+  const restore = () => {
+    setDraft(props.store, action(), original());
+    field()?.focus();
   };
   const dismiss = () => props.dismiss(title());
   const reload = async () => {
@@ -139,7 +169,7 @@ export default function ReplyCard(props: {
     if (f?.at === "newer") return { bad: false, text: `${words.not} There’s a newer message.` };
     return why ? { bad: false, text: why } : null;
   };
-  const Edit = (p: { main?: boolean }) => <Button size="sm" variant={p.main ? main() : "ghost"} data-key="e" data-next={p.main ? "" : undefined} onClick={() => { setEditing(true); if (!narrow()) focusNext(); }}>Edit</Button>;
+  const Edit = (p: { main?: boolean }) => <Button size="sm" variant={p.main ? main() : "ghost"} data-key="e" data-edit data-next={p.main ? "" : undefined} onClick={edit}>Edit</Button>;
   const Dismiss = () => <Button size="sm" variant="ghost" data-key="d" onClick={dismiss}>Dismiss</Button>;
   const main = () => (props.primary ? "default" as const : "outline" as const);
   const OpenMain = () => <Button as="a" size="sm" variant={main()} data-key="a" data-next href={link()} target="_blank" rel="noopener noreferrer">Open in {reply().service}</Button>;
@@ -149,33 +179,55 @@ export default function ReplyCard(props: {
   const Recover = (p: { quiet?: boolean }) => <Button size="sm" variant={p.quiet ? "ghost" : main()} data-key={p.quiet ? undefined : "a"} data-next={p.quiet ? undefined : ""} disabled={!lost() && talk()?.loading}
     onClick={() => (lost() ? props.go(`settings/integrations/${reply().service.toLowerCase()}`) : void reload())}>{lost() ? "Reconnect" : at() === "unconfirmed" ? "Reload" : "Try again"}</Button>;
 
+  // The buttons beside the main one: the card's own, or the task's.
+  const Others = (p: { edit?: boolean }) => <>{props.task ? props.task.after : <><Show when={p.edit}><Edit /></Show><Dismiss /></>}</>;
+  const Status = () => (
+    <div role="status" class="reply-status">
+      <Show when={status()}>{(s) => <p data-bad={s().bad ? "" : undefined}>{s().text}</p>}</Show>
+      <Show when={at() === "waiting" || at() === "sending" || at() === "elsewhere"}><span class="sr-only">{words.sending}</span></Show>
+    </div>
+  );
+  const Draft = () => (
+    <Show when={editing()} fallback={
+      <Show when={props.task} fallback={<p class="reply-draft">{text()}</p>}>
+        <div class="reply-draft" role="group" aria-label="Reply">
+          <p class="reply-words" ref={draft.ref} data-open={whole() ? "" : undefined} onClick={() => { if (idle() && !getSelection()?.toString()) edit(); }}>{text()}</p>
+          <Show when={idle()}><IconButton label="Edit" size="sm" data-edit onClick={edit}><Pencil size={14} aria-hidden="true" /></IconButton></Show>
+          <Show when={draft.long()}><More open={whole()} all toggle={() => setWhole(!whole())} /></Show>
+        </div>
+      </Show>
+    }>
+      <textarea class="reply-field" data-next aria-label="Reply" value={text()} rows={Math.min(12, text().split("\n").length + (props.task ? 0 : 2))}
+        onInput={(e) => setDraft(props.store, action(), e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }} />
+    </Show>
+  );
+  const idle = () => !["waiting", "sending", "elsewhere", "unconfirmed"].includes(at());
+
   return (
-    <section class="needs-card reply-card" data-need data-reply={id} tabindex="-1" aria-label={title()} ref={(el) => { card = el; props.ref(el); }}>
-      <p class="needs-from">{props.from}</p>
-      <p class="reply-title">{title()}</p>
-      <Show when={thread()?.address}>{(address) => <p class="reply-by reply-to" data-untrusted="true">{[address(), thread()!.subject].filter(Boolean).join(" · ")}</p>}</Show>
-      <Show when={thread()} fallback={<Show when={talk()?.loading}><p class="reply-by">Loading the conversation…</p></Show>}>
-        {(t) => <Messages store={props.store} thread={t()} from={newerFrom()} />}
-      </Show>
-      <p class="reply-by"><b>You</b></p>
-      <Show when={inline()} fallback={<p class="reply-draft">{text()}</p>}>
-        <textarea class="reply-field" data-next aria-label="Message" value={text()} rows={Math.min(12, text().split("\n").length + 2)}
-          onInput={(e) => setDraft(props.store, action(), e.currentTarget.value)}
-          onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(); } }} />
-      </Show>
-      <div role="status" class="reply-status">
-        <Show when={status()}>{(s) => <p data-bad={s().bad ? "" : undefined}>{s().text}</p>}</Show>
-        <Show when={at() === "waiting" || at() === "sending" || at() === "elsewhere"}><span class="sr-only">{words.sending}</span></Show>
-      </div>
+    <section class="reply-card" classList={{ "needs-card": !props.task, "reply-on-task": !!props.task }} data-need={props.task ? undefined : ""} data-reply={id} tabindex="-1" aria-label={title()} ref={(el) => { card = el; props.ref?.(el); }}>
+      <Show when={props.task} fallback={<>
+        <p class="needs-from">{props.from}</p>
+        <p class="reply-title">{title()}</p>
+        <Show when={thread()?.address}>{(address) => <p class="reply-by reply-to" data-untrusted="true">{[address(), thread()!.subject].filter(Boolean).join(" · ")}</p>}</Show>
+        <Show when={thread()} fallback={<Show when={talk()?.loading}><p class="reply-by">Loading the conversation…</p></Show>}>
+          {(t) => <Messages store={props.store} thread={t()} from={newerFrom()} />}
+        </Show>
+        <p class="reply-by"><b>You</b></p>
+      </>}>{(task) => <Quote store={props.store} source={task().source} thread={thread()} loading={!!talk()?.loading} />}</Show>
+      <Draft />
+      <Status />
       <div class="reply-foot">
         <Switch fallback={<>
           <Switch fallback={<Button size="sm" variant={main()} data-key="a" data-next={editing() ? undefined : ""} disabled={!canSend()} onClick={send}>{at() === "failed" ? "Try again" : words.send}</Button>}>
             <Match when={lost() || unread()}><Recover /></Match>
             <Match when={unnamed()}><OpenMain /></Match>
-            <Match when={outdated()}><Show when={!inline()}><Edit main /></Show><Button size="sm" variant="ghost" disabled={!canSend()} onClick={send}>{words.anyway}</Button></Match>
+            <Match when={tooLong() && !editing()}><Edit main /></Match>
+            <Match when={outdated()}><Show when={!editing()}><Edit main /></Show><Button size="sm" variant="ghost" disabled={!canSend()} onClick={send}>{words.anyway}</Button></Match>
           </Switch>
-          <Show when={inline()} fallback={<><Show when={!outdated() || lost() || unread() || unnamed()}><Edit /></Show><Dismiss /></>}>
-            <Button size="sm" variant="ghost" onClick={done}>Done</Button>
+          <Show when={editing()} fallback={<Others edit={!(outdated() || tooLong()) || lost() || unread() || unnamed()} />}>
+            <Button size="sm" variant="outline" disabled={tooLong()} onClick={save}>Save</Button>
+            <Show when={text() !== original()}><Button size="sm" variant="ghost" onClick={restore}>Restore draft</Button></Show>
           </Show>
         </>}>
           <Match when={at() === "waiting"}>
@@ -189,16 +241,12 @@ export default function ReplyCard(props: {
               <Match when={lost() || unread()}><Recover quiet={!!link()} /></Match>
               <Match when={unnamed()}>{null}</Match>
             </Switch>
-            <Dismiss />
+            <Show when={props.task}><Dismiss /></Show>
+            <Others />
           </Match>
         </Switch>
-        <Show when={inline()} fallback={
-          <Show when={at() !== "unconfirmed" && (!unnamed() || lost() || unread()) && link()}>{(url) => <Button as="a" size="sm" variant="link" tone="quiet" class="reply-after" href={url()} target="_blank" rel="noopener noreferrer">Open in {reply().service}</Button>}</Show>
-        }>
-          <Show when={text() !== reply().text}><Button size="sm" variant="link" tone="quiet" class="reply-after" onClick={() => { setDraft(props.store, action(), null); focusNext(); }}>Restore draft</Button></Show>
-        </Show>
+        <Show when={!props.task && !editing() && at() !== "unconfirmed" && (!unnamed() || lost() || unread()) && link()}>{(url) => <Button as="a" size="sm" variant="link" tone="quiet" class="reply-after" href={url()} target="_blank" rel="noopener noreferrer">Open in {reply().service}</Button>}</Show>
       </div>
-      <Show when={narrow() && editing()}><EditSheet title={title()} text={text()} limit={reply().limit} input={(next) => setDraft(props.store, action(), next)} original={reply().text} done={done} cancel={() => setEditing(false)} /></Show>
     </section>
   );
 
@@ -235,18 +283,47 @@ function Messages(props: { store: Store; thread: ReplyThread; from: string | nul
   );
 }
 
-function Said(props: { store: Store; message: ReplyThread["messages"][number] }) {
-  const [open, setOpen] = createSignal(false);
+// Whether the text of the element `ref` is cut while not `open`.
+function cutText(open: () => boolean) {
   const [long, setLong] = createSignal(false);
-  let body!: HTMLParagraphElement;
-  onMount(() => {
+  const ref = (body: HTMLElement) => {
     const measure = () => { if (!open()) setLong(body.scrollHeight > body.clientHeight + 1); };
-    measure();
+    queueMicrotask(measure);
     if (typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(measure);
     observer.observe(body);
     onCleanup(() => observer.disconnect());
+  };
+  return { long, ref };
+}
+
+const More = (props: { open: boolean; all?: boolean; toggle: () => void }) => (
+  <Button variant="link" size="sm" tone="quiet" class="reply-more" aria-expanded={props.open} onClick={props.toggle}>{props.open ? "Show less" : props.all ? "Show all" : "Show more"}</Button>
+);
+
+// The message that a task was made from, with what came after it, under the
+// line that says who sent it where.
+function Quote(props: { store: Store; source: TaskSource; thread: ReplyThread | undefined; loading: boolean }) {
+  const said = createMemo(() => {
+    const all = props.thread?.messages ?? [];
+    const at = all.findIndex((m) => m.id !== null && m.id === props.source.message_ts);
+    return all.slice(at < 0 ? Math.max(0, all.map((m) => m.mine).lastIndexOf(false)) : at);
   });
+  return (
+    <>
+      <div class="task-source" data-whole="">{sourceLine(props.store, () => props.source, () => true)}</div>
+      <Show when={props.thread} fallback={<Show when={props.loading}><p class="reply-by">Loading the conversation…</p></Show>}>
+        <For each={said()}>{(m, i) => <Said store={props.store} message={m} quote unnamed={i() === 0 && !!props.source.person} />}</For>
+      </Show>
+    </>
+  );
+}
+
+// `quote`: in quotation marks, on a task's card. `unnamed`: the line above
+// says who wrote it.
+function Said(props: { store: Store; message: ReplyThread["messages"][number]; quote?: boolean; unnamed?: boolean }) {
+  const [open, setOpen] = createSignal(false);
+  const cut = cutText(open);
   const when = () => {
     const at = parseTime(props.message.at);
     if (!at) return "";
@@ -256,32 +333,11 @@ function Said(props: { store: Store; message: ReplyThread["messages"][number] })
   };
   return (
     <div class="reply-said" data-untrusted="true">
-      <p class="reply-by"><b>{props.message.mine ? "You" : props.message.name}</b> <time>{when()}</time></p>
-      <p class="reply-text" ref={body} data-open={open() ? "" : undefined}>{props.message.text}</p>
-      <Show when={long()}>
-        <Button variant="link" size="sm" tone="quiet" class="reply-more" aria-expanded={open()} onClick={() => setOpen(!open())}>{open() ? "Show less" : "Show more"}</Button>
+      <Show when={!props.unnamed}><p class="reply-by"><b>{props.message.mine ? "You" : props.message.name}</b> <time>{when()}</time></p></Show>
+      <Show when={props.quote} fallback={<p class="reply-text" ref={cut.ref} data-open={open() ? "" : undefined}>{props.message.text}</p>}>
+        <blockquote class="reply-text" ref={cut.ref} data-open={open() ? "" : undefined}>{props.message.text ? `“${props.message.text}”` : "No text"}</blockquote>
       </Show>
+      <Show when={cut.long()}><More open={open()} all={!!props.quote} toggle={() => setOpen(!open())} /></Show>
     </div>
-  );
-}
-
-// Editing on a phone, where the keyboard leaves no room for the card.
-// Cancel puts back the text it opened with.
-function EditSheet(props: { title: string; text: string; original: string; limit: number; input: (text: string) => void; done: () => void; cancel: () => void }) {
-  const before = props.text;
-  const cancel = () => { props.input(before); props.cancel(); };
-  const bad = () => !props.text.trim() || [...props.text].length > props.limit;
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) cancel(); }}>
-      <DialogContent class="reply-sheet" sheet sheetAction="Done">
-        <DialogTitle class="reply-title">{props.title}</DialogTitle>
-        <form class="reply-form" onSubmit={(e) => { e.preventDefault(); if (!bad()) props.done(); }}>
-          <textarea class="reply-field" aria-label="Message" value={props.text} onInput={(e) => props.input(e.currentTarget.value)} />
-          <Show when={[...props.text].length > props.limit}><p class="reply-status" role="alert"><span data-bad="">Keep it under {props.limit} characters.</span></p></Show>
-          <Show when={props.text !== props.original}><Button type="button" size="sm" variant="link" tone="quiet" class="reply-more" onClick={() => props.input(props.original)}>Restore draft</Button></Show>
-          <button type="submit" hidden disabled={bad()} />
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

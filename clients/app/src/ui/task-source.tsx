@@ -133,7 +133,7 @@ export function sourceLine(store: Store, source: Accessor<TaskSource>, open: Acc
     return (
       <>
         <Show when={named}>{called()}{comma(s.person || s.place || s.subject || hasDate())} </Show>
-        <Show when={s.person}><span class="cut"><bdi>{s.person}</bdi>{comma(!channel && (s.place || s.subject || hasDate()))}</span>{channel ? " in " : " "}</Show>
+        <Show when={s.person}><span class="cut person"><bdi>{s.person}</bdi>{comma(!channel && (s.place || s.subject || hasDate()))}</span>{channel ? " in " : " "}</Show>
         <Show when={s.place}>
           <span class="cut"><span class="owner">{s.place!.slice(0, slash)}</span><bdi>{s.place!.slice(slash)}</bdi>{number ? "" : comma(s.subject || hasDate())}</span>{" "}
           <Show when={number}>{number}{comma(s.subject || hasDate())} </Show>
