@@ -165,7 +165,8 @@ pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value, why: Gave
 /// notification after 90, the record of a sent report after 30, an
 /// invitation mail, which only counts for an hour, after a day, the
 /// record of a journal entry once it can't be sent again, what AI runs left
-/// off after 14, and the key of an `aq wait` after 7 without use.
+/// off after 14, the key of an `aq wait` after 7 without use, and what was
+/// removed from collections made without an extension after 30.
 async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     crate::routes::ai::sources::clean_up(pool).await?;
     let now = crate::time::now();
@@ -233,5 +234,6 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     crate::routes::channels::waiters::clear_subagents(pool).await?;
     crate::routes::pages::publications::clear_expired(pool).await?;
     crate::signups::clean_up(pool).await?;
+    crate::routes::collections::clean_up(pool).await?;
     Ok(())
 }

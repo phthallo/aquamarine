@@ -555,7 +555,9 @@ async fn names<'a>(
             EXTENSION_RECORD => &format!(
                 "SELECT id, CASE WHEN ciphertext IS NULL THEN data END AS title, \
                  ciphertext IS NOT NULL AS sealed, {RECORD_SHOWN} AS present \
-                 FROM extension_records WHERE account_id = $1 AND id = ANY($2)"
+                 FROM extension_records WHERE account_id = $1 AND id = ANY($2) \
+                 AND NOT EXISTS (SELECT 1 FROM removed_collections gone \
+                 WHERE gone.account_id = $1 AND gone.extension_id = extension_records.extension_id)"
             ),
             _ => continue,
         };
