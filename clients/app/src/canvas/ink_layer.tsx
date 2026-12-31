@@ -32,7 +32,7 @@ import { MASKED, watchMask } from "./firmware_mask";
 import type { PenEnd } from "./pen_log";
 import { PenCrosshair, penCrosshairOn } from "./pen_crosshair";
 import type { InkSlot } from "./surface";
-import { activeScheme } from "../theme";
+import { activeScheme } from "../theme_edit";
 import "../styles/canvas_ink.css";
 
 

@@ -10,11 +10,8 @@ import { attempt, notice } from "../../notify";
 import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
 import { MoreMenu, Row } from "./row";
-import {
-  TOKENS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, familyVariant, importTheme, isStyle,
-  contrast, matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs, swatchColors,
-  type Preset, type Scheme, type PresetFamily, type SchemeTokens, type ThemeSnapshot, type Tokens
-} from "../../theme";
+import { TOKENS, applyTheme, cleanSaved, cleanSchemeTokens, isStyle, contrast, type Preset, type Scheme, type PresetFamily, type SchemeTokens, type ThemeSnapshot, type Tokens } from "../../theme";
+import { activeScheme, exportTheme, familyVariant, importTheme, matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs, swatchColors } from "../../theme_edit";
 
 const families = presetFamilies();
 const GROUPS = [

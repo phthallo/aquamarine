@@ -23,7 +23,7 @@ import type { PenEnd } from "../canvas/pen_log";
 import { LiveInk } from "../canvas/live_ink";
 import { FirmwareInk, firmwareInkExists, firmwareInkWanted, type Shade } from "../canvas/firmware_ink";
 import { MASKED, maskOf } from "../canvas/firmware_mask";
-import { activeScheme } from "../theme";
+import { activeScheme } from "../theme_edit";
 import { inkCache, type InkGroup, type Target } from "./cache";
 import { encodeGroup, looseGroup, placeGroup, ready, type Placed } from "./group";
 import { readText, type TextModel } from "./text";

@@ -1,4 +1,5 @@
-import { PRESETS, activeScheme, applyTheme, cleanSchemeTokens, familyVariant, tokenCss, presetCss, presetFamilies, presetPrefs, type Preset, type PresetFamily } from "./theme";
+import { PRESETS, applyTheme, cleanSchemeTokens, tokenCss, presetCss, type Preset, type PresetFamily } from "./theme";
+import { activeScheme, familyVariant, presetFamilies, presetPrefs } from "./theme_edit";
 
 // The theme picker on the home and docs pages: one dropdown for the theme
 // and a second for its variant when it has several. The choice is kept in

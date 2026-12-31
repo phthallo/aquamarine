@@ -195,12 +195,12 @@ async function main() {
   try {
     const note = await noteRoute();
     const routes = { today: "today", note, lists: "tasks", calendar: "calendar", settings: "settings/appearance" };
-    // The preset list and the preferences each one sets, from the shipping theme.ts.
+    // The preset list and the preferences each one sets, from the shipping theme.ts and theme_edit.ts.
     const probe = await browser.newPage();
     await probe.goto(url);
     const presets = await probe.evaluate(async () => {
-      const m = await import("/src/theme.ts");
-      return m.PRESETS.map((p) => ({ id: p.id, base: p.base, prefs: m.presetPrefs(p) }));
+      const [{ PRESETS }, { presetPrefs }] = await Promise.all([import("/src/theme.ts"), import("/src/theme_edit.ts")]);
+      return PRESETS.map((p) => ({ id: p.id, base: p.base, prefs: presetPrefs(p) }));
     });
     await probe.close();
     const only = list("only", null);

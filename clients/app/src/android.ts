@@ -1,7 +1,7 @@
 // The Android app's side of MainActivity.kt: what the Back gesture does,
 // and the shade of the system bars' icons.
 import { onBackButtonPress } from "@tauri-apps/api/app";
-import { activeScheme } from "./theme";
+import { activeScheme } from "./theme_edit";
 import { startEink } from "./eink_auto";
 import { canGoBack, replaceHash } from "./history_nav";
 import { closeLayer, holdUnsaved } from "./ui/history-buttons";
