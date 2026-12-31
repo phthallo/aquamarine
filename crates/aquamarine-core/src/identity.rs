@@ -4,9 +4,10 @@
 //! record.
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::record_links;
@@ -112,11 +113,7 @@ pub enum Shared {
 /// number, a nickname and a website alone are no reason. `ignored` holds the
 /// addresses of `shared_addresses`.
 pub fn may_be_same(kind: Kind, a: Record, b: Record, ignored: &HashSet<String>) -> Option<Shared> {
-    if a.data["kind"] != b.data["kind"]
-        || birthdays_differ(a.data, b.data)
-        || links(a, b)
-        || links(b, a)
-    {
+    if never_same(a, b) {
         return None;
     }
     if !full_names(kind, a.data).is_disjoint(&full_names(kind, b.data)) {
@@ -128,6 +125,15 @@ pub fn may_be_same(kind: Kind, a: Record, b: Record, ignored: &HashSet<String>) 
     both(emails, self::emails(b.data))
         .map(Shared::Email)
         .or_else(|| both(github_names(a.data), github_names(b.data)).map(Shared::GithubName))
+}
+
+/// Whether two records can't be the same, whatever they share: they are of two
+/// kinds, have different birthdays, or one links the other.
+fn never_same(a: Record, b: Record) -> bool {
+    a.data["kind"] != b.data["kind"]
+        || birthdays_differ(a.data, b.data)
+        || links(a, b)
+        || links(b, a)
 }
 
 /// The email addresses that tell no two people apart: those an organisation
@@ -243,7 +249,7 @@ pub fn merged(from: &Value, into: Record) -> Map<String, Value> {
                 let mut items = own.as_array().cloned().unwrap_or_default();
                 let before = items.len();
                 for item in theirs {
-                    let own_name = field == "other_names" && same(field, item, &into.data["name"]);
+                    let own_name = field == OTHER_NAMES && same(field, item, &into.data["name"]);
                     if !own_name
                         && !holds(item, into.id)
                         && !items.iter().any(|kept| same(field, kept, item))
@@ -258,6 +264,335 @@ pub fn merged(from: &Value, into: Record) -> Map<String, Value> {
         changed.extend(joined.map(|value| (field.clone(), value)));
     }
     changed
+}
+
+const OTHER_NAMES: &str = "other_names";
+
+/// [`merged`], where each field in `take` that holds one value gets the value
+/// of `from` also when `into` has one. With `other_names` in `take`, the name
+/// of the two that doesn't stay joins the other names while there is room, so
+/// that the kept record is still found by it.
+pub fn merged_with(from: &Value, into: Record, take: &[String]) -> Map<String, Value> {
+    let taken = |field: &str| take.iter().any(|name| name == field);
+    let mut changed = merged(from, into);
+    for (field, theirs) in from.as_object().into_iter().flatten() {
+        let own = &into.data[field];
+        if taken(field)
+            && !theirs.is_array()
+            && !own.is_array()
+            && !empty(theirs)
+            && theirs != own
+            && !holds(theirs, into.id)
+        {
+            changed.insert(field.clone(), theirs.clone());
+        }
+    }
+    if taken(OTHER_NAMES) {
+        let name = changed.get("name").unwrap_or(&into.data["name"]).clone();
+        let own = |other: &Value| same(OTHER_NAMES, other, &name);
+        let was = changed.get(OTHER_NAMES).unwrap_or(&into.data[OTHER_NAMES]);
+        let mut names = was.as_array().cloned().unwrap_or_default();
+        let before = names.clone();
+        names.retain(|other| !own(other));
+        for loses in [&into.data["name"], &from["name"]] {
+            let known = names.iter().any(|other| same(OTHER_NAMES, other, loses));
+            if !empty(loses) && !own(loses) && !known && names.len() < MAX_OTHER_NAMES {
+                names.push(loses.clone());
+            }
+        }
+        if names != before {
+            changed.insert(OTHER_NAMES.into(), Value::Array(names));
+        }
+    }
+    changed
+}
+
+/// What Undo needs of one changed field.
+pub fn undo_of(before: &Value, after: &Value) -> Value {
+    json!({ "before": before, "after": hash(after) })
+}
+
+fn hash(value: &Value) -> String {
+    Sha256::digest(value.to_string())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// What Undo needs of a merge that makes `changed` of `into`.
+pub fn undo_data(into: &Value, changed: &Map<String, Value>, take: &[String]) -> Value {
+    let fields: Map<String, Value> = changed
+        .iter()
+        .map(|(field, value)| (field.clone(), undo_of(&into[field], value)))
+        .collect();
+    json!({ "fields": fields, "take": take })
+}
+
+/// A merge into the same record, made after the one that is undone.
+pub struct Later {
+    /// Its [`undo_data`], which then says what it changes without the other.
+    pub undo: Value,
+    /// The data of the record that it hides.
+    pub from: Value,
+}
+
+/// The value of one field without the merge that has `was` in its Undo: the
+/// value from before it with what each of `later`, the merges after it, gives
+/// by `join`. Each of `later` is its Undo's part for this field. None when the
+/// field was edited since: a value isn't the one that the merge before left.
+pub fn without(
+    was: &Value,
+    now: &Value,
+    later: &mut [&mut Value],
+    join: impl Fn(&Value, usize) -> Option<Value>,
+) -> Option<Value> {
+    let mut left = &was["after"];
+    for own in later.iter().filter(|own| !own.is_null()) {
+        if *left != hash(&own["before"]) {
+            return None;
+        }
+        left = &own["after"];
+    }
+    if *left != hash(now) {
+        return None;
+    }
+    let mut value = was["before"].clone();
+    for (at, own) in later.iter_mut().enumerate() {
+        let joined = join(&value, at);
+        **own = joined
+            .as_ref()
+            .map_or(Value::Null, |after| undo_of(&value, after));
+        value = joined.unwrap_or(value);
+    }
+    Some(value)
+}
+
+/// Takes the merge that has `undo`, from [`undo_data`], off the record `into`:
+/// the fields that go back, a null one to none, and the names of those that
+/// were edited since and stay.
+pub fn undone(
+    undo: &Value,
+    into: Record,
+    later: &mut [Later],
+) -> (Map<String, Value>, Vec<String>) {
+    let mut back = Map::new();
+    let mut left = Vec::new();
+    for (field, was) in undo["fields"].as_object().into_iter().flatten() {
+        if was.is_null() {
+            continue;
+        }
+        let name = back.get("name").unwrap_or(&into.data["name"]).clone();
+        let given: Vec<(Vec<String>, Value)> = later
+            .iter()
+            .map(|merge| (strings(&merge.undo["take"]), merge.from.clone()))
+            .collect();
+        let mut parts: Vec<&mut Value> = later
+            .iter_mut()
+            .map(|merge| &mut merge.undo["fields"][field])
+            .collect();
+        let join = |value: &Value, at: usize| {
+            let (take, from) = &given[at];
+            let from = match field.as_str() {
+                OTHER_NAMES => json!({ "name": from["name"], field: from[field] }),
+                _ => json!({ field: from[field] }),
+            };
+            let data = json!({ "name": name, field: value });
+            let into = Record {
+                id: into.id,
+                data: &data,
+            };
+            merged_with(&from, into, take).remove(field)
+        };
+        match without(was, &into.data[field], &mut parts, join) {
+            Some(value) => {
+                back.insert(field.clone(), value);
+            }
+            None => left.push(field.clone()),
+        }
+    }
+    (back, left)
+}
+
+/// A change made to a record that was merged into `into` before the change was
+/// sent: what of it `into` gets, which is what it lacks, and the names of the
+/// fields that it is not given, or not wholly. `most` has the largest number
+/// of items of each list that has one.
+pub fn folded(sent: &Value, into: Record, most: &Value) -> (Map<String, Value>, Vec<String>) {
+    let mut changed = merged(sent, into);
+    changed.retain(|field, value| !over(field, value, most));
+    let left = |(field, theirs): (&String, &Value)| {
+        let now = changed.get(field).unwrap_or(&into.data[field]);
+        let there = match (theirs, now) {
+            (Value::Array(theirs), Value::Array(now)) => theirs.iter().all(|item| {
+                holds(item, into.id)
+                    || (field == OTHER_NAMES && same(field, item, &into.data["name"]))
+                    || now.iter().any(|kept| same(field, kept, item))
+            }),
+            _ => theirs == now || (empty(theirs) && empty(now)) || holds(theirs, into.id),
+        };
+        (!there).then(|| field.clone())
+    };
+    let left = sent.as_object().into_iter().flatten().filter_map(left);
+    let left = left.collect();
+    (changed, left)
+}
+
+/// Whether the list `value` has more items than `most` lets `field` have.
+pub fn over(field: &str, value: &Value, most: &Value) -> bool {
+    let count = value.as_array().map_or(0, Vec::len) as u64;
+    most[field].as_u64().is_some_and(|most| count > most)
+}
+
+/// Two records to ask about: `from` would be merged into `into`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pair {
+    pub from: String,
+    pub into: String,
+    pub why: Why,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    Shared(Shared),
+    /// The same account at a service: its network and its name there.
+    Account(String, String),
+}
+
+/// Services whose account name belongs to one person. A WhatsApp or Signal
+/// account is a phone number, and a website can be a company's.
+const SERVICES: &[&str] = &[
+    "instagram",
+    "x",
+    "bluesky",
+    "mastodon",
+    "threads",
+    "facebook",
+    "linkedin",
+    "tiktok",
+    "telegram",
+    "discord",
+];
+/// A detail that more records share says nothing about any two of them.
+const COMMON: usize = 10;
+
+fn accounts(data: &Value) -> HashSet<(String, String)> {
+    let account = |social: &Value| {
+        let network = social["network"].as_str()?;
+        let handle = social["handle"].as_str()?.trim().to_lowercase();
+        let address = handle.split(['?', '#']).next()?.trim_end_matches('/');
+        let name = match address.split_once("://") {
+            Some((_, path)) => path.split_once('/')?.1,
+            None => address,
+        };
+        let name = name.trim_start_matches('@');
+        let named = name.chars().any(char::is_alphabetic) && !name.contains(char::is_whitespace);
+        (SERVICES.contains(&network) && named).then(|| (network.into(), name.into()))
+    };
+    items(data, "socials").filter_map(account).collect()
+}
+
+/// The pairs among `records`, of one collection, that may be the same, with no
+/// more than it takes to join those that all match. `elsewhere` are the records
+/// whose addresses tell no two people apart, and `apart` the pairs that a
+/// member said are not the same, either way round. An archived record is in no
+/// pair, as it can't be merged.
+pub fn pairs(
+    records: &[(String, Value)],
+    elsewhere: &[Value],
+    apart: &HashSet<(String, String)>,
+) -> Vec<Pair> {
+    let ignored = shared_addresses(records.iter().map(|(_, data)| data), elsewhere);
+    let mut sharing: BTreeMap<(u8, String), Vec<usize>> = BTreeMap::new();
+    for (at, (_, data)) in records.iter().enumerate() {
+        if data["archived"] == true {
+            continue;
+        }
+        let emails = emails(data);
+        let details = (emails.difference(&ignored).map(|email| (0, email.clone())))
+            .chain(github_names(data).into_iter().map(|name| (1, name)))
+            .chain(
+                accounts(data)
+                    .into_iter()
+                    .map(|(of, name)| (2, format!("{of} {name}"))),
+            )
+            .chain(
+                full_names(Kind::Person, data)
+                    .into_iter()
+                    .map(|name| (3, name)),
+            );
+        for detail in details {
+            sharing.entry(detail).or_default().push(at);
+        }
+    }
+    let mut joined: Vec<usize> = (0..records.len()).collect();
+    let mut found = Vec::new();
+    for ((kind, detail), at) in sharing {
+        if at.len() > COMMON {
+            continue;
+        }
+        for (n, &a) in at.iter().enumerate() {
+            for &b in &at[n + 1..] {
+                let [(a_id, a_data), (b_id, b_data)] = [&records[a], &records[b]];
+                let pair = |x: &String, y: &String| apart.contains(&(x.clone(), y.clone()));
+                let (one, two) = (root(&joined, a), root(&joined, b));
+                let ends = [(a_id, a_data), (b_id, b_data)].map(|(id, data)| Record { id, data });
+                if one == two
+                    || pair(a_id, b_id)
+                    || pair(b_id, a_id)
+                    || never_same(ends[0], ends[1])
+                {
+                    continue;
+                }
+                joined[one] = two;
+                let (from, into) = if told(a_data) > told(b_data) {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                let why = match kind {
+                    0 => Why::Shared(Shared::Email(detail.clone())),
+                    1 => Why::Shared(Shared::GithubName(detail.clone())),
+                    2 => {
+                        let (network, name) = detail.split_once(' ').unwrap_or_default();
+                        Why::Account(network.into(), name.into())
+                    }
+                    _ => Why::Shared(Shared::FullName),
+                };
+                let id = |at: usize| records[at].0.clone();
+                found.push(Pair {
+                    from: id(from),
+                    into: id(into),
+                    why,
+                });
+            }
+        }
+    }
+    found
+}
+
+fn root(joined: &[usize], mut at: usize) -> usize {
+    while joined[at] != at {
+        at = joined[at];
+    }
+    at
+}
+
+/// How much a record says: the values and list items that it has.
+fn told(data: &Value) -> usize {
+    let fields = data.as_object().into_iter().flatten();
+    fields
+        .map(|(_, value)| match value {
+            Value::Array(items) => items.len(),
+            value => usize::from(!empty(value)),
+        })
+        .sum()
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    let items = value.as_array().into_iter().flatten();
+    items
+        .filter_map(|item| item.as_str().map(String::from))
+        .collect()
 }
 
 /// The merges of a workspace that stand. A stored link keeps the id it was
@@ -609,12 +944,10 @@ fn same(field: &str, a: &Value, b: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use proptest::collection::{btree_map, vec};
     use proptest::prelude::*;
     use proptest::sample::select;
-    use serde_json::json;
-
-    use super::*;
 
     #[test]
     fn names_are_equal_but_for_case_spacing_and_encoding() {
@@ -866,6 +1199,130 @@ mod tests {
         // A list and a text under one name are no list to join.
         let odd = json!({ "pets": "a cat" });
         assert!(merged(&json!({ "pets": ["Rex"] }), record(&odd)).is_empty());
+    }
+
+    #[test]
+    fn undo_of_one_of_two_merges_keeps_what_the_other_gives() {
+        let mut into = json!({ "name": "Ana Bell", "company": "Bell Labs", "food": "Plums" });
+        let first = json!({ "name": "Ana B", "company": "Ruiz & Co", "job": "Baker",
+            "pets": [{ "name": "Rex" }] });
+        let second = json!({ "name": "Ana C", "company": "Cole", "job": "Cook", "food": "Figs" });
+        let whole = into.clone();
+        let take = |fields: &[&str]| fields.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let merge = |into: &mut Value, from: &Value, take: &[String]| {
+            let record = Record {
+                id: "k",
+                data: into,
+            };
+            let changed = merged_with(from, record, take);
+            let undo = undo_data(into, &changed, take);
+            into.as_object_mut().unwrap().extend(changed);
+            undo
+        };
+        let one = merge(
+            &mut into,
+            &first,
+            &take(&["name", "company", "other_names"]),
+        );
+        assert_eq!(into["name"], "Ana B");
+        assert_eq!(into["other_names"], json!(["Ana Bell"]));
+        let two = merge(&mut into, &second, &take(&["company", "other_names"]));
+        assert_eq!(into["company"], "Cole");
+        assert_eq!(into["other_names"], json!(["Ana Bell", "Ana C"]));
+
+        let take_off = |into: &mut Value, undo: &Value, later: &mut [Later]| {
+            let (back, left) = undone(
+                undo,
+                Record {
+                    id: "k",
+                    data: into,
+                },
+                later,
+            );
+            let fields = into.as_object_mut().unwrap();
+            fields.extend(back);
+            fields.retain(|_, value| !value.is_null());
+            left
+        };
+        let mut later = [Later {
+            undo: two,
+            from: second,
+        }];
+        assert!(take_off(&mut into, &one, &mut later).is_empty());
+        let expected = json!({ "name": "Ana Bell", "company": "Cole", "job": "Cook",
+            "food": "Plums", "other_names": ["Ana C"] });
+        assert_eq!(into, expected);
+        // An edit since then stays, and is named.
+        into["job"] = json!("Chef");
+        assert_eq!(take_off(&mut into, &later[0].undo, &mut []), ["job"]);
+        let mut edited = whole;
+        edited["job"] = json!("Chef");
+        assert_eq!(into, edited);
+    }
+
+    #[test]
+    fn a_late_change_to_a_hidden_record_fills_the_kept_one_and_names_the_rest() {
+        let into = json!({ "name": "Ana Bell", "job": "Baker", "company": "",
+            "pets": [{ "name": "Rex" }], "other_names": ["Ana Ruiz"] });
+        let sent = json!({ "name": "Ana Bell", "job": "Cook", "company": "Cole", "food": null,
+            "nickname": "Annie", "pets": [{ "name": "Rex" }, { "name": "Tom" }],
+            "other_names": ["A. Bell"] });
+        let most = json!({ "other_names": 1 });
+        let (changed, left) = folded(
+            &sent,
+            Record {
+                id: "k",
+                data: &into,
+            },
+            &most,
+        );
+        let expected = json!({ "company": "Cole", "nickname": "Annie",
+            "pets": [{ "name": "Rex" }, { "name": "Tom" }] });
+        assert_eq!(Value::Object(changed), expected);
+        assert_eq!(left, ["job", "other_names"]);
+    }
+
+    #[test]
+    fn pairs_to_ask_about_leave_out_all_that_no_member_should_be_asked() {
+        let email = |name: &str, email: &str| json!({ "name": name, "contacts": [{ "type": "email", "value": email }] });
+        let social = |name: &str, network: &str, handle: &str| json!({ "name": name, "socials": [{ "network": network, "handle": handle }] });
+        let records: Vec<(String, Value)> = [
+            ("a1", email("Ana", "ana@example.com")),
+            ("a2", email("Ana Bell", "Ana@example.com")),
+            (
+                "a3",
+                json!({ "name": "ana  bell", "job": "Baker", "company": "Cole" }),
+            ),
+            ("b1", json!({ "name": "Rosa" })),
+            ("b2", json!({ "name": "Rosa" })),
+            ("c1", json!({ "name": "Lee Park" })),
+            ("c2", json!({ "name": "Lee Park", "archived": true })),
+            ("d1", json!({ "name": "Kim Fox" })),
+            ("d2", json!({ "name": "Kim Fox" })),
+            ("e1", email("E", "desk@bell.example")),
+            ("e2", email("F", "desk@bell.example")),
+            ("g1", social("G", "whatsapp", "555 0100")),
+            ("g2", social("H", "whatsapp", "555 0100")),
+            (
+                "h1",
+                social("I", "linkedin", "https://www.linkedin.com/in/Mo-Fay/"),
+            ),
+            (
+                "h2",
+                social("J", "linkedin", "https://linkedin.com/in/mo-fay"),
+            ),
+            ("i1", social("K", "telegram", "+61 555 0100")),
+            ("i2", social("L", "telegram", "+61 555 0100")),
+        ]
+        .map(|(id, data)| (id.to_string(), data))
+        .into();
+        let desk = [json!({ "name": "Bell", "email": "desk@bell.example" })];
+        let apart = HashSet::from([("d2".to_string(), "d1".to_string())]);
+        let found: Vec<[String; 2]> = pairs(&records, &desk, &apart)
+            .into_iter()
+            .map(|pair| [pair.from, pair.into])
+            .collect();
+        assert_eq!(found, [["a1", "a2"], ["h1", "h2"], ["a2", "a3"]]);
     }
 
     #[test]

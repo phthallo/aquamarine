@@ -29,6 +29,7 @@ use super::agent_instructions;
 use super::ai::{self, blocks};
 use super::extension_records as records;
 use super::extensions::{self, CORE, Install};
+use super::identity;
 use super::keys::{self, Grants, refuse};
 use super::members::lock_account;
 use super::pages::{NAME_MAX_CIPHERTEXT_BYTES, like_escape};
@@ -36,7 +37,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::public_form::form;
-use crate::{ApiError, AppState, meaning, preferences, time};
+use crate::{ApiError, AppState, at_rest, meaning, preferences, time};
 
 pub struct ExtensionEncryptionsController;
 
@@ -179,7 +180,7 @@ fn millis(at: NaiveDateTime) -> String {
 
 /// `Time.iso8601(text)` truncated to the millisecond, or `None` where Ruby
 /// raises.
-fn parse_millis(text: &str) -> Option<i64> {
+pub(super) fn parse_millis(text: &str) -> Option<i64> {
     let text = text.trim();
     let at = DateTime::parse_from_rfc3339(text)
         .map(|t| t.naive_utc())
@@ -614,18 +615,6 @@ async fn update_once(
     }
     if version == 1 {
         redact_ai_history(&mut tx, account, &install, collection).await?;
-        // What Undo of a merge would put back is plain. The merge stands.
-        sqlx::query(
-            "UPDATE record_merges SET data = NULL WHERE account_id = $1 AND record_type = $4 \
-             AND from_id IN (SELECT id FROM extension_records WHERE account_id = $1 \
-             AND extension_id = $2 AND collection = $3)",
-        )
-        .bind(account)
-        .bind(extension_id)
-        .bind(collection)
-        .bind(crate::changes::EXTENSION_RECORD)
-        .execute(&mut *tx)
-        .await?;
         sqlx::query(
             "UPDATE changes SET title = NULL WHERE account_id = $1 AND title IS NOT NULL \
              AND (extension_id = $2 AND collection = $3 OR record_type = $4)",
@@ -648,6 +637,7 @@ async fn update_once(
     }
     rewrite_attached(
         &mut tx,
+        &state.at_rest,
         account,
         extension_id,
         collection,
@@ -872,7 +862,7 @@ async fn rewrite_records(
 /// what each member did with a note suggestion, the answers kept on notes,
 /// what the changes that the app proposed say, and the handwriting on notes and tasks. Beside calendar events: the
 /// handwriting on events and days. Beside an extension collection: the
-/// handwriting on its records.
+/// handwriting on its records, and what Undo of a merge of two of them needs.
 fn attached_sources(
     extension_id: &str,
     collection: &str,
@@ -889,17 +879,40 @@ fn attached_sources(
         ],
         (CORE, "calendar_events") => &[("ink", " AND target_kind IN ('event', 'day')")],
         (CORE, _) => &[],
-        _ => &[(
-            "ink",
-            " AND target_kind = 'record' AND target_id IN (SELECT id FROM extension_records \
-             WHERE account_id = $1 AND extension_id = $2 AND collection = $3)",
-        )],
+        _ => &[
+            (
+                "ink",
+                " AND target_kind = 'record' AND target_id IN (SELECT id FROM extension_records \
+                 WHERE account_id = $1 AND extension_id = $2 AND collection = $3)",
+            ),
+            (
+                MERGES,
+                " AND record_type = 'ExtensionRecord' AND data IS NOT NULL AND undone_at IS NULL \
+                 AND from_id IN (SELECT id FROM extension_records \
+                 WHERE account_id = $1 AND extension_id = $2 AND collection = $3)",
+            ),
+        ],
+    }
+}
+const MERGES: &str = "record_merges";
+
+/// A row's `updated_at` and `data` in `table`. What a merge keeps is encrypted
+/// at rest, and only changes in a save of the record that it kept, whose own
+/// `updated_at` then moves.
+fn attached_columns(table: &str) -> (&'static str, &'static str) {
+    match table {
+        MERGES => ("created_at AS updated_at", "to_jsonb(data) AS data"),
+        _ => ("updated_at", "data"),
     }
 }
 const ATTACHED_MAX_CIPHERTEXT_BYTES: usize = 128 * 1024;
 
-fn attached_ciphertext(ciphertext: &str) -> Result<(), ApiError> {
-    if ciphertext.len() > ATTACHED_MAX_CIPHERTEXT_BYTES || !crypto::well_formed(ciphertext) {
+fn attached_ciphertext(table: &str, ciphertext: &str) -> Result<(), ApiError> {
+    let most = match table {
+        MERGES => RECORD_MAX_CIPHERTEXT_BYTES,
+        _ => ATTACHED_MAX_CIPHERTEXT_BYTES,
+    };
+    if ciphertext.len() > most || !crypto::well_formed(ciphertext) {
         return Err(params::invalid(&[
             "Ciphertext is not an encrypted value".into()
         ]));
@@ -908,13 +921,22 @@ fn attached_ciphertext(ciphertext: &str) -> Result<(), ApiError> {
 }
 
 /// One query over every source of `attached_sources`, or `None` when the
-/// collection has none.
-fn attached_union(extension_id: &str, collection: &str, columns: &str) -> Option<String> {
+/// collection has none. `columns` are its columns, given the `updated_at` and
+/// `data` of its table.
+fn attached_union(
+    extension_id: &str,
+    collection: &str,
+    columns: impl Fn(&str, &str) -> String,
+) -> Option<String> {
     let sources = attached_sources(extension_id, collection);
     (!sources.is_empty()).then(|| {
         sources
             .iter()
-            .map(|(t, scope)| format!("SELECT {columns} FROM {t} WHERE account_id = $1{scope}"))
+            .map(|(t, scope)| {
+                let (at, data) = attached_columns(t);
+                let columns = columns(at, data);
+                format!("SELECT {columns} FROM {t} WHERE account_id = $1{scope}")
+            })
             .collect::<Vec<_>>()
             .join(" UNION ALL ")
     })
@@ -932,11 +954,10 @@ async fn attached(
     if ctx.session.runner() {
         return Err(ApiError::forbidden(RUNNER_REFUSED));
     }
-    let Some(union) = attached_union(
-        &target.extension_id,
-        &target.collection,
-        "id, updated_at, data, ciphertext, key_version",
-    ) else {
+    let columns = |at: &str, data: &str| {
+        format!("id, {at}, {data}, ciphertext, key_version, tableoid::regclass::text AS source")
+    };
+    let Some(union) = attached_union(&target.extension_id, &target.collection, columns) else {
         return Ok(Json(json!([])));
     };
     let offset = params.get("offset").map_or(0, records::to_i).max(0);
@@ -960,8 +981,14 @@ async fn attached(
             item["ciphertext"] = json!(ciphertext);
             item["key_version"] = json!(row.try_get::<Option<i32>, _>("key_version")?);
         } else {
+            let mut data = row.try_get::<Option<Value>, _>("data")?;
+            if row.try_get::<String, _>("source")? == MERGES {
+                let stored = data.as_ref().and_then(Value::as_str);
+                let undo = identity::kept_undo(&state.at_rest, stored)?;
+                data = Some(json!({ "fields": undo["fields"], "take": undo["take"] }));
+            }
             // What a device seals for these rows is `{"data": ...}`.
-            item["data"] = json!({ "data": row.try_get::<Option<Value>, _>("data")? });
+            item["data"] = json!({ "data": data });
         }
         out.push(item);
     }
@@ -973,6 +1000,7 @@ async fn attached(
 /// with the `updated_at` the device read.
 async fn rewrite_attached(
     tx: &mut PgConnection,
+    at_rest: &at_rest::Key,
     account: Uuid,
     extension_id: &str,
     collection: &str,
@@ -991,21 +1019,20 @@ async fn rewrite_attached(
         .execute(&mut *tx)
         .await?;
     }
-    let rows: Vec<(Uuid, NaiveDateTime, String)> = match attached_union(
-        extension_id,
-        collection,
-        "id, updated_at, tableoid::regclass::text AS source",
-    ) {
-        Some(union) => {
-            sqlx::query_as(&format!("SELECT * FROM ({union}) a ORDER BY id"))
-                .bind(account)
-                .bind(extension_id)
-                .bind(collection)
-                .fetch_all(&mut *tx)
-                .await?
-        }
-        None => Vec::new(),
-    };
+    let rows: Vec<(Uuid, NaiveDateTime, String)> =
+        match attached_union(extension_id, collection, |at, _| {
+            format!("id, {at}, tableoid::regclass::text AS source")
+        }) {
+            Some(union) => {
+                sqlx::query_as(&format!("SELECT * FROM ({union}) a ORDER BY id"))
+                    .bind(account)
+                    .bind(extension_id)
+                    .bind(collection)
+                    .fetch_all(&mut *tx)
+                    .await?
+            }
+            None => Vec::new(),
+        };
     if rows.len() != sent.len() {
         return Err(conflict());
     }
@@ -1014,12 +1041,16 @@ async fn rewrite_attached(
         let raw = sent.get(&id.to_string()).ok_or_else(conflict)?;
         read_at(raw, at)?;
         let ciphertext = text(raw, "ciphertext");
-        attached_ciphertext(&ciphertext)?;
         let table = sources
             .iter()
             .map(|(t, _)| t)
             .find(|t| **t == source)
             .ok_or_else(conflict)?;
+        attached_ciphertext(table, &ciphertext)?;
+        if *table == MERGES {
+            identity::seal_undo(tx, at_rest, id, &ciphertext, version).await?;
+            continue;
+        }
         sqlx::query(&format!(
             "UPDATE {table} SET data = NULL, ciphertext = $2, key_version = $3, updated_at = $4 \
              WHERE id = $1"
@@ -1171,7 +1202,7 @@ async fn rewrite_attachments(
             sent.get(&id.to_string()).ok_or_else(conflict)?,
             "ciphertext",
         );
-        attached_ciphertext(&ciphertext)?;
+        attached_ciphertext("attachments", &ciphertext)?;
         sqlx::query("UPDATE attachments SET ciphertext = $2, key_version = $3 WHERE id = $1")
             .bind(id)
             .bind(&ciphertext)

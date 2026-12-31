@@ -23,6 +23,7 @@ pub const CASES: &[Case] = &[
     case("identity/not-the-same", not_the_same),
     case("identity/lists-leave-out-hidden", lists),
     case("identity/encrypted", encrypted),
+    case("identity/chosen-values", chosen),
     case("identity/links-follow", links_follow),
     case("identity/own-links-follow", own_links),
     case("identity/lists-saved-as-sent", saved_lists),
@@ -1324,17 +1325,27 @@ fn lists(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// Where the collection or the notes are encrypted, nothing is merged or
-/// separated. Encrypting a collection takes the hidden records along, keeps
-/// them hidden, and drops the plain text that Undo would need.
+/// Two end-to-end encrypted people are merged by what a device seals, for the
+/// two records as it read them, and nothing the server can read is stored of
+/// them. Encrypting the collection, and moving it to a new key, takes along the
+/// hidden records and what Undo needs. Records that aren't encrypted can be
+/// merged where the notes are.
 fn encrypted(env: &Env) -> Outcome {
-    let refusal = "Records can't be merged or separated yet where data is end-to-end encrypted.";
     let ws = people(env)?;
-    let kept = person(&ws, json!({ "name": "Ana Bell" }))?;
-    let old = person(&ws, json!({ "name": "Ana B", "job": "Baker" }))?;
-    let third = person(&ws, json!({ "name": "Ana" }))?;
-    let id = merged(&ws, RECORD, &old, &kept)?;
-    super::keys::encrypt(env, &ws, "people", "people")?;
+    let named = |name: &str| person(&ws, json!({ "name": name, "job": "Zookeeper" }));
+    let (kept, old, third) = (named("Ana Bell")?, named("Ana B")?, named("Ana")?);
+    ws.patch(&format!("{PEOPLE}/{old}"), json!({ "tags": ["climbing"] }))?
+        .ok()?;
+    let taken = json!({ "record_type": RECORD, "from": old, "into": kept, "take": ["name"] });
+    let made = ws.post("/merges", taken)?;
+    made.status(201)?;
+    let first = aquamarine_contract::id_of(&made.body)?;
+    let attached = "/extensions/people/encryption/people/attached";
+    let undo_data = ws.get(attached)?;
+    undo_data.same("/0/id", json!(first))?;
+    undo_data.same("/0/data/data/take", json!(["name"]))?;
+    undo_data.same("/0/data/data/fields/name/before", json!("Ana Bell"))?;
+    let held = super::keys::encrypt(env, &ws, "people", "people")?;
     let mut shown = vec![json!(kept), json!(third)];
     shown.sort_by_key(Value::to_string);
     for path in [PEOPLE.to_string(), format!("{PEOPLE}?stamps=1")] {
@@ -1348,22 +1359,80 @@ fn encrypted(env: &Env) -> Outcome {
             return Err(format!("{path} lacks the hidden record"));
         }
     }
-    let plain: i64 = env.scalar(
-        sqlx::query_scalar(
-            "SELECT count(*) FROM record_merges WHERE account_id = $1 AND data IS NOT NULL",
+
+    let read_at = |ids: &[&str]| -> Result<Value, String> {
+        let mut at = json!({});
+        for id in ids {
+            at[*id] = ws.get(&format!("{PEOPLE}/{id}"))?.at("/updated_at").clone();
+        }
+        Ok(at)
+    };
+    let seal = |id: &str, key_version: u32| -> Result<Value, String> {
+        Ok(json!({ "id": id, "ciphertext": super::keys::blob()?, "key_version": key_version }))
+    };
+    let second = Uuid::new_v4().to_string();
+    let body = |undo: Value| -> Result<Value, String> {
+        Ok(
+            json!({ "record_type": RECORD, "from": third, "into": kept, "undo": undo,
+                "record": seal(&kept, 1)?, "read_at": read_at(&[&kept, &third])? }),
         )
-        .bind(ws.account_id),
-    )?;
-    if plain > 0 {
-        return Err("the merge still has plain text of an encrypted collection".into());
+    };
+    let changed =
+        "One of these records changed since your device read it. Read both again and retry.";
+    let sent = body(json!([seal(&second, 1)?]))?;
+    for id in [&kept, &third] {
+        let mut stale = sent.clone();
+        stale["read_at"][id] = json!("2020-01-01T00:00:00.000Z");
+        ws.post("/merges", stale.clone())?.refused(409, changed)?;
+        stale["read_at"]
+            .as_object_mut()
+            .ok_or("no times")?
+            .remove(id);
+        ws.post("/merges", stale)?.refused(409, changed)?;
     }
-    merge(&ws, RECORD, &third, &kept)?.refused(422, refusal)?;
-    undo(&ws, &id)?.refused(422, refusal)?;
-    ws.put(
-        "/merges/pairs",
-        json!({ "record_type": RECORD, "ids": [kept, third], "distinct": true }),
-    )?
-    .refused(422, refusal)?;
+    merge(&ws, RECORD, &third, &kept)?.status(400)?;
+    let mut plain = sent.clone();
+    plain["undo"][0]["ciphertext"] = json!("Zookeeper");
+    ws.post("/merges", plain)?
+        .refused(422, "Ciphertext is not an encrypted value")?;
+    let made = ws.post("/merges", sent.clone())?;
+    made.status(201)?;
+    made.same("/id", json!(second))?;
+    ws.post("/merges", sent.clone())?.status(200)?;
+    ws.get(&format!("{PEOPLE}/{kept}"))?
+        .same("/ciphertext", sent["record"]["ciphertext"].clone())?;
+
+    super::keys::rekey(env, &ws, &held, ("people", "people"))?;
+    let read = ws.get(&format!("/merges/{first}"))?;
+    read.same("/key_version", json!(2))?;
+    read.same("/later/0/id", json!(second))?;
+    read.same("/later/0/key_version", json!(2))?;
+    let undone = |later: &[&str]| -> Result<Value, String> {
+        let undo: Vec<Value> = later
+            .iter()
+            .map(|id| seal(id, 2))
+            .collect::<Result<_, _>>()?;
+        Ok(json!({ "record": seal(&kept, 2)?, "undo": undo, "read_at": read_at(&[&kept])? }))
+    };
+    let path = format!("/merges/{first}/undo");
+    let stale = undone(&[&second])?;
+    ws.patch(&format!("{PEOPLE}/{kept}"), json!({ "tags": ["work"] }))?
+        .ok()?;
+    ws.post(&path, stale)?.refused(409, changed)?;
+    ws.post(&path, undone(&[])?)?.status(400)?;
+    let sent = undone(&[&second])?;
+    ws.post(&path, sent.clone())?
+        .same("/left", json!(["tags"]))?;
+    ws.get(&format!("/merges/{second}"))?
+        .same("/ciphertext", sent["undo"][0]["ciphertext"].clone())?;
+    let sent = undone(&[])?;
+    ws.post(&format!("/merges/{second}/undo"), sent.clone())?
+        .same("/left", json!([]))?;
+    ws.get(&format!("{PEOPLE}/{kept}"))?
+        .same("/ciphertext", sent["record"]["ciphertext"].clone())?;
+    if ids(&ws.get(PEOPLE)?).len() != 3 {
+        return Err("Undo did not bring both back".into());
+    }
 
     let ws = people(env)?;
     let a = person(&ws, json!({ "name": "Ana Bell" }))?;
@@ -1371,8 +1440,59 @@ fn encrypted(env: &Env) -> Outcome {
     let garden = ws.create("/projects", json!({ "name": "Garden" }))?;
     let yard = ws.create("/projects", json!({ "name": "Yard" }))?;
     super::keys::encrypt_pages(env, &ws)?;
-    merge(&ws, RECORD, &a, &b)?.refused(422, refusal)?;
-    merge(&ws, "Project", &yard, &garden)?.refused(422, refusal)
+    let id = merged(&ws, RECORD, &a, &b)?;
+    undo(&ws, &id)?.same("/left", json!([]))?;
+    merged(&ws, "Project", &yard, &garden).map(|_| ())
+}
+
+/// The app can choose which value of a field the kept record gets, for the two
+/// records as it read them, and have the name that loses kept as another name.
+/// Undo gives both records back.
+fn chosen(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let kept = person(
+        &ws,
+        json!({ "name": "Ana Bell", "company": "Bell Labs", "job": "Cook" }),
+    )?;
+    let old = person(
+        &ws,
+        json!({ "name": "Ana B", "company": "Cole", "job": "Baker" }),
+    )?;
+    let path = format!("{PEOPLE}/{kept}");
+    let garden = ws.create(
+        "/projects",
+        json!({ "name": "Garden", "keyword": "garden" }),
+    )?;
+    let yard = ws.create("/projects", json!({ "name": "Yard", "keyword": "yard" }))?;
+    let before = (saved(&ws, &path)?, ws.get("/projects")?.pluck("", "name"));
+    let mut body = json!({ "record_type": RECORD, "from": old, "into": kept,
+        "take": ["name", "company", "other_names"] });
+    body["read_at"] = json!({ &kept: "2020-01-01T00:00:00.000Z" });
+    ws.post("/merges", body.clone())?.status(409)?;
+    body["read_at"] = json!({ &kept: ws.get(&path)?.at("/updated_at") });
+    let made = ws.post("/merges", body)?;
+    made.status(201)?;
+    expect(
+        "the kept person",
+        saved(&ws, &path)?["data"].clone(),
+        json!({ "name": "Ana B", "company": "Cole", "job": "Cook", "other_names": ["Ana Bell"] }),
+    )?;
+    undo(&ws, &aquamarine_contract::id_of(&made.body)?)?.same("/left", json!([]))?;
+    expect("the person after Undo", saved(&ws, &path)?, before.0)?;
+
+    let made = ws.post(
+        "/merges",
+        json!({ "record_type": "Project", "from": yard, "into": garden,
+            "take": ["name", "keyword", "other_names"] }),
+    )?;
+    made.status(201)?;
+    let project = ws.get("/projects")?;
+    project.same("/0/name", json!("Yard"))?;
+    project.same("/0/keyword", json!("yard"))?;
+    project.same("/0/other_names", json!(["Garden"]))?;
+    undo(&ws, &aquamarine_contract::id_of(&made.body)?)?.same("/left", json!([]))?;
+    let after = ws.get("/projects")?.pluck("", "name");
+    expect("the projects after Undo", json!(after), json!(before.1))
 }
 
 /// The ids that `connections` of `GET /about` names, sorted.
