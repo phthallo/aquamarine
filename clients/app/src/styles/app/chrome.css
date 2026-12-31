@@ -236,6 +236,8 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .bell-dot circle { fill: var(--accent); stroke: var(--accent); }
 :root[data-eink="on"] .bell-dot circle { fill: currentColor; stroke: currentColor; }
 .side .workspace .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ui/menu-styles.ts. Kobalte sets pointer-events inline, hence !important. */
+[data-press-still] [role="menu"] { pointer-events: none !important; }
 /* The list scrolls; the filter above it and the actions under it stay put. */
 /* 60vh of a short window leaves the list a row or two under the actions,
    so the menu may grow to the room the popper has below the button. */
