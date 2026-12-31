@@ -66,7 +66,7 @@ The first link that waits brings a question under the box on Today: "The link is
 - "Allow" reads every link that waits.
 - "Not now" ends the question for this person on this device. The links keep waiting. "Allow reading" on an item asks again, in a dialog.
 - Undo of a deleted item asks nothing. The item waits as before.
-- The answer is kept on the device for the person and workspace, so another member who signs in there is asked too. An answer given before the question named the picture doesn't count. Once there is one, Settings has the switch "Server opens links you save".
+- The answer is kept on the device for the person and workspace, so another member who signs in there is asked too. An answer given before the question named the picture doesn't count. Once there is one, Settings has the switch "Server opens links you add". The same answer counts for [link cards on a canvas](../notes/canvas.md#reading-a-links-page), and a yes given there counts here. Where notes aren't encrypted links are read without a question, unless that switch is off.
 
 ### The picture
 

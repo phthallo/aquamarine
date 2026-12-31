@@ -18,6 +18,8 @@ import { COARSE, useMedia } from "../../ui/responsive";
 import { RecordCard, recordIcon } from "../../ui/record_card";
 import { savedPill } from "../../links";
 import { parseCoreRef } from "../../references";
+import { linkInfo } from "../link_info";
+import { isLoading } from "../links";
 import { fileNoteTitle, type CanvasNode, type FileNode, type GroupNode, type LinkNode, type TextNode } from "../model";
 import { textTitle, type CardSlot } from "../surface";
 import { baseName, cardPage, isAttachmentPath, isImagePath, soleRecord } from "./resolve";
@@ -40,7 +42,7 @@ export function CanvasCard(props: Ctx) {
     <Show when={props.slot.level === "full" || props.slot.editing} fallback={<CardHeading {...props} />}>
       {type === "file" ? <FileCard {...props} node={node<FileNode>} />
         : type === "text" ? <TextCard {...props} node={node<TextNode>} />
-        : type === "link" ? <LinkCard node={node<LinkNode>} />
+        : type === "link" ? <LinkCard {...props} node={node<LinkNode>} />
         : <div class="card-title">{String(type)}</div>}
     </Show>
   );
@@ -71,6 +73,8 @@ function StoreHeading(props: Ctx) {
       return { text: fileNoteTitle(n.file) ?? name, missing: true };
     }
     if (n.type === "link") {
+      const info = linkInfo(n);
+      if (info) return { text: info.title };
       try { return { text: new URL(n.url).host }; } catch { return { text: n.url, missing: true }; }
     }
     if (n.type !== "text") return { text: String(n.type) };
@@ -116,7 +120,7 @@ export function tapEdits(node: CanvasNode, target: EventTarget | null): boolean 
 // whose note or file is gone, and a link card, which Enter opens. Null keeps
 // the surface's title.
 export function cardLabel(store: Store, node: CanvasNode): string | null {
-  if (node.type === "link") return `Link: ${node.url}`;
+  if (node.type === "link") return `Link: ${linkInfo(node)?.title ?? node.url}`;
   if (node.type !== "file" || cardPage(store.pages, node)) return null;
   const name = baseName(node.file);
   if (isAttachmentPath(node.file)) return store.attachments.lookup(name) ? null : `Missing file: ${name}`;
@@ -281,17 +285,33 @@ function TextEditor(props: Ctx & { node: () => TextNode }) {
   );
 }
 
-function LinkCard(props: { node: () => LinkNode }) {
-  const host = () => { try { return new URL(props.node().url).host; } catch { return null; } };
+// The page's title over its site, under its picture when there is one and room
+// for it. Until the page is read, and when it can't be, the host over the
+// address. What the page says of itself is a stranger's: text only.
+function LinkCard(props: Ctx & { node: () => LinkNode }) {
+  const store = useStore(props.store);
+  const url = () => props.node().url;
+  const host = () => { try { return new URL(url()).host; } catch { return null; } };
+  const info = createMemo(() => linkInfo(props.node()));
+  const busy = () => isLoading(props.node().id) && !info();
+  const roomy = createMemo(() => props.node().height >= PICTURE_FROM);
+  const picture = createMemo(() => { const name = roomy() && info()?.picture; return name ? store().attachments.lookup(name)?.url ?? null : null; });
   return (
-    <Show when={host()} fallback={<Missing label={props.node().url} />}>
-      <div class="card-link">
-        <a class="card-title" href={props.node().url} target="_blank" rel="noopener noreferrer" data-canvas-live>{host()}</a>
-        <div class="card-url">{props.node().url}</div>
+    <Show when={host()} fallback={<Missing label={url()} />}>
+      <div class="card-link" classList={{ "card-link-pictured": !!picture() || (busy() && roomy()) }}>
+        <Show when={picture()} fallback={<Show when={busy() && roomy()}><div class="card-link-picture" role="status">Loading</div></Show>}>
+          {(src) => <img class="card-link-picture" src={src()} alt="" draggable={false} />}
+        </Show>
+        <div class="card-link-text">
+          <a class="card-title" href={url()} title={url()} target="_blank" rel="noopener noreferrer" data-canvas-live>{info()?.title ?? host()}</a>
+          <div class="card-url">{info()?.site ?? url()}</div>
+        </div>
       </div>
     </Show>
   );
 }
+// The least height, in canvas units, that leaves a picture room over the title.
+const PICTURE_FROM = 140;
 
 function GroupLabel(props: Ctx & { node: () => GroupNode }) {
   return (

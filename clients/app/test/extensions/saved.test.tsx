@@ -781,7 +781,7 @@ describe("where notes are encrypted", () => {
       render(() => <><DayTray store={w.store} nav={nav} date={DAY} offset={0} /><LinksRow store={w.store} /></>);
       return w;
     };
-    const setting = () => screen.queryByRole<HTMLInputElement>("switch", { name: "Server opens links you save" })?.checked;
+    const setting = () => screen.queryByRole<HTMLInputElement>("switch", { name: "Server opens links you add" })?.checked;
     const ada = await signIn("ada");
     await ada.send(TIDES);
     await screen.findByText(LINKS);
@@ -864,7 +864,7 @@ describe("where notes are encrypted", () => {
     await w.settled();
     await vi.waitFor(() => expect(daily(w)).toMatch(/\[How tides work\]\(aquamarine:saved\//));
 
-    fireEvent.click(await screen.findByRole("switch", { name: "Server opens links you save" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Server opens links you add" }));
     await w.send("https://harbour.example/");
     await vi.waitFor(async () => expect((await w.items()).find((i) => i.site === "harbour.example")).toMatchObject({ problem: "permission" }));
     expect(w.read()).toEqual([TIDES]);

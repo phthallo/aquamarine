@@ -28,9 +28,16 @@
 :is(.canvas-card, .canvas-list-item) .card-check { flex: none; }
 :is(.canvas-card, .canvas-list-item) .card-when { flex: none; margin-left: auto; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 
-:is(.canvas-card, .canvas-list-item) .card-link { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-:is(.canvas-card, .canvas-list-item) .card-link .card-title { color: var(--ink); text-decoration: none; }
-:is(.canvas-card, .canvas-list-item) .card-url { color: var(--ink-3); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The picture reaches the card's edges, so the text brings the padding. */
+:is(.canvas-card, .canvas-list-item):has(> .card-link) { padding: 0; }
+.card-link { flex: 1; display: flex; flex-direction: column; justify-content: center; min-width: 0; min-height: 0; overflow: hidden; border-radius: inherit; }
+.card-link-picture { flex: 1; width: 100%; min-height: 0; object-fit: cover; border-bottom: 1px solid var(--line); }
+div.card-link-picture { display: grid; place-items: center; background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); }
+.canvas-list-item .card-link-picture { flex: none; height: 148px; }
+.card-link-text { flex: none; min-width: 0; padding: var(--space) calc(var(--space) * 1.5); }
+:is(.canvas-card, .canvas-list-item) .card-link .card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; color: var(--ink); text-decoration: none; white-space: normal; overflow-wrap: anywhere; }
+:is(.canvas-card, .canvas-list-item) .card-link-pictured .card-title { -webkit-line-clamp: 2; }
+:is(.canvas-card, .canvas-list-item) .card-url { color: var(--ink-3); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The title level: the card's heading alone, never under 12 px on screen. */
 .canvas-card .card-heading { display: flex; align-items: center; gap: 0.35em; min-width: 0; max-height: 100%; overflow: hidden; font-size: max(var(--note-text), calc(var(--text-xs) / var(--canvas-zoom, 1))); font-weight: 600; line-height: 1.2; }
