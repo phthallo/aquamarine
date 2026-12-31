@@ -1,6 +1,6 @@
 // The questions that wait for this member in the open channel, one at a time
 // above its writing box. Their messages in the chat have a link to here.
-import { createComputed, createEffect, createMemo, createSignal, on, Show, untrack } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { askedIn, forYou, type Channels, type Question, type Reply } from "../channels";
@@ -11,7 +11,20 @@ import type { Store } from "../store";
 import { MOVED_MS } from "../views/task_day";
 import { QuestionCard, refusedWords } from "./channel_question";
 
-export function AskedAbove(props: { store: Store; channels: Channels; channel: string; onThread: (id: string, reply?: boolean) => void }) {
+// Answers a question from above the writing box or from the box itself.
+export async function answerAbove(store: Store, channels: Channels, q: Question, reply: Reply, seen?: string) {
+  const sent = await channels.answer(q, reply, seen);
+  if (store.stale(channels.generation)) return sent;
+  const now = untrack(() => channels.question(q.id)) ?? q;
+  // The chat shows what became of a question whose message is in it.
+  const inChat = untrack(channels.log(q.channel, null).rows[0]).some((r) => r.id === q.id);
+  if (sent) {
+    if (!inChat) undoNote(`${"dismiss" in reply ? "Dismissed" : "Answered"} ${quoteTitle(q.text)}`, () => channels.undoAnswer(now, channels.backAbove));
+  } else if (now.state !== "waiting" && !inChat) notice({ kind: "failed", text: refusedWords(store, now, untrack(channels.notSent(q.id)[0])!) });
+  return sent;
+}
+
+export function AskedAbove(props: { store: Store; channels: Channels; channel: string; onThread: (id: string, reply?: boolean) => void; onShown: (question: Question | undefined) => void }) {
   const [card, setCard] = createSignal<HTMLElement>();
   // Not one whose buttons are in Needs you, in the open thread or in this place of
   // another pane.
@@ -52,17 +65,10 @@ export function AskedAbove(props: { store: Store; channels: Channels; channel: s
   };
   const answer = async (q: Question, reply: Reply, seen?: string) => {
     if (Math.abs(Date.now() - changed) < MOVED_MS) return false;
-    const { channels, store } = props;
-    const sent = await channels.answer(q, reply, seen);
-    if (store.stale(channels.generation)) return sent;
-    const now = untrack(() => channels.question(q.id)) ?? q;
-    // The chat shows what became of a question whose message is in it.
-    if (!untrack(channels.log(q.channel, null).rows[0]).some((r) => r.id === q.id)) {
-      if (sent) undoNote(`${"dismiss" in reply ? "Dismissed" : "Answered"} ${quoteTitle(q.text)}`, () => channels.undoAnswer(now));
-      else if (now.state !== "waiting") notice({ kind: "failed", text: refusedWords(store, now, untrack(channels.notSent(q.id)[0])!) });
-    }
-    return sent;
+    return answerAbove(props.store, props.channels, q, reply, seen);
   };
+  createEffect(() => props.onShown(all()[at()]));
+  onCleanup(() => props.onShown(undefined));
   return (
     <Show when={all()[at()]}>{(q) => (
       <QuestionCard store={props.store} channels={props.channels} question={q()} inThread={false} onReply={() => { props.channels.replying[1](q()); props.onThread(q().thread ?? q().id, true); }} above={{

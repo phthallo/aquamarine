@@ -1,6 +1,6 @@
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, on, Show, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
-import type { Channels, Question, Refused, Reply, Standing, TaskChange } from "../channels";
+import { forYou, type Channels, type Question, type Refused, type Reply, type Standing, type TaskChange } from "../channels";
 import { timeOf } from "../claims";
 import { fmtDate, fmtFullDate, localDay } from "../format";
 import { todayOf } from "../needs";
@@ -124,7 +124,7 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
   const anyway = async () => {
     const { reply, seen } = refused()!;
     if (need) return need.answer(reply, seen);
-    const [draft, write] = props.channels.draft(q().channel, q().thread ?? q().id);
+    const [draft, write] = above ? props.channels.answerTo(q()) : props.channels.draft(q().channel, q().thread ?? q().id);
     if (await answer(reply, seen) && "text" in reply && draft().trim() === reply.text) write("");
   };
   // The places of the choices, the suggested one first: a button stays the same
@@ -166,7 +166,7 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
           <Show when={q().answer} fallback={<Show when={OVER[q().state]}>{(over) => <p>{over()}</p>}</Show>}>{(answer) => (
             <>
               <p>{answer().dismissed ? `Dismissed by ${answer().name}` : props.inThread ? `Answered by ${answer().name}` : `${answer().name}: ${answer().text}`}</p>
-              <Show when={q().undo}><Button variant="link" size="sm" {...off()} onClick={() => void during(() => attempt(() => props.channels.undoAnswer(q())))}>Undo</Button></Show>
+              <Show when={q().undo}><Button variant="link" size="sm" {...off()} onClick={() => void during(() => attempt(() => props.channels.undoAnswer(q(), !props.inThread && forYou(q()) ? props.channels.backAbove : undefined)))}>Undo</Button></Show>
             </>
           )}</Show>
         </div>
