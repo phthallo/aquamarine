@@ -49,7 +49,7 @@ export function proposalSets(store: Store): AiAction[][] {
 export const [shownReplies, setShownReplies] = createSignal<{ id: string }[]>([]);
 
 // Whether a reply's task was closed or deleted here: its reply goes with it.
-function closedWith(store: Store, id: string | null | undefined) {
+export function closedWith(store: Store, id: string | null | undefined) {
   const task = id && store.knownTask(id);
   return !!id && (task ? isClosed(task) : store.heldBack(id));
 }

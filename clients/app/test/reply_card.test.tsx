@@ -8,7 +8,7 @@ import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { loadConversation } from "../src/reply_send";
 import NeedsYou from "../src/screens/needs_you";
 import type { Nav } from "../src/screens/shell";
-import type { AiAction, ReplyThread } from "../src/types";
+import type { AiAction, ReplyThread, Task } from "../src/types";
 
 const DRAFT = "Friday works. I’ll book the room.";
 const LINK = "https://studio.slack.com/archives/C1/p1766350000000100";
@@ -374,6 +374,18 @@ describe("A reply in Needs you", () => {
     await wait(5100);
     expect(page.edits).toEqual([{ channel_id: "C1", thread_ts: "1766350000.000100", message: "Monday works." }]);
     expect(page.sends).toEqual([{ text: "Monday works.", seen: "s1" }]);
+  });
+
+  it("sends nothing once its task is deleted during the wait", async () => {
+    const page = await open(() => page.sent());
+    const action = page.store.ai.actions.get(page.id)!;
+    page.store.ai.set({ ...action, reply: { ...action.reply!, task_id: "t9" } });
+    page.store.tasks.set("t9", { id: "t9", title: "Reply to Priya", status: "inbox" } as unknown as Task);
+    button(page.el, "Send").click();
+    page.store.tasks.delete("t9");
+    vi.spyOn(page.store, "heldBack").mockImplementation((id) => id === "t9");
+    await wait(20000);
+    expect(page.sends).toEqual([]);
   });
 
   it("saves a mail draft at once, and leaves a line that opens it", async () => {

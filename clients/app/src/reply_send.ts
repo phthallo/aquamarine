@@ -11,7 +11,7 @@ import type { AiAction, ReplyThread } from "./types";
 import { ApiError } from "./api";
 import { attempt, errorText, holdNote, notice, undoFirst } from "./notify";
 import { summaryText } from "./ai_session";
-import { openNeeds } from "./needs";
+import { closedWith, openNeeds } from "./needs";
 import { retries } from "./note_words";
 import { isClosed } from "./task_status";
 import { DRAFTS, keepText, openText, unstored } from "./stored_text";
@@ -327,9 +327,9 @@ async function fire(p: Pending) {
   p.end();
   const { store, id } = p;
   const late = Date.now() - p.started > WAIT_MS + LATE_MS;
-  // Finished here during the wait, which closes the reply unsent.
-  const task = store.knownTask(store.ai.actions.get(id)?.reply?.task_id ?? "");
-  if (task && isClosed(task)) {
+  const action = store.ai.actions.get(id);
+  // Finished or deleted here during the wait, which closes the reply unsent.
+  if (closedWith(store, action?.reply?.task_id)) {
     setFlow(id, null);
     showAway();
     return tell(p, notSentTo(p));
@@ -346,7 +346,6 @@ async function fire(p: Pending) {
   setFlow(id, { at: "sending" });
   showAway();
   try {
-    const action = store.ai.actions.get(id);
     if (action?.reply && action.status === "proposed" && action.reply.text !== p.text) {
       try {
         await edit(store, action, p.text);
