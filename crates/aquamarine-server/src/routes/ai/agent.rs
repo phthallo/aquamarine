@@ -5611,6 +5611,7 @@ async fn handle(
         taken = Some(sources::kept(&mut tx, reader, *kind, about).await?);
         sources::made(&mut tx, reader, *kind, about, action).await;
     }
+    let mut made_from = false;
     if own_tool && action_tool == "tasks_create" {
         let named = input.as_object();
         let by = written_by(&mut tx, run).await?;
@@ -5621,6 +5622,7 @@ async fn handle(
             if !seen.settling && !seen.step {
                 seen.asks_for_reply = origins::asks_for_reply(tools, &source);
             }
+            made_from = true;
         }
     } else if tool.server.is_some() {
         if !replies.is_empty() {
@@ -5636,6 +5638,9 @@ async fn handle(
         moved_dates::pair(&mut tx, ws, run.id).await?;
     }
     tx.commit().await?;
+    if made_from {
+        origins::slack_name(pool, action);
+    }
     if let Some((kind, _)) = &about {
         seen.made.add(*kind, &input);
     }
