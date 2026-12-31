@@ -37,7 +37,7 @@ use super::{agent, providers, require_ai_enabled};
 use crate::auth::{self, Controller, Ctx, Rule, Storage};
 use crate::browser::Browser;
 use crate::params::{self, Params};
-use crate::queue::Failure;
+use crate::queue::{self, Failure};
 use crate::routes::home::{FONT_PRELOAD, Section, SitePage, nonce, site_response};
 use crate::routes::site_assets::versioned;
 use crate::routes::workflows;
@@ -621,6 +621,7 @@ async fn create(
     turn::enqueue(&mut tx, id, token).await?;
     let answer = runs::answer(&mut tx, id, ctx.zone).await?;
     tx.commit().await?;
+    queue::wake_now();
     Ok((StatusCode::ACCEPTED, Json(answer)).into_response())
 }
 
@@ -923,6 +924,9 @@ async fn messages(
         }
     };
     tx.commit().await?;
+    if task.state.thinking.is_some() {
+        queue::wake_now();
+    }
     answer
 }
 

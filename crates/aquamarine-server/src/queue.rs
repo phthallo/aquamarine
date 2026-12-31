@@ -166,6 +166,12 @@ pub(crate) async fn enqueue(conn: &mut PgConnection, job: Job) -> Result<(), sql
     Ok(())
 }
 
+/// Wakes the worker without that delay. Called after the commit of a job
+/// that a person waits for.
+pub(crate) fn wake_now() {
+    wake().notify_one();
+}
+
 /// [`enqueue`] outside a transaction.
 pub(crate) async fn enqueue_now(pool: &PgPool, job: Job) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;

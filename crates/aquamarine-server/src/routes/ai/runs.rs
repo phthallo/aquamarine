@@ -26,7 +26,7 @@ use super::{
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
 use crate::routes::{client_ids, live, needs, tasks, workflows};
-use crate::{ApiError, AppState, preferences, time};
+use crate::{ApiError, AppState, preferences, queue, time};
 
 pub struct RunsController;
 
@@ -1554,6 +1554,9 @@ async fn create(
         agent::enqueue(&mut tx, run.id).await?;
     }
     tx.commit().await?;
+    if !local {
+        queue::wake_now();
+    }
     let mut out = run.json(ctx.zone, false);
     out.insert("actions".into(), json!([]));
     if local {

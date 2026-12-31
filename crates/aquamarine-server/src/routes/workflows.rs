@@ -2612,6 +2612,9 @@ async fn run_now(
         .await?;
     }
     tx.commit().await?;
+    if driven.is_none() {
+        crate::queue::wake_now();
+    }
     let unprocessable = |body: Value| (StatusCode::UNPROCESSABLE_ENTITY, Json(body));
     Ok(match started {
         Started::Run(run) if driven.is_some() => offered(&state.pool, run).await?,

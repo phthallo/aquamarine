@@ -23,7 +23,7 @@ use super::ai::workspace::in_place;
 use super::workflow_levels::Level;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
-use crate::{ApiError, AppState, time};
+use crate::{ApiError, AppState, queue, time};
 
 pub struct AgentsController;
 
@@ -149,6 +149,7 @@ async fn ask(
     // A run that could not start is kept as failed, with its reason.
     tx.commit().await?;
     let run = started?;
+    queue::wake_now();
     Ok((
         StatusCode::CREATED,
         Json(json!({ "run_id": run.to_string() })),
