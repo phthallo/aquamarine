@@ -773,6 +773,9 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   /* Columns scroll sideways, sized from the pane or card (cqw), not the window. */
   .vboard { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 46cqw; min-height: 0; padding-bottom: 6px; }
   .vboard.days { grid-template-columns: none; grid-auto-columns: 30cqw; }
+  /* A swipe stops at a column. A card dragged to the edge scrolls freely. */
+  :root:not(.layout-drag) & .vboard { scroll-snap-type: x mandatory; }
+  .vboard > .vcol { scroll-snap-align: start; }
 }
 .vcol > h2 > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* After the medium widths, so a compact card inside a medium pane wins. */
