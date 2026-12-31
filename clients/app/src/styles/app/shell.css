@@ -156,8 +156,6 @@
    would show blank for a moment once uncovered. */
 .workspace .main > .screen-staged { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
 .workspace .main > .screen-covering { position: relative; z-index: 1; min-height: 100%; background: var(--bg); }
-/* A tab that draws within 300 ms shows with no Loading line before it. */
-.ext-loading { animation: ext-loading-late 0s 300ms backwards; }
 @keyframes ext-loading-late { from { visibility: hidden; } }
 :is([data-tile="compact"], [data-tile="medium"]) .doc { padding: 32px 20px 0; }
 :is([data-tile="compact"], [data-tile="medium"]) .doc .toolbar { flex-wrap: wrap; }

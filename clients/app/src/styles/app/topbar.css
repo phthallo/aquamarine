@@ -47,44 +47,5 @@
 .split-icon-btn.labelled > .split-icon-more { flex: none; width: 28px; min-width: 28px; height: 28px; }
 .segment.icon-segment button { display: inline-flex; align-items: center; padding: 4px 8px; }
 .doc .toolbar .page-actions { padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--line); }
-/* The same for extensions (ui.overflowMenu, ui.adaptiveButton). Their HTML
-   carries every state; these rules pick what shows for the pane. */
-.ext-overflow { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
-.ext-adaptive { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
-/* Too narrow for the label, it stays on one line and ends in an ellipsis; the title has all of it.
-   At the button's own line height the clip would cut a "g". */
-.ext-adaptive > .ext-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ext-icon { display: inline-flex; }
-.ext-icon:empty { display: none; }
-/* details: ui.list's "Show more" is a button.ext-more. */
-details.ext-more { position: relative; display: none; }
-details.ext-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
-details.ext-more > summary::-webkit-details-marker { display: none; }
-details.ext-more > summary::before, details.ext-more[open] > summary::before { content: none; }
-.ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
-.ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; white-space: nowrap; cursor: pointer; }
-.ext-more-items > button:focus-visible { background: var(--state-hover); }
-@media (hover: hover) and (pointer: fine) { .ext-more-items > button:hover { background: var(--state-hover); } }
-[data-tile="compact"] .ext-overflow > [data-collapse],
-[data-tile="medium"] .ext-overflow > [data-collapse="medium"] { display: none; }
-[data-tile="compact"] .ext-more-items > button,
-[data-tile="medium"] .ext-more-items > [data-collapse="medium"] { display: flex; }
-[data-tile="compact"] .ext-overflow > .ext-more,
-[data-tile="medium"] .ext-overflow:has(> [data-collapse="medium"]) > .ext-more { display: inline-block; }
-.ext-overflow > [data-collapse="always"] { display: none; }
-.ext-more-items > [data-collapse="always"] { display: flex; }
-.ext-overflow:has(> [data-collapse="always"]) > .ext-more { display: inline-block; }
 /* An extension's item with no icon in the app's own menu. */
 .menu-icon-slot { display: inline-block; flex: none; width: 14px; height: 14px; }
-/* Every item keeps a 14px icon slot so labels line up, as in the app's menus. */
-.ext-more-items > button > .ext-icon { display: inline-flex; flex: none; width: 14px; color: var(--ink-2); }
-.ext-more-items > button.ext-danger, .ext-more-items > button.ext-danger > .ext-icon { color: var(--danger); }
-/* ui.rowMenu: the ⋯ at the end of a list row, shown on hover or focus where there is a pointer. */
-li:has(> .ext-row-menu) { position: relative; }
-li:has(> .ext-row-menu > details[open]) { z-index: 1; }
-.ext-row-menu { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); }
-.ext-row-menu > details.ext-more { display: inline-block; }
-/* The :has() sits on the button, not on the li: an li:has() with the button
-   after it slowed typing in a long note by about 40%, as every list item
-   in the editor was checked again on each keystroke. */
-li[data-record] > button[data-go]:first-child:has(~ .ext-row-menu) { padding-right: calc(var(--btn-h-sm) + 16px); }

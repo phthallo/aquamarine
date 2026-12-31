@@ -25,6 +25,7 @@ import { savedViews } from "../views/generic/saved";
 import { openFromTab, viewPanel, ViewTabs, type OwnTab, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { sameSource, type ViewSource } from "../views/generic/types";
 
+import "../styles/later/extension.css";
 import "../styles/collections.css";
 
 export type ListedView = ViewEntry & { listing: NonNullable<ViewEntry["listing"]> };

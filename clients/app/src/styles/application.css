@@ -1188,24 +1188,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
      size and take an invisible area grown to 44px each way. */
   :root :is(.ext-link, .ext-note, .ext-ref, .ext-html a, .ext-html button.chip.tag) { position: relative; }
   :root :is(.ext-link, .ext-note, .ext-ref, .ext-html a, .ext-html button.chip.tag)::after { content: ""; position: absolute; inset-block: min(0px, calc(50% - 22px)); inset-inline: min(-4px, calc(50% - 22px)); }
-  /* Rows of them sit closer than 44px, so each row takes the height. */
-  :root :is(.ext-section li, .ext-mention-list > li, .ext-facts-list > dd):has(> :is(.ext-link, .ext-note, .ext-ref, a, button)) { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.3em; min-height: 44px; }
-  :root .ext-switch::after { content: ""; position: absolute; inset: -14px -6px -14px -10px; }
-  /* Room for the area of a link that ends the page. */
-  :root .ext-view-body { padding-bottom: 12px; }
-  :root .ext-chip-remove::after { content: ""; position: absolute; inset: calc(50% - 22px) -6px calc(50% - 22px) auto; width: 44px; }
-  :root .ext-back { min-height: 44px; margin-bottom: 0; }
-  :root .ext-html :is(.btn, .btn-quiet, .btn-primary, .btn-danger) { min-width: 44px; }
-  :root :is(.ext-more-items > button, .ext-table th button, .ext-html textarea) { min-height: 44px; }
-  :root .ext-combo-list li { display: flex; align-items: center; min-height: 44px; }
-  :root .ext-tag-input > input { min-height: 44px; }
-  /* The box sits at the label's start: the label reaches 16px before it. */
-  :root .ext-html label:has(> input:is([type="checkbox"], [type="radio"])) { min-height: 44px; margin-inline-start: -16px; padding-inline-start: 16px; }
-  :root .ext-checklist label { align-items: center; min-height: 44px; padding-block: 0; }
-  /* A finger scrolls over a sortable row and drags it by its grip. */
-  :root .ext-sortable > li { min-height: 44px; padding-block: 0; touch-action: pan-y; }
-  :root .ext-grip { position: relative; touch-action: none; }
-  :root .ext-grip::after { content: ""; position: absolute; inset: -15px -18px; }
 }
 
 .badge { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); padding: 0 5px; }
@@ -1241,15 +1223,3 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
 }
 [data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
-
-/* ui.crud's board and gallery (extensions/ui.js). */
-.ext-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 10px; overflow-x: auto; align-items: start; }
-.ext-board-col { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 12px; min-width: 0; }
-.ext-board-col > h2 { margin: 0 0 4px; }
-.ext-board-col .ext-rows > li + li { border-top: 0; }
-.ext-gallery { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
-/* Tiles are tints; the transparent border shows in forced colours. */
-.ext-gallery button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 44px; padding: 10px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; overflow-wrap: anywhere; }
-@media (hover: hover) and (pointer: fine) { .ext-gallery button:hover { background: var(--surface-2); } }
-.ext-gallery button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.ext-gallery .ext-image img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius); }
