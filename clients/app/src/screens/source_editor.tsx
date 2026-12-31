@@ -161,7 +161,8 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
   onMount(() => {
     view = createSource(host, props.body, {
       placeholder: "Write in Markdown. [[Link]] notes, #tag lines, > [!note] callouts.",
-      onChange: (doc) => { if (doc !== props.body) props.onBody(doc); },
+      // The editor's line breaks are \n: text from outside with others is not an edit.
+      onChange: (doc) => { if (doc !== props.body.replace(/\r\n?/g, "\n")) props.onBody(doc); },
       onFiles: props.attachments ? addFiles : undefined,
       kept: props.kept?.source,
       onKey: (e) => picker.key(e) || suggestions.key(e) || topKey(e),
