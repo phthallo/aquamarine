@@ -6,7 +6,8 @@
 //! and their finished work, one item for each channel, the workflows paused after 3
 //! failures, the workflows the member's AI limits stopped, the workflows a
 //! journal entry asked for that wait for the member's Run, and the browser
-//! tasks that wait for an answer, which only their Task tab takes. The first
+//! tasks that wait for an answer, which only their Task tab takes. An item has
+//! the `project` it belongs to, `{id, name}`, if any ([`projects`]). The first
 //! page also has `left_off`, what AI runs chose not to propose, which waits
 //! for nothing and is not counted, and `snoozed`, the cards put off.
 //! `PUT /needs/snoozes/:key` puts a card off until the next day in the
@@ -14,6 +15,8 @@
 //! no list and no count, here and in `/stuck_tasks` and `/follow_ups`.
 //! Suggestions an extension or this device makes (Today's tray, People
 //! proposals, the journal sweep) live on the device and are counted there.
+mod projects;
+
 use std::collections::HashMap;
 
 use axum::extract::{Path, State};
@@ -563,6 +566,7 @@ async fn index(
         }
         items.push(item);
     }
+    projects::add(&mut conn, ctx.account.id, ctx.user.id, &mut items).await?;
     let next = more
         .then(|| last.map(|(at, id)| format!("{}_{id}", at.and_utc().timestamp_micros())))
         .flatten();
