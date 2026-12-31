@@ -88,7 +88,7 @@ pub(super) fn definition() -> Value {
                 "differs": { "type": "string", "description": "Where they differ from what you know" },
                 "items": {
                     "type": "array",
-                    "description": "diagram, also a flow or decision: its parts, each name once",
+                    "description": "diagram, also a flow or decision: its parts, each name once and with an arrow or a place in another",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -493,7 +493,7 @@ fn diagram(input: &Value) -> Content {
     }
     none_wrong(&wrong)?;
     let mut lines: Vec<String> = Vec::new();
-    let mut alone: Vec<&str> = Vec::new();
+    let mut alone: Vec<String> = Vec::new();
     for (at, name) in names.iter().enumerate() {
         let within = names.iter().zip(&inside).filter(|(_, up)| **up == Some(at));
         let within: Vec<&str> = within.map(|(name, _)| name.as_str()).collect();
@@ -501,11 +501,14 @@ fn diagram(input: &Value) -> Content {
         if !within.is_empty() {
             lines.push(format!("In {name}: {}", within.join(", ")));
         } else if inside[at].is_none() && !arrows.iter().any(named) {
-            alone.push(name);
+            alone.push(format!("\"{name}\""));
         }
     }
     if !alone.is_empty() {
-        lines.insert(0, alone.join(", "));
+        return Err(format!(
+            "nothing joins {} to the rest; give each an arrow or put it in an item, or leave it out",
+            alone.join(", ")
+        ));
     }
     lines.extend(told);
     let items: Vec<Value> = names
