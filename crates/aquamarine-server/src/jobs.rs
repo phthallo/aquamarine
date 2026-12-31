@@ -212,7 +212,9 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
         ),
         (
             "DELETE FROM event_reminder_choices c WHERE c.updated_at < $1 \
-             AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.id = c.event_id)",
+             AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.id = c.event_id) \
+             AND NOT EXISTS (SELECT 1 FROM changes d WHERE d.account_id = c.account_id \
+               AND d.record_id = c.event_id AND d.action = 'deleted' AND d.created_at >= $1)",
             now - day * 90,
         ),
         (
