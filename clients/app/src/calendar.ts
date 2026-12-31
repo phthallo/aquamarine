@@ -52,6 +52,8 @@ const MIN_BLOCK_HEIGHT = 18;
 const LEAST_MS = 15 * 60000;
 // Below this a block has room for one line, so title and time sit side by side.
 const TWO_LINE_HEIGHT = 32;
+// On a touch screen, where a title takes both lines.
+const TOUCH_TWO_LINES = 36;
 
 // Overlapping blocks share the column side by side. A block takes the first
 // lane that is free when it starts; a run of overlapping blocks is one
@@ -114,7 +116,7 @@ function drawnHeight(block: Timed<unknown> & { next?: Date }, hourHeight: number
 
 // True when a block is drawn too short for its title and time on two lines.
 export function isShort(block: Timed<unknown> & { next?: Date }, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT) {
-  return drawnHeight(block, hourHeight, least) < TWO_LINE_HEIGHT;
+  return drawnHeight(block, hourHeight, least) < (least > MIN_BLOCK_HEIGHT ? TOUCH_TWO_LINES : TWO_LINE_HEIGHT);
 }
 
 // Blocks leave this strip on the right of a column empty, so there is always
