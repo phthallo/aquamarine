@@ -1691,11 +1691,14 @@ impl Toolbox {
             let name = t.remote_name.as_deref().unwrap_or_default();
             job.may_read(server, name)
         });
-        if job.adds_to_event()
-            && let Some(tool) = self.tools.iter_mut().find(|t| t.name == job.makes)
-        {
+        let Some(tool) = self.tools.iter_mut().find(|t| t.name == job.makes) else {
+            return;
+        };
+        if job.adds_to_event() {
             tool.description = "Add messages from Slack below the description of an event.".into();
             tool.input_schema = service_jobs::event_schema();
+        } else if let Some(fields) = tool.input_schema["properties"].as_object_mut() {
+            fields.retain(|name, _| job.sets().contains(&name.as_str()));
         }
     }
 

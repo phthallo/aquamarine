@@ -2082,6 +2082,7 @@ async fn prepare(
     if !from_meeting
         && !for_goals
         && !in_channel
+        && job.is_none()
         && tools.find("tasks_create").is_some()
         && left_off::offered(conn, run.account_id, &run.context).await?
     {
