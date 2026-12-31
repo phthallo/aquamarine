@@ -11,6 +11,7 @@ import type { AiAction, Task } from "../types";
 import { attempt, finishTask, saveWithUndo } from "../notify";
 import { claimOf, givenOf, silentSince, watchClaims } from "../claims";
 import { plainText } from "../markdown";
+import { waitsOnTask } from "../needs";
 import { WhoPicture } from "~/ui/who";
 import { openJournalEntry } from "../journal_link";
 import { pendingTask } from "../ai_session";
@@ -79,12 +80,13 @@ export interface TaskViewsApi {
 export const moveWithUndo = (store: Store, task: Task, patch: Patch) =>
   saveWithUndo(store, task, patch, (fields) => applyMove(store, store.tasks.get(store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`);
 
-// The agent that has a task, under what it last reported, or whom the task was
-// given to.
+// The agent that has a task, under what it waits for the member to do or else what
+// it last reported, or whom the task was given to.
 function ClaimLine(props: { store: Store; task: Task }) {
   const now = useNow();
+  const store = useStore(props.store);
   return (
-    <Show when={claimOf(props.task.id)} fallback={<GivenLine store={props.store} task={props.task.id} />}>{(claim) => {
+    <Show when={waitsOnTask(store(), props.task.id)} fallback={<Show when={claimOf(props.task.id)} fallback={<GivenLine store={props.store} task={props.task.id} />}>{(claim) => {
       const said = () => silentSince(claim(), props.store, now()) ?? (claim().report ?? "").split("\n").filter((l) => !/^\s*(\||```)/.test(l)).map(plainText).filter(Boolean).join(" ");
       return (
         <div class="claim">
@@ -92,7 +94,12 @@ function ClaimLine(props: { store: Store; task: Task }) {
           <span class="claim-agent"><WhoPicture name={claim().agent} agent size="sm" /><span>{claim().agent}</span></span>
         </div>
       );
-    }}</Show>
+    }}</Show>}>{(waits) => (
+      <div class="claim">
+        <p class="claim-waits">{waits().text}</p>
+        <span class="claim-agent"><WhoPicture name={waits().agent} agent size="sm" /><span>{waits().agent}</span></span>
+      </div>
+    )}</Show>
   );
 }
 
