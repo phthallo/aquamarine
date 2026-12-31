@@ -174,6 +174,19 @@ describe("collections made without an extension", () => {
     expect(await kept(rows[0].id)).toMatchObject({ pages: link });
   });
 
+  it("keeps a new encrypted record waiting while the server says its fields are others", async () => {
+    const { at, store, host } = await sealed();
+    at.down = true;
+    const post = vi.spyOn(store.api, "post").mockRejectedValue(new ApiError(0, "offline"));
+    await host.createRecord(ID, "records", { title: "Persuasion" });
+    expect(store.extensionWrites(ID)).toHaveLength(1);
+    at.down = false;
+    post.mockRejectedValue(new ApiError(409, "The fields changed.", { fields_changed: true }));
+    await store.flush();
+    expect(post.mock.calls.length).toBeGreaterThan(1);
+    expect(store.extensionWrites(ID)).toHaveLength(1);
+  });
+
   it("takes no record for a collection that waits for its key, says why, and sends nothing", async () => {
     const { store, host, asked } = await started((path) => (path === "/collections" ? json([{ ...BOOKS, key_version: 0 }]) : undefined));
     await expect(host.createRecord(ID, "records", { title: "Dune" })).rejects.toThrow("Lent books takes no records yet: it waits for its encryption key.");
