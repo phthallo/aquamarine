@@ -76,3 +76,13 @@ it("refuses an Undo that would take values out of sight that were written since"
   await undoLast();
   expect(typing.changeOwn).toHaveBeenLastCalledWith(BOOKS.id, { restore: ["pages"] }, true);
 });
+
+it("sends no change for the person who signs in to the workspace while it waits", async () => {
+  const { changeOwn, show } = fields(BOOKS, BOOKS, (store) => { vi.spyOn(store, "stale").mockReturnValue(true); });
+  show();
+  const box = screen.getByLabelText("Pages");
+  fireEvent.input(box, { target: { value: "Leaves" } });
+  fireEvent.focusOut(box);
+  await new Promise((r) => setTimeout(r));
+  expect(changeOwn).not.toHaveBeenCalled();
+});

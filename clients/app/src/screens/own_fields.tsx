@@ -92,7 +92,10 @@ function fieldChanges(store: Store, id: string) {
     queues.set(id, over);
     return mine;
   };
+  // Asked between the requests of a change too: another person can have signed
+  // in to the same workspace since.
   const own = () => {
+    if (store.stale(generation)) throw new Superseded();
     const now = host().ownCollection(id);
     if (!now) throw new Refused(host().ownMissing());
     return now;
@@ -103,7 +106,10 @@ function fieldChanges(store: Store, id: string) {
     if (!at) throw new Refused(`${quoted(fieldName(now, field))} was removed from ${quoted(now.name)}.`);
     return at;
   };
-  const save = (ops: FieldOps & Record<string, unknown>) => host().changeOwn(id, ops);
+  const save = async (ops: FieldOps & Record<string, unknown>) => {
+    own();
+    await host().changeOwn(id, ops);
+  };
   const countLost = async (ops: FieldOps & Record<string, unknown>) => (await host().changeOwn(id, ops, true)).values;
 
   // What a page typed for a field, whatever type it got since.
