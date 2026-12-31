@@ -2,9 +2,10 @@ import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onClea
 import { Dynamic } from "solid-js/web";
 import type { AttachmentSource, KeptEditors, TakesText } from "./page_editor_common";
 import { mergeLines } from "../text_merge";
+import type { ReferenceMatch } from "../extensions/host";
 import { watchItem } from "../web_watches";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, CircleDot, Download, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, TextSearch, Trash2 } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, Bot, Calculator, CalendarDays, ChevronRight, CircleDot, Download, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, TextSearch, Trash2 } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -44,7 +45,7 @@ import type { ListHost } from "./live_list";
 import type { DrawComposer } from "../editor/list_composer";
 import { aiNoteKind, namedIn, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
-import { aiSuggestionsOn, noteSuggestMode, saveNoteSuggestMode, suggestionSaves, suggestionsOn } from "../suggest_setting";
+import { aiSuggestionsOn, notesSealed, noteSuggestMode, saveNoteSuggestMode, suggestionSaves, suggestionsOn } from "../suggest_setting";
 import { PRESETS, readValuesSpec, writeValuesSpec, type ValuesSpec } from "../line_values/ai_values";
 import { askValuesSpec } from "../line_values/values_dialog";
 import { calculate, deviceLocale } from "../line_values/calc";
@@ -96,7 +97,7 @@ import type { MouseTool } from "../ink/surface";
 import type { Target } from "../ink/cache";
 import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
-import { AGENT_CLAIM, agentMatches, agentTask, askableAgents, askInPlace, assignToAgent, selectedBlocks } from "../agent_tasks";
+import { AGENT_CLAIM, agentMatches, agentTask, askableAgents, askInPlace, editingAgents, assignToAgent, selectedBlocks } from "../agent_tasks";
 import { CORE, CORE_CLAIMS, coreMatches, parseAnyRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
 import { NoteLinks } from "./note_links";
 import { fillPill } from "~/ui/record_card";
@@ -126,6 +127,8 @@ const NoteDraft = lazy(() => import("./run_drafts").then((m) => ({ default: m.No
 const NoteGallery = lazy(() => import("./note_gallery").then((m) => ({ default: m.NoteGallery })));
 const FolderCrumbs = lazy(() => import("./note_gallery").then((m) => ({ default: m.FolderCrumbs })));
 const NoteMarks = lazy(() => import("./note_marks"));
+const loadAgent = () => import("./note_agent");
+const NoteAgent = lazy(loadAgent);
 const SavedTools = lazy(() => import("./saved_tools"));
 // The pen layer is fetched alongside the surface and cards, not after them.
 const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
@@ -389,6 +392,11 @@ function PageEditor(props: PageViewProps) {
   const [marksSlot, setMarksSlot] = createSignal<HTMLElement>();
   const marks = noteMarks(props.store, () => (page()?.kind === "canvas" ? null : serverId()), () => page()?.updated_at, () => typedAt);
   reportViewing(props.store, serverId, () => { const at = document.activeElement; return !!at && !!noteRoot()?.contains(at); }, () => inHiddenTab(noteRoot()));
+  // The agent that edits the note, or did, while its changes can be undone.
+  // One started here stays on to say how it ended.
+  const [watching, setWatching] = createSignal(false);
+  const agentLine = () => { const e = marks.edit(); return !!e && (e.status === "running" || e.made.length > 0 || (watching() && e.held.length > 0)); };
+  const agentEdit = () => { const e = marks.edit(); return e && noteRoot() && (agentLine() || e.held.length || watching()) ? e : null; };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<unknown> | null = null;
   let dirty = false;
@@ -775,6 +783,24 @@ function PageEditor(props: PageViewProps) {
     if (page && isNoteOrCanvas(page)) undoNote(`Archived ${noteTitle(page)}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
   }
 
+  // Whether the server can put an agent's lines in the note and take back each.
+  const canEdit = () => { const p = page(); return !!p && isNote(p) && !p.locked && !isLocal(p.id) && marks.edit()?.status !== "running" && !!withoutFrontmatter(body()).trim(); };
+  async function editWithAgent(agents: ReferenceMatch[]) {
+    const agent = await loadAgent();
+    const asked = await agent.askEdit(agents);
+    const id = serverId();
+    if (!asked || disposed || !id) return;
+    await attempt(async () => {
+      // The agent reads the note as the server has it.
+      flush();
+      await saving;
+      await props.store.flush();
+      await agent.startEdit(props.store, id, asked);
+      setWatching(true);
+      await marks.load();
+    });
+  }
+
   // The canvas as it is on screen, unsaved changes included.
   function exportCanvas(format: "svg" | "png") {
     void attempt(async () => {
@@ -948,6 +974,9 @@ function PageEditor(props: PageViewProps) {
   const [headEl, setHeadEl] = createSignal<HTMLDivElement>();
   const tile = useTileSize(headEl);
   const folded = () => !phone() && tile() === "compact" && hasOptions();
+  // On a phone the line of an agent (note_agent.tsx) takes the place of the
+  // note's buttons, which move into its menu, so it stays one row.
+  const tight = () => phone() && agentLine();
   // A canvas on a phone can be read and its text cards edited as a list.
   const [canvasList, setCanvasList] = createSignal(false);
   const [optionsAt, setOptionsAt] = createSignal<DOMRect | null>(null);
@@ -1045,12 +1074,12 @@ function PageEditor(props: PageViewProps) {
             <span class="page-actions">
               <Show when={!p().archived_at && inSaved(props.store, p())}><Suspense><SavedTools store={props.store} nav={props.nav} pageId={p().id} /></Suspense></Show>
               <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} register={(open) => (openPublish = open)} /></Show>
-              <Show when={!folded()}><IconButton size="sm" label="Star" pressed={!!p().favorite} title={p().favorite ? "Unstar" : "Star"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={16} fill={p().favorite ? "currentColor" : "none"} /></IconButton></Show>
+              <Show when={!folded() && !tight()}><IconButton size="sm" label="Star" pressed={!!p().favorite} title={p().favorite ? "Unstar" : "Star"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={16} fill={p().favorite ? "currentColor" : "none"} /></IconButton></Show>
               <Show when={p().archived_at}>
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={16} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={16} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() || folded() ? toggleWriting : undefined} onPublish={eink() || folded() ? () => openPublish?.() : undefined} folded={folded() ? { mode: mode(), onMode: switchTo, starred: !!p().favorite, onStar: () => attempt(() => props.store.favoritePage(p().id)) } : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onFind={canFind() ? { label: mode() === "read" ? "Find in note" : "Find and replace", run: () => void openFind() } : undefined} onGraph={() => showGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() || folded() || tight() ? toggleWriting : undefined} onPublish={eink() || folded() || tight() ? () => openPublish?.() : undefined} folded={folded() ? { mode: mode(), onMode: switchTo } : undefined} star={folded() || tight() ? { on: !!p().favorite, press: () => attempt(() => props.store.favoritePage(p().id)) } : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onFind={canFind() ? { label: mode() === "read" ? "Find in note" : "Find and replace", run: () => void openFind() } : undefined} onEdit={canEdit() ? editWithAgent : undefined} onGraph={() => showGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
             </span>
           )}
         </Show>
@@ -1155,9 +1184,13 @@ function PageEditor(props: PageViewProps) {
         <Dynamic component={findCard()!.NoteFind} finder={finder()} prose={prose()} head={headEl()!} opened={finding()} onClose={() => setFinding(0)} />
       </Show>
       <div class="note-head" ref={(el) => { setHeadEl(el); queueMicrotask(() => setNoteRoot(el.parentElement ?? undefined)); }}>
-      <div class="toolbar" classList={{ folded: folded() }}>
+      <div class="toolbar" classList={{ folded: folded() || tight() }}>
         <span class="toolbar-start">
-          <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
+          <Show when={agentEdit()}>{(edit) => (
+            <Suspense><NoteAgent store={props.store} pageId={serverId()!} edit={edit()} body={body} root={noteRoot()!} takes={() => takes} reload={marks.load}
+              saved={() => state() !== "Editing" && state() !== "Not saved" && !saving && !props.store.pending} /></Suspense>
+          )}</Show>
+          <Show when={!agentLine() || !["", "Saved", "Editing", "Saving"].includes(shownState())}><NoteStatus edited={agentLine() ? null : page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} /></Show>
           <Show when={repeats() && canMerge() && !merging()}>
             <Button variant="link" size="sm" class="merge-link" onClick={previewMerge}>{phone() || folded() ? "Merge repeats" : "Merge repeated sections"}</Button>
           </Show>
@@ -1178,7 +1211,7 @@ function PageEditor(props: PageViewProps) {
           <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={16} /></IconButton>
         </Show>
         <Show when={!phone() && !folded()}>{modeSwitch(eink())}</Show>
-        <Show when={!eink() && !folded()}>
+        <Show when={!eink() && !folded() && !tight()}>
           <IconButton size="sm" class="writing-toggle" label="Writing mode" title={withKeys("Writing mode", "writing")} onClick={toggleWriting}><Focus size={16} /></IconButton>
         </Show>
         {pageActions()}
@@ -1218,7 +1251,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={!proposed() && !merging() && marks.page() && noteRoot() && serverId()}>
         <Suspense>
           <NoteMarks store={props.store} pageId={serverId()!} page={marks.page()!} texts={marks.texts()} body={body()} root={noteRoot()!} slot={marksSlot()}
-            loadTexts={marks.loadTexts} onSeen={marks.seen} onChanged={() => void marks.load()} />
+            watching={watching()} loadTexts={marks.loadTexts} onSeen={marks.seen} onChanged={() => void marks.load()} />
         </Suspense>
       </Show>
       {uploads()}
@@ -1260,8 +1293,8 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 
 // The note's … menu. On a phone it has no button of its own: More opens it,
 // under `anchor`.
-// `folded`: the header's mode switch and Star, for a pane too narrow to show them.
-function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void) | undefined; onPublish?: (() => void) | undefined; folded?: { mode: Mode; onMode: (mode: Mode) => void; starred: boolean; onStar: () => void } | undefined; title: string; body: string; onFind?: { label: string; run: () => void } | undefined; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
+// `folded`: the header's mode switch, and `star`: its Star, where they have no room there.
+function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void) | undefined; onPublish?: (() => void) | undefined; folded?: { mode: Mode; onMode: (mode: Mode) => void } | undefined; star?: { on: boolean; press: () => void } | undefined; title: string; body: string; onFind?: { label: string; run: () => void } | undefined; onEdit?: ((agents: ReferenceMatch[]) => Promise<void>) | undefined; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
   const [triggered, setTriggered] = createSignal(false);
   // Values per line live in the frontmatter, so they reach the workspace
   // folder and Obsidian keeps them.
@@ -1273,6 +1306,9 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
     setAiOn(ai.on);
     setSuggesting(ai.on || local);
   }, () => {});
+  // Where notes are end-to-end encrypted, one line of a change can't be undone.
+  const [editors, setEditors] = createSignal<ReferenceMatch[]>([]);
+  if (props.store.aiEnabled && props.store.agents.length) void notesSealed(props.store).then(async (sealed) => { if (!sealed) setEditors(await editingAgents(props.store)); }).catch(() => {});
   const pickValues = async (id: string) => {
     if (id === "off") return saveSpec(null);
     if (id !== "custom") return saveSpec({ preset: id, prompt: null, goal: spec()?.goal ?? null });
@@ -1325,9 +1361,10 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
         )}</Show>
         <Show when={props.store.aiEnabled}>
           <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, noteTitle({ title: props.title }))}><MessageSquare size={16} />Ask about this</DropdownMenuItem>
+          <Show when={props.onEdit && editors().length}><DropdownMenuItem onSelect={() => void props.onEdit!(editors())}><Bot size={16} />Edit with an agent</DropdownMenuItem></Show>
           <DropdownMenuSeparator />
         </Show>
-        <Show when={props.folded}>{(f) => <DropdownMenuItem onSelect={f().onStar}><Star size={16} fill={f().starred ? "currentColor" : "none"} />{f().starred ? "Unstar" : "Star"}</DropdownMenuItem>}</Show>
+        <Show when={props.star}>{(s) => <DropdownMenuItem onSelect={s().press}><Star size={16} fill={s().on ? "currentColor" : "none"} />{s().on ? "Unstar" : "Star"}</DropdownMenuItem>}</Show>
         <Show when={props.onFind}>{(f) => <DropdownMenuItem onSelect={f().run}><TextSearch size={16} />{f().label}<Show when={keysOf("find")}>{(keys) => <DropdownMenuShortcut>{keyLabel(keys())}</DropdownMenuShortcut>}</Show></DropdownMenuItem>}</Show>
         <DropdownMenuItem onSelect={props.onGraph}><Network size={16} />Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}><History size={16} />History</DropdownMenuItem>

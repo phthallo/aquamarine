@@ -51,6 +51,18 @@ export async function askableAgents(api: Api): Promise<ReferenceMatch[]> {
   return (await fetchAgents(api)).filter((a) => a.askable).map((a) => ({ id: a.id, title: a.name, subtitle: null }));
 }
 
+// The same for the note's menu, which every note that opens has.
+const AGENTS_KEPT_MS = 60_000;
+let kept: { of: string; at: number; agents: Promise<ReferenceMatch[]> } | null = null;
+export function editingAgents(store: Store): Promise<ReferenceMatch[]> {
+  const of = `${store.server}|${store.accountId}|${store.personId()}`;
+  if (kept?.of !== of || Date.now() - kept.at > AGENTS_KEPT_MS) {
+    const mine = kept = { of, at: Date.now(), agents: askableAgents(store.api) };
+    mine.agents.catch(() => { if (kept === mine) kept = null; });
+  }
+  return kept.agents;
+}
+
 // The note's blocks the selected text spans, counted as the server and the
 // change marks count them (editor/marks.ts `blocks`). The text may be shown
 // text (rich editor) or Markdown (source editor).

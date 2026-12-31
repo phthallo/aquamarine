@@ -1,5 +1,6 @@
 import { quotedDays } from "../format";
 import { withoutFrontmatter } from "../markdown";
+import type { NoteEdit } from "./note_edit";
 
 // Change marks (G9): which blocks of a note an agent's changes touched, and
 // the words each added. Neither editor is imported: the marks find their
@@ -23,10 +24,12 @@ export interface Mark {
   depends_on: string[];
   at: string;
   seen: boolean;
+  // A line that an agent edits because the member asked for it (note_edit.ts).
+  edit?: boolean;
   writer: { kind: WriterKind; name: string | null };
 }
 
-export interface MarksPage { seen_at: string | null; unseen: number; marks: Mark[] }
+export interface MarksPage { seen_at: string | null; unseen: number; marks: Mark[]; edit?: NoteEdit | null }
 
 // One block of the note that has marks: its place among the note's blocks
 // (shownBlocks), its text as shown, the runs of words the changes added to
@@ -36,6 +39,8 @@ export interface MarkedBlock {
   text: string;
   added: string[];
   marks: Mark[];
+  // What the block said before each change that rewrote it.
+  was: Map<Mark, string>;
 }
 
 // The start of a list item: its bullet, or the `.` or `)` after its number. A
@@ -163,7 +168,7 @@ export const shownBlocks = (body: string) => blocks(body).map(plain).filter(Bool
 
 // The blocks of `after` that differ from `before`, each with what was added
 // to the block it was, among those that didn't stay.
-function changedBlocks(before: string[], after: string[]): { index: number; text: string; added: string[] }[] {
+function changedBlocks(before: string[], after: string[]): { index: number; text: string; added: string[]; was: string }[] {
   const same = sameBlocks(before, after);
   const stayed = new Set(same);
   const gone = before.filter((_, i) => !stayed.has(i));
@@ -171,7 +176,7 @@ function changedBlocks(before: string[], after: string[]): { index: number; text
     if (same[index] >= 0) return [];
     let best = "", score = 0;
     for (const o of gone) { const s = shared(o, text); if (s > score) { score = s; best = o; } }
-    return [{ index, text, added: addedRuns(best, text) }];
+    return [{ index, text, added: addedRuns(best, text), was: best }];
   });
 }
 
@@ -186,6 +191,15 @@ function aboutText(mark: Mark): string | null {
   return null;
 }
 
+const ownText = (mark: Mark, key = "text") => { const value = mark.arguments[key]; return typeof value === "string" ? value : ""; };
+
+// The block that has more than half of the words of `text`, or -1.
+function nearest(shown: string[], text: string) {
+  let near = -1, kept = words(text).length / 2;
+  shown.forEach((s, i) => { const n = shared(s, text); if (n > kept) { kept = n; near = i; } });
+  return near;
+}
+
 // Every block with marks, in the order of the note. Each change is read
 // against the text it left, so what anyone wrote later is not put down to
 // it. When the text it left is unknown, the block it names is marked, or the
@@ -197,11 +211,12 @@ export function markBlocks(body: string, marks: Mark[]): MarkedBlock[] {
   // A note that was emptied still lists its changes, on its empty first line.
   if (!shown.length) shown.push("");
   const at = new Map<number, MarkedBlock>();
-  const put = (index: number, mark: Mark, added: string[]) => {
+  const put = (index: number, mark: Mark, added: string[], was = "") => {
     if (index < 0 || index >= shown.length) return;
-    const block = at.get(index) ?? { index, text: shown[index], added: [], marks: [] };
+    const block: MarkedBlock = at.get(index) ?? { index, text: shown[index], added: [], marks: [], was: new Map() };
     for (const run of added) if (!block.added.includes(run) && shown[index].includes(run)) block.added.push(run);
     if (!block.marks.includes(mark)) block.marks.push(mark);
+    if (was) block.was.set(mark, was);
     at.set(index, block);
   };
   const about = (mark: Mark) => {
@@ -210,6 +225,19 @@ export function markBlocks(body: string, marks: Mark[]): MarkedBlock[] {
   };
   const changes = marks.filter((m) => m.kind === "change");
   for (const [i, mark] of changes.entries()) {
+    if (mark.edit) {
+      const wrote = ownText(mark), was = mark.tool === INSERT_AFTER ? "" : ownText(mark, "line");
+      const texts = shownBlocks(wrote);
+      let last = -1;
+      for (const text of texts.length ? texts : [""]) {
+        const found = text ? shown.findIndex((s, i) => i > last && s.includes(text)) : -1;
+        // Edited since: the block that kept the most of its words.
+        last = found >= 0 ? found : text ? nearest(shown, text) : -1;
+        if (last >= 0) put(last, mark, addedRuns(plain(was), text), plain(was));
+      }
+      if (![...at.values()].some((b) => b.marks.includes(mark))) put(0, mark, [], plain(was));
+      continue;
+    }
     const named = mark.after == null ? about(mark) : -1;
     if (mark.before == null || named >= 0) { put(Math.max(0, named), mark, []); continue; }
     const after = shownBlocks(mark.after ?? changes.slice(i + 1).find((m) => m.before != null)?.before ?? body);
@@ -231,7 +259,7 @@ export function markBlocks(body: string, marks: Mark[]): MarkedBlock[] {
         }).length;
         if (n > kept || unchanged > beside) { kept = n; near = i; beside = unchanged; }
       });
-      if (near >= 0) { put(near, mark, mark.after == null ? [] : block.added); placed = true; }
+      if (near >= 0) { put(near, mark, mark.after == null ? [] : block.added, block.was); placed = true; }
     }
     if (!placed) put(0, mark, []);
   }
