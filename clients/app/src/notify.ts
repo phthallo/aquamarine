@@ -143,7 +143,8 @@ export interface Notice {
   // notices with the same `merge` key within MERGE_MS of each other become
   // one, worded by `merge.text` with their count, whose Undo undoes them all.
   undo?: { run: () => unknown; redo?: (() => unknown) | undefined; until?: Promise<unknown> | undefined; gone?: string; within?: Placed["within"]; stale?: Placed["stale"]; newest?: boolean } | undefined;
-  merge?: { key: string; text: (count: number) => string } | undefined;
+  // `unit`: what one of them is called where Undo leaves some.
+  merge?: { key: string; text: (count: number) => string; unit?: string } | undefined;
   // Stays until one of its buttons is pressed or another notice replaces it.
   stay?: boolean;
   onDone?: () => void;
@@ -559,7 +560,10 @@ export const exceptText = (done: "Undone" | "Redone", kept: number, unit = "task
 
 // What the undo of AI changes, given as the server answered it, left alone.
 // A field that several of them set counts once.
-export const partly = (actions: AiAction[], text = "") => new Partly(new Set(actions.flatMap((a) => a.left ?? [])).size, text, "field");
+export const partly = (actions: AiAction[], text = "") => {
+  const left = new Set(actions.flatMap((a) => a.left ?? []));
+  return new Partly(left.size, text, [...left].every((of) => of.endsWith(" record")) ? "record" : "field");
+};
 export function noticePartly(actions: AiAction[]) {
   const { kept, unit } = partly(actions);
   if (kept) notice({ text: exceptText("Undone", kept, unit) });
@@ -595,9 +599,14 @@ async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[
 export function together(parts: Pick<Change, "undo" | "redo">[], text: (left: number) => string, unit?: string): Step {
   const all = (verb: keyof Step) => async () => {
     const before = parts.length;
-    const ran = await runAll(verb === "undo" ? [...parts].reverse() : [...parts], (p) => p[verb]?.());
+    let some = 0;
+    const ran = await runAll(verb === "undo" ? [...parts].reverse() : [...parts], async (p) => {
+      const answer = await p[verb]?.();
+      // With a unit, one that was undone in part counts as left.
+      if (unit && answer instanceof Partly && answer.kept) some++;
+    });
     parts.splice(0, before, ...parts.filter((p) => ran.includes(p)));
-    return new Partly(before - ran.length, text(ran.length), unit);
+    return new Partly(before - ran.length + some, text(ran.length), unit);
   };
   return { undo: all("undo"), redo: all("redo") };
 }
@@ -640,9 +649,9 @@ function noticeUndo(n: Notice) {
   const hide = offerUndo(n.text, change);
   merging = null;
   if (n.merge && !u.until) {
-    const { text } = n.merge;
+    const { text, unit } = n.merge;
     const parts = [{ ...change }];
-    const { undo, redo } = together(parts, (left) => (left === 1 ? n.text : text(left)));
+    const { undo, redo } = together(parts, (left) => (left === 1 ? n.text : text(left)), unit);
     change.undo = undo;
     if (change.redo) change.redo = redo;
     merging = { key: n.merge.key, at, change, parts };
