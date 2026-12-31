@@ -95,6 +95,7 @@ A member or an agent can also make a collection with no extension behind it (`ow
 - **An edit made offline** that names a field whose type changed meanwhile goes into the field as it is now, if the value fits. One that names a removed field is kept unseen with it.
 - **It is deleted** while its page is open: All opens in its place. A link, a tab or a saved view of it says "This collection was deleted.", and works again once it is put back. An edit still waiting to be sent is refused, and the app says so.
 - **Offline** the collections this device last heard of are there with their records. Signing out or leaving the workspace removes them from the device.
+- **Where notes are end-to-end encrypted** a new one is too ([encrypt a collection](../encryption/encrypt-a-collection.md#a-new-collection-where-notes-are-encrypted)).
 - **An older server** without such collections is asked once after each start.
 
 ## Cancel and interrupt

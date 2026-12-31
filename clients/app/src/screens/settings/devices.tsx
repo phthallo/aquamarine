@@ -31,7 +31,7 @@ type Family = "notes" | "calendar" | "extensions";
 const familyScopes = (family: Family, write: boolean) => write ? [`read:${family}`, `write:${family}`] : [`read:${family}`];
 const SUGGEST: AgentAccess = { level: "suggest", areas: {} };
 
-const extensionName = (store: Store, id: string) => hostFor(store)?.states().find((s) => s.id === id)?.manifest.name || id;
+const extensionName = (store: Store, id: string) => hostFor(store)?.encryptable().find((s) => s.id === id)?.manifest.name || id;
 
 // The area and verb of the scopes that aren't `<verb>:<area>`.
 const OTHER_SCOPES: Record<string, [string, string]> = {
