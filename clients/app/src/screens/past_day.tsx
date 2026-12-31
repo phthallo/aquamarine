@@ -7,7 +7,8 @@ import { instant, wallClock } from "../zone";
 import type { More, Placed, Timed } from "../calendar";
 import { blockStyle, fitLanes, lanesThatFit, MORE_STRIP, visibleHours } from "../calendar_grid";
 import type { PastRow } from "../today_timeline";
-import { clock, openEvent, workWindow } from "./today_timeline";
+import type { CalendarEvent } from "../types";
+import { AllDayRows, clock, openEvent, workWindow } from "./today_timeline";
 import { IconButton } from "../ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { COARSE, useMedia } from "../ui/responsive";
@@ -26,7 +27,7 @@ const titleOf = (row: PastRow) => (row.kind === "event" ? row.event.title : row.
 // A day that is over, with Today's rows on an even scale: every hour has the
 // same height, a row is at its time, and an event is as tall as it is long.
 // The hours share the pane's height.
-export function PastDay(props: { store: Store; nav: Nav; date: string; rows: PastRow[]; loading: boolean }) {
+export function PastDay(props: { store: Store; nav: Nav; date: string; rows: PastRow[]; events: CalendarEvent[]; loading: boolean }) {
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const at = (ms: number) => clock(ms, store().timeFormat, tz());
@@ -35,6 +36,7 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
   // The time column and the track beside it, as `.tl` has them.
   const aside = () => (store().timeFormat === "12h" ? 64 : 44) + 20;
   const empty = () => !props.loading && !props.rows.length;
+  const allDay = () => props.events.some((e) => e.all_day);
 
   // An event may run into the day from the one before, or out of it.
   const timed = createMemo<Timed<PastRow>[]>(() => {
@@ -106,10 +108,13 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
           <IconButton size="sm" label="Zoom in" aria-disabled={zoom() === ZOOMS.length - 1} onClick={() => zoomBy(1)}><ZoomIn size={16} /></IconButton>
         </div>
       </Show>
+      <Show when={allDay()}>
+        <ol class="tl" data-clock={store().timeFormat}><AllDayRows store={props.store} nav={props.nav} date={props.date} events={props.events} /></ol>
+      </Show>
       <div class="day-hours" style={{ "min-height": `${boxHeight()}px` }} ref={(el) => { observer.observe(el); el.addEventListener("wheel", onWheel, { passive: false }); }}>
         <div class="tl" data-clock={store().timeFormat}>
           <For each={hours()}>{(hour) => <div class="tl-row day-mark" style={{ height: `${hourHeight()}px` }} aria-hidden="true"><time>{at(instant(props.date, hour, 0, tz()).getTime())}</time><i /></div>}</For>
-          <Show when={!empty()} fallback={<p class="sr-only">Nothing was planned this day.</p>}>
+          <Show when={!empty()} fallback={<Show when={!allDay()}><p class="sr-only">Nothing was planned this day.</p></Show>}>
             <div class="day-rows">
               <ol>
                 <For each={props.rows}>{(row) => (
