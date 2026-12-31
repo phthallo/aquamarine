@@ -13,6 +13,20 @@ export function useMenuSheet(title: () => string | undefined) {
   return { get "data-menu-sheet"() { return sheet() }, get "aria-label"() { return sheet() } }
 }
 
+// A menu opens on pointerdown and shows at the window's top left for a moment
+// before it moves to its button, so letting go there could pick whatever item
+// lay under the pointer. Menus ignore the pointer (chrome.css) until that
+// press ends or moves.
+const STILL_PX = 4
+let pressed: PointerEvent | undefined
+const setPressed = (e?: PointerEvent) => {
+  pressed = e
+  document.documentElement.toggleAttribute("data-press-still", !!e)
+}
+addEventListener("pointerdown", (e) => setPressed((e.target as Element).closest?.("[role=menu]") ? undefined : e), true)
+addEventListener("pointermove", (e) => { if (pressed && Math.hypot(e.clientX - pressed.clientX, e.clientY - pressed.clientY) > STILL_PX) setPressed() }, true)
+for (const type of ["pointerup", "pointercancel"] as const) addEventListener(type, () => { if (pressed) setPressed() }, true)
+
 // Shared by the dropdown and context menus, their submenus and the overflow menu.
 export const menuSurface =
   "z-(--z-popover) min-w-40 max-w-[calc(100vw_-_16px)] max-h-[min(70vh,var(--kb-popper-content-available-height,70vh))] overflow-x-hidden overflow-y-auto origin-[var(--kb-menu-content-transform-origin)] rounded-lg border border-transparent bg-popover p-1.5 text-popover-foreground shadow-md duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95"
