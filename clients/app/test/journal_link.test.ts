@@ -19,8 +19,10 @@ describe("opening a task's journal entry", () => {
   ])("in the rich editor, %s", async (_, stamp, text, found) => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     document.body.innerHTML = `<div class="ProseMirror"><p><strong>${stamp}</strong> ${text}</p></div>`;
+    const animate = vi.fn();
+    document.querySelector("p")!.animate = animate;
     openJournalEntry(() => {}, "p1", "09:05");
     await frames();
-    expect(document.querySelector("p")!.classList.contains("entry-flash")).toBe(found);
+    expect(animate).toHaveBeenCalledTimes(found ? 1 : 0);
   });
 });

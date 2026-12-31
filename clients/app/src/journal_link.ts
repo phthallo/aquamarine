@@ -29,8 +29,9 @@ function reveal(target: Find, tries = 30) {
     if (line) {
       pending = null;
       glideTo(line, "center");
-      line.classList.add("entry-flash");
-      setTimeout(() => line.classList.remove("entry-flash"), 1600);
+      // Not a class: the note's editor draws a line again when its attributes change.
+      const mark = document.documentElement.dataset.eink === "on" ? { outline: "2px solid var(--ink)" } : { backgroundColor: "color-mix(in srgb, var(--accent) 16%, transparent)" };
+      line.animate([mark, mark], 1600);
     } else if (tries > 0) {
       setTimeout(() => reveal(target, tries - 1), 100);
     } else {
@@ -61,7 +62,7 @@ function lineOf(text: string): HTMLElement | null {
   const LINK = /\[([^[\]]*)\]\([^()\s]*\)|\[\[(?:[^[\]|]*\|)?([^[\]|]*)\]\]/g;
   const label = (s: string) => letters(s.replace(LINK, "$1$2"));
   const parts = text.replace(LINK, "\0").split("\0").map(letters);
-  const lines = [...document.querySelectorAll<HTMLElement>(".doc :is(.ProseMirror, .prose:not(.rich)) :is(p, li), .doc .cm-line")].map((el) => [el, label(el.textContent ?? "")] as const);
+  const lines = [...document.querySelectorAll<HTMLElement>(".doc :is(.ProseMirror, .prose:not(.rich)) :is(p, li, h1, h2, h3, h4, h5, h6, tr, pre), .doc .cm-line")].map((el) => [el, label(el.textContent ?? "")] as const);
   const whole = label(text);
   const rest = (line: string) => parts.every((part) => { const at = line.indexOf(part); line = line.slice(at + part.length); return at >= 0; });
   const hits = lines.filter(([, line]) => line.includes(whole));
