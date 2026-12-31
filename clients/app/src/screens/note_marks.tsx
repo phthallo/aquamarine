@@ -15,7 +15,7 @@ import { motionOff } from "../eink";
 import { setUnseen, unseen as unseenNotes } from "./page_tree";
 import { DraftCard } from "~/ui/draft-card";
 import { MarkDot, MarkTint } from "~/ui/mark-dot";
-import { DESCRIBE_EVENT, findBlock, INSERT_AFTER, MARGIN, type Described, markBlocks, markHue, markPlace, markSummary, proposedText, rangesOf, shownBlocks, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
+import { blockFinder, DESCRIBE_EVENT, findBlock, INSERT_AFTER, MARGIN, type Described, markBlocks, markHue, markPlace, markSummary, proposedText, rangesOf, shownBlocks, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
 import "../styles/marks.css";
 import { inHiddenTab } from "~/ui/responsive";
 
@@ -42,6 +42,14 @@ const FAILED = "That didn't work. Try again.";
 interface Entry { mark: Mark; blocks: number[] }
 interface Placed { block: number; el: Element; rect: DOMRect; x: number; y: number }
 
+interface Layout { wide: boolean; placed: Placed[]; clip: DOMRect | null }
+
+const sameRect = (a: DOMRect | null, b: DOMRect | null) => a === b || (!!a && !!b && a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height);
+// Most keys move no block, and drawing the marks again has the browser lay out
+// a long note a second time.
+const sameLayout = (a: Layout, b: Layout) => a.wide === b.wide && sameRect(a.clip, b.clip) && a.placed.length === b.placed.length
+  && a.placed.every((p, i) => { const q = b.placed[i]; return p.block === q.block && p.el === q.el && p.x === q.x && p.y === q.y && sameRect(p.rect, q.rect); });
+
 const EDITABLE = (el: EventTarget | null) => el instanceof HTMLElement && !!el.closest("input, textarea, select, [contenteditable='true'], .cm-content");
 
 const waits = (m: Mark) => m.kind === "suggestion" && m.status === "proposed";
@@ -49,19 +57,22 @@ const waits = (m: Mark) => m.kind === "suggestion" && m.status === "proposed";
 const textOf = (root: HTMLElement) => root.querySelector(".ProseMirror, .cm-content, .prose");
 
 // Where each block's mark goes, and whether there is room for marks at all.
-// `texts` are all the note's blocks.
-function place(root: HTMLElement, blocks: MarkedBlock[], texts: string[]): { wide: boolean; placed: Placed[]; clip: DOMRect | null } {
+// `texts` are all the note's blocks. The element of a block is kept in `found`
+// while it stands, as looking for it reads the whole note.
+function place(root: HTMLElement, blocks: MarkedBlock[], texts: string[], found: WeakMap<MarkedBlock, Element>): Layout {
   const text = textOf(root);
   if (!text) return { wide: false, placed: [], clip: null };
   const column = text.getBoundingClientRect();
   const pane = (root.closest(".leaf-body, .pane, main") ?? root).getBoundingClientRect();
-  const children = [...text.children];
+  let find: ReturnType<typeof blockFinder> | undefined;
   const placed: Placed[] = [];
   // Where the AI's proposals (note_suggestions.tsx) have their dots.
   const proposals = [...root.querySelectorAll(".sg-dots .mark-dot")].map((dot) => { const at = dot.getBoundingClientRect(); return at.top + at.height / 2; });
   blocks.forEach((b, block) => {
-    const el = findBlock(children, texts, b.index);
+    let el = found.get(b) ?? null;
+    if (!el?.isConnected) el = (find ??= blockFinder(text.children, texts))(b.index);
     if (!el) return;
+    found.set(b, el);
     const rect = el.getBoundingClientRect();
     if (!rect.height) return;
     const at = markPlace(rect.top + Math.min(rect.height / 2, 12), proposals, pane.right - column.right);
@@ -100,7 +111,7 @@ export default function NoteMarks(props: {
   // while the changes don't show, since that compares the note's texts.
   const blocks = createMemo(() => markBlocks(body(), props.texts && (all() || sheet() || flash()) ? props.page.marks : props.page.marks.filter((m) => m.kind === "suggestion")));
   const texts = createMemo(() => shownBlocks(body()));
-  const [layout, setLayout] = createSignal<ReturnType<typeof place>>({ wide: false, placed: [], clip: null });
+  const [layout, setLayout] = createSignal<Layout>({ wide: false, placed: [], clip: null }, { equals: sameLayout });
   const [hovered, setHovered] = createSignal<Element | null>(null);
   // The marks of a block that show now.
   const shownMarks = (block: number) => (blocks()[block]?.marks ?? []).filter((m) => all() || waits(m));
@@ -171,7 +182,8 @@ export default function NoteMarks(props: {
 
   // Measured on the next frame after anything that moves the blocks.
   let frame = 0;
-  const measureNow = () => setLayout(place(props.root, blocks(), texts()));
+  const found = new WeakMap<MarkedBlock, Element>();
+  const measureNow = () => setLayout(place(props.root, blocks(), texts(), found));
   const measure = () => {
     if (frame) return;
     frame = requestAnimationFrame(() => { frame = 0; measureNow(); });
