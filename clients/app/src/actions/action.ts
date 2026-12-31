@@ -17,6 +17,8 @@ export interface Action {
   aliases?: string[];
   danger?: boolean | undefined;
   disabled?: boolean | undefined;
+  // Why it is disabled, after the label.
+  why?: string | undefined;
 }
 
 // A submenu of actions, such as "Convert to".

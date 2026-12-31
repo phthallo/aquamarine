@@ -1,5 +1,6 @@
-// "Same person?" in Needs you: which of two records to keep, each value where
-// they differ, and Merge or "Not the same" (same_person.ts).
+// "Same person?" in Needs you, and in the dialog of "Merge with…"
+// (merge_with.tsx): which of two records to keep, each value where they differ,
+// and Merge or "Not the same" (same_person.ts).
 import { createMemo, createResource, createSignal, createUniqueId, For, Show, untrack, type JSX } from "solid-js";
 import type { Store } from "../store";
 import { ApiError } from "../api";
@@ -29,9 +30,11 @@ const some = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 // A detail that needs no choice. `first`: shown without asking for more.
 interface Detail { label: string; lines: string[]; photo?: string; first?: boolean }
 
-export default function SamePersonCard(props: { store: Store; id: string; primary: boolean; compact: boolean; ref?: (el: HTMLElement) => void; done: Decided }) {
+// `asked`: the two of a dialog, which are in no list. `failed`: they are to be
+// read again.
+export default function SamePersonCard(props: { store: Store; id: string; asked?: Asked; primary: boolean; compact: boolean; ref?: (el: HTMLElement) => void; done: Decided; failed?: () => void }) {
   const store = useStore(props.store);
-  const find = () => samePairs(props.store).find((p) => p.key === props.id) as Asked | undefined;
+  const find = () => props.asked ?? samePairs(props.store).find((p) => p.key === props.id) as Asked | undefined;
   // Drawn a moment longer than the pair is listed.
   const asked = createMemo((was: Asked) => find() ?? was, untrack(find)!);
   // Which of the two is kept, and the fields that the other one gives.
@@ -84,7 +87,7 @@ export default function SamePersonCard(props: { store: Store; id: string; primar
   const decide = async (work: (asked: Asked) => Promise<() => void>) => {
     const pair = asked();
     setBusy(true);
-    try { await attempt(async () => (await work(pair))()); } finally { setBusy(false); }
+    try { if (!await attempt(async () => (await work(pair))())) props.failed?.(); } finally { setBusy(false); }
   };
   const { store: own, done } = props;
   const accept = () => decide(async (pair) => {
@@ -98,8 +101,8 @@ export default function SamePersonCard(props: { store: Store; id: string; primar
     };
     const label = (id: string) => pair.halves.find((half) => half.id === id)!.label;
     const text = `Merged ${label(made.from_id)} into ${label(made.into_id)}`;
-    silentUndo(text, back);
-    return () => done(text, back, () => !undone);
+    const undo = silentUndo(text, back);
+    return () => done(text, props.asked ? undo : back, () => !undone);
   });
   const apart = () => decide(async (pair) => {
     await setApart(own, pair, true);
@@ -128,7 +131,7 @@ export default function SamePersonCard(props: { store: Store; id: string; primar
     <section class="needs-card same-card" data-need tabindex="-1" aria-label={asked().title} aria-busy={busy()} ref={props.ref}>
       <div>
         <h3 class="needs-question">{kind()}</h3>
-        <p class="needs-why">{asked().reason}</p>
+        <Show when={asked().reason}>{(reason) => <p class="needs-why">{reason()}</p>}</Show>
       </div>
       <fieldset class="scope-choice same-names">
         <legend>Name to keep</legend>
@@ -157,7 +160,7 @@ export default function SamePersonCard(props: { store: Store; id: string; primar
       <Show when={more().length}><Button variant="link" size="sm" tone="quiet" class="same-more" aria-expanded={all()} onClick={() => setAll(!all())}>{all() ? "Show less" : `Show ${more().length} more`}</Button></Show>
       <div class="needs-actions">
         <Button size="sm" variant={props.primary ? "default" : "outline"} data-key="a" disabled={off()} onClick={() => void accept()}>Merge</Button>
-        <Button size="sm" variant="ghost" data-key="d" disabled={off()} onClick={() => void apart()}>Not the same</Button>
+        <Show when={asked().reason}><Button size="sm" variant="ghost" data-key="d" disabled={off()} onClick={() => void apart()}>Not the same</Button></Show>
         <Show when={store().offline}><span class="needs-why" role="status">Connect to merge</span></Show>
       </div>
     </section>

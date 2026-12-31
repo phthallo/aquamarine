@@ -34,6 +34,7 @@ import { parseExtRoute } from "../ext_routes";
 import { screenUrl } from "../app_links";
 import { replaceHash } from "../history_nav";
 import { keptViews } from "./kept_views";
+import { MERGE_ICON, mergeable, mergeOff, mergeWith } from "../merge_menu";
 import { keysFor, tagName } from "../collection_keys";
 import type { AiAction } from "../types";
 import { handwritingOn } from "../ink/setting";
@@ -412,13 +413,27 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           const box = el.getBoundingClientRect();
           void parts?.press(press, { x: box.left + x, y: box.top + y, back: () => el.focus({ preventScroll: true }) });
         },
+        merge: (ref) => {
+          const [collection, id] = ref.split("/");
+          if (collection !== props.extensionId || !mergeable(collection) || mergeOff(props.store, collection) !== "") return;
+          void mergeWith(props.store, collection, id!, (into) => {
+            if (into === props.path) return;
+            if (props.main) goTo(into);
+            else props.setPath(into);
+          }).then(() => frame?.post({ t: "merge-closed", ref }));
+        },
         ink: (m) => inkLink()?.message(m)
       });
+      sendMerge();
     }
     // The slot is new whenever the view comes back from its fallback.
     if (slot && frame.el.parentElement !== slot) slot.append(frame.el);
     return frame;
   }
+  // Only for the records of the extension that can be merged.
+  const merges = createMemo(() => (store(), mergeable(props.extensionId) ? mergeOff(props.store, props.extensionId) : null));
+  const sendMerge = () => { if (mergeable(props.extensionId)) frame?.post({ t: "merge-item", collection: props.extensionId, off: merges(), svg: MERGE_ICON }); };
+  createEffect(on(merges, sendMerge));
   // The last load before an action whose render the frame still waits for to
   // put its controls back. A later load posts even the HTML already shown.
   let owed: number | null = null;

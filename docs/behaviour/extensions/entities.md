@@ -39,7 +39,7 @@ The search box, "Search organisations and places", shows from the first record, 
 
 ### The page
 
-The header shows the name, and the category or else the kind. It has "Edit" (key `e`) and "Delete organisation" or "Delete place". "Notes" and "Linked from" are on the left and the facts on the right. When the view is 760px wide or less there is one column with the facts first. Only the facts that are set show:
+The header shows the name, and the category or else the kind. It has "Edit" (key `e`), and in the ⋯ menu ["Merge with…"](../records/merge.md#merge-with), which the app adds, and "Delete organisation" or "Delete place". "Notes" and "Linked from" are on the left and the facts on the right. When the view is 760px wide or less there is one column with the facts first. Only the facts that are set show:
 
 - **Other names:** in the order they were added.
 - **Website:** a link that shows the address without `https://`, `www.` and a trailing slash, and opens the full address.

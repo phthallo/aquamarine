@@ -159,6 +159,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
   let lastPaths: unknown = null;
   let lastRows: unknown = null;
   let lastParts: unknown = null;
+  let lastMerge: unknown = null;
   let fresh = true;
   iframe.srcdoc = doc;
   const send = (m: unknown) => channel?.port1.postMessage(m);
@@ -191,6 +192,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
     if (lastPaths) send(lastPaths);
     if (lastRows) send(lastRows);
     if (lastParts) send(lastParts);
+    if (lastMerge) send(lastMerge);
   });
   document.addEventListener("tilechange", retile);
   phoneQuery?.addEventListener("change", retile);
@@ -204,6 +206,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
       else if (message.t === "ink-paths") lastPaths = m;
       else if (message.t === "suggested-rows") lastRows = m;
       else if (message.t === "parts") lastParts = m;
+      else if (message.t === "merge-item") lastMerge = m;
       send(m);
     },
     onMessage: (fn) => { toHost = fn; },
@@ -291,6 +294,8 @@ export interface FrameHandlers {
   // A button in a part that the app drew (app_parts.ts), by its name there,
   // with its right and lower edge in the frame.
   part?(press: string, x: number, y: number): void;
+  // "Merge with…", which the app adds to the menus of the frame's records.
+  merge?(ref: string): void;
 }
 
 export interface FrameInkBox { key: string; x: number; y: number; w: number; h: number; em: number; text: string }
@@ -526,6 +531,11 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "part": {
         const press = str(m.press, 100);
         if (press && activated()) handlers.part?.(press, finite(m.x) ? m.x : 0, finite(m.y) ? m.y : 0);
+        break;
+      }
+      case "merge": {
+        const ref = str(m.ref, 100) ?? "";
+        if (OWN_RECORD.test(ref) && activated()) handlers.merge?.(ref);
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;

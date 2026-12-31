@@ -1,0 +1,11 @@
+/* The dialog of "Merge with…" (screens/merge_with.tsx). */
+.merge-with > .stack { container-type: inline-size; gap: 12px; min-width: 0; }
+.merge-with h2 { padding-inline-end: 28px; line-height: 1.3; overflow-wrap: anywhere; }
+.merge-with [tabindex="-1"]:focus { outline: none; }
+/* The card is the dialog itself here. */
+.merge-with .same-card { padding: 0; border: 0; background: none; }
+.merge-with .same-card .needs-question { padding-inline-end: 28px; font-size: var(--text-xl); }
+.merge-with .same-card > .needs-actions { position: sticky; bottom: -24px; z-index: 1; margin-bottom: -24px; padding-block: 8px 24px; background: var(--bg); }
+.merge-with .tz-list { max-height: min(50dvh, 420px); }
+/* Why one matches gives way to its name. */
+.merge-with .tz-list .offset { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

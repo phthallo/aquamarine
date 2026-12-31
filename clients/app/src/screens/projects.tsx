@@ -14,6 +14,7 @@ import { ColorSwatches } from "~/ui/color-swatches";
 import { ChipCombobox } from "~/ui/chip-combobox";
 import { TextRows } from "~/ui/text-rows";
 import { attempt, deleteNote, undoNote } from "../notify";
+import { mergeEntry } from "../merge_menu";
 import { unsavedGuard } from "./confirm";
 import { draggable, dropTarget, markAt, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
@@ -59,7 +60,8 @@ export function projectTabs(props: { store: Store; nav: Nav; filter: () => TaskF
   const projectMenu = (p: Project) => (): MenuEntry[] => [
     { label: "Open in new tab", glyph: PanelTop, run: () => newTab(p.id) },
     ...(p.page_id ? [{ label: "Project note", glyph: FileText, run: () => props.nav.page(p.page_id!) }] : []),
-    { label: "Edit project", glyph: Pencil, run: () => void edit(p.id) }
+    { label: "Edit project", glyph: Pencil, run: () => void edit(p.id) },
+    ...mergeEntry(props.store, null, p.id, pick)
   ];
   const own = (): OwnTab[] => [
     { id: ALL, label: "All", icon: ListChecks },
@@ -120,12 +122,12 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
   return openDialog<string | null>((close) => {
     let left = false;
     const guard = unsavedGuard(() => { left = true; close(null); });
-    const go = async (route: string) => { await guard.dismiss(); if (left) location.hash = `#/${route}`; };
+    const leave = async (then: () => void) => { await guard.dismiss(); if (left) then(); };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
         <DialogContent class="project-editor" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
           <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
-            <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} go={go} />
+            <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} leave={leave} />
           </Show>
         </DialogContent>
       </Dialog>
@@ -138,7 +140,7 @@ const FactsPart = lazy(() => import("./facts_part"));
 const MAX_OTHER_NAMES = 20;
 const NAME_LENGTH = 80;
 
-function ProjectEditor(props: { store: Store; project?: Project | undefined; onClose: (saved: string | null) => void; go: (route: string) => void }) {
+function ProjectEditor(props: { store: Store; project?: Project | undefined; onClose: (saved: string | null) => void; leave: (then: () => void) => void }) {
   const [name, setName] = createSignal(props.project?.name || "");
   const [color, setColor] = createSignal(props.project?.color || "blue");
   const [keyword, setKeyword] = createSignal(props.project?.keyword || "");
@@ -217,7 +219,11 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
         <Field id="project-page_id" label="Note">
           <PageLinkField store={props.store} id="project-page_id" value={pageId()} newTitle={name} onChange={setPageId} onOpen={openPage} />
         </Field>
-        <Show when={props.project}>{(p) => <Suspense><FactsPart store={props.store} of={`aquamarine/project-${p().id}`} fold go={props.go} /></Suspense>}</Show>
+        <Show when={props.project}>{(p) => (
+          <Suspense>
+            <FactsPart store={props.store} of={`aquamarine/project-${p().id}`} fold go={(route) => props.leave(() => { location.hash = `#/${route}`; })} />
+          </Suspense>
+        )}</Show>
         <div class="form-actions">
           <Show when={props.project}>
             <Button type="button" variant="danger-quiet" onClick={remove}>Delete</Button>

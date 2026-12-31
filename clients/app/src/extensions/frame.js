@@ -1535,6 +1535,7 @@ export function runFrame(root, port, keys, own) {
     }
     autosaveDone(false);
     drawCharts(root);
+    drawMergeItems();
     enhanceMenus(root);
     enhancePickers(root, suggest);
     var drawn = false;
@@ -1647,6 +1648,36 @@ export function runFrame(root, port, keys, own) {
     ink.measure();
   }
 
+  // "Merge with…" in the ⋯ menu of each record of `collection`, above Delete. The
+  // app says whether it shows, and why it is `off`; the extension's HTML can't
+  // hold one.
+  var mergeItem = null;
+  function drawMergeItems() {
+    for (var old of root.querySelectorAll("[data-merge]")) old.remove();
+    if (mergeItem?.off == null) return;
+    for (var items of root.querySelectorAll(`[data-record^="${mergeItem.collection}/"] .ext-more:not(.tab-more) > .ext-more-items`)) {
+      let ref = items.closest("[data-record]").dataset.record;
+      if (!ref.startsWith(`${mergeItem.collection}/`)) continue;
+      let item = doc.createElement("button");
+      item.type = "button";
+      item.dataset.merge = "";
+      item.dataset.collapse = "always";
+      item.disabled = !!mergeItem.off;
+      var icon = doc.createElement("span");
+      icon.className = "ext-icon";
+      icon.innerHTML = mergeItem.svg;
+      item.append(icon, "Merge with…");
+      if (mergeItem.off) {
+        var why = doc.createElement("span");
+        why.className = "ext-aside";
+        why.textContent = mergeItem.off;
+        item.append(why);
+      }
+      item.addEventListener("click", () => port.post({ t: "merge", ref }));
+      items.insertBefore(item, items.querySelector(":scope > .ext-danger"));
+    }
+  }
+
   port.onMessage((m) => {
     if (!m || typeof m !== "object") return;
     if (m.t === "render") draw(m);
@@ -1667,6 +1698,9 @@ export function runFrame(root, port, keys, own) {
       if (m.screen === true) data.inScreen = ""; else delete data.inScreen;
       suggested.look();
     }
+    // The dialog closed: the keyboard goes back to the menu that opened it.
+    else if (m.t === "merge-closed") [...root.querySelectorAll("[data-merge]")].find((b) => b.closest("[data-record]").dataset.record === m.ref)?.closest(".ext-more").querySelector("summary").focus({ preventScroll: true });
+    else if (m.t === "merge-item") { mergeItem = m; drawMergeItems(); }
     else if (m.t === "suggested-rows" || m.t === "decided" || m.t === "show-row" || m.t === "parts") suggested.message(m, shownPath);
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
     else if (m.t === "key") press(shortcutTarget(root, String(m.key), !!m.shift));

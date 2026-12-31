@@ -4,7 +4,7 @@
 
 Two records can turn out to be one person, one organisation, one place or one project. A merge hides one of them and keeps the other, which gets what it lacked. Undo shows the hidden record again. Two records can also be marked as not the same.
 
-Needs you asks about two records that may be the same: see [the card](#the-card). No menu, shortcut, command or tool offers a merge.
+Needs you asks about two records that may be the same: see [the card](#the-card). A member starts a merge of any two with ["Merge with…"](#merge-with) in the menu of one of them. No shortcut, command or tool offers a merge.
 
 > Technical note: `GET /merges`, `GET /merges/:id`, `POST /merges`, `POST /merges/:id/undo` and `PUT /merges/pairs` ([server routes](../../server-routes.md)), for the app's own signed-in session only. The rules are in `crates/aquamarine-core/src/identity.rs` (`merged_with`, `undone`) and `crates/aquamarine-server/src/routes/identity.rs`. The app runs the same rules as WebAssembly for encrypted records (`clients/app/src/merging.ts`).
 
@@ -26,7 +26,7 @@ One card in [Needs you](../today/needs-you.md) asks "Same person?", "Same organi
 - **Merge** merges. The line "Merged Ana B into Ana Bell" has Undo until the next decision or until the member leaves the page. Ctrl+Z still undoes it after that. What was edited since stays, and a notice names it. The card then asks again. When another device has merged the two the other way round meanwhile, that merge stands and the line says so.
 - **Not the same** keeps the two apart for everyone in the workspace: "Kept separate: Ana Bell and Ana B". Its Undo asks again.
 - **Two records of one name** are told apart by when they were made, or, when that was at the same time, by the first field that differs: "Merged Ana Bell (added last week) into Ana Bell (added in March)". The row in Needs you then says "Same person? Ana Bell" and "One added in March, one added last week". It does so too when two long names are alike as far as it shows them.
-- **Offline** both buttons are off, with "Connect to merge". If one of the two changed since the card showed it, nothing is merged and the card shows them again.
+- **Offline** both buttons are off, with "Connect to merge". If one of the two changed or was deleted since the card showed it, nothing is merged, a notice says so and the card shows them again.
 
 **Which records match.** This device works it out, for plain and encrypted records alike, once the first lists are in and the app is idle, and again after records change, at most every 30 seconds. Two match by the same email address, the same GitHub name, the same account at Instagram, X, Bluesky, Mastodon, Threads, Facebook, LinkedIn, TikTok, Telegram or Discord, or the same name or other name of two words or more. Never by a phone number (nor a WhatsApp or Signal account, which is one), a nickname or a website. Left out are:
 
@@ -37,6 +37,22 @@ One card in [Needs you](../today/needs-you.md) asks "Same person?", "Same organi
 The one with more filled fields comes first, or the project with more tasks. A device without the key of an encrypted collection of people, organisations or places asks about none of these.
 
 > Technical note: `pairs` in `crates/aquamarine-core/src/identity.rs`, `clients/app/src/same_person.ts` and `clients/app/src/screens/same_person.tsx`.
+
+<a id="merge-with"></a>
+
+## Merge with…
+
+"Merge with…" is in the ⋯ menu and the right-click menu of a person, an organisation or a place, on its page and in its list, above Delete. A project has it in the ⋯ menu ("<name> actions") in Lists and in its right-click menu. The app draws it: the extension whose page it is on can't see it, press it or learn that it was pressed.
+
+- **The search.** A dialog, on a phone the whole screen, "Merge Ana B with…", lists the other records of the same kind, an organisation's with organisations only. Those that match by [the rules of the card](#the-card) come first, each with why: "Both have ana@example.com". The rest follow by name. Of several with one name, each says when it was made and one detail: "Added today, Baker". It lists 50 at a time; typing finds the others, also by their other names. Archived and merged records and the record itself are left out. With no other record it says "No other people".
+- **The card.** Choosing one shows the card with these two in the dialog. The one with more filled fields or more tasks comes first. "Not the same" and the line why are there only when the two match by the rules.
+- **After Merge** the dialog closes and the record that stays is open. The notice "Merged Ana B into Ana Bell" has Undo, and so has Ctrl+Z. Needs you doesn't ask about the two after that Undo, unless they match.
+- **What can't be merged.** For an archived record the dialog says "An archived record can't be merged. Restore it first." When the other one was deleted, archived or merged since it was listed, nothing is merged and the dialog says so.
+- **Offline** the item is off, with "Connect to merge". On a device without the key of an encrypted collection, and in the demo, it isn't there.
+
+Escape and Close leave with nothing merged, and the keyboard goes back to the menu's button.
+
+> Technical note: `clients/app/src/merge_menu.ts` and `clients/app/src/screens/merge_with.tsx`. In an extension's page the app's script in the frame (`frame.js`) adds the item, and sends only the record's id when it is pressed.
 
 ## The interaction, event by event
 
@@ -140,14 +156,14 @@ A kept project that is deleted in Todoist takes no other with it: see Edge cases
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Leaves the card. Nothing is merged. | Cannot happen. |
-| Click outside | Cannot happen. | Cannot happen. |
+| Escape | Leaves the card, or closes the dialog. Nothing is merged. | Cannot happen. |
+| Click outside | Closes the dialog. Nothing is merged. The card in Needs you stays. | Cannot happen. |
 | Navigate away | Cannot happen. | Cannot happen. |
 | Switch workspace | Cannot happen. | Cannot happen. |
 | Window hidden or closed | Cannot happen. | Cannot happen. |
 | Server unreachable | Nothing is merged. A merge is not queued. | The same. |
 | Signed out | Nothing is merged. | The same. |
-| Key unavailable | The card doesn't show. | Nothing is merged. |
+| Key unavailable | The card and "Merge with…" don't show. | Nothing is merged. |
 | Changed elsewhere | The merge and an edit wait for each other. An edit of the kept record keeps what the merge gave it. | The same. |
 | Deleted elsewhere | "not found". | The same. |
 | Input changes | Cannot happen. | Cannot happen. |
@@ -156,7 +172,7 @@ Either the whole merge or Undo is saved, or none of it. Two merges of the same t
 
 ## Interactions with other systems
 
-**Permissions.** Any member of the workspace can merge, undo and mark, and all of it counts for everyone. Tokens, extensions, runners, AI runs and MCP clients can't, and get the same refusal whether or not a record exists.
+**Permissions.** Any member of the workspace can merge, undo and mark, and all of it counts for everyone. An extension's page has "Merge with…", but only the app draws and answers it. Tokens, extensions, runners, AI runs and MCP clients can't, and get the same refusal whether or not a record exists.
 
 **Encryption.** The server can't check that two encrypted records are of one kind or not archived; the app does. It stores the sealed record and the sealed Undo data only while both records are as the device read them. Tags and the mark for text from outside stay with the server. See the [privacy model](../../privacy-model.md).
 
