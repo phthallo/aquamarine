@@ -349,9 +349,8 @@ impl Step {
                         Some(value) => data.insert(old.0.clone(), value),
                         None => data.remove(&old.0),
                     };
-                    return seen && !data.contains_key(&old.0);
                 }
-                false
+                seen && !data.contains_key(&old.0)
             }
         }
     }
@@ -1181,6 +1180,10 @@ mod tests {
             assert!(!back.run(&mut record, saved, &lee, &same));
             assert_eq!(record["back_by"], json!(now));
         }
+        // A date again: the text doesn't fit, and that is said.
+        let mut soon = data(json!({ "back_by": "soon" }));
+        let date = books.restore("back_by_2", "2027-02-10").unwrap().unwrap();
+        assert!(date.run(&mut soon, "2027-01-09", &lee, &same));
     }
 
     #[test]
