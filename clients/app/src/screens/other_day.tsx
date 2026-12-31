@@ -5,7 +5,7 @@ import type { Nav } from "./shell";
 import type { CalendarEvent, Task } from "../types";
 import { fmtMinutes } from "../format";
 import { dayOf, instant } from "../zone";
-import { reuse } from "../calendar";
+import { reuse } from "../calendar_grid";
 import { buildTimeline, pastDay, type PastRow, type Row } from "../today_timeline";
 import { createOpenRow, dayTasks, defaultMinutes, keepRows, LEFT, PlainRow, QuietRow, unscheduledTasks, workWindow } from "./today_timeline";
 import { PastDay } from "./past_day";
