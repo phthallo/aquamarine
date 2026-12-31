@@ -119,8 +119,25 @@ fn quit<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
+// The tray icon panics without one of the libraries it loads (libappindicator-sys).
+#[cfg(target_os = "linux")]
+fn library_installed() -> bool {
+    [
+        c"libayatana-appindicator3.so.1",
+        c"libappindicator3.so.1",
+        c"libayatana-appindicator3.so",
+        c"libappindicator3.so",
+    ]
+    .iter()
+    .any(|name| !unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_LAZY) }.is_null())
+}
+
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     app.manage(QuitGate::default());
+    #[cfg(target_os = "linux")]
+    if !library_installed() {
+        return Ok(());
+    }
     let open = MenuItem::with_id(app, "open", "Open Aquamarine", true, None::<&str>)?;
     let search = MenuItem::with_id(app, "search", "Quick search", true, None::<&str>)?;
     let write = MenuItem::with_id(app, "write", "Write", true, None::<&str>)?;
