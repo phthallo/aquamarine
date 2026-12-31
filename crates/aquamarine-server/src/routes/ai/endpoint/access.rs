@@ -479,7 +479,12 @@ pub(super) async fn check(
                 }
             }
             let named = sent("project_id").map(|id| id.trim().parse() == Ok(project));
-            if named == Some(false) || (named.is_none() && ids.is_empty()) {
+            // A new task is in a project by naming it or a task above it, not by a blocker.
+            let placed = match name {
+                "tasks_create" => sent("parent_id").is_some(),
+                _ => !ids.is_empty(),
+            };
+            if named == Some(false) || (named.is_none() && !placed) {
                 return outside;
             }
             let closes = name == "tasks_complete" || tasks::closes(args.get("status"));

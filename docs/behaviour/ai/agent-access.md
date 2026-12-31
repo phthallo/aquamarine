@@ -29,7 +29,7 @@ Claude Code may read everything. It needs to fill in a rota, so it calls `access
 | Notes of a project | The project's own note as it was when the agent asked, and the pages under it. Not canvases, nor a note that a task links | `notes_list`, `notes_get`, `search` | `notes_create`, `notes_update`, `notes_append`, `notes_upsert`, `notes_replace_section` |
 | Calendar | All events | `events_list` | `events_create`, `events_update`, except of an event that stands for a task or an extension's record |
 
-- A task that is moved out of the project is out of reach at once, and one that a person moves in is within it. The agent can move none in or out.
+- A task that is moved out of the project is out of reach at once, and one that a person moves in is within it. The agent can move none in or out. A task that it adds names the project or a task in it.
 - A write can't name a person, a tag, a linked record, or a note or task outside the project. It can't change the repeat or the skipped days of an event that exists, as that deletes days.
 - Answers leave out the ids and links of what lies outside.
 - A task with a subtask in another project can't be finished with it.

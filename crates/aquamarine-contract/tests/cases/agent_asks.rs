@@ -225,6 +225,13 @@ fn tasks_only(env: &Env) -> Outcome {
             hides(name, &no, HIDDEN)?;
         }
     }
+    // One that only waits for a task of the project would be in none.
+    refused(&call(
+        &ws,
+        &token,
+        "tasks_create",
+        json!({ "title": "Nowhere", "blocked_by": [at.subtask] }),
+    )?)?;
     // Out of the project, or a link to what is outside it.
     let note = ws.create("/pages", json!({ "title": "Diary" }))?;
     for more in [
