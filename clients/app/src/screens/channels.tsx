@@ -783,7 +783,7 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
   const answerIt = async (q: Question, text: string) => {
     answers++;
     try {
-      if (q.state !== "waiting" || !await answerAbove(props.store, channels, q, { text })) return false;
+      if (q.state !== "waiting" || !await answerAbove(props.store, channels, input, q, { text })) return false;
       // What was typed meanwhile is a message.
       if (untrack(channels.answerTo(q)[0]).trim()) channels.moveWords(channels.answerTo(q), draft);
       return true;
