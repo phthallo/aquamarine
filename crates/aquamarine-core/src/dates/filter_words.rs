@@ -180,16 +180,41 @@ const AGAINST: &[&str] = &[
     "false",
     "beyond",
     "past",
+    "didnt",
+    "shouldnt",
+    "aint",
+    "w/o",
+    "sans",
+    "hiding",
+    "skipping",
+    "ignoring",
+    "omitting",
+    "removing",
+    "out",
+    "outside",
+    "instead",
+    "unlike",
+    "opposite",
+    "below",
+    "under",
+    "above",
+    "over",
     "!",
     "!=",
     "≠",
 ];
+/// "Garden not shown" turns round "garden".
+const SHOWN: &[&str] = &["shown", "included", "listed", "visible", "wanted", "needed"];
 const LEADS: &[&str] = &[
     "by", "before", "until", "till", "after", "since", "from", "between",
 ];
 const TO: &[&str] = &["to", "until", "till", "through", "-", "–"];
 const PRIORITY: &[&str] = &["priority", "prio", "pri"];
 const CONTAINS: &[&str] = &["about", "containing", "contains", "mentioning", "matching"];
+
+fn turns(word: &str) -> bool {
+    AGAINST.contains(&word) || word.ends_with("n't")
+}
 
 fn status(word: &str) -> Option<&'static str> {
     Some(match word {
@@ -255,6 +280,11 @@ fn alike(first: &What, next: &What) -> bool {
         (What::Days(..), What::Days(..)) => true,
         _ => named(first) && named(next),
     }
+}
+
+/// Whether `what` narrows the list, unlike "show", "all" or "tasks".
+fn narrows(what: &What) -> bool {
+    matches!(what, What::Set(..) | What::Choice(..) | What::Days(..))
 }
 
 struct Unit {
@@ -390,8 +420,7 @@ impl<'n> Reader<'n> {
             let (len, what) = self.unit(at, source);
             if what == What::Unread
                 && self.turns_back(at, len)
-                && let Some(before) =
-                    (out.iter_mut()).rfind(|u| !matches!(u.what, What::Filler | What::Source(_)))
+                && let Some(before) = (out.iter_mut()).rfind(|u| narrows(&u.what))
             {
                 before.what = What::Unread;
             }
@@ -409,7 +438,10 @@ impl<'n> Reader<'n> {
     fn turns_back(&self, at: usize, len: usize) -> bool {
         let last = at + len == self.words.len();
         self.is(at, &["excluded", "omitted", "hidden", "ignored", "skipped"])
-            || (last && (at..at + len).all(|i| self.is(i, AGAINST) || self.is(i, FILLER)))
+            || (last
+                && turns(self.word(at))
+                && (at..at + len)
+                    .all(|i| turns(self.word(i)) || self.is(i, FILLER) || self.is(i, SHOWN)))
     }
 
     /// What the words from `at` on are, and how many.
@@ -434,7 +466,7 @@ impl<'n> Reader<'n> {
         if tasks && let Some(found) = self.task_part(at, source) {
             return Some(found);
         }
-        if self.is(at, AGAINST) || (word.starts_with('!') && word.len() > 1) || self.is(at, LEADS) {
+        if turns(word) || (word.starts_with('!') && word.len() > 1) || self.is(at, LEADS) {
             return Some((self.against(at, source), What::Unread));
         }
         let what = match word {
@@ -451,14 +483,15 @@ impl<'n> Reader<'n> {
 
     /// How many words a word that turns round what follows takes with it.
     fn against(&self, at: usize, source: Option<Source>) -> usize {
-        if self.word(at).starts_with('!') && self.word(at).len() > 1 && !self.is(at, AGAINST) {
+        if self.word(at).starts_with('!') && self.word(at).len() > 1 && !turns(self.word(at)) {
             return 1;
         }
         let mut end = at + 1;
-        while self.is(end, AGAINST)
+        while turns(self.word(end))
             || self.is(end, LEADS)
             || self.word(end) == "due"
             || (self.is(end, FILLER) && self.name(end, source).is_none())
+            || self.is(end, VERBS)
         {
             end += 1;
         }
@@ -477,7 +510,7 @@ impl<'n> Reader<'n> {
                 Some(_) => break,
             }
             end += joined + len;
-            if what != What::Unread {
+            if narrows(&what) {
                 first = Some(what);
             }
         }
@@ -504,7 +537,8 @@ impl<'n> Reader<'n> {
                 return Some((end - at, What::Set("status", turned(status).into())));
             }
         }
-        if let Some(status) = status(word) {
+        let left_out = word == "left" && self.is(at + 1, &["out"]);
+        if let Some(status) = status(word).filter(|_| !left_out) {
             return Some((1, What::Set("status", status.into())));
         }
         if self.is(at, &["any", "all"]) && self.word(at + 1) == "status" {
@@ -940,6 +974,22 @@ mod tests {
             ("done: no", "tasks status=open | done: no"),
             ("!done", "tasks status=open | !done"),
             ("garden excluded", "tasks status=open | garden excluded"),
+            (
+                "don't show done tasks",
+                "tasks status=open | don't show done",
+            ),
+            (
+                "not my done tasks, today",
+                "tasks status=open when=today | not my done",
+            ),
+            ("not all done", "tasks status=open | not all done"),
+            ("I didn't get done", "tasks status=open | didn't get done"),
+            ("hiding done", "tasks status=open | hiding done"),
+            ("done left out", "tasks status=open | done left out"),
+            (
+                "garden tasks not shown",
+                "tasks status=open | garden | not shown",
+            ),
             ("low priority", "tasks status=open | low priority"),
             ("low priority and up", "tasks priority=1 status=open"),
             (
