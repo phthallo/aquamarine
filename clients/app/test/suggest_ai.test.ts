@@ -12,7 +12,8 @@ import { maskText } from "../src/suggestions";
 import { updateProposal } from "../src/screens/suggest_records";
 import { AiSuggester, CHECK_PAUSE_MS, PAUSE_MS, SENTENCE_PAUSE_MS } from "../src/ai_suggest";
 import { ApiError } from "../src/api";
-import { answerStore, type AnswerStore } from "../src/ai_answers";
+import type { AnswerStore } from "../src/ai_answers";
+import { answerStore } from "../src/answer_store";
 import type { AiCandidate, AiSuggestion, AiSuggestionRequest } from "../src/types";
 import type { Block } from "../src/suggestions";
 
