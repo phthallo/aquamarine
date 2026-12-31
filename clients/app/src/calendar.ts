@@ -43,7 +43,7 @@ export function reuse<T>(before: T[] | undefined, next: T[]): T[] {
 }
 
 export const HOUR_HEIGHT = 48;
-export const MIN_BLOCK_HEIGHT = 18;
+const MIN_BLOCK_HEIGHT = 18;
 // Below this a block has room for one line, so title and time sit side by side.
 const TWO_LINE_HEIGHT = 32;
 
