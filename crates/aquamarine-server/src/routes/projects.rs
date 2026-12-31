@@ -62,7 +62,7 @@ pub(crate) struct Stored {
     pub(crate) page_id: Option<Uuid>,
     position: i32,
     pub(crate) archived_at: Option<NaiveDateTime>,
-    updated_at: NaiveDateTime,
+    pub(crate) updated_at: NaiveDateTime,
 }
 
 impl Stored {

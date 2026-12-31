@@ -1,12 +1,14 @@
 //! `/merges`: two records that are one person, organisation, place or
 //! project, merged and separated again. The one merged is hidden and stays
-//! whole; the kept one gets what it lacked (`identity::merged` in
-//! aquamarine-core). A merge locks as every other write does: the tasks, then
-//! the records, each by id, then the change log.
+//! whole; the kept one gets what it lacked (`identity::merged_with` in
+//! aquamarine-core). Of end-to-end encrypted records, the app does that by the
+//! same rules and sends the result sealed: see [`Sealed`]. A merge locks as
+//! every other write does: the tasks, then the records, each by id, then the
+//! change log.
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aquamarine_core::identity::{self, Merges, Record as Compared};
+use aquamarine_core::identity::{self, Merges, Record as Compared, merged_with, undo_of};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
@@ -15,18 +17,18 @@ use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::extension_encryptions::parse_millis;
 use super::extension_records::{self as records, Records};
-use super::extensions::{self, CORE, Install};
+use super::extensions::{self, Install};
 use super::projects;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::{self, Changes, EXTENSION_RECORD};
 use crate::params::{self, Params};
 use crate::webhooks::Events;
-use crate::{ApiError, AppState, tags, time};
+use crate::{ApiError, AppState, at_rest, tags, time};
 
 pub struct MergesController;
 
@@ -40,6 +42,7 @@ impl Controller for MergesController {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/merges", get(index).post(merge))
+        .route("/merges/{id}", get(show))
         .route("/merges/{id}/undo", post(undo))
         .route("/merges/pairs", put(pair))
 }
@@ -70,8 +73,8 @@ const COLLECTIONS: [(&str, &str); 2] = [("people", "people"), ("entities", "enti
 /// can join the old project after its tasks were locked.
 pub(super) const TRIES: usize = 3;
 
-const COLUMNS: &str = "id, record_type, from_id, into_id, data, task_ids, left_fields, \
-    created_at, undone_at";
+const COLUMNS: &str = "id, record_type, from_id, into_id, data, ciphertext, key_version, \
+    task_ids, left_fields, created_at, undone_at";
 
 #[derive(sqlx::FromRow)]
 struct Merge {
@@ -80,6 +83,8 @@ struct Merge {
     from_id: Uuid,
     into_id: Uuid,
     data: Option<String>,
+    ciphertext: Option<String>,
+    key_version: Option<i32>,
     task_ids: Vec<Uuid>,
     left_fields: Vec<String>,
     created_at: NaiveDateTime,
@@ -369,9 +374,8 @@ impl Two {
         Ok(Self { record_type, ids })
     }
 
-    /// The collection that both records are in, or none for projects. Both
-    /// it and the workspace's notes must be plain, and stay so until the
-    /// transaction ends.
+    /// The collection that both records are in, or none for projects. Its key
+    /// stays the same until the transaction ends.
     async fn place(
         &self,
         conn: &mut PgConnection,
@@ -398,29 +402,18 @@ impl Two {
             }
             place = Some(first);
         }
-        // A move of the collection to a new key locks this before the records.
-        let sealed: Vec<(String, Value)> = sqlx::query_as(
-            "SELECT extension_id, encrypted_collections FROM extension_installs \
-             WHERE account_id = $1 AND extension_id = ANY($2) ORDER BY id FOR SHARE",
-        )
-        .bind(account)
-        .bind(vec![CORE, place.as_ref().map_or(CORE, |(id, _)| id)])
-        .fetch_all(&mut *conn)
-        .await?;
-        for (extension, collections) in &sealed {
-            let mut versions = collections.as_object().into_iter().flatten();
-            let own = place.as_ref().map(|(_, collection)| collection);
-            if versions.any(|(name, version)| {
-                !version.is_null() && (extension == CORE || Some(name) == own)
-            }) {
-                return Err(ApiError::unprocessable(
-                    "Records can't be merged or separated yet where data is end-to-end encrypted.",
-                ));
-            }
-        }
         let Some((extension, collection)) = place else {
             return Ok(None);
         };
+        // A move of the collection to a new key locks this before the records.
+        sqlx::query(
+            "SELECT 1 FROM extension_installs WHERE account_id = $1 AND extension_id = $2 \
+             FOR SHARE",
+        )
+        .bind(account)
+        .bind(&extension)
+        .execute(&mut *conn)
+        .await?;
         let install = extensions::find(conn, account, &extension)
             .await?
             .filter(|install| install.collection(&collection))
@@ -433,10 +426,85 @@ fn two_kinds() -> ApiError {
     ApiError::unprocessable("Only two records of one kind can be merged.")
 }
 
+/// What a device sends of two records that only it can open: the kept record as
+/// the merge or its Undo leaves it, and what Undo of each merge named by its id
+/// needs. No name or value is in it that the server can read.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Sealed {
+    record: Option<Ciphertext>,
+    undo: Vec<Ciphertext>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Ciphertext {
+    #[serde(default)]
+    id: Uuid,
+    ciphertext: String,
+    key_version: i64,
+}
+
+/// What the app read before it asked: each record's `updated_at`, by its id.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Asked {
+    read_at: HashMap<Uuid, String>,
+    /// Fields that the kept record gets of the other one (`merged_with`).
+    take: Vec<String>,
+    #[serde(flatten)]
+    sealed: Sealed,
+}
+
+impl Asked {
+    /// Refuses when a record changed since the app read it. What a device
+    /// sealed holds only for the records it read, so it must say of each.
+    fn unchanged(&self, sides: &[&Side], sealed: bool) -> Result<(), ApiError> {
+        for side in sides {
+            match self.read_at.get(&side.id) {
+                Some(at) if parse_millis(at) == Some(millis(side.updated_at)) => {}
+                None if !sealed => {}
+                _ => {
+                    return Err(ApiError::new(
+                        StatusCode::CONFLICT,
+                        "One of these records changed since your device read it. Read both again and retry.",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn millis(at: NaiveDateTime) -> i64 {
+    at.and_utc().timestamp_millis()
+}
+
+/// The collection of `place` when it is end-to-end encrypted.
+fn sealed_place(place: &Place) -> Option<&Records> {
+    place
+        .as_ref()
+        .filter(|records| records.install.encrypted(&records.collection))
+}
+
+/// What the device sealed for the merge `id`, once it is checked.
+fn sealed_undo<'a>(
+    records: &Records,
+    sealed: &'a Sealed,
+    id: Uuid,
+) -> Result<&'a Ciphertext, ApiError> {
+    let sent = sealed.undo.iter().find(|sent| sent.id == id);
+    let sent = sent.ok_or_else(params::bad_request)?;
+    match records::ciphertext_problems(records, &sent.ciphertext, sent.key_version) {
+        Some(problem) => Err(params::invalid(&[problem])),
+        None => Ok(sent),
+    }
+}
+
 /// A record of a merge, locked.
 struct Side {
     id: Uuid,
-    /// The fields that a merge reads and writes.
+    updated_at: NaiveDateTime,
+    /// The fields that a merge reads and writes; null for a sealed record.
     data: Value,
     /// By id: a new name for a tag is no edit of the record.
     tags: Vec<Uuid>,
@@ -475,6 +543,7 @@ async fn read(
         let project = projects::find(conn, account, &id.to_string()).await?;
         return Ok(Side {
             id,
+            updated_at: project.updated_at,
             data: json!({
                 "name": project.name,
                 "keyword": project.keyword,
@@ -488,7 +557,10 @@ async fn read(
         });
     };
     let record = records::find(conn, records, Some(&id.to_string())).await?;
-    let data = record.payload(records)?;
+    let data = match sealed_place(place) {
+        Some(_) => Value::Null,
+        None => record.payload(records)?,
+    };
     let tags = sqlx::query_scalar(
         "SELECT tag_id FROM taggings WHERE taggable_type = $1 AND taggable_id = $2 \
          ORDER BY created_at, id",
@@ -499,6 +571,7 @@ async fn read(
     .await?;
     Ok(Side {
         id,
+        updated_at: record.updated_at,
         archived: data["archived"] == true,
         data,
         untrusted: record.untrusted,
@@ -507,15 +580,17 @@ async fn read(
     })
 }
 
-/// Saves `side` with the fields of `changed`, of which a null one goes, and
-/// `tags`. Its `updated_at` moves in any case, so that the AI's Undo of an
-/// earlier change sees that the record isn't as that change left it.
+/// Saves `side` with the fields of `changed`, of which a null one goes, or as
+/// the device `sealed` it, and `tags`. Its `updated_at` moves in any case, so
+/// that the AI's Undo of an earlier change sees that the record isn't as that
+/// change left it.
 async fn write(
     conn: &mut PgConnection,
     changes: &mut Changes,
     place: &Place,
     side: &Side,
     changed: Map<String, Value>,
+    sealed: &Sealed,
     tags: Option<Vec<Uuid>>,
 ) -> Result<(), ApiError> {
     if let Some(before) = &side.project {
@@ -523,6 +598,7 @@ async fn write(
         for (field, value) in changed {
             let text = value.as_str().map(String::from);
             match field.as_str() {
+                "name" => project.name = text,
                 "keyword" => project.keyword = text,
                 "page_id" => project.page_id = text.and_then(|id| Uuid::parse_str(&id).ok()),
                 _ => project.other_names = strings(&value),
@@ -550,6 +626,21 @@ async fn write(
             &tags,
         )
         .await?;
+    }
+    if sealed_place(place).is_some() {
+        let sent = sealed.record.as_ref().ok_or_else(params::bad_request)?;
+        let record = records::find(conn, records, Some(&side.id.to_string())).await?;
+        records::save_sealed(
+            conn,
+            records,
+            changes,
+            record,
+            &sent.ciphertext,
+            sent.key_version,
+            None,
+        )
+        .await?;
+        return Ok(());
     }
     records::replace(conn, records, changes, side.id, &Value::Object(data)).await?;
     Ok(())
@@ -594,15 +685,6 @@ fn check(place: &Place, into: &Side, changed: &Map<String, Value>) -> Result<(),
         }
     }
     Ok(())
-}
-
-fn hash(value: &Value) -> String {
-    format!("{:x}", Sha256::digest(value.to_string()))
-}
-
-/// What Undo needs of one changed field.
-fn kept(before: &Value, after: &Value) -> Value {
-    json!({ "before": before, "after": hash(after) })
 }
 
 fn sorted(tags: &[Uuid]) -> Value {
@@ -670,57 +752,42 @@ async fn lock_tasks(
     Ok(())
 }
 
-/// What Undo needs of `merge`.
-fn undo_of(state: &AppState, merge: &Merge) -> Result<Value, ApiError> {
-    merge
-        .data
-        .as_deref()
-        .and_then(|data| state.at_rest.decrypt(data).ok())
-        .and_then(|clear| serde_json::from_str(&clear).ok())
-        .ok_or_else(ApiError::internal)
+/// What Undo needs of `merge`, of which a device has the fields of a sealed one.
+/// Earlier, turning encryption on deleted it.
+pub(super) fn kept_undo(at_rest: &at_rest::Key, data: Option<&str>) -> Result<Value, ApiError> {
+    let data = data.ok_or_else(|| {
+        ApiError::unprocessable("What Undo needs was deleted when these records were encrypted.")
+    })?;
+    let clear = at_rest.decrypt(data).map_err(|_| ApiError::internal())?;
+    serde_json::from_str(&clear).map_err(|_| ApiError::internal())
 }
 
-/// A merge into the same record, made after the one that is undone.
-struct Later {
+/// Keeps what Undo of the merge `id` needs of the records' fields as a device
+/// sealed it: the server is left with the tags and the mark for outside text.
+pub(super) async fn seal_undo(
+    conn: &mut PgConnection,
+    at_rest: &at_rest::Key,
     id: Uuid,
-    undo: Value,
-    from: Side,
-}
-
-/// The value of one field, or of the tags, without the merge that has `was` in
-/// its Undo: the value from before it with what each of `later` gives, by
-/// `join`. `part` finds the field in a later merge's Undo, which then says what
-/// that merge changes without this one. None when the field was edited since:
-/// a value isn't the one that the merge before left.
-fn without(
-    was: &Value,
-    now: &Value,
-    later: &mut [Later],
-    part: impl Fn(&mut Value) -> &mut Value,
-    join: impl Fn(&Value, &Side) -> Option<Value>,
-) -> Option<Value> {
-    let mut left = &was["after"];
-    for merge in later.iter_mut() {
-        let own = &*part(&mut merge.undo);
-        if !own.is_null() {
-            if *left != hash(&own["before"]) {
-                return None;
-            }
-            left = &own["after"];
-        }
-    }
-    if *left != hash(now) {
-        return None;
-    }
-    let mut value = was["before"].clone();
-    for merge in later {
-        let joined = join(&value, &merge.from);
-        *part(&mut merge.undo) = joined
-            .as_ref()
-            .map_or(Value::Null, |after| kept(&value, after));
-        value = joined.unwrap_or(value);
-    }
-    Some(value)
+    ciphertext: &str,
+    key_version: i32,
+) -> Result<(), ApiError> {
+    let data: Option<String> = sqlx::query_scalar("SELECT data FROM record_merges WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let mut undo = kept_undo(at_rest, data.as_deref())?;
+    undo["fields"] = json!({});
+    undo["take"] = json!([]);
+    sqlx::query(
+        "UPDATE record_merges SET data = $2, ciphertext = $3, key_version = $4 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(at_rest.encrypt(&undo.to_string()))
+    .bind(ciphertext)
+    .bind(key_version)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// What a transaction leaves to answer and to send.
@@ -738,8 +805,8 @@ async fn commit(
 }
 
 enum Step {
-    Merge(Two),
-    Undo(Uuid),
+    Merge(Two, Asked),
+    Undo(Uuid, Asked),
 }
 
 /// Runs `step`, again when it ends in a deadlock.
@@ -751,8 +818,8 @@ async fn answer(
     let mut tries = 1;
     let (status, merge, events) = loop {
         let done = match &step {
-            Step::Merge(two) => merge_once(ctx, state, two).await,
-            Step::Undo(id) => undo_once(ctx, state, *id).await,
+            Step::Merge(two, asked) => merge_once(ctx, state, two, asked).await,
+            Step::Undo(id, asked) => undo_once(ctx, state, *id, asked).await,
         };
         match done {
             Err(error) if error.deadlock() && tries < TRIES => tries += 1,
@@ -767,7 +834,8 @@ async fn answer(
 }
 
 /// `GET /merges`: the merges that stand and the pairs that are not the same,
-/// of the projects and the extensions that are installed.
+/// of the projects and the extensions that are installed. `todoist` has the
+/// projects with a task that is also in Todoist, which moves there too.
 async fn index(
     ctx: Ctx<MergesController>,
     State(state): State<AppState>,
@@ -796,15 +864,78 @@ async fn index(
     .bind(ctx.account.id)
     .fetch_all(&state.pool)
     .await?;
+    let todoist: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT t.project_id FROM sync_links l \
+         JOIN connections c ON c.id = l.connection_id AND c.provider = 'todoist' \
+         JOIN tasks t ON t.id = l.record_id AND t.account_id = $1 \
+         WHERE c.account_id = $1 AND l.record_type = 'Task' AND t.project_id IS NOT NULL",
+    )
+    .bind(ctx.account.id)
+    .fetch_all(&state.pool)
+    .await?;
     let merges: Vec<Value> = merges.iter().map(|merge| merge.json(ctx.zone)).collect();
     let pairs: Vec<Value> = pairs
         .iter()
         .map(|(kind, low, high)| json!({ "record_type": kind, "ids": [low, high] }))
         .collect();
-    Ok(Json(json!({ "merges": merges, "pairs": pairs })))
+    Ok(Json(
+        json!({ "merges": merges, "pairs": pairs, "todoist": todoist }),
+    ))
+}
+
+/// `GET /merges/:id`: a merge that stands, with those made later into the same
+/// record (`later`), each with the `ciphertext` of its Undo. A device needs
+/// them to undo a merge of end-to-end encrypted records.
+async fn show(
+    ctx: Ctx<MergesController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    own(&ctx)?;
+    let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    let mut conn = state.pool.acquire().await?;
+    let merge: Merge = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM record_merges WHERE account_id = $1 AND id = $2 \
+         AND undone_at IS NULL"
+    ))
+    .bind(ctx.account.id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let with_undo = |merge: &Merge| {
+        let mut json = merge.json(ctx.zone);
+        json["ciphertext"] = json!(merge.ciphertext);
+        json["key_version"] = json!(merge.key_version);
+        json
+    };
+    let mut json = with_undo(&merge);
+    let later = later(&mut conn, &merge).await?;
+    json["later"] = later.iter().map(with_undo).collect();
+    Ok(Json(json))
+}
+
+/// The merges into the record that `merge` kept that were made after it and
+/// stand, the oldest first.
+async fn later(conn: &mut PgConnection, merge: &Merge) -> Result<Vec<Merge>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM record_merges \
+         WHERE account_id = (SELECT account_id FROM record_merges WHERE id = $1) \
+         AND record_type = $2 AND into_id = $3 AND undone_at IS NULL AND created_at > $4 \
+         ORDER BY created_at"
+    ))
+    .bind(merge.id)
+    .bind(&merge.record_type)
+    .bind(merge.into_id)
+    .bind(merge.created_at)
+    .fetch_all(conn)
+    .await
 }
 
 /// `POST /merges`: merges `from` into `into`, two records of `record_type`.
+/// `read_at` and `take` are those of [`Asked`]. Of two sealed records the kept
+/// one comes as `record`, and what Undo needs in `undo`, under the id that the
+/// merge then has.
 /// Two that are merged already, either way round, answer that merge with 200.
 async fn merge(
     ctx: Ctx<MergesController>,
@@ -817,18 +948,30 @@ async fn merge(
         &params.text("from"),
         &params.text("into"),
     )?;
-    answer(&ctx, &state, Step::Merge(two)).await
+    answer(&ctx, &state, Step::Merge(two, params.parse()?)).await
 }
 
 async fn merge_once(
     ctx: &Ctx<MergesController>,
     state: &AppState,
     two: &Two,
+    asked: &Asked,
 ) -> Result<Done, ApiError> {
     let account = ctx.account.id;
     let (record_type, [from, into]) = (two.record_type, two.ids);
     let mut tx = state.pool.begin().await?;
     let place = records_of(ctx, state, two.place(&mut tx, account).await?);
+    let sealed = match sealed_place(&place) {
+        Some(records) => {
+            let id = asked
+                .sealed
+                .undo
+                .first()
+                .map_or(Uuid::nil(), |undo| undo.id);
+            Some(sealed_undo(records, &asked.sealed, id)?)
+        }
+        None => None,
+    };
     if place.is_none() {
         lock_tasks(&mut tx, account, from, None).await?;
     }
@@ -853,6 +996,7 @@ async fn merge_once(
     }
     let from = read(&mut tx, account, &place, from).await?;
     let into = read(&mut tx, account, &place, into).await?;
+    asked.unchanged(&[&from, &into], sealed.is_some())?;
     if from.archived || into.archived {
         return Err(ApiError::unprocessable(
             "An archived record can't be merged. Restore it first.",
@@ -863,22 +1007,23 @@ async fn merge_once(
     }
 
     let kept_id = into.id.to_string();
-    let changed = identity::merged(
-        &from.data,
-        Compared {
-            id: &kept_id,
-            data: &into.data,
-        },
-    );
-    check(&place, &into, &changed)?;
-    let mut undo = json!({ "untrusted": into.untrusted, "fields": {} });
-    for (field, value) in &changed {
-        undo["fields"][field] = kept(&into.data[field], value);
+    let compared = Compared {
+        id: &kept_id,
+        data: &into.data,
+    };
+    let changed = merged_with(&from.data, compared, &asked.take);
+    if sealed.is_none() {
+        check(&place, &into, &changed)?;
+    }
+    let mut undo = identity::undo_data(&into.data, &changed, &asked.take);
+    undo["untrusted"] = json!(into.untrusted);
+    if sealed.is_some() {
+        undo["take"] = json!([]);
     }
     let tags = joined(&into.tags, &from.tags);
     let retagged = tags.len() > into.tags.len();
     if retagged {
-        undo["tags"] = kept(&sorted(&into.tags), &sorted(&tags));
+        undo["tags"] = undo_of(&sorted(&into.tags), &sorted(&tags));
     }
 
     let mut changes = Changes::new(account);
@@ -892,6 +1037,7 @@ async fn merge_once(
         &place,
         &into,
         changed,
+        &asked.sealed,
         retagged.then_some(tags),
     )
     .await?;
@@ -901,9 +1047,11 @@ async fn merge_once(
     // Undo finds the later merges by their time, and a clock can be set back.
     let made: Merge = sqlx::query_as(&format!(
         "INSERT INTO record_merges (account_id, record_type, from_id, into_id, data, task_ids, \
-         created_at) VALUES ($1, $2, $3, $4, $5, $6, GREATEST($7, (SELECT max(created_at) \
+         created_at, id, ciphertext, key_version) \
+         VALUES ($1, $2, $3, $4, $5, $6, GREATEST($7, (SELECT max(created_at) \
            + interval '1 microsecond' FROM record_merges \
-           WHERE account_id = $1 AND record_type = $2 AND into_id = $4))) RETURNING {COLUMNS}"
+           WHERE account_id = $1 AND record_type = $2 AND into_id = $4)), $8, $9, $10) \
+         ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
     ))
     .bind(account)
     .bind(record_type)
@@ -912,8 +1060,12 @@ async fn merge_once(
     .bind(state.at_rest.encrypt(&undo.to_string()))
     .bind(&tasks)
     .bind(time::now())
-    .fetch_one(&mut *tx)
-    .await?;
+    .bind(sealed.map_or_else(Uuid::new_v4, |undo| undo.id))
+    .bind(sealed.map(|undo| &undo.ciphertext))
+    .bind(sealed.map(|undo| i32::try_from(undo.key_version).unwrap_or(0)))
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(params::bad_request)?;
     set_apart(&mut tx, account, two, false).await?;
     changes.updated(record_type, from.id);
     changes.changed_fields(record_type, from.id, &["merged_into"]);
@@ -924,21 +1076,25 @@ async fn merge_once(
 /// each field that nobody edited since the merge gets the value that it would
 /// have without it; `left` names the others. The tasks that moved and are still
 /// in the kept project go back. The two then count as not the same. A repeat
-/// answers as the first one did.
+/// answers as the first one did. Of a sealed record, the device sends `record`
+/// without the merge and the `undo` of each later one, and knows itself which
+/// fields it left.
 async fn undo(
     ctx: Ctx<MergesController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     own(&ctx)?;
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
-    answer(&ctx, &state, Step::Undo(id)).await
+    answer(&ctx, &state, Step::Undo(id, params.parse()?)).await
 }
 
 async fn undo_once(
     ctx: &Ctx<MergesController>,
     state: &AppState,
     id: Uuid,
+    asked: &Asked,
 ) -> Result<Done, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
@@ -980,75 +1136,59 @@ async fn undo_once(
             }),
         ));
     }
-    let undo = undo_of(state, &merge)?;
+    let undo = kept_undo(&state.at_rest, merge.data.as_deref())?;
     let side = read(&mut tx, account, &place, into).await?;
-    let standing: Vec<Merge> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM record_merges WHERE account_id = $1 AND record_type = $2 \
-         AND into_id = $3 AND undone_at IS NULL AND created_at > $4 ORDER BY created_at"
-    ))
-    .bind(account)
-    .bind(record_type)
-    .bind(into)
-    .bind(merge.created_at)
-    .fetch_all(&mut *tx)
-    .await?;
+    let sealed = sealed_place(&place);
+    asked.unchanged(&[&side], sealed.is_some())?;
+    let standing = later(&mut tx, &merge).await?;
     let outside = place.is_some() && read(&mut tx, account, &place, from).await?.untrusted;
     let mut later = Vec::new();
+    let mut tagged = Vec::new();
     for merge in &standing {
-        later.push(Later {
-            id: merge.id,
-            undo: undo_of(state, merge)?,
-            from: read(&mut tx, account, &place, merge.from_id).await?,
+        let from = read(&mut tx, account, &place, merge.from_id).await?;
+        tagged.push(from.tags);
+        later.push(identity::Later {
+            undo: kept_undo(&state.at_rest, merge.data.as_deref())?,
+            from: from.data,
         });
     }
     let kept_id = into.to_string();
-    let mut left = Vec::new();
-    let mut back = Map::new();
-    for (field, was) in undo["fields"].as_object().into_iter().flatten() {
-        if was.is_null() {
-            continue;
-        }
-        let join = |value: &Value, from: &Side| {
-            let data = json!({ "name": side.data["name"], field: value });
-            let into = Compared {
-                id: &kept_id,
-                data: &data,
-            };
-            identity::merged(&json!({ field: from.data[field] }), into).remove(field)
-        };
-        let now = &side.data[field];
-        match without(
-            was,
-            now,
-            &mut later,
-            |undo| &mut undo["fields"][field],
-            join,
-        ) {
-            Some(value) => {
-                back.insert(field.clone(), value);
-            }
-            None => left.push(field.clone()),
-        }
-    }
+    let compared = Compared {
+        id: &kept_id,
+        data: &side.data,
+    };
+    let (back, mut left) = identity::undone(&undo, compared, &mut later);
     let was = &undo["tags"];
     let mut tags = None;
     if !was.is_null() {
-        let join = |value: &Value, from: &Side| {
-            let tags = sorted(&joined(&ids(value), &from.tags));
+        let join = |value: &Value, at: usize| {
+            let tags = sorted(&joined(&ids(value), &tagged[at]));
             (tags != *value).then_some(tags)
         };
         let now = sorted(&side.tags);
-        match without(was, &now, &mut later, |undo| &mut undo["tags"], join) {
+        let mut parts: Vec<&mut Value> = later
+            .iter_mut()
+            .map(|merge| &mut merge.undo["tags"])
+            .collect();
+        match identity::without(was, &now, &mut parts, join) {
             Some(value) => tags = Some(ids(&value)),
             None => left.push("tags".into()),
         }
     }
-    for merge in &later {
-        sqlx::query("UPDATE record_merges SET data = $2 WHERE id = $1")
-            .bind(merge.id)
-            .bind(state.at_rest.encrypt(&merge.undo.to_string()))
-            .execute(&mut *tx)
-            .await?;
+    for (merge, later) in standing.iter().zip(&later) {
+        let sent = match sealed {
+            Some(records) => Some(sealed_undo(records, &asked.sealed, merge.id)?),
+            None => None,
+        };
+        sqlx::query(
+            "UPDATE record_merges SET data = $2, ciphertext = $3, key_version = $4 WHERE id = $1",
+        )
+        .bind(merge.id)
+        .bind(state.at_rest.encrypt(&later.undo.to_string()))
+        .bind(sent.map(|undo| &undo.ciphertext))
+        .bind(sent.map(|undo| i32::try_from(undo.key_version).unwrap_or(0)))
+        .execute(&mut *tx)
+        .await?;
     }
 
     let mut changes = Changes::new(account);
@@ -1074,10 +1214,19 @@ async fn undo_once(
             left.push("tasks".into());
         }
     }
-    write(&mut tx, &mut changes, &place, &side, back, tags).await?;
+    write(
+        &mut tx,
+        &mut changes,
+        &place,
+        &side,
+        back,
+        &asked.sealed,
+        tags,
+    )
+    .await?;
     let undone: Merge = sqlx::query_as(&format!(
-        "UPDATE record_merges SET undone_at = $2, left_fields = $3, data = NULL WHERE id = $1 \
-         RETURNING {COLUMNS}"
+        "UPDATE record_merges SET undone_at = $2, left_fields = $3, data = NULL, \
+         ciphertext = NULL, key_version = NULL WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(id)
     .bind(time::now())

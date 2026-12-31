@@ -1,10 +1,12 @@
 //! What the client (`clients/app/src/wasm_runs.ts`) needs for an AI run that
 //! it drives itself where notes are end-to-end encrypted. Its own module, so
 //! that no start of the app loads it. It also reads the action items of an
-//! event's meeting notes (`clients/app/src/action_items.ts`). Values are JSON;
-//! input that can't be read finds nothing.
+//! event's meeting notes (`clients/app/src/action_items.ts`), and merges two
+//! records (`clients/app/src/merging.ts`). Values are JSON; input that can't be
+//! read finds nothing.
 use aquamarine_core::browser_task::{self, driver::Driver, results, turn};
 use aquamarine_core::dates::DateOrder;
+use aquamarine_core::identity::{self, Later, Merges, Record, Shared, Why};
 use aquamarine_core::meetings::{self, Made};
 use aquamarine_core::note_agents::{in_place, passes};
 use aquamarine_core::people;
@@ -142,4 +144,94 @@ pub fn ask_changed(
 #[wasm_bindgen]
 pub fn note_insert_after(body: &str, after: &str, text: &str) -> Result<String, JsError> {
     in_place::insert_after(body, after, text).map_err(JsError::new)
+}
+
+// Two records that are one person, organisation, place or project (merges.ts
+// and same_person.ts), by the rules that the server applies to plain ones.
+
+fn read(json: &str) -> Value {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
+/// `identity::merged_with`: what `into` gets of `from`, and what Undo needs.
+/// `over` names a list that would be longer than `most` lets it.
+#[wasm_bindgen]
+pub fn merge_records(from: &str, into: &str, id: &str, take: &str, most: &str) -> String {
+    let (from, data, most) = (read(from), read(into), read(most));
+    let take: Vec<String> = serde_json::from_str(take).unwrap_or_default();
+    let changed = identity::merged_with(&from, Record { id, data: &data }, &take);
+    let over = changed
+        .iter()
+        .find(|(field, value)| identity::over(field, value, &most));
+    json!({
+        "undo": identity::undo_data(&data, &changed, &take),
+        "over": over.map(|(field, _)| field),
+        "changed": changed,
+    })
+    .to_string()
+}
+
+/// `identity::undone`: `later` is an array of `{ undo, from }`, and the answer
+/// has the `undo` of each without this merge.
+#[wasm_bindgen]
+pub fn undo_merge(undo: &str, into: &str, id: &str, later: &str) -> String {
+    let data = read(into);
+    let part = |merge: &Value| Later {
+        undo: merge["undo"].clone(),
+        from: merge["from"].clone(),
+    };
+    let later = read(later);
+    let mut later: Vec<Later> = later.as_array().into_iter().flatten().map(part).collect();
+    let (back, left) = identity::undone(&read(undo), Record { id, data: &data }, &mut later);
+    let later: Vec<Value> = later.into_iter().map(|merge| merge.undo).collect();
+    json!({ "back": back, "left": left, "later": later }).to_string()
+}
+
+/// `identity::folded`.
+#[wasm_bindgen]
+pub fn fold_change(sent: &str, into: &str, id: &str, most: &str) -> String {
+    let data = read(into);
+    let (changed, left) = identity::folded(&read(sent), Record { id, data: &data }, &read(most));
+    json!({ "changed": changed, "left": left }).to_string()
+}
+
+/// `identity::pairs`: `records` is an array of `[id, data]`, `elsewhere` one of
+/// data and `apart` one of `[id, id]`.
+#[wasm_bindgen]
+pub fn same_pairs(records: &str, elsewhere: &str, apart: &str) -> String {
+    let records: Vec<(String, Value)> = serde_json::from_str(records).unwrap_or_default();
+    let elsewhere: Vec<Value> = serde_json::from_str(elsewhere).unwrap_or_default();
+    let apart = serde_json::from_str(apart).unwrap_or_default();
+    let pairs = identity::pairs(&records, &elsewhere, &apart);
+    let pairs = pairs.into_iter().map(|pair| {
+        let (why, network, name) = match pair.why {
+            Why::Shared(Shared::FullName) => ("name", String::new(), String::new()),
+            Why::Shared(Shared::Email(email)) => ("email", String::new(), email),
+            Why::Shared(Shared::GithubName(name)) => ("account", "github".into(), name),
+            Why::Account(network, name) => ("account", network, name),
+        };
+        json!({ "from": pair.from, "into": pair.into, "why": why, "network": network, "name": name })
+    });
+    Value::Array(pairs.collect()).to_string()
+}
+
+/// `Merges::follow` over `rows`, an array of `[id, data]`. `merges` is one of
+/// `[from, into]`.
+#[wasm_bindgen]
+pub fn follow_links(merges: &str, rows: &str) -> String {
+    let merges = Merges::new(serde_json::from_str::<Vec<_>>(merges).unwrap_or_default());
+    let mut rows: Vec<(String, Value)> = serde_json::from_str(rows).unwrap_or_default();
+    for (id, data) in &mut rows {
+        merges.follow(id, data);
+    }
+    json!(rows).to_string()
+}
+
+/// `Merges::unfollow`.
+#[wasm_bindgen]
+pub fn unfollow_links(merges: &str, id: &str, stored: &str, sent: &str) -> String {
+    let merges = Merges::new(serde_json::from_str::<Vec<_>>(merges).unwrap_or_default());
+    let mut sent = read(sent);
+    merges.unfollow(id, &read(stored), &mut sent);
+    sent.to_string()
 }
