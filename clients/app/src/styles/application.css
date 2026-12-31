@@ -641,7 +641,6 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .chip:has(> .chip-remove) { gap: 2px; padding-right: 4px; }
 .chip-remove { display: inline-flex; padding: 1px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: 0.6; cursor: pointer; transition: opacity var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .chip-remove:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); } }
-.entry-flash { background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: var(--radius); }
 .prio { flex: none; font-size: var(--text-xs); color: var(--warn); letter-spacing: -1px; white-space: nowrap; }
 .prio.p3 { color: var(--danger); }
 
