@@ -1,0 +1,272 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>An agent asks for access</title>
+<meta name="claude:search" content="A mockup of an agent asking for more access in the Aquamarine notes and tasks app. It shows the request in Needs you and in a channel, several requests in one card, a request to delete, and the list of answers in Settings. Desktop and phone frames sit side by side and the buttons work."><style>:root{color-scheme:light;
+--bg:#f7f7f5;--surface:#eeeeeb;--surface-2:#e2e2de;--line:#d9d9d5;--line-strong:#75787e;--ink:#1c1d20;--ink-2:#4a4d53;--ink-3:#5d6067;
+--case:#c7c7c3;--case-ink:#1c1d20;--case-ink-3:#535354;--case-line:#6d6e6e;--case-fill:#dbdbd8;--case-key:#acaca9;
+--key:#e6e6e2;--key-pressed:#e2e2de;--now-bg:#fff;--danger:#b4232c;--ok:#1b6e45;--warn:#8a5a00;--accent:#c4520f;--accent-ink:#fff;--accent-text:#a3450e;
+--paper:#f7f7f5;--shadow:0 1px 2px rgba(10,22,51,.08),0 4px 16px rgba(10,22,51,.07);--scrim:rgb(10 12 16/.4)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;
+--case:#0e0e10;--case-ink:#ececea;--case-ink-3:#a3a6ad;--case-line:#6b6e75;--case-fill:#2f3237;--case-key:#323233;
+--key:#33363b;--key-pressed:#3a3d42;--now-bg:#26292d;--danger:#f08a90;--ok:#7ccf9c;--warn:#e8b85a;--accent-text:#ef9f6a;
+--paper:#1c1e21;--shadow:0 1px 2px rgba(4,6,10,.45),0 6px 20px rgba(4,6,10,.4);--scrim:rgb(0 0 0/.6)}}
+:root[data-theme="dark"]{color-scheme:dark;
+--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;
+--case:#0e0e10;--case-ink:#ececea;--case-ink-3:#a3a6ad;--case-line:#6b6e75;--case-fill:#2f3237;--case-key:#323233;
+--key:#33363b;--key-pressed:#3a3d42;--now-bg:#26292d;--danger:#f08a90;--ok:#7ccf9c;--warn:#e8b85a;--accent-text:#ef9f6a;
+--paper:#1c1e21;--shadow:0 1px 2px rgba(4,6,10,.45),0 6px 20px rgba(4,6,10,.4);--scrim:rgb(0 0 0/.6)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/20px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-text-size-adjust:100%}
+h1,h2,h3,h4,p,ul,dl,dd,blockquote{margin:0;padding:0}
+ul{list-style:none}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;display:block}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;text-align:left}
+:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+
+/* the page around the drawings */
+.wrap{max-width:1432px;margin:0 auto;padding:40px 32px 80px}
+.wrap>h1{font-size:28px;line-height:34px;letter-spacing:-.01em}
+.s{margin-top:52px}
+.s>h2{font-size:20px;line-height:28px}
+.s>p{font-size:15px;line-height:22px;color:var(--ink-2);max-width:76ch;margin-top:4px}
+.states{display:flex;flex-wrap:wrap;gap:0 22px;margin:10px 0 14px}
+.states button{min-height:44px;font-size:14px;color:var(--ink-2);border-bottom:2px solid transparent}
+.states button[aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--ink)}
+.pair{display:grid;grid-template-columns:minmax(0,954px) 390px;gap:24px;align-items:start}
+.s>p+.pair{margin-top:16px}
+.scroll{overflow-x:auto;border-radius:14px}
+.kinds{width:100%;max-width:954px;border-collapse:collapse;margin-top:24px;font-size:14px;line-height:20px}
+.kinds th,.kinds td{text-align:left;vertical-align:top;padding:10px 20px 10px 0;border-top:1px solid var(--line);font-weight:400}
+.kinds th{font-weight:600;width:15rem}.kinds td:last-child{color:var(--ink-2)}
+
+/* the app */
+.f{position:relative;overflow:hidden;height:660px;background:var(--case);color:var(--ink)}
+.dt{width:954px;border-radius:14px;display:grid;grid-template:44px minmax(0,1fr) 30px/56px minmax(0,1fr)}
+.dt.three{grid-template-columns:56px 190px minmax(0,1fr)}
+.ph{width:390px;max-width:100%;height:770px;border-radius:14px;display:grid;grid-template-rows:52px minmax(0,1fr) 64px}
+.head{grid-column:1/-1;display:flex;align-items:center;gap:12px;color:var(--case-ink);padding-right:14px}
+.logo{width:18px;height:18px;border-radius:4px;margin:0 16px 0 19px;flex:none;background:linear-gradient(180deg,#0a1633 0%,#1e3d6e 45%,#8294a8 68%,#ebae7e 84%,#e66c27 100%)}
+.ws{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px}.ws svg{width:12px;height:12px}
+.find{margin:0 auto;width:320px;height:30px;border-radius:8px;background:var(--case-fill);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:13px;color:var(--case-ink-3)}
+.icons{display:flex;flex-direction:column;align-items:center;color:var(--case-ink-3);padding-top:4px}
+.icons>i{display:grid;place-items:center;width:44px;height:44px;border-radius:50%}
+.icons>i.on{background:var(--case-fill);color:var(--case-ink)}.icons svg{width:20px;height:20px}
+.foot{grid-column:1/-1;display:flex;align-items:center;gap:6px;padding:0 14px;font-size:12px;color:var(--case-ink-3)}
+.foot svg{width:13px;height:13px}.foot svg:last-child{margin-left:auto;width:15px;height:15px}
+.mod{background:var(--bg);border-radius:18px;min-width:0;min-height:0;overflow:hidden;margin-right:8px;display:flex;flex-direction:column}
+.tree{background:var(--surface);border-radius:18px;margin-right:8px;padding:12px 8px;font-size:13px;color:var(--ink-2)}
+.tree b{display:block;padding:0 8px 6px;font-size:14px;color:var(--ink)}
+.tree li{display:flex;align-items:center;min-height:32px;padding:0 8px;border-radius:8px}
+.tree li.on{background:var(--key-pressed);color:var(--ink);font-weight:600}
+.strip{height:40px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px 0 12px;color:var(--ink-2)}
+.strip b{font-size:13px;font-weight:600;color:var(--ink);padding:4px 0 3px;border-bottom:2px solid var(--ink);margin-left:8px}
+.strip svg:last-child{margin-left:auto}
+.top{display:flex;align-items:center;gap:22px;padding:0 18px;color:var(--case-ink)}
+.top b{font-size:16px;font-weight:600;margin-right:auto;margin-left:-2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen{background:var(--bg);overflow:hidden;display:flex;flex-direction:column;min-height:0}
+.nav{display:flex;justify-content:space-around;align-items:center;font-size:12px;color:var(--case-ink-3)}
+.nav>span{display:flex;flex-direction:column;align-items:center;gap:2px;width:60px}
+.nav>span.on{color:var(--case-ink);font-weight:600}.nav svg{width:20px;height:20px}
+.nav .cap{width:52px;height:40px;border-radius:10px;background:var(--case-key);color:var(--case-ink);justify-content:center}
+
+/* controls */
+.b{display:inline-flex;align-items:center;justify-content:center;min-height:32px;padding:5px 12px;border-radius:10px;border:1px solid var(--line-strong);font-size:14px;line-height:20px;font-weight:500;text-align:center}
+.b:hover{background:var(--key)}
+.b.g{border-color:transparent;color:var(--ink-2)}
+.b.del{color:var(--danger)}
+.b:disabled{color:var(--ink-3);border-color:var(--line);background:none;cursor:default}
+.ph .b{min-height:44px}
+.lk{font-weight:500;color:var(--accent-text);font-size:13px;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
+.lk:hover{text-decoration-color:currentColor}
+.ph .lk{min-height:44px;min-width:44px;font-size:14px}
+.ic{display:grid;place-items:center;width:32px;height:32px;color:var(--ink-2);flex:none;border-radius:8px}
+.ic:hover{background:var(--key)}.ph .ic{width:44px;height:44px}
+.av{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;font-size:12px;font-weight:600;color:#1c1d20;background:#cfe0de;flex:none}
+.av.x{background:#cfdccf}.av.m{border-radius:50%;background:#e2d8c8}.av.t{border-radius:50%;background:#d9d3e8}
+
+/* Needs you */
+.ny{flex:1;min-height:0;display:flex;flex-direction:column;padding:16px 24px 0}
+.ny>h3{font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em;margin-bottom:12px}
+.cols{flex:1;min-height:0;display:grid;grid-template-columns:248px minmax(0,1fr)}
+.nl{padding-right:16px}
+.nr{display:block;width:100%;padding:12px;border-radius:10px}
+.nr:hover{background:var(--surface)}.nr[aria-current=true]{background:var(--key-pressed)}
+.nr b{display:block;font-weight:600}.nr span{display:block;font-size:13px;color:var(--ink-2)}
+.open{border-left:1px solid var(--line);padding:0 4px 20px 24px;min-height:0;overflow-y:auto}
+.ph .ny{padding:0}.ph .ny>h3{display:none}
+.ph .open{border:0;padding:0 16px 16px;flex:1}
+.ph .nl{padding:4px 12px}.ph .nr{border-radius:0;padding:12px 4px}.ph .nr+.nr{border-top:1px solid var(--line)}
+.tabs{display:flex;gap:22px;padding:4px 16px 0;color:var(--ink-2);font-size:13px;font-weight:500;flex:none}
+.tabs span{padding:10px 0 8px;border-bottom:2px solid transparent}.tabs .on{color:var(--ink);font-weight:600;border-color:var(--ink)}
+.step{display:flex;align-items:center;justify-content:flex-end;gap:2px;font-size:13px;color:var(--ink-2);min-height:44px}
+.step .bk{margin:0 auto 0 -14px}
+.done{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;min-height:44px;padding:4px 0;font-size:13px;color:var(--ink-2)}
+.done span{overflow-wrap:anywhere}
+.card{max-width:520px}
+.card h4,.tile h4{font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em;text-wrap:balance;overflow-wrap:anywhere}
+.con{font-size:13px;color:var(--ink-2);margin-top:4px}
+.con .lk{color:inherit;text-decoration-color:var(--line-strong);font-weight:400}
+.ph .con .lk{min-height:0;min-width:0;font-size:13px;position:relative}.ph .con .lk::after{content:"";position:absolute;inset:-14px -4px}
+.can{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin-top:18px}
+.can dt{color:var(--ink-2)}.can dd{font-weight:500}
+.said{display:grid;grid-template-columns:24px minmax(0,1fr);gap:2px 10px;margin-top:18px}
+.said .av{grid-row:1/3}.said p{font-size:13px;color:var(--ink-2)}
+.said blockquote{color:var(--ink);overflow-wrap:anywhere;white-space:pre-line}
+.three-b{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:22px}
+.three-b.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ph .three-b{grid-template-columns:minmax(0,1fr)}
+.later{margin:8px 0 0 -13px}
+.tk{margin-top:12px}
+.tk li+li{border-top:1px solid var(--line)}
+.tk label{display:grid;grid-template-columns:18px minmax(0,1fr);gap:2px 12px;padding:10px 0;min-height:44px;cursor:pointer}
+.tk input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--ink);grid-row:1/3}
+.tk b{font-weight:600}.tk q,.tk small{font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.none{padding:12px 0;font-size:16px}
+.also{margin-top:12px}.also li{display:flex;gap:10px;padding:10px 0}.also li+li{border-top:1px solid var(--line)}
+
+/* channel */
+.chan{flex:1;min-height:0;display:flex;flex-direction:column}
+.chan>h3{font-size:22px;line-height:28px;padding:16px 24px 0}
+.ph .chan>h3{display:none}
+.dt .chan .tabs{padding:6px 24px 0}
+.log{flex:1;min-height:0;overflow-y:auto;padding:12px 24px;display:flex;flex-direction:column;gap:14px}
+.log>:first-child{margin-top:auto}.ph .log{padding:12px 16px}
+.ms{display:grid;grid-template-columns:24px minmax(0,1fr);gap:0 10px}
+.ms b{font-weight:600}.ms time{font-size:12px;color:var(--ink-3);margin-left:8px}
+.tile{background:var(--surface);border-radius:14px;padding:16px;flex:none;max-width:600px}
+.tile h4{font-size:16px;line-height:22px}.tile .can,.tile .said{margin-top:12px}.tile .three-b{margin-top:16px}
+.tile .b:hover{background:var(--surface-2)}
+.waits{color:var(--ink-2);margin-top:14px}
+.write{margin:0 16px 14px;background:var(--surface);border-radius:10px;display:flex;align-items:center;padding-right:4px;flex:none}
+.write input{flex:1;min-width:0;border:0;background:none;padding:10px 12px;min-height:44px;font-size:14px;outline-offset:-2px;border-radius:10px}
+.ph .write input{font-size:16px}
+.write input::placeholder{color:var(--ink-3);opacity:1}
+
+/* settings */
+.set{flex:1;min-height:0;display:grid;grid-template-columns:180px minmax(0,1fr);gap:28px;padding:16px 24px 0}
+.ph .set{display:block;padding:8px 16px;overflow-y:auto}.ph .set>ul{display:none}
+.set>ul{font-size:13px;color:var(--ink-2)}
+.set>ul li{min-height:32px;display:flex;align-items:center;padding:0 10px;border-radius:8px}
+.set>ul li.on{background:var(--key-pressed);color:var(--ink);font-weight:600}
+.pane{min-height:0;overflow-y:auto;padding-right:4px}
+.pane h3{font-size:22px;line-height:28px;margin-bottom:14px}.ph .pane h3{display:none}
+.pane h4{font-size:14px;line-height:28px}
+.dev{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;border-bottom:1px solid var(--line)}
+.dev>span:first-of-type{flex:1;min-width:0}.dev b{display:block;font-weight:500}.dev small{display:block;font-size:13px;color:var(--ink-3)}
+.dev svg{color:var(--ink-3)}.dev[aria-expanded=true] svg{transform:rotate(90deg)}
+.r{display:flex;align-items:center;gap:8px 12px;min-height:48px;padding:6px 0 6px 28px;border-bottom:1px solid var(--line)}
+.ph .r{padding-left:0;flex-wrap:wrap}
+.r>div:first-child{flex:1 1 150px;min-width:0}.r small{display:block;font-size:13px;color:var(--ink-3)}
+.seg{display:inline-flex;background:var(--surface);border-radius:10px;padding:2px;flex:none}
+.seg button{min-height:28px;padding:0 10px;border-radius:8px;font-size:13px;color:var(--ink-2)}
+.seg button[aria-pressed=true]{background:var(--now-bg);color:var(--ink);font-weight:600;box-shadow:0 0 0 1px var(--line-strong)}
+.ph .seg button{min-height:44px;padding:0 9px}
+@media(max-width:1431px){.wrap{padding-inline:16px}.pair{gap:16px}}
+@media(max-width:1391px){.pair{grid-template-columns:minmax(0,1fr);gap:24px}}
+@media(max-width:985px){.pair>:last-child{order:-1}}
+@media(max-width:640px){.wrap{padding:24px 16px 56px}.ph{margin-inline:-16px;width:calc(100% + 32px);max-width:none;border-radius:0}.scroll{margin-inline:-16px;border-radius:0}
+.kinds,.kinds tbody,.kinds tr,.kinds th,.kinds td{display:block;width:auto}.kinds td{border:0;padding:0 0 8px}.kinds th{padding:10px 0 2px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head><body><svg style="position:absolute;width:0;height:0" aria-hidden="true"><symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol><symbol id="cal" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01"/></symbol><symbol id="list" viewBox="0 0 24 24"><path d="m4 6 1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8"/></symbol><symbol id="chat" viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1z"/></symbol><symbol id="lib" viewBox="0 0 24 24"><path d="M5 5v14M9.5 5v14M14 9v10M17 5l3.5 14"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol><symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/></symbol><symbol id="bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7zM10 20.500h4"/></symbol><symbol id="grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.500" height="6.500" rx="1"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1"/></symbol><symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.600"/></symbol><symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol><symbol id="left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="al" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol><symbol id="ar" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol><symbol id="panel" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16M15 9l-3 3 3 3"/></symbol><symbol id="expand" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></symbol><symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M4.200 7.500l2.600 1.500M17.200 15l2.600 1.500M4.200 16.500 6.800 15M17.200 9l2.600-1.500"/><circle cx="12" cy="12" r="6.500"/></symbol><symbol id="sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.500-3.500L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 3.500L20 15M20 20v-5h-5"/></symbol><symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol><symbol id="burger" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol></svg><main class="wrap"><h1>An agent asks for access</h1>
+<section class="s" id="ask"></section><section class="s" id="ch"></section><section class="s" id="many"></section><section class="s" id="del"></section><section class="s" id="set"></section>
+</main><script>{
+const I=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#${n}"/></svg>`;
+const S={ask:'a',at:'ask',chat:'you',cd:'',manyRows:[0,1,2,3],tick:[],manyLine:null,manyAt:'many',delTick:[0,1],delLine:null,delAt:'del',set:'open',gave:null,line:null,said:[]};
+const freshGave=()=>[{id:'g1',t:'Tasks in Bake sale',h:'Always allowed since 31 Dec',lv:'Change'},{id:'g2',t:'Notes in Driftwood Hack',h:'Until 11:42',end:1},{id:'g3',t:'Calendar',h:'You said no on 30 Dec',no:1}];
+S.gave=freshGave();
+const desk=(tab,on,page,tree='')=>`<div class="scroll" tabindex="0" role="region" aria-label="Desktop"><div class="f dt ${tree?'three':''}"><div class="head" inert><span class="logo"></span><span class="ws">Home ${I('down')}</span><span class="find">${I('search')}Search or run a command</span>${I('grid')}${I('bell')}</div><div class="icons" inert>${['sun','cal','list','chat','lib'].map(i=>`<i class="${on===i?'on':''}">${I(i)}</i>`).join('')}</div>${tree}<div class="mod"><div class="strip" inert>${I('panel')}${I('al')}${I('ar')}<b>${tab}</b>${I('plus')}${I('expand')}</div>${page}</div><div class="foot" inert>${I('sync')}Synced just now${I('gear')}</div></div></div>`;
+const phone=(title,on,page)=>`<div class="f ph" role="region" aria-label="Phone"><div class="top" inert>${I('burger')}<b>${title}</b>${I('bell')}${I('search')}${I('more')}</div><div class="screen">${page}</div><div class="nav" inert>${[['sun','Today'],['list','Lists'],['chat','Channels'],0,['cal','Calendar'],['file','Notes']].map(n=>n?`<span class="${on===n[1]?'on':''}">${I(n[0])}${n[1]}</span>`:`<span class="cap">${I('plus')}</span>`).join('')}</div></div>`;
+const pair=(a,b)=>`<div class="pair">${a}${b}</div>`;
+const states=(k,list)=>`<div class="states">${list.map(([v,t])=>`<button data-k="${k}" data-v="${v}" aria-pressed="${S[k]===v}">${t}</button>`).join('')}</div>`;
+const said=t=>`<div class="said"><span class="av" aria-hidden="true">CC</span><p>Claude Code wrote</p><blockquote>“${t}”</blockquote></div>`;
+const three=(p,no='Don’t allow',hour='Allow for 1 hour',al='Always allow',off='')=>`<div class="three-b"><button class="b" data-${p}="no">${no}</button><button class="b" data-${p}="hour" ${off}>${hour}</button><button class="b" data-${p}="always" ${off}>${al}</button></div>`;
+const LINE={hour:'Claude Code can change tasks in Bake sale until 11:42',always:'Claude Code can always change tasks in Bake sale',no:'Claude Code can’t change tasks in Bake sale and won’t ask again'};
+const LINEB={hour:'Claude Code can change tasks in all projects until 11:42',always:'Claude Code can always change tasks in all projects',no:'Claude Code can’t change tasks and won’t ask again'};
+const WHY='I’m filling in the stall rota. I need to add a task for each baker and set the dates on 11 that have none.';
+
+/* the page Needs you: rows, the open card, the line of the last decision */
+const needs=(v,k,rows,at,card,line)=>{
+ const list=`<div class="nl">${rows.map(r=>`<button class="nr" data-open="${r.id}" aria-current="${v==='d'&&at===r.id}"><b>${r.t}</b><span>${r.w}</span></button>`).join('')}</div>`;
+ const n=rows.findIndex(r=>r.id===at);
+ const ln=line?`<div class="done" role="status"><span>${line}</span><button class="lk" data-undo="${k}">Undo</button>${k==='ask'&&!S.put&&S.ask.length>1?'<button class="lk" data-goset>Access settings</button>':''}</div>`:'';
+ const step=n>=0&&(v==='p'||rows.length>1)?`<div class="step">${v==='p'?`<button class="ic bk" data-open="" aria-label="Back to the list">${I('left')}</button>`:''}${rows.length>1?`<button class="ic" data-open="${rows[(n+rows.length-1)%rows.length].id}" aria-label="Previous card">${I('left')}</button><span>${n+1} of ${rows.length}</span><button class="ic" data-open="${rows[(n+1)%rows.length].id}" aria-label="Next card">${I('right')}</button>`:''}</div>`:'';
+ const body=!rows.length?`<p class="none">Nothing needs you</p>`:n>=0?`<div class="card">${card(at)}</div>`:'';
+ const open=`<div class="open">${step}${ln}${body}</div>`;
+ const t=v==='p'?`<div class="tabs" inert><span>Timeline</span><span class="on">Needs you${rows.length?' '+rows.length:''}</span></div>`:'';
+ if(v==='p')return `${t}<div class="ny">${n<0&&rows.length?`${ln?`<div style="padding:0 16px">${ln}</div>`:''}${list}`:open}</div>`;
+ return `<div class="ny"><h3>Needs you</h3><div class="cols">${list}${open}</div></div>`};
+const needsPair=(k,rows,at,card,line)=>pair(desk('Today','sun',needs('d',k,rows,at||rows[0]?.id,card,line)),phone('Today','Today',needs('p',k,rows,at,card,line)));
+
+const request=all=>`<h4>Claude Code wants to change tasks in ${all?'all projects':'Bake sale'}</h4><p class="con">Connected as <button class="lk" data-goset>Work laptop</button> since 3 Nov</p>
+<dl class="can"><dt>It could</dt><dd>Add, edit, move and finish tasks${all?' in all 6 projects':''}</dd><dt>It still can’t</dt><dd>Delete tasks${all?'':' or change other projects'}</dd></dl>${said(WHY)}${three('ans')}<button class="b g later" data-later="ask">Tomorrow</button>`;
+const poster=`<h4>Which photo goes on the poster?</h4><p class="con">Driftwood Hack</p><div class="said"><span class="av x" aria-hidden="true">Cx</span><p>Codex wrote</p><blockquote>“The print shop needs it by Friday.”</blockquote></div><div class="three-b two"><button class="b" data-poster>The beach at dusk</button><button class="b" data-poster>The workshop</button></div>`;
+
+const CH=['Change tasks in Bake sale','Read notes in Bake sale','Change events in your calendar','Change tasks in Driftwood Hack'];
+const CQ=['Add who brings what.','Find the allergy list.','Put the baking days in.','Copy the volunteer jobs from last time.'];
+const EV=[['Tasting afternoon','Sat 9 Jan, 14:00'],['Bake sale set-up','Fri 15 Jan, 17:30']];
+const count=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+
+const message=(who,a,c,tm,t)=>`<div class="ms"><span class="av ${c}" aria-hidden="true">${a}</span><div><b>${who}</b><time>${tm}</time><p>${t}</p></div></div>`;
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const channel=v=>{const other=S.chat==='other';
+ const ACT={hour:'Allowed for 1 hour, until 11:42',always:'Always allowed',no:'Not allowed'};
+ const tile=S.cd?`<div class="tile"><h4>Claude Code wanted to change tasks in Bake sale</h4><div class="done" role="status"><span>${ACT[S.cd]}${other?' by Maya':''}</span>${other?'':'<button class="lk" data-undo="chat">Undo</button>'}</div></div>`
+ :`<div class="tile"><h4>Claude Code wants to change tasks in Bake sale</h4><dl class="can"><dt>It could</dt><dd>Add, edit, move and finish tasks</dd><dt>It still can’t</dt><dd>Delete tasks or change other projects</dd></dl>${said(WHY)}${other?'<p class="waits">Waiting for Maya</p>':three('cans')}</div>`;
+ return `<div class="chan"><h3>Bake sale</h3><div class="tabs" inert><span class="on">Chat</span><span>Board</span></div><div class="log">${message('Maya','M','m','10:31','Can you fill in the rota for the library stall?')}${message('Claude Code','CC','','10:33','I have read the sign-ups. Nine bakers said yes.')}${tile}${S.said.map(t=>message(other?'Theo Lindqvist':'Maya',other?'T':'M',other?'t':'m','10:43',esc(t))).join('')}</div><form class="write"><input id="msg-${v}" aria-label="Message" placeholder="Message" autocomplete="off"><button class="ic" aria-label="Send">${I('ar')}</button></form></div>`};
+const chanTree=`<div class="tree" inert><b>Channels</b><ul>${['General','Bake sale','Driftwood Hack','Garden'].map((n,i)=>`<li class="${i===1?'on':''}">${n}</li>`).join('')}</ul></div>`;
+
+const LV=['None','Read','Suggest','Change'];
+const seg=(id,cur)=>`<span class="seg" role="group" aria-label="Access">${LV.map(l=>`<button data-lv="${id}" data-l="${l}" aria-pressed="${l===cur}">${l}</button>`).join('')}</span>`;
+S.main='Read';
+const settings=v=>{const open=S.set==='open',ex=S.gave.length;
+ return `<div class="set"><ul inert>${['Account','Appearance','Sign-in and devices','Models and tools','Workspace'].map((n,i)=>`<li class="${i===2?'on':''}">${n}</li>`).join('')}</ul><div class="pane"><h3>Sign-in and devices</h3><h4>Apps and tokens</h4>
+<button class="dev" data-toggle aria-expanded="${open}">${I('right')}<span><b>Work laptop</b><small>Claude Code, used 2 min ago</small></span><small>${S.main}${ex?`, ${count(ex,'exception')}`:''}</small></button>
+${open?`<div class="r"><div>Access</div>${seg('main',S.main)}</div>${S.gave.map(g=>`<div class="r"><div>${g.t}<small>${g.h}</small></div>${g.lv?`${seg(g.id,g.lv)}<button class="ic" data-rm="${g.id}" aria-label="Remove access to ${g.t}">${I('x')}</button>`:g.end?`<button class="b" data-rm="${g.id}" aria-label="End access to ${g.t}">End now</button>`:`<button class="b" data-rm="${g.id}" aria-label="Let it ask for ${g.t} again">Let it ask again</button>`}</div>`).join('')}`:''}
+${S.line?`<div class="done" role="status"><span>${S.line.t}</span><button class="lk" data-undo="set">Undo</button></div>`:''}
+<div class="dev" style="cursor:default"><span style="padding-left:28px"><b>Home server</b><small>Used yesterday</small></span><small>Suggest</small></div></div></div>`};
+
+const $=i=>document.getElementById(i);
+function draw(){
+ const f=document.activeElement,sec=f?.closest?.('.s')?.id,ph=!!f?.closest?.('.ph'),key=f?.dataset?JSON.stringify(f.dataset):'',fid=f?.id;
+ const b=S.ask==='b',done=['hour','always','no'].includes(S.ask),pr={id:'poster',t:'Which photo goes on the poster?',w:'Codex is waiting'};
+ let rows=[{id:'ask',t:`Claude Code wants to change tasks in ${b?'all projects':'Bake sale'}`,w:'Claude Code is waiting'},pr];
+ if(done||S.put)rows=rows.slice(1);if(S.poster)rows=rows.filter(r=>r.id!=='poster');
+ if(S.at&&!rows.some(r=>r.id===S.at))S.at=rows[0]?.id||'';
+ const line=S.put?'Back tomorrow: Claude Code wants to change tasks':done?(S.fromB?LINEB:LINE)[S.ask]:S.poster?'Answered Codex':null;
+ $('ask').innerHTML=`<h2>1. The request in Needs you</h2><p>I recommend A. Access can only be limited by area today, so A needs more server work than B.</p>${states('ask',[['a','A. One project'],['b','B. All projects'],['hour','After 1 hour'],['always','After Always'],['no','After Don’t allow']])}${needsPair('ask',rows,S.at,id=>id==='ask'?request(b):poster,line)}`;
+ $('ch').innerHTML=`<h2>2. The same request in a channel</h2><p>Only the person who connected the agent can answer.</p>${states('chat',[['you','You'],['other','Another member']])}${pair(desk('Channels','chat',channel('d'),chanTree),phone('Bake sale','Channels',channel('p')))}`;
+ const n=S.tick.length,left=S.manyRows.length;
+ $('many').innerHTML=`<h2>3. Many requests at once</h2><p>One card for each agent, with one row for each area and project however often it asks.</p>${needsPair('many',left?[{id:'many',t:left===1?'Codex wants more access':`Codex asks for ${left} things`,w:'Codex is waiting'}]:[],S.manyAt,()=>`<h4>${left===1?'Codex wants more access':`Codex asks for ${left} things`}</h4><p class="con">Connected as <button class="lk" data-goset>Studio computer</button> since 12 Dec</p><ul class="tk">${S.manyRows.map(i=>`<li><label><input type="checkbox" id="VIEW-m${i}" data-tick="${i}" ${S.tick.includes(i)?'checked':''}><b>${CH[i]}</b><span class="qq"><q>${CQ[i]}</q></span></label></li>`).join('')}</ul>${three('many',left>1?'Don’t allow any':'Don’t allow',n?`Allow ${n} for 1 hour`:'Allow for 1 hour',n?`Always allow ${n}`:'Always allow',n?'':'disabled')}<button class="b g later" data-later="many">Tomorrow</button>`,S.manyLine?.t)}`;
+ const d=S.delTick.length;
+ $('del').innerHTML=`<h2>4. Deleting, messages and sharing</h2><p>A yes to deleting covers only the things on the card, so there is no hour and no Always.</p>${needsPair('del',S.delLine?[]:[{id:'del',t:'Claude Code wants to delete 2 events',w:'Claude Code is waiting'}],S.delAt,()=>`<h4>Claude Code wants to delete 2 events</h4><p class="con">Connected as <button class="lk" data-goset>Work laptop</button> since 3 Nov</p><ul class="tk">${EV.map((e,i)=>`<li><label><input type="checkbox" id="VIEW-d${i}" data-dt="${i}" ${S.delTick.includes(i)?'checked':''}><b>${e[0]}</b><small>${e[1]}</small></label></li>`).join('')}</ul>${said('Both moved to the library calendar, so these are copies.')}<div class="three-b two"><button class="b" data-dl="keep">Keep both</button><button class="b del" data-dl="del" ${d?'':'disabled'}>Delete ${d?count(d,'event'):'events'}</button></div><button class="b g later" data-later="del">Tomorrow</button>`,S.delLine)}
+<table class="kinds"><tbody><tr><th>Delete or publish</th><td>Asks every time</td><td>You see each thing before it goes.</td></tr><tr><th>Send messages to people</th><td>Can’t be asked for</td><td>A sent message can’t be taken back.</td></tr><tr><th>Invite people, change settings or access</th><td>Can’t be asked for</td><td>An agent could use it to give itself more.</td></tr></tbody></table>`;
+ $('set').innerHTML=`<h2>5. Settings</h2><p>Every answer becomes a row under the agent’s connection. After a no, the agent can’t ask again until you let it here.</p>${pair(desk('Settings','',settings('d')),phone('Sign-in and devices','',settings('p')))}`;
+ document.querySelectorAll('[id^=VIEW-]').forEach(e=>e.id=e.id.replace('VIEW',e.closest('.ph')?'p':'d'));
+ document.querySelectorAll('.log').forEach(e=>e.scrollTop=e.scrollHeight);
+ if(sec){const box=ph?$(sec).querySelector('.ph'):$(sec);const same=fid?$(fid):[...box.querySelectorAll('button')].find(e=>JSON.stringify(e.dataset)===key&&!e.disabled);(same||box.querySelector('.done .lk')||box.querySelector('button'))?.focus({preventScroll:true})}
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,s=b.closest('.s')?.id;
+ if(d.k){S[d.k]=d.v;if(d.k==='ask'){S.at=['a','b'].includes(d.v)?'ask':'poster';S.put=0;S.poster=0;S.fromB=0}}
+ else if('open' in d){S[{ask:'at',many:'manyAt',del:'delAt'}[s]]=d.open}
+ else if(d.ans){S.fromB=S.ask==='b';S.ask=d.ans;S.at='poster'}
+ else if('poster' in d){S.poster=1}
+ else if(d.cans)S.cd=d.cans;
+ else if(d.later){if(d.later==='ask'){S.put=1}else if(d.later==='many'){S.manyLine={t:'Back tomorrow: Codex asks for access',rows:S.manyRows};S.manyRows=[]}else S.delLine='Back tomorrow: Claude Code wants to delete 2 events'}
+ else if(d.many){const n=S.tick.length,rows=S.manyRows;S.manyLine={rows,t:d.many==='no'?`Codex won’t ask for ${rows.length===1?'this':'these'} again`:d.many==='hour'?`Allowed ${n} until 11:42`:`Always allowed ${n}`};S.manyRows=d.many==='no'?[]:rows.filter(i=>!S.tick.includes(i));S.tick=[]}
+ else if(d.dl)S.delLine=d.dl==='keep'?'Kept both events':`Deleted ${count(S.delTick.length,'event')}`;
+ else if(d.undo==='ask'){if(S.put)S.put=0;else if(['hour','always','no'].includes(S.ask))S.ask=S.fromB?'b':'a';S.poster=0;S.at='ask'}
+ else if(d.undo==='chat')S.cd='';
+ else if(d.undo==='many'){S.manyRows=S.manyLine.rows;S.manyLine=null;S.manyAt='many'}
+ else if(d.undo==='del'){S.delLine=null;S.delAt='del'}
+ else if(d.undo==='set'){S.gave=S.line.was;S.line=null}
+ else if('goset' in d){S.set='open';draw();$('set').scrollIntoView();return}
+ else if('toggle' in d)S.set=S.set==='open'?'':'open';
+ else if(d.lv){if(d.lv==='main')S.main=d.l;else S.gave=S.gave.map(g=>g.id===d.lv?{...g,lv:d.l}:g)}
+ else if(d.rm){const g=S.gave.find(x=>x.id===d.rm);S.line={was:S.gave,t:g.no?`Claude Code can ask for ${g.t} again`:`Ended access to ${g.t}`};S.gave=S.gave.filter(x=>x!==g)}
+ else return;
+ draw()});
+document.addEventListener('change',e=>{const d=e.target.dataset;const flip=(k,i)=>S[k]=S[k].includes(i)?S[k].filter(x=>x!==i):[...S[k],i];
+ if(d.tick)flip('tick',+d.tick);else if(d.dt)flip('delTick',+d.dt);else return;draw()});
+document.addEventListener('submit',e=>{e.preventDefault();const i=e.target.querySelector('input'),t=i.value.trim();if(!t)return;S.said.push(t);i.value='';draw()});
+draw();
+}</script></body></html>
