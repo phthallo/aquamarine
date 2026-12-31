@@ -343,6 +343,11 @@ async function fire(p: Pending) {
     showAway();
     return fail(p, "The app was in the background.");
   }
+  // Other words were saved on another device, and the card shows them.
+  if (action?.reply && action.status === "proposed" && draftOf(action) !== p.text) {
+    showAway();
+    return fail(p, "The draft changed.");
+  }
   setFlow(id, { at: "sending" });
   showAway();
   try {

@@ -388,6 +388,18 @@ describe("A reply in Needs you", () => {
     expect(page.sends).toEqual([]);
   });
 
+  it("sends nothing when other words were saved on another device during the wait", async () => {
+    const page = await open(() => page.sent());
+    button(page.el, "Send").click();
+    const action = page.store.ai.actions.get(page.id)!;
+    page.store.ai.set({ ...action, arguments: { ...action.arguments, message: "Monday works." }, reply: { ...action.reply!, text: "Monday works." } });
+    await wait(20000);
+    expect(page.sends).toEqual([]);
+    expect(page.edits).toEqual([]);
+    expect(page.el.querySelector(".reply-draft")!.textContent).toBe("Monday works.");
+    expect(page.el.querySelector(".reply-status")!.textContent).toBe("Not sent. The draft changed.");
+  });
+
   it("saves a mail draft at once, and leaves a line that opens it", async () => {
     const page = await open(() => page.sent(), true);
     expect(page.el.querySelector(".reply-title")!.textContent).toBe("Reply to Priya");
