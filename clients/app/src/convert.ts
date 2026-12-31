@@ -260,7 +260,7 @@ export const TASKS_PLAIN = "Tasks aren't end-to-end encrypted.";
 // removes the new record and brings back the original. The new record opens
 // in place. Resolves false when nothing was written.
 export async function convertRecord(store: Store, from: Original, to: RecordKind, mode: ConvertMode): Promise<boolean> {
-  const { choose, confirm } = await import("./screens/confirm");
+  const [{ confirm }, { choose }] = await Promise.all([import("./screens/confirm"), import("./screens/choose")]);
   if (!wasmLoaded()) await wasmReady;
   let original = from;
   if (from.kind === "event" && mode === "convert" && parseRule(from.event.recurrence)) {
