@@ -517,7 +517,7 @@ pub(crate) async fn make(
 /// What a new collection's maker is told where it takes no record yet.
 pub(crate) fn not_added(install: &Install) -> String {
     format!(
-        "The records were not added. Notes are end-to-end encrypted here, so this collection is too. {}.",
+        "No records were added. Notes are end-to-end encrypted here, so this collection is too. {}.",
         install.waiting()
     )
 }

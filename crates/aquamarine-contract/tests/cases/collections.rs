@@ -765,7 +765,7 @@ fn encrypted_from_the_start(env: &Env) -> Outcome {
     let why = "Lent books takes no records yet: it waits for its encryption key. Open Aquamarine on a computer that has your account key";
     made.same(
         "/note",
-        json!(format!("The records were not added. Notes are end-to-end encrypted here, so this collection is too. {why}.")),
+        json!(format!("No records were added. Notes are end-to-end encrypted here, so this collection is too. {why}.")),
     )?;
     let id = made.at("/id").as_str().ok_or("no id")?.to_string();
     let path = format!("/collections/{id}");
@@ -1079,7 +1079,7 @@ fn agent_where_notes_are_sealed(env: &Env) -> Outcome {
     args["records"] = json!([["Quixotic Dune"]]);
     let answer = structured(&call_tool(&ws, "collections_create", args)?)?;
     let note = answer["note"].as_str().unwrap_or_default();
-    if answer["records_added"] != 0 || !note.starts_with("The records were not added.") {
+    if answer["records_added"] != 0 || !note.starts_with("No records were added.") {
         return Err(format!("the tool answered {answer}"));
     }
     ws.post(&format!("/ai/actions/{waits}/apply"), json!({}))?
