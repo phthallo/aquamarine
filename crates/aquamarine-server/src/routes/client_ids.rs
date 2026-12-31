@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::sealed;
+use super::{deleted_items, sealed};
 use crate::ApiError;
 use crate::params::Params;
 
@@ -79,7 +79,8 @@ pub(crate) fn made_from(params: &Params) -> Vec<Uuid> {
 /// Keeps the mark of a service's text (`outside_from`) on the new record `id`
 /// in `table` when the request lists in `made_from` the tasks and events that
 /// it is made from, also ones that are deleted by now. Only ever sets the
-/// mark; an id that isn't one of the workspace's records changes nothing.
+/// mark; an id that isn't one of the workspace's records changes nothing. A
+/// deleted one of the same kind is no longer kept to bring back.
 pub(crate) async fn keep_outside_from(
     conn: &mut PgConnection,
     table: &'static str,
@@ -104,7 +105,12 @@ pub(crate) async fn keep_outside_from(
     .bind(&from)
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    let record_type = if table == "tasks" {
+        deleted_items::TASK
+    } else {
+        deleted_items::EVENT
+    };
+    deleted_items::made_again(conn, account, record_type, &from).await
 }
 
 fn repeat(owner: Option<Uuid>, deleted: bool, account: Uuid) -> Result<bool, ApiError> {

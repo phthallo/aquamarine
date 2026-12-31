@@ -665,6 +665,9 @@ async fn update_once(
         params,
     )
     .await?;
+    if install.core() {
+        super::deleted_items::forget_collection(&mut tx, account, collection).await?;
+    }
     if install.core() && collection == PAGES.table {
         // An earlier ciphertext kept for the Undo of an AI change is under
         // the key this move drops.

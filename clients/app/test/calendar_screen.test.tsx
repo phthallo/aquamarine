@@ -1142,7 +1142,7 @@ describe("repeating events", () => {
     await store.flush();
     server.state.events = [];
     document.querySelector<HTMLButtonElement>("#note button")!.click();
-    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("The original was already deleted, so it can't be brought back."));
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("The original was already deleted."));
     expect(server.state.tasks.some((t: { title: string }) => t.title === "CS101")).toBe(true);
     [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
     store.stop();

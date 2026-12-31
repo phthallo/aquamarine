@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use aquamarine_core::recurrence::Freq;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::get;
+use axum::response::Response;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
@@ -26,7 +27,7 @@ use super::extensions::routable;
 use super::pages::{base_updated_at, changed_since, locked};
 use super::records::{EVENT_COLUMNS as COLUMNS, follow_event};
 use super::tasks::{self, Ws};
-use super::{client_ids, identity, sealed};
+use super::{client_ids, deleted_items, identity, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::integrations::google;
@@ -66,6 +67,7 @@ pub fn router() -> Router<AppState> {
             "/calendar_events/{id}",
             get(show).patch(update).put(update).delete(destroy),
         )
+        .route("/calendar_events/{id}/restore", post(restore))
         .merge(google_settings::router())
 }
 
@@ -1248,11 +1250,31 @@ async fn destroy(
     let event = find_for_update(&mut tx, &ctx, &id).await?;
     event.writable()?;
     let mut changes = Changes::new(ctx.account.id);
+    deleted_items::keep(&mut tx, &mut changes, deleted_items::EVENT, event.id).await?;
     delete(&mut tx, &mut changes, ctx.account.id, event.id).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /calendar_events/:id/restore`: brings a deleted event back, with the
+/// events that replaced single occurrences of it, for who may delete it.
+async fn restore(
+    ctx: EventCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let mut changes = Changes::new(ctx.account.id);
+    let extension = token_extension(&ctx);
+    let extension = extension.as_deref();
+    let left_out =
+        deleted_items::restore(&mut tx, &mut changes, deleted_items::EVENT, &id, extension).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(left_out.answer())
 }
 
 /// `account.calendar_events.create!(event_params)`, with the source and

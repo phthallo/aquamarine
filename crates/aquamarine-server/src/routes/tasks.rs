@@ -10,6 +10,7 @@ use aquamarine_core::recurrence::Freq;
 use aquamarine_core::schedule;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{
@@ -23,6 +24,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::channels;
+use super::deleted_items;
 use super::identity;
 use super::pages::{base_updated_at, changed_since};
 use super::projects::{id_list, page_of};
@@ -53,6 +55,7 @@ pub fn router() -> Router<AppState> {
         .route("/tasks/{id}/complete", post(complete))
         .route("/tasks/{id}/wont_do", post(wont_do))
         .route("/tasks/{id}/reopen", post(reopen))
+        .route("/tasks/{id}/restore", post(restore))
         .route("/tasks/{id}/pause", post(pause))
         .route("/tasks/{id}/resume", post(resume))
         .route("/tasks/{id}/unschedule", post(unschedule))
@@ -840,7 +843,7 @@ async fn blockers_of(
 
 /// Whether `task` is among the tasks `blockers` wait for, however far
 /// down: blocking one of them would make tasks that wait for each other.
-async fn waits_on(
+pub(crate) async fn waits_on(
     conn: &mut PgConnection,
     task: Uuid,
     blockers: &[Uuid],
@@ -2274,11 +2277,30 @@ async fn destroy(
         }
     }
     let mut changes = Changes::new(ws.account_id);
+    deleted_items::keep(&mut tx, &mut changes, deleted_items::TASK, task.id).await?;
     destroy_task(&mut tx, &mut changes, task.id).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /tasks/:id/restore`: brings a deleted task back, with its subtasks,
+/// for who may delete it.
+async fn restore(
+    ctx: Ctx<TasksController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let mut changes = Changes::new(ctx.account.id);
+    let extension = ctx.session.token_extension_id();
+    let left_out =
+        deleted_items::restore(&mut tx, &mut changes, deleted_items::TASK, &id, extension).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(left_out.answer())
 }
 
 /// Whether an update with this `status` closes the task.

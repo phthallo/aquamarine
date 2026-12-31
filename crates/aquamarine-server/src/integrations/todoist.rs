@@ -22,6 +22,7 @@ use crate::changes::Changes;
 use crate::key_ring;
 use crate::queue::{self, Job};
 use crate::routes::connections::credentials;
+use crate::routes::deleted_items;
 use crate::routes::identity::{self, PROJECT};
 use crate::routes::tasks::{self, Stored, Ws};
 use crate::{auth, jobs, params, time};
@@ -1120,6 +1121,7 @@ pub(super) async fn apply_item(
             .await?;
         }
         if let Some(task) = before.as_ref().filter(|_| !project_deleted) {
+            deleted_items::keep(&mut tx, &mut changes, deleted_items::TASK, task.id).await?;
             tasks::destroy_task(&mut tx, &mut changes, task.id).await?;
             Link::destroy_for(&mut tx, "Task", task.id).await?;
         }

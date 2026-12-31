@@ -110,7 +110,7 @@ describe("undo list", () => {
     button.click();
     await new Promise((r) => setTimeout(r, 0));
     expect(undone).toBe("");
-    expect(shown()).toBe("It was already deleted, so it can't be brought back.");
+    expect(shown()).toBe("It was already deleted.");
   });
 
   it.each([
