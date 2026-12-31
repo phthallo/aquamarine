@@ -10,7 +10,7 @@ import { Store } from "../../src/store";
 import { fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
-import { linkPill } from "../../src/links";
+import { linkPill } from "../../src/link_search";
 import type { CalendarEvent, Task } from "../../src/types";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));

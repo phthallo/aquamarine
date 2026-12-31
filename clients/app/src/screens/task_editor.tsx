@@ -23,7 +23,7 @@ import { MemberPicker } from "~/ui/member-picker";
 import { CheckButton } from "~/ui/check-button";
 import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
-import { coreRef } from "../links";
+import { coreRef } from "../link_search";
 import { openRecord } from "./open_reference";
 import { dayOf, fromInput, instant, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";

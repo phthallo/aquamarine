@@ -9,7 +9,7 @@ import { hostFor, inDemo } from "./extensions/hosts";
 import { fieldWord } from "./field_labels";
 import { cutLabel, localDay, MONTHS_LONG } from "./format";
 import { kept } from "./kept";
-import { notesLinking } from "./links";
+import { notesLinking } from "./link_search";
 import { apart, loadMerges, movesInTodoist, projectAdded, type Merge } from "./merges";
 import { mergeRecords, OLD_NAME, RECORD, undoRecords, type Data, type Side } from "./merging";
 import { setSame, type SamePair } from "./needs";

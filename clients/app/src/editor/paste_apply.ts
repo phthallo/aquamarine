@@ -1,4 +1,4 @@
-import { CORE } from "../links";
+import { CORE } from "../link_search";
 import { referenceOver, unescaped } from "../references";
 import { listLine } from "./paste_detect";
 

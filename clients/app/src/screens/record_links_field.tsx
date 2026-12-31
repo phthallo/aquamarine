@@ -5,7 +5,8 @@ import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
 import type { Store } from "../store";
 import { recordSuggestions } from "../extensions/enhance";
 import { EXTENSION_ICONS } from "../extensions/icons";
-import { LINK_KINDS, linkPill, linkedFrom, type Backlink, type Pill } from "../links";
+import type { Backlink, Pill } from "../links";
+import { LINK_KINDS, linkPill, linkedFrom } from "../link_search";
 import { ChipCombobox, type ChipOption, type ChipView } from "~/ui/chip-combobox";
 
 const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
