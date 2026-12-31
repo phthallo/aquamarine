@@ -24,6 +24,8 @@ import { isRawLabel, urlLabel } from "../link_label";
 import { namesFile, namesImage, type AttachmentLookup } from "../markdown";
 import { namesMedia } from "../capture_kinds";
 import { EmbedMediaView } from "./media_view";
+import { DrawingView, intoDrawing } from "./drawing_view";
+import type { Store } from "../store";
 import { linkText, pathLinkName } from "../note_links";
 import { calloutType, draftHash } from "../callout";
 import { noteShortcut } from "../shortcuts";
@@ -389,6 +391,8 @@ export type DrawList = (el: HTMLElement, list: { text: Accessor<string>; set: (t
 export interface RichOptions {
   placeholder: string;
   renderRaw: (source: string) => string;
+  // For the names of the notes that a drawing is made from.
+  store?: Store | undefined;
   onChange: (doc: Node) => void;
   onSelection: (view: EditorView) => void;
   onLinkKey: (view: EditorView) => void;
@@ -915,7 +919,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
           if (dispatch) dispatch(state.tr.replaceSelectionWith(n.hard_break.create()).scrollIntoView());
           return true;
         }),
-        Tab: chainCommands(goToCell(1), sinkListItem(n.list_item)),
+        Tab: chainCommands((_state, _dispatch, v) => !!v && intoDrawing(v), goToCell(1), sinkListItem(n.list_item)),
         "Shift-Tab": chainCommands(goToCell(-1), liftListItem(n.list_item)),
         ArrowDown: downFromTable,
         "Alt-ArrowUp": growSelection,
@@ -970,6 +974,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
       raw: (node) => new RawView(node, options.renderRaw),
       live_list: (node, v, getPos) => (options.liveList ? new LiveListView(node, v, getPos, options.liveList) : new RawView(node, options.renderRaw)),
+      drawing: (node, v, getPos) => new DrawingView(node, v, getPos, options.store),
       table: (_node, v, getPos) => new TableView(v, getPos),
       table_cell: (node) => new CellView(node),
       callout: (node, v, getPos) => (isDraft(node) ? new DraftCalloutView(node, v, getPos, options.onDraftDiscard) : new CalloutView(node, v, getPos)),

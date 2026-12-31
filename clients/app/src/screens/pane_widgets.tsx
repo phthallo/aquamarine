@@ -36,10 +36,11 @@ const CalendarWidgetItems = lazy(() => import("./calendar").then((m) => ({ defau
 const ZoneDialog = lazy(() => import("./calendar").then((m) => ({ default: m.ZoneDialog })));
 const LinkGraphWidget = lazy(() => import("./link_graph_widget").then((m) => ({ default: m.LinkGraphWidget })));
 
-export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Promise<Partial<Widget> | null> {
+export function pickRecord(store: Store, needs: "page" | "task" | "routine", title?: string): Promise<Partial<Widget> | null> {
   const noun = needs === "page" ? "note" : needs;
+  const asks = title ?? `Pin a ${noun}`;
   // A daily note's title is its ISO date; it reads as "Sun 13 Dec" and still matches the date typed.
-  const items = needs === "page" ? (store.pageList as Page[]).map((p) => ({ id: p.id, label: noteTitle(p), match: p.title, field: "page_id" as const }))
+  const items = needs === "page" ? (store.pageList as Page[]).filter((p) => !title || !p.locked).map((p) => ({ id: p.id, label: noteTitle(p), match: p.title, field: "page_id" as const }))
     : needs === "task" ? (store.openTasks as Task[]).map((t) => ({ id: t.id, label: t.title, match: t.title, field: "task_id" as const }))
     : store.routineList.map((r) => ({ id: r.id, label: r.name, match: r.name, field: "routine_id" as const }));
   return new Promise((resolve) => {
@@ -71,9 +72,9 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
       return (
         <Dialog open onOpenChange={(open) => { if (!open) close(null); }}>
           <DialogContent variant="launcher" class="palette">
-            <DialogTitle class="sr-only">Pin a {noun}</DialogTitle>
+            <DialogTitle class="sr-only">{asks}</DialogTitle>
             <input
-              type="search" enterkeyhint="search" placeholder={`Pin a ${noun}`} aria-label={`Pin a ${noun}`} role="combobox" aria-expanded="true" aria-controls="record-picker-list"
+              type="search" enterkeyhint="search" placeholder={asks} aria-label={asks} role="combobox" aria-expanded="true" aria-controls="record-picker-list"
               aria-activedescendant={shown().length ? `record-picker-opt-${selected()}` : undefined}
               value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }} onKeyDown={onKey}
               ref={(el) => queueMicrotask(() => el.focus())}

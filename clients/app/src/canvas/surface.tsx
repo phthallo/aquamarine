@@ -142,7 +142,7 @@ const keptViews = new Map<string, View>();
 // selects the card but leaves the press to the control. A press on a link
 // or a button that then moves past CLICK_SLOP moves the card; in a field it
 // never does.
-const LIVE = "[data-canvas-live], .card-prose a[href]";
+export const LIVE = "[data-canvas-live], .card-prose a[href], .note-drawing :is(button, input, [tabindex])";
 const TYPING = "input, textarea, select, [contenteditable], .card-editor";
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 const editable = (n: CanvasNode) => n.type === "text" || n.type === "group";

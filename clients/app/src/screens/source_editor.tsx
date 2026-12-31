@@ -2,6 +2,9 @@ import { createEffect, on, onCleanup, onMount } from "solid-js";
 import { EditorView, type EditorView as SourceView } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { withBlock, withoutBlock } from "../drawing/block";
+import { splitFrontmatter } from "../markdown";
 import { createSource, keepSource, syncSource } from "../editor/source";
 import { refreshSourceSuggestions, sourceSuggestions } from "../editor/suggest_source";
 import { watchPastes, type PasteHost } from "../editor/paste";
@@ -120,6 +123,29 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     replace(markdown, next) {
       const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
       if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: next } });
+    },
+    insertBlock(markdown) {
+      if (!view) return;
+      const { doc, selection } = view.state;
+      let at = doc.length;
+      if (props.kept?.cursor) {
+        // After the whole block that the cursor is in, and after the properties.
+        let block = (ensureSyntaxTree(view.state, doc.length, 200) ?? syntaxTree(view.state)).resolve(selection.main.head, -1);
+        while (block.parent?.parent) block = block.parent;
+        at = Math.max(doc.lineAt(selection.main.head).to, block.parent ? doc.lineAt(block.to).to : 0, splitFrontmatter(doc.toString())[0].length);
+      }
+      const before = withBlock(doc.sliceString(0, at), markdown), rest = doc.sliceString(at);
+      const insert = before.slice(at, rest.startsWith("\n") ? -1 : undefined) + (/^\n?(\n|$)/.test(rest) ? "" : "\n");
+      view.dispatch({ changes: { from: at, insert }, annotations: isolateHistory.of("full"), effects: EditorView.scrollIntoView(at + insert.indexOf(markdown)) });
+    },
+    removeBlock(markdown) {
+      const body = view?.state.doc.toString() ?? "";
+      const next = withoutBlock(body, markdown);
+      if (!view || next == null) return false;
+      let from = 0;
+      while (from < next.length && body[from] === next[from]) from++;
+      view.dispatch({ changes: { from, to: from + body.length - next.length, insert: "" }, annotations: isolateHistory.of("full") });
+      return true;
     }
   };
   // A file dropped at the end of a line goes on a line of its own.
@@ -176,6 +202,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     });
     // Text changed since the kept state was stored.
     suggestions.outside(() => syncSource(view!, props.body));
+    view.contentDOM.addEventListener("focus", () => { if (props.kept) props.kept.cursor = true; });
     view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });
     const scrolled = (e: Event) => suggestions.scrolled(e.target);
     document.addEventListener("scroll", scrolled, true);

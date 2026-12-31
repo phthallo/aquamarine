@@ -31,14 +31,17 @@ const BAR_HEIGHT = 88;
 interface Item { id: string; group: string | null }
 
 // The start of a note as plain lines: no frontmatter, code blocks or blank
-// lines, each line as plainText reads it, up to about `max` characters.
+// lines, and of a drawing its title, each line as plainText reads it, up to about `max` characters.
 function noteExcerpt(source: string, max = 400) {
   const lines: string[] = [];
   let fenced = false;
   let length = 0;
+  // Whether this is the line with a drawing's title.
+  let titled = false;
   for (const raw of withoutFrontmatter(source).split("\n")) {
-    if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; continue; }
-    const line = fenced ? "" : plainText(raw);
+    if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; titled = fenced && /^\s*[`~]+\s*drawing\s*$/.test(raw); continue; }
+    const line = titled ? raw.replace(/^\s*[a-z]+: /, "") : fenced ? "" : plainText(raw);
+    titled = false;
     if (!line) continue;
     lines.push(line);
     length += line.length;
