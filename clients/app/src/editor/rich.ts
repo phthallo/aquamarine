@@ -3,7 +3,7 @@ import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection, type Comm
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { Slice, type MarkType, type Node, type NodeType, type ResolvedPos } from "prosemirror-model";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
-import { history, redo, undo } from "prosemirror-history";
+import { closeHistory, history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule, undoInputRule } from "prosemirror-inputrules";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
@@ -27,6 +27,7 @@ import { EmbedMediaView } from "./media_view";
 import { linkText, pathLinkName } from "../note_links";
 import { calloutType, draftHash } from "../callout";
 import { noteShortcut } from "../shortcuts";
+import { keepComposer } from "./list_composer";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
 // Markdown the serializer can write.
@@ -381,8 +382,9 @@ function selectWhole(dir: -1 | 1): Command {
 }
 
 // Draws a live list into `el` and answers how to take it away. `text` is its
-// Markdown now and `leave` puts the focus back in the note's text.
-export type DrawList = (el: HTMLElement, list: { text: Accessor<string>; leave: () => void }) => () => void;
+// Markdown now, `set` changes it and `leave` puts the focus back in the note's
+// text.
+export type DrawList = (el: HTMLElement, list: { text: Accessor<string>; set: (text: string) => void; leave: () => void }) => () => void;
 
 export interface RichOptions {
   placeholder: string;
@@ -768,6 +770,14 @@ class LiveListView implements NodeView {
     [this.text, this.setText] = createSignal(String(node.attrs.source));
     this.remove = draw(this.dom, {
       text: this.text,
+      set: (source) => {
+        const pos = getPos();
+        if (pos == null || source === this.text()) return;
+        const tr = view.state.tr.setNodeMarkup(pos, undefined, { source });
+        // A change of the filter is one step to undo; a heading is typed.
+        const filter = (text: string) => text.slice(text.indexOf("\n"));
+        view.dispatch(filter(source) === filter(this.text()) ? tr : closeHistory(tr));
+      },
       leave: () => {
         const pos = getPos();
         if (pos != null) view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
@@ -929,7 +939,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
 // A state for `doc`, which replaces the one in `before`. The text
 // selection stays beside the same words.
 export function replaceState(before: EditorState, doc: Node, options: Parameters<typeof createState>[1]) {
-  const next = createState(doc, options);
+  const next = keepComposer(before, createState(doc, options));
   const { selection } = before;
   if (!(selection instanceof TextSelection)) return next;
   const kept = keptPosition(before.doc, doc);

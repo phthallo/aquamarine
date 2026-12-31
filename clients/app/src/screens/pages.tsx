@@ -40,6 +40,7 @@ import { properties, setProperties, outline, wordCount, withoutFrontmatter, prop
 import { render } from "../markdown_render";
 import { listBlocks, listsAs, listText } from "../live_list";
 import type { ListHost } from "./live_list";
+import type { DrawComposer } from "../editor/list_composer";
 import { aiNoteKind, namedIn, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
 import { aiSuggestionsOn, noteSuggestMode, saveNoteSuggestMode, suggestionSaves, suggestionsOn } from "../suggest_setting";
@@ -1398,14 +1399,23 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
 
 // Draws a live list where it stands in a note; its code loads with the first.
 function listDrawer(host: ListHost) {
-  return (el: HTMLElement, list: { text: () => string; leave?: () => void }) => {
+  return (el: HTMLElement, list: { text: () => string; leave?: () => void; set?: (text: string) => void }) => {
     let remove = () => {};
     let gone = false;
     const head = document.createElement("div");
     head.className = "live-head";
     head.textContent = listText(list.text())?.heading ?? "";
     el.replaceChildren(head);
-    void import("./live_list").then((m) => { if (!gone) remove = m.drawList(el, host, list.text, list.leave); }).catch(() => {});
+    void import("./live_list").then((m) => { if (!gone) remove = m.drawList(el, host, list); }).catch(() => {});
+    return () => { gone = true; remove(); };
+  };
+}
+
+function composerDrawer(host: ListHost): DrawComposer {
+  return (el, hooks) => {
+    let remove = () => {};
+    let gone = false;
+    void import("./live_list_composer").then((m) => { if (!gone) remove = m.drawComposer(el, host, hooks); }, (e: Error) => { hooks.cancel(); notice({ kind: "failed", text: e.message || "That didn't work. Try again." }); });
     return () => { gone = true; remove(); };
   };
 }
@@ -1503,7 +1513,9 @@ function Editor(props: { store: Store; nav: PageNav; title: string; pageId: stri
     setDate(next.date || "");
     props.onBody(text);
   }
-  const liveList = listDrawer({ store: props.store, nav: props.nav, pageId: () => props.pageId });
+  const listHost: ListHost = { store: props.store, nav: props.nav, pageId: () => props.pageId };
+  const liveList = listDrawer(listHost);
+  const newList = composerDrawer(listHost);
   // So the question queue does not answer the question again.
   const discardDraft = (hash: string) => {
     const id = props.pageId;
@@ -1530,7 +1542,7 @@ function Editor(props: { store: Store; nav: PageNav; title: string; pageId: stri
         </Show>}>
           <Show
             when={props.source}
-            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} onDraftDiscard={discardDraft} liveList={liveList} />}
+            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} onDraftDiscard={discardDraft} liveList={liveList} listComposer={newList} />}
           >
             <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} />
           </Show>

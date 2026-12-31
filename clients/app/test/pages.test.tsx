@@ -292,7 +292,7 @@ describe("page uploads", () => {
     const insert = () => q<HTMLButtonElement>(document.body, ".format-menu.docked button[aria-label=Insert]").click();
     const options = () => [...document.querySelectorAll(".ref-picker[aria-label=Insert] .ref-option")];
     await vi.waitFor(insert);
-    expect(options().map((o) => o.querySelector(".ref-title")!.textContent).slice(0, 7)).toEqual(["Table", "Photo", "Camera", "Divider", "Code block", "Callout", "Task list"]);
+    expect(options().map((o) => o.querySelector(".ref-title")!.textContent).slice(0, 8)).toEqual(["Table", "Photo", "Camera", "Divider", "Code block", "Live list", "Callout", "Task list"]);
 
     (options()[2] as HTMLElement).click();
     expect(picked.at(-1)!.getAttribute("capture")).toBe("environment");

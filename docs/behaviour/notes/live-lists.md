@@ -23,7 +23,7 @@ A note holds the list "Craft fair, due this week". Under that heading are the op
 - Notes: "Folder:" and "Tag:". Records: "Tag:" and the fields with choices, as "Format: Disc".
 - A project or folder is found by its link, so a rename changes nothing. One without a link, or from another workspace, is found by its exact name when only one has it.
 - A callout is a live list only when its type is `list`, it starts at the beginning of a line on the page or in a column, and its first bullet is a source. Any other `[!list]` callout, and one in a quote, a list item or a canvas card, stays the callout it is.
-- "#", "[[" and "%%" in a heading or after "Contains:" are written as character references (`&#35;`), so that the note does not get that tag, link or comment.
+- A heading is plain words. "#", "[[" and "%%" in a heading or after "Contains:" are written as character references (`&#35;`), so that the note does not get that tag, link or comment.
 - An untouched list is written back as it was, byte for byte. An older version of the app shows the callout and keeps it.
 
 ## The rows
@@ -34,6 +34,21 @@ A note holds the list "Craft fair, due this week". Under that heading are the op
 - **Ticking** a task is the same as in Lists: a blocked task asks first, a repeating one makes its next, and Undo and Ctrl+Z reopen it. After a tick with the keyboard the focus goes to the next row's box.
 - A line that this version can't read, or a project or folder that is gone, leaves the list without rows, as leaving out a filter would show more than was asked for. The list says which: "Craft fair was deleted", "Nothing has the tag garden", "“Colour: green” is not a filter".
 - With no match it says "Nothing matches these filters". A failed read says why, with "Try again". When the extension is off: "Turn on the extension that keeps People: Contacts to see this list."
+
+## Making one
+
+"Live list" in the insert list ([page editor](page-editor.md)) opens a field below the caret's block, with the example "open craft fair tasks due this week". Nothing is in the note yet.
+
+1. The member types what the list is to show. [The words are read](../tasks/title-parsing.md) on this device and are not sent. Under the field are chips: the source, and one for each filter. Under them are the first rows that the list will have.
+2. Words that no filter reads are marked chips. Pressing one offers projects, tags, folders and choices with a like name, `Contains “lanturn”` for a list of tasks, and "Remove". Insert is off while one is left, and Enter goes to it.
+3. The × of a chip takes its filter away, and "+ Filter" adds one. A chip changed this way stays until the line says something else about its part.
+4. Insert, or Enter in the field, puts the list where the field was, and the caret goes to the line under it. It is one step to undo. Cancel or Escape closes the field, with the note and its undo list as they were.
+
+The heading is made of the filter's words, such as "Craft fair, due this week".
+
+## Changing one
+
+In edit mode the heading is a field, and "Filter 3" beside it says how many filters are on. Pressing it shows the chips, and each change applies at once and is one step to undo. The heading follows the filter until the member types another. The chips also show by themselves while a line can't be read, marked, with the same offers.
 
 ## Keyboard
 
