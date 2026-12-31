@@ -1170,7 +1170,8 @@ before you call it.
 - `"goal-step"` and `"goal-keeper"`, with a goal's id: what the
   [Goal keeper](../behaviour/agents/standing.md#goal-keeper) suggests next, and
   its switch. Only in Goals.
-- `"facts"`, with the id of one of the extension's own records: what
+- `"facts"`, with the id of one of the extension's own records: which records
+  were [merged into it](../behaviour/records/merge.md#merged-from), and what
   [notes say](../behaviour/ai/facts.md#the-list) about it. Only in People, and
   Organisations and places.
 

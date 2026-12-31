@@ -1,7 +1,8 @@
 // The parts of an extension's page that the app draws and answers
 // (`ui.part`): open tasks with the app's tick, on a goal the next step the
 // Goal keeper suggests and its switch, and on the page of a person, an
-// organisation or a place the facts from notes. The app sends each part to the
+// organisation or a place the facts from notes, under a line about the records
+// that were merged into it. The app sends each part to the
 // frame as a tree of elements and hears back which button was pressed, so
 // the extension's code never sees a suggestion and can't press one.
 import type { Store } from "../store";
@@ -13,6 +14,7 @@ import { attempt, finishTask } from "../notify";
 import { isClosed } from "../task_status";
 import { dayOf } from "../zone";
 import { factList, type PressedAt } from "../facts_list";
+import { MERGED, mergedLine } from "../merged_line";
 import { hostFor } from "./hosts";
 
 const SLUG = "goal-keeper";
@@ -59,6 +61,8 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
   // The list of the record on the page, and that record's id.
   let facts: ReturnType<typeof factList> | null = null;
   let factsOf: string | null = null;
+  // The records that were merged into it.
+  let merged: ReturnType<typeof mergedLine> | null = null;
   let wasOffline = store.offline;
   // A press in the page is being carried out: the frame is told once, so that
   // the keyboard goes where the press leaves it.
@@ -169,7 +173,10 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
     if (gone || pressing) return;
     const trees = specs.map((spec) => {
       if (spec?.kind === "tasks") return tasksPart(spec.value);
-      if (spec?.kind === "facts") return spec.value === factsOf ? facts!.tree() : null;
+      if (spec?.kind === "facts") {
+        const tree = spec.value === factsOf ? [...merged!.tree(), ...(facts!.tree() ?? [])] : [];
+        return tree.length ? tree : null;
+      }
       if (!goal || spec?.value !== goal) return null;
       return spec.kind === "goal-step" ? stepPart() : spec.kind === "goal-keeper" ? keeperPart() : null;
     });
@@ -205,6 +212,7 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
     }
     if (wasOffline && !store.offline) void facts?.read();
     wasOffline = store.offline;
+    merged?.read();
     // Asked again when a change for the goal was decided, here or on another
     // device, and when the connection is back.
     const key = [store.offline, store.ai.goalReads, ...[...store.ai.actions.values()].filter((a) => a.goal?.id === goal).map((a) => a.id + a.status)].join();
@@ -260,9 +268,11 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
       if (about !== factsOf) {
         facts?.end();
         factsOf = about;
+        merged = about ? mergedLine(store, extensionId as "people" | "entities", about, draw) : null;
         facts = about ? factList(store, `${extensionId}/${about}`, "h2", nav.go, (next) => { if (next) focus = next; draw(!!next); }) : null;
       }
       void facts?.read();
+      merged?.read();
       sent = "";
       if (!specs.length) drawn(undefined);
       changed();
@@ -270,6 +280,11 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
     changed,
     async press(name: string, at?: PressedAt) {
       if (name.startsWith("fact-menu:")) return void facts?.press(name, at && { ...at, back: () => { at.back(); focus = [name]; draw(true); } });
+      if (name === MERGED) {
+        await merged?.press();
+        focus = [MERGED];
+        return draw(true);
+      }
       const [verb, ...rest] = name.split(":");
       const id = rest.join(":");
       const generation = store.generation;

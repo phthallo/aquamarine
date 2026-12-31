@@ -1,7 +1,7 @@
 // The workspace's merges of two records as this device uses them: which record
 // stands for which, and the links in end-to-end encrypted records, which the
 // server can't follow. Loaded after the first sync.
-import { hiddenLinks, mergedPairs, takeMerges } from "./kept";
+import { hiddenLinks, kept, mergedPairs, takeMerges } from "./kept";
 import type { StoredRecord } from "./collection_keys";
 import type { Store } from "./store";
 import { runsJson, wasmRuns } from "./wasm_runs";
@@ -20,6 +20,14 @@ export const movesInTodoist = (store: Store, project: string) => !!loaded.get(st
 
 // When the project was made, which the project itself doesn't say.
 export const projectAdded = (store: Store, project: string) => loaded.get(store)?.added?.[project];
+
+// The merges into the record `id`, also through another one, the newest first.
+// A device that started without a network doesn't know their ids.
+export function mergesInto(store: Store, id: string): (Omit<Merge, "id" | "record_type"> & { id?: string })[] {
+  const known = loaded.get(store);
+  const all = known?.generation === store.generation ? known.merges : mergedPairs().map(([from_id, into_id]) => ({ from_id, into_id }));
+  return all.filter((m) => kept(m.into_id) === id).reverse();
+}
 
 // Reads the merges again. One asked for while another runs may be about a
 // merge that one missed, so it runs after it.

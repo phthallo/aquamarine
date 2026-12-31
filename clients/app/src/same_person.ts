@@ -361,3 +361,37 @@ export async function setApart(store: Store, asked: Asked, distinct: boolean) {
   await sayApart(store, asked.of, idsOf(asked), distinct);
   await moved(store, idsOf(asked), distinct ? undefined : asked);
 }
+
+// What a merge left only on the hidden record `from`, each value in words. The
+// kept record as it is now lacks it or has another.
+export interface Left { field: string; lines: string[] }
+export interface Hidden { id: string; name: string; left: Left[] }
+
+// The records that merges hide, and what each has that the record it was
+// merged into, or the last of the chain, hasn't.
+export async function hiddenRecords(store: Store, of: Of, merges: { from_id: string; into_id: string }[]): Promise<Map<string, Hidden>> {
+  const all = await read(store);
+  const rules = await wasmRuns();
+  const found = await Promise.all(merges.map(async ({ from_id, into_id }): Promise<Hidden> => {
+    const from = await hiddenData(store, of, from_id), last = kept(into_id);
+    const into = all?.rows(of).find((r) => r.id === last)?.data;
+    if (!into) return { id: from_id, name: nameOf(from), left: [] };
+    const { changed } = JSON.parse(rules.merge_records(runsJson(from), runsJson(into), last, "[]", "{}")) as { changed: Data };
+    const left = Object.keys(from).flatMap((field): Left[] => {
+      const own = into[field], theirs = from[field];
+      // The rules add what a list lacks after what it has.
+      const lacks = Array.isArray(theirs) ? (field in changed ? (changed[field] as unknown[]).slice(Array.isArray(own) ? own.length : 0) : [])
+        : filled(theirs) && JSON.stringify(theirs) !== JSON.stringify(own) ? [theirs] : [];
+      const lines = lacks.map((value) => wordsOf(field, value, all!.names)).filter(Boolean);
+      return lines.length ? [{ field, lines }] : [];
+    });
+    return { id: from_id, name: nameOf(from), left };
+  }));
+  return new Map(found.map((one) => [one.id, one]));
+}
+
+async function hiddenData(store: Store, of: Of, id: string): Promise<Data> {
+  return of ? (await (hostFor(store) as ExtensionHost).storedRecord(of, of, id)).data ?? {} : detailsOf(await store.api.project(id));
+}
+
+export const hiddenName = async (store: Store, of: Of, id: string) => nameOf(await hiddenData(store, of, id));
