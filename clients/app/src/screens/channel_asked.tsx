@@ -11,16 +11,23 @@ import type { Store } from "../store";
 import { MOVED_MS } from "../views/task_day";
 import { QuestionCard, refusedWords } from "./channel_question";
 
-// Answers a question from above the writing box or from the box itself.
-export async function answerAbove(store: Store, channels: Channels, q: Question, reply: Reply, seen?: string) {
+// Whether the answer shows in the chat, at the question's message.
+function seenIn(chat: Element | null | undefined, id: string) {
+  const done = chat?.querySelector(`[data-message="${id}"] .ask-done`)?.getBoundingClientRect(), box = chat?.getBoundingClientRect();
+  return !!done?.height && done.top >= box!.top - 1 && done.bottom <= box!.bottom + 1;
+}
+
+// Answers a question from above the writing box or from the box itself. `at`: an
+// element of the channel.
+export async function answerAbove(store: Store, channels: Channels, at: Element, q: Question, reply: Reply, seen?: string) {
+  const chat = at.closest(".channel-body")?.querySelector(".channel-log");
   const sent = await channels.answer(q, reply, seen);
   if (store.stale(channels.generation)) return sent;
   const now = untrack(() => channels.question(q.id)) ?? q;
-  // The chat shows what became of a question whose message is in it.
-  const inChat = untrack(channels.log(q.channel, null).rows[0]).some((r) => r.id === q.id);
+  // The chat says what became of a question where that is in view.
   if (sent) {
-    if (!inChat) undoNote(`${"dismiss" in reply ? "Dismissed" : "Answered"} ${quoteTitle(q.text)}`, () => channels.undoAnswer(now, channels.backAbove));
-  } else if (now.state !== "waiting" && !inChat) notice({ kind: "failed", text: refusedWords(store, now, untrack(channels.notSent(q.id)[0])!) });
+    if (!seenIn(chat, q.id)) undoNote(`${"dismiss" in reply ? "Dismissed" : "Answered"} ${quoteTitle(q.text)}`, () => channels.undoAnswer(now, channels.backAbove));
+  } else if (now.state !== "waiting" && !seenIn(chat, q.id)) notice({ kind: "failed", text: refusedWords(store, now, untrack(channels.notSent(q.id)[0])!) });
   return sent;
 }
 
@@ -65,7 +72,7 @@ export function AskedAbove(props: { store: Store; channels: Channels; channel: s
   };
   const answer = async (q: Question, reply: Reply, seen?: string) => {
     if (Math.abs(Date.now() - changed) < MOVED_MS) return false;
-    return answerAbove(props.store, props.channels, q, reply, seen);
+    return answerAbove(props.store, props.channels, card()!, q, reply, seen);
   };
   createEffect(() => props.onShown(all()[at()]));
   onCleanup(() => props.onShown(undefined));
