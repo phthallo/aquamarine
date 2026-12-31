@@ -60,8 +60,8 @@ use super::written::Written;
 use super::{
     actions, ask, changes_since, corrections, drawing, executor, existing_records, extension_tools,
     fixed_step, left_off, mail, meeting_notes, member_memory, member_rules, near_tasks,
-    own_collections, own_style, relied, same_section, servers, service_jobs, sign_in_offer, step,
-    whats_new, workflow_draft, workspace,
+    own_collections, own_style, pictures, relied, same_section, servers, service_jobs,
+    sign_in_offer, step, whats_new, workflow_draft, workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -418,8 +418,13 @@ pub(crate) async fn forget_sealed_text(
         .await?;
         return Ok(());
     }
-    // The notes a device found for a search-first question are sealed text.
-    if !capture(&context) && !light(&context) && !context.contains_key("found_notes") {
+    // The notes a device found for a search-first question are sealed text, and
+    // so is what a model wrote down from a sealed picture.
+    if !capture(&context)
+        && !light(&context)
+        && !context.contains_key("found_notes")
+        && !context.contains_key(pictures::OPENED)
+    {
         return Ok(());
     }
     sqlx::query(&format!(
@@ -1418,7 +1423,12 @@ async fn turns(
         seen: Seen::of(run),
         shown,
     };
-    let outcome = rounds(&mut calls, &provider, &system, transcript, tool, sent_back).await;
+    let mut outcome = rounds(&mut calls, &provider, &system, transcript, tool, sent_back).await;
+    if calls.seen.blind
+        && let Ok((reply, None)) = &mut outcome
+    {
+        pictures::say_unseen(provider.model(), reply, calls.shown);
+    }
     calls.settled(outcome).await
 }
 
@@ -1555,6 +1565,7 @@ async fn rounds(
         let mut results = calls.answer(made).await?;
         for answer in &mut results {
             read_into_notes(pool, run.id, provider, answer).await?;
+            calls.seen.blind |= pictures::read_into_notes(pool, run.id, provider, answer).await?;
         }
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
@@ -2073,6 +2084,11 @@ async fn prepare(
     {
         tools.drawing();
     }
+    if from_device(pictures::OPENS) && !unattended && run.workflow_id.is_none() {
+        let of = (run.id, run.user_id, run.conversation_id);
+        let answers = run.context.get(ANSWERS).and_then(Value::as_str);
+        tools.opening_pictures(pictures::Reach::of(conn, of, &run.context, answers).await?);
+    }
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
     }
@@ -2282,6 +2298,21 @@ impl Calls<'_> {
                     false => NOBODY_HERE,
                 };
                 results.push(result(&call.id, told, true));
+            } else if call.name == pictures::TOOL && self.tools.pictures().any() {
+                self.seen.pictured += 1;
+                let mut conn = pool.acquire().await?;
+                let (reach, count) = (self.tools.pictures(), self.seen.pictured);
+                let (told, asked) =
+                    pictures::asked(&mut conn, run.id, reach, &call.input, count).await?;
+                let mut answer = result(&call.id, told, asked.is_none());
+                if let Some(asked) = asked {
+                    answer["pictures"] = asked;
+                    self.tools.read_outside(Outside::elsewhere());
+                    let outside = self.tools.outside();
+                    store_outside(&mut conn, run.id, &outside).await?;
+                    self.seen.outside_stored = outside;
+                }
+                results.push(answer);
             } else if call.name == left_off::TOOL
                 && let Some(tool) = self.tools.leaves_off()
             {
@@ -2976,6 +3007,10 @@ pub(crate) async fn device_calls(
                 }
                 sent["quarantine"] = json!({ "source": source, "text": quarantine["text"] });
             }
+            // The device opens these itself, and sends none of them here.
+            if let Some(asked) = answer.get("pictures") {
+                sent["pictures"] = asked.clone();
+            }
             sent
         })
         .collect())
@@ -2991,6 +3026,7 @@ pub(crate) async fn device_finish(
     failed: bool,
     error: Option<&str>,
     failure: &Value,
+    blind: bool,
 ) -> Result<(), ApiError> {
     let mut conn = pool.acquire().await?;
     let run = device_run(&mut conn, id)
@@ -3005,7 +3041,7 @@ pub(crate) async fn device_finish(
         }
     }
     drop(conn);
-    let (shown, lost) = match settle_row(pool, &run).await {
+    let (mut shown, lost) = match settle_row(pool, &run).await {
         Ok(shown) => (shown, None),
         Err(stop) => {
             tracing::error!(%id, "the tasks a device's run left could not be made");
@@ -3035,12 +3071,19 @@ pub(crate) async fn device_finish(
                 reply = None;
             }
         }
-        let reply = match reply {
+        let mut reply = match reply {
             Some(reply) => reply.trim().chars().take(DEVICE_REPLY_CHARS).collect(),
+            None if blind => String::new(),
             None => reply_without_text(pool, &run, run.workflow_id.is_some(), &shown)
                 .await?
                 .into(),
         };
+        if blind && run.context.contains_key(pictures::OPENED) {
+            let provider = provider_of(&mut *pool.acquire().await?, &run).await;
+            if let Ok(provider) = provider {
+                pictures::say_unseen(provider.model(), &mut reply, &mut shown);
+            }
+        }
         Ok((reply, None))
     };
     // The device calls the model and sends no token counts.
@@ -3604,7 +3647,7 @@ async fn first_text(
     follows: bool,
     connected: Option<Value>,
 ) -> Result<String, Stop> {
-    let now = last_lines(run, ws.zone);
+    let now = tools.pictures().line() + &last_lines(run, ws.zone);
     let text = user_text(conn, ws, run, tools, connected).await?;
     let made = earlier_results(conn, run, tools, ws.zone).await?;
     let changes = changes_text(conn, run).await?
@@ -3635,7 +3678,7 @@ async fn opening(
     previous: Option<PgRow>,
     connected: Option<Value>,
 ) -> Result<Vec<Value>, Stop> {
-    let now = last_lines(run, ws.zone);
+    let now = tools.pictures().line() + &last_lines(run, ws.zone);
     let Some(previous) = previous else {
         let text = first_text(conn, ws, run, tools, false, connected).await?;
         return Ok(vec![user_message(text)]);
@@ -5830,26 +5873,33 @@ async fn handle(
         && tools.holds_plain_saves();
     // Once a capture run has read a web page, the page may have steered
     // it, so its changes wait for the user instead of being saved.
-    let after_fetch = save.is_some()
-        && !held
-        && !sealed_note
-        && !on_device
-        && saves_at_once(tool)
-        && seen.fetched
-        && mode(&run.context).capture;
+    let after = |read: bool| {
+        read && save.is_some()
+            && !held
+            && !sealed_note
+            && !on_device
+            && saves_at_once(tool)
+            && mode(&run.context).capture
+    };
+    let after_fetch = after(seen.fetched);
+    // A device's run answers each request with a new `seen`.
+    let after_pictures =
+        after(seen.pictured > 0 || run.context.contains_key(pictures::OPENED)) && !after_fetch;
     // Text from outside may have steered what a collection is called and holds.
     let after_outside =
         save.is_some() && !held && own_collections::is(tool) && tools.outside().any();
     let loses = loses.filter(|_| save.is_some() && !held && !after_outside);
     // A list is sent whole, so an item the model left out by mistake would
     // be lost unseen.
-    let drops = save.is_some() && !held && !after_fetch && effect == Effect::DropsItems;
+    let drops =
+        save.is_some() && !held && !after_fetch && !after_pictures && effect == Effect::DropsItems;
     // A device run's change to a sealed record needs a device to seal it.
     let sealed_record = on_device && tool.extension.is_some();
     let save = save.filter(|_| {
         !waits
             && !held
             && !after_fetch
+            && !after_pictures
             && !after_outside
             && loses.is_none()
             && !drops
@@ -6147,6 +6197,11 @@ async fn handle(
         Some((
             FETCH_WAIT_REASON,
             "this run read a web page, so its changes are not saved at once.",
+        ))
+    } else if after_pictures {
+        Some((
+            PICTURES_WAIT_REASON,
+            "this run read a picture, so its changes are not saved at once.",
         ))
     } else if after_outside {
         Some((
@@ -7630,6 +7685,10 @@ struct Seen {
     fetches: usize,
     /// A `web_fetch` answered a page's text.
     fetched: bool,
+    /// How often `pictures_open` was called.
+    pictured: usize,
+    /// The model takes no pictures.
+    blind: bool,
     /// A keyed or device run's use of what its permissions allow after
     /// reading encrypted data: whether it searched, and the changes it saved
     /// with the notice that counts them.
@@ -7812,6 +7871,10 @@ pub(super) const OFF_HOURS_WAIT_REASON: &str = "In your hours without AI schedul
 
 /// Why a capture run's change waits once it has read a web page.
 const FETCH_WAIT_REASON: &str = "This change waits for you because the AI read a web page first.";
+
+/// Why it waits once it has read a picture of the message.
+const PICTURES_WAIT_REASON: &str =
+    "This change waits for you because the AI read it from a picture.";
 
 /// Why an update waits in a run that saves at once, when a list loses an item.
 const DROPS_WAIT_REASON: &str =

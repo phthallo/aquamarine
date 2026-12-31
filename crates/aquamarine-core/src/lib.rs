@@ -42,6 +42,7 @@ pub mod note_write;
 pub mod own_collections;
 #[cfg(feature = "dates")]
 pub mod people;
+pub mod pictures;
 pub mod plan;
 pub mod provider_error;
 pub mod record_links;

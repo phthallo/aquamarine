@@ -566,7 +566,7 @@ describe("AI changes in place", () => {
     fireEvent.input(input, { target: { value: "half-typed" } });
     fireEvent.click(button(bar, "Plan next week"));
     await wait();
-    expect(ai.requests.filter((r: any) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "Plan my next week", conversation_id: "r1", context: { screen: "settings" } });
+    expect(ai.requests.filter((r: any) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "Plan my next week", conversation_id: "r1", opens_pictures: true, context: { screen: "settings" } });
     expect(input.value).toBe("half-typed");
     store.stop();
   });

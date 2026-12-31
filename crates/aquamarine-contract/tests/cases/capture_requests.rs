@@ -30,6 +30,10 @@ pub const CASES: &[Case] = &[
         "capture_requests/an-unsaved-request-stays-in-its-note",
         unsaved_request_stays,
     ),
+    case(
+        "capture_requests/pictures-go-only-to-a-question",
+        pictures_of_a_question,
+    ),
     case("capture_requests/an-entry-with-no-run", entry_with_no_run),
     case(
         "capture_requests/a-failed-read-shows-in-working-now",
@@ -604,6 +608,76 @@ fn unsaved_request_stays(env: &Env) -> Outcome {
         } else {
             Err(format!("these left their notes: {gone:?}"))
         }
+    })
+}
+
+/// A run asks the device for the pictures of its own message, and never for
+/// those of another line of the day, which was only filed. What it then makes
+/// waits for the member. Nothing of a picture stays on the row.
+fn pictures_of_a_question(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (filed, asked) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    let turns: Vec<Turn> = vec![
+        vec![],
+        vec![(
+            "pictures_open",
+            json!({ "question": "What is on the list?" }),
+        )],
+        vec![("tasks_create", json!({ "title": "Buy milk" }))],
+        vec![],
+    ];
+    with_model(&ws, turns, || {
+        let send = |text: &str, picture: &str, conversation: &Value| {
+            let sent = ws.post(
+                "/ai/runs",
+                json!({ "prompt": text, "conversation_id": conversation, "opens_pictures": true,
+                    "context": { "capture": true, "written_at": WRITTEN, "pictures": [picture] } }),
+            )?;
+            sent.status(202)?;
+            Ok::<Resp, String>(sent)
+        };
+        let first = send("lunch with Mum", &filed, &Value::Null)?;
+        finished(&ws, &id_of(first.at(""))?)?.same("/status", json!("done"))?;
+        let run = send("turn this into tasks", &asked, first.at("/conversation_id"))?;
+        let path = format!("/ai/runs/{}", id_of(run.at(""))?);
+        let started = Instant::now();
+        loop {
+            let now = ws.get(&path)?;
+            if !now.at("/pictures_wanted").is_null() {
+                now.same("/pictures_wanted", json!([asked]))?;
+                break;
+            }
+            if started.elapsed() > Duration::from_secs(20) {
+                return Err("the run never asked for its picture".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let pictures = format!("{path}/pictures");
+        let copy = |id: &str, data: &str| {
+            ws.post(
+                &pictures,
+                json!({ "id": id, "type": "image/jpeg", "data": data }),
+            )
+        };
+        const JPEG: &str = "/9j/4AAQSkZJRgABAQ==";
+        copy(&filed, JPEG)?.status(409)?;
+        copy(&asked, "iVBORw0KGgo=")?.status(422)?;
+        copy(&asked, JPEG)?.status(204)?;
+        let done = finished(&ws, path.trim_start_matches("/ai/runs/"))?;
+        done.same("/status", json!("done"))?;
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/pictures_wanted", Value::Null)?;
+        copy(&asked, JPEG)?.status(409)?;
+        let kept: bool = env.scalar(
+            sqlx::query_scalar(
+                "SELECT bool_or(r::text LIKE '%4AAQSkZJRg%') FROM ai_runs r WHERE account_id = $1",
+            )
+            .bind(uuid(&ws.account())?),
+        )?;
+        if kept {
+            return Err("a run's row holds the picture".into());
+        }
+        Ok(())
     })
 }
 

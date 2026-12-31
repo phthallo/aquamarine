@@ -1286,7 +1286,7 @@ export interface AiSuggestion {
 // Why a run failed (`provider_error::Cause`).
 export type FailureCause =
   | "key" | "model" | "rate_limit" | "overloaded" | "server" | "balance" | "too_long" | "thinking" | "refused"
-  | "unreachable" | "broke_off" | "ai_off" | "limit" | "access" | "sign_in";
+  | "pictures" | "unreachable" | "broke_off" | "ai_off" | "limit" | "access" | "sign_in";
 
 // What a device says of the failure of a run it drove: codes and names only.
 export interface DeviceFailure {
@@ -1322,6 +1322,10 @@ export interface AiRun {
   sent_id?: string;
   // On the first run of `aiConversation`: how many come before it.
   earlier?: number;
+  // The ids of the files that are its message's pictures, and while it waits
+  // for this device to send some, those (pictures.ts).
+  pictures?: string[];
+  pictures_wanted?: string[];
   prompt: string;
   reply: string | null;
   status: "running" | "done" | "failed" | "cancelled";
@@ -1716,7 +1720,7 @@ export interface RepeatedRun { run_id: string; workflow_id: string; repeated: tr
 // with, which the server checks the call against.
 export interface DeviceToolCall { id: string; name: string; arguments: unknown; step?: number; outputs?: string[] }
 // `quarantine`: outside text the device reads into notes before the run sees it.
-export interface DeviceToolResult { id: string; content: unknown; is_error: boolean; quarantine?: { source: unknown; text: unknown } }
+export interface DeviceToolResult { id: string; content: unknown; is_error: boolean; quarantine?: { source: unknown; text: unknown }; pictures?: { ids: string[]; own: number; question: string } }
 
 // GET /ai/providers/:id/key. Held in memory for one run only.
 export interface ProviderKey { kind: "anthropic" | "openai"; base_url: string; model: string; api_key: string | null }
@@ -1912,6 +1916,8 @@ export interface AiContext {
   // Where notes are end-to-end encrypted: the notes this device found for
   // the question, sent only under the capture opt-in.
   found_notes?: { id: string; title: string; text: string }[];
+  // The ids of the files that are the message's pictures, in its order.
+  pictures?: string[];
 }
 
 export interface TagUse {

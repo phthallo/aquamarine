@@ -108,6 +108,7 @@ The row shows its state: "Ready", "Needs sign-in" or "Error". A saved key shows 
 ## Edge cases
 
 - A redirect from an Anthropic endpoint is not followed.
+- A model that takes no pictures still answers the words of a message, and the answer names it ([pictures](ai-bar.md#pictures)). Both formats are supported: `image` blocks for Anthropic, `image_url` parts for OpenAI-compatible endpoints. A local model gets the pictures from the device, and the server gets none.
 - A rejected search key shows an error the user can act on.
 
 ## Open questions and verification

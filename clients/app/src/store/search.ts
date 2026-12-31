@@ -20,7 +20,15 @@ export abstract class StoreSearch extends StoreNotifications {
   // ends.
   async aiRun(prompt: string, context: AiContext, conversationId?: string, again?: RunAgain) {
     const memory = await this.memoryFor(prompt, context).catch(() => undefined);
+    const words = `${prompt}\n${context.selection ?? ""}`;
+    if (!context.capture && words.includes("![[")) context = { ...context, pictures: await (await import("../pictures")).pictureIds(this, words) };
     return this.api.aiRun(prompt, { ...context, ...memory }, conversationId, again);
+  }
+  // A run as it is now. One that waits for its message's pictures gets them.
+  async aiRunStatus(id: string) {
+    const run = await this.api.aiRunStatus(id);
+    if (run.pictures_wanted) void import("../pictures").then((m) => m.sendPictures(this, run)).catch(() => {});
+    return run;
   }
   get shared() { return this.members.length > 1; }
   // Whether a task is for the signed-in member: theirs, or nobody's. Without
