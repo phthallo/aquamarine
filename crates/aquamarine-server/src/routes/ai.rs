@@ -55,6 +55,7 @@ pub(crate) mod note_conflicts;
 pub(crate) mod oauth;
 mod old_instructions;
 pub mod onboarding;
+pub(crate) mod own_collections;
 pub mod people;
 pub mod providers;
 mod record_changes;

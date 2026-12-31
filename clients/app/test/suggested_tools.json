@@ -4,7 +4,9 @@
     "card_versions": "What the change was made from. Not written.",
     "confirm": "Not written. The card's wait reason says what it skips.",
     "confirm_takedown": "Not written. The card's wait reason says what it skips.",
-    "source_anchor": "The time of the journal entry in the linked note, which the card names."
+    "source_anchor": "The time of the journal entry in the linked note, which the card names.",
+    "from": "The notes that a new collection's records come from. Not written.",
+    "separate": "That the member wants a second one like it. Not written."
   },
   "names": {
     "n1": "Hall hire",
@@ -15,7 +17,8 @@
     "e1": "Committee",
     "r1": "Morning",
     "d1": "notes.example.com",
-    "wont_do": "won't do"
+    "wont_do": "won't do",
+    "own-3f2a91c4": "Lent books"
   },
   "tools": {
     "notes_create": {
@@ -314,6 +317,65 @@
         "id": "e1",
         "keep_changed": true,
         "confirm": true
+      }
+    },
+    "collections_create": {
+      "summary": "Create collection “Lent books” with 1 record",
+      "arguments": {
+        "name": "Lent books",
+        "singular": "book",
+        "icon": "quote",
+        "fields": [
+          {
+            "name": "Book",
+            "type": "text"
+          },
+          {
+            "name": "Back by",
+            "type": "date",
+            "due": true
+          }
+        ],
+        "records": [
+          [
+            "Dune",
+            "2027-01-31"
+          ]
+        ],
+        "from": [
+          "n1"
+        ],
+        "separate": true
+      }
+    },
+    "collections_change": {
+      "summary": "Change collection “Lent books”: remove “Colour”, change “Back by” to text, add “Shelf”, add 1 record",
+      "arguments": {
+        "collection": "own-3f2a91c4",
+        "add": [
+          {
+            "name": "Shelf",
+            "type": "text"
+          }
+        ],
+        "change": [
+          {
+            "field": "back_by",
+            "type": "text"
+          }
+        ],
+        "remove": [
+          "colour"
+        ],
+        "records": [
+          [
+            "Emma",
+            "soon",
+            "B4"
+          ]
+        ],
+        "separate": true,
+        "why": "Nobody writes the colour down"
       }
     }
   }
