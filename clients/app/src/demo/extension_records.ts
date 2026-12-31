@@ -1,9 +1,11 @@
-// The records of the demo's extensions, People, Recipes and Study: invented
-// samples that fit the starter sets, and the server's answers about them.
+// The records of the demo's extensions, People, Recipes and Study, and of its
+// collection Lent books: invented samples that fit the starter sets, and the server's answers about them.
 // Loaded on the first request for a record.
 import { search, type StoredRecord } from "../collection_keys";
 import { isClosed } from "../task_status";
 import type { CalendarEvent, Task } from "../types";
+import { OWN_RECORDS } from "../extensions/own";
+import { LENT_BOOKS } from "./collections";
 import { addDays, at, ymd } from "./starter";
 import { MARINE_ECOLOGY, MIDTERMS, SESSIONS } from "./study_seed";
 
@@ -53,6 +55,12 @@ export function sampleRecords(day: string, tasks: Task[], events: CalendarEvent[
   talk([tobias], -9, "email", "Asked him to run the soldering workshop. He is in.");
   add("people", "gifts", { person_id: maren, title: "Enamel pin of a lighthouse", status: "idea", occasion: "Birthday" });
   add("people", "debts", { person_id: maren, direction: "you_owe", amount: 18, reason: "Sandwiches after the sponsor meeting", date: on(-8) });
+
+  const lent = (title: string, who_has_it: string, lent_on: string, back_by?: string) => add(LENT_BOOKS.id, OWN_RECORDS, { title, who_has_it, lent_on, ...(back_by && { back_by }) });
+  lent("The Art of Electronics", `people/${tobias}`, on(-34), on(-4));
+  lent("Between Pacific Tides", `people/${wren}`, on(-12), on(9));
+  lent("Salt Fat Acid Heat", `people/${ines}`, on(-20), on(23));
+  lent("The Lighthouse Stevensons", `people/${maren}`, on(-6));
 
   type Ingredient = [amount: number | null, unit: string, food: string, category: string];
   const step = (instruction: string, minutes: number | null, ...ingredients: Ingredient[]) =>

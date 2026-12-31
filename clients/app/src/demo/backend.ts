@@ -7,6 +7,7 @@ import { STARTER_SETS, SET_NAMES, addDays, at, eventDay, noteBody, ymd, type Sta
 import { RUN_AT, seedStudy, WORKFLOW_TOOLS } from "./study_seed";
 import { activityPage, itemOf, keepActions, keepReceipt, type KeptItem, type KeptReceipt } from "./receipts";
 import { FIXTURES, resolve, type Fixture } from "./fixtures";
+import { LENT_BOOKS } from "./collections";
 import { planTasks } from "./plan";
 import type { Given } from "../claims";
 import { answerChannels, foundMessages, seedChannels, waitingQuestions, type DemoChannel } from "./channels";
@@ -35,7 +36,7 @@ type Row = Task | Project | Page | CalendarEvent | FocusSession;
 interface Undo { type: Kind; id: string; before: Row | null; after: string }
 
 // A workspace kept by a page with another number starts over.
-const VERSION = 3;
+const VERSION = 4;
 
 interface DemoState {
   version: number;
@@ -553,6 +554,7 @@ export class DemoBackend extends EventTarget {
         }
         case "/settings/members": return json({ members: [{ id: "demo-member", role: "owner", user_id: DEMO_USER, name: "You", email_address: null, you: true, created_at: now() }], invitations: [], files: { used: 0, limit: 0 } });
         case "/extensions": return json([]);
+        case "/collections": return json([LENT_BOOKS]);
         case "/collection_keys": return json({ public_key: null, keys: [], holders: [], people: [], collections_to_rekey: [] });
         case "/identity_key": return json({ identity_id: DEMO_USER, keys: [], grant: null, recovery_grant: null, devices: [], members: [], collection_keys: [] });
         case "/ai/settings": return json({ ai_enabled: false, ready: false, providers: [], servers: [], ai_instructions: "" });

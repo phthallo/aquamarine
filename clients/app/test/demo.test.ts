@@ -287,7 +287,7 @@ describe("the demo", () => {
       await store.refresh();
       await startExtensions(store);
       const host = hostFor(store)!;
-      await vi.waitFor(() => expect(host.views().map((v) => v.name)).toEqual(["People", "Recipes", "Study"]));
+      await vi.waitFor(() => expect(host.views().map((v) => v.name)).toEqual(["People", "Recipes", "Study", "Lent books"]));
       const seeded = structuredClone({ tasks: backend.state.tasks, events: backend.state.events });
       expect(await host.renderView("study", "study", "")).toContain("Marine Ecology");
       const samples = structuredClone(backend.state.records);
@@ -303,10 +303,10 @@ describe("the demo", () => {
 
       await host.disable("people");
       await store.flush();
-      expect(host.views().map((v) => v.name)).toEqual(["Recipes", "Study"]);
+      expect(host.views().map((v) => v.name)).toEqual(["Recipes", "Study", "Lent books"]);
       await host.enable("people");
       await store.flush();
-      await vi.waitFor(() => expect(host.views().map((v) => v.name).sort()).toEqual(["People", "Recipes", "Study"]));
+      await vi.waitFor(() => expect(host.views().map((v) => v.name).sort()).toEqual(["Lent books", "People", "Recipes", "Study"]));
       expect(Object.keys(backend.state.preferences.extensions as object).sort()).toEqual(["people", "recipes", "study"]);
     } finally {
       vi.unstubAllGlobals();
