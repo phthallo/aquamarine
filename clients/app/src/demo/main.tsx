@@ -27,6 +27,7 @@ import { openDemoStorage, prefixedStorage } from "./storage";
 import { storageOutbox } from "../outbox_db";
 import { keepDeviceKeysInMemory } from "../device_key";
 
+let started = false;
 const local = await openDemoStorage();
 // What the app keeps in localStorage by name (open folders, views, recent
 // items) goes to the demo's storage too, so the demo never changes the
@@ -50,9 +51,17 @@ if (local.getItem("account") !== backend.account) {
   local.setItem("cursor", "0");
   local.setItem("account", backend.account);
 }
+// A note that links one of the extensions' records is answered once they run,
+// so the link has the record's name and icon from the start.
+const named = (text: string | null | undefined) => !!text && DEMO_EXTENSIONS.some((name) => text.includes(`](aquamarine:${name}/`));
+const fetchNote: typeof backend.fetch = async (input, init) => {
+  const answer = await backend.fetch(input, init);
+  if (!started && /\/pages\/[^/?]+$/.test(String(input)) && named(await answer.clone().text())) await start();
+  return answer;
+};
 // Unsent writes stay with the rest of the demo's storage, never in the
 // real app's outbox database.
-const store = await Store.open(local, { fetch: backend.fetch, session, account: backend.account, deviceName: "Demo", outbox: storageOutbox(local) });
+const store = await Store.open(local, { fetch: fetchNote, session, account: backend.account, deviceName: "Demo", outbox: storageOutbox(local) });
 store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
 markDemo(store);
 // The extensions, as their last run on this device would have left them, so
@@ -67,15 +76,19 @@ if (!local.getItem(keptViewsKey(backend.account))) {
     { about: study, extensionId: "study", id: "study", name: "Study", icon: "graduation-cap", wide: false }
   ]));
 }
-let started = false;
+const start = () => {
+  started = true;
+  return import("./extensions").then((m) => m.startExtensions(store)).catch(() => { started = false; });
+};
 function startShown() {
   if (started || !(/^#\/(collections|ext\/|settings\/extensions)/.test(location.hash) || /"(ext[:/]|collections)/.test(JSON.stringify(store.preferences.layout ?? null)))) return;
-  started = true;
-  import("./extensions").then((m) => m.startExtensions(store)).catch(() => { started = false; });
+  void start();
 }
 startShown();
 window.addEventListener("hashchange", startShown);
 store.subscribe(startShown);
+const [, shownNote] = location.hash.match(/^#\/page\/(.+)/) ?? [];
+if (!started && shownNote && named(store.pages.get(shownNote)?.body)) await start();
 startEink(false);
 render(() => (
   <DemoShell store={store} backend={backend} session={session}>
