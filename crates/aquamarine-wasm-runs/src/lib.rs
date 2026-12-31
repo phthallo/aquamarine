@@ -1,17 +1,22 @@
 //! What the client (`clients/app/src/wasm_runs.ts`) needs for an AI run that
 //! it drives itself where notes are end-to-end encrypted. Its own module, so
 //! that no start of the app loads it. It also reads the action items of an
-//! event's meeting notes (`clients/app/src/action_items.ts`), and merges two
-//! records (`clients/app/src/merging.ts`). Values are JSON; input that can't be
-//! read finds nothing.
+//! event's meeting notes (`clients/app/src/action_items.ts`), merges two
+//! records (`clients/app/src/merging.ts`), and saves the records of end-to-end
+//! encrypted collections made without an extension
+//! (`clients/app/src/extensions/own_sealed.ts`). Values are JSON; input that
+//! can't be read finds nothing.
+use std::collections::HashMap;
+
 use aquamarine_core::browser_task::{self, driver::Driver, results, turn};
 use aquamarine_core::dates::DateOrder;
 use aquamarine_core::identity::{self, Later, Merges, Record, Shared, Why};
 use aquamarine_core::meetings::{self, Made};
 use aquamarine_core::note_agents::{in_place, passes};
+use aquamarine_core::own_collections::{self, Kind, Shape, Step};
 use aquamarine_core::people;
-use chrono::NaiveDate;
-use serde_json::{Value, json};
+use chrono::{DateTime, NaiveDate};
+use serde_json::{Map, Value, json};
 use wasm_bindgen::JsError;
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -234,4 +239,146 @@ pub fn unfollow_links(merges: &str, id: &str, stored: &str, sent: &str) -> Strin
     let mut sent = read(sent);
     merges.unfollow(id, &read(stored), &mut sent);
     sent.to_string()
+}
+
+/// An own collection's fields from what `GET /collections` says of it.
+fn own_shape(collection: &str) -> Result<Shape, JsError> {
+    let own: Value = serde_json::from_str(collection)?;
+    let declaration = json!({ "collections": { own_collections::COLLECTION: own } });
+    Shape::of(own["name"].as_str().unwrap_or_default(), &declaration)
+        .ok_or_else(|| JsError::new("The collection could not be read"))
+}
+
+/// By reference, what each person is called and when they were last saved.
+fn own_names(names: &str) -> Result<HashMap<String, (String, String)>, JsError> {
+    Ok(serde_json::from_str(names)?)
+}
+
+/// `Shape::settle`: what a write of `sent` leaves in a record of an
+/// end-to-end encrypted own collection that holds `stored`. `names` is what
+/// [`own_names`] reads. Fails with why it can't be saved.
+#[wasm_bindgen]
+pub fn own_settle(
+    collection: &str,
+    stored: &str,
+    sent: &str,
+    names: &str,
+) -> Result<String, JsError> {
+    let names = own_names(names)?;
+    own_shape(collection)?
+        .settle(
+            &serde_json::from_str(stored)?,
+            serde_json::from_str(sent)?,
+            &|reference| Some(names.get(reference)?.0.clone()),
+        )
+        .map(|data| json!(data).to_string())
+        .map_err(|wrong| JsError::new(&wrong.join(". ")))
+}
+
+/// What the `remove`, `restore` and `change` of a `PATCH /collections/:id` do
+/// to the `records` of an end-to-end encrypted own collection, an array of
+/// `{id, updated_at, data}`. Answers the fields the values go `into`, the new
+/// `data` of each record that changes by its id in `records`, and what would
+/// no longer be seen, as `dry` does for a plain one: `values` and the first
+/// three `titles`.
+#[wasm_bindgen]
+pub fn own_convert(
+    collection: &str,
+    ops: &str,
+    records: &str,
+    names: &str,
+) -> Result<String, JsError> {
+    let mut shape = own_shape(collection)?;
+    let names = own_names(names)?;
+    let ops: Value = serde_json::from_str(ops)?;
+    let records: Vec<Value> = serde_json::from_str(records)?;
+    let list = |key: &str| ops[key].as_array().cloned().unwrap_or_default();
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let wrong = |error: String| JsError::new(&error);
+    let mut steps = Vec::new();
+    // The order of the server (`routes::collections::apply`). The time of a
+    // removal is the server's too, and no step reads it.
+    for id in list("remove") {
+        steps.extend(shape.remove(&text(&id), "").map_err(wrong)?);
+    }
+    for id in list("restore") {
+        steps.extend(shape.restore(&text(&id), "").map_err(wrong)?);
+    }
+    for change in list("change") {
+        if let Some(kind) = change["type"].as_str() {
+            let kind = Kind::parse(kind).map_err(wrong)?;
+            let field = text(&change["field"]);
+            steps.extend(
+                shape
+                    .retype(&field, kind, "")
+                    .map_err(wrong)?
+                    .map(|(_, step)| step),
+            );
+        }
+    }
+    let into: Vec<&str> = steps.iter().filter_map(Step::into).collect();
+    let (mut values, mut titles) = (0, Vec::new());
+    let mut changed = Map::new();
+    let time = |text: &str| {
+        DateTime::parse_from_rfc3339(text)
+            .map(|at| own_collections::stamp(at.naive_utc()))
+            .unwrap_or_default()
+    };
+    // As the server's `run` tells it: somebody who isn't found may have been.
+    let renamed = |reference: &str, at: &str| {
+        names
+            .get(reference)
+            .is_none_or(|(_, saved)| time(saved).as_str() > at)
+    };
+    for record in &records {
+        let before = record["data"].as_object().cloned().unwrap_or_default();
+        let saved = time(record["updated_at"].as_str().unwrap_or_default());
+        let mut data = before.clone();
+        let mut unseen = 0;
+        for step in &steps {
+            let names = |reference: &str| Some(names.get(reference)?.0.clone());
+            unseen += usize::from(step.run(&mut data, &saved, &names, &renamed));
+        }
+        if unseen > 0 {
+            values += unseen;
+            if titles.len() < 3 {
+                titles.extend(before.get(own_collections::TITLE).cloned());
+            }
+        }
+        if data != before {
+            changed.insert(text(&record["id"]), json!(data));
+        }
+    }
+    Ok(json!({ "into": into, "records": changed, "values": values, "titles": titles }).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_renamed_since_the_type_changed_stays_linked() {
+        let field = |kind: Value| json!({ "property": kind, "at": "2027-01-10T00:00:00.000000Z", "after": "title", "into": "who_2" });
+        let own = json!({
+            "name": "Lent books", "listing": { "singular": "book", "icon": "book", "title": "title" },
+            "schema": { "properties": { "title": { "type": "string", "title": "Book" }, "who_2": { "type": "string", "title": "Who" } } },
+            "order": ["title", "who_2"],
+            "removed": { "who": field(json!({ "type": "string", "title": "Who", "x-ref": "people" })) },
+        });
+        let record = json!([{ "id": "r", "updated_at": "2027-01-12T00:00:00.000Z",
+            "data": { "title": "Dune", "who": "people/1", "who_2": "Lee" } }]);
+        let convert = |saved: &str| -> Value {
+            let names = json!({ "people/1": ["Leo", saved] });
+            let done = own_convert(
+                &own.to_string(),
+                r#"{"restore":["who"]}"#,
+                &record.to_string(),
+                &names.to_string(),
+            );
+            serde_json::from_str(&done.unwrap_or_default()).expect("JSON")
+        };
+        assert_eq!(convert("2027-01-11T00:00:00.000Z")["records"], json!({}));
+        let edited = convert("2027-01-09T00:00:00.000Z");
+        assert_eq!(edited["records"]["r"]["who"], json!("Lee"));
+    }
 }

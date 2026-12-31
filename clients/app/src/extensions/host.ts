@@ -47,7 +47,8 @@ import { builtIn, hostFor, registerHost } from "./hosts";
 import { parseExtRoute } from "../ext_routes";
 import { leaves, normalizeLayout } from "../layout";
 import { isOwn, keptExtensionViews, keptView, keptViews, keptViewsKey } from "./kept_views";
-import { fieldsMoved, movedFields, OWN_RECORDS, ownList, ownManifest, ownViews, shownFields, type OwnCollection } from "./own";
+import { fieldsMoved, movedFields, OWN_RECORDS, ownList, ownManifest, ownView, ownViews, shownFields, type OwnCollection } from "./own";
+import type { FieldOps, Loses } from "./own_sealed";
 import { parseRule } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
@@ -259,6 +260,11 @@ const OWN_RETRY_MS = 60_000;
 const RECORD_WRITES = new Set(["records.create", "records.update", "records.delete"]);
 // The most records the server lists at once (extension_records.rs).
 const LIST_LIMIT = 500;
+// `whole` of collectionRecords. A symbol, which no extension's message can carry.
+const WHOLE = Symbol("whole");
+// How many deleted records' hidden values wait for an Undo, as many as Undo
+// reaches back (notify.ts).
+const DELETED_KEPT = 100;
 // Where an extension's task writes wait in the record outbox: no collection
 // can have this name (manifest.ts NAME).
 const TASKS = "#tasks";
@@ -1568,7 +1574,7 @@ export class ExtensionHost extends EventTarget {
   // Those this device last heard of at once, then the server's.
   private startOwn() {
     this.ownRead = false;
-    this.takeOwn(ownList(this.kept("own_collections")));
+    this.takeOwn(ownList(this.kept("own_collections")).map(({ tab: _tab, ...c }: OwnCollection & { tab?: unknown }) => c));
     void this.readOwn();
   }
 
@@ -1582,7 +1588,7 @@ export class ExtensionHost extends EventTarget {
     if (again || this.ownVersion !== this.store.collectionsVersion) void this.readOwn();
   }
 
-  private async readOwn() {
+  async readOwn() {
     const { store } = this;
     const { generation } = store;
     const mine = ++this.ownAsk;
@@ -1594,6 +1600,7 @@ export class ExtensionHost extends EventTarget {
       if (!current()) return;
       this.ownRead = true;
       this.takeOwn(list);
+      if (list.some((c) => c.key_version != null)) void this.followKeys(list);
     } catch (e) {
       if (!current()) return;
       const status = e instanceof ApiError ? e.status : 0;
@@ -1604,6 +1611,65 @@ export class ExtensionHost extends EventTarget {
       } else this.ownFailed = { at: Date.now(), synced: store.syncedAt, unreachable: !status };
     }
     this.changed();
+  }
+
+  ownCollection(id: string): OwnCollection | null {
+    return this.running.get(id)?.own ?? null;
+  }
+
+  private async followKeys(list: OwnCollection[]) {
+    const keys = keysFor(this.store);
+    const held = () => list.filter((c) => keys.holds(c.id, OWN_RECORDS)).length;
+    const before = held();
+    const { followKeys } = await import("./own_sealed");
+    await followKeys(this.store, list);
+    // What showed that it has no key is read again.
+    if (held() !== before) this.store.extensionRecordsVersion++;
+    if (list.some((c) => c.key_version === 0 && this.ownCollection(c.id)?.key_version === 0 && keys.version(c.id, OWN_RECORDS))) await this.readOwn();
+    this.changed();
+  }
+
+  // Changes an own collection's name or fields (PATCH /collections/:id), or
+  // with `dry` answers what would no longer be seen. The values of an
+  // end-to-end encrypted one are moved on this device.
+  async changeOwn(id: string, ops: FieldOps & Record<string, unknown>, dry: true): Promise<Loses>;
+  async changeOwn(id: string, ops: FieldOps & Record<string, unknown>, dry?: false): Promise<void>;
+  async changeOwn(id: string, ops: FieldOps & Record<string, unknown>, dry = false): Promise<Loses | void> {
+    const { generation } = this.store;
+    const moves = dry || !!ops.restore?.length || !!ops.change?.some((c) => c.type);
+    const sealed = moves && this.ownCollection(id)?.key_version ? await import("./own_sealed") : null;
+    if (dry) return sealed ? sealed.changeSealed(this, id, ops, true) : this.store.api.patch<Loses>(`/collections/${id}`, { ...ops, dry });
+    const own = await (sealed ? sealed.changeSealed(this, id, ops, false) : this.store.api.patch<OwnCollection>(`/collections/${id}`, ops));
+    if (this.store.stale(generation)) return;
+    // A list asked for before this is out of date.
+    this.ownAsk++;
+    this.takeOwn(this.ownRunning().map((c) => (c.id === id ? own : c)));
+    this.changed();
+  }
+
+  // The whole data of the record `row` after a write of `changes`, as this
+  // device seals it.
+  private async merged(ext: Running, row: Pick<StoredRecord, "id" | "data">, changes: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const own = this.ownCollection(ext.manifest.id);
+    return withChanges(row, changes, own ? await (await import("./own_sealed")).settled(this, own, row.data ?? {}, changes) : undefined);
+  }
+
+  // What a sealed write to an own collection was made for: the server refuses
+  // it once the fields are others. Read before the data is merged, so that a
+  // change of the fields in between is refused too.
+  private fieldsOf(id: string) {
+    const own = this.ownCollection(id);
+    return own && { fields: own.order };
+  }
+
+  // Refuses in words an encrypted own collection whose key isn't here. One
+  // that waits for its first key may get it from this device now.
+  private async needOwnKey(own: OwnCollection, keys: CollectionKeys) {
+    if ((own.key_version === 0 || own.key_version !== keys.version(own.id, OWN_RECORDS)) && !this.store.offline) await this.followKeys([own]);
+    if (keys.holds(own.id, OWN_RECORDS)) return;
+    throw new ApiError(403, keys.version(own.id, OWN_RECORDS)
+      ? `This device has no key for ${own.name}. Approve this device from one that has the key, or ask a member who holds it to share it.`
+      : `${own.name} takes no records yet: it waits for its encryption key. Open Aquamarine on a computer that has your account key.`);
   }
 
   // Why a link or a tab of an own collection has nothing to open.
@@ -1632,7 +1698,8 @@ export class ExtensionHost extends EventTarget {
       }
       if (!before && store.extensionWrites(own.id).length) void store.flush();
     }
-    const text = list.length ? JSON.stringify(list) : null;
+    // With the tab of each, which is drawn before this code has loaded (kept_views.ts).
+    const text = list.length ? JSON.stringify(list.map((c) => ({ ...c, tab: ownView(c) }))) : null;
     if (store.read(store.copyKey("own_collections")) !== text) store.writeCopy("own_collections", text);
     if (moved) store.extensionRecordsVersion++;
   }
@@ -2286,11 +2353,13 @@ export class ExtensionHost extends EventTarget {
 
   // The records of `collection` as the extension reads them, with an
   // encrypted collection's records opened on the device. Empty while the
-  // extension isn't running.
-  async collectionRecords(extensionId: string, collection: string, opts: { query?: string; filter?: Record<string, unknown>; tag?: string; limit?: number; offset?: number } = {}): Promise<StoredRecord[]> {
+  // extension isn't running. `whole`: a list that this device reads whole, as
+  // it always does an encrypted one, answers all from `offset` on.
+  async collectionRecords(extensionId: string, collection: string, opts: { query?: string; filter?: Record<string, unknown>; tag?: string; limit?: number; offset?: number; whole?: boolean } = {}): Promise<StoredRecord[]> {
     const ext = this.running.get(extensionId);
     if (!ext) return [];
-    return await HANDLERS["records.list"].call(this, ext, [collection, opts]) as StoredRecord[];
+    const { whole, ...options } = opts;
+    return await HANDLERS["records.list"].call(this, ext, [collection, { ...options, ...(whole && { [WHOLE]: true }) }]) as StoredRecord[];
   }
 
   // One record, or null when it's gone or the extension isn't running.
@@ -2707,26 +2776,7 @@ export class ExtensionHost extends EventTarget {
 
   // One record with its links as they are stored where it is encrypted.
   private async stored(ext: Running, name: unknown, recordId: string): Promise<StoredRecord> {
-    const extId = ext.manifest.id;
-    const collection = String(name);
-    const wanted = id(recordId);
-    const path = `${recordsPath(ext, name)}/${wanted}`;
-    let row: StoredRecord | null;
-    if (this.recordsWaiting(extId, collection).has(wanted)) row = await this.records.row(extId, collection, wanted);
-    else {
-      try {
-        row = await ext.api.get<StoredRecord>(path);
-        if (row) await this.records.put(extId, collection, row);
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 404) {
-          await this.records.remove(extId, collection, wanted);
-          throw new ApiError(404, "not found");
-        }
-        row = e instanceof ApiError && e.unreachable ? await this.records.row(extId, collection, wanted) : null;
-        if (!row) throw e;
-      }
-    }
-    if (!row) throw new Error("not found");
+    const row = await this.rowOf(ext, name, recordId);
     const keys = await this.collectionKeys(ext, name) ?? (row.ciphertext != null ? await this.sealedKeys(ext, name) : null);
     return keys ? keys.open(row) : row;
   }
@@ -2763,7 +2813,8 @@ export class ExtensionHost extends EventTarget {
   private async sendRecordWrite(ext: Running, write: ExtensionRecordWrite, queued = false) {
     const path = write.collection === TASKS ? "/tasks" : `/extensions/${write.ext}/records/${write.collection}`;
     if (write.op === "create") {
-      const made = await ext.api.post<StoredRecord & { merged?: number }>(path, write.body);
+      const made: StoredRecord & { merged?: number } = write.body?.fields ? await this.sendSealedCreate(ext, write, path)
+        : await ext.api.post<StoredRecord>(path, ext.own ? { ...write.body, ...this.keptOf(write.record) } : write.body);
       if (mergedGone.has(write.record)) await (await import("../deleted_merges")).afterUndo(this.store, write.record, made.merged);
       return made;
     }
@@ -2780,8 +2831,33 @@ export class ExtensionHost extends EventTarget {
       }
     }
     const files = mergedPairs().some(([, into]) => into === write.record) ? await (await import("../deleted_merges")).beforeDelete(this.store, ext.api, write) : "";
-    await ext.api.delete(`${path}/${write.record}${files}`);
+    const answer = await ext.api.delete<{ kept?: unknown } | null>(`${path}/${write.record}${files}`);
+    if (ext.own && typeof answer?.kept === "string") this.keepDeleted(write.record, { kept: answer.kept });
     return null;
+  }
+
+  // What a deleted record of an own collection held of removed fields, for the
+  // Undo that makes it again: `kept` as the server gave it, which only the
+  // server reads, or for an encrypted one its sealed row and the fields it had
+  // then. In memory only.
+  private deletedRows = new Map<string, { kept: string } | { row: StoredRecord; fields: string[] }>();
+
+  private keepDeleted(record: string, was: { kept: string } | { row: StoredRecord; fields: string[] }) {
+    this.deletedRows.delete(record);
+    this.deletedRows.set(record, was);
+    if (this.deletedRows.size > DELETED_KEPT) this.deletedRows.delete(this.deletedRows.keys().next().value!);
+  }
+
+  private keptOf(record: string) {
+    const was = this.deletedRows.get(record);
+    return was && "kept" in was ? { kept: was.kept } : {};
+  }
+
+  private async hiddenOf(record: string, keys: CollectionKeys): Promise<Record<string, unknown>> {
+    const was = this.deletedRows.get(record);
+    if (!was || !("row" in was)) return {};
+    const { data } = await keys.open(was.row);
+    return Object.fromEntries(Object.entries(data ?? {}).filter(([field]) => !was.fields.includes(field)));
   }
 
   // An encrypted record is replaced whole, and the server refuses the
@@ -2797,7 +2873,29 @@ export class ExtensionHost extends EventTarget {
         return await ext.api.patch<StoredRecord>(path, body);
       } catch (e) {
         if (!(e instanceof ApiError && e.status === 409) || e.data?.merged_into || attempt >= 2) throw e;
+        if (e.data?.fields_changed) await this.readOwn();
         merge = true;
+      }
+    }
+  }
+
+  // A new record of an own collection, made again for the fields that the
+  // collection has now when they changed since.
+  private async sendSealedCreate(ext: Running, write: ExtensionRecordWrite, path: string) {
+    let body = write.body!;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await ext.api.post<StoredRecord>(path, body);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.data?.fields_changed) || attempt >= 2) throw e;
+        await this.readOwn();
+        const keys = keysFor(this.store);
+        const made = await keys.open({ id: write.record, extension_id: write.ext, collection: write.collection, ...write.body } as StoredRecord);
+        const fields = this.fieldsOf(write.ext);
+        // What it holds of fields removed before is no newer value.
+        const known = write.body!.fields as string[];
+        const [sent, hidden] = [true, false].map((is) => Object.fromEntries(Object.entries(made.data ?? {}).filter(([field]) => known.includes(field) === is)));
+        body = { ...write.body, ...await keys.seal(write.ext, write.collection, write.record, await this.merged(ext, { id: write.record, data: hidden! }, sent!)), ...fields };
       }
     }
   }
@@ -2808,10 +2906,11 @@ export class ExtensionHost extends EventTarget {
     const row = await ext.api.get<StoredRecord>(path);
     const current = await keys.open({ ...row, ...at });
     const own = await keys.open({ ...row, ...at, ...write.changes });
-    const merged = await withChanges(current, own.data);
+    const fields = this.fieldsOf(write.ext);
+    const merged = await this.merged(ext, current, own.data ?? {});
     const { ciphertext, key_version } = await keys.seal(write.ext, write.collection, write.record, merged);
     const tags = (write.body as { tags?: string[] } | undefined)?.tags;
-    return { ciphertext, key_version, ...(tags && { tags }), base_updated_at: row.updated_at };
+    return { ciphertext, key_version, ...(tags && { tags }), ...fields, base_updated_at: row.updated_at };
   }
 
   // Extensions whose session the server stopped taking: their queued writes
@@ -2836,7 +2935,7 @@ export class ExtensionHost extends EventTarget {
             throw new ExtensionNotReady();
           }
           // A create whose answer was lost, or a delete of a record gone already.
-          if (e instanceof ApiError && ((write.op === "create" && e.status === 409) || (write.op === "delete" && e.status === 404))) return;
+          if (e instanceof ApiError && ((write.op === "create" && e.status === 409 && !e.data?.fields_changed) || (write.op === "delete" && e.status === 404))) return;
           throw e;
         }
         // The server's version, unless a later write to the record still waits.
@@ -2918,13 +3017,47 @@ export class ExtensionHost extends EventTarget {
     return event;
   }
 
+  // One record as the server has it, or this device while a write to it waits or
+  // the server can't be reached: a sealed one stays sealed.
+  private async rowOf(ext: Running, name: unknown, recordId: string): Promise<StoredRecord> {
+    const extId = ext.manifest.id;
+    const collection = String(name);
+    const wanted = id(recordId);
+    const path = `${recordsPath(ext, name)}/${wanted}`;
+    let row: StoredRecord | null;
+    if (this.recordsWaiting(extId, collection).has(wanted)) row = await this.records.row(extId, collection, wanted);
+    else {
+      try {
+        row = await ext.api.get<StoredRecord>(path);
+        if (row) await this.records.put(extId, collection, row);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          await this.records.remove(extId, collection, wanted);
+          throw new ApiError(404, "not found");
+        }
+        row = e instanceof ApiError && e.unreachable ? await this.records.row(extId, collection, wanted) : null;
+        if (!row) throw e;
+      }
+    }
+    if (!row) throw new Error("not found");
+    return row;
+  }
+
   // The device's keys when collection `name` is end-to-end encrypted. When
   // the list cannot load, the plain path runs; the server refuses plain
   // data for an encrypted collection, so nothing leaks that way.
   private async collectionKeys(ext: Running, name: unknown) {
     const keys = keysFor(this.store);
-    try { await keys.ready(); } catch { return null; }
-    return keys.encrypted(ext.manifest.id, String(name)) ? keys : null;
+    const own = this.ownCollection(ext.manifest.id);
+    try { await keys.ready(); } catch (e) {
+      if (own?.key_version != null) throw e;
+      return null;
+    }
+    // The server can have said so before the keys were loaded for it: nothing
+    // readable is sent meanwhile.
+    if (own?.key_version == null && !keys.encrypted(ext.manifest.id, String(name))) return null;
+    if (own && !keys.holds(own.id, OWN_RECORDS)) await this.needOwnKey(own, keys);
+    return keys;
   }
 
   // For rows that came back sealed on the plain path: another device turned
@@ -2959,14 +3092,14 @@ export class ExtensionHost extends EventTarget {
     const ext = this.running.get(manifest.id);
     if (!ext) throw new Error(`Turn on ${manifest.name} to accept this. Its records are end-to-end encrypted, and the running extension encrypts them.`);
     const declared = (manifest.collections[collection]?.schema as { properties?: Record<string, unknown> } | null)?.properties ?? {};
-    const values = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "id" && key !== "tags" && Object.hasOwn(declared, key)));
+    const values = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "id" && key !== "tags" && (Object.hasOwn(declared, key) || !!ext.own && Object.hasOwn(ext.own.removed, key))));
     if (action === "update") {
       const row = await this.stored(ext, collection, String(args.id));
       if (readAt && !sameInstant(readAt, row.updated_at)) throw new ApiError(409, RECORD_READ_STALE, { read_stale: true });
-      const merged = await withChanges(row, values);
+      const merged = await this.merged(ext, row, values);
       return { ...(await keys.seal(manifest.id, collection, row.id, merged)), base_updated_at: row.updated_at };
     }
-    const record = await keys.seal(manifest.id, collection, crypto.randomUUID(), values);
+    const record = await keys.seal(manifest.id, collection, crypto.randomUUID(), ext.own ? await this.merged(ext, { id: "" }, values) : values);
     earlier.push({ extension: manifest.id, collection, values });
     return record;
   }
@@ -3019,7 +3152,7 @@ export class ExtensionHost extends EventTarget {
     const ext = this.running.get(extension);
     const keys = ext && await this.collectionKeys(ext, collection);
     if (!ext || !keys) return null;
-    return followLinks(await keys.openAll(await keys.readAll(ext.api, extension, collection)));
+    return followLinks((await keys.openAll(await keys.readAll(ext.api, extension, collection)) as StoredRecord[]).map((row) => shownRecord(ext, row)));
   }
 
   // Storage helpers ----------------------------------------------------------
@@ -3064,9 +3197,10 @@ async function followLinks<T extends Pick<StoredRecord, "id" | "data"> & { store
 const asStored = async (recordId: string, data: Record<string, unknown>, made = false) => (hiddenLinks.has(recordId) ? (await import("../deleted_merges")).asStored(recordId, data, made) : data);
 
 // The data of the sealed record `row` with `changes`, of which a null one
-// goes. A link they leave alone stays as it is stored.
-async function withChanges(row: StoredRecord, changes: Record<string, unknown> | undefined) {
-  const data = Object.fromEntries(Object.entries({ ...row.data, ...changes }).filter(([, v]) => v != null));
+// goes, or as `own` has settled both for an own collection. A link they leave
+// alone stays as it is stored.
+async function withChanges(row: Pick<StoredRecord, "id" | "data">, changes: Record<string, unknown>, own?: Record<string, unknown>) {
+  const data = own ?? Object.fromEntries(Object.entries({ ...row.data, ...changes }).filter(([, v]) => v != null));
   return mergedPairs().length ? (await import("../merges")).unfollowed(row.id, row.data, data) : data;
 }
 
@@ -3454,12 +3588,13 @@ const HANDLERS: Record<string, Handler> = {
   async "records.list"(ext, [name, options]) {
     const o = options == null ? {} : obj(options, "options");
     const path = recordsPath(ext, name);
+    const found = (rows: StoredRecord[]) => (WHOLE in o ? rows.slice(narrow.offset) : search(rows, narrow));
     const tag = typeof o.tag === "string" && o.tag.trim() ? o.tag : undefined;
     const narrow = {
       query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : (await followLinks([{ id: "", data: obj(o.filter, "filter") }]))[0]!.data, tag,
       limit: typeof o.limit === "number" ? o.limit : undefined, offset: typeof o.offset === "number" ? o.offset : undefined
     };
-    const opened = async (keys: CollectionKeys, rows: StoredRecord[]) => search(await followLinks(await keys.openAll(rows)), narrow);
+    const opened = async (keys: CollectionKeys, rows: StoredRecord[]) => found(await followLinks((await keys.openAll(rows) as StoredRecord[]).map((r) => shownRecord(ext, r))));
     const onDevice = async (keys: CollectionKeys) => opened(keys, await keys.readAll(ext.api, ext.manifest.id, String(name)));
     const extId = ext.manifest.id;
     const collection = String(name);
@@ -3471,7 +3606,7 @@ const HANDLERS: Record<string, Handler> = {
       const rows = (await this.records.rows(extId, collection)).filter((r: StoredRecord) => !isHidden(r.id)).map((r: StoredRecord) => ({ ...r, extension_id: extId, collection }));
       const sealed = rows.some((r: StoredRecord) => r.ciphertext != null);
       const opened: StoredRecord[] = sealed ? await (keys ?? await this.sealedKeys(ext, name)).openAll(rows) : rows;
-      return search(await followLinks(opened.map((r) => shownRecord(ext, r))), narrow);
+      return found(await followLinks(opened.map((r) => shownRecord(ext, r))));
     };
     if (await this.listsBehindCopy(ext, collection, keys)) return fromCopy();
     try {
@@ -3519,11 +3654,13 @@ const HANDLERS: Record<string, Handler> = {
     const values = await asStored(recordId, obj(data, "data"), true);
     if (ext.manifest.id === "study" && name === "terms") await this.sealTerms();
     const keys = await this.collectionKeys(ext, name);
-    const body = keys ? { ...await keys.seal(ext.manifest.id, String(name), recordId, values), ...tags } : { data: values, ...tags, id: recordId };
+    const fields = this.fieldsOf(ext.manifest.id);
+    const whole = keys && ext.own ? await this.merged(ext, { id: recordId, data: await this.hiddenOf(recordId, keys) }, values) : values;
+    const body = keys ? { ...await keys.seal(ext.manifest.id, String(name), recordId, whole), ...tags, ...fields } : { data: values, ...tags, id: recordId, ...this.keptOf(recordId) };
     const now = new Date().toISOString();
     const local: StoredRecord = { id: recordId, extension_id: ext.manifest.id, collection: String(name), created_at: now, updated_at: now, tags: tags.tags ?? [], ...(keys ? { ciphertext: body.ciphertext as string, key_version: body.key_version as number } : { data: values }) };
     const row = await this.writeRecord(ext, { ext: ext.manifest.id, collection: String(name), record: recordId, op: "create", body }, () => local);
-    return keys ? withData(row, values) : row;
+    return keys ? shownRecord(ext, withData(row, whole)) : row;
   },
   async "records.update"(ext, [name, recordId, data, options]) {
     const extId = ext.manifest.id;
@@ -3551,27 +3688,28 @@ const HANDLERS: Record<string, Handler> = {
     if (!current || (!this.recordsWaiting(extId, collection).has(wanted) && this.store.online())) {
       // The server answering 404 means another member deleted it.
       try {
-        await this.stored(ext, name, wanted);
+        current = await this.rowOf(ext, name, wanted);
       } catch (e) {
         throw e instanceof ApiError && e.status === 404 ? deleted(collection) : e;
       }
-      current = await this.records.row(extId, collection, wanted);
     }
-    if (!current) throw new Error("not found");
-    const merged = await withChanges(await keys.open(current), changes);
+    const fields = this.fieldsOf(extId);
+    const merged = await this.merged(ext, await keys.open(current), changes);
     const { ciphertext, key_version } = await keys.seal(extId, collection, wanted, merged);
     // Sent at once, `current` is the server's copy read just now.
-    write.body = { ciphertext, key_version, ...tags, base_updated_at: current.updated_at };
+    write.body = { ciphertext, key_version, ...tags, ...fields, base_updated_at: current.updated_at };
     const own = await keys.seal(extId, collection, wanted, changes);
     write.changes = { ciphertext: own.ciphertext, key_version: own.key_version };
     const sealed: StoredRecord = { ...current, updated_at: now(), ciphertext, key_version, ...(tags.tags && { tags: tags.tags }) };
     const row = await this.writeRecord(ext, write, () => sealed);
     // Merged again with another device's change on the way.
-    const saved = row && row.ciphertext !== ciphertext ? await keys.open({ ...row, extension_id: extId, collection }) : withData(row, merged);
+    const saved = shownRecord(ext, row && row.ciphertext !== ciphertext ? await keys.open({ ...row, extension_id: extId, collection }) : withData(row, merged));
     return saved && (await followLinks([saved]))[0];
   },
   async "records.delete"(ext, [name, recordId]) {
     recordsPath(ext, name);
+    const row = ext.own && await this.records.row(ext.manifest.id, String(name), id(recordId));
+    if (row && row.ciphertext != null) this.keepDeleted(row.id, { row: { ...row, extension_id: ext.manifest.id, collection: String(name) }, fields: ext.own!.order });
     await this.writeRecord(ext, { ext: ext.manifest.id, collection: String(name), record: id(recordId), op: "delete" }, () => null);
   },
   async "files.put"(ext, [image, options]) {
