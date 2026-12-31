@@ -453,8 +453,14 @@ pub(crate) fn write(stored: &mut Value, key: &str, value: Value) {
     }
 }
 
+/// Whether a task filter has the key `key`.
+pub(crate) fn filters_tasks(key: &str) -> bool {
+    let keys = HASHES.iter().find(|(name, _)| *name == "task_filter");
+    keys.is_some_and(|(_, keys)| keys.is_some_and(|keys| keys.contains(&key)))
+}
+
 /// In a saved view: a number that is new each time the view is changed by its
-/// name ([`change_views`]). An app that sends the whole
+/// name ([`change_views`]) or by the assistant. An app that sends the whole
 /// map copies it as it is, so the map tells which views its sender has seen.
 pub(crate) const VIEW_REV: &str = "rev";
 

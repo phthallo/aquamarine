@@ -47,6 +47,7 @@ use super::providers::{
 use super::record_changes::Effect;
 use super::reply_check::{self, Did, Looked, Wrong};
 use super::runs::RunStatus;
+use super::saved_views;
 use super::sources::{self, Checked};
 use super::toolbox::call_tool::CALL_TOOL;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
@@ -2023,6 +2024,9 @@ async fn prepare(
         if !on_device {
             tools.drafting_workflows();
         }
+        if run.context.contains_key(saved_views::CONTEXT) {
+            tools.arranging_views(saved_views::has_view(&run.context));
+        }
     }
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
@@ -3609,6 +3613,7 @@ fn carries_on(transcript: &[Value]) -> bool {
 struct Repeat {
     selection: bool,
     records: bool,
+    views: bool,
 }
 
 const RECORD_KEYS: &[&str] = &[
@@ -3629,6 +3634,7 @@ fn repeated(before: &Map<String, Value>, now: &Map<String, Value>, page_changed:
     Repeat {
         selection: same("selection"),
         records: !page_changed && RECORD_KEYS.iter().all(|key| same(key)),
+        views: same(saved_views::CONTEXT),
     }
 }
 
@@ -5036,6 +5042,25 @@ async fn handle(
         return Ok(answer);
     }
     let mut args = tool.sent_args(&input);
+    let mut left_out = String::new();
+    let mut view_summary = None;
+    if [saved_views::CREATE, saved_views::UPDATE].contains(&tool.name.as_str()) {
+        let views = saved_views::stored(tools.preferences());
+        let asked = (tool.name.as_str(), run.prompt.as_str());
+        match saved_views::check(conn, run.account_id, asked, &run.context, &args, &views).await? {
+            Ok(checked) => {
+                args = checked.args;
+                view_summary = Some(checked.summary);
+                if !checked.left_out.is_empty() {
+                    left_out = format!(
+                        " Left out, as it doesn't fit the source: {}.",
+                        checked.left_out
+                    );
+                }
+            }
+            Err(why) => return Ok(result(&call.id, why, true)),
+        }
+    }
     // In the assistant, only a new note saves at once, as a draft the
     // member keeps or discards; every other change is proposed.
     let draft = makes_draft(&run.context, tool, &args);
@@ -5437,8 +5462,10 @@ async fn handle(
             extension_tools::update_summary(conn, run.account_id, ws.zone, declared, &args).await?
         }
         None => {
-            let summary =
-                toolbox::summary(conn, tool, &args, run.account_id, ws.zone, None).await?;
+            let summary = match view_summary {
+                Some(summary) => summary,
+                None => toolbox::summary(conn, tool, &args, run.account_id, ws.zone, None).await?,
+            };
             (summary, Effect::Unknown)
         }
     };
@@ -5547,7 +5574,7 @@ async fn handle(
     let updates = tool.extension.as_ref().is_some_and(|d| d.updates());
     let same = match action_tool.as_str() {
         "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
-        "projects_create" => Some(("name", args.get("name"))),
+        "projects_create" | saved_views::CREATE => Some(("name", args.get("name"))),
         name if updates || name.ends_with("_update") => Some(("id", args.get("id"))),
         _ if !twins.is_empty() || !older.is_empty() => Some(("id", Some(&Value::Null))),
         _ => None,
@@ -5985,7 +6012,12 @@ async fn handle(
     };
     Ok(result(
         &call.id,
-        waiting_text(action, &summary, &format!("{why}{replaced}"), &use_it),
+        waiting_text(
+            action,
+            &summary,
+            &format!("{why}{replaced}{left_out}"),
+            &use_it,
+        ),
         false,
     ))
 }
@@ -7963,6 +7995,9 @@ async fn attached(
             lines.join("\n")
         ));
     }
+    if !repeat.views && tools.find(saved_views::CREATE).is_some() {
+        parts.extend(saved_views::block(&run.context));
+    }
     if searches_first(&run.context) {
         let found = found_notes(conn, run).await?;
         pages.extend(found.iter().map(|note| note.id));
@@ -8465,6 +8500,7 @@ mod tests {
                 Repeat {
                     selection: true,
                     records: true,
+                    views: true,
                 },
             ),
             (
@@ -8473,6 +8509,7 @@ mod tests {
                 Repeat {
                     selection: false,
                     records: true,
+                    views: true,
                 },
             ),
             (
@@ -8481,6 +8518,7 @@ mod tests {
                 Repeat {
                     selection: true,
                     records: false,
+                    views: true,
                 },
             ),
             (
@@ -8489,6 +8527,7 @@ mod tests {
                 Repeat {
                     selection: true,
                     records: false,
+                    views: true,
                 },
             ),
             (
@@ -8497,6 +8536,7 @@ mod tests {
                 Repeat {
                     selection: false,
                     records: false,
+                    views: true,
                 },
             ),
         ];

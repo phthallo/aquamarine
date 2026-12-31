@@ -18,7 +18,7 @@
    lines above it step aside until it closes. The timeline keeps the rest. The
    buttons stick to the card's end, so a long reply never cuts through them. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
-  .ai-answer:not(:has(.ai-next, .ai-records)) { max-height: min(30dvh, 300px); }
+  .ai-answer:not(:has(.ai-next, .ai-records, .ai-view)) { max-height: min(30dvh, 300px); }
   .ai-answer .ai-next { position: sticky; bottom: -12px; margin: 0 0 -6px; padding: 6px 0 12px; background: var(--surface); }
   .ai-answer:has(.ai-next) .ai-prompt { -webkit-line-clamp: 2; line-clamp: 2; }
   /* The docked tray stops at 45% with the write box in it, so it gets the box's 80px on top. */
