@@ -10,7 +10,7 @@ A project has a name, up to 20 other names, a colour, an optional keyword and an
 
 ## The simple case
 
-The user presses "+" at the end of the row of tabs, then "New project". The "New project" dialog opens with the name selected. They type "Garden", leave the colour on blue and press Enter. The dialog closes and a "Garden" tab appears after the other projects, already chosen, so the views show only Garden tasks (none yet). The project is saved in the background ([records and sync](../foundations/records-and-sync.md)).
+The user presses "+" at the end of the row of tabs, then "New project". The "New project" dialog opens with the name selected. They type "Garden", leave the colour, which is one that no other active project has while one is free, and press Enter. The dialog closes and a "Garden" tab appears after the other projects, already chosen, so the views show only Garden tasks (none yet). The project is saved in the background ([records and sync](../foundations/records-and-sync.md)).
 
 ## The interaction, event by event
 
@@ -48,7 +48,7 @@ The dialog has these fields:
 | Field | Control | Notes |
 |---|---|---|
 | Name | Text | Up to 80 characters. Required. |
-| Colour | Swatches | gray, blue, teal, green, amber, rose, violet. New projects start blue. |
+| Colour | Swatches | gray, blue, teal, green, amber, rose, violet. A new project starts with one that no other active project has, or blue when all are taken. |
 | Other names | A row each, with a remove button | At most 20, each of at most 80 characters. "Add a name" adds a row and is gone at 20. Empty ones, repeats and the project's own name are dropped on save, whatever their case. The keyboard goes to a new row's field, and after a remove to the next row's button or to "Add a name". |
 | Keyword | Tag picker with "#" | One keyword. The hint reads "Captured text with #keyword goes to this project." Saved in lower case. |
 | Note | Note picker | Links a note; "New" makes a note named after the project when saved. |
@@ -77,7 +77,7 @@ If the server refuses a write, the project returns to the server's version and a
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| New project | Colour blue, no keyword, no page. | The user can change each field. |
+| New project | A colour that no other active project has, no keyword, no page. | The user can change each field. |
 | Existing project | The saved values. | Same. |
 | Chosen project | The ⋯ menu with its actions shows at the end of the row. | No effect. |
 | Narrow window | The row stays one line. Tabs that don't fit are under "More", with the same clicks, menu and drops. | No effect. |
