@@ -31,6 +31,7 @@ export default function ReplyCard(props: {
   primary: boolean;
   // Who drafted it.
   from?: string;
+  project?: JSX.Element;
   // Drawn, but out of sight: a wait to send then has its notice.
   away?: boolean;
   // On its task's card, where the task has the title. `after`: the task's own
@@ -209,6 +210,7 @@ export default function ReplyCard(props: {
       <Show when={props.task} fallback={<>
         <p class="needs-from">{props.from}</p>
         <p class="reply-title">{title()}</p>
+        {props.project}
         <Show when={thread()?.address}>{(address) => <p class="reply-by reply-to" data-untrusted="true">{[address(), thread()!.subject].filter(Boolean).join(" · ")}</p>}</Show>
         <Show when={thread()} fallback={<Show when={talk()?.loading}><p class="reply-by">Loading the conversation…</p></Show>}>
           {(t) => <Messages store={props.store} thread={t()} from={newerFrom()} />}

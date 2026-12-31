@@ -5,7 +5,9 @@ import type { Agent } from "../agents";
 import { useStore } from "../solid";
 import { fmtDay } from "../format";
 import { attempt, notice } from "../notify";
+import { projectOfTask } from "../needs_rows";
 import { agentsFor, dropStuck, giveToAgent, keepStuck, markSent, splitStuck } from "../task_agents";
+import { ProjectLine } from "./needs_run";
 import { Button } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { SourceLine } from "~/ui/source-line";
@@ -37,6 +39,7 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
     <section class="needs-card stuck-card" data-need data-stuck={props.item.task_id} tabindex="-1" aria-label={props.item.title} ref={props.ref}>
       <Show when={props.item.agent}>{(agent) => <p class="needs-from">{agent().name}</p>}</Show>
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
+      <ProjectLine name={projectOfTask(store(), props.item.task_id)} />
       <SourceLine store={props.store} source={store().tasks.get(props.item.task_id)?.source} open />
       <p class="needs-why">{stuckWhy(props.item, props.today)}</p>
       <div class="needs-actions">
@@ -74,6 +77,7 @@ export function FollowUpCard(props: { store: Store; item: FollowUp; today: strin
     <section class="needs-card stuck-card" data-need data-follow-up={props.item.id} tabindex="-1" aria-label={props.item.title} ref={props.ref}>
       <Show when={props.item.agent}>{(agent) => <p class="needs-from">{agent().name}</p>}</Show>
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
+      <ProjectLine name={projectOfTask(store(), props.item.task_id)} />
       <SourceLine store={props.store} source={store().tasks.get(props.item.task_id)?.source} open />
       <p class="needs-why">{props.item.person ? `Waiting on ${props.item.person}` : "Waiting on a reply"}</p>
       <p class="follow-up-text">{props.item.text}</p>

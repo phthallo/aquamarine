@@ -1,5 +1,5 @@
 // The Activity and Needs you widgets, loaded when a pane first shows one.
-import { createResource, createSignal, For, Index, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Index, Show } from "solid-js";
 import { useStore } from "../solid";
 import { fetchActivity, type Receipt } from "../activity";
 import { countLabel, needsCount, setCardToShow, setTodayTab, waitingCards } from "../needs";
@@ -40,24 +40,36 @@ export function ActivityWidget(props: WidgetProps) {
 export function NeedsWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const open = () => { setTodayTab("needs"); props.nav.open("today"); };
-  const lines = () => {
+  const lines = createMemo(() => {
     store();
     const rows = needRows(props.store);
     return waitingCards(props.store).map((key) => ({ key, ...rows.get(key)! }));
-  };
+  });
   const n = () => (store(), needsCount(props.store));
   const [root, setRoot] = createSignal<HTMLDivElement>();
   const box = useBox(root);
-  // 46 px is the body's padding and the count above the lines.
+  // 46 px is the body's padding and the count above the lines. Of these, those
+  // that fit whole show, as one with a project is higher.
   const shown = () => rowsThatFit(box().height - 46, ROW, 4);
+  let list: HTMLUListElement | undefined;
+  createEffect(() => {
+    lines();
+    const { height } = box();
+    if (!height || !list) return;
+    const end = root()!.getBoundingClientRect().bottom - PAD / 2;
+    const all = [...list.children] as HTMLElement[];
+    for (const li of all) li.hidden = false;
+    const past = all.map((li, i) => i > 0 && li.getBoundingClientRect().bottom > end);
+    all.forEach((li, i) => { li.hidden = past[i]!; });
+  });
   return (
     <WidgetBody ref={setRoot} class="needs-widget">
       <OpenButton head={props.head} label="Open Needs you" onOpen={open} />
       <Show when={n()} fallback={<WidgetEmpty text="Nothing needs you" />}>
         <button type="button" class="needs-widget-count" onClick={open}>{countLabel(n())} need{n() === 1 ? "s" : ""} you</button>
-        <ul class="needs-widget-list">
+        <ul class="needs-widget-list" ref={list}>
           <Index each={lines().slice(0, shown())}>{(line) => (
-            <li><button type="button" onClick={() => { setCardToShow(line().key); open(); }}><span>{line().title}</span><small>{line().why}</small></button></li>
+            <li><button type="button" onClick={() => { setCardToShow(line().key); open(); }}><span>{line().title}</span><Show when={line().project}>{(name) => <small>{name()}</small>}</Show><small>{line().why}</small></button></li>
           )}</Index>
         </ul>
       </Show>
