@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
-import { Bell, ChevronDown, Ellipsis, FolderPlus, LayoutGrid, Maximize2, Menu, PanelLeftClose, Plus, RefreshCw, Search, Settings, X } from "lucide-solid";
+import { ArrowLeft, ArrowRight, Bell, ChevronDown, Ellipsis, FolderPlus, LayoutGrid, Maximize2, Menu, PanelLeftClose, Plus, RefreshCw, Search, Settings, X } from "lucide-solid";
 import { Store } from "../store";
 import { memoryStorage } from "../store/shared";
 import { isoDate } from "../format";
@@ -136,6 +136,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             <div class="leaf main-leaf">
               <div class="tabs">
                 <IconButton class="sidebar-toggle" label="Collapse sidebar"><PanelLeftClose size={16} /></IconButton>
+                <div class="history-buttons"><IconButton label="Back" disabled><ArrowLeft size={16} /></IconButton><IconButton label="Forward" disabled><ArrowRight size={16} /></IconButton></div>
                 <div class="tab-list"><div class="tab-item"><span class="tab" aria-selected="true"><span class="label">Today</span></span><span class="close"><X size={16} /></span></div></div>
                 <IconButton label="New tab"><Plus size={16} /></IconButton>
                 <span class="spacer" />
