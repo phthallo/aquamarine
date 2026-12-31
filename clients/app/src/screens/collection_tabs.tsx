@@ -2,7 +2,7 @@
 // `listing` names, and the tabs of one collection.
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Check, ChevronDown, Ellipsis, Eye, EyeOff, Highlighter, PanelTop, Plus, Trash2 } from "lucide-solid";
+import { Check, ChevronDown, Ellipsis, Eye, EyeOff, Highlighter, PanelTop, Pencil, Plus, TableProperties, Trash2 } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -10,6 +10,7 @@ import type { ViewEntry } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import { isOwn, keptViews } from "../extensions/kept_views";
+import { OWN_FIELDS } from "../extensions/own";
 import { parseExtRoute, viewRoute } from "../ext_routes";
 import { SEPARATOR, type MenuEntry } from "../actions/action";
 import { extensionSettings } from "../actions/extension";
@@ -43,13 +44,20 @@ function menuOf(store: Store, nav: Nav, view: ListedView): MenuEntry[] {
     isShown(store, route)
       ? { label: "Hide from sidebar", glyph: EyeOff, run: () => setShown(store, route, false) }
       : { label: "Show in sidebar", glyph: Eye, run: () => setShown(store, route, true) },
-    ...(!isOwn(view.extensionId) ? [extensionSettings(view.extensionId, nav.go)]
-      : hostFor(store)?.ownCollection(view.extensionId)?.can_delete
-        ? [SEPARATOR, deleteOwn(store, view.extensionId)] satisfies MenuEntry[] : [])
+    ...(isOwn(view.extensionId) ? ownEntries(store, nav, view) : [extensionSettings(view.extensionId, nav.go)])
   ];
 }
-// The server deletes it, so not while it can't be reached.
-const deleteOwn = (store: Store, id: string): MenuEntry => ({ label: "Delete", glyph: Trash2, danger: true, disabled: store.offline, run: () => void import("./own_delete").then((m) => m.deleteCollection(store, id)) });
+// The server renames and deletes it, so not while it can't be reached.
+function ownEntries(store: Store, nav: Nav, { extensionId: id, id: viewId }: ListedView): MenuEntry[] {
+  const own = hostFor(store)?.ownCollection(id);
+  if (!own) return [];
+  const disabled = store.offline;
+  return [
+    { label: "Rename", glyph: Pencil, disabled, run: () => void import("./own_rename").then((m) => m.renameCollection(store, id)) },
+    { label: "Edit fields", glyph: TableProperties, run: () => nav.go(viewRoute(id, viewId, OWN_FIELDS)) },
+    ...(own.can_delete ? [SEPARATOR, { label: "Delete", glyph: Trash2, danger: true, disabled, run: () => void import("./own_delete").then((m) => m.deleteCollection(store, id)) }] satisfies MenuEntry[] : [])
+  ];
+}
 const openInNewTab = (nav: Nav, route: string) => ({ label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(route) });
 
 const ALL = "all";

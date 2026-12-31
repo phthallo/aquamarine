@@ -15,6 +15,10 @@ export type AddRowProps = {
   maxLength?: number;
   // Focus the field when the row first shows, for a list that opens to add.
   autofocus?: boolean;
+  // Text that was typed before, and each change of it, for a form that keeps
+  // what is typed after its screen is left.
+  initial?: string;
+  onText?: (value: string) => void;
   // Fields that follow from the first one, shown once it has text. They are
   // made once, and get the field's text as it changes; fill them with
   // `derived` so a value the user typed is kept. Their values are read from
@@ -27,7 +31,7 @@ export type AddRowProps = {
 // and keeps focus for the next one, and an error shows under it on a line
 // that is always there, so nothing on the page moves when one appears.
 export function AddRow(props: AddRowProps) {
-  const [value, setValue] = createSignal("");
+  const [value, setValue] = createSignal(props.initial ?? "");
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const errorId = createUniqueId();
@@ -69,7 +73,7 @@ export function AddRow(props: AddRowProps) {
           enterkeyhint="done"
           spellcheck={false}
           maxLength={props.maxLength}
-          onInput={(e) => { setValue(e.currentTarget.value); setError(""); }}
+          onInput={(e) => { setValue(e.currentTarget.value); setError(""); props.onText?.(e.currentTarget.value); }}
         />
         <Button variant="outline" type="submit" disabled={!value().trim()} aria-disabled={busy() || undefined}>{props.submit ?? "Add"}</Button>
       </div>
