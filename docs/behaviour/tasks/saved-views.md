@@ -27,6 +27,7 @@ The member is on Lists in the Kanban view with the tag `work` filtered and press
 - **A tab** opens its view under the same heading and row, with a step in the history. Ctrl+click (⌘+click on a Mac) and middle-click open it in a new tab of the app. The arrow keys, Home and End choose a tab, which opens once the keys have rested for 150 ms and takes the place of the last step.
 - **Lists:** ⋯ › "Saved views" opens the list.
 - **Saved view widget:** with no view picked, the widget lists the member's views to pick from, or "No saved views" with "New view". The pick is kept in the widget's layout (`view_id`).
+- **The app's own chat:** "make a bookshelf of my reading notes by rating" proposes a view ([from the chat](#from-the-chat)).
 - **Extension blueprints:** an extension's blueprint can add saved views through its change set, undone with the rest of it ([templates from extensions](../notes/templates.md#templates-from-extensions)).
 
 The new view dialog asks for the source ("Shows"), the kind ("As") and a name. On Lists and a collection there is one source, so it isn't asked for. The name defaults to the source's name, or with one source to the kind's.
@@ -53,6 +54,17 @@ A view that isn't on this device says "This view was deleted" once the server ha
 Delete removes the view and stops its feed, and the notice offers Undo, which restores both. A feed restored this way keeps its old link. When the deleted view is open in a row of tabs, the row's first tab opens in its place. When another device deleted it, the app also says "<name> was deleted".
 
 When a tag is renamed, the views narrowed to it follow. Renamed on its own page, that page takes the new name in place, with its tabs and the focus where they were; in a pane the main view's address stays. A view open on the tag's page stays open on the page of the new name, also when another device renamed the tag. On "All" the page takes the new name too when the tag is renamed in another pane or on another device, once this device has synced.
+
+## From the chat
+
+The assistant can make a saved view of any kind, and change one, with the tools `views_create` and `views_update`. They are only in the member's own chat: not in captures, workflows or MCP clients.
+
+- **The card** says "Add saved view “Bookshelf”" or "Change saved view “Bookshelf”: size", with the source and the kind under it, then "Add view" or "Change view" and "Dismiss". Under the buttons is the view, drawn from the member's own records, and cut off where the card ends. It can't be pressed. In a set with other changes each view shows under its row.
+- **Accepting** makes the tab or changes the view, and a notice offers Undo. A change is laid over the view as it is by then, so what the member set by hand meanwhile stays. With 100 views, no room left, a deleted view or a removed extension, accepting says why and the change goes on waiting.
+- **Undo** of a new view deletes it, unless it was changed since. Undo of a change puts back each setting that is still as the assistant left it, each part of the layout and the filter on its own, and keeps the others. When none is left to put back, it says that undo would lose the later edit.
+- **Which view:** the open one, without its name being said; one that the message names in more than one word, or in one word when none is open; else the last one that the conversation proposed a change of. With two of one name, the open one, else the newest.
+- **What is sent:** the ids, names, types and fixed choices of the fields a view can show, and the settings of that view, with its name and its filter's tag and text. No record is sent, and no other name of a project, folder or tag. It is sent only with a view open, in a conversation that proposed one, or when the message has a word such as "view", "board", "table", "shelf" or "chart". Only the fields of the view's source and of the sources that the message names go to the model, up to 6; without any, those of tasks, notes and events. Of the other sources it gets the keys.
+- **What is checked:** the server leaves out a field that the source doesn't have or that doesn't fit its use, and tells the assistant. When nothing usable is left, such as a board with no field to group by, there is no card and the assistant is told why. A filter holds only a tag, project or folder that exists and choices that the source offers, and that of an events view only a tag. The text of a task filter is free, but where notes are end-to-end encrypted it must be words of the member's own message. The name is free text.
 
 ## Calendar feed
 
@@ -90,6 +102,7 @@ The settings live in one "Display" menu (option C). Two other options were drawn
 ## Where it lives
 
 - `clients/app/src/views/generic/` (the row of tabs in `view_tabs.tsx`, screen, widget and palette commands, record view, sources, saved, model, view items; `parts/` has what the kinds draw an item with, `layout.ts` and `layout_parts.tsx` the parts of a gallery or custom view and their rows in Display)
+- The chat: `views/generic/ask.ts` (what is sent), `screens/view_proposal.tsx` (the card), `crates/aquamarine-server/src/routes/ai/saved_views.rs`; `saved_view_changes` of `PATCH /me` in `preferences.rs`
 - `crates/aquamarine-core/src/views.rs` (the task filter the feed applies), `ics.rs`
 - `crates/aquamarine-server/src/routes/view_feeds.rs`, migration `20261219041000`
 - Proof: `saved_views.test.tsx`, `collections.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx` (cases shared with `views_cases.json`); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*` and `views/*`.

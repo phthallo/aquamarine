@@ -12,7 +12,7 @@ import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, noteTitle } from "../format";
-import { blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, makesView, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { changeText, doneWords } from "../done_words";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { createPlace, PAST, PlaceProvider, questionKey, TALK } from "../one_place";
@@ -37,6 +37,9 @@ import "../styles/related.css";
 
 const SignIn = lazy(() => import("./ai_sign_in").then((m) => ({ default: m.SignIn })));
 const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
+const ViewProposal = lazy(() => import("./view_proposal"));
+const ViewPreview = lazy(() => import("./view_proposal").then((m) => ({ default: m.ViewPreview })));
+const waitingView = (action: AiAction) => action.status === "proposed" && makesView(action);
 const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default: m.SuggestedTask })));
 
 type DrawingBlock = Extract<AiBlock, { type: "drawing" }>;
@@ -315,6 +318,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
           </Show>
         </>
       }>
+      <Show when={!props.alone && waitingView(action())}><div class="ai-view-row"><Suspense><ViewPreview store={props.store} nav={props.nav} action={action()} /></Suspense></div></Show>
       <Show when={(details() && folds()) || waitsToSend()}>
         <div class="ai-args"><ActionArgs action={action()} store={props.store} named /></div>
       </Show>
@@ -393,7 +397,9 @@ function GroupRow(props: GroupProps) {
         />
       </Show>
       <Show when={!allThere() && here().length === 1}>
-        <ul class="ai-items">{item(here()[0])}</ul>
+        <Show when={waitingView(here()[0])} fallback={<ul class="ai-items">{item(here()[0])}</ul>}>
+          <Suspense><ViewProposal store={props.store} nav={props.nav} action={here()[0]} /></Suspense>
+        </Show>
       </Show>
       </PlaceProvider>
       <Show when={there().length}>

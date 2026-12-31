@@ -209,6 +209,8 @@ pub(super) const AI_TOOLS: &[&str] = &[
     super::fact_doubts::TOOL,
     super::fact_tidy::MERGE,
     super::fact_tidy::RETIRE,
+    super::saved_views::CREATE,
+    super::saved_views::UPDATE,
     results::TOOL,
 ];
 /// Tells the member a run works for something, as a notification; it
@@ -1039,6 +1041,20 @@ pub(super) fn tools() -> Vec<Tool> {
             "Say that the fact `fact` from a note is no longer so, as `other` took its place.",
             super::fact_tidy::input_schema(),
             &["ref", "fact", "other"],
+        ),
+        tool(
+            super::saved_views::CREATE,
+            "write:settings",
+            super::saved_views::CREATE_DESCRIPTION,
+            super::saved_views::create_schema(),
+            &["source", "name", "kind"],
+        ),
+        tool(
+            super::saved_views::UPDATE,
+            "write:settings",
+            super::saved_views::UPDATE_DESCRIPTION,
+            super::saved_views::update_schema(),
+            &[],
         ),
         tool(
             results::TOOL,
@@ -2662,6 +2678,13 @@ async fn result(
             let merge = name == super::fact_tidy::MERGE;
             let (reply, undo) =
                 super::fact_tidy::apply(conn, account, writes.user, merge, args).await?;
+            writes.undo = Some(undo);
+            reply
+        }
+        super::saved_views::CREATE | super::saved_views::UPDATE => {
+            let (reply, undo) =
+                super::saved_views::apply(conn, &mut writes.changes, account, writes.user, args)
+                    .await?;
             writes.undo = Some(undo);
             reply
         }
