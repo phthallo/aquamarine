@@ -1,7 +1,8 @@
 // The app is the web frontend in a system webview. It talks to the
 // Aquamarine server over HTTPS directly, so the Rust side only opens the
 // window, the tray icon and the system browser, gives the workspace folder its access,
-// keeps the opt-in activity log on a computer (activity.rs), and
+// keeps the opt-in activity log on a computer (activity.rs), turns speech into
+// text on Linux (speech), and
 // holds the keys for encrypted collections (the device key and the session
 // token in the OS keychain, the account and collection keys in this process).
 #[cfg(desktop)]
@@ -21,6 +22,8 @@ mod microphone;
 #[cfg(target_os = "linux")]
 mod pinch;
 mod session_token;
+#[cfg(target_os = "linux")]
+mod speech;
 #[cfg(desktop)]
 mod tray;
 mod workspace_folders;
@@ -130,6 +133,7 @@ pub fn run() {
     let builder = builder
         .on_permission_request(microphone::answer)
         .plugin(microphone::plugin())
+        .plugin(speech::plugin())
         .plugin(pinch::plugin())
         .plugin(history_buttons::plugin());
     #[cfg(mobile)]
@@ -233,7 +237,19 @@ pub fn run() {
             #[cfg(desktop)]
             activity::activity_spans,
             #[cfg(desktop)]
-            activity::activity_clear
+            activity::activity_clear,
+            #[cfg(target_os = "linux")]
+            speech::speech_status,
+            #[cfg(target_os = "linux")]
+            speech::speech_start,
+            #[cfg(target_os = "linux")]
+            speech::speech_stop,
+            #[cfg(target_os = "linux")]
+            speech::speech_download,
+            #[cfg(target_os = "linux")]
+            speech::speech_cancel,
+            #[cfg(target_os = "linux")]
+            speech::speech_remove
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

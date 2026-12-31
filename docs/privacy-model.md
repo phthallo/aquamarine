@@ -392,6 +392,21 @@ person, workspace or device asks again. The person takes it back with "Use Googl
 "Apple") in Settings, General. In a browser with neither, the box has no
 microphone (`clients/app/src/speech.ts`).
 
+In the desktop app on Linux, the app itself turns speech into text, with
+whisper.cpp on the computer (`clients/app/src-tauri/src/speech`). The sound goes
+nowhere: it is held in the memory of the app's own process, is never written to
+disk, sent or handed to the web view, and is dropped after each sentence and
+when listening stops. The web view gets only the words. Only the app's own pages
+in the main window and the launcher can start it, never an extension's frame,
+and only one of them listens at a time. While the microphone is on, the box says
+"Starting" or "Listening". It goes off when the box or its window loses the
+focus, closes or is hidden, when the page reloads, when the app or the screen
+locks and when the computer sleeps. The app's process checks the window, the
+screen lock and sleep itself. Before the first use the person downloads the speech
+model from the releases of Aquamarine's repository on GitHub, which sees the
+computer's address and that this file was asked for. The app asks no other host
+for it, and checks its SHA-256 after the download and each time it loads it.
+
 Operations on the keys happen only on a desktop with the whole account key:
 making or rotating the account key, turning encryption on, re-keying, passing
 keys on, and making a key token. The server refuses them from other sessions
