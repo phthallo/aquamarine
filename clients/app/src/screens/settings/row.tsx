@@ -7,6 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { attempt, notice, undoNote } from "../../notify";
 import { confirm } from "../confirm";
 import { ownMenu } from "../../menu_target";
+import "../../styles/later/settings_screen.css";
 
 export type MenuAction = { label: string; run: () => void; disabled?: boolean; title?: string | undefined };
 
