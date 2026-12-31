@@ -4,7 +4,7 @@ import { useStore } from "../solid";
 import { currentRoute } from "../merged_routes";
 import type { NotesView } from "../notes_view";
 import type { TaskOwner } from "../views/task_filters";
-import { lazyScreen, screenFor, tagRoute, viewsScreen } from "./routes";
+import { extScreen, lazyScreen, screenFor, tagRoute, viewsScreen } from "./routes";
 import { widgetByKind, type WidgetDef, type WidgetProps } from "./widgets";
 
 // A whole screen (Today, Projects, a routine...) in a pane, so anything the
@@ -29,7 +29,7 @@ function ScreenWidget(props: WidgetProps) {
 function CollectionScreen(props: WidgetProps & { route: string }) {
   const config = props.config;
   const onSaved = (id: string | null) => { if (id) config.view_id = id; else delete config.view_id; props.tools.save(); };
-  const screen = lazyScreen(async () => (await import("../extensions/view")).extensionViewScreen(props.store, props.nav, props.route, false, { saved: config.view_id, onSaved }));
+  const screen = extScreen(props.store, props.nav, props.route, false, { saved: config.view_id, onSaved });
   return <Mounted {...props} screen={screen} />;
 }
 

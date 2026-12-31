@@ -106,7 +106,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Collections
 - **Reach:** once an extension with a listing is on, sidebar item Collections, More sheet on phones and palette (Collections); its address at any time.
-- **Route:** `go collections`
+- **Route:** `go collections`; a collection made without an extension `go ext/own-<id>`, its record `go ext/own-<id>/<record>`, a new one `go ext/own-<id>/new`
 - **Behaviour:** [collections](behaviour/extensions/collections.md).
 - **Proof:** `collections.test.tsx`; `node script/drive.mjs go collections screenshot /tmp/x.png`
 

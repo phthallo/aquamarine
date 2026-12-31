@@ -1,6 +1,7 @@
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import { currentRoute } from "../merged_routes";
+import { isOwn } from "../extensions/kept_views";
 import { isMissingChunk, missingChunk } from "../chunks";
 import * as today from "./today";
 
@@ -40,6 +41,7 @@ const LOAD = {
   activity: () => import("./activity"),
   workflows: () => import("./workflows_screen"),
   extensionView: () => import("../extensions/view"),
+  own: () => import("./own_collection"),
   channels: () => import("./channels")
 };
 
@@ -111,6 +113,10 @@ export const pageScreen = (...args: Parameters<typeof import("./pages").pageScre
   return lazyScreen(async () => (await LOAD.pages()).pageScreen(...args));
 };
 
+// The view of an extension, or the page of a collection made without one.
+export const extScreen = (...args: Parameters<typeof import("../extensions/view").extensionViewScreen>) =>
+  lazyScreen(async () => (isOwn(args[2].slice(4)) ? (await LOAD.own()).ownCollectionScreen(...args) : (await LOAD.extensionView()).extensionViewScreen(...args)));
+
 // The screen for a plain route: one the shell shows in the main view, or a
 // pane embeds as a widget. Routes that need the tab's own state (a filtered
 // task list, a new page) are built by the shell. Only in the main view
@@ -135,6 +141,6 @@ export function screenFor(store: Store, nav: Nav, path: string, main = false): S
   if (head === "view") return lazyScreen(async () => (id ? (await LOAD.savedView()).savedViewScreen(store, nav, id) : (await LOAD.savedView()).savedViewsScreen(store, nav)));
   if (head === "collections" && id) return lazyScreen(async () => (await LOAD.collectionView()).collectionViewScreen(store, nav, path));
   if (head === "search" && id) return lazyScreen(async () => (await LOAD.search()).searchScreen(store, nav, decodeURIComponent(id)));
-  if (head === "ext") return lazyScreen(async () => (await LOAD.extensionView()).extensionViewScreen(store, nav, path, main));
+  if (head === "ext") return extScreen(store, nav, path, main);
   return (SCREENS[head] || SCREENS.today)(store, nav);
 }
