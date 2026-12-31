@@ -29,6 +29,9 @@ pub(super) const TEXT_KEY: &str = "records_text";
 const TEXT_LIMIT: usize = 200_000;
 /// The most characters of a quote.
 pub(super) const QUOTE_LIMIT: usize = 200;
+/// Between the fields of a record, and what was read of it at different
+/// times: no quote goes across it.
+pub(super) const FIELD: char = '\u{1f}';
 
 /// The parts of an answer that hold what a record says, which anyone may
 /// have written, a public form's sender included: an `id` in them is not one
@@ -45,7 +48,7 @@ const BESIDE_TITLES: [(&[&str], &str); 2] = [
 /// The tools whose cut can take the id of the one record asked for by it.
 const BY_ID: [&str; 2] = ["notes_get", "people_get"];
 
-/// Each record with its text as the model got it, a line for each field.
+/// Each record with its text as the model got it, [`FIELD`] after each field.
 #[derive(Default)]
 pub(super) struct Relied(BTreeMap<Uuid, String>);
 
@@ -63,7 +66,7 @@ impl Relied {
         for (id, text) in records {
             let kept = self.0.entry(id).or_default();
             if !kept.contains(&text) {
-                kept.push('\n');
+                kept.push(FIELD);
                 kept.push_str(&text);
             }
         }
@@ -82,52 +85,15 @@ impl Relied {
     /// them, or none when what was read of it doesn't have them. Its first
     /// line is the line to open the record at.
     pub(super) fn quote(&self, id: &Uuid, asked: &str) -> Option<String> {
-        let mut asked = plain(asked);
-        if let Some((end, _)) = asked.char_indices().nth(QUOTE_LIMIT) {
-            // Not a part of a word, which would not be found.
-            let end = asked[..end].rfind(char::is_whitespace).unwrap_or(end);
-            asked.truncate(end);
-        }
-        let words: Vec<char> = letters(&asked).map(|(_, letter)| letter).collect();
+        let asked = plain(asked);
+        let words: Vec<char> = letters(cut(&asked)).map(|(_, letter)| letter).collect();
         if words.is_empty() {
             return None;
         }
-        let text = plain(self.0.get(id)?);
-        let read: Vec<(usize, char)> = letters(&text).collect();
-        let (start, end) = read.windows(words.len()).find_map(|part| {
-            let same = part
-                .iter()
-                .zip(&words)
-                .all(|((_, read), word)| read == word);
-            let (start, last) = (part.first()?.0, part.last()?.0);
-            let mut after = text[last..].char_indices().skip(1);
-            let (end, next) = after
-                .find(|(_, c)| !is_combining_mark(*c))
-                .map_or((text.len(), None), |(at, c)| (last + at, Some(c)));
-            let before = text[..start].chars().rfind(|c| !is_combining_mark(*c));
-            let whole =
-                |beside: Option<char>, edge: char| !(in_word(edge) && beside.is_some_and(in_word));
-            (same && whole(before, words[0]) && whole(next, words[words.len() - 1]))
-                .then_some((start, end))
-        })?;
-        // With the marks that end the sentence.
-        let after = &text[end..];
-        let marks = after.trim_start_matches(|c| ".!?…。！？”’»」\"')".contains(c));
-        let quote = &text[start..end + after.len() - marks.len()];
-        let lines = quote
-            .lines()
-            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "));
-        let quote = lines
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-        Some(
-            quote
-                .chars()
-                .filter(|c| *c == '\n' || !c.is_control())
-                .take(QUOTE_LIMIT)
-                .collect(),
-        )
+        let fields = self.0.get(id)?.split(FIELD);
+        fields
+            .filter(|field| !params::blank(field))
+            .find_map(|field| quoted_in(&plain(field), &words))
     }
 
     /// Adds the records in `content`, what the model got for a call of the
@@ -210,20 +176,99 @@ impl Relied {
     }
 }
 
-/// `text` as the app shows it: links as their words, and no signs of
-/// Markdown around a line or in it.
+/// The part of `text` whose letters and digits are `words`, on whole words
+/// and numbers.
+fn quoted_in(text: &str, words: &[char]) -> Option<String> {
+    let read: Vec<(usize, char)> = letters(text).collect();
+    let (start, end) = read.windows(words.len()).find_map(|part| {
+        let same = part.iter().zip(words).all(|((_, read), word)| read == word);
+        if !same {
+            return None;
+        }
+        let (start, last) = (part.first()?.0, part.last()?.0);
+        let mut after = text[last..].char_indices().skip(1);
+        let end = after
+            .find(|(_, c)| !is_combining_mark(*c))
+            .map_or(text.len(), |(at, _)| last + at);
+        let first = text[start..].chars().next()?;
+        let last = text[last..].chars().next()?;
+        (!goes_on(first, text[..start].chars().rev()) && !goes_on(last, text[end..].chars()))
+            .then_some((start, end))
+    })?;
+    // With the signs of a number, and the marks that end the sentence.
+    let number = |c: Option<char>| c.is_some_and(char::is_numeric);
+    let mut from = &text[..start];
+    if number(text[start..].chars().next()) {
+        from = from.trim_end_matches(|c| "+-−±<>≤≥~$€£¥".contains(c));
+    }
+    let mut after = &text[end..];
+    if number(text[..end].chars().next_back()) {
+        after = after.trim_start_matches(|c| "%‰°$€£¥".contains(c));
+    }
+    after = after.trim_start_matches(|c| ".!?…。！？”’»」\"')".contains(c));
+    let lines = text[from.len()..text.len() - after.len()]
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "));
+    let lines: Vec<String> = lines.filter(|line| !line.is_empty()).collect();
+    let quote: String = lines
+        .join("\n")
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect();
+    let quote = cut(&quote).trim_end();
+    (!quote.is_empty()).then(|| quote.to_string())
+}
+
+/// `text` as the app shows it: links as their words, and without the signs
+/// of Markdown at the start of a line and around words. A sign that can be
+/// the text's own, as in `2*3` or `a == b`, stays.
 fn plain(text: &str) -> String {
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"!?\[([^\[\]]*)\]\([^()\s]*\)|\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]").unwrap()
     });
     static START: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?m)^[ \t>#]*(?:(?:[-+*]|\d{1,3}[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?").unwrap()
+        Regex::new(
+            r"(?m)^[ \t]*(?:(?:#{1,6}|>+)[ \t]+)*(?:(?:[-+*]|\d{1,3}[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?",
+        )
+        .unwrap()
     });
+    static AROUND: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+        [("`", "`"), (r"\*\*\*", "*"), (r"\*\*", "*"), (r"\*", "*"), ("==", "=")]
+            .iter()
+            .map(|(mark, sign)| {
+                Regex::new(&format!(
+                    r"(?m)(^|[^\w{sign}\\]){mark}([^\s{sign}\\]|[^\s{sign}][^\n]*?[^\s{sign}\\]){mark}($|[^\w{sign}])"
+                ))
+                .unwrap()
+            })
+            .collect()
+    });
+    static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\([[:punct:]])").unwrap());
     let text = START.replace_all(text, "");
-    LINK.replace_all(&text, "$1$2")
-        .replace(['*', '`', '\\'], "")
-        .replace("~~", "")
-        .replace("==", "")
+    let mut text = LINK.replace_all(&text, "$1$2").into_owned();
+    for mark in &*AROUND {
+        // Twice, as neighbours share the character between them.
+        for _ in 0..2 {
+            text = mark.replace_all(&text, "$1$2$3").into_owned();
+        }
+    }
+    ESCAPED.replace_all(&text, "$1").into_owned()
+}
+
+/// The start of `text` with at most [`QUOTE_LIMIT`] characters, up to the end
+/// of a word. Empty when its first word is longer.
+fn cut(text: &str) -> &str {
+    let Some((limit, _)) = text.char_indices().nth(QUOTE_LIMIT) else {
+        return text;
+    };
+    let ends = |at: usize| {
+        let around = [text[..at].chars().next_back(), text[at..].chars().next()];
+        let parts = |c: char| c.is_whitespace() || unspaced(c);
+        around.into_iter().flatten().any(parts)
+    };
+    let places = text.char_indices().map(|(at, _)| at);
+    let place = places.take_while(|at| *at <= limit).filter(|at| ends(*at));
+    &text[..place.last().unwrap_or(0)]
 }
 
 /// The letters and digits of `text` in lower case and without accents, each
@@ -237,10 +282,30 @@ fn letters(text: &str) -> impl Iterator<Item = (usize, char)> {
     })
 }
 
-/// Whether a word can go on with `c`. Scripts without capitals can be
-/// written without spaces, so there a quote may start and end anywhere.
+/// Whether the word or number with `edge` at its end goes on in `beside`,
+/// also past a sign inside it, as in "3.50" and "don't".
+fn goes_on(edge: char, beside: impl Iterator<Item = char>) -> bool {
+    let mut beside = beside.filter(|c| !is_combining_mark(*c));
+    let next = beside.next();
+    let next = match next {
+        Some(c) if ".,:/-−'’_@".contains(c) => beside.next(),
+        _ => next,
+    };
+    in_word(edge) && next.is_some_and(in_word)
+}
+
+/// Whether `c` is part of a word that spaces set apart.
 fn in_word(c: char) -> bool {
-    c.is_lowercase() || c.is_uppercase() || c.is_numeric()
+    c.is_alphanumeric() && !unspaced(c)
+}
+
+/// Whether `c` is of a script written without spaces between words, where a
+/// quote may start and end anywhere: Thai, Lao, Tibetan, Burmese, Khmer,
+/// Chinese and Japanese.
+fn unspaced(c: char) -> bool {
+    matches!(c, '\u{e00}'..='\u{109f}' | '\u{1780}'..='\u{17ff}' | '\u{2e80}'..='\u{312f}'
+        | '\u{31a0}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}'
+        | '\u{20000}'..='\u{3ffff}')
 }
 
 /// The records that the changes of a conversation made or changed, also
@@ -325,7 +390,7 @@ pub(super) fn records(tool: &str, json: &str) -> (Vec<(Uuid, String)>, String) {
                 } else if key != "id" && !names(&open, key) {
                     if let Some(part) = open.last_mut() {
                         part.text.push_str(&unescaped(string));
-                        part.text.push('\n');
+                        part.text.push(FIELD);
                     }
                 } else if end.is_some() && names(&open, key) {
                     match open.last_mut().filter(|_| key == "id") {
@@ -340,9 +405,16 @@ pub(super) fn records(tool: &str, json: &str) -> (Vec<(Uuid, String)>, String) {
             }
         }
     }
-    while !open.is_empty() {
-        close(&mut open);
+    // The cut can have taken the id of a record inside the answer, whose text
+    // is not that of what it is in.
+    while open.len() > 1 {
+        if open.last().is_some_and(|part| part.id.is_none()) {
+            open.pop();
+        } else {
+            close(&mut open);
+        }
     }
+    close(&mut open);
     found.append(&mut beside);
     (found, loose)
 }
@@ -562,6 +634,8 @@ mod tests {
             ("Pay rent.", Some("Pay rent.")),
             ("雨です", Some("雨です。")),
             ("The cafe opens early", None),
+            // The body's end and the title are two fields.
+            ("今日は雨です。House", None),
             ("ay rent", None),
             ("Pay rent. Pay re", None),
             ("“”", None),
@@ -584,6 +658,32 @@ mod tests {
         let cut = &note[..note.find("euros").unwrap()];
         assert!(quoted("notes_get", cut, "Pay Ana 40").is_some());
         assert!(quoted("notes_get", cut, "Pay Ana 40 euros").is_none());
+        // Numbers and signs stay as they are, and a word is whole.
+        let text = "It is -5°, costs $3.50 and 20% off. a == b, 2*3*4, C:\\Users. لا أدفع الإيجار 🎉";
+        let note = json!({ "body": text, "id": OWN }).to_string();
+        for (asked, kept) in [
+            ("5", Some("-5°")),
+            ("50 and 20", None),
+            ("costs 3", None),
+            ("3.50 and 20", Some("$3.50 and 20%")),
+            (
+                "a == b, 2*3*4, C:\\Users",
+                Some("a == b, 2*3*4, C:\\Users."),
+            ),
+            ("أدفع الإيجار", Some("أدفع الإيجار")),
+            ("دفع الإيجار", None),
+            ("🎉", None),
+        ] {
+            assert_eq!(
+                quoted("notes_get", &note, asked).as_deref(),
+                kept,
+                "{asked}"
+            );
+        }
+        // A record inside the note, whose id the cut took.
+        let nested = json!({ "links": [{ "body": "Theirs", "id": OTHER }], "id": OWN }).to_string();
+        let cut = &nested[..nested.find(OTHER).unwrap()];
+        assert!(quoted("notes_get", cut, "Theirs").is_none());
         let canvas =
             json!({ "canvas": { "cards": [{ "id": OTHER, "text": "On a card" }] }, "id": OWN });
         assert!(quoted("notes_get", &canvas.to_string(), "on a card").is_some());
@@ -594,5 +694,9 @@ mod tests {
             &long,
         );
         assert!(quote.is_some_and(|q| q.chars().count() <= QUOTE_LIMIT && q.ends_with("word")));
+        let long = format!("買う {}", "雨が降る。".repeat(90));
+        let note = json!({ "body": long, "id": OWN }).to_string();
+        let quote = quoted("notes_get", &note, &long);
+        assert!(quote.is_some_and(|q| q.chars().count() > QUOTE_LIMIT / 2));
     }
 }

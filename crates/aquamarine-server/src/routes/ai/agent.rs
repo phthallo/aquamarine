@@ -8015,7 +8015,12 @@ async fn attached(
     if searches_first(&run.context) {
         let found = found_notes(conn, run).await?;
         pages.extend(found.iter().map(|note| note.id));
-        let read = |note: &ask::Found| (note.id, format!("{}\n{}", note.title, note.text));
+        let read = |note: &ask::Found| {
+            (
+                note.id,
+                format!("{}{}{}", note.title, relied::FIELD, note.text),
+            )
+        };
         tools.relied().add_read(found.iter().map(read));
         // The server has no text of an end-to-end encrypted note to check.
         clip |= found.iter().any(|note| marked_untrusted(&note.text));
