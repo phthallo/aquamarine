@@ -12,6 +12,10 @@ const CONTROLS = "a[href], button:not([disabled]), input:not([disabled]), select
 // Controls that keep their meaning when the row is drawn differently, such
 // as a Now row that became a done row, or in the row beside it.
 const NAMED = ["check-btn", "open-task", "tl-title", "tl-now-title", "tl-pick", "tl-add", "tl-do-now", "question-remove"];
+// What opens a row's record. In the row beside one that went, the same control
+// may finish or change another record, so its title takes focus, not its circle.
+const TITLE = ".open-task, .tl-title, .tl-now-title, button.title";
+const FINISHES = ".check-btn, [type=checkbox], [role=checkbox]";
 // Focus in these comes back to where it was before them. A menu opened at
 // the pointer hands focus back to a hidden stand-in for its trigger.
 const OVERLAY = "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-popper-positioner], #note, [aria-hidden=true]";
@@ -58,6 +62,16 @@ function focusIn(row: HTMLElement, control: Spot["control"]) {
   return false;
 }
 
+function focusBeside(row: HTMLElement, control: Spot["control"]) {
+  const named = typeof control === "string" && control !== ".check-btn" ? row.querySelector<HTMLElement>(control) : null;
+  const other = [...row.querySelectorAll<HTMLElement>(CONTROLS)].find((el) => !el.matches(FINISHES));
+  for (const el of [control == null ? row : named, row.querySelector<HTMLElement>(TITLE), row, other]) {
+    el?.focus();
+    if (el && document.activeElement === el) return true;
+  }
+  return false;
+}
+
 // The element itself while it is still shown, else the same control in its
 // record's new row, else the row after it, else the row before, else the
 // screen's heading.
@@ -70,9 +84,7 @@ export function returnTo(spot: Spot) {
   const scope = spot.around.find((a) => a.isConnected) ?? document;
   for (const key of [spot.key, ...spot.after, ...spot.before]) {
     const row = key ? rowFor(key, scope) : null;
-    // A row beside it takes the same named control, else its first one.
-    const control = key === spot.key || typeof spot.control !== "number" ? spot.control : 0;
-    if (row && reachable(row) && focusIn(row, control)) return true;
+    if (row && reachable(row) && (key === spot.key ? focusIn : focusBeside)(row, spot.control)) return true;
   }
   const main = spot.around.find((a) => a.isConnected && a.matches("main"));
   if (main && reachable(main)) focusHeading(main);
