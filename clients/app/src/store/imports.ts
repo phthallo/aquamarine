@@ -13,16 +13,19 @@ export interface NewPage { id: string; title: string; body: string; kind: PageKi
 
 const NO_KEY = "Notes are end-to-end encrypted and this device has no key for them.";
 
+async function asFiles(files: SourceFile[]) {
+  const { typeFor } = await import("../vault_import");
+  return files.map(({ path, bytes }) => ({ name: path, file: new File([new Uint8Array(bytes)], path.split("/").pop()!, { type: typeFor(path) }) }));
+}
+
 export abstract class StoreImports extends StoreDaily {
   // Files an import adds as attachments, under their own names. A file whose
   // name and bytes are already here is not sent again. `placed` maps each
   // file's path in the export to its name in the workspace.
   async importFiles(files: SourceFile[]): Promise<{ placed: Placed; added: number; failed: number }> {
     if (!files.length) return { placed: new Map(), added: 0, failed: 0 };
-    const { typeFor } = await import("../vault_import");
     await this.attachments.load();
-    const found = files.map(({ path, bytes }) => ({ name: path, file: new File([new Uint8Array(bytes)], path.split("/").pop()!, { type: typeFor(path) }) }));
-    const { placed, added, failed } = await this.attachments.importFiles(found);
+    const { placed, added, failed } = await this.attachments.importFiles(await asFiles(files));
     return { placed, added, failed: failed.length };
   }
 
@@ -80,6 +83,8 @@ export abstract class StoreImports extends StoreDaily {
       pages: [...this.pages.values()],
       // A body the bulk load did not bring is read.
       body: async (page: Page) => (await this.loadPage(page.id).catch(() => undefined))?.body ?? undefined,
+      placed: async (files: SourceFile[]) => { await this.attachments.load(); return this.attachments.placedFiles(await asFiles(files)); },
+      hasFile: async (name: string) => { if (!this.attachments.loaded) await this.attachments.load(); return !!this.attachments.find(name); },
       tasks: [...this.tasks.values()].filter((t) => !isClosed(t)),
       projects: [...this.projects.values()],
       routines: [...this.routines.values()],

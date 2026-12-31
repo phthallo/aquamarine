@@ -7,6 +7,7 @@
 // one unticks the notes inside.
 import type { AiAction, Page, Project, Routine, Task } from "../types";
 import { isNote } from "../page_kind";
+import { renameLinks, type Placed } from "../attachments";
 import type { SavedView } from "../views/generic/types";
 import type { ImportPreview, PlannedNote, PlannedProject, PlannedRoutine, PlannedTask, PlannedView, PlannedWorkflow, Rejected, SourceFile } from "./types";
 
@@ -15,6 +16,10 @@ export interface Workspace {
   pages: Page[];
   // The text of a note the bulk load left without one.
   body(page: Page): Promise<string | undefined>;
+  // The names of the import's files that are here already, and whether a file
+  // of that name is.
+  placed?(files: SourceFile[]): Promise<Placed>;
+  hasFile?(name: string): Promise<boolean>;
   tasks: Task[];
   projects: Project[];
   routines: Routine[];
@@ -88,6 +93,13 @@ export async function toChangeSet(preview: ImportPreview, ws: Workspace): Promis
     if (!containers.has(k)) containers.set(k, { parent: { page: p.id }, kind: isNote(p) ? "page" : "folder", deps: [] });
     if (isNote(p) && !notes.has(k)) notes.set(k, { page: p });
   }
+  // An earlier import wrote its links by the names its files have here. The
+  // files are compared once, and only for a note that is here with other text.
+  let here: Promise<Placed> | undefined;
+  const asWritten = async (note: PlannedNote) => {
+    if (!preview.attachments.length || !ws.placed) return note.body;
+    return renameLinks(note.body, note.path, await (here ??= ws.placed(preview.attachments)), note.links);
+  };
   let n = 0;
   const rowId = (kind: string) => `import:${kind}:${++n}`;
 
@@ -119,7 +131,7 @@ export async function toChangeSet(preview: ImportPreview, ws: Workspace): Promis
       const existing = notes.get(key(parent, title));
       if (!existing) break;
       const text = existing.body ?? (existing.page ? existing.page.body ?? (await ws.body(existing.page)) : undefined);
-      if (text === note.body) { same = true; break; }
+      if (text === note.body || (existing.page && text === (await asWritten(note)))) { same = true; break; }
       title = copyTitle(note.title, i);
       copy = true;
     }
@@ -132,6 +144,14 @@ export async function toChangeSet(preview: ImportPreview, ws: Workspace): Promis
     const k = key(parent, title);
     notes.set(k, { body: note.body });
     if (!containers.has(k)) containers.set(k, { parent: { note: id }, kind: "page", deps: [...dependsOn, id] });
+  }
+
+  const gone = new Set<string>();
+  for (const { path, byName } of preview.notes.flatMap((note) => note.missing ?? [])) {
+    const name = path.split("/").pop()!.toLowerCase();
+    if (gone.has(path.toLowerCase()) || (byName && (await ws.hasFile?.(name)))) continue;
+    gone.add(path.toLowerCase());
+    plan.rejected.push({ path, reason: "not-found" });
   }
 
   const projectRows = new Map<string, { id: string } | { row: string }>();

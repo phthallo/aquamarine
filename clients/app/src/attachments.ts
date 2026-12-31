@@ -15,6 +15,7 @@ import { encode, decode, randomBytes } from "./collection_crypto";
 import { entryAnchor, entryAt, journalEntries, stampLength, withEntryReplaced, withJournalEntry, withoutFile } from "./journal";
 import { namesImage, noteWikilinks, type AttachmentLookup } from "./markdown";
 import { namesMedia } from "./capture_kinds";
+import type { FileLink } from "./importers/types";
 import type { Change, MediaPreview, StoredAttachment } from "./types";
 import { claimFile, forgetFile, keepFile, keptFile, keptIds, keptWhole, moveFile, type KeptDetails } from "./upload_queue";
 
@@ -1151,25 +1152,46 @@ export class Attachments {
     return made;
   }
 
+  // The name an imported file has here already: its own, or the free one that
+  // a clash gave it.
+  private async nameHere(path: string, file: File) {
+    const same: Attachment[] = [];
+    freeName(cleanName(path.split("/").pop() || path), (name) => { const a = this.find(name); if (a) same.push(a); return !!a; });
+    if (!same.length) return undefined;
+    const sha256 = await digest(new Uint8Array(await file.arrayBuffer()));
+    return same.find((a) => a.sha256 === sha256)?.name;
+  }
+
+  // As `importFiles` places them, for the files that are here already.
+  async placedFiles(files: { name: string; file: File }[]) {
+    const placed: Placed = new Map();
+    for (const { name: path, file } of files) {
+      const name = await this.nameHere(path, file);
+      if (name) place(placed, path, name);
+    }
+    return placed;
+  }
+
   // Adds files read from an imported vault under their own names. A file
   // whose name and bytes are already here is not sent again. `placed` maps
-  // each file's vault path, lower case, to its name in the workspace.
+  // each file's vault path, as it is and in lower case, to its name in the
+  // workspace.
   async importFiles(files: { name: string; file: File }[]) {
     const placed: Placed = new Map();
     const failed: { name: string; reason: string }[] = [];
     let added = 0;
     for (const { name: path, file } of files) {
       const name = cleanName(path.split("/").pop() || path);
-      const existing = this.find(name);
-      if (existing?.sha256 && existing.sha256 === (await digest(new Uint8Array(await file.arrayBuffer())))) {
-        placed.set(vaultPath(path), existing.name);
+      const here = await this.nameHere(path, file);
+      if (here) {
+        place(placed, path, here);
         continue;
       }
       try {
         const made = await this.store({ id: crypto.randomUUID(), file, name: freeName(name, (n) => this.find(n) != null) });
         this.put(made);
         added++;
-        placed.set(vaultPath(path), made.name);
+        place(placed, path, made.name);
       } catch (e) {
         failed.push({ name, reason: uploadError(e) });
       }
@@ -1203,11 +1225,12 @@ async function digest(bytes: Uint8Array) {
   return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// An imported vault's files: each path, lower case, and the name the file
-// has in the workspace.
+// An imported vault's files: each path, as it is and in lower case, and the
+// name the file has in the workspace.
 export type Placed = Map<string, string>;
 
 const vaultPath = (path: string) => path.replace(/^\/+/, "").trim().toLowerCase();
+const place = (placed: Placed, path: string, name: string) => placed.set(vaultPath(path), name).set(path, name);
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 
 // The file a link in the note at `notePath` goes to, as Obsidian finds it:
@@ -1224,16 +1247,20 @@ function resolveFile(title: string, notePath: string, placed: Placed): string | 
 }
 
 // Points each wikilink to an imported file at the name it was given, when
-// a clash renamed it. Links in code are left as written.
-export function renameLinks(body: string, notePath: string, placed: Placed) {
+// a clash renamed it, and writes `links` by that name. One whose file didn't
+// go up, and links in code, are left as written.
+export function renameLinks(body: string, notePath: string, placed: Placed, links: FileLink[] = []) {
   if (!placed.size) return body;
-  let out = "";
-  let at = 0;
+  const edits = links.flatMap(({ from, to, path, before, after }) => (placed.has(path) ? [{ from, to, text: before + placed.get(path) + after }] : []));
   for (const { title, titleFrom, titleTo } of noteWikilinks(body)) {
     const name = resolveFile(title, notePath, placed);
-    if (!name || name.toLowerCase() === key(title)) continue;
-    out += body.slice(at, titleFrom) + name;
-    at = titleTo;
+    if (name && name.toLowerCase() !== key(title)) edits.push({ from: titleFrom, to: titleTo, text: name });
+  }
+  let out = "";
+  let at = 0;
+  for (const { from, to, text } of edits.sort((a, b) => a.from - b.from)) {
+    out += body.slice(at, from) + text;
+    at = to;
   }
   return out + body.slice(at);
 }

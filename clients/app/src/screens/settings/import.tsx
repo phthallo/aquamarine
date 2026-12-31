@@ -31,7 +31,7 @@ export function Import(props: { store: Store }) {
 
   return (
     <Row label="Import" hint="Obsidian, Notion, Logseq, Google Keep or Things.">
-      <input ref={input} type="file" accept=".zip,.md,.json,.txt,application/zip,text/markdown,application/json" multiple hidden onChange={chosen} />
+      <input ref={input} type="file" accept=".zip,.md,.json,.txt,application/zip,text/markdown,application/json,image/*" multiple hidden onChange={chosen} />
       <Button size="sm" variant="outline" disabled={busy()} onClick={() => input.click()}>{busy() ? "Reading" : "Choose files"}</Button>
     </Row>
   );
