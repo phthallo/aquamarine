@@ -4,6 +4,7 @@ import { dayOf, validTimezone } from "../zone";
 import { taskDay } from "./task_day";
 import { isSnoozed, openBlockers } from "./task_meta";
 import { isClosed } from "../task_status";
+import { laterTime } from "../task_times";
 
 // The tasks the day has left behind, which Replan (views/reset_day.tsx)
 // plans again and Today counts. Kept out of reset_day.tsx, which loads only
@@ -18,11 +19,12 @@ function skipped(task: Task, find: (id: string) => Task | undefined, now: number
 }
 
 // Open top-level tasks on a day before today, and today's blocks that
-// ended before `now` without being done.
+// ended before `now` without being done. One with another time ahead is on
+// its way.
 export function overdueTasks(tasks: Task[], today: string, now: number, tz?: string, defaultMinutes = 30) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   return tasks.filter((t) => {
-    if (isClosed(t) || t.parent_id != null || skipped(t, (id) => byId.get(id), now)) return false;
+    if (isClosed(t) || t.parent_id != null || laterTime(t, now) || skipped(t, (id) => byId.get(id), now)) return false;
     const day = taskDay(t, tz);
     if (day != null && day < today) return true;
     if (!t.scheduled_at || day !== today) return false;

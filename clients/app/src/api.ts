@@ -1,7 +1,4 @@
-import type {
-  AccessEdit, AgentAccess, Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, MediaPreview, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
-  SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook
-} from "./types";
+import type { AccessEdit, AgentAccess, Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, MediaPreview, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs, SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook } from "./types";
 import type { PageVersion, PageVersionText, RunAgain } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
@@ -751,7 +748,7 @@ export class Api {
   deleteTask(id: string, only?: string[]) { return this.send("DELETE", `/tasks/${id}`, { body: only && { only_subtasks: only } }); }
   pauseTask(id: string) { return this.post<Task>(`/tasks/${id}/pause`); }
   resumeTask(id: string) { return this.post<Task>(`/tasks/${id}/resume`); }
-  unscheduleTask(id: string) { return this.post<Task>(`/tasks/${id}/unschedule`); }
+  unscheduleTask(id: string, time?: string) { return this.post<Task>(`/tasks/${id}/unschedule`, time ? { time_id: time } : undefined); }
   // Ids in their new order; with a board column the tasks move into it too.
   reorderTasks(ids: string[], boardColumn?: number) { return this.post("/tasks/reorder", boardColumn == null ? { ids } : { ids, board_column: boardColumn }); }
   // Schedules unscheduled open tasks into the free time of the days from

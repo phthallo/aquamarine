@@ -2984,6 +2984,30 @@ pub(super) mod tests {
         assert_eq!(flow.task(report).await.scheduled_at, None);
         assert_eq!(written(), writes);
 
+        // Cancelling the event of one time leaves the task's other one, which
+        // gets an event of its own.
+        let other = json!([{ "id": Uuid::new_v4(), "starts_at": "2030-01-09T09:00:00Z", "minutes": 45, "done": false }]);
+        flow.change(report, None, |f| {
+            f.scheduled_at = Some(nine);
+            f.other_times = serde_json::from_value(other).unwrap();
+        })
+        .await;
+        flow.sync().await.unwrap();
+        let (id, _) = google.lock().unwrap().only();
+        google.lock().unwrap().edit(&id, &cancel);
+        flow.sync().await.unwrap();
+        flow.run(
+            "UPDATE tasks SET updated_at = updated_at - interval '6 minutes' WHERE id = $1",
+            report,
+        )
+        .await;
+        tasks::times::settle_due(&flow.pool).await.unwrap();
+        flow.sync().await.unwrap();
+        let (_, copy) = google.lock().unwrap().only();
+        assert_eq!(copy["start"]["dateTime"], "2030-01-09T09:00:00Z");
+        flow.change(report, None, |f| f.scheduled_at = None).await;
+        flow.sync().await.unwrap();
+
         // Unscheduling and finishing remove the event, also when the answer
         // to that is lost, and undoing them makes one event.
         type Edit = fn(&mut tasks::Fields);

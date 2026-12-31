@@ -63,6 +63,7 @@ type Notes = Omit<Converted, "made">;
 export function convert(from: Original, to: RecordKind, ctx: ConvertContext): Converted {
   const out: Notes = { dropped: [], warn: [] };
   if (from.kind === "event" && to === "event") return { made: { kind: "event", attrs: editableCopy(from, ctx, out) }, ...out };
+  if (from.kind === "task" && from.task.other_times?.length) out.dropped.push(to === "event" ? "Only the next time was kept" : "The times weren't kept");
   const fields = read(from, to, ctx, out);
   const made: Made = to === "task" ? { kind: "task", attrs: toTask(fields, out) }
     : to === "event" ? { kind: "event", attrs: toEvent(fields, ctx, out) }

@@ -326,10 +326,10 @@ fn merge_tasks(env: &Env) -> Outcome {
         .same("/parent_id", json!(older))?;
     // The time moved too, so the reminder is listed for the task that stays.
     reminded("merged", &[true])?;
-    // A merge accepted before `tasks` had this column stored a row without it.
+    // A merge accepted before `tasks` had these columns stored a row without them.
     let stripped = env.exec(
         sqlx::query(
-            "UPDATE ai_actions SET undo = undo #- '{steps,-1,row,reminded_for}' \
+            "UPDATE ai_actions SET undo = undo #- '{steps,-1,row,reminded_for}' #- '{steps,-1,row,other_times}' \
              WHERE id = $1::uuid AND undo #> '{steps,-1,row,reminded_for}' IS NOT NULL",
         )
         .bind(&id),

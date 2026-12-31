@@ -11,7 +11,6 @@ import { ExtensionSettingsItem } from "../extensions/menu";
 import { isOwn } from "../extensions/kept_views";
 import { attempt } from "../notify";
 import { einkOn } from "../eink";
-import { moveTask, routeDestination } from "../task_drop";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from "~/ui/context-menu";
@@ -209,7 +208,7 @@ export function SidebarNav(props: {
     };
     const clear = () => { el.classList.remove("drop-into"); markAt([el], null); };
     // A task dropped on Unscheduled or Today moves there.
-    const takesTask = (payload: Payload) => payload.type === "task" && routeDestination(item.route, props.store) !== null;
+    const takesTask = (payload: Payload) => payload.type === "task" && ["inbox", "today"].includes(item.route);
     const off = dropTarget(el, {
       accepts: (payload) => takesTask(payload) || (isItem(payload) && payload.route !== item.route && sameSection(payload, item)),
       over: (payload, e) => {
@@ -219,8 +218,10 @@ export function SidebarNav(props: {
       leave: clear,
       drop: (payload, e) => {
         if (payload.type === "task") {
-          const to = routeDestination(item.route, props.store);
-          if (payload.task_id && to) attempt(() => moveTask(props.store, payload.task_id!, to));
+          void attempt(async () => {
+            const { draggedTask, moveTask, routeDestination } = await import("../task_drop");
+            await moveTask(props.store, payload.task_id!, routeDestination(item.route, props.store)!, draggedTask(props.store, payload));
+          });
           return;
         }
         if (!isItem(payload) || !sameSection(payload, item)) return;

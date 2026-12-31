@@ -72,7 +72,7 @@ The running card shows:
 - The task title (or "Focus"), and a round check button (title "Done (E)") in front of it when there is a task.
 - The time range, such as "09:30 – 10:30". When the session began inside the task's calendar block, the range begins at the block's start.
 - A bar, "Time used", and the time left: "24:59 remaining" under a minute, "35 min remaining" otherwise, "5 min over" once past zero.
-- The task's subtasks, loaded from the server. Clicking a row or its check button completes or reopens that subtask. Checking off the last open subtask completes the task and finishes the session as done. Ctrl+S (Cmd+S) or "Add subtask" opens a field with the placeholder "Add a subtask"; Enter adds, Escape closes it and clears the text, and leaving it empty closes it. A session on a subtask doesn't offer it.
+- The task's subtasks, loaded from the server. Clicking a row or its check button completes or reopens that subtask. Checking off the last open subtask completes the task and finishes the session as done, unless another of the task's [times](../tasks/task-editor.md#several-times) is ahead. Ctrl+S (Cmd+S) or "Add subtask" opens a field with the placeholder "Add a subtask"; Enter adds, Escape closes it and clears the text, and leaving it empty closes it. A session on a subtask doesn't offer it.
 - The buttons "Done" (or "Stop" without a task), "Extend" and the "Auto-extend" switch (title "Adds 15 minutes each time the time runs out"), and "Actions" (also a right click on the card).
 
 **Keys** act only on the Focus screen when no field, menu or dialog has the keyboard ([actions and input](../foundations/actions-and-input.md)). With Focus open in several panes, the last one opened takes them.

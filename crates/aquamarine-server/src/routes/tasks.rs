@@ -35,6 +35,8 @@ use crate::params::{self, Params, Patch};
 use crate::recurrence::{self, Span};
 use crate::{ApiError, AppState, preferences, reminders, tags, task_source, time};
 
+pub(crate) mod times;
+
 pub struct TasksController;
 
 impl Controller for TasksController {
@@ -59,6 +61,11 @@ pub fn router() -> Router<AppState> {
         .route("/tasks/{id}/pause", post(pause))
         .route("/tasks/{id}/resume", post(resume))
         .route("/tasks/{id}/unschedule", post(unschedule))
+        .route("/tasks/{id}/times", post(times::create))
+        .route(
+            "/tasks/{id}/times/{time_id}",
+            axum::routing::patch(times::update).delete(times::destroy),
+        )
 }
 
 /// A task repeats by one of these words or by a rule `recurrence::Rule`
@@ -79,7 +86,7 @@ pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, not
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
     source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, extension_id, \
     reminder_minutes, reminder_user_id, reminded_at, assignee_id, snoozed_until, blocked_by, \
-    estimated_minutes, actual_minutes, source";
+    estimated_minutes, actual_minutes, source, time_id, other_times";
 
 /// The most tasks one task waits for.
 pub(crate) const BLOCKER_LIMIT: usize = 20;
@@ -188,7 +195,12 @@ pub(crate) struct Fields {
     pub(crate) priority: Option<i64>,
     pub(crate) duration_minutes: Option<i64>,
     pub(crate) due_on: Option<NaiveDate>,
+    /// The next open time, whose length is `duration_minutes`.
     pub(crate) scheduled_at: Option<NaiveDateTime>,
+    /// The id of the time in `scheduled_at`; none is the task's own.
+    pub(crate) time_id: Option<Uuid>,
+    /// The task's other times, by start.
+    pub(crate) other_times: Vec<times::Time>,
     pub(crate) recurrence: Option<String>,
     /// The next occurrence counts from the day the task was completed
     /// rather than from its due date.
@@ -243,6 +255,7 @@ impl Fields {
             ("priority", self.priority != before.priority),
             ("due_on", self.due_on != before.due_on),
             ("scheduled_at", self.scheduled_at != before.scheduled_at),
+            ("other_times", self.other_times != before.other_times),
             (
                 "duration_minutes",
                 self.duration_minutes != before.duration_minutes,
@@ -288,6 +301,8 @@ impl Default for Fields {
             duration_minutes: None,
             due_on: None,
             scheduled_at: None,
+            time_id: None,
+            other_times: Vec::new(),
             recurrence: None,
             repeat_from_completion: false,
             repeat_day: None,
@@ -323,6 +338,8 @@ pub(crate) struct Stored {
     pub(crate) f: Fields,
     /// `Task#resize_for_focus!`: the new length keeps `duration_before_focus`.
     pub(crate) resizing_for_focus: bool,
+    /// The change says which of the task's times it is of.
+    names_time: bool,
 }
 
 impl Stored {
@@ -350,6 +367,10 @@ impl Stored {
                 duration_minutes: int("duration_minutes")?,
                 due_on: row.try_get("due_on")?,
                 scheduled_at: row.try_get("scheduled_at")?,
+                time_id: row.try_get("time_id")?,
+                other_times: row
+                    .try_get::<sqlx::types::Json<Vec<times::Time>>, _>("other_times")?
+                    .0,
                 recurrence: row.try_get("recurrence")?,
                 repeat_from_completion: row.try_get("repeat_from_completion")?,
                 repeat_day: row.try_get("repeat_day")?,
@@ -380,6 +401,7 @@ impl Stored {
                     .map(|source| source.0),
             },
             resizing_for_focus: false,
+            names_time: false,
         })
     }
 
@@ -390,6 +412,7 @@ impl Stored {
             updated_at: NaiveDateTime::MIN,
             f: Fields::default(),
             resizing_for_focus: false,
+            names_time: false,
         }
     }
 
@@ -432,6 +455,8 @@ impl Stored {
             actual_minutes: f.actual_minutes,
             due_on: f.due_on.map(|d| d.to_string()),
             scheduled_at: at(f.scheduled_at),
+            time_id: id(f.time_id),
+            other_times: f.other_times.iter().map(|t| t.json(ws)).collect(),
             recurrence: f.recurrence.clone(),
             repeat_from_completion: f.repeat_from_completion,
             reminder_minutes: f.reminder_minutes,
@@ -656,7 +681,24 @@ impl Stored {
             f.source_anchor = None;
         }
         p.priority.set(&mut f.priority);
-        if let Some(minutes) = p.duration_minutes.sent() {
+        // The time that `scheduled_at` and `duration_minutes` change. Without
+        // `time_id` it is the next one.
+        let time = p
+            .time_id
+            .sent()
+            .and_then(params::filled)
+            .and_then(|id| Uuid::parse_str(&id).ok());
+        self.names_time = time.is_some();
+        let gone = time.is_some_and(|id| self.time_gone(id));
+        let other = time.filter(|id| !gone && self.f.other_times.iter().any(|t| t.id == *id));
+        let f = &mut self.f;
+        let minutes = p.duration_minutes.sent().filter(|_| !gone);
+        if minutes.flatten().is_some_and(|m| !(1..=1440).contains(&m)) && other.is_some() {
+            return Err(params::invalid(&[
+                "Duration minutes must be in 1..1440".to_string()
+            ]));
+        }
+        if let Some(minutes) = minutes.filter(|_| other.is_none()) {
             f.duration_minutes = minutes;
             if minutes.is_some() {
                 f.estimated_minutes = minutes;
@@ -675,15 +717,25 @@ impl Stored {
                 None => None,
             };
         }
-        if let Some(at) = p.scheduled_at.sent() {
-            f.scheduled_at = match params::filled(at) {
+        let at = match p.scheduled_at.sent().filter(|_| !gone) {
+            Some(at) => Some(match params::filled(at) {
                 Some(at) => Some(
                     time::parse_time(&at, ws.zone)
                         .ok_or_else(|| params::invalid(&["Scheduled at is not a time".into()]))?,
                 ),
                 None => None,
-            };
+            }),
+            None => None,
+        };
+        match (other, at) {
+            // Named by a client that knows of the others, which move up.
+            (None, Some(None)) if time.is_some() => self.remove_time(self.time_id(), ws),
+            (None, Some(at)) => f.scheduled_at = at,
+            (Some(id), Some(None)) => self.remove_time(id, ws),
+            (Some(id), at) => self.change_other(id, at.flatten(), minutes),
+            (None, None) => {}
         }
+        let f = &mut self.f;
         if let Some(recurrence) = p.recurrence.sent() {
             f.recurrence = params::filled(recurrence);
         }
@@ -725,6 +777,8 @@ struct TaskPatch {
     actual_minutes: Patch<i64>,
     due_on: Patch<String>,
     scheduled_at: Patch<String>,
+    /// The time that `scheduled_at` and `duration_minutes` are of.
+    time_id: Patch<String>,
     recurrence: Patch<String>,
     repeat_from_completion: Patch<bool>,
     reminder_minutes: Patch<i64>,
@@ -1504,6 +1558,23 @@ pub(crate) async fn save(
             "Blocked by can't name a task that waits for this one".to_string(),
         ]));
     }
+    // What a provider changed isn't sent back to it, so a next time that moves
+    // there is left to `times::settle_due`, whose change is.
+    task.keep_times(&before.f);
+    if !task.f.other_times.is_empty() {
+        if task.f.recurrence.is_some() && task.f.recurrence != before.f.recurrence {
+            return Err(params::invalid(&[times::REPEATS.into()]));
+        }
+        if !changes.by_a_provider()
+            && task.f.scheduled_at.is_some()
+            && !times::in_focus(conn, task.id).await?
+        {
+            task.settle(ws, time::now());
+        }
+        if !task.readable_times() {
+            return Err(params::invalid(&["Scheduled at is not a time".into()]));
+        }
+    }
     task.before_save(Some(&before.f));
     if task.f.project_id != before.f.project_id {
         kept_project(conn, ws, &mut task.f).await?;
@@ -1537,7 +1608,7 @@ pub(crate) async fn save(
          source_anchor = $21, updated_at = $22, repeat_from_completion = $23, repeat_day = $24, \
          reminder_minutes = $25, reminder_user_id = $26, reminded_at = $27, assignee_id = $28, \
          snoozed_until = $29, blocked_by = $30, estimated_minutes = $31, actual_minutes = $32, \
-         source = $33 \
+         source = $33, time_id = $34, other_times = $35 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -1573,6 +1644,8 @@ pub(crate) async fn save(
     .bind(int4(f.estimated_minutes))
     .bind(int4(f.actual_minutes))
     .bind(f.source.as_ref().map(sqlx::types::Json))
+    .bind(f.time_id)
+    .bind(sqlx::types::Json(&f.other_times))
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -2423,7 +2496,9 @@ enum Action {
     Reopen,
     Pause,
     Resume,
-    Unschedule,
+    /// With the id of the time to remove, as a client that knows of several
+    /// sends; else the next one.
+    Unschedule(Option<Uuid>),
 }
 
 async fn act(
@@ -2442,11 +2517,12 @@ async fn act(
         Action::Complete => complete_task(&mut tx, &mut changes, &ws, &before).await?,
         Action::WontDo => close_task(&mut tx, &mut changes, &ws, &before, Status::WontDo).await?,
         Action::Reopen => reopen_by_hand(&mut tx, &mut changes, &ws, &before).await?,
-        Action::Pause | Action::Resume | Action::Unschedule => {
+        Action::Pause | Action::Resume | Action::Unschedule(_) => {
             let mut task = before.clone();
             match action {
                 Action::Pause => task.f.paused_at = Some(time::now()),
                 Action::Resume => task.f.paused_at = None,
+                Action::Unschedule(Some(id)) => task.remove_time(id, &ws),
                 _ => task.f.scheduled_at = None,
             }
             save(&mut tx, &mut changes, &ws, &before, task, None).await?
@@ -2536,8 +2612,10 @@ async fn unschedule(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    params: Params,
 ) -> Result<Json<Task>, ApiError> {
-    act(ctx, state, id, Action::Unschedule).await
+    let time = Uuid::parse_str(&params.text("time_id")).ok();
+    act(ctx, state, id, Action::Unschedule(time)).await
 }
 
 /// `POST /tasks/reorder`: `ids` in their new order, optionally with a
@@ -3102,6 +3180,9 @@ async fn plan_with(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND status NOT IN ('done', 'wont_do') \
          AND (scheduled_at IS NULL OR ($3 AND scheduled_at < $4)) \
+         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(other_times) o \
+           WHERE NOT (o->>'done')::boolean \
+           AND (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC' > $4) \
          AND (snoozed_until IS NULL OR snoozed_until < $2) \
          AND NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(tasks.blocked_by) \
            AND b.status NOT IN ('done', 'wont_do') AND b.scheduled_at IS NULL)"
@@ -3270,7 +3351,13 @@ impl Busy {
         let (_, to) = day_range(last, ws.zone);
         let tasks = sqlx::query(
             "SELECT scheduled_at, duration_minutes FROM tasks WHERE account_id = $1 \
-             AND parent_id IS NULL AND scheduled_at BETWEEN $2 AND $3",
+             AND parent_id IS NULL AND scheduled_at BETWEEN $2 AND $3 \
+             AND (other_times = '[]' OR status NOT IN ('done', 'wont_do')) \
+             UNION ALL SELECT (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC', (o->>'minutes')::int \
+             FROM tasks t, jsonb_array_elements(t.other_times) o WHERE t.account_id = $1 \
+             AND t.parent_id IS NULL AND t.other_times <> '[]' \
+             AND (t.status NOT IN ('done', 'wont_do') OR (o->>'done')::boolean) \
+             AND (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC' BETWEEN $2 AND $3",
         )
         .bind(ws.account_id)
         .bind(from)

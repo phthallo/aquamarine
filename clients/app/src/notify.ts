@@ -3,6 +3,7 @@ import type { Store } from "./store";
 import type { AiAction, CalendarEvent, Task } from "./types";
 import { ApiError, Superseded } from "./api";
 import { columnOf, isClosed } from "./task_status";
+import { timeEdits } from "./task_times";
 import { NARROW } from "./ui/responsive";
 import { madeFields } from "./task_restore";
 import { blockedText, openBlockers } from "./views/task_meta";
@@ -929,6 +930,7 @@ export function addedTasks(store: Store, ids: string[]) {
 // The task's create may be answered in between, so `save` looks its id up
 // each time.
 export async function undoable(store: Store, task: Task, patch: Fields, save: (fields: Fields) => unknown): Promise<Step> {
+  if (task.other_times?.length && ("scheduled_at" in patch || "duration_minutes" in patch)) return (await timeEdits()).undoableTime(store, task, patch, save);
   // Done and won't do share a column, so a closed task's status goes with it.
   const before = { ...pick(task, patch), ...("board_column" in patch && isClosed(task) && { status: task.status }) };
   let edited = () => false;

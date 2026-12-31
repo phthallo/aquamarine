@@ -17,7 +17,7 @@ import { attempt, deleteNote, undoNote } from "../notify";
 import { mergeEntry } from "../merge_menu";
 import { unsavedGuard } from "./confirm";
 import { draggable, dropTarget, markAt, type Payload } from "../dnd";
-import { moveTask, type TaskDestination } from "../task_drop";
+import { draggedTask, moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, ownedTasks, type TaskFilter } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { isClosed } from "../task_status";
@@ -73,7 +73,7 @@ export function projectTabs(props: { store: Store; nav: Nav; filter: () => TaskF
     const to: TaskDestination = id === UNSCHEDULED ? { kind: "inbox" } : { kind: "project", project_id: id };
     return {
       accepts: (p) => p.type === "task",
-      drop: (p) => { if (p.type === "task" && p.task_id) attempt(() => moveTask(props.store, p.task_id!, to)); }
+      drop: (p) => { if (p.type === "task" && p.task_id) attempt(() => moveTask(props.store, p.task_id!, to, draggedTask(props.store, p))); }
     };
   };
   const attach = (id: string, el: HTMLButtonElement) => {

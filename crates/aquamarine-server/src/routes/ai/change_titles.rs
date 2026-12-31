@@ -241,6 +241,7 @@ fn field_word(key: &str) -> String {
         "recurrence" => "repeat",
         "reminder_minutes" => "reminder",
         "scheduled_at" => "scheduled time",
+        "other_times" => "times",
         "scheduled_on" => "scheduled date",
         "series_id" => "repeating event",
         "snoozed_until" => "snooze",

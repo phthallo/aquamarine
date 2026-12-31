@@ -5,6 +5,7 @@ import type { Nav } from "./shell";
 import type { CalendarEvent, Task } from "../types";
 import { fmtMinutes } from "../format";
 import { dayOf, instant } from "../zone";
+import { timesOf } from "../task_times";
 import { reuse } from "../calendar_grid";
 import { buildTimeline, pastDay, type PastRow, type Row } from "../today_timeline";
 import { AllDayRows, createOpenRow, dayTasks, defaultMinutes, keepRows, LEFT, PlainRow, QuietRow, unscheduledTasks, workWindow } from "./today_timeline";
@@ -23,7 +24,7 @@ export default function OtherDay(props: { store: Store; nav: Nav; date: string; 
   const tasks = createMemo(() => {
     const onDay = (iso: string | null | undefined) => !!iso && dayOf(new Date(iso), tz()) === props.date;
     const scheduled: Task[] = [], doneThatDay: Task[] = [];
-    for (const t of dayTasks(store())) {
+    for (const t of dayTasks(store()).flatMap((task) => timesOf(task, tz()))) {
       if (onDay(t.scheduled_at)) scheduled.push(t);
       else if (t.status === "done" && onDay(t.completed_at)) doneThatDay.push(t);
     }
