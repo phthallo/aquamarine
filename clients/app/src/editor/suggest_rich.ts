@@ -4,7 +4,7 @@ import type { Node } from "prosemirror-model";
 import { isHistoryTransaction } from "prosemirror-history";
 import { schema, touches, wikiTarget } from "./markdown_doc";
 import { entryAnchor, stampLength } from "../journal";
-import { mergeDateWords } from "../note_links";
+import { mergeDateWords } from "../note_dates";
 import { MASK, dateSpans, inJournal, isTodo, type Block } from "../suggestions";
 import { countElement, ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type ValueFrame } from "./line_values";
 import { EMPTY, extraClass, picked, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";

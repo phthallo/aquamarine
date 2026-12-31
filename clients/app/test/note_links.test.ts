@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { noteLinkMarkdown, notePathTitle, proseDates, setLinkStyle } from "../src/note_links";
+import { noteLinkMarkdown, notePathTitle, setLinkStyle } from "../src/note_links";
+import { proseDates } from "../src/note_dates";
 
 describe("noteLinkMarkdown", () => {
   const folders: Record<string, string[]> = { "Trip plan": ["Projects", "Japan 2026"], "Q4: plan": ["Work/Old"] };

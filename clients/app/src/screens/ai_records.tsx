@@ -6,7 +6,7 @@ import type { AiBlock, AiRecordItem } from "../types";
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown_render";
-import { proseDates } from "../note_links";
+import { proseDates } from "../note_dates";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
 import { Button } from "~/ui/button";
 import { todayOf } from "../needs";
