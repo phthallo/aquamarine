@@ -42,7 +42,8 @@ import { MarkDot, MarkTint, type TintBox } from "../ui/mark-dot";
 import { safeEdges } from "../ui/safe_edges";
 import { forgetRemembered } from "../note_words";
 import type { Component } from "solid-js";
-import { noteLinkParts, proseDates } from "../note_links";
+import { noteLinkParts } from "../note_links";
+import { proseDates } from "../note_dates";
 import { openTwin } from "../task_twin";
 import { isClosed } from "../task_status";
 

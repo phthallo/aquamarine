@@ -1,7 +1,7 @@
 import { Plugin, type EditorState } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import type { Node } from "prosemirror-model";
-import { mergeDateWords } from "../note_links";
+import { mergeDateWords } from "../note_dates";
 
 // "on 21 November [[2026-11-21]]" shows as "on 21 November", the words
 // styled as the link, as the reader shows it. Only the display changes: the

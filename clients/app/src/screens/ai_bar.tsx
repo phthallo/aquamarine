@@ -10,7 +10,7 @@ import { timePassed } from "../event_times";
 import { workflowRequestQuery } from "../composer_readings";
 import { useStore } from "../solid";
 import { render } from "../markdown_render";
-import { proseDates } from "../note_links";
+import { proseDates } from "../note_dates";
 import { fmtDay, noteTitle } from "../format";
 import { blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, makesView, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { changeText, doneWords } from "../done_words";

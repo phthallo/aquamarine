@@ -3,7 +3,8 @@
 import { marked, Renderer, Tokenizer, type Token, type Tokens, type TokenizerAndRendererExtension } from "marked";
 import DOMPurify from "dompurify";
 import { fileExtension, fileSize, IMAGE_EXTENSIONS, settle, splitFrontmatter, stripEdges, TOKEN_BASE, TOKEN_CHARS, wikiText, withoutFrontmatter, type AttachmentLookup, type WikiMatch } from "./markdown";
-import { linkText, mergeDateWords, pathLinkName, proseDatesIn } from "./note_links";
+import { linkText, pathLinkName } from "./note_links";
+import { mergeDateWords, proseDatesIn } from "./note_dates";
 import { parseAnyRef } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
 import { calloutType } from "./callout";
