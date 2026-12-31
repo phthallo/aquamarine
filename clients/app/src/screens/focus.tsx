@@ -24,6 +24,7 @@ import { Section } from "./today";
 import { pickRecord } from "./widgets";
 import { taskEditor, withCompletion } from "./task_editor";
 import { Facts } from "~/ui/facts";
+import "../styles/later/focus_screen.css";
 
 const EXTEND_STEPS = [5, 10, 15, 30, 60, 120];
 // What + and - on the keyboard add or take away.
