@@ -22,6 +22,7 @@ import { linkInfo } from "../link_info";
 import { isLoading } from "../links";
 import { fileNoteTitle, type CanvasNode, type FileNode, type GroupNode, type LinkNode, type TextNode } from "../model";
 import { textTitle, type CardSlot } from "../surface";
+import { ProjectBody } from "./project";
 import { baseName, cardPage, isAttachmentPath, isImagePath, soleRecord } from "./resolve";
 import "../../styles/canvas_cards.css";
 
@@ -213,10 +214,17 @@ function TextCard(props: Ctx & { node: () => TextNode }) {
   // A moved card is a new node with the same text.
   const text = createMemo(() => props.node().text);
   const record = createMemo(() => soleRecord(text()));
+  const store = useStore(props.store);
+  // A project this member can see; any other shows as a record that is gone.
+  const projectId = (ref: string) => { const core = parseCoreRef(ref); return core?.kind === "project" && store().projects.has(core.id) ? core.id : null; };
   return (
     <Show when={!props.slot.editing} fallback={<TextEditor {...props} />}>
       <Show when={record()} fallback={<Prose store={props.store} text={text()} />}>
-        {(r) => <RecordBody store={props.store} nav={props.nav} record={r().record} label={r().label} />}
+        {(r) => (
+          <Show when={projectId(r().record)} fallback={<RecordBody store={props.store} nav={props.nav} record={r().record} label={r().label} />}>
+            {(id) => <ProjectBody store={props.store} nav={props.nav} id={id()} record={r().record} height={props.node().height} />}
+          </Show>
+        )}
       </Show>
     </Show>
   );

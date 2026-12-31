@@ -25,7 +25,7 @@ import { dayOf } from "../zone";
 import type { CanvasNode } from "./model";
 import { addressIn, hostOf } from "./link_info";
 import type { AddKind, AddSpot } from "./surface";
-import { extensionCard, pageCard, recordCard } from "./cards/resolve";
+import { extensionCard, pageCard, projectCard, recordCard } from "./cards/resolve";
 
 type At = { x: number; y: number };
 // `of`: the kind it is found under; none for a routine or another
@@ -45,7 +45,7 @@ const pageRow = (store: Store, p: Page): Found => ({
 const taskRow = (store: Store, t: Task): Found => ({ key: `task:${t.id}`, label: t.title, kind: "Task", of: "task", hint: () => taskDetail(store, t), glyph: taskGlyph(t), card: (at) => recordCard("task", t.id, t.title, at) });
 const eventRow = (store: Store, e: CalendarEvent): Found => ({ key: `event:${e.id}`, label: e.title, kind: "Event", of: "event", hint: () => eventDetail(store, e), glyph: CalendarDays, card: (at) => recordCard("event", e.id, e.title, at) });
 const projectRow = (store: Store, p: Project): Found => ({
-  key: `project:${p.id}`, label: p.name, kind: "Project", of: "project", glyph: Folder, card: (at) => recordCard("project", p.id, p.name, at),
+  key: `project:${p.id}`, label: p.name, kind: "Project", of: "project", glyph: Folder, card: (at) => projectCard(store, p.id, p.name, at),
   hint: () => { const n = projectTasks(store, p.id).open.length; return n ? `${n} open` : ""; }
 });
 
