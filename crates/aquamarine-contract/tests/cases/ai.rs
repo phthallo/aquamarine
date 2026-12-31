@@ -2682,6 +2682,22 @@ fn repeating_event_delete(env: &Env) -> Outcome {
             ws.get(&format!("/calendar_events/{class}"))?
                 .same("/reminder", json!(minutes))?;
         }
+        // Undo of another change leaves what the member chose after it.
+        let renamed = ws.env.insert(
+            sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, 'events_update', $4, 'Change event CS101', now(), now()) RETURNING id")
+                .bind(run)
+                .bind(ws.user_id)
+                .bind(ws.account_id)
+                .bind(json!({ "id": class, "location": "Hall 2" })),
+        )?;
+        let path = format!("/calendar_events/{class}");
+        ws.post(&format!("/ai/actions/{renamed}/apply"), json!({}))?
+            .ok()?;
+        ws.patch(&path, json!({ "reminder": "120" }))?.ok()?;
+        ws.post(&format!("/ai/actions/{renamed}/undo"), json!({}))?
+            .ok()?;
+        ws.get(&path)?.same("/reminder", json!("120"))?;
+        ws.patch(&path, json!({ "reminder": "30" }))?.ok()?;
         let action = ws.env.insert(
             sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, 'events_delete', $4, 'Delete event CS101', now(), now()) RETURNING id")
                 .bind(run)

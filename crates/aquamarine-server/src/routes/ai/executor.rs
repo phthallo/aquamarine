@@ -1890,6 +1890,12 @@ async fn stamp_records(
     }
     let below = tasks::below(conn, ws.account_id, &removed(undo)).await?;
     records.extend(stamped(conn, ws, "tasks", "Task", &below).await?);
+    // A member's own reminder leaves the event's row as it is.
+    if let Ok(user) = Uuid::parse_str(&field(undo, "reminder_user")) {
+        let mut own = json!({ "id": id });
+        reminders::show_choices(conn, user, [&mut own]).await?;
+        records.push(own);
+    }
     Ok(Some(records))
 }
 
