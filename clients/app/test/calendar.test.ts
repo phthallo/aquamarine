@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { lanes, fitLanes, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes, weekStart, weekTitle, addDays, addCycle } from "../src/calendar";
+import { weekStart, weekTitle, addDays, addCycle } from "../src/calendar";
+import { lanes, fitLanes, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes } from "../src/calendar_grid";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 4, h, m);
 const timed = (item: string, start: Date, end: Date) => ({ item, start, end });
