@@ -100,7 +100,9 @@ The server never sends the raw snapshot. At view time it builds a
 - `#tags` become plain text. There is no public tag index.
 - Frontmatter is removed unless "Properties" is turned on.
 - `%%…%%` and `<!-- … -->` are stripped at publish time, so they never
-  reach the snapshot at all.
+  reach the snapshot at all. Live lists (`> [!list]` callouts of a filter)
+  are left out whole in the same place, and out of older snapshots when
+  they are read.
 
 Rails embeds `{ view_body, title, look, display, author, edited_at,
 published_at, counts }` as JSON in a `type="application/json"` script tag.

@@ -1639,6 +1639,12 @@ fn tag_rename(env: &Env) -> Outcome {
         "/pages",
         json!({ "title": "Plot", "body": "---\ntags: [garden]\n---\nSee #Garden, not `#garden`" }),
     )?;
+    // A live list of a tag follows its name, and its note does not get the tag.
+    let list = |tag: &str| format!("Tag: garden\n\n> [!list] Beds\n> - Tasks\n> - Tag: {tag}\n");
+    let lists = ws.create(
+        "/pages",
+        json!({ "title": "Lists", "body": list("garden") }),
+    )?;
     let renamed = ws.put(
         &format!("/settings/tags/{garden}"),
         json!({ "name": "  Herb Garden " }),
@@ -1652,6 +1658,9 @@ fn tag_rename(env: &Env) -> Outcome {
         "/body",
         json!("---\ntags: [herb-garden]\n---\nSee #herb-garden, not `#garden`"),
     )?;
+    let listed = ws.get(&format!("/pages/{lists}"))?;
+    listed.same("/body", json!(list("herb-garden")))?;
+    listed.same("/tags", json!([]))?;
     let beans_path = format!("/settings/tags/{beans}");
     ws.patch(&beans_path, json!({ "name": "HERB garden" }))?
         .refused(422, "Name has already been taken")?;

@@ -20,6 +20,7 @@ mod date_links;
 pub mod highlight;
 mod html;
 mod images;
+pub mod live_list;
 mod note_links;
 pub mod publish;
 pub(crate) mod scan;

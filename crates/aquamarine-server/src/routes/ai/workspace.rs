@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::api::tasks::{Status, TaskSource};
 use aquamarine_core::dates::DateOrder;
+use aquamarine_core::markdown::live_list;
 use aquamarine_core::meetings::{self, Made};
 use aquamarine_core::note_search::Query;
 #[cfg(test)]
@@ -2100,6 +2101,11 @@ pub(super) fn reads_clip(answered: &str) -> bool {
     answered.contains(r#""untrusted":true"#) || answered.contains(r"\nuntrusted: true\n")
 }
 
+/// What `notes_get` says of a text with a live list, a callout whose rows
+/// the server never has.
+const LIVE_LISTS: &str = "The app fills this list in on the member's device; its rows are not \
+                          here. For tasks use tasks_list.";
+
 /// What `notes_get` answers for `page`. With `heading`, the section under
 /// it replaces the body, named apart from it so a new body is not taken
 /// for the whole note. A note too long for one read gets `all_headings`,
@@ -2136,9 +2142,15 @@ fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
             refused(&no.message(&missing))
         })?;
         fields.remove("body");
+        if live_list::any(&text) {
+            fields.insert("live_lists".into(), json!(LIVE_LISTS));
+        }
         fields.insert(VERSION.into(), json!(version_of(&text)));
         fields.insert("section".into(), json!(text));
         return Ok(Value::Object(fields));
+    }
+    if live_list::any(&body) {
+        fields.insert("live_lists".into(), json!(LIVE_LISTS));
     }
     let page = Value::Object(fields);
     if compact(&page).chars().count() <= RESULT_LIMIT {

@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("published/password-tries-are-limited", tries_limited),
     case("published/body-is-escaped", escaped),
     case("published/saved-page", saved_page),
+    case("published/live-lists", live_lists),
     case("published/markdown-links", markdown_links),
     case("published/addresses", addresses),
     case("published/deleted-page", deleted_page),
@@ -668,6 +669,138 @@ fn escaped(env: &Env) -> Outcome {
         lacks(&resp, absent)?;
     }
     Ok(())
+}
+
+/// A published page holds neither the heading nor a name of a live list: in
+/// a note, wherever the list is, on a canvas card, in an encrypted note that
+/// its app sends, and on a page published before lists were left out.
+fn live_lists(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let hidden = |resp: &Resp| {
+        for word in [
+            "Due soon",
+            "Secret fair",
+            "project-5f0c",
+            "Tasks",
+            "[!list]",
+        ] {
+            lacks(resp, word)?;
+        }
+        Ok::<(), String>(())
+    };
+    let list = |last: &str| {
+        format!(
+            "> [!list] Due soon\n> - Tasks\n> - Not done\n\
+             > - Project: [Secret fair](aquamarine:aquamarine/project-5f0c)\n> - {last}\n"
+        )
+    };
+    let quoted = |text: &str| text.lines().map(|l| format!("> {l}\n")).collect::<String>();
+    let body = |last: &str| {
+        let list = list(last);
+        format!(
+            "{list}\nOpening words\n\n> Quote\n>\n{}\n%% col-start %%\n%% col-break %%\n{list}\
+             %% col-break %%\nRight side\n%% col-end %%\n\n> [!list] Groceries\n> - oat milk\n",
+            quoted(&quoted(&list)),
+        )
+    };
+    let id = ws.create(
+        "/pages",
+        json!({ "title": "Plans", "body": body("Due this week") }),
+    )?;
+    let path = format!("/pages/{id}/publication");
+    let item = json!({ "kind": "live_list", "title": "Due soon", "reason": "left_out", "blocking": false });
+    ws.get(&format!("{path}/check"))?
+        .same("/items", json!([item, item, item]))?;
+    let published = ws.made("PUT", &path, json!({}))?;
+    let slug = published["slug"].as_str().ok_or("publish: no slug")?;
+    let page = format!("/p/{slug}");
+    let visit = || Visitor::new(env).get(&page);
+    let shown = |resp: &Resp| {
+        hidden(resp)?;
+        has(resp, "content=\"Opening words Quote Right side")?;
+        ["Right side", "Groceries", "oat milk"]
+            .iter()
+            .try_for_each(|piece| has(resp, piece))
+    };
+    shown(&visit()?)?;
+    let note = format!("/pages/{id}");
+    let stale = |stale: bool| {
+        ws.get(&note)?.same("/publication/stale", json!(stale))?;
+        // What the change feed tells the other devices.
+        let feed = ws.get("/changes?since=0")?;
+        let mut changes = feed.at("/changes").as_array().into_iter().flatten();
+        match changes.rfind(|c| c["record_id"] == json!(id)) {
+            Some(c) if c["record"]["publication"]["stale"] == json!(stale) => Ok(()),
+            change => Err(format!("the feed says {change:?}, not stale {stale}")),
+        }
+    };
+    ws.patch(&note, json!({ "body": body("Overdue") }))?.ok()?;
+    stale(false)?;
+    ws.patch(&note, json!({ "body": body("Overdue") + "\nMore\n" }))?
+        .ok()?;
+    stale(true)?;
+
+    // As the version before this one stored it.
+    env.exec(
+        sqlx::query("UPDATE publications SET body = $2 WHERE page_id = $1")
+            .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?)
+            .bind(body("Due this week") + "\nMore\n"),
+    )?;
+    stale(false)?;
+    ws.get(&path)?.same("/stale", json!(false))?;
+    shown(&visit()?)?;
+
+    let card = |text: &str| {
+        json!({ "nodes": [
+            { "id": "a", "type": "text", "text": text, "x": 0, "y": 0, "width": 240, "height": 200 }
+        ] })
+        .to_string()
+    };
+    let text = format!("Card words\n\n{}", list("Overdue"));
+    let board = ws.create(
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas", "body": card(&text) }),
+    )?;
+    let path = format!("/pages/{board}/publication");
+    ws.get(&format!("{path}/check"))?
+        .same("/items", json!([item]))?;
+    let published = ws.made("PUT", &path, json!({}))?;
+    let slug = published["slug"].as_str().ok_or("publish: no slug")?;
+    for older in [false, true] {
+        if older {
+            let text = json!(text).to_string();
+            env.exec(
+                sqlx::query(
+                    "UPDATE publications SET body = replace(body, '\"Card words\\n\"', $2) \
+                     WHERE page_id = $1",
+                )
+                .bind(Uuid::parse_str(&board).map_err(|e| e.to_string())?)
+                .bind(text),
+            )?;
+            ws.get(&path)?.same("/stale", json!(false))?;
+        }
+        let resp = Visitor::new(env).get(&format!("/p/{slug}"))?;
+        hidden(&resp)?;
+        has(&resp, "Card words")?;
+    }
+
+    let sealed = env.insert(
+        sqlx::query(
+            "INSERT INTO pages (account_id, title, body, kind, ciphertext, key_version, \
+             created_at, updated_at) \
+             VALUES ($1, '', '', 'page', 'c2VhbGVk', 1, now(), now()) RETURNING id",
+        )
+        .bind(ws.account_id),
+    )?;
+    let sent = json!({ "title": "Diary", "body": text, "link_targets": {} });
+    let path = format!("/pages/{sealed}/publication");
+    ws.post(&format!("{path}/check"), sent.clone())?
+        .same("/items", json!([item]))?;
+    let published = ws.made("PUT", &path, sent)?;
+    let slug = published["slug"].as_str().ok_or("publish: no slug")?;
+    let resp = Visitor::new(env).get(&format!("/p/{slug}"))?;
+    hidden(&resp)?;
+    has(&resp, "Card words")
 }
 
 /// A note that is a copy of a web page can't be published, and links,
