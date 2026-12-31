@@ -2402,6 +2402,24 @@ impl Toolbox {
         Ok(Some(mail::read(server, called)))
     }
 
+    /// Opens the page that a `web_fetch` asks for, or says why it can't. `None`
+    /// for another tool, and for a run whose reads go nowhere.
+    pub(super) async fn open(
+        &self,
+        tool: &Tool,
+        input: &Value,
+    ) -> Result<Option<Result<Opened, String>>, ApiError> {
+        if tool.server.is_some() || tool.name != WEB_FETCH || self.reads.is_some() {
+            return Ok(None);
+        }
+        let args = tool.sent_args(input);
+        let url = args.get("url").map(params::to_s).unwrap_or_default();
+        Ok(Some(match self.page_of(&url) {
+            Some(url) => fetch(url, &args).await?,
+            None => Err(LINKS_ONLY.into()),
+        }))
+    }
+
     /// Runs a read now: the text, cut to `RESULT_LIMIT`, and whether it
     /// failed. The caller holds no connection, as another service may take
     /// its time to answer.
@@ -2448,11 +2466,6 @@ impl Toolbox {
             (reply.text, reply.error)
         } else if tool.name == WEB_SEARCH {
             search_web(self.search.clone(), &args).await?
-        } else if tool.name == WEB_FETCH {
-            match self.page_of(&args.get("url").map(params::to_s).unwrap_or_default()) {
-                Some(url) => fetch(url, &args).await?,
-                None => (LINKS_ONLY.to_string(), true),
-            }
         } else if tool.name == conversations::TOOL {
             let query = args.get("query").map(params::to_s).unwrap_or_default();
             let mut tx = self.author.pool.begin().await?;
@@ -2617,28 +2630,40 @@ pub(super) async fn search_web(
 /// What a `web_fetch` of a page that the person didn't link answers.
 const LINKS_ONLY: &str = "Only the links in the user's own messages can be opened.";
 
-/// `web_fetch`: the page's text, already cut to `RESULT_LIMIT` with a note,
-/// or why there is none.
-async fn fetch(url: String, args: &Map<String, Value>) -> Result<(String, bool), ApiError> {
+/// A page's text, already cut to `RESULT_LIMIT` with a note, and what the
+/// server says that it leaves out.
+pub(super) struct Opened {
+    pub(super) text: String,
+    pub(super) told: String,
+}
+
+/// `web_fetch`: the page, or why there is none.
+async fn fetch(url: String, args: &Map<String, Value>) -> Result<Result<Opened, String>, ApiError> {
     let url = params::strip(&url).to_string();
     if url.is_empty() {
-        return Ok(("Give a URL to fetch.".into(), true));
+        return Ok(Err("Give a URL to fetch.".into()));
     }
     let mode = args.get("as").map(params::to_s).unwrap_or_default();
     let mode = web_read::As::parse(&mode).filter(|mode| *mode != web_read::As::Save);
     let Some(mode) = mode else {
-        return Ok(("As must be article, metadata, jsonld or json.".into(), true));
+        return Ok(Err("As must be article, metadata, jsonld or json.".into()));
     };
     let fetched = tokio::task::spawn_blocking(move || match mode {
         web_read::As::Article => web_fetch::run(&url, RESULT_LIMIT),
-        mode => web_read::for_model(&url, mode, RESULT_LIMIT),
+        mode => web_read::for_model(&url, mode, RESULT_LIMIT).map(|text| (text, None)),
     })
     .await
     .map_err(|_| internal("the web fetch panicked"))?;
-    Ok(match fetched {
-        Ok(text) => (text, false),
-        Err(message) => (message, true),
-    })
+    Ok(fetched.map(|(text, told)| {
+        let cut = text
+            .ends_with(web_read::CUT_NOTE)
+            .then_some(web_read::CUT_NOTE);
+        let told = [cut, told.as_deref()].into_iter().flatten();
+        Opened {
+            told: told.collect::<Vec<_>>().join(" "),
+            text,
+        }
+    }))
 }
 
 /// `Ai::Summary.for`. `session`: an MCP client's, whose token may carry
