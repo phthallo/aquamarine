@@ -1,6 +1,6 @@
-import { batch, createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, Index, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { MOVED_MS, SETTLE_MS, taskDay } from "../views/task_day";
+import { MOVED_MS, moveToDay, SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { ArrowLeft, ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun } from "lucide-solid";
@@ -694,7 +694,10 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               </>;
               const reschedule = () => (
                 <ScheduleMenu store={props.store} task={r().task} date={today()} gaps={gaps()} now={now()} tick={tick} open={moving()} setOpen={setMoving} done="Rescheduled"
-                  first={tooLateForLater(now(), dayEnd()) ? undefined : { label: "Later today", run: () => skip(r().task.id) }}
+                  first={[
+                    ...(tooLateForLater(now(), dayEnd()) ? [] : [{ label: "Later today", run: () => skip(r().task.id) }]),
+                    { label: "Tomorrow", at: r().at, run: () => void updateWithUndo(props.store, r().task, moveToDay(r().task, addDays(today(), 1), tz()), "Moved to tomorrow") }
+                  ]}
                   trigger={<PopoverTrigger as={Button} variant="ghost" size="sm">Reschedule</PopoverTrigger>} />
               );
               return (
@@ -898,7 +901,7 @@ function FreeTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
       </button>
       <Show when={props.doNow}><Button variant="ghost" size="sm" class="tl-do-now" aria-label={`Do now: ${props.task.title}`} onClick={doNow}>Do now</Button></Show>
       <ScheduleMenu store={props.store} task={props.task} date={props.date} gaps={props.gaps} now={props.now} tick={props.tick} open={open()} setOpen={setOpen} done="Added to the timeline"
-        first={props.doNow && { label: "Do now", run: doNow }}
+        first={props.doNow ? [{ label: "Do now", run: doNow }] : []}
         trigger={<PopoverTrigger as={IconButton} class="tl-add" label={`Add ${props.task.title} to the timeline`} title="Add to timeline"><CalendarPlus size={16} /></PopoverTrigger>} />
       <SourceLine store={props.store} source={props.task.source} open />
       <DraftNotice store={props.store} id={props.task.id} />
@@ -908,7 +911,7 @@ function FreeTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
 
 // The free slots `task` fits and an "At" field; choosing one sets its time,
 // with Undo back to the time it had.
-function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: Gap[]; now: number; tick: () => number; open: boolean; setOpen: (open: boolean) => void; done: string; trigger: JSX.Element; first?: { label: string; run: () => void } | undefined }) {
+function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: Gap[]; now: number; tick: () => number; open: boolean; setOpen: (open: boolean) => void; done: string; trigger: JSX.Element; first?: { label: string; at?: number; run: () => void }[] }) {
   const store = useStore(props.store);
   const [time, setTime] = createSignal("");
   const tz = () => store().pref("timezone") || undefined;
@@ -931,9 +934,11 @@ function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: Gap
     <Popover open={props.open} onOpenChange={props.setOpen} placement="bottom-end">
       {props.trigger}
       <PopoverContent class="tl-slots w-60 p-1.5" arrowKeys>
-        <Show when={props.first}>{(item) => (
-          <button type="button" class="tl-slot tl-slot-first" onClick={() => { props.setOpen(false); item().run(); }}>{item().label}</button>
-        )}</Show>
+        <Index each={props.first}>{(item, i) => (
+          <button type="button" class="tl-slot" classList={{ "tl-slot-first": props.gaps.length > 0 && i === props.first!.length - 1 }} onClick={() => { props.setOpen(false); item().run(); }}>
+            <span>{item().label}</span><Show when={item().at}>{(at) => <small>{clock(at(), store().timeFormat, tz())}</small>}</Show>
+          </button>
+        )}</Index>
         <For each={fits()} fallback={<Show when={props.gaps.length}><span class="tl-meta">No free time is long enough</span></Show>}>{(g) => (
           <button type="button" class="tl-slot" onClick={() => placeIn(g)}>
             <span>{clock(startIn(g, props.now), store().timeFormat, tz())}</span><small>{fmtMinutes(Math.floor(roomIn(g, props.now)))} free</small>
