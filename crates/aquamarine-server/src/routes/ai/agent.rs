@@ -5901,11 +5901,11 @@ async fn handle(
         && saves_at_once(tool)
         && tools.holds_plain_saves();
     // Once a run that a person asked has read a web page, the page may have
-    // steered it, so its changes wait for the user instead of being saved.
+    // steered it, so its changes wait for the user instead of being saved. The
+    // app would save a draft of an encrypted note without asking.
     let after_fetch = save.is_some()
         && !held
-        && !sealed_note
-        && !on_device
+        && (draft || (!sealed_note && !on_device))
         && saves_at_once(tool)
         && (seen.fetched || tools.read_page())
         && !mode(&run.context).unattended;

@@ -9100,6 +9100,13 @@ fn chat_links(env: &Env) -> Outcome {
         DONE.to_string(),
         turn(vec![fetch("e", &offered)]),
         DONE.to_string(),
+        turn(vec![fetch("f", &list)]),
+        turn(vec![call(
+            "g",
+            "notes_create",
+            json!({ "title": "Packing", "body": "- Tent" }),
+        )]),
+        DONE.to_string(),
     ];
     let requests = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
@@ -9210,7 +9217,24 @@ fn chat_links(env: &Env) -> Outcome {
             fetched(&list)?;
         }
         // The limit holds over a device's requests, the refused one included.
-        fetched(&list)?.same("/results/0/is_error", json!(true))
+        fetched(&list)?.same("/results/0/is_error", json!(true))?;
+
+        // Where notes are encrypted, the app saves a draft without asking.
+        let sealed = enabled(env)?;
+        super::keys::encrypt_pages(env, &sealed)?;
+        sealed.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("{site}/v1"), "model": "llama3" }),
+        )?;
+        let started = sealed.post(
+            "/ai/runs",
+            json!({ "prompt": format!("Keep the list on {list}") }),
+        )?;
+        started.status(202)?;
+        let done = finished(&sealed, &aquamarine_contract::id_of(&started.body)?)?;
+        done.same("/actions/0/tool", json!("notes_create"))?;
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/actions/0/auto_apply", json!(false))
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
