@@ -28,7 +28,7 @@ export function openRecord(store: Store, nav: Pick<Nav, "go">, extensionId: stri
   const host = hostFor(store);
   const claim = host?.referenceFor(extensionId, label);
   if (claim) return nav.go(viewRoute(extensionId, claim.view, recordId));
-  if (isOwn(extensionId)) return void notice({ text: host?.ownMissing() ?? "Still loading. Try again." });
+  if (isOwn(extensionId)) return void notice({ text: host?.ownMissing() ?? "Loading" });
   const name = host?.states().find((s) => s.id === extensionId)?.manifest.name;
   notice({ text: name ? `Turn on ${name} under Settings, Extensions to open this.` : `This links to the ${extensionId} extension, which is not installed.` });
 }

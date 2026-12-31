@@ -612,13 +612,15 @@ export class CollectionKeys {
   // key, signing out the key tokens in `revoke`. Turning it on gives every
   // member's account key the key; a re-key keeps everyone who held the old
   // one. The server refuses the change if a record changed while it ran.
-  async moveToNewKey(extensionId: string, collection: string, revoke: string[] = []) {
+  // `first`: the members to give the first key of a new own collection
+  // (extensions/own_sealed.ts), which is empty and has version 0.
+  async moveToNewKey(extensionId: string, collection: string, revoke: string[] = [], first?: string[]) {
     await this.ensureApproved();
-    const current = this.version(extensionId, collection);
+    const current = first ? null : this.version(extensionId, collection);
     if (current != null && !this.holds(extensionId, collection, current)) throw new Error("this device has no key for the collection, so it cannot re-encrypt it");
     const index = await this.index();
     const holds = (keys: Held[] = []) => current != null && keys.some((k) => k.extension_id === extensionId && k.collection === collection && k.key_version === current);
-    const people = current == null ? index.people.map((p) => p.id) : index.people.filter((p) => holds(p.collection_keys)).map((p) => p.id);
+    const people = first ?? (current == null ? index.people.map((p) => p.id) : index.people.filter((p) => holds(p.collection_keys)).map((p) => p.id));
     const tokens: TokenHolder[] = [
       ...index.holders.filter((h) => h.carries_keys && h.public_key && !revoke.includes(h.id) && holds(h.collection_keys))
         .map((h) => ({ id: h.id, public_key: h.public_key!, certificate: h.token_certificate, signer_id: h.token_signer_id })),

@@ -93,7 +93,9 @@ impl Declared {
     /// A create in an end-to-end encrypted collection, which the app seals
     /// when the change is accepted.
     pub(super) fn sealed_create(&self) -> bool {
-        self.encrypted() && self.action() == "create"
+        self.encrypted()
+            && self.action() == "create"
+            && !self.install.waits_for_key(&self.collection())
     }
 
     /// A create, or an update a device run proposed, in an end-to-end
@@ -302,6 +304,9 @@ async fn execute(
     // A token that carries keys reaches only the collections it has keys for.
     let encrypted = declared.encrypted();
     let holds = encrypted && records.sealing_version().is_some();
+    if records.install.waits_for_key(&records.collection) {
+        return Err(ApiError::forbidden(records.install.waiting()));
+    }
     if (encrypted || records.keys.is_some()) && !holds {
         return Err(ApiError::forbidden(format!(
             "this token does not carry the key for {}'s {}",

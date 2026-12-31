@@ -52,6 +52,7 @@ const covers = (e: WorkflowKeyEntry, extensionId: string, collection: string) =>
 export function collectionHint(keys: CollectionKeys, copies: WorkflowKeyEntry[], extensionId: string, collection: string, plain: string) {
   const version = keys.version(extensionId, collection);
   if (version == null) return plain;
+  if (version === 0) return "Waits for its encryption key";
   const read = copies.some((e) => !e.expired && covers(e, extensionId, collection)) ? ". The server can read it for workflows" : "";
   return `End-to-end encrypted, key ${version}${read}${keys.holds(extensionId, collection) ? "" : ". This device has no key"}`;
 }

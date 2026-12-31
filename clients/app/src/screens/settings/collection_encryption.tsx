@@ -87,7 +87,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
             <Button size="sm" variant="outline" disabled={moving() != null} onClick={() => rekey(state, collection)}>{isMoving(state.id, collection) ? "Re-encrypting" : "Move to a new key"}</Button>
           </Show>
         </Row>
-        <ServerKeyCopies store={props.store} extensionId={state.id} collection={collection} copies={props.copies} onChange={props.onCopiesChange} />
+        <Show when={keys().version(state.id, collection) !== 0}><ServerKeyCopies store={props.store} extensionId={state.id} collection={collection} copies={props.copies} onChange={props.onCopiesChange} /></Show>
       </>)}</For>
       </details>
     </Show>
