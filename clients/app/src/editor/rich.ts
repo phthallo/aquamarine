@@ -9,7 +9,7 @@ import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule, undoI
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { alignsIn, fromMarkdown, schema, wikiTarget, type Align } from "./markdown_doc";
 import { EmbedImageView, ImageView } from "./image_view";
-import { blockHandles, columnWidths } from "./blocks";
+import { blockHandles, columnWidths, type LineInsert } from "./blocks";
 import { footnotes } from "./footnotes";
 import { dateWords } from "./date_words";
 import { CellView, TableView, cellAt, deleteColumn, deleteRow, downFromTable, enterInCell, goToCell, newTable, tableFit, markEmptyColumns, pressUnder, EMPTY_LINE, type CellAt } from "./tables";
@@ -892,7 +892,7 @@ function describedBlocks() {
   });
 }
 
-export function createState(doc: Node, options: Pick<RichOptions, "placeholder"> & { plugins?: Plugin[]; exists?: (title: string) => boolean }) {
+export function createState(doc: Node, options: Pick<RichOptions, "placeholder"> & { plugins?: Plugin[]; exists?: (title: string) => boolean; insert?: LineInsert }) {
   return EditorState.create({
     doc,
     plugins: [
@@ -903,7 +903,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
       footnotes(),
       columnWidths(),
       tableFit(), markEmptyColumns(),
-      blockHandles(),
+      blockHandles(options.insert),
       rules(),
       history(),
       pulses(),

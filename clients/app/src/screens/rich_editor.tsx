@@ -271,6 +271,7 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
   const options = {
     placeholder: "Start writing",
     exists: (title: string) => props.exists(title),
+    insert: { shown: () => !coarse(), open: insertAtLine },
     plugins: [
       find.plugin,
       pasteOffersPlugin(paste),
@@ -328,7 +329,9 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
     const idle = sel.empty || !v.hasFocus() || node?.type === schema.nodes.raw || node?.type === schema.nodes.drawing || embed;
     if (linking() == null && asking() == null && idle) {
       setMenu(null);
-      if (inserting()?.kept) setInserting(null);
+      // One opened on an empty line has no selection to lose.
+      const kept = inserting()?.kept;
+      if (kept && kept.from !== kept.to) setInserting(null);
       return;
     }
     const start = v.coordsAtPos(sel.from);
@@ -587,8 +590,8 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
 
   // The insert menu, opened by Tab after a slash (editor/slash.ts) and
   // filtered by what follows it, which a pick replaces, or by "+ Insert"
-  // in the toolbar (`from` null), which stays open over the selection it
-  // `kept` until a pick lands after it.
+  // in the toolbar or "+" beside an empty line (`from` null), which stays
+  // open over the selection it `kept` until a pick lands after it.
   const [inserting, setInserting] = createSignal<{ from: number | null; query: string; anchor: ReferenceElement | null; index: number; kept?: { from: number; to: number } } | null>(null);
   const insertQuery = createMemo(() => inserting()?.query ?? null);
   // Built again only when the menu opens or its filter changes: new rows
@@ -636,6 +639,23 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
     view.focus();
     setInserting({ from: null, query: "", anchor: coarse() ? null : button, index: 0, kept: { from, to } });
   }
+  // "+" beside an empty line, pressed: the caret goes to that line, `at`,
+  // and the menu opens there. Pressed again, it closes.
+  let linePlus: HTMLElement | undefined;
+  function insertAtLine(at: number, button: HTMLElement) {
+    if (!view) return;
+    const v = view;
+    const open = inserting()?.kept?.from === at;
+    // What is picked is one step on the undo list, apart from the typing before it.
+    v.dispatch(closeHistory(v.state.tr.setSelection(TextSelection.create(v.state.doc, at))));
+    v.focus();
+    linePlus = button;
+    setInserting(open ? null : { from: null, query: "", anchor: rectAnchor(() => { try { return v.coordsAtPos(at); } catch { return null; } }, v.dom), index: 0, kept: { from: at, to: at } });
+  }
+  createEffect(() => {
+    const open = String(!!inserting()?.kept);
+    linePlus?.setAttribute("aria-expanded", open);
+  });
   function runInsert(i: number) {
     const item = insertItems()[i];
     const open = inserting();
