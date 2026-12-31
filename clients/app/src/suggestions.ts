@@ -6,7 +6,7 @@ import { wasmLoaded } from "./wasm";
 import { isoDate } from "./format";
 import { typoDistance, typoName } from "./fuzzy";
 import { entryAnchor, stampLength } from "./journal";
-import { dateWordSpans } from "./note_links";
+import { dateWordSpans } from "./note_dates";
 import { ERRAND, INTENT, isDeadline, NOT_INTENT, OCCASION, opensPlan, PLAN_WORD } from "./plan_words";
 import { clauseBounds, MASK, sentenceBounds, TABLE_ROW, type Span } from "./suggest_card";
 

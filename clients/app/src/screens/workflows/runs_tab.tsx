@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import type { Store } from "../../store";
 import type { AiRun, Workflow } from "../../types";
 import { useStore } from "../../solid";
-import { proseDates } from "../../note_links";
+import { proseDates } from "../../note_dates";
 import { attempt, notice, partly } from "../../notify";
 import { asSentence, causeOf, mayRetry } from "../../run_result";
 import { startWorkflowRun } from "../../device_workflows";
