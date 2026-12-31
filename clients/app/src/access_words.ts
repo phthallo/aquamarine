@@ -44,7 +44,7 @@ export function couldDo({ area, level }: What) {
   const noun = NOUNS[area];
   if (level === "read") return `Read ${noun}`;
   if (level === "suggest") return `Read ${noun} and suggest changes`;
-  return area === "tasks" ? "Add, edit, move and finish tasks" : `Add and edit ${noun}`;
+  return area === "tasks" ? "Read, add, edit and finish tasks" : `Read, add and edit ${noun}`;
 }
 export function stillCant({ area, level, others }: Pick<AccessRequest, "area" | "level" | "others">) {
   const noun = NOUNS[area];
