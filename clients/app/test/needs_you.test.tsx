@@ -2043,9 +2043,9 @@ describe("Needs you after a switch of workspace", () => {
 
   it("shows no line of what was decided there, nor its clock", async () => {
     const { el, bar, shown, switched } = await begin({}, false);
+    buttonIn(el, "10 minutes").click();
     buttonIn(el, "Dismiss").click();
     await vi.waitFor(() => expect(shown()).toContain("Dismissed “"));
-    buttonIn(el, "10 minutes").click();
     expect(bar()).toBe("1 waiting 10 min left");
     await switched();
     expect(shown()).toBe(OWN);

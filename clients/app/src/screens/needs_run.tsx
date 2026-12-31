@@ -59,7 +59,7 @@ export function NeedsBar(props: { clock: TenMinutes; count: number }) {
       <p><Show when={!over(props.clock)}>{props.count} waiting</Show></p>
       <ClockLine clock={props.clock} />
       <Show when={props.clock.left()} fallback={
-        <Button variant="outline" size="sm" onClick={props.clock.start}><Clock aria-hidden="true" />10 minutes</Button>
+        <Show when={props.count > 1}><Button variant="outline" size="sm" onClick={props.clock.start}><Clock aria-hidden="true" />10 minutes</Button></Show>
       }><IconButton label="Stop the clock" size="touch" onClick={props.clock.stop}><X size={16} aria-hidden="true" /></IconButton></Show>
     </div>
   );
