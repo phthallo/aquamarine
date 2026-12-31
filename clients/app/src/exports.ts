@@ -10,6 +10,7 @@ import { notice } from "./notify";
 import { inTauriMobile, saveFile } from "./platform";
 import { pageMarkdown, pagePath } from "./vault";
 import { isNote } from "./page_kind";
+import { listBlocks, markedLists } from "./live_list";
 import { shiftDay } from "./recurrence";
 import { allDayDays, validTimezone } from "./zone";
 import { wasmReady } from "./wasm";
@@ -73,7 +74,9 @@ async function noteHtml(store: Store, page: Page) {
   const { render } = await import("./markdown_render");
   const exists = (title: string) => [...store.pages.values()].some((p) => p.title === title);
   const title = page.title || "Untitled";
-  const body = render(page.body ?? "", { exists, remoteImages: "keep" });
+  const lists = listBlocks((page.body ?? "").split("\n"));
+  const drawn = render(lists.length ? markedLists(page.body!) : page.body ?? "", { exists, remoteImages: "keep" });
+  const body = lists.length ? await (await import("./live_list_export")).withRows(store, page.id, drawn, lists.map((list) => list.text)) : drawn;
   return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${PAGE_CSS}</style></head>\n<body><article><h1>${escapeHtml(title)}</h1>\n${body}\n</article></body></html>\n`;
 }
 

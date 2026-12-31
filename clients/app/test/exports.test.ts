@@ -47,6 +47,21 @@ describe("exports", () => {
     expect(server.state.requests.slice(from).filter((r) => r.method !== "GET")).toEqual([]);
   });
 
+  it("writes the rows of a live list into the HTML as text", async () => {
+    const { store } = await signedIn();
+    store.createTask({ title: "<img src=x onerror=alert(1)> \"shelves\"", due_on: "2026-11-02" });
+    const list = "> [!list] <b>Soon</b>\n> - Tasks\n> - Contains: shelves";
+    const note = store.createPage("Fair", `Before\n\n${list}\n\n> [!list] Broken\n> - Tasks\n> - Colour: green\n\nAfter`, null);
+
+    await exportNote(store, note.id, "md");
+    await exportNote(store, note.id, "html");
+
+    const page = new DOMParser().parseFromString(saved[1].text, "text/html").body;
+    expect([...page.querySelectorAll("strong, li, p")].map((el) => el.textContent)).toEqual(["Before", "<b>Soon</b>", "<b>Soon</b>", "<img src=x onerror=alert(1)> \"shelves\" (due 2 Nov)", "Broken", "Broken", "“Colour: green” is not a filter", "After"]);
+    expect(page.querySelectorAll("img, b, button, input")).toHaveLength(0);
+    expect(saved[0].text).toContain(list);
+  });
+
   it("leaves out notes this device cannot open, and says so", async () => {
     const { store } = await signedIn();
     const open = store.createPage("Packing list", "- tent", null);
