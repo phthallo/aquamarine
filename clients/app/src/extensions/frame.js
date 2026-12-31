@@ -1517,8 +1517,27 @@ export function runFrame(root, port, keys, own) {
 
   var formFor = (action) => [...root.querySelectorAll("form[data-action]")].find((f) => f.dataset.action === action) || null;
 
+  // The action of a form that has just opened, until a field of it has the
+  // focus or the person presses elsewhere. What is typed in between is meant
+  // for the form, so it runs no single-letter shortcut.
+  var opened = null;
+  var opening = (key) => opened !== null && key.length === 1 && !!formFor(opened);
+  // The app asks for this once it has given the frame the keyboard. On touch a
+  // field that is filled in already waits for a tap, as an existing record's
+  // does in the app's own sheets: focus would open the keyboard.
+  var focusOpened = () => {
+    var form = opened === null ? null : formFor(opened);
+    if (!form || (root.contains(doc.activeElement) && typing(doc.activeElement))) return;
+    var field = [...form.querySelectorAll("input:not([type=hidden], [type=file]), textarea, select, .ext-select-button")]
+      .find((el) => !el.disabled && !el.closest(".ext-form-head") && (el.checkVisibility?.() ?? true));
+    if (field && !(field.value && doc.defaultView.matchMedia?.("(pointer: coarse)").matches)) field.focus();
+  };
+  root.addEventListener("focusin", (e) => { if (typing(e.target) || e.target.matches(".ext-select-button")) opened = null; });
+  root.addEventListener("pointerdown", () => { opened = null; }, true);
+
   var render = (html, samePage) => {
     observer?.disconnect();
+    var before = new Set([...root.querySelectorAll("form.ext-form")].map((f) => f.dataset.action));
     var was = fieldInUse();
     var tabbed = tabInUse();
     var control = samePage && !was && !submitted && !tabbed ? controlInUse() : null;
@@ -1584,6 +1603,11 @@ export function runFrame(root, port, keys, own) {
     measure();
     // After the height, which can move the page. The app compares it with "redraw".
     if (kept && kept === doc.activeElement && (was || kept.closest("form")) && !kept.closest(".ext-form-head")) port.post({ t: "show", kept: true, ...fieldBox(kept) });
+    // On a new page only a form that is the whole page has opened.
+    var form = [...root.querySelectorAll(samePage ? "form.ext-form" : "form.ext-form-page")].find((f) => f.dataset.action && !(samePage && before.has(f.dataset.action)));
+    if (form) opened = form.dataset.action;
+    else if (!samePage) opened = null;
+    if (form) port.post({ t: "opened" });
     // The app keeps the screen before this one on show until now.
     port.post({ t: "drawn" });
   };
@@ -1683,7 +1707,8 @@ export function runFrame(root, port, keys, own) {
     }
     else if (m.t === "suggested-rows" || m.t === "decided" || m.t === "show-row" || m.t === "parts") suggested.message(m, shownPath);
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
-    else if (m.t === "key") press(shortcutTarget(root, String(m.key), !!m.shift));
+    else if (m.t === "key") { if (!opening(String(m.key))) press(shortcutTarget(root, String(m.key), !!m.shift)); }
+    else if (m.t === "focus-form") focusOpened();
     else if (m.t === "scrolled") root.style.setProperty("--scrolled", `${Number(m.top) || 0}px`);
     else if (m.t === "escape") closeLayer();
     else if (m.t === "pick") { var item = menuItems[m.index]; if (item && root.contains(item.el)) item.el.click(); }
@@ -1870,6 +1895,7 @@ export function runFrame(root, port, keys, own) {
       return;
     }
     if (typing(e.target) || (e.key === " " && e.target.closest?.(SPACE_PRESSES))) return;
+    if (opening(e.key)) return;
     var el = shortcutTarget(root, e.key, e.shiftKey);
     if (!el) return;
     e.preventDefault();

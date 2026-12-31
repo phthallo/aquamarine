@@ -279,6 +279,8 @@ export interface FrameHandlers {
   unsaved?(dirty: boolean, editing: boolean): void;
   // The frame has put a render on its page.
   drawn?(): void;
+  // The render has opened a form, whose first field "focus-form" focuses.
+  opened?(): void;
   // The frame dropped a render that would have undone a click.
   undrawn?(): void;
   // Handwriting in a view registered with `ink: true` (frame.js frameInk).
@@ -530,6 +532,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       }
       case "keys": keys = strings(m.keys, 200, 20); break;
       case "drawn": handlers.drawn?.(); break;
+      case "opened": handlers.opened?.(); break;
       case "undrawn": handlers.undrawn?.(); break;
       case "redraw": hiddenBefore = hiddenPart(frame.el, m.top, m.bottom, m.height); break;
       // A field being typed in, or a field or message the frame wants seen.
