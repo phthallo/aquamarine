@@ -9,7 +9,7 @@ import { activityPage, itemOf, keepActions, keepReceipt, type KeptItem, type Kep
 import { FIXTURES, resolve, type Fixture } from "./fixtures";
 import { planTasks } from "./plan";
 import type { Given } from "../claims";
-import { answerChannels, seedChannels, waitingQuestions, type DemoChannel } from "./channels";
+import { answerChannels, foundMessages, seedChannels, waitingQuestions, type DemoChannel } from "./channels";
 import type { Claim } from "../claims";
 import type { RecordRequest } from "./extension_records";
 import type { StoredRecord } from "../collection_keys";
@@ -540,7 +540,8 @@ export class DemoBackend extends EventTarget {
             projects: s.projects.filter((p) => hit(p.name)),
             routines: [],
             events: s.events.filter((e) => hit(e.title) || hit(e.location)),
-            records: []
+            records: [],
+            messages: query ? foundMessages(s, query) : []
           });
         }
         case "/attachments": return json({ attachments: [] });
