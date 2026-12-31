@@ -2965,6 +2965,12 @@ and `aquamarine-core` `views` and `ics`.
 - [x] POST /api/v1/view_feeds/:view_id/resume (the same link works again; 404 when there is none)
 - [x] GET /feeds/views/:secret.ics (no token; `text/calendar`, `private, max-age=300`, `noindex`; 404 for a stopped, unknown or malformed link)
 
+`PATCH /me` with `saved_view_changes: { <id>: settings | null }` changes only the
+views named: a setting given is set, null takes it away, and null for a view
+deletes it. `preferences.saved_views`, the whole map, is then ignored; without
+it, a map that lacks a view changed this way, or has an older copy of one, is
+refused with 422. Contract case `views/changed-by-name`.
+
 ### Unit 33: Activity and Needs you (new in Rust)
 
 Cases: `activity/writes-are-receipts-newest-first`,

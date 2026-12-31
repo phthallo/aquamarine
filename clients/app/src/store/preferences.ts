@@ -1,5 +1,5 @@
 import type { OnboardingStep, OnboardingUpdate } from "../types";
-import { QUIET_PREFS, type Entry, withApprovals } from "./shared";
+import { QUIET_PREFS, type Entry, type ViewChanges, withApprovals, withViews } from "./shared";
 import { StoreProjects } from "./projects";
 
 export abstract class StorePreferences extends StoreProjects {
@@ -18,6 +18,20 @@ export abstract class StorePreferences extends StoreProjects {
       return;
     }
     this.enqueue({ kind: "prefs", prefs: { ...prefs } });
+  }
+
+  // Changes saved views by id. Only what changed goes to the server, so
+  // another device's change to another view, or to another setting, stays.
+  async updateViews(changes: ViewChanges) {
+    if (this.me) {
+      const { preferences } = this.me.account;
+      this.me = { ...this.me, account: { ...this.me.account, preferences: { ...preferences, saved_views: withViews(preferences?.saved_views, changes) } } };
+    }
+    const waiting = this.outbox.find((e): e is Extract<Entry, { kind: "views" }> => e.kind === "views" && e !== this._sending);
+    if (!waiting) return void this.enqueue({ kind: "views", changes });
+    for (const [id, change] of Object.entries(changes)) waiting.changes[id] = change && { ...waiting.changes[id], ...change };
+    this.snapshot();
+    this.changed();
   }
 
   // Sets or, with null, removes extensions' synced approvals. Only the ids

@@ -313,6 +313,9 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "prefs"; prefs: Record<string, unknown> }
   // Changes to the `extensions` preference by id: an approval, or null to remove it.
   | { kind: "ext_approvals"; approvals: Record<string, unknown> }
+  // Changes to the `saved_views` preference by id: the settings changed, a
+  // cleared one null, or null for a view that is deleted.
+  | { kind: "views"; changes: ViewChanges }
   // A card of Needs you, by key, put off until the day `back_on`; null takes that back.
   | { kind: "need.snooze"; key: string; back_on: string | null }
   | ({ kind: "ext_record" } & ExtensionRecordWrite));
@@ -430,6 +433,16 @@ export const withApprovals = (current: unknown, changes: Record<string, unknown>
   for (const [id, approval] of Object.entries(changes)) {
     if (approval) next[id] = approval;
     else delete next[id];
+  }
+  return next;
+};
+export type ViewChanges = Record<string, Record<string, unknown> | null>;
+// The same as `change_views` in the server's preferences.rs.
+export const withViews = (current: unknown, changes: ViewChanges) => {
+  const next = { ...(current as ViewChanges | undefined) };
+  for (const [id, change] of Object.entries(changes)) {
+    if (!change) delete next[id];
+    else if (next[id] || change.source) next[id] = Object.fromEntries(Object.entries({ ...next[id], ...change }).filter(([, value]) => value != null));
   }
   return next;
 };

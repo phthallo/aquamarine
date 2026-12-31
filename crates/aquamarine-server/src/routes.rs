@@ -173,7 +173,11 @@ pub async fn me(
 /// pass through whole and the cast trims them, except `extensions`: each
 /// device changes it one id at a time through `extension_approvals`
 /// (`{ id: approval }` sets one, `{ id: null }` removes it), so two devices
-/// changing different extensions at once both keep their change.
+/// changing different extensions at once both keep their change. An app sends
+/// the saved views it changed in `saved_view_changes`
+/// ([`preferences::change_views`]). It sends the whole map too, for a server
+/// from before that, and that is ignored here; without it, a map that would
+/// lose a view is refused.
 pub async fn update_me(
     ctx: Ctx<MeController>,
     State(state): State<AppState>,
@@ -184,8 +188,9 @@ pub async fn update_me(
     let mut tx = state.pool.begin().await?;
     let before = onboarding::load(&mut tx, account, ctx.user.id).await?;
     let mut after = before.clone();
+    let views = params.get("saved_view_changes").and_then(Value::as_object);
     for (key, shape) in preferences::shapes() {
-        if key == "extensions" {
+        if key == "extensions" || (key == "saved_views" && views.is_some()) {
             continue;
         }
         let Some(value) = raw.get(key) else { continue };
@@ -197,8 +202,20 @@ pub async fn update_me(
             Shape::Hash => value.is_object(),
         };
         if permitted {
+            if key == "saved_views"
+                && preferences::loses_views(&preferences::get(&before.preferences, key), value)
+            {
+                return Err(ApiError::unprocessable(
+                    "Your saved views changed on another device, so this was not saved. Update Aquamarine here to delete a view.",
+                ));
+            }
             preferences::write(&mut after.preferences, key, value.clone());
         }
+    }
+    if let Some(changes) = views {
+        let stored = preferences::get(&after.preferences, "saved_views");
+        let changed = preferences::change_views(stored, changes);
+        preferences::write(&mut after.preferences, "saved_views", changed);
     }
     if let Some(Value::Object(approvals)) = params.get("extension_approvals") {
         let mut map = match preferences::get(&after.preferences, "extensions") {
