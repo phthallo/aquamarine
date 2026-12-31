@@ -149,7 +149,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
                 "task": { "type": "string", "description": "With `claim` and `check`: the task's id" },
                 "claim": { "type": "string", "description": "With the other actions: the claim's id" },
                 "text": { "type": "string", "description": "With the other actions: a message to post in the task's thread" },
-                "needs_ok": { "type": "string", "maxLength": 300, "description": "With `plan`: the one step you leave out until the person approves it" },
+                "needs_ok": { "type": "string", "maxLength": 300, "description": "With `plan`: the one step you leave out until the person approves it. An answer with `approved` false refuses it: post a new plan or ask before you do that work" },
                 "ok": { "type": "boolean" },
                 "recommend": { "type": "string", "maxLength": 500 },
                 "task_version": { "type": "string" },

@@ -276,6 +276,8 @@ export class Channels {
   readonly asked = createSignal<string[]>([]);
   readonly finished = createSignal<Finished[]>([]);
   private cards = 0;
+  private knowsPlans = false;
+  private knowsWork = false;
   private questionsAt = "1970-01-01T00:00:00Z";
   private watchers = 0;
   private unwatch: (() => void) | undefined;
@@ -433,19 +435,26 @@ export class Channels {
     if (!found || this.store.stale(this.generation)) return;
     batch(() => {
       this.finished[1](found);
-      // Words for work that went are kept in the thread's box, unless they are
-      // being typed now.
-      for (const [place, { draft: [words, write] }] of [...this.drafts]) {
-        const [channel, thread, reply] = place.split("/");
-        if (!reply || this.typed.has(place) || !untrack(words).trim() || found.some((w) => w.task_id === thread)) continue;
-        const [there, put] = this.draft(channel!, thread!);
-        put([untrack(there), untrack(words)].filter((text) => text.trim()).join("\n"));
-        write("");
-      }
+      this.knowsWork = true;
+      this.keepWords();
     });
   }
 
-  // What is typed to send the work on `task` back.
+  // Words for a plan or for work that went are kept in the thread's box, unless they
+  // are being typed now. Once it is known what waits.
+  private keepWords() {
+    if (!this.knowsWork || !this.knowsPlans) return;
+    const waits = new Set([...untrack(this.finished[0]).map((w) => w.task_id), ...[...this.questions.values()].flatMap(([q]) => { const plan = untrack(q); return plan?.kind === "plan" && plan.state === "waiting" ? [plan.thread ?? plan.id] : []; })]);
+    for (const [place, { draft: [words, write] }] of [...this.drafts]) {
+      const [channel, thread, reply] = place.split("/");
+      if (!reply || this.typed.has(place) || !untrack(words).trim() || waits.has(thread!)) continue;
+      const [there, put] = this.draft(channel!, thread!);
+      put([untrack(there), untrack(words)].filter((text) => text.trim()).join("\n"));
+      write("");
+    }
+  }
+
+  // What is typed to send the work on `task` back, or to refuse a plan for it.
   words(channel: string, task: string) { return this.draft(channel, `${task}/reply`); }
 
   // What changed on the questions since they were last asked for.
@@ -457,6 +466,8 @@ export class Channels {
       for (const question of found.questions) this.hear(question);
       this.asked[1](found.questions.filter((q) => q.kind !== "plan" && q.state === "waiting").map((q) => q.id));
       this.plans[1](found.questions.filter((q) => q.kind === "plan" && q.for_you && q.state === "waiting").map((q) => q.id));
+      this.knowsPlans = true;
+      this.keepWords();
     });
   }
 

@@ -311,6 +311,8 @@ struct Message {
     /// The question it answers, and whether the words are one of its choices.
     answers: Option<Uuid>,
     picked: bool,
+    /// Whether it approves the plan that it answers.
+    approved: Option<bool>,
     /// Whether the session that asked has this answer.
     settled: bool,
 }
@@ -329,6 +331,7 @@ fn select(rest: &str) -> String {
            'suggested', asks.choices[asks.suggested + 1], 'standing', asks.standing) END \
            AS question, \
          answered.message_id AS answers, COALESCE(answered.picked, false) AS picked, \
+         CASE WHEN answered.kind = 'plan' THEN COALESCE(answered.picked, false) END AS approved, \
          answered.given_at IS NOT NULL AND answered.read_at IS NOT NULL AS settled \
          FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
          LEFT JOIN channel_questions asks ON asks.message_id = m.id \
@@ -376,6 +379,12 @@ impl Message {
             // An orchestrator can answer too, signed in for the same member.
             let member = self.author_kind == "member";
             message["by_your_member"] = json!(member && self.author_id == Some(who.member));
+        }
+        if let Some(approved) = self.approved {
+            message["approved"] = json!(approved);
+            if !approved {
+                message["approved_note"] = json!(questions::NOT_APPROVED);
+            }
         }
         message
     }

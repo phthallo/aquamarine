@@ -162,6 +162,12 @@ pub fn frame(answer: &Value, again: &str) -> String {
         let author = author(&message["author"]);
         out.push_str(&format!("{head}, by {author}{picked}:\n"));
         out.push_str(&quoted(text(message, "text")));
+        if message["approved"] == false {
+            out.push_str(
+                "This does not approve the plan. Its agent leaves the step out, and posts a new \
+                 plan or asks before it does that work.\n",
+            );
+        }
     }
     for task in tasks {
         let id = line(text(task, "task_id"));
