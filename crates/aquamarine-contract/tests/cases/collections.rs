@@ -18,6 +18,7 @@ pub const CASES: &[Case] = &[
     case("collections/type-of-5000-records", type_of_5000_records),
     case("collections/gone-after-30-days", gone_after_30_days),
     case("collections/undo-loses-no-value", undo_loses_no_value),
+    case("collections/deleted-in-the-app", deleted_in_the_app),
     case("collections/person-renamed-since", person_renamed_since),
     case(
         "collections/encrypted-while-changed",
@@ -351,6 +352,53 @@ fn undo_loses_no_value(env: &Env) -> Outcome {
         "/data",
         json!({ "title": "Dune", "who_has_it": "Bob", "back_by_2": "in spring" }),
     )
+}
+
+/// The app's Undo of a delete makes the record again with what the delete
+/// answered, by which the values of removed fields come back.
+fn deleted_in_the_app(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let rows = json!([["Dune", "Zebedee", "2027-01-31"], ["Emma", null, null]]);
+    let id = books(&ws, rows)?;
+    let (path, list) = (format!("/collections/{id}"), records(&id));
+    let found = ws.get(&list)?;
+    let named = |title: &str| {
+        let rows = found.body.as_array().cloned().unwrap_or_default();
+        let row = rows.into_iter().find(|row| row["data"]["title"] == title);
+        row.map(|row| row["id"].clone()).unwrap_or_default()
+    };
+    let (dune, emma) = (named("Dune"), named("Emma"));
+    let at = |id: &Value| format!("{list}/{}", id.as_str().unwrap_or_default());
+    ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
+    ws.delete(&at(&emma))?.status(204)?;
+    let gone = ws.delete(&at(&dune))?;
+    gone.status(200)?;
+    if gone.body.to_string().contains("Zebedee") {
+        return Err(format!("the delete shows the value: {}", gone.body));
+    }
+    let kept = gone.at("/kept").clone();
+    let data = json!({ "title": "Dune", "back_by": "2027-01-31" });
+    // It is of no use for another record.
+    ws.post(
+        &list,
+        json!({ "id": emma, "data": { "title": "Emma" }, "kept": kept }),
+    )?
+    .status(201)?;
+    ws.post(&list, json!({ "id": dune, "data": data, "kept": kept }))?
+        .same("/data", data.clone())?;
+    ws.patch(&path, json!({ "restore": ["who_has_it"] }))?
+        .ok()?;
+    ws.get(&at(&emma))?
+        .same("/data", json!({ "title": "Emma" }))?;
+    ws.get(&at(&dune))?
+        .same("/data/who_has_it", json!("Zebedee"))?;
+    // The field comes back between the delete and its Undo.
+    ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
+    let kept = ws.delete(&at(&dune))?.at("/kept").clone();
+    ws.patch(&path, json!({ "restore": ["who_has_it"] }))?
+        .ok()?;
+    ws.post(&list, json!({ "id": dune, "data": data, "kept": kept }))?
+        .same("/data/who_has_it", json!("Zebedee"))
 }
 
 /// A person field that was text for a while still names its person, whose own

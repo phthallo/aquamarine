@@ -187,6 +187,30 @@ describe("collections made without an extension", () => {
     expect(store.extensionWrites(ID)).toHaveLength(1);
   });
 
+  it("keeps an encrypted record's hidden value when it is deleted and put back, also once its field is back", async () => {
+    const { at, store, host, rows } = await sealed();
+    await host.changeOwn(ID, { change: [{ field: "pages", type: "number" }] });
+    await host.collectionRecords(ID, "records");
+    const emma = rows[1].id;
+    const sent: any[] = [];
+    vi.spyOn(store.api, "delete").mockResolvedValue(null as never);
+    const post = vi.spyOn(store.api, "post").mockImplementation((async (_: string, body: any) => { sent.push(body); return { ...body, updated_at: "" }; }) as typeof store.api.post);
+    const back = async () => {
+      await host.deleteRecord(ID, "records", emma);
+      await host.createRecord(ID, "records", { title: "Emma" }, emma);
+      return (await keysFor(store).open({ extension_id: ID, collection: "records", ...sent.at(-1) })).data;
+    };
+    expect(await back()).toEqual({ title: "Emma", pages: "many" });
+    expect(JSON.stringify(post.mock.calls)).not.toMatch(/Emma|many/);
+    // Refused, as the first type came back meanwhile, and made again for it.
+    post.mockImplementationOnce(async () => {
+      at.own = { ...BOOKS, key_version: 1 } as never;
+      throw new ApiError(409, "The fields changed.", { fields_changed: true });
+    });
+    await host.collectionRecords(ID, "records");
+    expect(await back()).toEqual({ title: "Emma", pages: "many" });
+  });
+
   it("sends nothing readable to an encrypted collection when the keys can't be loaded", async () => {
     const { at, store, host } = await sealed();
     vi.spyOn(keysFor(store), "ready").mockRejectedValue(new Error("The keychain is locked"));

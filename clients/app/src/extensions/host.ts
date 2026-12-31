@@ -261,6 +261,9 @@ const RECORD_WRITES = new Set(["records.create", "records.update", "records.dele
 const LIST_LIMIT = 500;
 // `whole` of collectionRecords. A symbol, which no extension's message can carry.
 const WHOLE = Symbol("whole");
+// How many deleted records' hidden values wait for an Undo, as many as Undo
+// reaches back (notify.ts).
+const DELETED_KEPT = 100;
 // Where an extension's task writes wait in the record outbox: no collection
 // can have this name (manifest.ts NAME).
 const TASKS = "#tasks";
@@ -2767,7 +2770,7 @@ export class ExtensionHost extends EventTarget {
   // changed since.
   private async sendRecordWrite(ext: Running, write: ExtensionRecordWrite, queued = false) {
     const path = write.collection === TASKS ? "/tasks" : `/extensions/${write.ext}/records/${write.collection}`;
-    if (write.op === "create") return write.body?.fields ? this.sendSealedCreate(ext, write, path) : ext.api.post<StoredRecord>(path, write.body);
+    if (write.op === "create") return write.body?.fields ? this.sendSealedCreate(ext, write, path) : ext.api.post<StoredRecord>(path, ext.own ? { ...write.body, ...this.keptOf(write.record) } : write.body);
     if (write.op === "update") {
       try {
         if (write.base_notes != null) {
@@ -2780,8 +2783,33 @@ export class ExtensionHost extends EventTarget {
         throw e instanceof ApiError && e.status === 404 ? deleted(write.collection, e.data) : e;
       }
     }
-    await ext.api.delete(`${path}/${write.record}`);
+    const answer = await ext.api.delete<{ kept?: unknown } | null>(`${path}/${write.record}`);
+    if (ext.own && typeof answer?.kept === "string") this.keepDeleted(write.record, { kept: answer.kept });
     return null;
+  }
+
+  // What a deleted record of an own collection held of removed fields, for the
+  // Undo that makes it again: `kept` as the server gave it, which only the
+  // server reads, or for an encrypted one its sealed row and the fields it had
+  // then. In memory only.
+  private deletedRows = new Map<string, { kept: string } | { row: StoredRecord; fields: string[] }>();
+
+  private keepDeleted(record: string, was: { kept: string } | { row: StoredRecord; fields: string[] }) {
+    this.deletedRows.delete(record);
+    this.deletedRows.set(record, was);
+    if (this.deletedRows.size > DELETED_KEPT) this.deletedRows.delete(this.deletedRows.keys().next().value!);
+  }
+
+  private keptOf(record: string) {
+    const was = this.deletedRows.get(record);
+    return was && "kept" in was ? { kept: was.kept } : {};
+  }
+
+  private async hiddenOf(record: string, keys: CollectionKeys): Promise<Record<string, unknown>> {
+    const was = this.deletedRows.get(record);
+    if (!was || !("row" in was)) return {};
+    const { data } = await keys.open(was.row);
+    return Object.fromEntries(Object.entries(data ?? {}).filter(([field]) => !was.fields.includes(field)));
   }
 
   // An encrypted record is replaced whole, and the server refuses the
@@ -2816,7 +2844,10 @@ export class ExtensionHost extends EventTarget {
         const keys = keysFor(this.store);
         const made = await keys.open({ id: write.record, extension_id: write.ext, collection: write.collection, ...write.body } as StoredRecord);
         const fields = this.fieldsOf(write.ext);
-        body = { ...write.body, ...await keys.seal(write.ext, write.collection, write.record, await this.merged(ext, {}, made.data ?? {})), ...fields };
+        // What it holds of fields removed before is no newer value.
+        const known = write.body!.fields as string[];
+        const [sent, hidden] = [true, false].map((is) => Object.fromEntries(Object.entries(made.data ?? {}).filter(([field]) => known.includes(field) === is)));
+        body = { ...write.body, ...await keys.seal(write.ext, write.collection, write.record, await this.merged(ext, hidden!, sent!)), ...fields };
       }
     }
   }
@@ -3543,8 +3574,8 @@ const HANDLERS: Record<string, Handler> = {
     const recordId = wanted ?? crypto.randomUUID();
     const keys = await this.collectionKeys(ext, name);
     const fields = this.fieldsOf(ext.manifest.id);
-    const whole = keys && ext.own ? await this.merged(ext, {}, values) : values;
-    const body = keys ? { ...await keys.seal(ext.manifest.id, String(name), recordId, whole), ...tags, ...fields } : { data: values, ...tags, id: recordId };
+    const whole = keys && ext.own ? await this.merged(ext, await this.hiddenOf(recordId, keys), values) : values;
+    const body = keys ? { ...await keys.seal(ext.manifest.id, String(name), recordId, whole), ...tags, ...fields } : { data: values, ...tags, id: recordId, ...this.keptOf(recordId) };
     const now = new Date().toISOString();
     const local: StoredRecord = { id: recordId, extension_id: ext.manifest.id, collection: String(name), created_at: now, updated_at: now, tags: tags.tags ?? [], ...(keys ? { ciphertext: body.ciphertext as string, key_version: body.key_version as number } : { data: values }) };
     const row = await this.writeRecord(ext, { ext: ext.manifest.id, collection: String(name), record: recordId, op: "create", body }, () => local);
@@ -3594,6 +3625,8 @@ const HANDLERS: Record<string, Handler> = {
   },
   async "records.delete"(ext, [name, recordId]) {
     recordsPath(ext, name);
+    const row = ext.own && await this.records.row(ext.manifest.id, String(name), id(recordId));
+    if (row && row.ciphertext != null) this.keepDeleted(row.id, { row: { ...row, extension_id: ext.manifest.id, collection: String(name) }, fields: ext.own!.order });
     await this.writeRecord(ext, { ext: ext.manifest.id, collection: String(name), record: id(recordId), op: "delete" }, () => null);
   },
   async "files.put"(ext, [image, options]) {
