@@ -215,10 +215,8 @@
   .doc .toolbar .add-property:not([aria-expanded="true"]) { visibility: hidden; }
 }
 .doc .toolbar .mode button { padding: 4px 8px; font-size: var(--text-xs); display: inline-flex; align-items: center; }
-.doc .rich sup.footnote-ref { color: var(--link); font-size: 0.75em; line-height: 0; }
 .doc .rich li.todo { display: flex; gap: 8px; align-items: baseline; list-style: none; margin-left: -22px; }
 .doc .rich li.todo > div { flex: 1; min-width: 0; }
-.doc .rich .table-scroll { overflow-x: auto; }
 @keyframes pulse-fade { from { background: color-mix(in srgb, var(--select-tint) 32%, transparent); } to { background: transparent; } }
 .format-menu { position: fixed; z-index: var(--z-popover); display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--popover); border: 1px solid transparent; border-radius: var(--radius-lg); box-shadow: var(--shadow); color: var(--ink-2); font-family: var(--font); }
 .format-menu button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; font-size: var(--text-sm); cursor: pointer; position: relative; }
@@ -235,13 +233,6 @@
 a.record-card .ref-icon { color: var(--ink-3); }
 a.record-card.missing { color: var(--ink-3); font-style: italic; }
 .format-menu button.insert { gap: 4px; padding: 0 8px; }
-/* Fenced code tokens (editor/code_highlight.ts). On e-ink, weight stands in for colour. */
-.tok-keyword { color: var(--code-keyword); }
-.tok-string { color: var(--code-string); }
-.tok-number { color: var(--code-number); }
-.tok-comment { color: var(--code-comment); font-style: italic; }
-:root[data-eink="on"] :is(.tok-keyword, .tok-string, .tok-number, .tok-comment) { color: inherit; }
-:root[data-eink="on"] .tok-keyword { font-weight: 700; }
 @keyframes suggest-line-fade { to { opacity: 0; } }
 /* Suggestion kit (ui/suggest-card.tsx). Colours come from the global
    tokens; a theme sets the card's own --sg-* surface and shape. */
@@ -262,20 +253,8 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 /* Beside the text, room for a dot's 24px touch area. */
 @media (pointer: coarse) { :root :is([data-tile="compact"], [data-tile="medium"]) .doc { padding-inline: 24px; } }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
-.prose .embed-off { display: block; margin: 0 0 12px; padding: 10px 12px; font-size: var(--text-sm); color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
-/* Rich editor: a callout's title line holds a type picker over the icon
-   and the title as a text field. */
-.doc .rich .callout-title { margin-bottom: 6px; white-space: normal; }
-.doc .rich .callout-kind { position: absolute; left: -2px; top: 0; width: 20px; height: 100%; opacity: 0; cursor: pointer; }
-.doc .rich .callout-title:has(.callout-kind:focus-visible)::before { outline: 2px solid var(--focus); outline-offset: 2px; }
 .doc .rich .callout-name { display: block; width: 100%; min-height: 0; border: 0; border-radius: 0; padding: 0; background: none; color: inherit; font: inherit; font-weight: 600; outline: none; }
 .doc .rich .callout-name::placeholder { color: inherit; opacity: 1; }
-/* Rich editor: a draft answer looks like the kit's DraftCard, its body
-   shown under it once the title is clicked. */
-.doc .rich .callout-draft { --callout-bg: var(--bg); border-color: var(--line); padding: 10px 12px; }
-.doc .rich .callout-draft .uc-draft-head { margin: 0; }
-.doc .rich .callout-draft.open .callout-draft-head { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--line); border-radius: 0; }
-:root[data-eink="on"] .doc .rich .callout-draft { border-color: var(--ink); }
 .doc .prose li.todo { list-style: none; margin-left: -20px; }
 .doc .prose img { max-width: 100%; }
 .doc :is(.properties, .props-editor) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin: 0 0 16px; padding: 0; border: 0; background: none; font-size: var(--text-sm); line-height: 24px; color: var(--ink-2); }

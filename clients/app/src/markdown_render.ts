@@ -11,6 +11,7 @@ import { imageSize } from "./image_size";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 import { mediaCard } from "./media_card";
 import { highlightCode } from "./editor/code_highlight";
+import "./styles/later/note_text.css";
 
 // An embedded image, or a link that opens the file.
 function attachmentNode(l: WikiMatch, found: { name: string; url: string | null; size?: number }, image: boolean): Node {
