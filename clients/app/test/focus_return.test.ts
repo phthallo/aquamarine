@@ -122,6 +122,27 @@ describe("focus in an AI answer", () => {
   });
 });
 
+describe("focus after a row leaves a list", () => {
+  // Rows as the calendar draws them: an event is one button, a task has its circle first.
+  it("goes to the title of the task beside it, not to the circle that finishes it", async () => {
+    const main = document.createElement("main");
+    main.innerHTML = `<h1>Calendar</h1><button data-ref="event:e1">Dentist</button><div data-ref="task:t1"><button class="check-btn">Done</button><button class="open">Review slides</button></div><div data-ref="task:t2"><button class="check-btn">Done</button><button class="open">Call mum</button></div>`;
+    document.body.append(main);
+    stop = watchFocus();
+    const leave = async (selector: string) => {
+      const row = main.querySelector<HTMLElement>(selector)!;
+      row.blur();
+      row.closest("[data-ref]")!.remove();
+      await settle();
+      return document.activeElement?.textContent;
+    };
+    main.querySelector<HTMLElement>("[data-ref='event:e1']")!.focus();
+    expect(await leave("[data-ref='event:e1']")).toBe("Review slides");
+    main.querySelector<HTMLElement>("[data-ref='task:t1'] .check-btn")!.focus();
+    expect(await leave("[data-ref='task:t1'] .check-btn")).toBe("Call mum");
+  });
+});
+
 describe("focus on a new screen", () => {
   it("leaves a heading in a note's text to the editor, which redraws it when it is marked", async () => {
     const main = document.createElement("main");
