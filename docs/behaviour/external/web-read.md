@@ -46,9 +46,10 @@ The pages of some sites say nothing without scripts. For these the server asks t
 
 - **What the site learns:** that the server asks for this post, video or document. What else the link held, such as `?s=20`, `/photo/1` or a tracking part, is not sent there. When the page itself is read, the link is requested as it was written. The site sees the server's address, not the member's.
 - **Every reader** means the AI, Saved, "Save page" without the browser's copy of the page, and the cards for links. A saved post is titled "<author> on X" and its note has the author, the date and the text. For a video, Saved and the cards read the page itself, whose tags hold the picture and the length.
+- A post's text is also its page's description, so asking for the metadata alone gives the text too.
 - **What is missing** is told to the AI: the rest of a thread, replies, a quoted post's words, the end of a long post, and what a picture or a video shows.
 - The same checks hold as for a page, on redirects too: https, no private address, 1 MB, and 10 seconds for each address asked, or 5 where the page itself is read after a failure. A short link that leads to a post on X is read as that post.
-- When X gives nothing, the reading is refused with the reason: "The page answered an error (404). X has no such post: it was deleted, or its address is wrong.", and in the same way for a post that isn't public (401, 403) and for too many requests (429). An answer that isn't one says "X gave no text of this post.". For the other sites the page itself is read then.
+- When X gives nothing, the reading is refused with the reason: "The page answered an error (404). X has no such post: it was deleted, or its address is wrong.", and in the same way for a post that isn't public (401, 403) and for too many requests (429). An answer that isn't one says "X gave no text of this post.". A post on Bluesky that isn't public is refused in the same way. In every other case the page itself is read then.
 - Mastodon's embed address gives a frame without the post's text, so it isn't asked. Neither is Reddit's.
 
 ## Refusals
