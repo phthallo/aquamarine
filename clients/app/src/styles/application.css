@@ -888,7 +888,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .tl-fold { z-index: var(--z-raised); }
   /* The 44px add button would leave baseline-aligned text at the top. */
   :root :is(.vlist .vgroup, .vcol) > h2 { align-items: center; }
-  :root .publish-url { height: auto; }
   /* A note's star shows once starred and on the open note; elsewhere it
      takes no room and no taps. */
   :root .page-tree .tree-star { opacity: 1; }
