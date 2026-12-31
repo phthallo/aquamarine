@@ -60,8 +60,8 @@ use super::written::Written;
 use super::{
     actions, ask, changes_since, corrections, drawing, executor, existing_records, extension_tools,
     fixed_step, left_off, mail, meeting_notes, member_memory, member_rules, near_tasks,
-    own_collections, own_style, relied, same_section, servers, service_jobs, sign_in_offer, step,
-    whats_new, workflow_draft, workspace,
+    own_collections, own_style, relied, same_section, servers, service_jobs, settled,
+    sign_in_offer, step, whats_new, workflow_draft, workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -1248,6 +1248,7 @@ async fn end(
         Some(_) => RunStatus::Failed,
         None => RunStatus::Done,
     };
+    let answered = settled::named_in(&shown);
     // One transaction, so a poll never sees the run finished with its prompt.
     let mut tx = pool.begin().await?;
     let left_out: Option<i32> =
@@ -1293,6 +1294,9 @@ async fn end(
         workflows::ended(&mut tx, id).await?;
         whats_new::ended(&mut tx, id).await?;
         changes_since::ended(&mut tx, id).await?;
+    }
+    if finished && status == RunStatus::Done {
+        settled::close(&mut tx, id, &answered).await?;
     }
     let followed = if finished && status == RunStatus::Done {
         journal_runs::ended(&mut tx, id).await?
@@ -2018,6 +2022,11 @@ async fn prepare(
         tools.read_outside(Outside::of_context(&earlier));
         conversations::carry_quotes(conn, run.account_id, run.id, &earlier).await?;
     }
+    if may_mark_answered(run) && !tools.has_read_outside() {
+        let here = (run.account_id, run.user_id, run.conversation_id);
+        let (waiting, outside) = settled::waiting(conn, here).await?;
+        tools.marking_answered(waiting, outside);
+    }
     // Kept on this run too, so a reply to it that makes no tool call still
     // passes the label on.
     let outside = tools.outside();
@@ -2128,6 +2137,20 @@ async fn prepare(
         tools.in_channels();
     }
     Ok((tools, reads))
+}
+
+/// Whether the run's message can answer a question of another conversation:
+/// the member wrote it, and the server runs it.
+fn may_mark_answered(run: &Run) -> bool {
+    let Mode {
+        light, unattended, ..
+    } = mode(&run.context);
+    let not = ["device_notes", "device_read", "device_loop", "replay"];
+    run.workflow_id.is_none()
+        && !light
+        && !unattended
+        && limited_to(&run.context).is_none()
+        && !not.iter().any(|key| run.context.contains_key(*key))
 }
 
 /// One run's tool calls, and what earlier calls of the run left for later
@@ -2386,6 +2409,15 @@ impl Calls<'_> {
                     Ok(part) => drawing::keep(self.shown, part),
                     Err(why) => (why, true),
                 };
+                results.push(result(&call.id, told, error));
+            } else if call.name == settled::TOOL && !self.tools.unanswered().is_empty() {
+                let (told, error) = settled::named(
+                    self.tools.unanswered(),
+                    &call.input,
+                    &run.prompt,
+                    self.tools.has_read_outside(),
+                    self.shown,
+                );
                 results.push(result(&call.id, told, error));
             } else if call.name == SUGGEST_ACTIONS {
                 let (block, told) = blocks::actions(&call.input);
@@ -3609,6 +3641,7 @@ async fn first_text(
     let made = earlier_results(conn, run, tools, ws.zone).await?;
     let changes = changes_text(conn, run).await?
         + &waiting_elsewhere(conn, run, tools).await?
+        + &settled::listing(tools.unanswered())
         + &done_before(conn, run).await?;
     let now = last_read(conn, run, tools, ws.zone).await? + &replies_to(conn, run).await? + &now;
     let text = if follows {
@@ -3684,7 +3717,9 @@ async fn opening(
     } else {
         format!("\n\n{}", attached.join("\n\n"))
     };
-    let changes = changes_text(conn, run).await? + &waiting_elsewhere(conn, run, tools).await?;
+    let changes = changes_text(conn, run).await?
+        + &waiting_elsewhere(conn, run, tools).await?
+        + &settled::listing(tools.unanswered());
     let replies_to = replies_to(conn, run).await?;
     let said = if replies_to.is_empty() {
         "The user answered:"
@@ -4440,7 +4475,7 @@ async fn retold(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Erro
 }
 
 /// `text` on one line, cut to [`ANSWERED_LIMIT`].
-fn cut_short(text: &str) -> String {
+pub(super) fn cut_short(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut cut: String = text.chars().take(ANSWERED_LIMIT).collect();
     if cut.len() < text.len() {

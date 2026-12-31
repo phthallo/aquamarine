@@ -14,6 +14,7 @@ import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
 import { fmtDate, fmtFullDate, localDay, noteTitle, quotedDays, titleDay, workspaceTimeOfDay, workspaceToday } from "./format";
 import { fieldWord } from "./field_labels";
+import { proseDates } from "./note_dates";
 
 // The agent's note writes this device builds and encrypts where notes are
 // end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
@@ -158,6 +159,9 @@ export function blocksOf(run: AiRun): AiBlock[] {
   if (run.question) list.push({ type: "question", ...run.question });
   return list;
 }
+
+// What a run's block says of the questions that its message answered.
+export const answeredText = (b: Extract<AiBlock, { type: "answered" }>) => `Answered: ${b.questions.map(proseDates).join(" ")}`;
 
 // Whether the latest answer has buttons that send a message.
 export function offersNext(t: Thread): boolean {
@@ -850,9 +854,15 @@ export class AiSession {
     return true;
   }
 
+  // The live stream missed notices: the last question of each thread is asked
+  // for again.
+  refreshQuestions() {
+    for (const { runs } of this.threads) void this.refreshQuestion(runs.at(-1)?.id);
+  }
+
   // The question of a finished run held here may have been dismissed on
-  // another device.
-  private async refreshQuestion(id: string) {
+  // another device, or answered in another conversation.
+  private async refreshQuestion(id = "") {
     const held = () => this.threads.flatMap((t) => t.runs).find((r) => r.id === id);
     const waits = held()?.question;
     if (!waits || waits.dismissed) return;

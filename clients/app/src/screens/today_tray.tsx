@@ -2,7 +2,7 @@ import { createEffect, createMemo, createRenderEffect, createResource, createSig
 import { ArrowRight, Check, ChevronDown, MessageSquare, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
 import { addLine, draftOf, hasDraft } from "../ai_drafts";
-import { busyLine, doneText, groupActions, isSentNotification, sentText, statusNow } from "../ai_session";
+import { answeredText, busyLine, doneText, groupActions, isSentNotification, sentText, statusNow } from "../ai_session";
 import { useStore } from "../solid";
 import { type CoveredBlock, CoveredLine } from "./covered_line";
 import type { Store } from "../store";
@@ -183,6 +183,8 @@ export function DayTray(props: {
         send={(value) => void attempt(() => sendAnswer(props.store, run(), value))} other={() => replyInTray(props.store, run(), run().question!.text)} brief whole skip={skip} />
     </>
   );
+  // What an entry's own line says already.
+  const lineSays = (b: AiBlock) => b.type === "covered" || b.type === "answered";
   // Each reply after an entry's first answer, and what the AI said to it.
   const repliesFor = (replies: () => CaptureMessage[], skip?: (run: AiRun, b: AiBlock) => boolean) => (
     <Index each={replies()}>{(m) => (
@@ -277,7 +279,8 @@ export function DayTray(props: {
     const unfinished = run.status === "failed";
     const text = [
       leadOf(run) ? "Question in Needs you" : asks(m, run) && "Question", unfinished && "Not finished", proposed && `${proposed} to review`,
-      applied.length && doneText(applied), failed && (applied.length + proposed ? `${failed} failed` : "Failed")
+      applied.length && doneText(applied), failed && (applied.length + proposed ? `${failed} failed` : "Failed"),
+      ...runs.flatMap((r) => r.blocks ?? []).map((b) => b.type === "answered" && answeredText(b))
     ].filter(Boolean).join(", ");
     if (text) return { text, error: unfinished || !!failed };
     if (actions.length && of("undone").length === actions.length) return { text: "Undone" };
@@ -771,8 +774,8 @@ export function DayTray(props: {
                 <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
                   <Show when={f.open() && !f.done()}>
                     <div class="tray-reply">
-                      {replyFor(() => had().message, () => had().run)}
-                      {repliesFor(() => repliesTo(had().message))}
+                      {replyFor(() => had().message, () => had().run, lineSays)}
+                      {repliesFor(() => repliesTo(had().message), (_, b) => lineSays(b))}
                       <Show when={f.reply()}>{(reply) => <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => reply()()}>Reply</Button>}</Show>
                     </div>
                   </Show>

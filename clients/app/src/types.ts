@@ -1331,7 +1331,8 @@ export interface AiRun {
   // Only on a failed run, and not on one from before it was saved.
   failure?: RunFailure;
   // A question the model asked; the next message in the conversation answers
-  // it. `dismissed`: the member took it out of Needs you.
+  // it. `dismissed`: the member took it out of Needs you, or answered it in
+  // another conversation.
   question: { text: string; options: string[]; dismissed?: boolean } | null;
   // The answer in the order it shows: the reply, lists of records the model
   // looked up, where the proposed changes go, and follow-up buttons.
@@ -1439,6 +1440,9 @@ export type AiBlock =
   // `text` says so in an app that doesn't know this block. `left_out`: what
   // the message gave that the task has another value of, as "day and time".
   | { type: "covered"; text?: string; tasks: { id: string; title: string; left_out?: string }[] }
+  // The questions of other conversations that the user's message answered. The
+  // text can hold a stranger's words: shown as text only.
+  | { type: "answered"; questions: string[] }
   // A capture run's ask to take the user's message back out of the note.
   | { type: "not_journal" }
   // The workflow a capture message asks to run, which the app starts.

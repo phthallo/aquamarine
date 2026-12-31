@@ -22,7 +22,7 @@ use super::saved_views;
 use super::toolbox::Outside;
 use super::{
     actions, blocks, browser, browser::suggest, fixed_step, left_off, line_changes, member_memory,
-    member_questions, providers, require_ai_enabled, sign_in_offer, whats_new,
+    member_questions, providers, require_ai_enabled, settled, sign_in_offer, whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -186,6 +186,10 @@ impl AiRun {
                     kept.insert(key.into(), value.clone());
                 }
             }
+            // To the app it waits no more, as one that was dismissed.
+            if q.get(settled::ANSWERED_BY).is_some() {
+                kept.insert("dismissed".into(), json!(true));
+            }
             Value::Object(kept)
         });
         let mut out = Map::new();
@@ -251,6 +255,7 @@ async fn with_actions(
         by_run.entry(run).or_default().push(action.json(zone));
     }
     let mut browser_tasks = browser::infos(conn, &ids).await?;
+    let mut answered = settled::blocks_of(conn, runs.iter().map(|r| &r.blocks)).await?;
     let failed: Vec<Uuid> = runs
         .iter()
         .filter(|r| r.status == RunStatus::Failed)
@@ -274,6 +279,13 @@ async fn with_actions(
             let actions = by_run.remove(&run.id).unwrap_or_default();
             let mut out = run.json(zone, !actions.is_empty());
             out.insert("actions".into(), Value::Array(actions));
+            // After the reply, where the app says what became of the message.
+            if let Some(block) = answered.remove(&run.id)
+                && let Some(Value::Array(shown)) = out.get_mut("blocks")
+            {
+                let at = usize::from(shown.first().is_some_and(|b| b["type"] == "text"));
+                shown.insert(at, block);
+            }
             // The server refuses another retry of it.
             if tried.contains(&run.id) {
                 out.insert("tried_again".into(), json!(true));

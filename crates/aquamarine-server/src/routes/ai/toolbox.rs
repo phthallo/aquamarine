@@ -29,6 +29,7 @@ use super::left_off;
 use super::relied::{self, Relied};
 use super::saved_views;
 use super::servers::Stored;
+use super::settled;
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workflow_draft::{self, DRAFT_WORKFLOW};
 use super::workspace::found::conversations;
@@ -76,6 +77,7 @@ const RESERVED: &[&str] = &[
     OFFER_SIGN_IN,
     DRAFT_WORKFLOW,
     left_off::TOOL,
+    settled::TOOL,
     conversations::TOOL,
     changes_since::TOOL,
 ];
@@ -635,6 +637,9 @@ pub(super) struct Toolbox {
     drafts: bool,
     /// With `draw`, where the app shows the answer.
     draws: bool,
+    /// The questions of other conversations that `mark_answered` may name.
+    /// Without any the tool is not offered.
+    unanswered: Vec<settled::Waiting>,
     /// With `left_off`, for a run that can propose tasks and whose text can
     /// be kept.
     left_off: bool,
@@ -669,6 +674,8 @@ pub(super) struct Toolbox {
     /// Where the outside text the run has read came from, by its own calls
     /// or the run's row; only ever added to.
     outside: std::sync::Mutex<Outside>,
+    /// Whether any of it is more than the words of `unanswered`.
+    outside_read: AtomicBool,
     /// The records the run has read; only ever added to.
     relied: std::sync::Mutex<Relied>,
     /// Whether a run nobody watches is offered `show_records`.
@@ -1086,6 +1093,7 @@ impl Toolbox {
             sign_ins: None,
             drafts: false,
             draws: false,
+            unanswered: Vec::new(),
             left_off: false,
             reads: None,
             read: AtomicBool::new(false),
@@ -1098,6 +1106,7 @@ impl Toolbox {
             caller: None,
             links: None,
             outside: Default::default(),
+            outside_read: AtomicBool::new(false),
             relied: Default::default(),
             lists: false,
             quotes: false,
@@ -1186,10 +1195,27 @@ impl Toolbox {
 
     /// Marks the run as having read outside text from `source`.
     pub(super) fn read_outside(&self, source: Outside) {
+        self.outside_read.fetch_or(source.any(), Ordering::SeqCst);
         self.outside
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .add(source);
+    }
+
+    /// Offers `mark_answered` for `waiting`, whose words come from `source`.
+    pub(super) fn marking_answered(&mut self, waiting: Vec<settled::Waiting>, source: Outside) {
+        self.unanswered = waiting;
+        lock(&self.outside).add(source);
+    }
+
+    /// The questions that `mark_answered` may name.
+    pub(super) fn unanswered(&self) -> &[settled::Waiting] {
+        &self.unanswered
+    }
+
+    /// Whether the run has read outside text besides those questions.
+    pub(super) fn has_read_outside(&self) -> bool {
+        self.outside_read.load(Ordering::SeqCst)
     }
 
     /// Where the outside text the run has read came from.
@@ -1475,6 +1501,9 @@ impl Toolbox {
             }
             if self.draws {
                 out.push(drawing::definition());
+            }
+            if !self.unanswered.is_empty() {
+                out.push(settled::definition());
             }
             if self.journal {
                 out.push(blocks::journal_definition());

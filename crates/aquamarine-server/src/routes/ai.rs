@@ -76,6 +76,7 @@ pub(crate) mod self_tuning;
 pub mod servers;
 pub(crate) mod service_jobs;
 pub mod settings;
+mod settled;
 mod sign_in_offer;
 mod slack_names;
 pub(crate) mod sources;
