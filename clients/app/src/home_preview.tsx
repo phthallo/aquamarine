@@ -86,18 +86,23 @@ export function mountHomePreview(slot: HTMLElement) {
 // The copy a slot's data-replica names, from home_replicas/. The screens
 // load with this module: as a chunk of their own they would share app
 // modules with it, and the build would split those out of the app's
-// startup chunks. The canvas and the extension pages are larger and load
-// when shown.
+// startup chunks. The canvas, the extension pages and the scenes are larger
+// and load when shown.
 export function prefetchReplicas() {
   void import("./home_replicas/canvas");
   void import("./home_replicas/calendar");
   void import("./home_replicas/extensions");
+  void import("./home_replicas/scenes");
 }
+
+// The copies a visitor can use (home_replicas/scenes.tsx).
+const SCENES = ["sorted", "brief", "prep", "after", "tasks", "edit", "access"];
 
 export async function mountReplica(slot: HTMLElement) {
   const name = slot.dataset.replica || "";
   if (name === "artists") return (await import("./home_replicas/canvas")).mountCanvas(slot, mount);
   if (name === "students-week") return (await import("./home_replicas/calendar")).mountCalendar(slot, mount);
   if (name === "recipe" || name === "person") return (await import("./home_replicas/extensions")).mountExtension(slot, name, mount);
+  if (SCENES.includes(name)) return (await import("./home_replicas/scenes")).mountScene(slot, name, mount);
   mountScreen(slot, name, mount);
 }

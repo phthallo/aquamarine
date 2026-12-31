@@ -14,7 +14,11 @@
 // the end of Lists' row of tabs, and the status bar (without sync, update, AI and focus, which come and
 // go). Extension tabs are left out, since the seeded workspace has none. It then compares the sidebar and tab strip of
 // the sign-in page's preview (src/ui/app_preview.tsx) with the app's the same
-// way. It exits 1 on any difference.
+// way. Last it makes an agent on Suggest leave changes, and compares the parts
+// of Needs you, a note with an edit, Activity and Apps and tokens with the
+// home page's scenes (src/home_replicas/scenes.tsx): a scene may have no part
+// that the app doesn't, and its buttons must read the same. It exits 1 on any
+// difference.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -79,6 +83,105 @@ function appLabels(selector, skip) {
 
 // A screen's own header: its h1 and the controls beside it.
 const SCREEN_HEADER = ".workspace header:has(h1)";
+
+// The classes of a part's own markup, and its buttons' names. The words of a
+// change differ, so only what a button says counts, without its number.
+const PARTS = /^(needs|uc|ai|activity|agent|mark-pop|segment)(-|$)/;
+function partsOf(root, pattern) {
+  const own = new RegExp(pattern);
+  const all = root ? [root, ...root.querySelectorAll("*")].filter((el) => el.checkVisibility?.() !== false) : [];
+  return {
+    classes: [...new Set(all.flatMap((el) => [...el.classList]))].filter((c) => own.test(c)).sort(),
+    buttons: [...new Set(all.filter((el) => el.matches("button")).map((el) => (el.getAttribute("aria-label") || el.textContent).trim().replace(/ \d+$/, "")).filter(Boolean))]
+  };
+}
+
+// Each scene, the button of the home page that shows it, and its part.
+const SCENES = [
+  ["needs", '[data-run="tasks"]', '[data-replica="tasks"]', ".needs-card"],
+  ["edit", '[data-run="edit"]', '[data-replica="edit"]', ".ai-proposal-bar"],
+  ["diff", '[data-run="edit"]', '[data-replica="edit"]', ".ai-diff"],
+  ["brief", "#own-t-brief", '[data-replica="brief"]', ".activity-filters"],
+  ["receipt", "#own-t-brief", '[data-replica="brief"]', ".uc-receipt"],
+  ["access", null, '[data-replica="access"]', "details.agent"]
+];
+
+async function sceneParts(browser, server) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${server}/`);
+  const parts = {};
+  for (const [name, press, slot, part] of SCENES) {
+    if (press) await page.click(press);
+    await page.locator(slot).scrollIntoViewIfNeeded();
+    const there = await page.locator(`${slot} ${part}`).first().waitFor({ timeout: 20000 }).then(() => true, () => false);
+    parts[name] = there ? await page.evaluate(([fn, s, sel, own]) => new Function(`return (${fn})`)()(document.querySelector(s).shadowRoot.querySelector(sel), own), [partsOf.toString(), slot, part, PARTS.source]) : null;
+  }
+  await page.close();
+  return parts;
+}
+
+// Signs an agent in on Suggest and lets it suggest a task and an edit.
+async function suggest(session) {
+  const call = async (method, path, body, token = session.token) => {
+    const r = await fetch(`${session.server}${path}`, { method, headers: { Authorization: `Bearer ${token}`, "X-Aquamarine-Account": session.account, "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, ...(body && { body: JSON.stringify(body) }) });
+    if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
+    return r.status === 204 ? null : r.json();
+  };
+  const device = await call("POST", "/api/v1/settings/devices", { name: `Scene check ${Date.now()}`, access: { level: "suggest", areas: { calendar: "read" } } });
+  const tool = async (name, args) => {
+    const { result } = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, device.token);
+    if (!result || result.isError) throw new Error(`${name}: ${JSON.stringify(result)}`);
+    return result.structuredContent;
+  };
+  const note = await call("POST", "/api/v1/pages", { title: "Scene check", body: "Pricing goes after the problem slide\n" });
+  const { version } = await tool("notes_get", { id: note.id });
+  await tool("tasks_create", { title: `Scene check ${Date.now()}` });
+  await tool("notes_update", { id: note.id, version, body: "Pricing goes at the end\n" });
+  return { device, note, end: async () => {
+    await call("DELETE", `/api/v1/settings/devices/${device.id}`);
+    await call("POST", `/api/v1/pages/${note.id}/archive`);
+    await call("DELETE", `/api/v1/pages/${note.id}`);
+  } };
+}
+
+async function checkScenes(browser, page, url, session, compare) {
+  const scenes = await sceneParts(browser, session.server);
+  const made = await suggest(session);
+  try {
+    const read = async (name, part) => {
+      const found = await page.locator(part).locator("visible=true").first().waitFor({ timeout: 20000 }).then(() => true, () => false);
+      const app = found ? await page.evaluate(([fn, sel, own]) => new Function(`return (${fn})`)()([...document.querySelectorAll(sel)].find((el) => el.checkVisibility()), own), [partsOf.toString(), part, PARTS.source]) : null;
+      const scene = scenes[name];
+      if (!app || !scene) return failures.push(`scene ${name}: ${app ? "the home page" : "the app"} has no ${part}`);
+      const gone = scene.classes.filter((c) => !app.classes.includes(c));
+      if (gone.length) failures.push(`scene ${name}: the app has no ${gone.join(", ")}`);
+      const { buttons } = scene;
+      // Records are named in some buttons, and a scene can leave some out.
+      if (["needs", "edit"].includes(name)) compare(`scene ${name} buttons`, app.buttons.filter((b) => b !== "Why?"), buttons);
+      if (name === "brief") compare("scene brief chips", app.buttons, buttons);
+    };
+    // The page shows one route: a new address alone would not load it again.
+    const go = async (route) => { await page.goto("about:blank"); await page.goto(`${url}#/${route}`); };
+    // Wide enough for the timeline and Needs you beside it.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await go("today");
+    await page.getByRole("button", { name: "Open Needs you" }).click({ timeout: 20000 });
+    const row = page.locator(".needs-row", { hasText: "Create task" }).first();
+    if (await row.waitFor({ timeout: 10000 }).then(() => true, () => false)) await row.click();
+    await read("needs", ".needs-box .needs-card");
+    await go(`page/${made.note.id}`);
+    await read("edit", ".ai-proposal-bar");
+    await read("diff", ".ai-diff");
+    await go("activity");
+    await read("brief", ".activity-filters");
+    await read("receipt", ".uc-receipt");
+    await go("settings/sign-in-and-devices");
+    await page.locator("details.agent", { hasText: "Scene check" }).first().locator("summary").click({ timeout: 20000 });
+    await read("access", "details.agent[open]");
+  } finally {
+    await made.end();
+  }
+}
 
 async function checkControls() {
   if (!existsSync(sessionFile)) return failures.push("no drive session: run script/drive-server and `node script/drive.mjs seed`, or run `home-sync-check.mjs tokens`");
@@ -149,6 +252,7 @@ async function checkControls() {
       compare("sign-in preview tabs", actual.tabs, await preview(".app-preview .tabs", ".tab-list"));
     }
     await signedOut.close();
+    await checkScenes(browser, page, vite.resolvedUrls.local[0], session, compare);
   } finally {
     await browser.close();
     await vite.close();

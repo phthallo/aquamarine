@@ -205,6 +205,8 @@ try {{
       <div class="site-bar">
         <a class="site-wordmark" href="/">{logo}Aquamarine</a>
         <nav class="site-nav" id="site-menu" aria-label="Site">
+          <a href="/#on-their-own">Agents</a>
+          <a href="/#keep">Self-host</a>
           <a{docs_current} href="/docs">Docs</a>
           <a class="site-nav-download"{download_current} href="/download">Download</a>
           <a href="{REPO}">GitHub</a>
@@ -278,7 +280,7 @@ fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String
         <div class="site-foot-cols">
           <div class="site-foot-about">
             <a class="site-wordmark" href="/">{logo}Aquamarine</a>
-            <p>A second brain in plain Markdown files you own. GPL-3.0-or-later.</p>
+            <p>One memory for you and your agents, in Markdown files you own. GPL-3.0-or-later.</p>
           </div>
           <nav aria-labelledby="site-foot-get">
             <h2 id="site-foot-get">Get it</h2>
@@ -333,8 +335,8 @@ fn uri_component(text: &str) -> String {
 
 /// The tabs that connect each MCP client to `{base_url}/mcp`, with `other`
 /// added to the Other tab. The URL comes from the request, so a self-hosted
-/// server shows its own.
-pub(super) fn connect_agent(base_url: &str, other: &str) -> String {
+/// server shows its own. `first` is the client whose tab is open first.
+pub(super) fn connect_agent(base_url: &str, other: &str, first: &str) -> String {
     let url = format!("{base_url}/mcp");
     // https://docs.grok.com/build/agents-window/mcp/install-links (where
     // cursor.com/docs/context/mcp/install-links redirects): `config` is the
@@ -352,8 +354,18 @@ pub(super) fn connect_agent(base_url: &str, other: &str) -> String {
     // Claude: https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp
     // Claude Code: https://code.claude.com/docs/en/mcp
     // The host can't hold placeholders: `site::request_origin` rejects braces.
-    embedded_str!("src/routes/home/connect_agent.html")
-        .replace("{other}", other)
+    let mut tabs = embedded_str!("src/routes/home/connect_agent.html").to_string();
+    for client in ["claude", "claude-code", "cursor", "vscode", "other"] {
+        let (tab, open) = if client == first {
+            (r#"aria-selected="true""#, " data-open")
+        } else {
+            (r#"aria-selected="false" tabindex="-1""#, "")
+        };
+        tabs = tabs
+            .replace(&format!("{{tab-{client}}}"), tab)
+            .replace(&format!("{{open-{client}}}"), open);
+    }
+    tabs.replace("{other}", other)
         .replace("{cursor}", &esc(&cursor))
         .replace("{vscode}", &esc(&vscode))
         .replace("{url}", &esc(&url))
@@ -401,14 +413,19 @@ async fn show(mut b: Browser, State(state): State<AppState>, Query(back): Query<
         invalid: back.launch.as_deref() == Some("invalid"),
         thanks: back.launch.as_deref() == Some("thanks"),
     });
-    let body = page(b.signed_in.is_some(), release.as_deref(), launch.as_ref());
+    let body = page(
+        &b.base_url(),
+        b.signed_in.is_some(),
+        release.as_deref(),
+        launch.as_ref(),
+    );
     site_response(
         &mut b,
         &nonce,
         &SitePage {
             title: None,
             description: Some(
-                "A free, open source second brain in plain Markdown files you own, with the AI model you choose.",
+                "Notes, tasks, calendar and people in one place, for you and your agents. Free, open source, and you can host it yourself.",
             ),
             head: &head,
             section: Section::Home,
@@ -579,7 +596,7 @@ fn stars() -> String {
 }
 
 /// The home page's `<main>`. `release` is the latest release's tag.
-fn page(signed_in: bool, release: Option<&str>, launch: Option<&Launch>) -> String {
+fn page(base_url: &str, signed_in: bool, release: Option<&str>, launch: Option<&Launch>) -> String {
     let mut body = embedded_str!("src/routes/home/page.html")
         .trim_end()
         .to_string();
@@ -588,6 +605,9 @@ fn page(signed_in: bool, release: Option<&str>, launch: Option<&Launch>) -> Stri
         ("{stars}", stars()),
         ("{cta}", cta(release, signed_in, launch)),
         ("{close_cta}", close_cta(signed_in, launch)),
+        ("{ready_made}", super::agents::standing_count().to_string()),
+        ("{connect}", connect_agent(base_url, "", "claude-code")),
+        ("{self_host}", self_host(base_url)),
         (
             "{app_hero}",
             embedded_str!("src/routes/home/app_hero.html").replace("<!--logo-->", &logo(16)),
@@ -668,7 +688,7 @@ mod tests {
 
     #[test]
     fn agents_connect_to_the_requests_own_server() {
-        let body = connect_agent("http://notes.example.com:8080", "");
+        let body = connect_agent("http://notes.example.com:8080", "", "claude");
         let url = "http://notes.example.com:8080/mcp";
         assert!(body.contains(&format!("<pre><code>{url}</code></pre>")));
         assert!(body.contains(&format!(
@@ -699,7 +719,7 @@ mod tests {
             serde_json::json!({ "name": "aquamarine", "type": "http", "url": url })
         );
 
-        let hostile = connect_agent(r#"http://a"><b>"#, "");
+        let hostile = connect_agent(r#"http://a"><b>"#, "", "claude");
         assert!(!hostile.contains(r#"a"><b>"#));
         assert!(hostile.contains("<pre><code>http://a&quot;&gt;&lt;b&gt;/mcp</code></pre>"));
     }
