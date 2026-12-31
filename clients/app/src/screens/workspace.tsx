@@ -1,9 +1,10 @@
-import { createSignal, createMemo, createEffect, ErrorBoundary, lazy, onCleanup, For, Index, Show, type JSX } from "solid-js";
+import { createSignal, createMemo, createEffect, createRoot, ErrorBoundary, lazy, onCleanup, untrack, For, Index, Show, type JSX } from "solid-js";
 import { render as mount, Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt } from "../notify";
+import type { Body } from "../pane_tabs";
 import { noteTitle } from "../format";
 import { desktopKeys } from "../platform";
 import { ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, X } from "lucide-solid";
@@ -51,6 +52,8 @@ function stable(value: unknown): string {
 const SMALL = 100;
 const SAVE_DELAY = 400;
 const CLOSED_KEPT = 10;
+type Movable = HTMLElement & { moveBefore?: (node: Node, ref: Node | null) => void };
+
 type Zone = Side | "center";
 
 // A drag that started inside a pane's body (a task from its list) splits
@@ -285,7 +288,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
 
   function changed({ structure: shape = false } = {}) {
     save();
-    if (shape) setStructure((n) => n + 1);
+    if (shape) {
+      placeBodies();
+      setStructure((n) => n + 1);
+    }
     setTick((n) => n + 1);
   }
 
@@ -353,6 +359,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         layout: () => layout,
         full,
         narrow,
+        stable,
         rects: () => geometry().rects,
         style: rectStyle,
         paneEl: (node) => paneEls.get(node),
@@ -910,15 +917,20 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const paneEls = new Map<LayoutNode, HTMLElement>();
   const paneEl = (node: LayoutNode) => (el: HTMLElement) => { paneEls.set(node, el); onCleanup(() => { if (paneEls.get(node) === el) paneEls.delete(node); }); };
   // `moveBefore` moves an element without taking it out of the document, so
-  // it keeps its scroll position, focus and frames. Where it is missing the
-  // drawing order stays, and the keys follow `visualOrder` instead.
+  // it keeps its focus and frames.
+  function moveInto(parent: Movable, el: HTMLElement, before: Node | null = null) {
+    if (parent.moveBefore && el.isConnected && parent.isConnected) parent.moveBefore(el, before);
+    else parent.insertBefore(el, before);
+    moves?.scrollBack(el);
+  }
+  // Where it is missing the drawing order stays, and the keys follow
+  // `visualOrder` instead.
   let box!: HTMLDivElement;
   const sortPanes = () => arrangePanes(visualOrder());
   function arrangePanes(order: LayoutNode[]) {
-    const move = (box as HTMLElement & { moveBefore?: (node: Node, ref: Node | null) => void }).moveBefore;
-    if (!move) return;
+    if (!(box as Movable).moveBefore) return;
     const want = order.map((n) => paneEls.get(n)).filter((e): e is HTMLElement => !!e);
-    want.forEach((el, i) => { if (box.children[i] !== el) move.call(box, el, box.children[i] || null); });
+    want.forEach((el, i) => { if (box.children[i] !== el) moveInto(box, el, box.children[i] || null); });
   }
 
   function DividerView(props: { divider: Divider }) {
@@ -975,8 +987,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const widgets = createMemo(() => (structure(), tick(), [...leaf.widgets]));
     const active = createMemo(() => (structure(), tick(), leaf.active));
     const widget = () => widgets()[active()];
-    const [size, setSize] = createSignal<TileSize>("full");
-    const [head, setHead] = createSignal<HTMLElement>();
     return (
       <section class="leaf" classList={{ many: widgets().length > 1, "pane-on": shown(leaf), full: full() === leaf }} style={rectStyle(geometry().rects.get(leaf))} ref={paneEl(leaf)}
         onFocusIn={() => { lastPane = leaf; }} onPointerDown={() => { lastPane = leaf; }}
@@ -1014,39 +1024,74 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             }}</For>
           </div>
           <LeafActions>
-            <div class="leaf-tools" ref={setHead} />
             <FullToggle node={leaf} />
             <IconButton class="leaf-close" label="Close pane" onClick={() => closePane(leaf)}><X size={16} /></IconButton>
           </LeafActions>
         </header>
-        <div class="leaf-body" ref={(body) => { dropBody(() => leaf, body); onCleanup(observeTile(body, setSize)); }}>
-          {/* Part of the JSX: Solid replaces the body's first child when the
-              widget changes, so a node appended by hand would be swapped out
-              in place of the old widget. */}
-          <div class="drop-overlay" hidden />
-          <Show when={widget()} keyed>{(w) => {
-            // Read again on each store change: an extension registers its
-            // widgets once it has started, which can be after this pane drew.
-            const component = createMemo(() => (s(), widgetByKind(w.kind)?.component));
-            // A widget that throws says so, with a retry, instead of leaving
-            // its body empty; the error goes to the diagnostics log.
-            return <Show when={component()} keyed fallback={
-              <Show when={extensionOf(w.kind)} fallback={<WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>}>{(id) =>
-                <MissingWidget store={store} extensionId={id()} go={nav.go} close={() => {
-                  if (leaf.widgets.length === 1) return closePane(leaf);
-                  closeWidget(leaf, leaf.widgets.indexOf(w));
-                }} />}</Show>
-            }>{(c) =>
-              <ErrorBoundary fallback={(error, reset) => {
-                recordError(error);
-                return <WidgetBody><WidgetEmpty text="This widget couldn't be shown" action={<Button variant="link" size="sm" onClick={reset}>Try again</Button>} /></WidgetBody>;
-              }}>
-                <Dynamic component={c} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} />
-              </ErrorBoundary>}</Show>;
-          }}</Show>
-        </div>
       </section>
     );
+  }
+
+  // Each widget is drawn in a body of its own, which moves with it from pane
+  // to pane, so its text and frames stay. Some stay loaded while another
+  // tab is shown (pane_tabs.ts).
+  const bodies = new Map<Widget, Body & { dispose: () => void }>();
+  const leafOf = (w: Widget) => leaves(layout).find((n): n is LeafNode => n.type === "leaf" && n.widgets.includes(w))!;
+  const makeBody = (w: Widget) => createRoot((dispose): Body & { dispose: () => void } => {
+    const s = useStore(store);
+    const [size, setSize] = createSignal<TileSize>("full");
+    const buttons = (<div class="leaf-tools" />) as HTMLElement;
+    // Read again on each store change: an extension registers its
+    // widgets once it has started, which can be after this pane drew.
+    const component = createMemo(() => (s(), widgetByKind(w.kind)?.component));
+    // A widget that throws says so, with a retry, instead of leaving
+    // its body empty; the error goes to the diagnostics log.
+    const drawn = <Show when={component()} keyed fallback={
+      <Show when={extensionOf(w.kind)} fallback={<WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>}>{(id) =>
+        <MissingWidget store={store} extensionId={id()} go={nav.go} close={() => {
+          const at = leafOf(w);
+          if (at.widgets.length === 1) closePane(at);
+          else closeWidget(at, at.widgets.indexOf(w));
+        }} />}</Show>
+    }>{(c) =>
+      <ErrorBoundary fallback={(error, reset) => {
+        recordError(error);
+        return <WidgetBody><WidgetEmpty text="This widget couldn't be shown" action={<Button variant="link" size="sm" onClick={reset}>Try again</Button>} /></WidgetBody>;
+      }}>
+        <Dynamic component={c} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={() => buttons} />
+      </ErrorBoundary>}</Show>;
+    const el = (<div class="leaf-body"><div class="drop-overlay" hidden />{drawn}</div>) as HTMLElement;
+    dropBody(() => leafOf(w), el);
+    onCleanup(observeTile(el, setSize));
+    return { el, tools: buttons, dispose };
+  });
+  function dropBodyOf(w: Widget) {
+    const { el, tools, dispose } = bodies.get(w)!;
+    bodies.delete(w);
+    dispose();
+    el.remove();
+    tools.remove();
+  }
+  // Puts every body in the pane its widget is in. Run before panes that go are
+  // taken out, and after new ones came in.
+  function placeBodies() {
+    const live = new Set<Widget>();
+    for (const leaf of leaves(layout)) {
+      const pane = paneEls.get(leaf);
+      if (leaf.type === "leaf") leaf.widgets.forEach((w, i) => {
+        live.add(w);
+        const on = i === leaf.active;
+        if (!pane || !(on || bodies.has(w))) return;
+        if (!bodies.has(w)) bodies.set(w, untrack(() => makeBody(w)));
+        const { el, tools } = bodies.get(w)!, bar = pane.querySelector(".leaf-actions-list")!;
+        el.className = on ? "leaf-body" : "leaf-kept";
+        if (el.parentNode !== pane) moveInto(pane, el);
+        if (!on) tools.remove();
+        else if (tools.parentNode !== bar) bar.prepend(tools);
+      });
+    }
+    const off = [...bodies].filter(([w, { el }]) => !live.has(w) || el.className !== "leaf-body");
+    for (const [w] of moves ? moves.unload(off, live) : off) dropBodyOf(w);
   }
 
   function share(split: SplitNode, a: number) {
@@ -1073,6 +1118,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
     createEffect(() => { structure(); sortPanes(); loadMoves(); });
+    createEffect(() => { structure(); tick(); narrow(); placeBodies(); });
     return (
       <div class="tiles" ref={measure}>
         <div class="panes" ref={box}>
@@ -1232,7 +1278,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         if (stable(theirs) !== stable(ours)) {
           // With only tabs changed the panes stay as they are.
           if (stable(theirs.root) === stable(ours.root)) Object.assign(layout, { tabs: fromServer.tabs, active: fromServer.active });
-          else layout = fromServer;
+          else {
+            moves?.adopt(layout, fromServer);
+            layout = fromServer;
+          }
           setStructure((n) => n + 1);
         }
       }
@@ -1272,6 +1321,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       clearTimeout(saveTimer);
       document.removeEventListener("click", onDocumentClick);
       narrowQuery?.removeEventListener("change", onNarrow);
+      for (const w of [...bodies.keys()]) dropBodyOf(w);
       dispose();
       disposeSwitcher();
       disposePicker();
