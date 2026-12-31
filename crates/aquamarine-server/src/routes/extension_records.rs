@@ -874,7 +874,10 @@ async fn settled(
     let Some(shape) = records.install.shape() else {
         return Ok(payload);
     };
-    let names = match shape.converts_people() {
+    // Only a value under an earlier id is converted, and reading everyone takes
+    // too long for each record of a call.
+    let late = payload.keys().any(|id| shape.removed().contains_key(id));
+    let names = match late && shape.converts_people() {
         true => collections::people(conn, records.account_id, &records.at_rest).await?,
         false => HashMap::new(),
     };
