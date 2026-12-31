@@ -1,7 +1,10 @@
 // What a card shows, worked out from its node alone: the page a file card
 // stands for, the record a text card holds, and the node a drop makes.
 
+import { projectTasks } from "../../project_tasks";
+import type { Store } from "../../store";
 import type { Page } from "../../types";
+import { COARSE } from "../../ui/responsive";
 import { pagePath } from "../../vault";
 import { coreRef, type CoreKind } from "../../links";
 import { parseAnyRef, referenceMarkdown } from "../../references";
@@ -45,6 +48,25 @@ export function pageCard(page: Page, pages: Map<string, Page>, at: { x: number; 
   const { width, height } = CARD_SIZE.note;
   return { id: nodeId(), type: "file", file: pagePath(page, pages), [PAGE_FIELD]: page.id, x: Math.round(at.x - width / 2), y: Math.round(at.y - height / 2), width, height };
 }
+
+// A project card's rows, in canvas units: its name, then its open tasks. A
+// finger's rows are taller.
+const ROW = { mouse: 32, touch: 44 };
+const PROJECT_PAD = 18;
+const row = (coarse: boolean) => (coarse ? ROW.touch : ROW.mouse);
+// How many rows fit under the name, and the height that holds `rows`.
+export const projectRoom = (height: number, coarse: boolean) => Math.floor((height - PROJECT_PAD) / row(coarse)) - 1;
+export const projectHeight = (rows: number, coarse: boolean) => PROJECT_PAD + (rows + 1) * row(coarse);
+const NEW_ROWS = { mouse: 6, touch: 4 };
+
+// A project's card, as high as its open tasks need, up to a few.
+export function projectCard(store: Store, id: string, name: string, at: { x: number; y: number }): TextNode {
+  const coarse = matchMedia(COARSE).matches;
+  const open = projectTasks(store, id).open.length;
+  const height = projectHeight(Math.max(1, Math.min(open, coarse ? NEW_ROWS.touch : NEW_ROWS.mouse)), coarse);
+  return { ...recordCard("project", id, name, at), x: Math.round(at.x - PROJECT_WIDTH / 2), y: Math.round(at.y - height / 2), width: PROJECT_WIDTH, height };
+}
+const PROJECT_WIDTH = 300;
 
 // A card for a task, event, project or routine: a text node holding one
 // reference link, which Obsidian shows as a link.
