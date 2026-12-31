@@ -287,7 +287,17 @@ fn undo_loses_no_value(env: &Env) -> Outcome {
     structured(&call_tool(&ws, &tool(&id, "delete"), delete)?)?;
     undo()?;
     ws.get(&at)?.same("/data/back_by_2", json!("in spring"))?;
-    Ok(())
+    // A field is put back after a change that was made without it.
+    ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
+    let edit = json!({ "id": record, "title": "Dune 2" });
+    structured(&call_tool(&ws, &tool(&id, "update"), edit)?)?;
+    ws.patch(&path, json!({ "restore": ["who_has_it"] }))?
+        .ok()?;
+    undo()?;
+    ws.get(&at)?.same(
+        "/data",
+        json!({ "title": "Dune", "who_has_it": "Bob", "back_by_2": "in spring" }),
+    )
 }
 
 /// A new type for a field of 5,000 records in one call, while another device

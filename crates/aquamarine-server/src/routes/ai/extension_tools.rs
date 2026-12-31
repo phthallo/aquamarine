@@ -1,7 +1,7 @@
 //! The tools installed extensions declare (`McpWorkspace.extension_tools`
 //! and `run_extension`), their summary line (`Ai::Summary.extension`), and
 //! what `Ai::Executor` keeps to undo them.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -719,7 +719,18 @@ pub(super) async fn revert(
             let records = declared_records(conn, account, zone, &extension_id, collection).await?;
             let record = extension_records::find(conn, &records, Some(&id.to_string())).await?;
             let before = record.payload(&records)?;
-            let payload = known(&records, payload);
+            let mut payload = known(&records, payload);
+            if let Some(shape) = records.install.shape() {
+                // A field that neither the record before the change nor the
+                // change had was removed then, and is back.
+                let set = undo["after"].as_object().into_iter().flatten();
+                let set = set.filter_map(|(name, _)| name.strip_prefix("data."));
+                let had: Vec<&str> = payload.keys().map(String::as_str).chain(set).collect();
+                let had: HashSet<&str> = had.into_iter().map(|id| shape.now(id)).collect();
+                let mut back = before.as_object().cloned().unwrap_or_default();
+                back.retain(|field, _| !had.contains(field.as_str()));
+                payload.extend(back);
+            }
             let record =
                 extension_records::save(conn, &records, changes, record, &before, payload).await?;
             extension_records::retag(conn, &records, changes, record, names).await?;
