@@ -1,0 +1,96 @@
+/* What the AI drew under a reply (screens/drawing.tsx). Loaded with it. The
+   curves differ in their dashes too, so colour is never the only difference. */
+.ai-drawing {
+  --curve-0: var(--hue-blue); --curve-1: var(--hue-amber); --curve-2: var(--hue-violet); --curve-3: var(--hue-green);
+  max-width: 560px; margin: 6px 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere;
+}
+[data-theme="dark"] .ai-drawing { --curve-0: var(--hue-blue-dark); --curve-1: var(--hue-amber-dark); --curve-2: var(--hue-violet-dark); --curve-3: var(--hue-green-dark); }
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] .ai-drawing { --curve-0: var(--hue-blue-dark); --curve-1: var(--hue-amber-dark); --curve-2: var(--hue-violet-dark); --curve-3: var(--hue-green-dark); }
+}
+.ai-drawing p { margin: 0; }
+.ai-drawing > .tab-row { margin-bottom: 8px; }
+.drawing-title { font-weight: 600; }
+.drawing-title + * { margin-top: 8px; }
+.ai-drawing .drawing-say { margin-top: 8px; }
+.drawing-text { white-space: pre-line; }
+.drawing-from { margin-top: 8px; }
+.drawing-stopped { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 6px 0; }
+.drawing-stopped p { margin: 0; color: var(--ink-2); }
+
+/* A copy of the answer takes the text version and not the picture's words. */
+.diagram, .graph, .graph-key { user-select: none; }
+
+/* The lines lie over the groups and under every word. */
+.diagram { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 18px; margin-top: 8px; text-align: center; font-size: var(--text-sm); line-height: 1.35; }
+.diagram-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 18px 14px; min-width: 0; }
+.diagram-item, .diagram-group { box-sizing: border-box; min-width: 0; max-width: 100%; border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.diagram-item { position: relative; z-index: 2; padding: 6px 10px; background: var(--bg); }
+.diagram-group { display: flex; flex-direction: column; gap: 14px; padding: 6px 10px 12px; background: color-mix(in srgb, var(--ink) 5%, var(--bg)); }
+.diagram-group .diagram-group { background: color-mix(in srgb, var(--ink) 10%, var(--bg)); }
+.diagram-group .diagram-group .diagram-group { background: color-mix(in srgb, var(--ink) 15%, var(--bg)); }
+.diagram-name { position: relative; z-index: 2; align-self: flex-start; padding: 0 2px; border-radius: var(--radius-sm); background: inherit; font-weight: 600; text-align: start; }
+.diagram-label { position: relative; z-index: 2; min-width: 0; max-width: 100%; padding: 0 4px; border-radius: var(--radius-sm); background: var(--bg); color: var(--ink-2); font-size: var(--text-xs); }
+.diagram-pass { align-self: stretch; width: 4px; }
+.diagram-lines { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.diagram-lines path { fill: none; stroke: var(--curve-0); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.graph { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; margin-top: 8px; font-size: var(--text-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.graph-up { grid-column: 1 / -1; padding-bottom: 12px; }
+.graph-ticks { display: grid; text-align: right; }
+/* All in one cell, which is as wide as the widest. */
+.graph-ticks > span { position: relative; grid-area: 1 / 1; height: 0; top: var(--at); line-height: 0; white-space: nowrap; }
+.graph-plot { position: relative; height: 180px; border-left: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
+.graph-plot > svg { display: block; width: 100%; height: 100%; overflow: hidden; }
+.graph path { vector-effect: non-scaling-stroke; }
+.graph-grid { stroke: var(--line); stroke-width: 1; }
+.graph-grid.zero { stroke: var(--line-strong); }
+.graph-curve { fill: none; stroke: var(--curve-0); stroke-width: 2.5; stroke-linejoin: round; }
+.graph-curve[data-curve="1"] { stroke: var(--curve-1); stroke-dasharray: 8 4; }
+.graph-curve[data-curve="2"] { stroke: var(--curve-2); stroke-dasharray: 2 4; }
+.graph-curve[data-curve="3"] { stroke: var(--curve-3); stroke-dasharray: 10 3 2 3; }
+.graph-at { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line-strong); }
+.graph-dot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; box-sizing: border-box; border: 2px solid var(--bg); border-radius: 50%; background: var(--curve-0); }
+.graph-dot[data-curve="1"] { background: var(--curve-1); }
+.graph-dot[data-curve="2"] { background: var(--curve-2); }
+.graph-dot[data-curve="3"] { background: var(--curve-3); }
+.graph-across { grid-column: 2; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto); gap: 8px; padding-top: 4px; text-align: center; }
+.ai-drawing .graph-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: var(--text-sm); }
+.graph-key li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.graph-key svg { flex: none; width: 24px; height: 8px; }
+.graph-key b { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.graph-slider { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; margin-top: 8px; }
+.graph-slider output { font-weight: 600; font-variant-numeric: tabular-nums; }
+.graph-slider input { grid-column: 1 / -1; width: 100%; height: 28px; margin: 0; }
+.graph-steps { display: flex; align-items: center; gap: 4px; }
+.graph-steps output { min-width: 5em; text-align: center; }
+
+.quiz { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.quiz-count { font-size: var(--text-xs); color: var(--ink-3); }
+.quiz-question { font-weight: 600; }
+.quiz :is(.quiz-question, .quiz-result):focus { outline: none; }
+.quiz-answers { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
+.quiz-answers > .quiz-answer { justify-content: space-between; height: auto; min-height: 36px; padding: 7px 12px; white-space: normal; text-align: start; }
+.quiz-answers > .quiz-answer:disabled { color: var(--ink); opacity: 1; }
+.quiz-answer > span:first-child { min-width: 0; }
+.quiz-answers > .quiz-answer[data-mark="right"] { border-color: var(--ok); background: var(--ok-bg); }
+.quiz-answers > .quiz-answer[data-mark="wrong"] { border-color: var(--danger); background: var(--danger-bg); }
+.quiz-typed { display: flex; align-self: stretch; align-items: end; gap: 8px; }
+.quiz-typed > :first-child { flex: 1; min-width: 0; }
+.quiz-why b { display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; }
+.quiz-why b[data-mark="right"] { color: var(--ok); }
+.quiz-why b[data-mark="wrong"] { color: var(--danger); }
+.quiz-result { font-size: var(--text-2xl); font-weight: 600; }
+.ai-drawing .quiz-wrong { margin: 0; padding: 0; list-style: none; }
+.quiz-end { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (pointer: coarse) {
+  .graph-slider input { height: 44px; }
+  .quiz-answers > .quiz-answer { min-height: 44px; }
+  .ai-drawing :is([data-variant], .quiz button, .drawing-stopped button) { min-height: 44px; }
+}
+:root[data-eink="on"] :is(.diagram-item, .diagram-group) { border-color: #000; background: #fff; }
+:root[data-eink="on"] .diagram-group { border-width: 2px; }
+:root[data-eink="on"] .graph-curve { stroke-width: 3; }
+:root[data-eink="on"] .quiz-answers > .quiz-answer[data-mark="right"] { border-width: 3px; }
+:root[data-eink="on"] .quiz-answers > .quiz-answer:disabled { border-color: #000; color: #000; opacity: 1; }

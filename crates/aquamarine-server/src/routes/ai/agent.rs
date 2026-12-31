@@ -56,7 +56,7 @@ use super::workspace::found::conversations;
 use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
-    actions, ask, changes_since, corrections, executor, existing_records, extension_tools,
+    actions, ask, changes_since, corrections, drawing, executor, existing_records, extension_tools,
     fixed_step, left_off, mail, meeting_notes, member_memory, member_rules, near_tasks, own_style,
     relied, same_section, servers, sign_in_offer, step, whats_new, workflow_draft, workspace,
 };
@@ -2024,6 +2024,16 @@ async fn prepare(
             tools.drafting_workflows();
         }
     }
+    // Only the app shows a drawing, and a run that a device drives keeps none.
+    if run.context.contains_key(IN_APP)
+        && !light
+        && !unattended
+        && run.workflow_id.is_none()
+        && !on_device
+        && !tools.for_caller_only()
+    {
+        tools.drawing();
+    }
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
     }
@@ -2300,6 +2310,20 @@ impl Calls<'_> {
                     blocks::keep(self.shown, block);
                 }
                 results.push(result(&call.id, told, refused));
+            } else if call.name == drawing::DRAW && self.tools.draws() {
+                let mut conn = pool.acquire().await?;
+                step::store(&mut conn, run.id, drawing::STEP).await;
+                let saved = relied::saved(&mut conn, run.user_id, run.conversation_id).await?;
+                let tools = &self.tools;
+                tools.relied().add(saved);
+                let may_cite = |id: &Uuid| tools.may_list("note", id);
+                let refused = &mut self.seen.draws_refused;
+                let part = drawing::part(&mut conn, ws, &call.input, refused, may_cite).await?;
+                let (told, error) = match part {
+                    Ok(part) => drawing::keep(self.shown, part),
+                    Err(why) => (why, true),
+                };
+                results.push(result(&call.id, told, error));
             } else if call.name == SUGGEST_ACTIONS {
                 let (block, told) = blocks::actions(&call.input);
                 if let Some(block) = block {
@@ -4270,6 +4294,12 @@ fn retold_text(runs: &[Earlier], answered: &[Answered]) -> String {
             if !params::blank(reply) {
                 lines.push(format!("You: {}", quoted(reply)));
             }
+            let drawn = run.blocks.as_array().into_iter().flatten();
+            let drawn = drawn.filter(|b| b["type"] == json!(drawing::BLOCK));
+            for text in drawn.map(drawing::text_of) {
+                let text = blocks::cut_at_word(&text, DRAWN_LIMIT);
+                lines.push(format!("[Drawn with this reply: {}]", quoted(&text)));
+            }
             lines.extend(sources_line(run, transcript, before));
         }
         // A link that the member pasted was part of a cleared prompt.
@@ -4341,6 +4371,8 @@ fn plain_name(name: &str) -> String {
     words.join(" ").chars().take(100).collect()
 }
 
+/// The most characters of a drawing's text version that `retold_text` gives.
+const DRAWN_LIMIT: usize = 3_000;
 /// The longest link that `shown_refs` gives.
 const SHOWN_LINK_LIMIT: usize = 300;
 /// The most characters that `shown_refs` gives for one reply.
@@ -4360,6 +4392,11 @@ fn shown_refs(blocks: &Value, with_links: bool) -> Vec<String> {
         }
         for note in list(&block["notes"]) {
             shown.extend(note["id"].as_str().map(|id| format!("note {id}")));
+        }
+        for part in list(&block["parts"]) {
+            for note in list(&part["notes"]) {
+                shown.extend(note["id"].as_str().map(|id| format!("note {id}")));
+            }
         }
         let mut links = list(&block["urls"]);
         links.push(block["url"].clone());
@@ -7186,6 +7223,8 @@ struct Seen {
     asks_for_reply: Option<String>,
     /// The call is a step of a workflow, which no model made or can make again.
     step: bool,
+    /// How many `draw` calls of each kind were refused.
+    draws_refused: HashMap<String, usize>,
     fetches: usize,
     /// A `web_fetch` answered a page's text.
     fetched: bool,
