@@ -22,6 +22,7 @@ use super::blocks::{
 };
 use super::browser::suggest::{self, SUGGEST_BROWSER_TASK};
 use super::catalog::Service;
+use super::endpoint::channel_tools;
 use super::extension_tools::{self, Declared};
 use super::history;
 use super::left_off;
@@ -1973,6 +1974,19 @@ impl Toolbox {
         {
             self.tools.push(from_workspace(tool));
         }
+    }
+
+    /// For a run of an agent in channels, after every other mode: the workspace's own
+    /// tools for notes, tasks, projects and tags, and those of the channels.
+    pub(super) fn in_channels(&mut self) {
+        let shared = ["notes_", "tasks_", "projects_", "tags_"];
+        self.tools.retain(|t| {
+            t.server.is_none()
+                && t.extension.is_none()
+                && shared.iter().any(|kind| t.name.starts_with(kind))
+        });
+        let tools = channel_tools::for_runs();
+        self.tools.extend(tools.into_iter().map(from_workspace));
     }
 
     /// Adds `web_fetch` for a capture run whose message holds links. It

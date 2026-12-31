@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::agent_access::call;
+use super::agents::{add_agent, agent_workflow};
+use super::ai::workflows_job;
+use super::interrupted_runs::{self, Holding};
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -68,6 +71,15 @@ pub const CASES: &[Case] = &[
         check_encrypted,
     ),
     case("channels/what-came-while-a-member-was-away", since_left),
+    case("channels/an-own-agent-leads-for-its-owner", own_leads),
+    case("channels/an-own-agent-starts-once", own_starts_once),
+    case("channels/an-own-agent-leaves-its-task", own_leaves),
+    case(
+        "channels/an-own-agent-knows-its-owners-answer",
+        own_answered,
+    ),
+    case("channels/an-own-agent-waits-at-a-limit", own_waits),
+    case("channels/own-agents-make-no-endless-work", own_ends),
 ];
 
 const CHANGES: &[&str] = &["read:tasks", "write:tasks"];
@@ -2201,4 +2213,446 @@ fn since_left(env: &Env) -> Outcome {
     // Still here, long after coming back.
     earlier("back_at")?;
     left(&[])
+}
+
+/// Scout, an own agent on Auto whose model is on `port`: its id and its workflow.
+fn scout(ws: &Workspace, port: u16) -> Result<(String, Uuid), String> {
+    let on = sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id);
+    ws.env.exec(on)?;
+    let url = format!("http://127.0.0.1:{port}/v1");
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": url, "model": "llama3" }),
+    )?;
+    let agent = add_agent(
+        ws,
+        json!({ "name": "Scout", "instructions": "The code is 4711." }),
+    )?;
+    let workflow = agent_workflow(ws, &agent)?;
+    level(ws, workflow, "auto")?;
+    Ok((agent, workflow))
+}
+
+fn level(ws: &Workspace, workflow: Uuid, level: &str) -> Outcome {
+    ws.patch(&format!("/workflows/{workflow}"), json!({ "level": level }))?
+        .ok()
+}
+
+/// Asks for `agent` as the orchestrator of `project`.
+fn choose_own(ws: &Workspace, project: &str, agent: &str) -> Result<Resp, String> {
+    let now = ws.get(&format!("/channels/{project}/people"))?;
+    let agent = json!({ "user_id": agent, "client": "Scout" });
+    let body = json!({ "agent": agent, "version": now.at("/orchestrator/version") });
+    ws.put(&format!("/channels/{project}/orchestrator"), body)
+}
+
+/// The runs of `workflow`: how many, and the newest one.
+fn runs(ws: &Workspace, workflow: Uuid) -> Result<(i64, Value), String> {
+    let count = sqlx::query_scalar("SELECT count(*) FROM ai_runs WHERE workflow_id = $1");
+    let newest = "SELECT COALESCE((SELECT jsonb_build_object('id', id, 'context', context, \
+         'prompt', prompt, 'status', status) FROM ai_runs WHERE workflow_id = $1 \
+         ORDER BY created_at DESC LIMIT 1), 'null')";
+    Ok((
+        ws.env.scalar(count.bind(workflow))?,
+        ws.env.scalar(sqlx::query_scalar(newest).bind(workflow))?,
+    ))
+}
+
+/// Ends the runs of `workflow`, long enough ago for the next one to start.
+fn over(ws: &Workspace, workflow: Uuid) -> Outcome {
+    ws.env.exec(
+        sqlx::query(
+            "UPDATE ai_runs SET status = 'done', created_at = created_at - interval '6 minutes' \
+             WHERE workflow_id = $1",
+        )
+        .bind(workflow),
+    )?;
+    Ok(())
+}
+
+/// Runs the job of each minute, and expects that `workflow` has `count` runs then.
+fn minute(ws: &Workspace, workflow: Uuid, count: i64) -> Result<Value, String> {
+    workflows_job(ws.env)?;
+    let (now, newest) = runs(ws, workflow)?;
+    if now == count {
+        return Ok(newest);
+    }
+    Err(format!("{now} runs, not {count}: {}", excerpt(&newest)))
+}
+
+/// Only the owner chooses their own agent, and only on Auto. Its run is marked as one
+/// that read outside text and has neither notes about its owner nor other services.
+/// An app that has its name isn't it.
+fn own_leads(env: &Env) -> Outcome {
+    let model = Holding::new(|_| None)?;
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let (agent, workflow) = scout(&ws, model.port)?;
+    let (_, mara, _, theirs) = env.identity("mara", Some("Mara"))?;
+    env.member(ws.account_id, mara.ok_or("no user")?, 0)?;
+    let account = ws.account();
+    let as_mara = |method: &str, path: &str, body: Value| {
+        let body = aquamarine_contract::Body::Json(&body);
+        env.call(method, path, Some(&theirs), Some(&account), body)
+    };
+    let chosen = json!({ "agent": { "user_id": agent, "client": "Scout" }, "version": 0 });
+    let lead = format!("/channels/{garden}/orchestrator");
+    as_mara("PUT", &lead, chosen)?.status(403)?;
+    level(&ws, workflow, "ask")?;
+    choose_own(&ws, &garden, &agent)?.refused(
+        422,
+        "This agent asks first. Only one on Auto can work in channels.",
+    )?;
+    level(&ws, workflow, "auto")?;
+    let path = format!("/channels/{garden}/messages");
+    ws.create(&path, json!({ "text": "@Scout before the choice" }))?;
+    choose_own(&ws, &garden, &agent)?.ok()?;
+    let same = app(env, ws.identity_id, "Scout")?;
+    let give = json!({ "action": "give", "channel": garden, "task": Uuid::new_v4(),
+        "agent": "Scout", "from": Uuid::new_v4(), "goal": "a", "settled": "a", "check": "a",
+        "stop": "a", "session": "a" });
+    let read = tool(
+        &ws,
+        &same,
+        "channel_read",
+        json!({ "channel": garden, "session": "a" }),
+    )?;
+    if !read["orchestrator"].is_null() {
+        return Err(format!("an app named Scout leads: {}", excerpt(&read)));
+    }
+    refused(&ws, &same, LEAD, give, "Nothing was given.")?;
+
+    // Nothing that others write starts it, nor what was said before the choice.
+    as_mara("POST", &path, json!({ "text": "@Scout from Mara" }))?.status(201)?;
+    let codex = app(env, ws.identity_id, "Codex")?;
+    tool(
+        &ws,
+        &codex,
+        "channel_post",
+        json!({ "channel": garden, "text": "@Scout from Codex" }),
+    )?;
+    ws.create(&path, json!({ "text": "Nobody is named" }))?;
+    minute(&ws, workflow, 0)?;
+    ws.create(&path, json!({ "text": "@Scout weed the garden" }))?;
+    let run = minute(&ws, workflow, 1)?;
+    let (context, prompt) = (&run["context"], run["prompt"].as_str().unwrap_or_default());
+    if context["untrusted_read"] != json!(true)
+        || context["fetches"] != json!(false)
+        || context["remote_servers"] != json!([])
+        || !context["limited_to"].is_array()
+    {
+        return Err(format!("the run started as {context}"));
+    }
+    if !prompt.contains("weed the garden") || prompt.contains("before the choice") {
+        return Err(format!("the run's prompt: {prompt}"));
+    }
+    model.holds("weed the garden", 1)?;
+    let offered = model.held_body("weed the garden")?;
+    for (name, there) in [
+        ("channel_post", true),
+        ("channel_orchestrate", true),
+        ("tasks_list", true),
+        ("channel_wait", false),
+        ("tasks_hand_off", false),
+        ("web_search", false),
+        ("events_list", false),
+        ("notes_publish", false),
+    ] {
+        if offered.contains(&format!("\"name\":\"{name}\"")) != there {
+            return Err(format!("{name} is offered: {}", !there));
+        }
+    }
+    Ok(())
+}
+
+/// What a run was started for starts no second one, whatever became of it, and what it
+/// left goes to the member. The limits of its workflow hold.
+fn own_starts_once(env: &Env) -> Outcome {
+    let model = Holding::new(|_| None)?;
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let (agent, workflow) = scout(&ws, model.port)?;
+    choose_own(&ws, &garden, &agent)?.ok()?;
+    let path = format!("/channels/{garden}/messages");
+    ws.create(&path, json!({ "text": "@Scout look" }))?;
+    minute(&ws, workflow, 1)?;
+    // One run at a time, and one for all that came meanwhile.
+    ws.create(&path, json!({ "text": "@Scout again" }))?;
+    ws.create(&path, json!({ "text": "@Scout and again" }))?;
+    minute(&ws, workflow, 1)?;
+    over(&ws, workflow)?;
+    minute(&ws, workflow, 2)?;
+    over(&ws, workflow)?;
+    minute(&ws, workflow, 2)?;
+    env.exec(
+        sqlx::query(
+            "WITH made AS MATERIALIZED (SELECT gen_random_uuid() AS id FROM generate_series(1, 22)) \
+             INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \
+             workflow_id, status, transcript, created_at, updated_at, started_by) \
+             SELECT made.id, r.user_id, r.account_id, '', '{}', made.id, r.workflow_id, 'done', \
+             '[]', now() AT TIME ZONE 'UTC' - interval '1 hour', now(), 'person' \
+             FROM made, ai_runs r WHERE r.id = \
+             (SELECT id FROM ai_runs WHERE workflow_id = $1 LIMIT 1)",
+        )
+        .bind(workflow),
+    )?;
+    ws.create(&path, json!({ "text": "@Scout at the limit" }))?;
+    minute(&ws, workflow, 24)?;
+    minute(&ws, workflow, 24)?;
+    let told: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM notifications WHERE user_id = $1 AND kind = 'workflow_limit'",
+        )
+        .bind(ws.user_id),
+    )?;
+    let people = ws.get(&format!("/channels/{garden}/people"))?;
+    people.same("/orchestrator/agent/why", json!("capped"))?;
+    if told != 1 {
+        return Err(format!("the owner was told {told} times of the limit"));
+    }
+    Ok(())
+}
+
+/// An own agent that was given a task and stops before it finished: the member has the
+/// work, once, and no token can close it. After it went back to the agent and that was
+/// deleted, the member has it again.
+fn own_leaves(env: &Env) -> Outcome {
+    let model = Holding::new(|_| None)?;
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let (agent, workflow) = scout(&ws, model.port)?;
+    let give = with(led.give(), json!({ "agent": "Scout" }));
+    // It could read notes for one that may not.
+    refused(&ws, &led.lead, LEAD, give.clone(), "Scout can")?;
+    // One signed in with Change may do as much.
+    let areas = [
+        "notes",
+        "tasks",
+        "projects",
+        "tags",
+        "routines",
+        "calendar",
+        "focus",
+        "notifications",
+        "extensions",
+    ];
+    let change = areas.map(|area| [format!("read:{area}"), format!("write:{area}")]);
+    env.exec(
+        sqlx::query("UPDATE sessions SET scopes = $2 WHERE token = $1")
+            .bind(token_digest(&led.lead))
+            .bind(change.concat()),
+    )?;
+    let given = tool(&ws, &led.lead, LEAD, give)?;
+    if given["to"] != json!("Scout") || given["listens"] != json!(true) {
+        return Err(format!("the brief answered {}", excerpt(&given)));
+    }
+    // It never used the channel before.
+    ws.create(
+        &format!("/channels/{}/messages", led.garden),
+        json!({ "text": "@Scout and the path", "thread": led.task }),
+    )?;
+    let run = minute(&ws, workflow, 1)?;
+    led.is(&ws, "working", "inbox")?;
+    let prompt = run["prompt"].as_str().unwrap_or_default();
+    if !prompt.contains("No weeds") || !prompt.contains("and the path") {
+        return Err(format!("the run's prompt: {prompt}"));
+    }
+    minute(&ws, workflow, 1)?;
+    led.is(&ws, "working", "inbox")?;
+    let id = run["id"].as_str().unwrap_or_default().to_string();
+    ws.post(&format!("/ai/runs/{id}/cancel"), json!({}))?.ok()?;
+    minute(&ws, workflow, 1)?;
+    led.is(&ws, "yours", "inbox")?;
+    minute(&ws, workflow, 1)?;
+    let cards = ws.get("/channels/checks")?;
+    cards.same("/0/why", json!("stopped"))?;
+    cards.same("/0/agent", json!("Scout"))?;
+    let (close, account) = (format!("/tasks/{}/complete", led.task), ws.account());
+    let none = aquamarine_contract::Body::None;
+    env.call("POST", &close, Some(&led.lead), Some(&account), none)?
+        .status(422)?;
+    let (card, version) = led.card(&ws)?;
+    let back = json!({ "text": "Go on", "version": version, "request_id": "a" });
+    ws.post(&card, back)?.ok()?;
+    over(&ws, workflow)?;
+    minute(&ws, workflow, 2)?;
+    led.is(&ws, "working", "inbox")?;
+    ws.delete(&format!("/settings/agents/{agent}"))?
+        .status(204)?;
+    workflows_job(env)?;
+    led.is(&ws, "yours", "inbox")?;
+    ws.get("/channels/checks")?.same("/0/why", json!("stopped"))
+}
+
+/// While AI is off or the owner's runs of the day are used up, what they wrote waits:
+/// they are told once, and one run has all of it afterwards.
+fn own_waits(env: &Env) -> Outcome {
+    let model = Holding::new(|_| None)?;
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let (agent, workflow) = scout(&ws, model.port)?;
+    choose_own(&ws, &garden, &agent)?.ok()?;
+    let path = format!("/channels/{garden}/messages");
+    let told = || -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM notifications WHERE user_id = $1")
+                .bind(ws.user_id),
+        )
+    };
+    let ai = |on: bool| {
+        env.exec(
+            sqlx::query("UPDATE users SET ai_enabled = $2 WHERE id = $1")
+                .bind(ws.user_id)
+                .bind(on),
+        )
+    };
+    let most = |runs: i64| {
+        ws.patch(
+            "/me",
+            json!({ "preferences": { "workflow_daily_runs": runs } }),
+        )?
+        .ok()
+    };
+    ai(false)?;
+    ws.create(&path, json!({ "text": "@Scout the beds" }))?;
+    minute(&ws, workflow, 0)?;
+    minute(&ws, workflow, 0)?;
+    ai(true)?;
+    let first = minute(&ws, workflow, 1)?;
+    over(&ws, workflow)?;
+    most(1)?;
+    // Of today, also just after midnight.
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET created_at = now() AT TIME ZONE 'UTC' WHERE id = $1::uuid")
+            .bind(first["id"].as_str().unwrap_or_default().to_string()),
+    )?;
+    ws.create(&path, json!({ "text": "@Scout the path" }))?;
+    minute(&ws, workflow, 1)?;
+    minute(&ws, workflow, 1)?;
+    if told()? != 2 {
+        return Err(format!("the owner was told {} times", told()?));
+    }
+    most(9)?;
+    let second = minute(&ws, workflow, 2)?;
+    for (run, text) in [(first, "the beds"), (second, "the path")] {
+        if !run["prompt"].as_str().unwrap_or_default().contains(text) {
+            return Err(format!("the run's prompt: {}", run["prompt"]));
+        }
+    }
+    Ok(())
+}
+
+/// The answer to its question starts an own agent, which is told whether its owner or
+/// another member wrote it.
+fn own_answered(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let channel = garden.clone();
+    let model = Holding::new(move |body| {
+        let ask = json!({ "action": "ask", "channel": channel, "question": "Cut it?",
+            "reason": "It is old", "choices": ["Yes", "No"] });
+        Some(
+            match body.contains("cut the tree") && !body.contains("call_ask") {
+                true => interrupted_runs::call("call_ask", "channel_ask", ask),
+                false => interrupted_runs::DONE.into(),
+            },
+        )
+    })?;
+    let (agent, workflow) = scout(&ws, model.port)?;
+    choose_own(&ws, &garden, &agent)?.ok()?;
+    let (_, lee, _, theirs) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let account = ws.account();
+    let path = format!("/channels/{garden}/messages");
+    let mut count = 0;
+    for (token, owner) in [(&ws.token, true), (&theirs, false)] {
+        ws.create(&path, json!({ "text": "@Scout cut the tree" }))?;
+        count += 1;
+        let run = minute(&ws, workflow, count)?;
+        super::ai::finished(&ws, run["id"].as_str().unwrap_or_default())?;
+        let asked: Uuid = env.scalar(
+            sqlx::query_scalar(
+                "SELECT message_id FROM channel_questions WHERE account_id = $1 AND answer_id IS NULL",
+            )
+            .bind(ws.account_id),
+        )?;
+        let yes = json!({ "choice": 0, "version": 1, "request_id": "a" });
+        let body = aquamarine_contract::Body::Json(&yes);
+        let answer = format!("/channels/questions/{asked}/answer");
+        env.call("POST", &answer, Some(token), Some(&account), body)?
+            .ok()?;
+        over(&ws, workflow)?;
+        count += 1;
+        let run = minute(&ws, workflow, count)?;
+        let prompt = run["prompt"].as_str().unwrap_or_default();
+        if !prompt.contains(&format!("\"by_your_member\":{owner}")) {
+            return Err(format!("the run's prompt: {prompt}"));
+        }
+        super::ai::finished(&ws, run["id"].as_str().unwrap_or_default())?;
+        over(&ws, workflow)?;
+    }
+    Ok(())
+}
+
+/// An own agent that a question started makes a task, but gives it only once its owner
+/// wrote again.
+fn own_ends(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let (garden, task, from) = (led.garden.clone(), led.task.clone(), led.from.clone());
+    let made = std::sync::Mutex::new(String::new());
+    let model = Holding::new(move |body| {
+        const MADE: &str = "record's id is ";
+        let mut made = made.lock().unwrap();
+        if let Some(at) = body.find(MADE) {
+            *made = body[at + MADE.len()..].chars().take(36).collect();
+        }
+        let give = |id: &str, task: &str| {
+            let give = json!({ "action": "give", "channel": garden, "task": task, "agent": "Doer",
+                "from": from, "goal": "a", "settled": "a", "check": "a", "stop": "a" });
+            interrupted_runs::call(id, LEAD, give)
+        };
+        let new = json!({ "title": "Another", "project_id": garden });
+        Some(match body {
+            _ if body.contains("call_give") => interrupted_runs::DONE.into(),
+            _ if body.contains("@Scout start") => give("call_give", &task),
+            _ if body.contains("@Scout go on") || body.contains("call_make") => {
+                give("call_give", &made)
+            }
+            _ => interrupted_runs::call("call_make", "tasks_create", new),
+        })
+    })?;
+    let (agent, workflow) = scout(&ws, model.port)?;
+    choose_own(&ws, &led.garden, &agent)?.ok()?;
+    env.exec(
+        sqlx::query("UPDATE sessions SET account_id = $2 WHERE token = $1")
+            .bind(token_digest(&led.doer))
+            .bind(ws.account_id),
+    )?;
+    let path = format!("/channels/{}/messages", led.garden);
+    let run = |count: i64, briefs: i64| -> Outcome {
+        let run = minute(&ws, workflow, count)?;
+        super::ai::finished(&ws, run["id"].as_str().unwrap_or_default())?;
+        over(&ws, workflow)?;
+        let given: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM task_briefs WHERE account_id = $1")
+                .bind(ws.account_id),
+        )?;
+        match given == briefs {
+            true => Ok(()),
+            false => Err(format!(
+                "{given} tasks were given after {count} runs {}",
+                run["id"]
+            )),
+        }
+    };
+    ws.create(&path, json!({ "text": "@Scout start" }))?;
+    run(1, 1)?;
+    tool(&ws, &led.doer, "tasks_claim", led.claim())?;
+    let ask = json!({ "action": "ask", "channel": led.garden, "task": led.task, "session": "a",
+        "question": "Which?", "reason": "Two are there", "choices": ["Left", "Right"] });
+    tool(&ws, &led.doer, "channel_ask", ask)?;
+    run(2, 1)?;
+    ws.create(&path, json!({ "text": "@Scout go on" }))?;
+    run(3, 2)
 }

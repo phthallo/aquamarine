@@ -75,6 +75,15 @@ impl Holding {
         })
     }
 
+    /// The body of a request that holds `text` and was left unanswered.
+    pub(super) fn held_body(&self, text: &str) -> Result<String, String> {
+        let held = self.held.lock().unwrap();
+        let found = held.iter().find(|(_, body)| body.contains(text));
+        found
+            .map(|(_, body)| body.clone())
+            .ok_or_else(|| format!("no request holds {text:?}"))
+    }
+
     /// Answers the requests left unanswered that hold `text`.
     pub(super) fn release(&self, text: &str, json: &str) {
         let mut held = self.held.lock().unwrap();
@@ -270,7 +279,7 @@ fn proposes(body: &str) -> Option<String> {
     })
 }
 
-const DONE: &str = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"All done."}}]}"#;
+pub(super) const DONE: &str = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"All done."}}]}"#;
 
 fn turn(calls: Value) -> String {
     json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls",
@@ -278,7 +287,7 @@ fn turn(calls: Value) -> String {
     .to_string()
 }
 
-fn call(id: &str, name: &str, arguments: Value) -> String {
+pub(super) fn call(id: &str, name: &str, arguments: Value) -> String {
     turn(json!([{ "id": id, "type": "function",
         "function": { "name": name, "arguments": arguments.to_string() } }]))
 }

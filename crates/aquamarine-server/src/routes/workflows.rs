@@ -30,6 +30,7 @@ use super::ai::{
     DeviceContext, actions, agent, device_reach, fixed_step, meeting_notes, providers,
     require_ai_enabled, runs, whats_new,
 };
+use super::channels::own::{self, Wake};
 use super::client_ids;
 use super::extensions;
 use super::goal_keeper;
@@ -4013,6 +4014,8 @@ enum Trigger<'a> {
     /// The owner selected text in a note and asked the workflow's agent
     /// about it ([`ask_in_place`]).
     AskedInPlace(&'a InPlace),
+    /// Something waits in a channel for the workflow's agent ([`start_in_channel`]).
+    Channel(&'a Wake),
 }
 
 /// An outside client's ask to run a workflow.
@@ -4156,6 +4159,175 @@ pub(crate) async fn hand_off(
         Some(Started::Failed { .. }) => Err(format!("{name} could not start.")),
         None => Err(format!("{name} is off or paused.")),
     })
+}
+
+/// `ai_runs.started_by` of a run that something in a channel started. The gap and the
+/// daily limit count it; no loop does, as what agents write starts none.
+const CHANNEL: &str = "channel";
+
+/// Starts the agent's workflow `workflow` for what waits for it in channels, in the
+/// caller's transaction, which has noted what the run was given. `None` and
+/// `AlreadyRunning` start nothing.
+pub(crate) async fn start_in_channel(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    now: NaiveDateTime,
+    wake: &Wake,
+) -> Result<Option<Started>, ApiError> {
+    let trigger = Trigger::Channel(wake);
+    begin(conn, workflow, now, trigger, FromDevice::Nothing).await
+}
+
+/// Whether the limits of a workflow let a channel start a run now.
+#[derive(PartialEq)]
+pub(crate) enum Room {
+    Start,
+    /// A run started less than `MIN_GAP` ago.
+    Wait,
+    /// `MAX_PER_DAY` runs started in the last 24 hours.
+    Capped,
+}
+
+/// [`Room`] of `workflow`. What its owner wrote (`by_member`) doesn't wait for the
+/// gap, but the daily limit holds for it too.
+pub(crate) async fn room(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    now: NaiveDateTime,
+    by_member: bool,
+) -> Result<Room, sqlx::Error> {
+    let starts = started(conn, workflow, now).await?;
+    Ok(match limit_of(now, &starts, Budget::Full) {
+        Limit::Start => Room::Start,
+        Limit::Wait if by_member => Room::Start,
+        Limit::Wait => Room::Wait,
+        Limit::Capped => Room::Capped,
+    })
+}
+
+/// Tells the owner of `workflow` `why` nothing starts it, as [`held_back`] has it: of
+/// the daily limit once in 24 hours, of the others once until it ran again. Not that
+/// they paused all.
+pub(crate) async fn tell_held(
+    pool: &PgPool,
+    workflow: Uuid,
+    now: NaiveDateTime,
+    why: &str,
+) -> Result<(), ApiError> {
+    let error = match why {
+        "capped" => return tell_capped(pool, workflow, now).await,
+        "runs" => RUN_CAP,
+        "tokens" => TOKEN_CAP,
+        "ai_off" => AI_OFF,
+        "no_model" => NO_MODEL,
+        _ => return Ok(()),
+    };
+    let mut tx = pool.begin().await?;
+    let (account, user, name): (Uuid, Uuid, String) =
+        sqlx::query_as("SELECT account_id, user_id, name FROM workflows WHERE id = $1")
+            .bind(workflow)
+            .fetch_one(&mut *tx)
+            .await?;
+    let path = path(account, workflow);
+    let told: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM notifications WHERE user_id = $1 AND account_id = $2 \
+         AND path = $3 AND body = $4 AND created_at > COALESCE((SELECT max(created_at) \
+           FROM ai_runs WHERE workflow_id = $5), '-infinity'))",
+    )
+    .bind(user)
+    .bind(account)
+    .bind(&path)
+    .bind(error)
+    .bind(workflow)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !told {
+        let title = format!("{name} didn't run");
+        let notice = ForMember {
+            account,
+            user,
+            kind: "workflow_failed",
+            title: &title,
+            body: Some(error),
+            path: &path,
+        };
+        notifications::notify_member(&mut tx, notice).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+async fn tell_capped(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    let found: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT account_id, user_id, name FROM workflows WHERE id = $1 \
+         AND (limit_notified_at IS NULL OR limit_notified_at <= $2) FOR UPDATE",
+    )
+    .bind(workflow)
+    .bind(now - TimeDelta::days(1))
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((account, user, name)) = found {
+        notify_capped(&mut tx, workflow, account, user, &name, now, Budget::Full).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+/// Why the enabled workflow `workflow` of an agent starts nothing now, if so: 'paused'
+/// (all background work), 'ai_off', 'no_model', 'capped' (`MAX_PER_DAY`), 'runs' (the
+/// member's daily limit) or 'tokens' (their monthly one).
+pub(crate) async fn held_back(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    now: NaiveDateTime,
+) -> Result<Option<&'static str>, ApiError> {
+    type Row = (Uuid, Uuid, Value, bool, bool, bool);
+    let (account, user, preferences, paused, ai, own_model): Row = sqlx::query_as(&format!(
+        "SELECT w.account_id, w.user_id, a.preferences, {PAUSED_ALL}, u.ai_enabled, \
+         EXISTS (SELECT 1 FROM users g JOIN ai_providers p ON p.id = g.ai_provider_id \
+           AND p.user_id = w.user_id WHERE g.id = w.agent_id) \
+         FROM workflows w JOIN accounts a ON a.id = w.account_id JOIN users u ON u.id = w.user_id \
+         WHERE w.id = $1"
+    ))
+    .bind(workflow)
+    .fetch_one(&mut *conn)
+    .await?;
+    let zone = time::zone_of(&preferences);
+    Ok(if paused {
+        Some("paused")
+    } else if !ai {
+        Some("ai_off")
+    } else if !own_model && providers::chosen(conn, user).await?.is_none() {
+        Some("no_model")
+    } else if room(conn, workflow, now, true).await? == Room::Capped {
+        Some("capped")
+    } else if over_token_cap(conn, account, user, now, zone, 0).await? {
+        Some("tokens")
+    } else if over_daily_runs(conn, account, user, now, zone, 0).await? {
+        Some("runs")
+    } else {
+        None
+    })
+}
+
+/// When the runs of `workflow` that a call, a change or a channel started in the last day
+/// began, each with whether it counts against the limited budget.
+async fn started(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    now: NaiveDateTime,
+) -> Result<Vec<(NaiveDateTime, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT created_at, context->>'budget' IS NOT DISTINCT FROM 'limited' FROM ai_runs \
+         WHERE workflow_id = $1 AND started_by IS NOT NULL AND created_at > $2 \
+         UNION ALL SELECT started_at, limited FROM workflow_empty_starts \
+         WHERE workflow_id = $1 AND started_at > $2",
+    )
+    .bind(workflow)
+    .bind(now - TimeDelta::days(1))
+    .fetch_all(conn)
+    .await
 }
 
 /// Whether a row `w` of `workflows` is one a selection can be asked of: an
@@ -4395,6 +4567,7 @@ async fn begin(
             | Trigger::Changed
             | Trigger::Reached(_)
             | Trigger::Presence(_)
+            | Trigger::Channel(_)
             | Trigger::HandedOff(_) => Ok(None),
             Trigger::Asked(_)
             | Trigger::Requested(_)
@@ -4422,7 +4595,11 @@ async fn begin(
                 read_from_now(conn, workflow_id).await?;
                 return Ok(None);
             }
-            Trigger::Reached(_) | Trigger::Presence(_) | Trigger::HandedOff(_) => {
+            // What waits in a channel stays unheard, and starts one run then.
+            Trigger::Reached(_)
+            | Trigger::Presence(_)
+            | Trigger::HandedOff(_)
+            | Trigger::Channel(_) => {
                 return Ok(None);
             }
             Trigger::Asked(_)
@@ -4462,6 +4639,7 @@ async fn begin(
             Trigger::Changed
             | Trigger::Reached(_)
             | Trigger::Presence(_)
+            | Trigger::Channel(_)
             | Trigger::HandedOff(_) => Ok(None),
             Trigger::Asked(_)
             | Trigger::Requested(_)
@@ -4547,7 +4725,9 @@ async fn begin(
         Trigger::Presence(_) if held || !row.try_get::<bool, _>("enabled")? => {
             return Ok(None);
         }
-        Trigger::HandedOff(_) if held || !row.try_get::<bool, _>("enabled")? => {
+        Trigger::HandedOff(_) | Trigger::Channel(_)
+            if held || !row.try_get::<bool, _>("enabled")? =>
+        {
             return Ok(None);
         }
         _ => None,
@@ -4646,16 +4826,7 @@ async fn begin(
     // start and "Run now" have no limit. A run that found nothing new counts
     // too, also once it is deleted.
     let starts: Vec<(NaiveDateTime, bool)> = if call.is_some() || watched.is_some() {
-        sqlx::query_as(
-            "SELECT created_at, context->>'budget' IS NOT DISTINCT FROM 'limited' FROM ai_runs \
-             WHERE workflow_id = $1 AND started_by IS NOT NULL AND created_at > $2 \
-             UNION ALL SELECT started_at, limited FROM workflow_empty_starts \
-             WHERE workflow_id = $1 AND started_at > $2",
-        )
-        .bind(workflow_id)
-        .bind(now - TimeDelta::days(1))
-        .fetch_all(&mut *conn)
-        .await?
+        started(conn, workflow_id, now).await?
     } else {
         Vec::new()
     };
@@ -4751,10 +4922,17 @@ async fn begin(
         };
         reach = batch.reach;
     }
+    if let Trigger::Channel(wake) = trigger {
+        // Asked before, without the workflow's lock.
+        if room(conn, workflow_id, now, wake.by_member).await? != Room::Start {
+            return Ok(None);
+        }
+        started_by = Some((CHANNEL.to_string(), false));
+    }
     // The Goal keeper looks only at the goals that changed since its last
     // check. With none, the run ends here, before any model is asked.
     let goals = match trigger {
-        Trigger::HandedOff(_) | Trigger::AskedInPlace(_) => None,
+        Trigger::HandedOff(_) | Trigger::AskedInPlace(_) | Trigger::Channel(_) => None,
         _ if goal_keeper::checks(conn, workflow_id).await? => {
             let look = goal_keeper::look(conn, (account, user), zone, now, tried).await?;
             if look.is_none() {
@@ -4819,6 +4997,12 @@ async fn begin(
         // Each AI step is told its own instructions after this when it runs
         // (`agent::perform`); the prompt keeps what started the run.
         (None, Some(_)) => extra_prompt.clone().unwrap_or_default(),
+        // Without the agent's memory note, and the instructions for tasks that are
+        // assigned to it: what it writes is for everybody in the channel.
+        (None, None) if let Trigger::Channel(wake) = trigger => {
+            let agent = agent.as_ref().map(|a| a.introduction());
+            format!("{}\n\n{}", agent.unwrap_or_default(), wake.prompt)
+        }
         (None, None) => {
             let instructions = row
                 .try_get::<Option<String>, _>("instructions")?
@@ -4919,6 +5103,19 @@ async fn begin(
             (context.as_object_mut(), &handoff.outside)
         {
             context.extend(outside.clone());
+        }
+    }
+    // It reads what other members and agents wrote, so from its start it counts as a
+    // run that read outside text, and it reaches nothing that is only its owner's.
+    if let Trigger::Channel(wake) = trigger {
+        context["channel"] = json!({ "agent": wake.agent, "by_member": wake.by_member });
+        context["limited_to"] = json!(own::REACH);
+        context["fetches"] = json!(false);
+        context["remote_servers"] = json!([]);
+        if let (Some(context), Value::Object(outside)) =
+            (context.as_object_mut(), agent::read_elsewhere())
+        {
+            context.extend(outside);
         }
     }
     // Whatever the workflow's level, an ask's changes wait beside the selection
@@ -5062,7 +5259,10 @@ async fn begin(
     // What a run that a tag of this one starts may reach (`unhandled`), as it
     // is now: also a fixed step's limit, which `limited_to` leaves out.
     let sent = call.filter(|call| call.input.is_some());
+    let in_channel: Option<Vec<String>> = matches!(trigger, Trigger::Channel(_))
+        .then(|| own::REACH.iter().map(|scope| scope.to_string()).collect());
     let limits = scopes.as_ref().or(sent.map(|call| &call.scopes));
+    let limits = limits.or(in_channel.as_ref());
     let own: Option<Vec<String>> = row.try_get("held_scopes")?;
     if let Some(held) = match (limits, &own) {
         (Some(limits), Some(own)) => Some(crate::auth::common(limits, own)),
@@ -5211,12 +5411,8 @@ async fn begin(
     let provider = match (ai_enabled, chosen, model_free) {
         (None, _, _) => Err("The workflow's owner is no longer a member of this workspace."),
         (Some(_), _, true) => Ok(None),
-        (Some(false), _, false) => {
-            Err("The workflow's owner has AI turned off. Turn on Use AI in Settings > Behaviour.")
-        }
-        (Some(true), None, false) => {
-            Err("The workflow's owner has no AI model. Add one in Settings > Models and tools.")
-        }
+        (Some(false), _, false) => Err(AI_OFF),
+        (Some(true), None, false) => Err(NO_MODEL),
         (Some(true), Some(provider), false) => Ok(Some(provider)),
     };
     let capped = !model_free && over_token_cap(conn, account, user, now, zone, 0).await?;
@@ -5341,6 +5537,9 @@ pub(crate) async fn run_due(pool: &PgPool, args: &Value) -> Result<(), Failure> 
     }
     if let Err(error) = super::channels::checks::hand_over_due(pool).await {
         tracing::error!(%error, "finished work could not go on from its checker to the member");
+    }
+    if let Err(error) = own::wake_due(pool).await {
+        tracing::error!(%error, "agents could not be started for their channels");
     }
     count_lost_retries(pool).await?;
     let now = time::now();
@@ -6704,6 +6903,11 @@ pub(crate) const TOKEN_CAP: &str = "This month's AI token limit for workflows is
 /// which, like [`TOKEN_CAP`], pauses nothing.
 pub(crate) const RUN_CAP: &str = "Today's limit of workflow runs that use AI is used up. \
     Raise it in Settings > Models and tools, or wait for tomorrow.";
+
+const AI_OFF: &str =
+    "The workflow's owner has AI turned off. Turn on Use AI in Settings > Behaviour.";
+const NO_MODEL: &str =
+    "The workflow's owner has no AI model. Add one in Settings > Models and tools.";
 
 /// One of the member's limits (`workflow_token_cap`,
 /// `workflow_daily_runs`), 0 when off or the member has left.
