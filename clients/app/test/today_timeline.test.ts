@@ -36,13 +36,25 @@ describe("today timeline", () => {
     expect(t.left.map((x) => x.id)).toEqual(["a", "b"]);
   });
 
-  it("makes the running scheduled task Now, else the earliest missed one", () => {
+  it("makes the running scheduled task Now, else the newest missed one", () => {
     const missed = task("missed", { scheduled_at: iso(8) });
     const running = task("running", { scheduled_at: iso(9), duration_minutes: 60 });
     const nowRow = (input: Partial<TimelineInput>) => shape(timeline({ now: at(9, 30), ...input })).filter((r) => r.startsWith("now"));
     expect(nowRow({ scheduled: [missed, running] })).toEqual(["now running"]);
     expect(nowRow({ scheduled: [missed] })).toEqual(["now missed"]);
     expect(nowRow({ scheduled: [missed, running], skipped: new Set(["running"]) })).toEqual(["now missed"]);
+  });
+
+  // After days away a task without a day led, and a missed call was only "Overdue".
+  it("leads with the newest task missed on an earlier day before a task with no day, not before one due today", () => {
+    const missed = (id: string, days: number) => task(id, { scheduled_at: new Date(2026, 10, 3 - days, 15).toISOString(), due_on: "2026-10-01", duration_minutes: 480 });
+    const late = [missed("old", 90), missed("newest", 2), missed("older", 5), task("untimed", { due_on: "2026-11-02", priority: 3 })];
+    const leads = (input: Partial<TimelineInput>) => timeline({ now: at(10), late, ...input }).rows.find((r) => r.kind === "now")?.task.id;
+    expect(leads({ unscheduled: [task("someday")] })).toBe("newest");
+    expect(leads({ unscheduled: [task("someday"), task("today", { due_on: "2026-11-03" })] })).toBe("today");
+    expect(leads({ unscheduled: [task("someday")], skipped: new Set(["newest", "older", "old"]) })).toBe("someday");
+    expect(leads({ events: [event("call", 9, 11)] })).toBeUndefined();
+    expect(leads({ now: at(18) })).toBeUndefined();
   });
 
   it("draws a scheduled task with an end time and no length for as long as the calendar does", () => {

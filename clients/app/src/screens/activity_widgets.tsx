@@ -3,6 +3,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Index, Sho
 import { useStore } from "../solid";
 import { fetchActivity, type Receipt } from "../activity";
 import { countLabel, needsCount, setCardToShow, setTodayTab, waitingCards } from "../needs";
+import { overdueWords } from "../views/slipped";
 import { needRows } from "../needs_rows";
 import { rowsThatFit, useBox } from "~/ui/responsive";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
@@ -65,7 +66,7 @@ export function NeedsWidget(props: WidgetProps) {
   return (
     <WidgetBody ref={setRoot} class="needs-widget">
       <OpenButton head={props.head} label="Open Needs you" onOpen={open} />
-      <Show when={n()} fallback={<WidgetEmpty text="Nothing needs you" />}>
+      <Show when={n()} fallback={<WidgetEmpty text={overdueWords(store()) ?? "Nothing needs you"} />}>
         <button type="button" class="needs-widget-count" onClick={open}>{countLabel(n())} need{n() === 1 ? "s" : ""} you</button>
         <ul class="needs-widget-list" ref={list}>
           <Index each={lines().slice(0, shown())}>{(line) => (

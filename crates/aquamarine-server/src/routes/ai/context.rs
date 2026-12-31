@@ -223,10 +223,16 @@ impl Slot {
 }
 
 /// The Now task, as Today's timeline picks it without a task picked on a
-/// device: the scheduled task running now, else the earliest whose time has
-/// passed, else the most urgent unscheduled one (due soonest, then higher
-/// priority, then the oldest).
-fn pick_now(scheduled: &[Slot], unscheduled: &[Slot], now: NaiveDateTime) -> Option<Uuid> {
+/// device: the scheduled task running now, else the newest whose time has
+/// passed today, else one due `date` without a time, else the newest whose
+/// time passed on an earlier day, else any other. Those without a time go by
+/// urgency: due soonest, then higher priority, then the oldest.
+fn pick_now(
+    scheduled: &[Slot],
+    loose: &[Slot],
+    now: NaiveDateTime,
+    date: NaiveDate,
+) -> Option<Uuid> {
     let running = scheduled
         .iter()
         .find(|s| s.start.is_some_and(|a| a <= now) && s.end.is_some_and(|e| e > now));
@@ -234,18 +240,28 @@ fn pick_now(scheduled: &[Slot], unscheduled: &[Slot], now: NaiveDateTime) -> Opt
         scheduled
             .iter()
             .filter(|s| s.start.is_some_and(|a| a <= now))
-            .min_by_key(|s| s.start)
+            .max_by_key(|s| s.start)
     };
-    let urgent = || {
-        unscheduled.iter().min_by(|a, b| {
-            let due = |s: &Slot| s.due.unwrap_or(NaiveDate::MAX);
-            due(a)
-                .cmp(&due(b))
-                .then(b.priority.cmp(&a.priority))
-                .then(a.created.cmp(&b.created))
-        })
+    let due_today = |s: &&Slot| s.start.is_none() && s.due == Some(date);
+    let missed = || {
+        loose
+            .iter()
+            .filter(|s| s.start.is_some())
+            .max_by_key(|s| s.start)
     };
-    running.or_else(passed).or_else(urgent).map(|s| s.id)
+    let urgency = |a: &&Slot, b: &&Slot| {
+        let due = |s: &Slot| s.due.unwrap_or(NaiveDate::MAX);
+        due(a)
+            .cmp(&due(b))
+            .then(b.priority.cmp(&a.priority))
+            .then(a.created.cmp(&b.created))
+    };
+    running
+        .or_else(passed)
+        .or_else(|| loose.iter().filter(due_today).min_by(urgency))
+        .or_else(missed)
+        .or_else(|| loose.iter().min_by(urgency))
+        .map(|s| s.id)
 }
 
 /// Today's Now task and the next items after it: scheduled tasks and timed
@@ -265,7 +281,7 @@ async fn today(
         let unscheduled: Vec<Stored> = day.due.into_iter().chain(day.overdue).collect();
         let slots: Vec<Slot> = open.iter().map(|t| Slot::of(t, ws)).collect();
         let loose: Vec<Slot> = unscheduled.iter().map(|t| Slot::of(t, ws)).collect();
-        let picked = pick_now(&slots, &loose, now);
+        let picked = pick_now(&slots, &loose, now, date);
         let all: Vec<Stored> = open.into_iter().chain(unscheduled).collect();
         let shown = tasks::serialize(conn, ws, &all).await?;
         let mut now_task = None;
@@ -391,31 +407,46 @@ mod tests {
 
     #[test]
     fn picks_now_as_the_timeline_does() {
+        let day = at(0, 0).date();
         let early = slot(Some((9, 0)), 30);
         let running = slot(Some((10, 0)), 60);
         let later = slot(Some((15, 0)), 30);
         let scheduled = [early, running, later];
         assert_eq!(
-            pick_now(&scheduled, &[], at(10, 30)),
+            pick_now(&scheduled, &[], at(10, 30), day),
             Some(scheduled[1].id),
             "the task running now"
         );
         assert_eq!(
-            pick_now(&scheduled, &[], at(11, 30)),
-            Some(scheduled[0].id),
-            "else the earliest whose time passed"
+            pick_now(&scheduled, &[], at(11, 30), day),
+            Some(scheduled[1].id),
+            "else the newest whose time passed"
         );
         let mut due = slot(None, 0);
-        due.due = NaiveDate::from_ymd_opt(2026, 12, 21);
+        due.due = Some(day);
         let mut urgent = slot(None, 0);
         urgent.due = due.due;
         urgent.priority = 3;
         let loose = [slot(None, 0), due, urgent];
         assert_eq!(
-            pick_now(&scheduled[2..], &loose, at(11, 30)),
+            pick_now(&scheduled[2..], &loose, at(11, 30), day),
             Some(loose[2].id),
             "else due soonest, then higher priority"
         );
-        assert_eq!(pick_now(&[], &[], at(11, 30)), None);
+        let ago = |days, hour| {
+            let mut missed = slot(Some((hour, 0)), 30);
+            missed.start = missed.start.map(|s| s - chrono::TimeDelta::days(days));
+            missed.due = missed.start.map(|s| s.date());
+            missed
+        };
+        let mut overdue = slot(None, 0);
+        overdue.due = day.pred_opt();
+        let away = [overdue, ago(90, 9), ago(3, 15)];
+        assert_eq!(
+            pick_now(&[], &away, at(11, 30), day),
+            Some(away[2].id),
+            "else the newest missed on an earlier day"
+        );
+        assert_eq!(pick_now(&[], &[], at(11, 30), day), None);
     }
 }

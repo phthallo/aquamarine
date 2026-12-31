@@ -43,7 +43,7 @@ import { buildTimeline, endOfWeek, minutesOf as lengthOf, questions, roomIn, sta
 import { nearestDuration } from "../task_choices";
 import { isTyping, overlayOpen } from "../keys";
 import { fetchBestHours, type BestHours } from "../best_hours";
-import { slippedTasks } from "../views/slipped";
+import { countTasks, lateCount, overdueNow, overdueText, slippedTasks } from "../views/slipped";
 import { SourceLine, WithReply } from "~/ui/source-line";
 
 export const HOUR = 3_600_000;
@@ -238,7 +238,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
     <>
       <header class="tl-head">
         <h1 ref={title1} tabindex="-1" classList={{ "repeats-bar": isToday() }}>{title()}</h1><span class="sub">{fmtDate(localDay(date()))}</span>
-        <Show when={isToday() && store().today}>{(d) => <QuestionLink store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} restore={(id) => setDismissed(new Set([...dismissed()].filter((d) => d !== id)))} />}</Show>
+        <Show when={isToday() && store().today}><QuestionLink store={props.store} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} restore={(id) => setDismissed(new Set([...dismissed()].filter((d) => d !== id)))} /></Show>
         <div class="actions tl-head-menu">
           <OverflowMenu actions={props.actions(date(), isToday())} />
           <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" aria-label="Back to today" onClick={() => setOffset(0)}>Today</Button></Show>
@@ -310,7 +310,7 @@ function tookAsked(store: Store, today: () => string) {
 // The questions as a link beside the date: overdue tasks, finished tasks
 // to ask the time taken of, then one task with no date that has waited too
 // long, paged one at a time.
-function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: ReadonlySet<string>; dismiss: (id: string) => void; restore: (id: string) => void }) {
+function QuestionLink(props: { store: Store; dismissed: ReadonlySet<string>; dismiss: (id: string) => void; restore: (id: string) => void }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
   // The question shown, and its place, which the next one takes when it goes.
@@ -327,10 +327,7 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
     return tookTasks(dayTasks(store()), focus, instant(today(), 0, 0, tz).getTime(), asked.ids());
   });
   const zone = () => validTimezone(store().pref("timezone"));
-  // The server's list, less the tasks finished, moved, deleted, snoozed or
-  // given to someone else on this device since.
-  const overdue = createMemo(() => props.overdue.flatMap((t) => store().tasks.get(t.id) ?? [])
-    .filter((t) => !isClosed(t) && store().mine(t) && !isSnoozed(t) && t.due_on != null && t.due_on < today() && taskDay(t, zone())! < today()));
+  const overdue = createMemo(() => overdueNow(store()));
   const list = createMemo(() => questions(overdue(), unscheduledTasks(store(), today()), Date.now(), props.dismissed, took()));
   // The tasks that Replan plans again. Two or more are offered it as one,
   // above the questions.
@@ -393,12 +390,11 @@ function QuestionLink(props: { store: Store; overdue: Task[]; dismissed: Readonl
   const others = () => list().filter((q) => q.kind !== "overdue").length;
   // Replan leaves out tasks that wait on another one, and the questions leave
   // out blocks missed earlier today, which count only while Replan is offered.
-  const late = () => new Set([...(replan() ? slipped() : []), ...list().filter((q) => q.kind === "overdue").map((q) => q.task.id)]).size;
+  const late = () => lateCount(slipped(), list().flatMap((q) => (q.kind === "overdue" ? q.task : [])));
   const onlyTook = () => list().length > 0 && list().every((q) => q.kind === "took");
-  const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
   const words = () => {
-    if (late()) return `Overdue, ${tasks(late())}${others() ? ` and ${others()} to decide` : ""}`;
-    return `${onlyTook() ? "How long" : "To decide"}, ${tasks(others())}`;
+    if (late()) return `${overdueText(late())}${others() ? ` and ${others()} to decide` : ""}`;
+    return `${onlyTook() ? "How long" : "To decide"}, ${countTasks(others())}`;
   };
   function startReplan() {
     setOpen(false);
@@ -680,7 +676,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} band={bandOf().get(row)} running={row.at <= now() && rowEnd(row as Row) > now()} />}>
             <Match when={row.kind === "now" && nowRow()}>{(r) => {
               const end = () => r().at + r().minutes * 60_000;
-              // The earliest missed task takes the Now row when nothing runs.
+              // The newest missed task takes the Now row when nothing runs.
               const missed = () => end() <= now();
               const span = () => `${clock(r().at, tf(), tz())} to ${clock(end(), tf(), tz())}`;
               const label = () => missed() ? `Missed, ${span()}` : `Now, until ${clock(end(), tf(), tz())}`;
