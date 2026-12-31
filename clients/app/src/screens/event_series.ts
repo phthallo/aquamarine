@@ -4,7 +4,8 @@ import { attempt, undoNote } from "../notify";
 import { eventCopy, remakeSeries } from "../convert";
 import { occurrenceDate, parseRule, seriesDelete } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
-import { choose, confirm } from "./confirm";
+import { confirm } from "./confirm";
+import { choose } from "./choose";
 
 // Which occurrences of a repeating event a change applies to.
 export const ONE = ["one", "This event"] as const;
