@@ -37,3 +37,21 @@ export function slippedTasks(store: Store, now = Date.now()) {
   const mine = [...store.tasks.values()].filter((t) => store.mine(t));
   return overdueTasks(mine, today, now, tz, Number(store.pref("default_task_minutes")) || 30);
 }
+
+// The server's overdue tasks, less the ones finished, moved, deleted, snoozed
+// or given to someone else on this device since.
+export function overdueNow(s: Store) {
+  const today = s.today?.date ?? "";
+  const zone = validTimezone(s.pref("timezone"));
+  return (s.today?.overdue ?? []).flatMap((t) => s.tasks.get(t.id) ?? [])
+    .filter((t) => !isClosed(t) && s.mine(t) && !isSnoozed(t) && t.due_on != null && t.due_on < today && taskDay(t, zone)! < today);
+}
+// The tasks that Replan plans again count only while it is offered, from two.
+export const lateCount = (slipped: ReadonlySet<string>, asked: Task[]) => new Set([...(slipped.size >= 2 ? slipped : []), ...asked.map((t) => t.id)]).size;
+export const countTasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
+export const overdueText = (n: number) => `Overdue, ${countTasks(n)}`;
+// What the "Overdue" link counts, as its words, or nothing without one.
+export function overdueWords(s: Store) {
+  const n = lateCount(new Set(slippedTasks(s).map((t) => t.id)), overdueNow(s));
+  return n ? overdueText(n) : undefined;
+}
