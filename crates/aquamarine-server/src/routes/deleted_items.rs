@@ -4,7 +4,9 @@
 //! export, feed, sync or tool reads the table.
 use std::collections::HashSet;
 
+use axum::Json;
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use chrono::NaiveDateTime;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -114,14 +116,15 @@ pub(crate) async fn keep(
 
 /// Brings the deleted task or event `id` back under its id, with all that
 /// [`keep`] kept, for `extension` only what it made. What it named and is gone
-/// by now is left out. One that is back already is left as it is.
+/// by now is left out, and answered by field name. One that is back already is
+/// left as it is.
 pub(crate) async fn restore(
     conn: &mut PgConnection,
     changes: &mut Changes,
     record_type: &'static str,
     id: &str,
     extension: Option<&str>,
-) -> Result<(), ApiError> {
+) -> Result<LeftOut, ApiError> {
     let account = changes.account();
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     // Before the row, as a move to a new key takes them.
@@ -152,7 +155,7 @@ pub(crate) async fn restore(
         .fetch_one(&mut *conn)
         .await?;
         return if back {
-            Ok(())
+            Ok(LeftOut::default())
         } else {
             Err(ApiError::new(
                 StatusCode::NOT_FOUND,
@@ -162,10 +165,38 @@ pub(crate) async fn restore(
     };
     let mut kept: Value =
         serde_json::from_str(&encryption::decrypt(&data)?).map_err(|_| ApiError::internal())?;
-    restore_tasks(conn, changes, id, &mut kept).await?;
-    restore_events(conn, changes, &mut kept).await?;
-    restore_attached(conn, changes, &mut kept).await?;
-    Ok(())
+    let mut left_out = LeftOut::default();
+    for part in ERASED {
+        left_out.note(part, kept["erased"][part] == true);
+    }
+    restore_tasks(conn, changes, id, &mut kept, &mut left_out).await?;
+    restore_events(conn, changes, &mut kept, &mut left_out).await?;
+    restore_attached(conn, changes, &mut kept, &mut left_out).await?;
+    Ok(left_out)
+}
+
+/// What [`forget_collection`] takes out of a kept task, noted in its `erased`.
+const ERASED: [&str; 2] = ["calendar_events", "handwriting"];
+
+/// The names of the fields that came back empty, or with less than they had.
+#[derive(Default)]
+pub(crate) struct LeftOut(Vec<&'static str>);
+
+impl LeftOut {
+    fn note(&mut self, field: &'static str, left: bool) {
+        if left && !self.0.contains(&field) {
+            self.0.push(field);
+        }
+    }
+
+    /// 204, or with something left out 200 and its names, for the app to tell.
+    pub(crate) fn answer(self) -> Response {
+        if self.0.is_empty() {
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            Json(json!({ "left_out": self.0 })).into_response()
+        }
+    }
 }
 
 fn rows(kept: &mut Value, part: &str) -> Vec<Value> {
@@ -207,13 +238,16 @@ async fn found(
     Ok(found.into_iter().collect())
 }
 
-/// Clears `field` of the rows where it names none of `there`.
-fn clear_gone(rows: &mut [Value], field: &str, there: &HashSet<Uuid>) {
+/// Clears `field` of the rows where it names none of `there`; whether it did.
+fn clear_gone(rows: &mut [Value], field: &str, there: &HashSet<Uuid>) -> bool {
+    let mut cleared = false;
     for row in rows {
         if !uuid(&row[field]).is_some_and(|id| there.contains(&id)) {
+            cleared |= !row[field].is_null();
             row[field] = Value::Null;
         }
     }
+    cleared
 }
 
 /// Inserts `rows` into `table` and answers the ids of those that weren't there.
@@ -288,6 +322,7 @@ async fn restore_tasks(
     changes: &mut Changes,
     root: Uuid,
     kept: &mut Value,
+    left_out: &mut LeftOut,
 ) -> Result<(), ApiError> {
     let account = changes.account();
     let mut tasks = rows(kept, "tasks");
@@ -307,12 +342,14 @@ async fn restore_tasks(
     };
     tasks::lock_with_parents(conn, account, locks).await?;
     // The app shows subtasks one level deep.
+    let had_parent = parent.is_some();
     let parent = match parent {
         Some(parent) if tasks.len() == 1 => {
             tasks::parent_after_undo(conn, account, root, parent).await?
         }
         _ => None,
     };
+    left_out.note("parent_id", had_parent && parent.is_none());
     let mut links = ids(&tasks, "blocked_by");
     links.extend(ids(&tasks, "spawned_from_id"));
     let live = "SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)";
@@ -325,15 +362,18 @@ async fn restore_tasks(
     let people = format!("{ASSIGNABLE} AND u.id = ANY($2)");
     let people = found(conn, account, &people, ids(&tasks, "assignee_id")).await?;
     clear_gone(&mut tasks, "spawned_from_id", &there);
-    clear_gone(&mut tasks, "page_id", &pages);
+    left_out.note("page_id", clear_gone(&mut tasks, "page_id", &pages));
     clear_gone(&mut tasks, "reply_action_id", &replies);
-    clear_gone(&mut tasks, "assignee_id", &people);
+    let unassigned = clear_gone(&mut tasks, "assignee_id", &people);
+    left_out.note("assignee_id", unassigned);
     for task in &mut tasks {
         if uuid(&task["id"]) == Some(root) {
             task["parent_id"] = json!(parent);
         }
         if let Some(project) = uuid(&task["project_id"]) {
-            task["project_id"] = json!(identity::project_for_task(conn, account, project).await?);
+            let project = identity::project_for_task(conn, account, project).await?;
+            left_out.note("project_id", project.is_none());
+            task["project_id"] = json!(project);
         }
         if let Some(blockers) = task["blocked_by"].as_array_mut() {
             blockers.retain(|id| uuid(id).is_some_and(|id| there.contains(&id)));
@@ -392,13 +432,14 @@ async fn restore_events(
     conn: &mut PgConnection,
     changes: &mut Changes,
     kept: &mut Value,
+    left_out: &mut LeftOut,
 ) -> Result<(), ApiError> {
     let account = changes.account();
     let mut events = rows(kept, "calendar_events");
     let own = ids(&events, "id");
     let live = "SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)";
     let tasks = found(conn, account, live, ids(&events, "task_id")).await?;
-    clear_gone(&mut events, "task_id", &tasks);
+    left_out.note("task", clear_gone(&mut events, "task_id", &tasks));
     // Not under a series where another event has the day by now.
     for event in &mut events {
         let Some(series) = uuid(&event["series_id"]).filter(|id| !own.contains(id)) else {
@@ -415,6 +456,7 @@ async fn restore_events(
         .fetch_one(&mut *conn)
         .await?;
         if !free {
+            left_out.note("series_id", true);
             event["series_id"] = Value::Null;
             event["original_date"] = Value::Null;
         }
@@ -431,12 +473,15 @@ async fn restore_attached(
     conn: &mut PgConnection,
     changes: &mut Changes,
     kept: &mut Value,
+    left_out: &mut LeftOut,
 ) -> Result<(), ApiError> {
     let account = changes.account();
     let mut taggings = rows(kept, "taggings");
     let tags = "SELECT id FROM tags WHERE account_id = $1 AND id = ANY($2)";
     let tags = found(conn, account, tags, ids(&taggings, "tag_id")).await?;
+    let had = taggings.len();
     taggings.retain(|g| uuid(&g["tag_id"]).is_some_and(|tag| tags.contains(&tag)));
+    left_out.note("tags", taggings.len() < had);
     insert(conn, account, "taggings", taggings).await?;
     let mut ink = rows(kept, "ink");
     let mut follow_ups = rows(kept, "follow_ups");
@@ -550,6 +595,11 @@ pub(crate) async fn forget_collection(
         };
         if ink.len() == had && events == 0 {
             continue;
+        }
+        for (part, gone) in ERASED.into_iter().zip([events > 0, ink.len() < had]) {
+            if gone {
+                kept["erased"][part] = json!(true);
+            }
         }
         kept["ink"] = Value::Array(ink);
         if events > 0

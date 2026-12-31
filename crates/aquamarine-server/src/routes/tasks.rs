@@ -10,6 +10,7 @@ use aquamarine_core::recurrence::Freq;
 use aquamarine_core::schedule;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{
@@ -2290,15 +2291,16 @@ async fn restore(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(ctx.account.id);
     let extension = ctx.session.token_extension_id();
-    deleted_items::restore(&mut tx, &mut changes, deleted_items::TASK, &id, extension).await?;
+    let left_out =
+        deleted_items::restore(&mut tx, &mut changes, deleted_items::TASK, &id, extension).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok(StatusCode::NO_CONTENT)
+    Ok(left_out.answer())
 }
 
 /// Whether an update with this `status` closes the task.

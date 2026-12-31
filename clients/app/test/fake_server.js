@@ -172,6 +172,8 @@ export function fakeServer(options = {}) {
     timeReportAsks: /** @type {{ from: string | null, to: string | null }[]} */ ([]),
     notifications: options.notifications || [],
     activity: options.activity || [],
+    // What a deleted record comes back without.
+    leftOut: /** @type {string[] | null} */ (null),
     // GET /presence/away: what waited while the member was away.
     away: options.away || { away_since: null, held: [], waiting_for_device: 0 },
     needs: options.needs || [],
@@ -1666,7 +1668,7 @@ export function fakeServer(options = {}) {
       }
       return json({ date: from, from, to, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced, realistic });
     }
-    if (/^\/(tasks|calendar_events)\/[^/]+\/restore$/.test(path)) return new Response(null, { status: 204 });
+    if (/^\/(tasks|calendar_events|collections)\/[^/]+\/restore$/.test(path)) return state.leftOut ? json({ left_out: state.leftOut }) : new Response(null, { status: 204 });
     const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|wont_do|reopen|pause|resume|unschedule)$/);
     if (taskAction) {
       const task = state.tasks.find((t) => t.id === taskAction[1]);

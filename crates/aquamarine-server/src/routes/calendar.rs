@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use aquamarine_core::recurrence::Freq;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta};
@@ -1249,16 +1250,17 @@ async fn restore(
     ctx: EventCtx,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(ctx.account.id);
     let extension = token_extension(&ctx);
     let extension = extension.as_deref();
-    deleted_items::restore(&mut tx, &mut changes, deleted_items::EVENT, &id, extension).await?;
+    let left_out =
+        deleted_items::restore(&mut tx, &mut changes, deleted_items::EVENT, &id, extension).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok(StatusCode::NO_CONTENT)
+    Ok(left_out.answer())
 }
 
 /// `account.calendar_events.create!(event_params)`, with the source and

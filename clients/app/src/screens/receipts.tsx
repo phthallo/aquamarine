@@ -7,6 +7,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt, deleteNote, notice, partly } from "../notify";
 import { noteTitle } from "../format";
+import { fieldWord } from "../field_labels";
 import { hostFor } from "../extensions/hosts";
 import { openRecord } from "./open_reference";
 import { named, single, sourceLine, undoPlan, verbLine, writerHue, writerLabel, type Receipt, type ReceiptItem } from "../activity";
@@ -58,20 +59,25 @@ export function writerName(store: Store, r: Receipt): string {
 
 const HELD: Record<string, "task" | "project" | "routine"> = { Task: "task", Project: "project", Routine: "routine" };
 
+const listed = new Intl.ListFormat("en-GB");
+
 // Takes a receipt back where that can work; answers the receipt as it
 // stands after, or null when nothing changed.
 export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | null> {
   const plan = undoPlan(r);
   if (!plan) return null;
   if (plan.kind === "restore") {
+    // The fields that came back without what they named, as it is gone too.
+    const left = new Set<string>();
     const back = await attempt(async () => {
-      for (const { record_type, record_id } of plan.items) {
-        await store.api.post(`/${record_type === "Task" ? "tasks" : "calendar_events"}/${record_id}/restore`);
+      for (const item of plan.items) {
+        const answer = await store.api.post<{ left_out?: string[] } | null>(`/${item.record_type === "Task" ? "tasks" : "calendar_events"}/${item.record_id}/restore`);
+        for (const field of answer?.left_out ?? []) left.add(fieldWord(field));
       }
       void store.sync();
     });
     if (!back) return null;
-    notice({ text: "Undone" });
+    notice({ text: left.size ? `Undone, except its ${listed.format(left)}` : "Undone" });
     const there = (i: ReceiptItem) => (i.action === "deleted" ? { ...i, present: true } : i);
     return { ...r, items: r.items.map(there), restore: plan.items.map(there) };
   }

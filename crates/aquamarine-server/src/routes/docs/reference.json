@@ -374,7 +374,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Brings a deleted task back under its id for 30 days, with its subtasks, tags and events. Answers 204, also when it is back already, and 404 once it is erased. An extension's own token brings back only its own tasks."
+          "description": "Brings a deleted task back under its id for 30 days, with its subtasks, tags and events. Answers 204, also when it is back already, 200 with `left_out`, the names of the fields that came back empty because what they named is gone, and 404 once it is erased. An extension's own token brings back only its own tasks."
         },
         {
           "verbs": [
@@ -1127,7 +1127,7 @@
           "scope": [
             "write:calendar"
           ],
-          "description": "Brings a deleted event back under its id for 30 days, and with a repeating one the events that replaced single occurrences. Answers 204, also when it is back already, and 404 once it is erased. Nothing is kept of an event from Google Calendar. An extension's own token brings back only its own events."
+          "description": "Brings a deleted event back under its id for 30 days, and with a repeating one the events that replaced single occurrences. Answers 204, also when it is back already, 200 with `left_out` as for a task, and 404 once it is erased. Nothing is kept of an event from Google Calendar. An extension's own token brings back only its own events."
         },
         {
           "verbs": [

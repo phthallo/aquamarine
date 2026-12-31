@@ -273,7 +273,7 @@ fn gone_meanwhile(env: &Env) -> Outcome {
     ws.delete(&format!("/tasks/{parent}"))?.status(204)?;
     ws.delete(&format!("/projects/{project}"))?.status(204)?;
     env.exec(sqlx::query("DELETE FROM tags WHERE account_id = $1").bind(ws.account_id))?;
-    restore(&ws, "tasks", &sub)?.status(204)?;
+    restore(&ws, "tasks", &sub)?.same("/left_out", json!(["parent_id", "project_id", "tags"]))?;
     let back = ws.get(&format!("/tasks/{sub}"))?;
     back.same("/title", json!("Dig"))?;
     back.same("/parent_id", Value::Null)?;
@@ -291,7 +291,7 @@ fn gone_meanwhile(env: &Env) -> Outcome {
     ws.delete(&format!("/calendar_events/{first}"))?
         .status(204)?;
     event(&ws, moved)?;
-    restore(&ws, "calendar_events", &first)?.status(204)?;
+    restore(&ws, "calendar_events", &first)?.same("/left_out", json!(["series_id"]))?;
     ws.get(&format!("/calendar_events/{first}"))?
         .same("/series_id", Value::Null)
 }
@@ -360,7 +360,7 @@ fn encrypted(env: &Env) -> Outcome {
     if kept(&ws)? != 1 {
         return Err("the task is no longer kept".into());
     }
-    restore(&ws, "tasks", &task)?.status(204)?;
+    restore(&ws, "tasks", &task)?.same("/left_out", json!(["calendar_events"]))?;
     let after = stored(&ws)?;
     if !after["events"].is_null() || after["ink"].as_array().map(Vec::len) != Some(1) {
         return Err(format!("came back as {after}"));
@@ -374,7 +374,7 @@ fn encrypted(env: &Env) -> Outcome {
     ink(&ws, "task", &task, "notes")?;
     ws.delete(&format!("/tasks/{task}"))?.status(204)?;
     encrypt_pages(env, &ws)?;
-    restore(&ws, "tasks", &task)?.status(204)?;
+    restore(&ws, "tasks", &task)?.same("/left_out", json!(["handwriting"]))?;
     let after = stored(&ws)?;
     if !after["ink"].is_null() {
         return Err(format!("came back as {after}"));
