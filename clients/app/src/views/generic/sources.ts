@@ -6,6 +6,7 @@ import { useNow, useStore } from "../../solid";
 import { attempt, errorText, finishTask, saveWithUndo, skipTask, undoNote } from "../../notify";
 import { isClosed } from "../../task_status";
 import { ARRIVING_MS, hostFor } from "../../extensions/hosts";
+import { isOwn } from "../../extensions/kept_views";
 import { openEvent, openRecord } from "../../screens/open_reference";
 import { filterClock, filterTasks, ownedTasks, tagNames } from "../task_filters";
 import { taskDay } from "../task_day";
@@ -14,7 +15,7 @@ import { isoDate, noteTitle } from "../../format";
 import { fieldsOf } from "./model.js";
 import { filterItems } from "./view_items";
 import { OWN_FIELDS } from "./fields";
-import type { SavedView, ViewField, ViewItem, ViewSource } from "./types";
+import type { Part, SavedView, ViewField, ViewItem, ViewSource } from "./types";
 
 // What opening an item takes.
 type Nav = Pick<FullNav, "go" | "task" | "page">;
@@ -30,8 +31,8 @@ export interface Source {
   tags: Accessor<string[]>;
   loading: Accessor<boolean>;
   failed?: { error: Accessor<string>; retry: () => void };
-  // Null when the extension that owns the collection isn't running.
-  missing: Accessor<string | null>;
+  // What to do or what happened, when the collection isn't here.
+  missing: (where?: "list") => string | null;
   open(item: ViewItem): void;
   // Field ids a board may move items between.
   movable: ReadonlySet<string>;
@@ -46,7 +47,35 @@ export function sourceName(store: Store, source: ViewSource) {
   if (source.kind === "notes") return "Notes";
   if (source.kind === "events") return "Events";
   const found = hostFor(store)?.collections().find((c) => c.extensionId === source.extension && c.collection === source.collection);
+  if (isOwn(source.extension)) return found?.extensionName ?? "Collection";
   return found ? `${found.extensionName}: ${humanize(found.collection)}` : humanize(source.collection);
+}
+
+const goneText = (store: Store, extensionId: string, name: string, where = "view") =>
+  (isOwn(extensionId) && hostFor(store)?.ownMissing()) || `Turn on the extension that keeps ${name} to see this ${where}.`;
+
+type Properties = Record<string, Record<string, unknown>> | undefined;
+
+// `view` by the fields its collection has now: a field whose type changed is
+// a new one in its place. A filter by a checkbox that isn't one any more, or
+// that was removed, stays, and the source says so. The saved view stays as it
+// is, so it is right again once the field is back.
+export function followed(store: Store, view: SavedView): SavedView {
+  const { source } = view;
+  if (source.kind !== "records" || !isOwn(source.extension)) return view;
+  const entry = hostFor(store)?.collections().find((c) => c.extensionId === source.extension);
+  const moved = entry?.moved;
+  if (!moved || !Object.keys(moved).length) return view;
+  const now = (id: string) => (Object.hasOwn(moved, id) ? moved[id] ?? id : id);
+  const part = (p: Part): Part => (p.part === "row" ? { ...p, parts: p.parts.map(part) } : p.part === "title" ? p : { ...p, field: now(p.field) });
+  const out = { ...view };
+  for (const key of ["group", "date", "end", "image", "subtitle", "measure"] as const) if (out[key]) out[key] = now(out[key]);
+  if (out.columns) out.columns = out.columns.map(now);
+  if (out.sort) out.sort = { ...out.sort, field: now(out.sort.field) };
+  const checkbox = (id: string) => (entry.schema.properties as Properties)?.[id]?.type === "boolean";
+  if (out.filter) out.filter = Object.fromEntries(Object.entries(out.filter).map(([id, value]) => [checkbox(now(id)) ? now(id) : id, value]));
+  if (out.layout) out.layout = { ...out.layout, parts: out.layout.parts.map(part) };
+  return out;
 }
 
 export function humanize(key: string) {
@@ -243,6 +272,16 @@ function recordSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor
   const waiting = setTimeout(() => setWaited(true), ARRIVING_MS);
   onCleanup(() => clearTimeout(waiting));
   const starting = () => { const h = (s(), hostFor(store)); return !waited() && !entry() && (!h || h.arriving(extensionId)); };
+  // Without its field a filter would keep every record, or none.
+  const unfiltered = () => {
+    const e = entry();
+    const id = e && Object.entries(view().filter ?? {}).find(([id, value]) => value && id !== "tag" && !property(id))?.[0];
+    if (!id) return null;
+    const now = e.moved?.[id];
+    const name = now ? property(now)?.title : e.removed?.[id]?.property?.title;
+    return `This view filters by ${name ? `“${name}”, which` : "a field that"} ${now ? "has another type now" : "was deleted"}.`;
+  };
+  const property = (id: string) => (entry()?.schema.properties as Properties)?.[id];
   const fields = createMemo(() => recordFields(entry()?.schema));
   // An encrypted collection this device has no key for, or one never read
   // here while offline. What was read before stays.
@@ -270,7 +309,7 @@ function recordSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor
     tags: () => tagsOf(all()),
     loading: () => rows.loading || starting(),
     failed: { error, retry: () => void refetch() },
-    missing: () => (entry() || starting() ? null : sourceName(store, { kind: "records", extension: extensionId, collection })),
+    missing: (where) => (entry() || starting() ? unfiltered() : goneText(store, extensionId, sourceName(store, { kind: "records", extension: extensionId, collection }), where)),
     open: (item) => openRecord(store, nav, extensionId, item.id),
     get movable() { return new Set(fields().filter((f) => f.type === "choice" || f.type === "boolean").map((f) => f.id)); },
     move(item, field, key) {

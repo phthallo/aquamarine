@@ -105,7 +105,7 @@ export function memoryStorage(): Storage {
 
 // This device's copy of one workspace, kept per server and workspace: its
 // records, where its change feed stands, and its encrypted link index.
-export const COPY = ["snapshot", "cursor", "refreshed_at", "link_index"] as const;
+export const COPY = ["snapshot", "cursor", "refreshed_at", "link_index", "own_collections"] as const;
 // Sent when a workspace's copy is forgotten, null when every copy is, so
 // copies kept elsewhere (extensions/record_copy.ts) go with it.
 export const COPY_FORGOTTEN = "copy-forgotten";

@@ -34,7 +34,7 @@ import { dated, groupable } from "./view_items";
 import { pickParts } from "./filter_parts";
 import { KIND_OPTIONS, RecordView, daysOfEvents } from "./record_view";
 import { NoView, type RowSlot } from "./view_tabs";
-import { pictures, sourceChoices, sourceName, useSource, type Source } from "./sources";
+import { followed, pictures, sourceChoices, sourceName, useSource, type Source } from "./sources";
 import { NAME_MAX, createView, deleteView, duplicateView, feedable, type ViewPatch, resumeFeed, roomForView, savedView, savedViews, startFeed, stopFeed, tagPatch, updateView, viewFeeds, viewTag, type ViewFeed } from "./saved";
 import { defaultsFor } from "./defaults";
 import { sameSource, type Layout, type SavedView, type ViewKind, type ViewSource } from "./types";
@@ -97,7 +97,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
     if (next) change({ filter: next });
   });
   const shown = (): SavedView => (props.local ? { ...props.view, ...props.local.patch() } as SavedView : props.view);
-  const view = () => (draft() ? { ...shown(), filter: draft()! } : shown());
+  const view = createMemo(() => (s(), followed(props.store, draft() ? { ...shown(), filter: draft()! } : shown())), undefined, { equals: (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b) });
   const today = () => todayOf(s());
   const [anchor, setAnchor] = createSignal<string | null>(null);
   const day = () => anchor() || today();

@@ -16,7 +16,8 @@
 // `ext_auto_noted:<account>:<person>:<id>` (it has been on here for them,
 // so turning on by itself needs no note; web_boot.js keeps it),
 // `ext_choice:<account>:<id>` (the scope option its token was minted with),
-// `ext_views:<account>` (the tabs extensions last registered, see kept_views.ts).
+// `ext_views:<account>` (the tabs extensions last registered, see kept_views.ts),
+// `own_collections:<server>|<account>` (the own collections, see own.ts).
 // `ext_enabled` lists what runs on this device. The member's `extensions`
 // preference syncs what they enabled, with the scopes, scope option and
 // source approved; a device that has the same code turns those on by itself.
@@ -44,7 +45,8 @@ import * as cc from "../collection_crypto";
 import { builtIn, hostFor, registerHost } from "./hosts";
 import { parseExtRoute } from "../ext_routes";
 import { leaves, normalizeLayout } from "../layout";
-import { keptView, keptViews, keptViewsKey } from "./kept_views";
+import { isOwn, keptExtensionViews, keptView, keptViews, keptViewsKey } from "./kept_views";
+import { fieldsMoved, movedFields, OWN_RECORDS, ownList, ownManifest, ownViews, shownFields, type OwnCollection } from "./own";
 import { parseRule } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
@@ -195,6 +197,8 @@ interface Running {
   lateToasts: { until: number }[];
   // The tray row whose answer is running; people.propose only works then.
   answering: string | null;
+  // For an own collection: what the server says of it.
+  own?: OwnCollection;
   // Tab renders that have not finished.
   viewsRendering: number;
 }
@@ -246,6 +250,11 @@ const METHOD_SCOPES: Record<string, string | null> = Object.fromEntries(spec.met
 const PLAIN_WRITES = new Set([...spec.methods.filter((m) => ["write:tasks", "write:calendar", "write:routines"].includes(m.scope ?? "") && !m.name.endsWith(".delete")).map((m) => m.name), "web.read"]);
 // The fields of a card that Study counts and groups by (withoutText).
 const DRAWN = ["note_id", "state", "due", "introduced"];
+// An own collection has no code to hear it.
+const SILENT: Sandbox = { post() {}, onMessage() {}, terminate() {} };
+// How long until a list of own collections that the server failed to give is
+// asked for again.
+const OWN_RETRY_MS = 60_000;
 const RECORD_WRITES = new Set(["records.create", "records.update", "records.delete"]);
 // The most records the server lists at once (extension_records.rs).
 const LIST_LIMIT = 500;
@@ -381,6 +390,7 @@ export class ExtensionHost extends EventTarget {
       for (const id of this.installed.keys()) this.errors.delete(id);
       this.startedEnabled = false;
       this.readInstalled();
+      this.startOwn();
       this.rescan();
       void this.autoUpdate(true);
     } else if (this.loaded && this.folder !== this.scanned) {
@@ -390,6 +400,7 @@ export class ExtensionHost extends EventTarget {
       this.keepOrder();
       this.nameTabs();
       void this.autoUpdate();
+      this.followOwn();
     }
     if (this.syncWaiters.length && this.syncedState()) {
       for (const resolve of this.syncWaiters.splice(0)) resolve();
@@ -413,6 +424,7 @@ export class ExtensionHost extends EventTarget {
     this.startedEnabled = false;
     this.account = this.store.accountId;
     this.readInstalled();
+    this.startOwn();
     await this.scanFolder();
     this.startEnabled();
     this.changed();
@@ -738,6 +750,7 @@ export class ExtensionHost extends EventTarget {
   // being installed or turned on here by itself.
   arriving(id: string): boolean {
     if (this.running.has(id)) return false;
+    if (isOwn(id)) return !this.ownRead;
     if (this.busy.has(id) || this.autoInstalling.has(id)) return true;
     if (this.list(this.enabledKey).includes(id)) return this.installed.has(id) && !this.errors.has(id);
     const approvals = this.approvals();
@@ -1001,6 +1014,11 @@ export class ExtensionHost extends EventTarget {
       .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
   }
 
+  // What Settings, Encryption lists: the extensions and the own collections.
+  encryptable(): ExtensionState[] {
+    return [...this.states(), ...this.ownRunning().map(({ id }): ExtensionState => ({ id, manifest: this.running.get(id)!.manifest, source: "index", official: true, origin: null, enabled: true, running: true, error: null }))];
+  }
+
   // Folders in the workspace folder, and saved installs, that did not load
   // as extensions.
   folderErrors(): { name: string; folder: boolean; message: string }[] {
@@ -1049,6 +1067,7 @@ export class ExtensionHost extends EventTarget {
   // What the index read last calls an extension that isn't installed. After
   // the address changes, that is the old index until the new one was read.
   missingName(id: string): string | undefined {
+    if (isOwn(id)) return this.running.has(id) ? undefined : "Collection";
     if (this.installed.has(id)) return undefined;
     return this.lastIndex?.entries.find((e) => e.id === id)?.name.trim() || undefined;
   }
@@ -1068,7 +1087,7 @@ export class ExtensionHost extends EventTarget {
     const layout = normalizeLayout(this.store.preferences.layout);
     const missing = [...layout.tabs, ...leaves(layout).flatMap((n) => (n.type === "leaf" ? n.widgets : []))].some(({ route }) => {
       const id = route?.startsWith("ext/") && parseExtRoute(route).extensionId;
-      return id && !this.installed.has(id) && !this.arriving(id);
+      return id && !isOwn(id) && !this.installed.has(id) && !this.arriving(id);
     });
     const url = missing && this.startedEnabled && !this.store.offline ? this.indexUrl : null;
     if (url === this.namedFrom) return;
@@ -1516,7 +1535,7 @@ export class ExtensionHost extends EventTarget {
 
   // Changes when the server may list different collections.
   registered(): string {
-    return [...this.installed.keys()].map((id) => `${id}@${this.store.read(this.key("ext_registered", id))}`).join(" ");
+    return [...[...this.installed.keys()].map((id) => `${id}@${this.store.read(this.key("ext_registered", id))}`), ...this.ownRunning().map((c) => `${c.id}@${c.order}`)].join(" ");
   }
 
   // `restarting`: it starts again at once, so nothing is told it stopped and
@@ -1530,6 +1549,91 @@ export class ExtensionHost extends EventTarget {
     // Disabling, updating, removing and an account switch all stop it.
     for (const key of this.renders.keys()) if (key.startsWith(`${id}\n`)) this.renders.delete(key);
     if (!restarting) this.changed();
+  }
+
+  // Own collections ------------------------------------------------------------
+
+  // The server has said which there are, or that it has none.
+  private ownRead = false;
+  // The request whose answer counts, when it failed, and what it was for.
+  private ownAsk = 0;
+  private ownFailed: { at: number; synced: Date | null; unreachable: boolean } | null = null;
+  private ownVersion = 0;
+
+  private ownRunning() {
+    return [...this.running.values()].flatMap((ext) => ext.own ?? []);
+  }
+
+  // Those this device last heard of at once, then the server's.
+  private startOwn() {
+    this.ownRead = false;
+    this.takeOwn(ownList(this.kept("own_collections")));
+    void this.readOwn();
+  }
+
+  private kept(part: "own_collections"): unknown {
+    try { return JSON.parse(this.store.read(this.store.copyKey(part)) ?? "[]"); } catch { return []; }
+  }
+
+  private followOwn() {
+    const failed = this.ownFailed;
+    const again = failed && !this.store.offline && failed.synced !== this.store.syncedAt && (failed.unreachable || Date.now() - failed.at > OWN_RETRY_MS);
+    if (again || this.ownVersion !== this.store.collectionsVersion) void this.readOwn();
+  }
+
+  private async readOwn() {
+    const { store } = this;
+    const { generation } = store;
+    const mine = ++this.ownAsk;
+    this.ownVersion = store.collectionsVersion;
+    this.ownFailed = null;
+    const current = () => mine === this.ownAsk && !store.stale(generation);
+    try {
+      const list = ownList(await store.api.get<unknown>("/collections"));
+      if (!current()) return;
+      this.ownRead = true;
+      this.takeOwn(list);
+    } catch (e) {
+      if (!current()) return;
+      const status = e instanceof ApiError ? e.status : 0;
+      // An older server has none. It isn't asked again before the next start.
+      if (status === 404) {
+        this.ownRead = true;
+        this.takeOwn([]);
+      } else this.ownFailed = { at: Date.now(), synced: store.syncedAt, unreachable: !status };
+    }
+    this.changed();
+  }
+
+  // Why a link or a tab of an own collection has nothing to open.
+  ownMissing() {
+    return this.ownRead ? "This collection was deleted." : "This collection isn't on this device yet.";
+  }
+
+  // Runs `list` and no other own collection. One whose fields changed is read
+  // again: the server moves no record's time for that.
+  private takeOwn(list: OwnCollection[]) {
+    const { store } = this;
+    let moved = false;
+    for (const { id } of this.ownRunning()) if (!list.some((c) => c.id === id)) this.stop(id, true);
+    for (const own of list) {
+      const before = this.running.get(own.id);
+      if (before?.own && JSON.stringify(before.own) === JSON.stringify(own)) continue;
+      const manifest = ownManifest(own);
+      // The running map keeps its order.
+      this.running.set(own.id, {
+        manifest, own, sandbox: SILENT, get api() { return store.api; }, widgets: new Map(), commands: new Map(), views: ownViews(own), ready: true, tray: null, readings: new Set(),
+        tasksRead: new Map(), notesSending: new Map(), style: "", seq: 0, pending: new Map(), commandsRunning: 0, lateToasts: [], viewsRendering: 0, answering: null
+      });
+      if (before?.own && fieldsMoved(before.own, own)) {
+        moved = true;
+        void this.records.outdated(own.id, OWN_RECORDS, this.recordsWaiting(own.id, OWN_RECORDS));
+      }
+      if (!before && store.extensionWrites(own.id).length) void store.flush();
+    }
+    const text = list.length ? JSON.stringify(list) : null;
+    if (store.read(store.copyKey("own_collections")) !== text) store.writeCopy("own_collections", text);
+    if (moved) store.extensionRecordsVersion++;
   }
 
   // Messages -------------------------------------------------------------------
@@ -1930,7 +2034,11 @@ export class ExtensionHost extends EventTarget {
   // last ran.
   views(): ViewEntry[] {
     if (!this.loaded) return keptViews(this.store);
-    const kept = keptViews(this.store);
+    return [...this.extensionViews(), ...this.ownRunning().flatMap((c) => [...this.running.get(c.id)!.views.values()])];
+  }
+
+  private extensionViews(): ViewEntry[] {
+    const kept = keptExtensionViews(this.store);
     return this.ordered().flatMap((id) => {
       const ext = this.running.get(id);
       if (ext?.ready || !this.drawsKept(id)) return [...(ext?.views.values() ?? [])].map((v) => this.placed(v));
@@ -1959,7 +2067,7 @@ export class ExtensionHost extends EventTarget {
   }
 
   private keepViews() {
-    const next = JSON.stringify(this.views());
+    const next = JSON.stringify(this.extensionViews());
     if (this.store.read(keptViewsKey(this.store.accountId)) !== next) this.store.write(keptViewsKey(this.store.accountId), next);
   }
 
@@ -1975,7 +2083,7 @@ export class ExtensionHost extends EventTarget {
     this.orderedBy = extensions;
     const order = this.ordered();
     const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
-    const kept = keptViews(this.store);
+    const kept = keptExtensionViews(this.store);
     const next = [...kept].sort((a, b) => place(a.extensionId) - place(b.extensionId));
     if (next.some((v, i) => v !== kept[i])) this.store.write(keptViewsKey(this.store.accountId), JSON.stringify(next));
   }
@@ -1988,7 +2096,7 @@ export class ExtensionHost extends EventTarget {
   // the order they were last shown in here.
   ordered(): string[] {
     const approved = this.approvals();
-    const last = approved ? [] : [...new Set(keptViews(this.store).map((v) => v.extensionId))];
+    const last = approved ? [] : [...new Set(keptExtensionViews(this.store).map((v) => v.extensionId))];
     const key = (id: string, i: number): [number, string | number] => {
       if (!approved) return last.includes(id) ? [0, last.indexOf(id)] : [1, i];
       const a = approved[id];
@@ -2019,6 +2127,7 @@ export class ExtensionHost extends EventTarget {
   async renderView(extensionId: string, viewId: string, path: string, size: TileSize = "full"): Promise<string> {
     const ext = this.running.get(extensionId);
     if (!ext) throw new Error(NOT_RUNNING);
+    if (ext.own) return "";
     if (!ext.views.has(viewId)) throw new Error(NO_VIEW_LEFT);
     if (!VIEW_PATH.test(path)) throw new Error("That address is not one this tab knows");
     ext.viewsRendering++;
@@ -2090,7 +2199,8 @@ export class ExtensionHost extends EventTarget {
   }
 
   private allReferences(): ReferenceEntry[] {
-    return [...this.running.values()].flatMap((ext) => ext.manifest.references.map((r) => ({ ...r, extensionId: ext.manifest.id, extensionName: ext.manifest.name })));
+    // Own collections last: a shared prefix is an extension's first.
+    return [...this.running.values()].sort((a, b) => Number(!!a.own) - Number(!!b.own)).flatMap((ext) => ext.manifest.references.map((r) => ({ ...r, extensionId: ext.manifest.id, extensionName: ext.manifest.name })));
   }
 
   // The claim a reference link belongs to: the one whose prefix starts its
@@ -2193,15 +2303,17 @@ export class ExtensionHost extends EventTarget {
   // The collections running extensions declare, for saved views
   // (views/generic/sources.ts): each with its schema and the field its
   // reference claim titles records by, when it has one. `listing` is null
-  // until the extension has registered the view it names.
-  collections(): { extensionId: string; extensionName: string; collection: string; schema: Record<string, unknown>; title: string | null; listing: Listing | null }[] {
+  // until the extension has registered the view it names. `moved`: what became
+  // of the fields an own collection no longer shows (own.ts).
+  collections(): { extensionId: string; extensionName: string; collection: string; schema: Record<string, unknown>; title: string | null; listing: Listing | null; moved?: Record<string, string | null>; removed?: OwnCollection["removed"] }[] {
     return [...this.running.values()].flatMap((ext) => Object.entries(ext.manifest.collections).map(([collection, def]) => ({
       extensionId: ext.manifest.id,
       extensionName: ext.manifest.name,
       collection,
       schema: def.schema,
       title: ext.manifest.references.find((r) => r.collection === collection)?.title ?? null,
-      listing: def.listing && ext.views.has(def.listing.view) ? def.listing : null
+      listing: def.listing && ext.views.has(def.listing.view) ? def.listing : null,
+      ...(ext.own && { moved: movedFields(ext.own), removed: ext.own.removed })
     })));
   }
 
@@ -2642,9 +2754,11 @@ export class ExtensionHost extends EventTarget {
   // Sends the writes the store's outbox kept for extensions.
   private recordSender(): ExtensionRecordSender {
     return {
-      ready: (ext) => this.running.has(ext) && !this.sendBlocked.has(ext),
+      // The server refuses a write to an own collection that was deleted, so it doesn't wait for ever.
+      ready: (ext) => (this.running.has(ext) || (isOwn(ext) && this.loaded && this.ownRead)) && !this.sendBlocked.has(ext),
       send: async (write) => {
         const ext = this.running.get(write.ext);
+        if (!ext && isOwn(write.ext) && this.ownRead) throw deleted(write.collection);
         if (!ext) throw new ExtensionNotReady();
         let row: StoredRecord | null;
         try {
@@ -2799,7 +2913,7 @@ export class ExtensionHost extends EventTarget {
   }
 
   private writes(tool: string) {
-    return [...this.installed.values()].flatMap(({ manifest }) =>
+    return [...this.installed.values(), ...[...this.running.values()].filter((ext) => ext.own)].flatMap(({ manifest }) =>
       manifest.tools
         .filter((t) => (t.action === "create" || t.action === "update") && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
         .map((t) => ({ manifest, collection: t.collection, action: t.action })))[0];
@@ -3257,7 +3371,8 @@ const HANDLERS: Record<string, Handler> = {
     const fromCopy = async () => {
       const rows = (await this.records.rows(extId, collection)).map((r: StoredRecord) => ({ ...r, extension_id: extId, collection }));
       const sealed = rows.some((r: StoredRecord) => r.ciphertext != null);
-      return search(sealed ? await (keys ?? await this.sealedKeys(ext, name)).openAll(rows) : rows, narrow);
+      const opened: StoredRecord[] = sealed ? await (keys ?? await this.sealedKeys(ext, name)).openAll(rows) : rows;
+      return search(opened.map((r) => shownRecord(ext, r)), narrow);
     };
     if (await this.listsBehindCopy(ext, collection, keys)) return fromCopy();
     try {
@@ -3315,7 +3430,7 @@ const HANDLERS: Record<string, Handler> = {
     }
     if (!row) throw new Error("not found");
     const keys = await this.collectionKeys(ext, name) ?? (row.ciphertext != null ? await this.sealedKeys(ext, name) : null);
-    return keys ? keys.open(row) : row;
+    return shownRecord(ext, keys ? await keys.open(row) : row);
   },
   async "records.create"(ext, [name, data, options]) {
     recordsPath(ext, name);
@@ -3665,6 +3780,9 @@ async function thumbnail(url: string, size: number) {
 
 // Only the extension's own declared collections, so a name never reaches
 // another path.
+// A record this device holds, without what an own collection keeps of removed fields.
+const shownRecord = (ext: Running, row: StoredRecord): StoredRecord => (ext.own && row.data ? { ...row, data: shownFields(ext.own, row.data) } : row);
+
 function recordsPath(ext: Running, name: unknown) {
   const collection = str(name, "collection");
   if (!Object.hasOwn(ext.manifest.collections, collection)) throw new Error(`${ext.manifest.name} declares no collection ${JSON.stringify(collection)}`);
