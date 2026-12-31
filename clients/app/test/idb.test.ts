@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { answerStore } from "../src/ai_answers";
+import { answerStore } from "../src/answer_store";
 import type { StoredRecord } from "../src/collection_keys";
 import { openDemoStorage } from "../src/demo/storage";
 import { RecordCopy } from "../src/extensions/record_copy";
