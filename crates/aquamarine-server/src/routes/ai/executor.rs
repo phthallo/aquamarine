@@ -2022,7 +2022,7 @@ pub(super) async fn undo(
     if kept_ciphertext && action.undo_expired() {
         return Err(refused("This change cannot be undone."));
     }
-    hold_own_collections(conn, ws.account_id, &undo).await?;
+    hold_own_collections(conn, ws.account_id, std::slice::from_ref(&undo)).await?;
     lock_undone(conn, ws, std::slice::from_ref(&undo)).await?;
     let mut left = Vec::new();
     let mut reverts = true;
@@ -2084,16 +2084,24 @@ pub(super) async fn undo(
     Ok((events, left))
 }
 
-/// Locks the own collections whose records undoing `undo` changes, before the
+/// Locks the own collections whose records undoing `undos` changes, before the
 /// records: a change of a collection's fields locks them in that order.
-async fn hold_own_collections(
+pub(super) async fn hold_own_collections(
     conn: &mut PgConnection,
     account: Uuid,
-    undo: &Value,
+    undos: &[Value],
 ) -> Result<(), sqlx::Error> {
-    let steps = undo["steps"].as_array().into_iter().flatten();
-    let ids: Vec<Uuid> = std::iter::once(undo)
-        .chain(steps)
+    let steps = |undo: &'_ Value| undo["steps"].as_array().cloned().unwrap_or_default();
+    let steps: Vec<Value> = undos.iter().flat_map(steps).collect();
+    // A deleted record has no row to tell its collection.
+    let deleted_from: Vec<&str> = undos
+        .iter()
+        .chain(&steps)
+        .filter_map(|undo| undo["extension_id"].as_str())
+        .collect();
+    let ids: Vec<Uuid> = undos
+        .iter()
+        .chain(&steps)
         .filter(|undo| {
             matches!(
                 undo["kind"].as_str(),
@@ -2102,17 +2110,39 @@ async fn hold_own_collections(
         })
         .filter_map(|undo| Uuid::parse_str(undo["id"].as_str()?).ok())
         .collect();
-    if ids.is_empty() {
+    if ids.is_empty() && deleted_from.is_empty() {
         return Ok(());
     }
     sqlx::query(
         "SELECT 1 FROM extension_installs WHERE account_id = $1 \
-         AND starts_with(extension_id, 'own-') AND extension_id IN \
-         (SELECT extension_id FROM extension_records WHERE account_id = $1 AND id = ANY($2)) \
+         AND starts_with(extension_id, 'own-') AND (extension_id = ANY($3) OR extension_id IN \
+         (SELECT extension_id FROM extension_records WHERE account_id = $1 AND id = ANY($2))) \
          ORDER BY id FOR SHARE",
     )
     .bind(account)
     .bind(&ids)
+    .bind(&deleted_from)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// [`hold_own_collections`] for the collections that `tools` write to.
+pub(super) async fn hold_tools_collections(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tools: &[&str],
+) -> Result<(), sqlx::Error> {
+    if !tools.iter().any(|tool| tool.starts_with("own_")) {
+        return Ok(());
+    }
+    sqlx::query(
+        "SELECT 1 FROM extension_installs WHERE account_id = $1 \
+         AND starts_with(extension_id, 'own-') AND EXISTS (SELECT 1 FROM unnest($2::text[]) tool \
+         WHERE starts_with(tool, replace(extension_id, '-', '_') || '_')) ORDER BY id FOR SHARE",
+    )
+    .bind(account)
+    .bind(tools)
     .execute(&mut *conn)
     .await?;
     Ok(())

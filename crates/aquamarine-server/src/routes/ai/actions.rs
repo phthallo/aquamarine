@@ -1487,6 +1487,7 @@ pub(super) async fn suggestion_base(
         return Ok(None);
     };
     let table = suggested_table(tool);
+    executor::hold_tools_collections(conn, ws.account_id, &[tool]).await?;
     if table == "tasks" {
         // The order every write to tasks locks them in.
         let closes = tool == "tasks_complete" || tasks::closes(args.get("status"));
@@ -1521,6 +1522,8 @@ async fn lock_records(conn: &mut PgConnection, ws: &Ws, ids: &[Uuid]) -> Result<
         .filter_map(|a| Some((a.id, a.created_id()?)))
         .collect();
     found.retain(|a| ids.contains(&a.id) && a.status == ActionStatus::Proposed && !a.remote());
+    let tools: Vec<&str> = found.iter().map(|a| a.tool.as_str()).collect();
+    executor::hold_tools_collections(conn, ws.account_id, &tools).await?;
     let mut rows: HashMap<&str, Vec<Uuid>> = HashMap::new();
     // The rows that go with these: a folder's notes, a repeating event's
     // changed occurrences.
@@ -2006,6 +2009,7 @@ async fn together_once(
             .bind(&ids_found)
             .fetch_all(&mut *tx)
             .await?;
+            executor::hold_own_collections(&mut tx, ctx.account.id, &undos).await?;
             executor::lock_undone(&mut tx, &Ws::of(ctx), &undos).await?;
         }
         _ => {}
