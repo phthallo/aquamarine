@@ -1,5 +1,5 @@
 import { Plugin, TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
-import type { EditorView, NodeView } from "prosemirror-view";
+import { Decoration, DecorationSet, type EditorView, type NodeView } from "prosemirror-view";
 import { DOMSerializer, type Node } from "prosemirror-model";
 import { fitTable, markCells, onPhone, onWidth } from "../table_fit";
 import { schema } from "./markdown_doc";
@@ -123,6 +123,33 @@ function leaveTable(tr: Transaction, end: number) {
   return tr.setSelection(TextSelection.create(tr.doc, end + 1)).scrollIntoView();
 }
 
+// Set on the change that adds an empty line for the caret: until something is
+// typed there the note's text is as it was.
+export const EMPTY_LINE = "emptyLine";
+
+// An empty line at the end that has the caret, which the note's text doesn't have.
+export function onEmptyLine({ doc, selection }: EditorState) {
+  return selection.empty && selection.$from.depth === 1 && doc.childCount > 1 && selection.$from.parent === doc.lastChild && !doc.lastChild.content.size && doc.lastChild.type === n.paragraph;
+}
+
+export const addEmptyLine = (state: EditorState) => leaveTable(state.tr, state.doc.content.size).setMeta(EMPTY_LINE, true).setMeta("addToHistory", false);
+
+// A press in the empty page under a table or another block that text can't go on
+// after puts the caret in an empty line under it.
+export function pressUnder(view: EditorView, event: MouseEvent) {
+  const { doc, selection } = view.state;
+  const last = doc.lastChild;
+  if (event.button !== 0 || event.shiftKey || !selection.empty || !last || [n.paragraph, n.heading, n.bullet_list, n.ordered_list].includes(last.type)) return false;
+  const block = view.nodeDOM(doc.content.size - last.nodeSize);
+  const target = event.target;
+  if (!(block instanceof HTMLElement) || (target !== view.dom && target !== block)) return false;
+  const text = block.querySelector(":scope > .table-scroll") ?? block;
+  if (event.clientY <= text.getBoundingClientRect().bottom) return false;
+  view.dispatch(addEmptyLine(view.state));
+  view.focus();
+  return true;
+}
+
 // Down from the last line of a table that ends the note. Where a block
 // follows, also outside the callout or column that the table is in, the
 // browser moves the caret there.
@@ -212,6 +239,29 @@ export class CellView implements NodeView {
     this.dom = this.contentDOM = DOMSerializer.renderSpec(document, node.type.spec.toDOM!(node)).dom as HTMLElement;
   }
   ignoreMutation(mutation: MutationRecord | { type: "selection"; target: globalThis.Node }) { return mutation.type === "attributes"; }
+}
+
+// Marks the columns with nothing in them, which get a least width.
+const emptyColumns = new WeakMap<Node, boolean[]>();
+export function markEmptyColumns() {
+  return new Plugin({
+    props: {
+      decorations(state) {
+        const marks: Decoration[] = [];
+        state.doc.descendants((table, pos) => {
+          if (table.type !== n.table) return !table.isTextblock;
+          let empty = emptyColumns.get(table);
+          if (!empty) emptyColumns.set(table, empty = Array.from({ length: width(table) }, (_, c) => table.children.every((row) => !row.maybeChild(c)?.content.size)));
+          if (empty.some(Boolean)) table.forEach((row, at) => row.forEach((cell, inRow, c) => {
+            const from = pos + 2 + at + inRow;
+            if (empty[c]) marks.push(Decoration.node(from, from + cell.nodeSize, { class: "empty-column" }));
+          }));
+          return false;
+        });
+        return marks.length ? DecorationSet.create(state.doc, marks) : null;
+      }
+    }
+  });
 }
 
 // Fits the tables to a phone (table_fit.ts). While the caret is in one its
