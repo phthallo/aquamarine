@@ -2579,7 +2579,9 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
   `proposed_saves` and `proposed_fetches`.
 
 A run of a workflow whose `fetches` is true also has the agent tool
-`web_fetch(url)` (`routes/ai/web_fetch.rs`). No other run has it: `start`
+`web_fetch(url)` (`routes/ai/web_fetch.rs`). Of the other runs only one whose
+conversation has links in the member's own messages has it, for those links
+(`Toolbox::fetching_links`): `start`
 puts `fetches` in the run's context, and `POST /ai/runs` drops that key from
 what a client sends. The tool is a read, so it runs with no proposal, in "Ask
 me first" too. It sends one `GET` with no body and no header the model chose,

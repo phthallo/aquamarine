@@ -612,7 +612,7 @@ async fn steps(
 }
 
 /// For a result the server sent with outside text (`quarantine`: `{source,
-/// text}`): the reader step, one request with no tools to the same
+/// text}`, with `asked` for a page): the reader step, one request with no tools to the same
 /// provider, turns the text into notes, which take the result's place. A
 /// provider failure leaves a note saying so instead of stopping the run.
 async fn read_into_notes(
@@ -626,7 +626,8 @@ async fn read_into_notes(
     };
     let field = |key: &str| quarantine.get(key).map(to_s).unwrap_or_default();
     let (source, text) = (field("source"), field("text"));
-    let body = crate::untrusted::reader_body(kind, model, &source, &text);
+    let asked = quarantine.get("asked").map(to_s);
+    let body = crate::untrusted::reader_body(kind, model, &source, &text, asked.as_deref());
     let notes = match device.read(&body).await {
         Ok(turn) => crate::untrusted::reader_notes(&turn.text, &source),
         Err(Stop::Provider { .. }) => None,

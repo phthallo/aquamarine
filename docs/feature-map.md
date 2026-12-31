@@ -413,7 +413,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `extensions.test.tsx` ("hands Today's text to a reading only after its keyword, waits 50 ms for the preview, and runs it as a command", "refuses a manifest reading the app cannot offer").
 
 ### Web page reading and clipping
-- **Reach:** `POST /api/v1/web/read` with `as` article, metadata, jsonld, json or save (`Api.webRead` in `clients/app/src/api.ts`); a workflow's or capture run's `web_fetch` with `as`; the extension API's `web.read`, which Recipes' "Import from a web page" uses with `jsonld`; the browser extension's "Save page" and "Send to Aquamarine" (`POST /web/clip`), which keep an item in Saved with its note and a line in today's note.
+- **Reach:** `POST /api/v1/web/read` with `as` article, metadata, jsonld, json or save (`Api.webRead` in `clients/app/src/api.ts`); the `web_fetch` with `as` of a workflow, or of a conversation in which the member sent a link; the extension API's `web.read`, which Recipes' "Import from a web page" uses with `jsonld`; the browser extension's "Save page" and "Send to Aquamarine" (`POST /web/clip`), which keep an item in Saved with its note and a line in today's note.
 - **Behaviour:** [web page reading](behaviour/external/web-read.md); [capture from the browser](behaviour/browser-extension/capture-from-the-browser.md), "Save page".
 - **Proof:** `cargo test -p aquamarine-server --lib web_read a_read_of_a_clip`; contract cases `web/read`, `web/read-refused`, `web/clip`, `web/clip-to-saved`, `ai/workflows-read-clip-is-outside-text`; `extension_popup.test.js` "saves the page of the active tab…"; `extensions.test.tsx` "fills the new recipe form from a web page…" and "…sending a web address out".
 

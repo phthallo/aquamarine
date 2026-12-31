@@ -77,7 +77,7 @@ const PER_WINDOW: u32 = 30;
 const WINDOW: Duration = Duration::from_secs(600);
 /// Characters of article text answered and clipped.
 const ARTICLE_CHARS: usize = 200_000;
-const CUT_NOTE: &str = "[The page is longer. This is the first part.]";
+pub(crate) const CUT_NOTE: &str = "[The page is longer. This is the first part.]";
 const EXCERPT_CHARS: usize = 300;
 /// Characters of one metadata value.
 const META_CHARS: usize = 2_000;
@@ -454,7 +454,7 @@ fn schema_types(item: &Value) -> Vec<&str> {
 /// The HTML of the part of a page a reader reads: what is visible of its
 /// first `<article>`, else its `<main>`, else its `<body>` without the site's
 /// header, less navigation, asides, footers, forms, buttons and dialogs.
-fn main_part(html: &str) -> String {
+pub(crate) fn main_part(html: &str) -> String {
     let shown = untrusted::drop_hidden_html(html);
     let lower = shown.to_ascii_lowercase();
     match ["article", "main"]
@@ -917,6 +917,7 @@ fn sent(url: &str, body: String) -> Result<Page, String> {
         url: url.to_string(),
         kind: Kind::Html,
         body,
+        cut: false,
     })
 }
 
@@ -994,6 +995,7 @@ mod tests {
             url: "https://example.com/a/b".into(),
             kind: Kind::Html,
             body: body.into(),
+            cut: false,
         }
     }
 

@@ -1716,7 +1716,8 @@ export interface RepeatedRun { run_id: string; workflow_id: string; repeated: tr
 // with, which the server checks the call against.
 export interface DeviceToolCall { id: string; name: string; arguments: unknown; step?: number; outputs?: string[] }
 // `quarantine`: outside text the device reads into notes before the run sees it.
-export interface DeviceToolResult { id: string; content: unknown; is_error: boolean; quarantine?: { source: unknown; text: unknown } }
+// `asked`: for a page, the member's words, by which the reader copies its list.
+export interface DeviceToolResult { id: string; content: unknown; is_error: boolean; quarantine?: { source: unknown; text: unknown; asked?: string } }
 
 // GET /ai/providers/:id/key. Held in memory for one run only.
 export interface ProviderKey { kind: "anthropic" | "openai"; base_url: string; model: string; api_key: string | null }
