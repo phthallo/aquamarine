@@ -5,7 +5,7 @@
 // stopped at the AI limit, and what AI runs left off, in no count.
 import { batch, createComputed, createContext, createEffect, createMemo, createResource, createSignal, createUniqueId, For, getOwner, lazy, on, onCleanup, onMount, runWithOwner, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { ArrowLeft, CalendarDays, ChevronRight, FileText, Globe, Mail, NotebookPen, Plug, Puzzle, Users, X } from "lucide-solid";
+import { ArrowLeft, CalendarDays, ChevronRight, FileText, Folder, Globe, Mail, MapPin, NotebookPen, Plug, Puzzle, Users, X } from "lucide-solid";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -99,13 +99,14 @@ const NeedsContext = createContext<Needs>();
 const useNeeds = () => useContext(NeedsContext)!;
 
 const ReplyCard = lazy(() => import("./reply_card"));
+const SamePersonCard = lazy(() => import("./same_person"));
 const BrowserResults = lazy(() => import("./browser_task").then((m) => ({ default: m.Results })));
 // A browser task's results, which are added or discarded as under its answer.
 const isResults = (actions: AiAction[]) => actions.length === 1 && actions[0]!.tool === "notes_add_results";
 
 const MARKS: Record<Mark, typeof Mail> = {
   ai: WRITERS.ai.icon, workflow: WRITERS.workflow.icon, agent: WRITERS.agent.icon, client: Plug, browser: Globe, message: Mail,
-  booking: CalendarDays, extension: Puzzle, journal: NotebookPen, note: FileText, people: Users
+  booking: CalendarDays, extension: Puzzle, journal: NotebookPen, note: FileText, people: Users, place: MapPin, project: Folder
 };
 
 // The `n` cards to show beside the timeline. While one of those shown (`was`)
@@ -753,6 +754,7 @@ function Waiting(props: NeedsProps) {
         kind: (a) => a.kind, action: "Open", label: (a) => askTitle(a, noteName(props.store, a.pageId)), detail: askDetail,
         add: async (a) => props.nav.page(a.pageId), dismiss: async (a) => dismissAskLater(props.store, a)
       });
+      case "same": return <Suspense><SamePersonCard store={props.store} id={key} primary={!compact()} compact={compact()} ref={keyed(key)} done={decided(key)} /></Suspense>;
       default: return peopleCard();
     }
   });

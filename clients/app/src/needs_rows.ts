@@ -14,12 +14,12 @@ import { conversationOf, titleOf } from "./reply_send";
 import { followUps, stuckTasks } from "./task_agents";
 import { dayOf } from "./zone";
 import {
-  answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, todayOf, workflowRef, workflowsToStart,
+  answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, samePairs, todayOf, workflowRef, workflowsToStart,
   type AgentRef, type ChannelNeed, type PausedWorkflow, type RemoteQuestion, type ToStart
 } from "./needs";
 import { isTalk, setTitle } from "./needs_titles";
 
-export type Mark = "ai" | "workflow" | "agent" | "client" | "browser" | "message" | "booking" | "extension" | "journal" | "note" | "people";
+export type Mark = "ai" | "workflow" | "agent" | "client" | "browser" | "message" | "booking" | "extension" | "journal" | "note" | "people" | "place" | "project";
 export interface NeedRow { title: string; project?: string | undefined; why: string; mark: Mark }
 
 export const noteName = (store: Store, id: string) => {
@@ -172,6 +172,7 @@ export function needRows(store: Store): Map<string, NeedRow> {
     const paused = store.tasks.get(f.task_id)?.paused_at;
     rows.set(cardKey.followUp(f), { title: f.title || "Untitled", project: projectOfTask(store, f.task_id), why: f.person && paused ? `No reply from ${f.person} since ${dayAt(store, paused)}` : `From ${f.agent?.name ?? "AI"}`, mark: "agent" });
   }
+  for (const p of samePairs(store)) rows.set(p.key, p);
   for (const s of stuckTasks(store)) {
     const why = s.due_on ? `${s.due_on < today ? "Overdue since" : "Due"} ${fmtDay(s.due_on, today)}` : s.reason === "moved" ? `Moved ${s.moves} times` : `Stuck since ${dayAt(store, s.flagged_at)}`;
     rows.set(cardKey.stuck(s), { title: s.title || "Untitled", project: projectOfTask(store, s.task_id), why, mark: "agent" });
