@@ -362,6 +362,90 @@ jobs:
         working-directory: clients/app
         run: pnpm exec vite build && node script/bundle-size.mjs
 
+  desktop_changed:
+    name: Desktop changes
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      # A pull request is checked out as its merge into the base, HEAD^. A run
+      # with nothing to compare with counts as changed.
+      - name: Compare with the commit before
+        id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^' || github.event.before }}
+        run: |
+          [ "$BASE" = HEAD^ ] || git fetch --depth=1 origin "$BASE" || true
+          git diff --quiet "$BASE" HEAD -- clients/app/src-tauri script/desktop-start-check .github/workflows/ci.yml ||
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+
+  # With the real client, because the commands it calls at start can stop the
+  # app too. On the release's system, so on the same WebKitGTK.
+  desktop_start:
+    name: Desktop app starts
+    needs: [ desktop_changed ]
+    if: needs.desktop_changed.outputs.changed == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: desktop-start
+          workspace: clients/app/src-tauri
+          packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb x11-utils dbus
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/app/pnpm-lock.yaml
+
+      - name: Install the client's packages
+        working-directory: clients/app
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore the date parser
+        id: wasm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            clients/app/src/wasm
+            clients/app/src/wasm_runs
+          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm*/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
+
+      - name: Set up wasm-bindgen
+        if: steps.wasm.outputs.cache-hit != 'true'
+        uses: ./.github/actions/wasm-bindgen
+
+      - name: Build the date parser
+        if: steps.wasm.outputs.cache-hit != 'true'
+        working-directory: clients/app
+        run: pnpm build:wasm
+
+      # custom-protocol has the app load its own files, not the dev server.
+      - name: Build the client and the desktop shell
+        run: |
+          pnpm --dir clients/app exec vite build
+          cargo build --locked --features tauri/custom-protocol --manifest-path clients/app/src-tauri/Cargo.toml
+
+      - name: Check that the app starts
+        run: script/desktop-start-check clients/app/src-tauri/target/debug/aquamarine
+
   # Real mouse clicks on the client build as the server serves it
   # (clients/app/script/click-walk.mjs).
   click_walk:
