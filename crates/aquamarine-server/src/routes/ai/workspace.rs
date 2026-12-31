@@ -52,7 +52,8 @@ use crate::routes::pages::vault::file_name;
 use crate::routes::pages::{archive_page, canvas, lock, restore_page, save_page, system_folder};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{
-    ROLES, about, calendar, identity, notifications, projects, records, routines, sealed, views,
+    ROLES, about, calendar, deleted_items, identity, notifications, projects, records, routines,
+    sealed, views,
 };
 use crate::webhooks::Events;
 use crate::{ApiError, recurrence, time};
@@ -2911,6 +2912,9 @@ async fn result(
         "events_delete" => {
             if args.get("keep_changed").and_then(Value::as_bool) == Some(true) {
                 calendar::keep_changed(conn, &mut writes.changes, account, &id).await?;
+            }
+            if let Ok(event) = Uuid::parse_str(&id) {
+                deleted_items::keep(conn, &mut writes.changes, deleted_items::EVENT, event).await?;
             }
             let mut event =
                 calendar::destroy_event(conn, &mut writes.changes, account, ws.zone, &id, keys)

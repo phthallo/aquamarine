@@ -36,6 +36,7 @@ pub(crate) mod client_ids;
 pub mod collections;
 pub mod community;
 pub mod connections;
+pub mod deleted_items;
 pub mod diagnostics;
 pub mod docs;
 pub mod download;

@@ -310,9 +310,9 @@ pub(crate) async fn withdraw_task(
     })
 }
 
-/// Before a merge stores and deletes a task: withdraws its reminder, and
-/// forgets one that nobody read, so an undone merge sends it again, or lists
-/// it ([`list_restored`]).
+/// Before a merge or a delete stores and deletes a task: withdraws its reminder,
+/// and forgets one that nobody read, so that undoing it sends the reminder
+/// again, or lists it ([`list_restored`]).
 pub(crate) async fn withdraw_merged(
     conn: &mut PgConnection,
     changes: &mut Changes,
@@ -340,7 +340,7 @@ async fn forget_time(conn: &mut PgConnection, task: Uuid) -> Result<(), sqlx::Er
     Ok(())
 }
 
-/// After an undone merge made a task again: lists its reminder when its
+/// After an undone merge or delete made a task again: lists its reminder when its
 /// start has passed ([`list_again`]).
 pub(crate) async fn list_restored(
     conn: &mut PgConnection,

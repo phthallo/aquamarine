@@ -14,6 +14,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::ai::actions;
+use super::deleted_items;
 use super::identity::{PROJECT_SHOWN, RECORD_SHOWN};
 use super::views::family;
 use crate::auth::{Controller, Ctx, Rule};
@@ -80,6 +81,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) types: Vec<&'a str>,
     /// Opens an extension record's data, kept encrypted at rest, for its title.
     pub(crate) at_rest: &'a at_rest::Key,
+    /// The app itself, which alone hears what was deleted and can come back.
+    pub(crate) app: bool,
 }
 
 /// The record types Activity lists that a session reading with `allows`
@@ -190,6 +193,7 @@ async fn index(
         full: ctx.session.full(),
         types: readable(|scope| ctx.session.allows(scope)),
         at_rest: &state.at_rest,
+        app: ctx.session.app(),
     };
     Ok(Json(list(&mut conn, &reader, &sent, limit).await?))
 }
@@ -250,7 +254,10 @@ pub(crate) async fn list(
                SELECT id FROM tasks WHERE account_id = $1 AND title ILIKE $8 \
                UNION ALL SELECT id FROM pages WHERE account_id = $1 AND title ILIKE $8 \
                UNION ALL SELECT id FROM calendar_events WHERE account_id = $1 AND title ILIKE $8 \
-               UNION ALL SELECT id FROM projects WHERE account_id = $1 AND name ILIKE $8)) \
+               UNION ALL SELECT id FROM projects WHERE account_id = $1 AND name ILIKE $8) \
+               OR ($15 AND c.action = 'deleted' AND c.title ILIKE $8 AND EXISTS ( \
+                 SELECT 1 FROM deleted_items d WHERE d.account_id = $1 \
+                 AND c.record_id = ANY(d.record_ids) AND c.created_at >= d.deleted_at))) \
              AND (c.origin IS NULL OR c.origin NOT IN ('agent', 'mcp') OR NOT EXISTS ( \
                SELECT 1 FROM ai_actions a WHERE a.account_id = c.account_id \
                AND (a.applied_at BETWEEN c.created_at - interval '{COVERED_WITHIN}' \
@@ -321,6 +328,7 @@ pub(crate) async fn list(
     .bind(limit + 1)
     .bind(sent.since)
     .bind(sent.not_yours)
+    .bind(reader.app)
     .fetch_all(&mut *conn)
     .await?;
     let more = rows.len() as i64 > limit;
@@ -357,6 +365,8 @@ struct Item {
     fields: Vec<String>,
     extension_id: Option<String>,
     collection: Option<String>,
+    /// What a deleted record was called.
+    title: Option<String>,
 }
 
 /// What a record is called now, and whether it is still there and no merge
@@ -375,7 +385,8 @@ async fn items(
 ) -> Result<HashMap<i64, Item>, sqlx::Error> {
     let mut items: HashMap<i64, Item> = HashMap::new();
     for row in sqlx::query(
-        "SELECT id, record_type, record_id, action, finished, fields, extension_id, collection \
+        "SELECT id, record_type, record_id, action, finished, fields, extension_id, collection, \
+         title \
          FROM changes WHERE account_id = $1 AND id = ANY($2)",
     )
     .bind(account)
@@ -395,6 +406,7 @@ async fn items(
                     .unwrap_or_default(),
                 extension_id: row.try_get("extension_id")?,
                 collection: row.try_get("collection")?,
+                title: row.try_get("title")?,
             },
         );
     }
@@ -434,6 +446,14 @@ async fn receipts(
             by_action.insert(id.to_string(), action);
         }
     }
+    let offers = if reader.app {
+        let deleted = items.values().filter(|item| item.action == "deleted");
+        let mut ids: Vec<Uuid> = deleted.map(|item| item.record_id).collect();
+        ids.extend(by_action.values().filter_map(deleted_event));
+        deleted_items::offers(conn, reader.account_id, &ids).await?
+    } else {
+        Vec::new()
+    };
     let mut out: Vec<Value> = Vec::new();
     // The last receipt kept, to fold the next into when both save the same
     // record by the same writer.
@@ -446,23 +466,51 @@ async fn receipts(
                 .iter()
                 .filter_map(|id| by_action.remove(&id.to_string()))
                 .collect();
-            out.push(json!({
+            // Only a line whose every change can be taken back.
+            let gone: Vec<Uuid> = list.iter().filter_map(deleted_event).collect();
+            let kept = offers.iter().filter(|offer| gone.contains(&offer.id));
+            let kept: Vec<Value> = kept.map(offer_json).collect();
+            let whole = !kept.is_empty() && kept.len() as i64 == f.count;
+            let mut receipt = json!({
                 "id": f.tie,
                 "at": time::json(f.at, reader.zone),
                 "writer": writer,
                 "count": f.count,
                 "items": [],
                 "actions": list,
-            }));
+            });
+            if whole {
+                receipt["restore"] = Value::Array(kept);
+            }
+            out.push(receipt);
             last = None;
             continue;
         }
-        let list: Vec<Value> = f
+        let mut list: Vec<Value> = f
             .changes
             .iter()
             .filter_map(|id| items.get(id))
             .map(|item| item_json(item, names.get(&(item.record_type.clone(), item.record_id))))
             .collect();
+        // A later delete of the same record is another line's.
+        let mut restore = Vec::new();
+        for offer in offers.iter().filter(|offer| offer.deleted_at <= f.at) {
+            let mut here = false;
+            for (item, shown) in f
+                .changes
+                .iter()
+                .filter_map(|id| items.get(id))
+                .zip(&mut list)
+            {
+                if item.action == "deleted" && offer.record_ids.contains(&item.record_id) {
+                    shown["title"] = json!(item.title);
+                    here = true;
+                }
+            }
+            if here {
+                restore.push(offer_json(offer));
+            }
+        }
         let ids: Vec<Uuid> = f
             .changes
             .iter()
@@ -507,9 +555,38 @@ async fn receipts(
             "items": list,
             "actions": [],
         }));
+        if let Some(receipt) = out.last_mut().filter(|_| !restore.is_empty()) {
+            receipt["restore"] = Value::Array(restore);
+        }
         last = updates_only.then_some((f.at, f.kind, f.name, ids));
     }
     Ok(out)
+}
+
+/// The event that a change of the AI or an MCP client deleted, once that change
+/// has no undo of its own.
+fn deleted_event(action: &Value) -> Option<Uuid> {
+    let stands = action["tool"] == "events_delete"
+        && action["status"] == "applied"
+        && action["undoable"] != true;
+    let id = action["arguments"]["id"].as_str().filter(|_| stands)?;
+    Uuid::parse_str(id).ok()
+}
+
+/// What Undo of a delete brings back, in the form of a receipt's record.
+fn offer_json(offer: &deleted_items::Offer) -> Value {
+    let mut out = json!({
+        "record_type": offer.record_type,
+        "record_id": offer.id.to_string(),
+        "action": "deleted",
+        "fields": [],
+        "title": offer.title,
+        "present": false,
+    });
+    if offer.title.is_none() {
+        out["sealed"] = json!(true);
+    }
+    out
 }
 
 fn item_json(item: &Item, named: Option<&Named>) -> Value {

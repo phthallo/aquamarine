@@ -5,11 +5,11 @@
 import { createSignal, Show } from "solid-js";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import { deleteNote, notice, partly } from "../notify";
+import { attempt, deleteNote, notice, partly } from "../notify";
 import { noteTitle } from "../format";
 import { hostFor } from "../extensions/hosts";
 import { openRecord } from "./open_reference";
-import { named, sourceLine, undoPlan, verbLine, writerHue, writerLabel, type Receipt, type ReceiptItem } from "../activity";
+import { named, single, sourceLine, undoPlan, verbLine, writerHue, writerLabel, type Receipt, type ReceiptItem } from "../activity";
 import { Button } from "~/ui/button";
 import { ReceiptRow } from "~/ui/receipt-row";
 import { FileText, History, Undo2 } from "lucide-solid";
@@ -63,6 +63,18 @@ const HELD: Record<string, "task" | "project" | "routine"> = { Task: "task", Pro
 export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | null> {
   const plan = undoPlan(r);
   if (!plan) return null;
+  if (plan.kind === "restore") {
+    const back = await attempt(async () => {
+      for (const { record_type, record_id } of plan.items) {
+        await store.api.post(`/${record_type === "Task" ? "tasks" : "calendar_events"}/${record_id}/restore`);
+      }
+      void store.sync();
+    });
+    if (!back) return null;
+    notice({ text: "Undone" });
+    const there = (i: ReceiptItem) => (i.action === "deleted" ? { ...i, present: true } : i);
+    return { ...r, items: r.items.map(there), restore: plan.items.map(there) };
+  }
   if (plan.kind === "delete") {
     // One note, whose Undo brings every record back.
     const tasks = plan.items.filter((i) => i.record_type === "Task").map((i) => i.record_id);
@@ -98,8 +110,7 @@ export function ReceiptLine(props: {
   const [busy, setBusy] = createSignal(false);
   const r = () => props.receipt;
   const verb = () => verbLine(r());
-  const single = () => (r().items.length === 1 && r().count === 1 ? r().items[0] : null);
-  const open = () => { const item = single(); return item ? opener(props.store, props.nav, item) : null; };
+  const open = () => { const item = single(r()); return item ? opener(props.store, props.nav, item) : null; };
   const name = () => (verb().named ? named(r(), (i) => itemTitle(props.store, i)) : null);
   const undo = async () => {
     setBusy(true);

@@ -180,7 +180,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip (with the Daily brief agent's line above the list, from `GET /api/v1/presence/away`), search, "Show more", Undo where it can work and a details sheet.
 - **Route:** `go activity`
 - **Behaviour:** [activity](behaviour/shell/activity.md).
-- **Proof:** `activity.test.tsx`; contract cases `activity/writes-are-receipts-newest-first`, `activity/pages-by-cursor`, `activity/ai-changes-carry-their-actions`, `activity/filters-by-writer-and-record`, `activity/scoped-token-sees-what-it-reads`, `activity/mcp-writes-answer-their-receipt`; `node script/drive.mjs go activity screenshot /tmp/x.png`
+- **Proof:** `activity.test.tsx`; contract cases `activity/writes-are-receipts-newest-first`, `activity/pages-by-cursor`, `activity/ai-changes-carry-their-actions`, `activity/filters-by-writer-and-record`, `activity/scoped-token-sees-what-it-reads`, `activity/mcp-writes-answer-their-receipt`, `deleted/*`; `node script/drive.mjs go activity screenshot /tmp/x.png`
 
 ### History
 - **Reach:** "History" in a task's, note's, event's, project's, routine's or extension record's menu (right-click or hold); `ui.history(recordId)` in an extension view.
