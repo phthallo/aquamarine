@@ -528,7 +528,7 @@ async fn update_once(
         ));
     }
 
-    if version == 1 && install.own() {
+    if version == 1 && install.own() && !waited {
         super::collections::refuse_just_changed(&mut tx, account, &install).await?;
     }
 
