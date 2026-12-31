@@ -3,6 +3,7 @@
 // "aquamarine", which no extension may take: "aquamarine/note-<id>",
 // "aquamarine/task-<id>", "aquamarine/event-<id>", "aquamarine/project-<id>",
 // "aquamarine/routine-<id>".
+import { kept } from "./kept";
 import type { Store } from "./store";
 import type { Page } from "./types";
 import { noteTitle } from "./format";
@@ -101,6 +102,7 @@ export async function savedName(store: Store, claim: ReferenceEntry): Promise<st
 // event that holds a day or time keeps its own words, as the title rarely has
 // the day. Null when the record cannot be read.
 export async function referencePill(store: Store, extensionId: string, recordId: string, saved: string): Promise<Pill | null> {
+  recordId = kept(recordId);
   const core = parseCoreRef(`${extensionId}/${recordId}`);
   const label = core
     ? await coreLabel(store, core.kind, core.id).catch(() => null)
@@ -161,7 +163,7 @@ export async function notesLinking(store: Store, ref: string): Promise<Page[]> {
 
 // Notes that link `ref` in the bodies this device holds.
 function notesHere(store: Store, ref: string): Page[] {
-  return store.pageList.filter((p) => !p.archived_at && typeof p.body === "string" && referencesIn(p.body).includes(ref));
+  return store.pageList.filter((p) => !p.archived_at && typeof p.body === "string" && referencesIn(p.body).some((r) => kept(r) === kept(ref)));
 }
 
 // Encrypted events that link `ref`, from this device's index of them.

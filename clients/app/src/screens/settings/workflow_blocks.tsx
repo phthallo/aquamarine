@@ -888,7 +888,7 @@ export function WorkflowBlocksForm(props: Props) {
   );
 
   const names = (): Names => ({
-    project: (id) => props.store.projects.get(id)?.name,
+    project: (id) => props.store.project(id)?.name,
     note: (id) => { const p = props.store.pages.get(id); return p ? noteTitle(p) : undefined; },
     member: (id) => props.store.memberName(id),
     records: records()

@@ -2,6 +2,7 @@
 // it, and with two steps the notes linked with those. Built only from what
 // is on this device, so encrypted workspaces work the same as plain ones.
 // Drawing it lives in link_graph_layout.ts, loaded with the graph.
+import { kept } from "./kept";
 import { CONFLICT_COPY, type Store } from "./store";
 import { isNote } from "./page_kind";
 import type { Page } from "./types";
@@ -28,7 +29,7 @@ function shown(page: Page | undefined): page is Page {
 // The label each reference link in `body` was written with.
 function refLabels(body: string) {
   const labels = new Map<string, string>();
-  for (const m of body.matchAll(REF_LINK)) if (!labels.has(m[2])) labels.set(m[2], m[1].replace(/\\(.)/g, "$1"));
+  for (const m of body.matchAll(REF_LINK)) if (!labels.has(kept(m[2]))) labels.set(kept(m[2]), m[1].replace(/\\(.)/g, "$1"));
   return labels;
 }
 
@@ -74,7 +75,7 @@ export function linksAround(store: Store, pageId: string): Neighbours | null {
 
   const leaves: GraphNode[] = [];
   const labels = centrePage.body ? refLabels(centrePage.body) : new Map<string, string>();
-  for (const ref of store.refsOf(centrePage)) {
+  for (const ref of new Set(store.refsOf(centrePage).map(kept))) {
     const core = parseCoreRef(ref);
     if (core?.kind === "note") { if (core.id !== centrePage.id) noteOut.add(core.id); continue; }
     const saved = labels.get(ref) ?? "";
@@ -106,8 +107,8 @@ export function linksAround(store: Store, pageId: string): Neighbours | null {
   for (const t of store.tasks.values()) if (t.record_refs?.includes(self)) inLeaf(coreRef("task", t.id), "task", t.title);
   for (const e of store.cachedEvents()) if (e.record_refs?.includes(self)) inLeaf(coreRef("event", e.id), "event", e.title);
   for (const entry of linkIndexFor(store).known(self)) {
-    const core = parseCoreRef(entry.target);
-    inLeaf(entry.target, nodeKind(core?.kind), entry.label);
+    const target = kept(entry.target), core = parseCoreRef(target);
+    inLeaf(target, nodeKind(core?.kind), entry.label);
   }
 
   const first: GraphNode[] = [];
