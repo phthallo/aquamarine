@@ -3190,6 +3190,7 @@ fn projects_merged(env: &Env) -> Outcome {
         }
         Ok(())
     };
+    ws.get("/merges")?.same("/todoist", json!([old]))?;
     let made = ws.post(
         "/merges",
         json!({ "record_type": "Project", "from": old, "into": kept }),

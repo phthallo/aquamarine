@@ -766,7 +766,11 @@ fn data(params: &Params) -> Result<Map<String, Value>, ApiError> {
 }
 
 /// `ciphertext_is_acceptable`, as full messages.
-fn ciphertext_problems(records: &Records, ciphertext: &str, key_version: i64) -> Option<String> {
+pub(crate) fn ciphertext_problems(
+    records: &Records,
+    ciphertext: &str,
+    key_version: i64,
+) -> Option<String> {
     let install = &records.install;
     let collection = &records.collection;
     if !install.encrypted(collection) {
