@@ -159,6 +159,7 @@ impl Device {
             share_context: self.share_context,
             access,
             idle_days: self.idle_days,
+            allowed: Vec::new(),
         }
     }
 }
@@ -214,9 +215,15 @@ async fn index(
     .await?;
     let ids: Vec<Uuid> = devices.iter().map(|d| d.id).collect();
     let mut keys = held(&mut conn, &ids, ctx.account.id).await?;
+    let mut allowed =
+        super::agent_access::settings(&mut conn, ctx.account.id, &ids, ctx.zone).await?;
     let sessions = devices
         .into_iter()
-        .map(|device| device.json(ctx.session.id, &mut keys, ctx.zone))
+        .map(|device| {
+            let allowed = allowed.remove(&device.id).unwrap_or_default();
+            let session = device.json(ctx.session.id, &mut keys, ctx.zone);
+            Session { allowed, ..session }
+        })
         .collect();
     Ok(Json(sessions))
 }

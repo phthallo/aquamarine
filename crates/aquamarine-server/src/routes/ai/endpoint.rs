@@ -41,9 +41,12 @@ use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes, handoff};
 use super::{clock_words, context, corrections, existing_records, left_off, runs, toolbox};
+use crate::access::Level;
 use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
 use crate::changes::{self, Maker};
 use crate::key_ring::KeySource;
+use crate::queue::boxed;
+use crate::routes::agent_access::{self, Held};
 use crate::routes::identity::standing;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
@@ -54,6 +57,7 @@ use crate::routes::{
 };
 use crate::{ApiError, AppState, params, preferences, time};
 
+pub(crate) mod access;
 pub(super) mod channel_tools;
 
 const URI_PREFIX: &str = "aquamarine://";
@@ -102,6 +106,10 @@ struct Caller {
     zone: Tz,
     /// The server's address as the client reached it.
     origin: String,
+    /// What the member allowed beside the token's own scopes, as this request began.
+    held: Vec<Held>,
+    /// The one of these that a write goes by, with `session` lent its scopes.
+    lent: Option<Held>,
 }
 
 impl Caller {
@@ -110,7 +118,46 @@ impl Caller {
         match scope {
             ANY_READ => READ_SCOPES.iter().any(|s| self.session.allows(s)),
             ANY_WRITE => any_write_or_workflows(&self.session),
+            access::ANY_TOKEN => true,
             _ => self.grant(scope) != Grant::Denied,
+        }
+    }
+
+    /// Whether the token may use `tool`, by its scopes or by what the member allowed.
+    fn offers(&self, tool: &workspace::Tool) -> bool {
+        self.allowed(tool.scope) || access::serves(&self.held, tool.name)
+    }
+
+    /// This caller for one write that [`access::way`] lets go by `held`.
+    fn lent(&self, held: Held) -> Self {
+        let area = &held.area;
+        let mut scopes = vec![match held.level {
+            Level::Change => format!("write:{area}"),
+            _ => format!("suggest:{area}"),
+        }];
+        // Who overwrites a note is shown the text that it has now.
+        if area == "notes" {
+            scopes.push("read:notes".into());
+        }
+        Self {
+            state: self.state.clone(),
+            session: self.session.lent(&scopes),
+            session_name: self.session_name.clone(),
+            user: User {
+                id: self.user.id,
+                name: self.user.name.clone(),
+                ai_enabled: self.user.ai_enabled,
+            },
+            account: Account {
+                id: self.account.id,
+                name: self.account.name.clone(),
+                preferences: self.account.preferences.clone(),
+                onboarded_at: self.account.onboarded_at,
+            },
+            zone: self.zone,
+            origin: self.origin.clone(),
+            held: Vec::new(),
+            lent: Some(held),
         }
     }
 
@@ -174,6 +221,7 @@ impl Caller {
                  has the status \"waiting\", and nothing has changed yet.",
             );
         }
+        text.push_str(&access::listing(&self.held));
         let listing = self.extension_listing().await?;
         if !listing.is_empty() {
             text.push_str("\n\n");
@@ -371,6 +419,12 @@ async fn sign_in(parts: &Parts, state: AppState) -> Result<Caller, ApiError> {
             .bind(session.id)
             .fetch_one(&state.pool)
             .await?;
+    let held = if session.asks() {
+        let mut conn = state.pool.acquire().await?;
+        agent_access::held(&mut conn, account.id, session.id).await?
+    } else {
+        Vec::new()
+    };
     let zone = time::zone_of(&account.preferences);
     Ok(Caller {
         state,
@@ -380,6 +434,8 @@ async fn sign_in(parts: &Parts, state: AppState) -> Result<Caller, ApiError> {
         account,
         zone,
         origin: crate::site::request_origin(&parts.headers),
+        held,
+        lent: None,
     })
 }
 
@@ -461,6 +517,12 @@ async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<
                 .into_iter()
                 .find(|t| t.name == name && !AI_TOOLS.contains(&t.name));
             match core {
+                Some(tool)
+                    if tool.scope == access::ANY_TOKEN
+                        || access::serves(&caller.held, tool.name) =>
+                {
+                    return Ok(None);
+                }
                 Some(tool) if tool.scope == ANY_READ => {
                     return Ok((!READ_SCOPES.iter().any(|s| session.allows(s))).then(
                         || json!({ "error": "a read scope is required", "scopes": READ_SCOPES }),
@@ -772,7 +834,11 @@ impl ServerHandler for Handler {
                     let gone = context.ct.cancelled();
                     channel_tools::call(&caller, tool.name, &args, gone).await
                 }
-                Served::Core(tool) => call(&caller, &tool, args).await,
+                Served::Core(tool) if tool.name == access::TOOL => {
+                    let reply = access::request(&caller, &args).await;
+                    reply.map(|reply| (reply, Vec::new()))
+                }
+                Served::Core(tool) => call_allowed(&caller, &tool, args).await,
                 Served::Extension(declared) => call_extension(&caller, &declared, args).await,
             }
         })
@@ -781,6 +847,7 @@ impl ServerHandler for Handler {
         if !reply.error && !channel_tools::has(&name) {
             also.extend(channel_tools::unread(&caller).await);
         }
+        also.extend(access::outcomes(&caller).await);
         tool_result(caller.readable_reply(reply), also)
     }
 
@@ -983,7 +1050,7 @@ impl Served {
 async fn served_tools(caller: &Caller) -> Result<Vec<Served>, ApiError> {
     let mut tools: Vec<Served> = workspace::tools()
         .into_iter()
-        .filter(|t| !AI_TOOLS.contains(&t.name) && caller.allowed(t.scope))
+        .filter(|t| !AI_TOOLS.contains(&t.name) && caller.offers(t))
         .map(Served::Core)
         .collect();
     let mut conn = caller.state.pool.acquire().await?;
@@ -1155,6 +1222,44 @@ fn unconfirmed_loss(name: &str, args: &Map<String, Value>) -> bool {
         _ => false,
     };
     loses && args.get("confirm") != Some(&Value::Bool(true))
+}
+
+/// [`call`], by the token's own scopes or by what its member allowed beside them.
+async fn call_allowed(
+    caller: &Caller,
+    tool: &workspace::Tool,
+    args: Map<String, Value>,
+) -> Result<(Reply, Vec<String>), ApiError> {
+    if tool.name == "search" && access::serves(&caller.held, tool.name) {
+        let own = match caller.allowed(tool.scope) {
+            true => Some(boxed(|| call(caller, tool, args.clone())).await?.0),
+            false => None,
+        };
+        if own.as_ref().is_some_and(|own| own.error) {
+            return Ok((
+                own.unwrap_or_else(|| workspace::failure("", Map::new())),
+                Vec::new(),
+            ));
+        }
+        let own = own.and_then(|own| own.structured);
+        let found = boxed(|| access::search(caller, &args, own)).await;
+        return Ok((workspace::reply(found)?, Vec::new()));
+    }
+    match boxed(|| access::way(caller, tool, &args)).await? {
+        access::Way::Own => boxed(|| call(caller, tool, args)).await,
+        access::Way::Read => Ok((
+            boxed(|| access::read(caller, tool.name, &args)).await?,
+            Vec::new(),
+        )),
+        access::Way::Refused(why) => Ok((workspace::failure(&why, Map::new()), Vec::new())),
+        access::Way::Write(held) => {
+            let lent = caller.lent(held.clone());
+            // The workflows that it starts are the member's, and not in the project.
+            let (reply, _) = boxed(|| call(&lent, tool, args)).await?;
+            let reply = access::trimmed_reply(caller, &held, reply).await?;
+            Ok((reply, Vec::new()))
+        }
+    }
 }
 
 /// `McpWorkspace#call`: a read runs now; a write goes through
@@ -1362,6 +1467,15 @@ async fn call(
         return Ok(alone(reply));
     }
     let waits = waits(caller, &mut tx, tool.scope).await?;
+    if let Some(held) = &caller.lent {
+        left_off::lock_accounts(&mut tx, &[ws.account_id]).await?;
+        let checked = boxed(|| access::check(&mut tx, &ws, held, name, &args, true)).await?;
+        if let Err(why) = checked {
+            let why = why.unwrap_or_else(|| "It is no longer in the project.".into());
+            let why = format!("Nothing was changed. {why}");
+            return Ok(alone(workspace::failure(&why, Map::new())));
+        }
+    }
     let sealed = sealed_collection(&mut tx, ws.account_id, name).await?;
     if sealed && let Some(waits) = waits {
         return Ok(alone(workspace::failure(waits.sealed(), Map::new())));
@@ -1534,7 +1648,8 @@ async fn repeated(
     let lock = format!("creates:{}:{}:{holder}", ws.account_id, caller.user.id);
     client_ids::xact_lock(conn, &lock).await?;
     let since = time::now() - REPEAT_WINDOW;
-    if session.allows(read) {
+    // What it made may have left the project that a lent caller is kept in.
+    if session.allows(read) && caller.lent.is_none() {
         let active = if *table == "pages" {
             "AND i.archived_at IS NULL"
         } else {
@@ -1761,7 +1876,12 @@ async fn suggest(
         }
     } else {
         let action = actions::reload(&mut tx, id).await?;
-        match executor::refuse_twin(&mut tx, &action, &ws).await {
+        // The twin can be in another project, which this caller may not hear of.
+        let twin = match caller.lent {
+            Some(_) => Ok(()),
+            None => executor::refuse_twin(&mut tx, &action, &ws).await,
+        };
+        match twin {
             Ok(()) => {}
             Err(Failure::Refused(message)) => {
                 return refused(&format!(
@@ -1962,6 +2082,7 @@ pub(crate) fn reference() -> (Vec<Value>, Vec<Value>) {
             let scope = match tool.scope {
                 ANY_READ => "any_read",
                 ANY_WRITE => "any_write",
+                access::ANY_TOKEN => "any_token",
                 scope => scope,
             };
             json!({

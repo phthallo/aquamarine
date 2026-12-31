@@ -620,7 +620,7 @@ pub(crate) async fn went_on(
 
 /// `text` on one line, without the characters that show nothing. The empty Braille
 /// pattern and the null notehead are drawn as a space.
-pub(super) fn line(text: &str) -> String {
+pub(crate) fn line(text: &str) -> String {
     let blank = |c: char| c.is_whitespace() || matches!(c, '\u{2800}' | '\u{1D159}');
     let shown: String = text
         .chars()

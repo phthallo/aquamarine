@@ -15,7 +15,7 @@ Nothing here decides by itself. A card with no answer stays, and the count stays
 <a id="order"></a>**The order.** The page, the cards beside the timeline and the "Needs you" widget have one order, by fixed rules:
 
 1. booking requests, the one that ends first at the top;
-2. questions from the AI, a workflow or an agent, the plans and the finished work of a channel, and browser tasks, the longest waiting first;
+2. questions from the AI, a workflow or an agent, the plans and the finished work of a channel, browser tasks, and what an outside agent [asks access for](../ai/agent-access.md), the longest waiting first;
 3. messages to other people: replies to a message somebody sent, then other messages and follow-ups;
 4. stuck tasks by due date, those without one last;
 5. everything else: the change sets of the AI and of MCP clients, those of each agent and workflow, workflows to run, extension questions, people to add, tasks from the journal, entries to file and suggestions to answer;

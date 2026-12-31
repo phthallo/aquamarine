@@ -249,7 +249,7 @@ pub(crate) fn new_token_name(raw: &str) -> Result<String, &'static str> {
 }
 
 /// The characters [`token_name`] takes out of a name.
-fn stripped(c: char) -> bool {
+pub(crate) fn stripped(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
@@ -590,6 +590,47 @@ impl Session {
 
     pub(crate) fn interactive(&self) -> bool {
         self.interactive
+    }
+
+    /// Whether the member's outside agent with this token may ask them for more access
+    /// (`routes/agent_access.rs`): not one with keys, an extension's or one that
+    /// another token made, which could go around a no that way.
+    pub(crate) fn asks(&self) -> bool {
+        self.kind == "device"
+            && !self.interactive
+            && self.scopes.is_some()
+            && self.extension_id.is_none()
+            && self.client.is_none()
+            && !self.key_token()
+    }
+
+    /// This session with `also` too, for one call that was checked to stay in what its
+    /// member allowed. It has no secret, and must not become a [`Self::writer`]: a
+    /// workflow that the call starts reaches only what the token does.
+    pub(crate) fn lent(&self, also: &[String]) -> Self {
+        let mut scopes = self.scopes.clone().unwrap_or_default();
+        scopes.extend(also.iter().cloned());
+        Self {
+            id: self.id,
+            identity_id: self.identity_id,
+            kind: self.kind.clone(),
+            name: self.name.clone(),
+            scopes: Some(scopes),
+            account_id: self.account_id,
+            extension_id: self.extension_id.clone(),
+            secret_digest: self.secret_digest.clone(),
+            expires_at: self.expires_at,
+            created_at: self.created_at,
+            last_used_at: self.last_used_at,
+            last_used_ip: self.last_used_ip.clone(),
+            interactive: self.interactive,
+            idle_days: self.idle_days,
+            client: self.client.clone(),
+            secret: None,
+            presented: None,
+            email_address: String::new(),
+            user: None,
+        }
     }
 
     /// Whether this is an aqm_ token, which carries collection keys.

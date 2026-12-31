@@ -74,6 +74,16 @@ A person can choose a note as agent instructions and approve its text. If your t
 
 One suggestion may hold 1 MB. Send longer text in smaller parts. For one person, 100 suggestions and 4 MB of them may wait at a time. After that, a new one is refused until the person has decided some.
 
+## Asking for access
+
+When a tool is missing or refused and the work needs it, call `access_request` once, with the least that you need: `area` (`tasks`, `notes` or `calendar`), `level` (`read`, `suggest`, `change` or `delete`), for tasks and notes one `project`, and a short `reason`. The person can allow it always, for one hour, or not at all. Nothing changes until then, so go on with other work.
+
+- The answer comes once, as a text block after the answer to your next call of any tool, or with `channel_wait`. Then list your tools again.
+- A yes covers that project only. Its notes are the project's own note and the pages under it. Send `project_id` with a new task and `parent_id` with a new note. You can't set an assignee, tags or linked records with it.
+- `delete` with `items` asks to delete those events. After a yes they are gone.
+- After a no, don't ask again. You can't ask to message or invite people, or to change settings or access.
+- It works over MCP only. The REST API answers 403 as before.
+
 ## Workflows
 
 A client can reach the member's workflows only through two scopes the member gives it, and never runs or changes one they have not reviewed:
