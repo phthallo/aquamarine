@@ -185,7 +185,11 @@ fn held(env: &Env) -> Outcome {
         ("web_fetch".into(), json!({ "url": "https://example.com" })),
         adds("Pay the invoice", &[]),
         adds("Pay the invoice", &["t-none"]),
-        adds("Return the form", &["t-form"]),
+        (
+            "tasks_create".into(),
+            json!({ "title": "Return the form", "about": ["t-form"], "due_on": "2030-01-04",
+                "notes": "Pay it.", "assignee": "me", "tags": ["his"] }),
+        ),
     ];
     let mut turns: Vec<Calls> = attempts.into_iter().map(|call| vec![call]).collect();
     // A run has ten turns of the model.
@@ -215,6 +219,9 @@ fn held(env: &Env) -> Outcome {
     let changes = waiting(&ws)?;
     let titles: Vec<&Value> = changes.iter().map(|c| &c["arguments"]["title"]).collect();
     check("suggested", titles == [&json!("Return the form")], &changes)?;
+    let set = &changes[0]["arguments"];
+    let only = set["notes"].is_null() && set["assignee"].is_null() && set["tags"].is_null();
+    check("set", only && set["due_on"] == "2030-01-04", set)?;
     let elsewhere =
         services.called("create_draft").len() + services.called("search_pull_requests").len();
     check("called elsewhere", elsewhere == 0, elsewhere)?;
