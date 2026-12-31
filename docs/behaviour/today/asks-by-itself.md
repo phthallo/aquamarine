@@ -33,7 +33,7 @@ It is Friday 1 January. The People extension has Maya Torres with a birthday on 
 
 A month and a year are asked about once the member has been there for a week and the workspace has five tasks and notes. A birthday on 29 February is on 1 March in other years, as in People. A birthday needs no year.
 
-**Never.** Nobody archived, and nobody whose record, logged talks or any note of the workspace that has their name touches death or conflict. That goes by a list of words, mostly English, so a note that uses other words gets past it. When notes can't be read, nobody is asked about.
+**Never.** Nobody archived, and nobody whose record, logged talks, or any note of the workspace, or task or event of these weeks by its title, that has their name touches death or conflict. A card that waits goes once that is so. That goes by a list of words, mostly English, so a note that uses other words gets past it. When notes can't be read, nobody is asked about.
 
 **The limit.** Two cards a day and six in seven days, in the workspace's timezone, for one member over all their workspaces. It counts these cards, [questions about you](../ai/questions-about-you.md), the question and the suggestions of the [Goal keeper](../agents/standing.md#goal-keeper), what the nightly looks at notes propose ([memory tidy-ups](../ai/memory-tidy-ups.md), [contradicting notes](../ai/contradicting-notes.md)), the offers of Auto, of always allowing a tool and of new instructions, and the questions of the Personal extension. What comes before the day's look for dates leaves one place free. What finds no place waits for another day. Replies, booking requests, stuck tasks, follow-ups, questions of a run that the member started and a tracker's "Ask in Today" don't count.
 

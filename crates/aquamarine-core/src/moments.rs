@@ -258,6 +258,8 @@ struct Day<'a> {
     talked: HashMap<&'a str, (NaiveDate, &'a str)>,
     /// How many people have a first name.
     called: HashMap<String, usize>,
+    /// The titles of tasks and events that touch death or conflict.
+    sad: Vec<&'a str>,
 }
 
 type Found = Vec<(i64, bool, Moment)>;
@@ -279,11 +281,14 @@ impl<'a> Day<'a> {
         for p in &facts.people {
             *called.entry(first_word(p.text("name"))).or_insert(0) += 1;
         }
+        let tasks = facts.tasks.iter().map(|t| t.title.as_str());
+        let events = facts.events.iter().map(|e| e.title.as_str());
         Self {
             facts,
             today: facts.today,
             talked,
             called,
+            sad: tasks.chain(events).filter(|t| touchy(t)).collect(),
         }
     }
 
@@ -440,12 +445,13 @@ impl<'a> Day<'a> {
     }
 
     /// Those who may be asked about: nobody archived, and nobody whose own
-    /// record touches death or conflict.
+    /// record, or a task or event with their name, touches death or conflict.
     fn askable(&self) -> impl Iterator<Item = &'a Rec> {
         self.facts.people.iter().filter(|p| {
             !p.text("name").is_empty()
                 && p.data["archived"] != Value::Bool(true)
                 && !touchy_value(&p.data)
+                && !self.sad.iter().any(|t| names_any(t, &names_of(p)))
                 && !self
                     .facts
                     .interactions
