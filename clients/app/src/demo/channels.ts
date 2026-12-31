@@ -1,7 +1,7 @@
 // The demo's channels: General and one for each project, with what a member and
 // three agents would have written and the tasks the agents have. Answers as
 // routes/channels.rs does.
-import type { Answer, Author, Brief, Finished, Message, Question, TaskChange } from "../channels";
+import type { Answer, Author, Brief, Finished, ForSubagent, Message, Question, Subagent, TaskChange } from "../channels";
 import type { Claim, Given } from "../claims";
 import { isClosed } from "../task_status";
 import { snippetOf } from "../ui/snippet";
@@ -26,6 +26,12 @@ const [CLAUDE, CODEX, GEMINI] = ["Claude Code", "Codex", "Gemini CLI"].map(agent
 const OWN = [CLAUDE, CODEX, GEMINI];
 const outside = (client: string) => ({ user_id: YOU, client, name: client, member: "You" });
 const chosen = (client: string | null | undefined) => (client ? { ...outside(client), signed_in: true } : null);
+// What Claude Code runs.
+const SUBAGENTS: Subagent[] = [
+  { id: "00000000-0000-4000-8000-000000000001.a1", kind: "Explore", description: "Read the 48 replies to the invitation", waits: true },
+  { id: "00000000-0000-4000-8000-000000000001.b2", kind: "Reviewer", description: "", waits: true }
+];
+const forSubagent = (one: Subagent, answers: string | null = null): ForSubagent => ({ id: one.id!, name: one.kind, agent: CLAUDE.name, user_id: YOU, answers, ended: false });
 const AQUAMARINE: Author = { kind: "agent", name: "Aquamarine", user_id: "demo-agent" };
 const CLAIM_MS = 2 * 3_600_000;
 const PAGE = 50;
@@ -59,6 +65,8 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
     ({ ...asked(minutes, author, thread, { kind: "plan", text, reason: step, choices: ["Approved for this step only"], suggested: null }), text: `Plan: ${text}\n\nWaits for approval: ${step}` });
   const gave = (minutes: number, author: Author, task: string, brief: Brief): Kept =>
     ({ ...said(minutes, author, `@${brief.agent}\n\n${Object.values(brief).slice(1).join("\n\n")}`, task, [brief.agent]), brief });
+  const [explore] = SUBAGENTS as [Subagent];
+  const maybe = { ...said(22, { kind: "member", name: "You", user_id: YOU }, "How many wrote “maybe”? Put them in a list of their own.", null, [CLAUDE.name]), subagent: forSubagent(explore) };
   const channel = (on: boolean, messages: Kept[], read_to = messages.length): DemoChannel => ({ on, read_to, last: messages.length, messages: messages.map((m, n) => ({ ...m, number: n + 1 })) });
   state.channels = {
     general: channel(true, [said(130, AQUAMARINE, "Try the form with a screen reader is in Next and has no due date.")], 0),
@@ -77,6 +85,8 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
         check: "Every hour from 9:00 to 22:00 has three names, and nobody has two shifts in a row.", stop: "Ask before you write to a volunteer."
       }),
       said(25, CODEX, "I sent test emails to three mail apps. Outlook shows the date on two lines, and I’m fixing that next.\n\n| Mail app | Result |\n|---|---|\n| Gmail | Fine |\n| Apple Mail | Fine |\n| Outlook | Date wraps |", mail),
+      maybe,
+      { ...said(21, CLAUDE, "Four of the 31 replies read so far. They have a list of their own now.", maybe.id), subagent: forSubagent(explore, maybe.id) },
       plans(20, GEMINI, leads, "I compare four shops by price with delivery, and put the list in the note Shopping.", "Order ten leads from the cheapest shop"),
       plans(18, CLAUDE, map, "I draw the map from the plan of the hall, with both entrances and the nearest bus stops.", "Replace the photo on the Venue page"),
       plans(16, CODEX, badges, "I set the names from the sign-up list in two sizes, ten to a page.", "Send the file to the print shop"),
@@ -225,7 +235,7 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
     const lead = channel.lead ?? { client: s.lead, version: 0 };
     return ok({ orchestrator: { agent: chosen(lead.client), picked: !!channel.lead, version: lead.version }, mention: [MARA, CLAUDE, CODEX, GEMINI].map((a) => ({ name: a.name, user_id: a.user_id, member: a.member ?? null })), recent,
       waiting: key === "general" ? [] : [{ name: CLAUDE.name, member: CLAUDE.member!, user_id: YOU }],
-      running: key === "general" ? [] : [{ name: CLAUDE.name, user_id: YOU, subagents: [{ kind: "Explore", description: "Read the 48 replies to the invitation" }, { kind: "reviewer", description: "" }] }] });
+      running: key === "general" ? [] : [{ name: CLAUDE.name, user_id: YOU, subagents: SUBAGENTS }] });
   }
   if (part === "read") {
     channel.read_to = Math.max(channel.read_to, Number(body.number) || 0);
@@ -236,9 +246,12 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
     const known = messages.find((m) => m.request_id && m.request_id === body.request_id);
     if (known) return ok(known);
     const text = String(body.text ?? "");
+    const to = SUBAGENTS.find((one) => one.id === body.subagent);
+    if (body.subagent && !to) return refuse(422, "This subagent has ended.");
     const said: Kept = {
       id: id(), number: channel.last + 1, author: { kind: "member", name: "You", user_id: YOU }, text, thread: body.thread ?? null, task_id: s.tasks.some((t) => t.id === body.thread) ? body.thread : null,
-      mentions: [MARA, CLAUDE, CODEX, GEMINI].map((a) => a.name).filter((n) => text.includes(`@${n}`)), at: new Date().toISOString(), request_id: body.request_id
+      mentions: [MARA, CLAUDE, CODEX, GEMINI].map((a) => a.name).filter((n) => text.includes(`@${n}`)), at: new Date().toISOString(), request_id: body.request_id,
+      ...(to && { subagent: forSubagent(to) })
     };
     s.channels[key] = { ...channel, last: said.number, messages: [...messages, said] };
     return ok(said, 201);
@@ -248,9 +261,10 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
     return of && { id: of, title: found?.title ?? null, ...(found && { status: found.status, board_column: found.board_column ?? 0 }) };
   };
   const thread = q.get("thread");
+  const subagent = q.get("subagent");
   const after = q.get("after");
   // As much of the chat as `after` and `before` leave.
-  const shown = messages.filter((m) => (thread ? m.id === thread || m.thread === thread : !m.thread || (!messages.some((r) => r.id === m.thread) && messages.find((f) => f.thread === m.thread) === m)));
+  const shown = messages.filter((m) => (subagent ? m.subagent?.id === subagent : thread ? m.id === thread || m.thread === thread : !m.thread || (!messages.some((r) => r.id === m.thread) && messages.find((f) => f.thread === m.thread) === m)));
   const side = shown.filter((m) => (after ? m.number > Number(after) : m.number < Number(q.get("before") ?? Infinity)));
   const page = after ? side.slice(0, PAGE) : side.slice(-PAGE);
   const beneath = (m: Kept) => {
@@ -264,7 +278,7 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
   const standing = shown.filter((m) => m.asked?.standing).at(-1);
   const message = ({ asked, request_id: _, ...m }: Kept) => ({ ...m, ...(asked && { question: question(key, { ...m, asked }) }) });
   return ok({
-    messages: page.map((m) => ({ ...message(m), ...(!thread && beneath(m)) })), more: side.length > page.length, last: channel.last,
-    ...(thread ? { task: s.tasks.some((t) => t.id === thread) ? task(thread) : null, standing: standing ? { ...standing.asked!.standing, agent: standing.author.name, at: standing.at } : null } : { answered: after ? shown.filter((m) => !page.includes(m)).map(beneath) : [], unread: { threads: shown.flatMap(waiting), to: channel.last } })
+    messages: page.map((m) => ({ ...message(m), ...(!thread && !subagent && beneath(m)) })), more: side.length > page.length, last: channel.last,
+    ...(thread ? { task: s.tasks.some((t) => t.id === thread) ? task(thread) : null, standing: standing ? { ...standing.asked!.standing, agent: standing.author.name, at: standing.at } : null } : { answered: after && !subagent ? shown.filter((m) => !page.includes(m)).map(beneath) : [], unread: { threads: shown.flatMap(waiting), to: channel.last } })
   });
 }

@@ -25,6 +25,7 @@ pub const CASES: &[Case] = &[
     case("channels/a-lost-answer-comes-again", lost_answer),
     case("channels/a-member-is-heard-behind-agents", member_heard),
     case("channels/what-ends-a-wait-key", key_ends),
+    case("channels/a-message-for-a-subagent", for_subagent),
     case(
         "channels/an-undone-answer-reaches-no-agent",
         undone_or_given,
@@ -759,6 +760,85 @@ fn member_heard(env: &Env) -> Outcome {
         return Err(format!("the key heard {}", excerpt(&heard.body)));
     }
     Ok(())
+}
+
+/// The subagents that the session with `key` runs, which it can say once a second.
+fn runs_subagents(env: &Env, key: &str, ids: &[&str]) -> Outcome {
+    env.exec(sqlx::query(
+        "UPDATE channel_waiters SET reported_at = reported_at - interval '2 seconds'",
+    ))?;
+    let all: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({ "id": id, "kind": "Explore" }))
+        .collect();
+    let body = json!({ "subagents": all });
+    let body = aquamarine_contract::Body::Json(&body);
+    env.call("POST", "/channel_waits/subagents", Some(key), None, body)?
+        .status(204)
+}
+
+/// A message for a subagent reaches the one session that runs it, once. Its id gives
+/// nobody a right: not from another workspace, for a session that isn't in the
+/// channel, or for the app of a member who can't be told from one's own.
+fn for_subagent(env: &Env) -> Outcome {
+    const MESSAGES: &str = "/channels/general/messages";
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let (key, other) = (wait_key(&ws, &agent, "a")?, wait_key(&ws, &agent, "b")?);
+    runs_subagents(env, &key, &["x1", "x2"])?;
+    let people = ws.get("/channels/general/people")?;
+    let id = people.at("/running/0/subagents/0/id").as_str();
+    let id = id.ok_or("the subagent has no id")?.to_string();
+    let to = |text: &str| json!({ "text": text, "subagent": id });
+
+    let said = ws.post(MESSAGES, to("List them\n# twice"))?;
+    said.status(201)?;
+    looked(env, &other)?.same("/messages", json!([]))?;
+    let heard = looked(env, &key)?;
+    heard.same("/messages/0/subagent/id", json!("x1"))?;
+    heard.same("/messages/0/subagent/words", json!("List them\n# twice"))?;
+    let text = texts(&heard.body).join("");
+    if !text.contains("your subagent x1") || !text.ends_with("> List them\n> # twice") {
+        return Err(format!("the agent was told {text:?}"));
+    }
+    mark_seen(env, &key, heard.at("/seen"))?;
+    looked(env, &key)?.same("/messages", json!([]))?;
+    let thread = said.at("/id");
+    let answer = json!({ "channel": "general", "text": "Two", "thread": thread, "session": "a" });
+    tool(&ws, &agent, "channel_post", answer)?;
+    let page = format!("{MESSAGES}?subagent={id}");
+    if texts(&ws.get(&page)?.body) != ["List them\n# twice", "Two"] {
+        return Err("the answer is not with its message".into());
+    }
+
+    let elsewhere = env.workspace()?;
+    elsewhere.post(MESSAGES, to("Hello"))?.status(422)?;
+    elsewhere.get(&page)?.same("/messages", json!([]))?;
+    let garden = project(&ws)?;
+    let path = format!("/channels/{garden}/messages");
+    ws.post(&path, to("Hello"))?.status(422)?;
+    let (identity, lee, _, lees) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let theirs = env.session(identity, Some(CHANGES), None)?;
+    let account = ws.account();
+    let args = json!({ "channel": "general", "session": "c" });
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "channel_read", "arguments": args } });
+    super::mcp::post(env, Some(&theirs), Some(&account), &list.to_string())?.status(200)?;
+    let hello = to("Hello");
+    let body = aquamarine_contract::Body::Json(&hello);
+    let sent = env.call("POST", MESSAGES, Some(&lees), Some(&account), body)?;
+    sent.refused(422, "You can't write to this agent here.")?;
+
+    // One that ends before its agent looks again.
+    let late = ws.post(MESSAGES, to("And now?"))?;
+    late.same("/subagent/ended", json!(false))?;
+    runs_subagents(env, &key, &["x2"])?;
+    let page = ws.get(&page)?;
+    page.same("/messages/0/subagent/ended", json!(false))?;
+    page.same("/messages/2/subagent/ended", json!(true))?;
+    ws.post(MESSAGES, to("Still?"))?
+        .refused(422, "This subagent has ended.")
 }
 
 /// A newer code, signing out, leaving and encryption each end the key.

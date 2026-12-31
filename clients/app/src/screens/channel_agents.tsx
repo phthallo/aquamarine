@@ -2,7 +2,7 @@
 // the subagents it runs, and which one is the orchestrator. And the line above the
 // writing box that says it in short.
 import { Bot } from "lucide-solid";
-import { createComputed, createEffect, createMemo, createResource, createSignal, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createComputed, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
@@ -10,7 +10,7 @@ import { NARROW, useMedia } from "~/ui/responsive";
 import { Sheet } from "~/ui/sheet";
 import { WhoPicture, WhoStack } from "~/ui/who";
 import { WorkList } from "~/ui/work-row";
-import { askedIn, forYou, type Channel, type Channels, type Finished, type OwnOrchestrators, type People, type Question, type Subagent } from "../channels";
+import { askedIn, forYou, type Channel, type Channels, type Finished, type OwnOrchestrators, type People, placeFor, type Question, type Subagent } from "../channels";
 import { allClaims, timeOf } from "../claims";
 import { attempt } from "../notify";
 import { projectTasks } from "../project_tasks";
@@ -132,12 +132,12 @@ export function AgentsButton(props: Props) {
 }
 
 // An agent, or a subagent under it.
-function AgentRow(props: { name: string; sub?: boolean; about?: JSX.Element; children: JSX.Element }) {
+function AgentRow(props: { name: string; sub?: boolean; title?: JSX.Element; about?: JSX.Element; children: JSX.Element }) {
   return (
     <div class="channel-agent">
       <WhoPicture name={props.name} agent {...(props.sub && { size: "sm" })} />
       <div>
-        <div class="channel-agent-name"><b>{props.name}</b>{props.about}</div>
+        <div class="channel-agent-name"><b>{props.title ?? props.name}</b>{props.about}</div>
         {props.children}
       </div>
     </div>
@@ -145,15 +145,23 @@ function AgentRow(props: { name: string; sub?: boolean; about?: JSX.Element; chi
 }
 
 // The descriptions are the agent's words, so they are text in quotes.
-function Subagents(props: { of: string; all: Subagent[] }) {
+function Subagents(props: { of: string; all: Subagent[]; onOpen: (id: string) => void }) {
   const [open, setOpen] = createSignal(false);
+  let el!: HTMLDivElement;
+  const items = createMemo(() => props.all.map((one, n) => ({ ...one, id: one.id ?? String(n), opens: !!one.id, name: one.kind || "Subagent" })));
   return (
     <>
-      <ul aria-label={`Subagents of ${props.of}`}>
-        <Index each={open() ? props.all : props.all.slice(0, FEW)}>{(one) => (
-          <li><AgentRow name={one().kind || "Subagent"} sub><Show when={one().description}><div class="channel-agent-line">“{one().description}”</div></Show></AgentRow></li>
-        )}</Index>
-      </ul>
+      <div role="group" aria-label={`Subagents of ${props.of}`} ref={el}>
+        <WorkList items={open() ? items() : items().slice(0, FEW)} class="" after={() => el.closest<HTMLElement>(".channel-agents")}>{(one) => (
+          <li>
+            <AgentRow name={one().name} sub title={one().opens && (
+              <Button variant="link" class="channel-agent-opens" aria-label={[one().name, one().description].filter(Boolean).join(", ")} onClick={() => props.onOpen(one().id)}>{one().name}</Button>
+            )}>
+              <Show when={one().description}><div class="channel-agent-line">“{one().description}”</div></Show>
+            </AgentRow>
+          </li>
+        )}</WorkList>
+      </div>
       <Show when={!open() && props.all.length > FEW}><Button variant="link" tone="quiet" size="sm" class="channel-agents-more" ref={keepFocus} onClick={() => setOpen(true)}>Show all {props.all.length}</Button></Show>
     </>
   );
@@ -223,7 +231,7 @@ function Agents(props: Props & { rows: Row[] }) {
                   <Button variant="link" size="sm" class="channel-agent-asks" ref={keepFocus} onClick={() => props.onThread(item().waits!.thread)}><span class="channel-agent-line">{item().waits!.text}</span></Button>
                 </Show>
               </AgentRow>
-              <Show when={item().subagents.length}><Subagents of={item().row.name} all={item().subagents} /></Show>
+              <Show when={item().subagents.length}><Subagents of={item().row.name} all={item().subagents} onOpen={(id) => props.onThread(placeFor(id))} /></Show>
             </li>
           )}</WorkList>
         </div>

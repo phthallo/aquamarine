@@ -160,6 +160,20 @@ pub fn frame(answer: &Value, again: &str) -> String {
             ""
         };
         let author = author(&message["author"]);
+        // For a subagent of this agent, by a server that says which. Else the text does.
+        let subagent = &message["subagent"];
+        if let (Some(id), Some(words)) = (subagent["id"].as_str(), subagent["words"].as_str()) {
+            out.push_str(&format!(
+                "{head}, by {author}, who asks you to pass these words on, word for word, to your \
+                 subagent {} ({}) with SendMessage, and to answer yourself when you can't. Answer \
+                 with the thread {}:\n",
+                line(id),
+                name(text(subagent, "name")),
+                line(text(message, "id"))
+            ));
+            out.push_str(&quoted(words));
+            continue;
+        }
         out.push_str(&format!("{head}, by {author}{picked}:\n"));
         out.push_str(&quoted(text(message, "text")));
         if message["approved"] == false {

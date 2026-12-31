@@ -9,7 +9,7 @@ import type { ChannelAccess } from "./access_words";
 import { underLock } from "./capture";
 import { change, refreshNeeds } from "./needs";
 import { errorText } from "./notify";
-import type { Store } from "./store";
+import { isLocal, type Store } from "./store";
 import type { Task } from "./types";
 
 export const GENERAL = "general";
@@ -33,9 +33,13 @@ export type MessageTask = { id: string; title: string | null } & Partial<Pick<Ta
 // `answers`: the question that it answers, `picked` with one of its choices.
 export interface Message {
   id: string; number: number; author: Author; text: string; thread: string | null; task_id: string | null; mentions: string[]; at: string;
-  question?: Question; answers?: string; picked?: boolean; brief?: Brief;
+  question?: Question; answers?: string; picked?: boolean; brief?: Brief; subagent?: ForSubagent;
   replies?: number; last_reply_at?: string | null; task?: MessageTask | null;
 }
+// The message is for a subagent that `agent`, signed in for `user_id`, runs, or with
+// `answers` that agent's answer to such a one. `name`: others' words. `ended`: before
+// the agent got the message.
+export interface ForSubagent { id: string; name: string; agent: string; user_id: string; answers: string | null; ended: boolean }
 // The message gives its task to `agent`. All of it is an agent's words.
 export interface Brief { agent: string; goal: string; settled: string; check: string; stop: string }
 // Where an agent's work stands, by what it said with a question.
@@ -74,7 +78,9 @@ export interface Mentionable { name: string; user_id: string; member: string | n
 // An agent that waits now.
 export interface WaitingAgent { name: string; member: string; user_id: string }
 // The subagents that an agent runs now. Both texts can be empty, and are others' words.
-export interface Subagent { kind: string; description: string }
+// `id`: null for one that can't be written to. `waits` and `at`: whether the session
+// that runs it waits, and when that was last here. An older server has none of these.
+export interface Subagent { kind: string; description: string; id?: string | null; waits?: boolean; at?: string }
 export interface RunningAgent { name: string; user_id: string; subagents: Subagent[] }
 // An outside agent: the app `client`, signed in for the member `user_id`. For an own
 // agent `user_id` is its own, and `member_id` its owner's. `why`: what keeps that one
@@ -96,12 +102,22 @@ export interface LeftLine { kind: "asked" | "finished" | "started"; agent: strin
 export interface Left { at: string; first: number | null; lines: LeftLine[]; more: number }
 // `to`: the number up to which `threads` has all of them.
 interface Unread { threads: Waiting[]; to: number }
-interface Page { messages: Message[]; more: boolean; last: number; unread?: Unread; left?: Left | null; answered?: Pick<Message, "id" | "replies" | "last_reply_at" | "task">[]; task?: MessageTask | null; standing?: Standing & { agent: string; at: string } | null }
+interface Page { messages: Message[]; more: boolean; last: number; unread?: Unread; left?: Left | null; answered?: Pick<Message, "id" | "replies" | "last_reply_at" | "task" | "subagent">[]; task?: MessageTask | null; standing?: Standing & { agent: string; at: string } | null }
+
+// What is written to a subagent has a place as a thread has, of its id after this.
+const TO = "to:";
+export const placeFor = (subagent: string) => TO + subagent;
+export const subagentAt = (place: string | null | undefined) => (place?.startsWith(TO) ? place.slice(TO.length) : undefined);
+const sentTo = (place: string | null) => {
+  const subagent = subagentAt(place);
+  return subagent ? { subagent } : place ? { thread: place } : {};
+};
 
 // One message on the screen, which keeps its place while its replies are counted.
 export interface Row { id: string; number: number; message: Signal<Message> }
 // A message that is on its way, or that couldn't be sent and says why.
-export interface Unsent { id: string; text: string; error: Signal<string | null> }
+// `task`: the one whose thread it goes in, when its place doesn't say that.
+export interface Unsent { id: string; text: string; task?: string; error: Signal<string | null> }
 
 // The messages of a channel's chat, or of one of its threads.
 export class Log {
@@ -136,7 +152,7 @@ export class Log {
   private ask(run: (get: (query?: Record<string, string>) => Promise<Page>) => Promise<void>) {
     const { generation } = this.store;
     const get = async (query = {}) => {
-      const page = await this.store.api.get<Page>(`/channels/${this.channel}/messages`, { ...(this.thread ? { thread: this.thread } : { chat: "true", ...(this.asksLeft && { left: "true" }) }), ...query });
+      const page = await this.store.api.get<Page>(`/channels/${this.channel}/messages`, { ...(this.thread ? sentTo(this.thread) : { chat: "true", ...(this.asksLeft && { left: "true" }) }), ...query });
       if (this.store.stale(generation)) throw new Error("left");
       this.asksLeft = false;
       return page;
@@ -252,7 +268,7 @@ export class Log {
 }
 
 // By their place, "<channel>/<thread or nothing>".
-interface Kept { drafts: Record<string, string>; unsent: Record<string, { id: string; text: string }[]> }
+interface Kept { drafts: Record<string, string>; unsent: Record<string, Omit<Unsent, "error">[]> }
 
 export class Channels {
   readonly list = createSignal<Channel[] | null>(null);
@@ -637,8 +653,8 @@ export class Channels {
     return unsent;
   }
 
-  post(channel: string, thread: string | null, text: string) {
-    const one: Unsent = { id: crypto.randomUUID(), text, error: createSignal<string | null>(null) };
+  post(channel: string, thread: string | null, text: string, task?: string) {
+    const one: Unsent = { id: crypto.randomUUID(), text, ...(task && { task }), error: createSignal<string | null>(null) };
     this.unsentIn(channel, thread)[1]((all) => [...all, one]);
     this.changed.unsent.set(one.id, `${channel}/${thread ?? ""}`);
     this.keep();
@@ -655,8 +671,17 @@ export class Channels {
   private async deliver(channel: string, thread: string | null, one: Unsent) {
     // Discarded in another window while it waited.
     if (this.store.stale(this.generation) || !untrack(this.unsentIn(channel, thread)[0]).includes(one)) return;
+    if (one.task) {
+      // A task made just now has its own id on the server only once it is there.
+      if (isLocal(this.store.serverId(one.task))) await this.store.flush();
+      if (this.store.stale(this.generation)) return;
+      one.task = this.store.serverId(one.task);
+      this.changed.unsent.set(one.id, `${channel}/${thread ?? ""}`);
+      this.keep();
+      if (isLocal(one.task)) return void one.error[1]("Not sent");
+    }
     try {
-      const message = await this.store.api.post<Message>(`/channels/${channel}/messages`, { text: one.text, request_id: one.id, ...(thread && { thread }) });
+      const message = await this.store.api.post<Message>(`/channels/${channel}/messages`, { text: one.text, request_id: one.id, ...sentTo(thread), ...(one.task && { thread: one.task }) });
       if (this.store.stale(this.generation)) return;
       const log = this.log(channel, thread);
       // It is among the newest, which a gap parts from what is loaded.
@@ -712,7 +737,7 @@ export class Channels {
       for (const place in kept.unsent) kept.unsent[place] = kept.unsent[place]!.filter((one) => !unsent.has(one.id));
       for (const [id, place] of unsent) {
         const one = place != null && untrack(this.unsentAt(place)[0]).find((o) => o.id === id);
-        if (one) (kept.unsent[place] ??= []).push({ id, text: one.text });
+        if (one) (kept.unsent[place] ??= []).push({ id, text: one.text, ...(one.task && { task: one.task }) });
       }
       for (const all of [kept.drafts, kept.unsent]) for (const place in all) if (!all[place]!.length) delete all[place];
       this.take(kept);

@@ -42,6 +42,7 @@ mod left;
 pub(crate) mod orchestrator;
 pub(crate) mod own;
 pub(crate) mod questions;
+mod subagents;
 pub(crate) mod waiters;
 
 pub struct ChannelsController;
@@ -315,6 +316,8 @@ struct Message {
     approved: Option<bool>,
     /// Whether the session that asked has this answer.
     settled: bool,
+    #[sqlx(json(nullable))]
+    subagent: Option<subagents::Subagent>,
 }
 
 /// The messages that `rest` picks, which may bind from `$4` on. `answered` is
@@ -332,10 +335,16 @@ fn select(rest: &str) -> String {
            AS question, \
          answered.message_id AS answers, COALESCE(answered.picked, false) AS picked, \
          CASE WHEN answered.kind = 'plan' THEN COALESCE(answered.picked, false) END AS approved, \
-         answered.given_at IS NOT NULL AND answered.read_at IS NOT NULL AS settled \
+         answered.given_at IS NOT NULL AND answered.read_at IS NOT NULL AS settled, \
+         CASE WHEN sub.message_id IS NOT NULL THEN jsonb_build_object('waiter', sub.waiter_id, \
+           'id', sub.agent_id, 'name', sub.name, 'user', sub.user_id, 'client', sub.client, \
+           'session', sub.session, 'answers', sub.answers, 'ended', sub.answers IS NULL \
+           AND {}) END AS subagent \
          FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
          LEFT JOIN channel_questions asks ON asks.message_id = m.id \
-         LEFT JOIN channel_questions answered ON answered.answer_id = m.id {rest}"
+         LEFT JOIN channel_questions answered ON answered.answer_id = m.id \
+         LEFT JOIN channel_subagent_messages sub ON sub.message_id = m.id {rest}",
+        subagents::ENDED_FIRST
     )
 }
 
@@ -369,6 +378,9 @@ impl Message {
             message["answers"] = json!(question);
             message["picked"] = json!(self.picked);
         }
+        if let Some(subagent) = &self.subagent {
+            message["subagent"] = subagent.json();
+        }
         message
     }
 
@@ -385,6 +397,9 @@ impl Message {
             if !approved {
                 message["approved_note"] = json!(questions::NOT_APPROVED);
             }
+        }
+        if let Some(subagent) = &self.subagent {
+            subagent.tell(&mut message, who, &self.author_name, &self.body);
         }
         message
     }
@@ -407,6 +422,8 @@ pub(crate) struct Draft {
     pub(crate) thread: Option<Uuid>,
     pub(crate) task: Option<Uuid>,
     pub(crate) request_id: Option<String>,
+    /// The subagent that it is for, by its [`subagents::KEY`].
+    subagent: Option<String>,
     /// Its words aren't the writer's, so an "@Name" in them is only text.
     names_nobody: bool,
 }
@@ -441,6 +458,7 @@ impl Draft {
             thread: id_in(thread, "thread")?,
             task: id_in(task, "task")?,
             request_id,
+            subagent: None,
             names_nobody: false,
         })
     }
@@ -510,6 +528,10 @@ pub(crate) async fn post(
             None => {}
         }
     }
+    let target = match &draft.subagent {
+        Some(key) => Some(subagents::find(conn, account, channel, who, key).await?),
+        None => None,
+    };
     let now = time::now();
     let agent = who.kind != "member";
     if agent {
@@ -601,7 +623,21 @@ pub(crate) async fn post(
     } else {
         handles(conn, account, channel, who).await?
     };
-    for named in mentioned(&draft.text, &handles) {
+    let mut named = mentioned(&draft.text, &handles);
+    if let Some(target) = &target {
+        subagents::keep(conn, id, target).await?;
+        let to = &target.agent;
+        let has = |h: &&Handle| {
+            (h.user, &h.client) == (to.user, &to.client)
+                && (h.session.is_none() || h.session == to.session)
+        };
+        if !named.iter().any(has) {
+            named.push(to);
+        }
+    } else if let Some(to) = draft.thread.filter(|_| agent) {
+        subagents::answers(conn, id, who, to).await?;
+    }
+    for named in named {
         sqlx::query(
             "INSERT INTO channel_mentions (message_id, user_id, client, session, name) \
              VALUES ($1, $2, $3, $4, $5)",
@@ -943,9 +979,11 @@ async fn chat_numbers(
 
 /// Which of a channel's messages a page has.
 #[derive(Clone, Copy)]
-enum Part {
+enum Part<'a> {
     All,
     Thread(Uuid),
+    /// What was written to a subagent, by its waiter and id, and the answers.
+    Subagent(Uuid, &'a str),
     Chat,
 }
 
@@ -956,7 +994,7 @@ async fn page(
     channel: &Channel,
     who: &Who,
     from: Start,
-    part: Part,
+    part: Part<'_>,
     limit: i64,
 ) -> Result<(Vec<Message>, bool), sqlx::Error> {
     let (number, side, order) = match from {
@@ -981,9 +1019,14 @@ async fn page(
             Part::Thread(id) => Some(id),
             _ => None,
         };
+        let subagent = match part {
+            Part::Subagent(waiter, id) => Some((waiter, id)),
+            _ => None,
+        };
         sqlx::query_as(&select(&format!(
             "WHERE m.channel_id = $4 AND m.number {side} $5 \
              AND ($6::uuid IS NULL OR m.id = $6 OR m.thread_id = $6) \
+             AND ($8::uuid IS NULL OR (sub.waiter_id = $8 AND sub.agent_id = $9)) \
              ORDER BY m.number {order} LIMIT $7"
         )))
         .bind(who.user)
@@ -993,6 +1036,8 @@ async fn page(
         .bind(number)
         .bind(thread)
         .bind(limit + 1)
+        .bind(subagent.map(|(waiter, _)| waiter))
+        .bind(subagent.map(|(_, id)| id))
         .fetch_all(conn)
         .await?
     };
@@ -1062,6 +1107,7 @@ pub(crate) async fn read(
         .await?;
     }
     let found = questions::given(conn, account, who, found).await?;
+    subagents::handed(conn, who, &found).await?;
     Ok(json!({
         "channel": key(channel.project),
         "messages": listed(&found, who, zone),
@@ -1144,6 +1190,7 @@ pub(crate) async fn concerning(
     let found = unheard(conn, account, who, HEARD).await?;
     heard(conn, who, &last_of_each(&found)).await?;
     let found = questions::given(conn, account, who, found).await?;
+    subagents::handed(conn, who, &found).await?;
     Ok(listed(&found, who, zone))
 }
 
@@ -1614,9 +1661,11 @@ async fn unread_threads(
 /// whether that side has others, and `last` is the number of the channel's last
 /// message. With `thread`, only that thread's, and its `task` if it is one's.
 /// A question has its card, and `standing` is where a thread's work stands.
+/// With `subagent`, those written to that subagent and their answers. After a number,
+/// `answered` has the messages whose subagent [ended first](subagents::ended_first).
 /// With `chat`, those outside threads and the first of each task's thread, each
 /// with what is [`beneath`] it; after a number, `answered` has the earlier ones
-/// with new replies. `unread` has the [`unread_threads`], and with `left` too,
+/// with new replies too. `unread` has the [`unread_threads`], and with `left` too,
 /// `left` has what came [`left::since`] the member's last visit.
 async fn messages(
     ctx: ChannelsCtx,
@@ -1640,8 +1689,12 @@ async fn messages(
         Start::After(number) if chat => Some(number),
         _ => None,
     };
+    let subagent = params.get("subagent").map(params::to_s);
     let part = if chat {
         Part::Chat
+    } else if let Some(key) = &subagent {
+        let (waiter, id) = subagents::parsed(key).ok_or_else(ApiError::not_found)?;
+        Part::Subagent(waiter, id)
     } else {
         thread.map_or(Part::All, Part::Thread)
     };
@@ -1673,6 +1726,10 @@ async fn messages(
             answer["messages"][n]["brief"] = brief;
         }
     }
+    let mut ended = match number("after") {
+        Some(_) => subagents::ended_first(&mut tx, channel.id, &who, ctx.zone).await?,
+        None => Vec::new(),
+    };
     if chat {
         let mut ids: Vec<Uuid> = found.iter().map(|m| m.id).collect();
         let shown = ids.len();
@@ -1692,7 +1749,7 @@ async fn messages(
                 answer["messages"][n][field] = more[field].clone();
             }
         }
-        answer["answered"] = json!(take(&ids[shown..]));
+        ended.extend(take(&ids[shown..]));
         answer["unread"] = unread_threads(&mut tx, &channel, &who).await?;
         if params.get("left").and_then(params::boolean) == Some(true) {
             let account = ctx.account.id;
@@ -1711,6 +1768,7 @@ async fn messages(
         }));
         answer["standing"] = questions::standing(&mut tx, channel.id, id, ctx.zone).await?;
     }
+    answer["answered"] = json!(ended);
     tx.commit().await?;
     Ok(Json(answer))
 }
@@ -1758,7 +1816,7 @@ async fn people(
     .fetch_all(&mut *tx)
     .await?;
     let waiting = waiters::waiting_in(&mut tx, account, channel.id).await?;
-    let running = waiters::running_in(&mut tx, channel.id).await?;
+    let running = waiters::running_in(&mut tx, channel.id, ctx.zone).await?;
     let orchestrator = orchestrator::choice(&mut tx, channel.id).await?;
     let orchestrator = orchestrator.json(&mut tx, account, who.user).await?;
     let mut held = HashMap::new();
@@ -1787,8 +1845,8 @@ async fn people(
     })))
 }
 
-/// `POST /channels/:id/messages` with `text` and optionally `thread`, `task`
-/// and `request_id`: 201 with the message, or 200 with the one that the same
+/// `POST /channels/:id/messages` with `text` and optionally `thread`, `task`,
+/// `subagent`, which it is for, and `request_id`: 201 with the message, or 200 with the one that the same
 /// `request_id` made before.
 async fn write(
     ctx: ChannelsCtx,
@@ -1798,12 +1856,14 @@ async fn write(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     app_only(&ctx)?;
     let account = ctx.account.id;
-    let draft = Draft::new(
+    let mut draft = Draft::new(
         &params.text("text"),
         params.get("thread"),
         params.get("task"),
         params.get("request_id"),
     )?;
+    let subagent = params.get("subagent").filter(|key| params::present(key));
+    draft.subagent = subagent.map(params::to_s);
     let who = Who::member(&ctx);
     let mut tx = state.pool.begin().await?;
     lock(&mut tx, account, &who).await?;
