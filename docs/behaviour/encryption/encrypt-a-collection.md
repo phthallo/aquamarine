@@ -13,7 +13,7 @@ A [collection made without an extension](../extensions/collections.md#collection
 - **Offline** nothing happens until the connection is back.
 - **Members:** the key goes to the members that the computer's user has verified. A member without an account key, one who joins meanwhile, or one not verified gets it once a member who has it verifies them or shares it with them in Settings, as for the notes' key. Until then they read "This device has no key for Lent books."
 
-**The type of a field** in an encrypted collection changes on a device that has the key: it opens every record, converts it by the server's rules, and sends the fields and the sealed records in one request, which is saved whole or not at all. When a record was saved meanwhile it reads them all again, up to four times. What doesn't fit is counted before anything is saved. Values of removed fields stay in the sealed records for the 30 days in which the field can be put back, and go at a record's next save after that. Turning encryption on for a collection that had plain records still drops them.
+**The type of a field** in an encrypted collection changes on a device that has the key: it opens every record, converts it by the server's rules, and sends the fields and the sealed records in one request, which is saved whole or not at all. When a record was saved meanwhile it reads them all again, up to four times. What doesn't fit is counted before anything is saved. Values of removed fields stay in the sealed records for the 30 days in which the field can be put back, and go at a record's next save after that. Turning encryption on for a collection that had plain records still drops them, and the confirm says so.
 
 ## The simple case
 
