@@ -252,7 +252,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ### Loops
 - **Reach:** not a screen: short videos of the app (MP4, WebM and a PNG poster) for the site and releases, from the step files in `script/demos/`. The Loops workflow records them for every release (release.yml dispatches it at the tag) or by hand. `docs/behaviour/showcase/loops.md`.
 - **Route:** `loop <file>` (a driver command; seeds by the file's `@seed` line, needs drive-server)
-- **Proof:** no kept test; `node script/drive.mjs loop script/demos/m4-line-to-task.loop --out /tmp/loops`, then watch `/tmp/loops/m4-line-to-task.mp4`. `m3-plan-week.loop` also writes `plan-hackathon-week.json`, which should match `src/demo/fixtures/plan-hackathon-week.json`.
+- **Proof:** no kept test; `node script/drive.mjs loop script/demos/m4-line-to-task.loop --out /tmp/loops`, then watch `/tmp/loops/m4-line-to-task.mp4`. `m3-plan-week.loop` also writes `plan-hackathon-week.json`, which should have the seven changes of `src/demo/fixtures/plan-hackathon-week.json`.
 
 ## Across screens
 

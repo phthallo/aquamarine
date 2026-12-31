@@ -18,10 +18,16 @@ wait 2500
 nav settings/workflows
 see Lecture follow-up
 wait 800
+click Lecture follow-up actions
+wait 500
 click Run now
-wait 1500
-click Runs
-see On this device
+see Lecture follow-up finished
+wait 1000
+click Dismiss
+click Lecture follow-up
+wait 800
+eval document.getElementById("workflow-runs").scrollIntoView({ behavior: "smooth" })
+see On this device.
 wait 2000
 nav tasks
 see Compare urchin counts inside and outside the protected area
