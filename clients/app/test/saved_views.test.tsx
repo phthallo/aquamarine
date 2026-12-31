@@ -93,6 +93,24 @@ describe("a saved view of tasks", () => {
     screen.dispose();
   });
 
+  it("keeps what a newer app saved when its settings change, its tag is renamed or it comes back", async () => {
+    const store = await setUp();
+    const newer = { name: "Year", source: { kind: "tasks" }, kind: "year", heat: "minutes", filter: { status: "waiting", tag: "home", area: "garden" }, created_at: "2026-12-01T00:00:00Z" };
+    await store.updatePreferences({ saved_views: { v1: newer } });
+    const now = () => (store.preferences.saved_views as Record<string, unknown>).v1;
+    updateView(store, "v1", { name: "Whole year" }, "Renamed");
+    await settle();
+    expect(now()).toEqual({ ...newer, name: "Whole year" });
+    updateView(store, "v1", { kind: "board" });
+    await settle();
+    await undoLast();
+    await retagViews(store, "home", "house");
+    await deleteView(store, "v1", false);
+    await undoLast();
+    await settle();
+    expect(now()).toEqual({ ...newer, name: "Whole year", filter: { ...newer.filter, tag: "house" } });
+  });
+
   it("is deleted, and Undo puts it back with its settings", async () => {
     const store = await setUp();
     const view = createView(store, { name: "Later", source: { kind: "tasks" }, kind: "board", group: "priority" })!;

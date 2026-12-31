@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, FilterBar, tagNames, type TaskFilter } from "../src/views/task_filters";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, FilterBar, tagNames, withUnread, type TaskFilter } from "../src/views/task_filters";
 import type { Task } from "../src/types";
 import viewCases from "../../../crates/aquamarine-core/src/views_cases.json";
 
@@ -39,6 +39,21 @@ describe("filterTasks", () => {
     expect(filterActive(EMPTY_FILTER)).toBe(false);
     expect(filterActive({ text: "x" })).toBe(true);
     expect(tagNames(tasks)).toEqual(["home", "work"]);
+  });
+});
+
+describe("withUnread", () => {
+  const edit = (filter: Record<string, unknown>, patch: Partial<TaskFilter>) => withUnread(filter, { ...normalizeFilter(filter), ...patch });
+
+  it("keeps what a newer app saved through a change of another part", () => {
+    const newer = { status: "waiting", when: "next_year", by: "start", tag: "home", area: "garden" };
+    expect(edit(newer, { tag: "work" })).toEqual({ ...EMPTY_FILTER, ...newer, tag: "work" });
+    expect(edit(newer, { status: "done", when: "today" })).toEqual({ ...EMPTY_FILTER, status: "done", when: "today", tag: "home", area: "garden" });
+    expect(edit(newer, { from: "2026-11-01" })).toMatchObject({ when: "", from: "2026-11-01" });
+  });
+
+  it("drops the dates that a day that moves replaced", () => {
+    expect(edit({ when: "today", from: "2026-11-01" }, { when: "" })).toEqual(EMPTY_FILTER);
   });
 });
 
