@@ -39,8 +39,11 @@ use uuid::Uuid;
 use super::actions::{self, ActionStatus};
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
+use super::own_collections::Trial;
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes, handoff};
-use super::{clock_words, context, corrections, existing_records, left_off, runs, toolbox};
+use super::{
+    clock_words, context, corrections, existing_records, left_off, own_collections, runs, toolbox,
+};
 use crate::access::Level;
 use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
 use crate::changes::{self, Maker};
@@ -838,7 +841,8 @@ impl ServerHandler for Handler {
                     let reply = access::request(&caller, &args).await;
                     reply.map(|reply| (reply, Vec::new()))
                 }
-                Served::Core(tool) => call_allowed(&caller, &tool, args).await,
+                // Boxed, as it is deep.
+                Served::Core(tool) => boxed(|| call_allowed(&caller, &tool, args)).await,
                 Served::Extension(declared) => call_extension(&caller, &declared, args).await,
             }
         })
@@ -1113,7 +1117,8 @@ async fn call_extension(
                 Vec::new(),
             ));
         }
-        return Ok((suggest(caller, tx, &tool, args, waits).await?, Vec::new()));
+        let suggested = suggest(caller, tx, &tool, args, (waits, None)).await?;
+        return Ok((suggested, Vec::new()));
     }
     let (events, reply) = match tool {
         Some(tool) if !declared.encrypted() => {
@@ -1293,7 +1298,9 @@ async fn call(
                 .await?
                 .ok_or_else(ApiError::not_found)?;
             let args = tool.sent_args(&Value::Object(args));
-            return suggest(caller, tx, &tool, args, waits).await.map(alone);
+            return boxed(|| suggest(caller, tx, &tool, args, (waits, None)))
+                .await
+                .map(alone);
         }
         "notes_publication_get" => {
             return workspace::publication(pool, &publisher(caller), name, &args)
@@ -1488,9 +1495,35 @@ async fn call(
     if let Some(refused) = clock_words::refused(&mut tx, &ws, caller.user.id, &tool, &args).await? {
         return Ok(alone(workspace::failure(&refused, Map::new())));
     }
-    if let Some(waits) = waits {
-        let args = tool.sent_args(&Value::Object(args));
-        return suggest(caller, tx, &tool, args, waits).await.map(alone);
+    let mut args = tool.sent_args(&Value::Object(args));
+    let mut loses = None;
+    if own_collections::named(name) {
+        if name == own_collections::CHANGE
+            && args.get("records").is_some_and(params::present)
+            && auth::reads_decrypted_notes(&mut tx, &caller.session, ws.account_id).await?
+        {
+            return Ok(alone(workspace::failure(SEALED_RECORDS, Map::new())));
+        }
+        let user = caller.user.id;
+        match boxed(|| own_collections::trial(&mut tx, &ws, user, name, &mut args)).await {
+            Ok(Trial::Goes(why)) => loses = why,
+            Ok(Trial::Same(as_it_is)) => return workspace::reply(Ok(as_it_is)).map(alone),
+            Err(error) => {
+                let sent = (name, &args);
+                let told =
+                    boxed(|| own_collections::told(&mut tx, ws.account_id, sent, error)).await?;
+                return Ok(alone(workspace::failure(&told, Map::new())));
+            }
+        }
+    }
+    if let Some(waits) = waits.or(loses.map(|_| Waits::Loses)) {
+        return boxed(|| suggest(caller, tx, &tool, args, (waits, loses)))
+            .await
+            .map(alone);
+    }
+    // Only for the card of a change that waits.
+    if own_collections::named(name) {
+        args.remove("why");
     }
     if sealed && unconfirmed_loss(name, &args) {
         let why = match name.starts_with("notes_") {
@@ -1538,7 +1571,6 @@ async fn call(
             (events, reply)
         }
     } else {
-        let args = tool.sent_args(&Value::Object(args));
         let summary = toolbox::summary(
             &mut tx,
             &tool,
@@ -1745,6 +1777,8 @@ enum Waits {
     Level,
     /// It made [`BURST`] changes within [`BURST_WINDOW`].
     Burst,
+    /// It would take values of a collection out of sight.
+    Loses,
 }
 
 impl Waits {
@@ -1753,6 +1787,7 @@ impl Waits {
         match self {
             Self::Level => SEALED_SUGGESTION,
             Self::Burst => SEALED_BURST,
+            Self::Loses => SEALED_LOSES,
         }
     }
 }
@@ -1780,6 +1815,11 @@ async fn waits(
 const SEALED_BURST: &str = "Nothing was changed. You made many changes in a short time, so your \
     next ones wait for the person, and a change to end-to-end encrypted data can't wait. Try \
     again in ten minutes.";
+const SEALED_LOSES: &str = "Nothing was changed. This would take values out of sight, so it must \
+    wait for the person, and a change that waits would be kept here as readable text. Ask the \
+    person to make it.";
+const SEALED_RECORDS: &str = "Nothing was changed. Notes are end-to-end encrypted, so a collection \
+    must be encrypted before this token adds records to it. Use the collection's own tools then.";
 const SEALED_SUGGESTION: &str = "Nothing was changed. This data is end-to-end encrypted, and a \
     change that waits for the person would be kept here as readable text. Ask the person to make \
     the change, or to let you change this data.";
@@ -1799,13 +1839,13 @@ const MAX_WAITING_BYTES: usize = 4 * MAX_SUGGESTION_BYTES;
 
 /// Keeps a write that `waits` as a waiting change. The
 /// write runs first and is rolled back, so what it would refuse is refused
-/// now, and only what can be saved waits.
+/// now, and only what can be saved waits. `why`: what its card says of that.
 async fn suggest(
     caller: &Caller,
     mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
     tool: &toolbox::Tool,
     mut fields: Map<String, Value>,
-    waits: Waits,
+    (waits, why): (Waits, Option<&'static str>),
 ) -> Result<Reply, ApiError> {
     let ws = caller.ws();
     let refused = |text: &str| Ok(workspace::failure(text, Map::new()));
@@ -1890,7 +1930,7 @@ async fn suggest(
             }
             Err(Failure::Api(error)) => return Err(error),
         }
-        match executor::apply_for_client(&mut tx, &action, &ws, &caller.session).await {
+        match boxed(|| executor::apply_for_client(&mut tx, &action, &ws, &caller.session)).await {
             Ok((_, Some(reply))) => reply.error.then_some(reply),
             Ok((_, None)) => return refused("not found"),
             Err(Failure::Refused(message)) => return refused(&message),
@@ -1911,7 +1951,7 @@ async fn suggest(
     )
     .bind(id)
     .bind(base)
-    .bind(warning)
+    .bind(warning.or(why.map(str::to_string)))
     .bind(matches!(waits, Waits::Burst).then(|| caller.session.client()))
     .execute(&mut *tx)
     .await?;

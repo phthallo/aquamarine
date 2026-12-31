@@ -110,6 +110,8 @@ const ALL_TOOLS: &[&str] = &[
     "notifications_read",
     "notes_add_card",
     "notes_edit_canvas",
+    "collections_create",
+    "collections_change",
     "channel_read",
     "channel_post",
     "channel_ask",

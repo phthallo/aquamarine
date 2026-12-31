@@ -84,6 +84,9 @@ pub(crate) const FACT_LOOK_DUE: &str = "FactLookDueJob";
 pub(crate) const FACT_LOOK: &str = "FactLookJob";
 /// Not from Rails: reads what the lines of edited notes state.
 pub(crate) const FACTS: &str = "FactsJob";
+/// Not from Rails: what follows once an agent's change of a collection made
+/// without an extension, or its Undo, is saved.
+pub(crate) const COLLECTION_CHANGED: &str = "CollectionChangedJob";
 /// `deliver_later` of each mailer method.
 pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
@@ -132,6 +135,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         REVIEW_OVERLAP => boxed(|| ai::reviewer::merge_overlap(pool, args)),
         SELF_TUNE => boxed(|| ai::self_tuning::tune(pool, args)),
         AUTO_OFFER => boxed(|| ai::auto_offer::offer(pool, args)),
+        COLLECTION_CHANGED => boxed(|| routes::collections::tidy(pool, args)),
         TOOL_OFFER => boxed(|| ai::tool_offer::offer(pool, args)),
         WORKFLOW_NOTICES => boxed(|| routes::workflow_notices::perform(pool, args)),
         INSTANCE_STATS => boxed(|| crate::instance_stats::nightly(pool)),
