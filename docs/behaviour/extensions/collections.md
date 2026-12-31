@@ -105,7 +105,7 @@ A member or an agent can also make a collection with no extension behind it (`ow
   - **"New field"** at the end takes a name, then a type. With 30 fields it reads "Lent books has 30 fields already".
   - **"Removed fields"**, closed and only there when there are some, has each with "Goes in 12 days" and "Put back", which brings it back in its place with its values. Turning on end-to-end encryption for the collection deletes them at once, which its confirm says.
   - While the server can't be reached only a name can be typed, and it isn't saved until the box is left again.
-- **Delete** under the collection's "⋯" is there for who made it, an admin and the owner, and off while the server can't be reached. It asks "Delete “Lent books”?" with the number of its records. Undo puts back the collection with them.
+- **Delete** under the collection's "⋯" is there for who made it, an admin and the owner, and off while the server can't be reached. It asks "Delete “Lent books”?" with the number of its records. Undo puts back the collection with them, for 30 days also from its line in [Activity](../shell/activity.md).
 - **Deleting a record** has Undo, which brings it back with its tags and with what it kept of removed fields.
 - **An encrypted one this device can't open**, or that waits for its key, says why in place of its records and of the form for a new one.
 - **Its name or fields change** on another device or through an agent: the app reads the collections again as soon as the change arrives. A field whose type changed is a new field in the same place. A removed field isn't shown, searched or grouped by. This device's copy of the records is dropped with a change of the fields and read again, so for a moment a field can be empty, never wrong.

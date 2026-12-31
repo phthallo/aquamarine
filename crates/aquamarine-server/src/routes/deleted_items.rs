@@ -12,10 +12,11 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::collections::RESTORABLE;
 use super::tasks::{self, Locks};
 use super::workflow_conditions::ASSIGNABLE;
 use super::{identity, sealed};
-use crate::changes::Changes;
+use crate::changes::{COLLECTION, Changes};
 use crate::{ApiError, encryption, reminders, time};
 
 pub(crate) const KEPT: chrono::TimeDelta = chrono::TimeDelta::days(30);
@@ -503,7 +504,8 @@ async fn restore_attached(
     Ok(())
 }
 
-/// A delete that can be taken back, as Activity offers it.
+/// A delete that can be taken back, as Activity offers it: also that of a
+/// collection made without an extension, which `routes::collections` keeps.
 #[derive(sqlx::FromRow)]
 pub(crate) struct Offer {
     pub(crate) id: Uuid,
@@ -512,21 +514,29 @@ pub(crate) struct Offer {
     pub(crate) deleted_at: NaiveDateTime,
     /// `None` for an end-to-end encrypted event.
     pub(crate) title: Option<String>,
+    /// The collection's, by which it is restored.
+    pub(crate) extension_id: Option<String>,
 }
 
-/// The deletes that took one of `ids`.
+/// The deletes that took one of `ids` and that the member `user` can take back.
 pub(crate) async fn offers(
     conn: &mut PgConnection,
     account: Uuid,
+    user: Uuid,
     ids: &[Uuid],
 ) -> Result<Vec<Offer>, sqlx::Error> {
-    sqlx::query_as(
+    sqlx::query_as(&format!(
         "SELECT d.id, d.record_type, d.record_ids, d.deleted_at, \
            (SELECT c.title FROM changes c WHERE c.account_id = $1 AND c.record_id = d.id \
-             AND c.action = 'deleted' ORDER BY c.id DESC LIMIT 1) AS title \
-         FROM deleted_items d WHERE d.account_id = $1 AND d.record_ids && $2 ORDER BY d.deleted_at",
-    )
+             AND c.action = 'deleted' ORDER BY c.id DESC LIMIT 1) AS title, \
+           NULL::varchar AS extension_id \
+         FROM deleted_items d WHERE d.account_id = $1 AND d.record_ids && $3 \
+         UNION ALL SELECT r.id, '{COLLECTION}', ARRAY[r.id], r.removed_at, r.name, r.extension_id \
+         FROM removed_collections r WHERE r.account_id = $1 AND r.id = ANY($3) \
+         AND {RESTORABLE} ORDER BY deleted_at"
+    ))
     .bind(account)
+    .bind(user)
     .bind(ids)
     .fetch_all(conn)
     .await

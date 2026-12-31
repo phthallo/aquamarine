@@ -72,6 +72,21 @@ describe("Activity", () => {
     expect(server.state.requests.filter((r: { method: string }) => r.method === "POST").map((r: { path: string }) => r.path)).toEqual(["/tasks/t2/restore"]);
   });
 
+  it("puts a deleted collection back on Undo, and says what a task came back without", async () => {
+    const gone = (record_type: string, id: string, title: string, more = {}) => ({ record_type, record_id: id, action: "deleted" as const, fields: [], title, present: false, ...more });
+    const line = (id: string, item: ReturnType<typeof gone>): Receipt => ({ ...added, id, items: [item], restore: [item] });
+    const { rows, server, nav } = await open([line("c:2", gone("Collection", "i1", "Lent books", { extension_id: "own-0a1b2c3d" })), line("c:1", gone("Task", "t2", "Call the vet"))]);
+    await vi.waitFor(() => expect(rows().map((r) => [words(r), buttons(r)])).toEqual([["You Deleted collection Lent books", ["Undo"]], ["You Deleted task Call the vet", ["Undo"]]]));
+    rows()[0].querySelector<HTMLButtonElement>(".uc-act button")!.click();
+    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual([]));
+    rows()[0].querySelector<HTMLElement>("a")!.click();
+    expect(nav.go).toHaveBeenCalledWith("ext/own-0a1b2c3d");
+    server.state.leftOut = ["project_id", "tags"];
+    rows()[1].querySelector<HTMLButtonElement>(".uc-act button")!.click();
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("Undone, except its project and tags"));
+    expect(server.state.requests.filter((r: { method: string }) => r.method === "POST").map((r: { path: string }) => r.path)).toEqual(["/collections/own-0a1b2c3d/restore", "/tasks/t2/restore"]);
+  });
+
   it("asks the server again for one writer or the words searched", async () => {
     const { rows, el, asked } = await open([added, aiRun, note(2)]);
     await vi.waitFor(() => expect(rows()).toHaveLength(3));

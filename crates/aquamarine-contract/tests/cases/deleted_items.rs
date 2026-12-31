@@ -15,6 +15,7 @@ pub const CASES: &[Case] = &[
     case("deleted/what-is-gone-is-left-out", gone_meanwhile),
     case("deleted/comes-back-once", once),
     case("deleted/kept-while-its-id-is-taken", id_taken),
+    case("deleted/a-collection-comes-back", collection),
     case("deleted/encryption-drops-what-was-kept", encrypted),
     case("deleted/erased-after-30-days", erased),
 ];
@@ -336,6 +337,41 @@ fn id_taken(env: &Env) -> Outcome {
     other
         .get(&format!("/tasks/{id}"))?
         .same("/title", json!("Theirs"))
+}
+
+fn collection(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = json!({ "name": "Lent books", "singular": "book",
+        "fields": [{ "name": "Book", "type": "text" }], "records": [["Dune"]] });
+    let id = ws.create("/collections", body)?;
+    ws.delete(&format!("/collections/{id}"))?.status(204)?;
+    let line = ws.get("/activity?q=lent")?;
+    line.same("/receipts/0/restore/0/record_type", json!("Collection"))?;
+    line.same("/receipts/0/restore/0/extension_id", json!(id))?;
+    line.same("/receipts/0/restore/0/title", json!("Lent books"))?;
+    // Who can't put it back hears neither its name nor the offer.
+    let (_, user, _, member) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, user.ok_or("no user")?, 0)?;
+    let script = ws.create_token(json!({ "name": "Script" }))?;
+    for token in [&member, &script] {
+        let get = |path| env.call("GET", path, Some(token), Some(&ws.account()), Body::None);
+        let seen = get("/activity")?;
+        seen.same("/receipts/0/items/0/record_type", json!("Collection"))?;
+        let found = get("/activity?q=lent")?;
+        for body in [seen.body.to_string(), found.body.to_string()] {
+            if body.contains("Lent") || body.contains("\"restore\"") {
+                return Err(format!("answered {body}"));
+            }
+        }
+    }
+    ws.post(&format!("/collections/{id}/restore"), json!({}))?
+        .ok()?;
+    ws.get(&format!("/extensions/{id}/records/records"))?
+        .same("/0/data/title", json!("Dune"))?;
+    let back = ws.get("/activity")?;
+    back.same("/receipts/0/items/0/present", json!(true))?;
+    back.same("/receipts/0/items/0/extension_id", json!(id))?;
+    back.same("/receipts/0/restore", Value::Null)
 }
 
 fn encrypted(env: &Env) -> Outcome {

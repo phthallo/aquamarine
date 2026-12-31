@@ -63,6 +63,10 @@ const MAX_COLLECTIONS: i64 = 20;
 const MAX_RECORDS: usize = 100;
 /// How long a removed field's values and a deleted collection can come back.
 const KEPT: chrono::TimeDelta = chrono::TimeDelta::days(30);
+/// Whether the member `$2` of the workspace `$1` may put back the deleted
+/// collection `r`, as [`restore`] decides it: who made it, or from `ADMIN`.
+pub(crate) const RESTORABLE: &str = "(r.made_by = $2 OR EXISTS (SELECT 1 FROM memberships m \
+     WHERE m.account_id = $1 AND m.user_id = $2 AND m.role >= 1))";
 /// `changes.fields` of a change that took fields out of sight or put them back.
 const SHOWN: &str = "shown";
 /// The longest that a device takes to read a collection and seal it.
