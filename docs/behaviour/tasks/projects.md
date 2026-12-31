@@ -35,6 +35,7 @@ stateDiagram-v2
 - **Archived list.** "Archived projects" in the header's ⋯ menu appears only when some project is archived. It opens a dialog, "Archived projects", which lists each with a "Restore" button, or "Nothing archived.". This is the only place to restore a project; there is no "This project is archived" banner.
 - **Reorder.** Drag a project's tab left or right ([actions and input](../foundations/actions-and-input.md)). Projects under "More" keep their order.
 - **Open in a new tab.** Ctrl+click, middle-click, or "Open in new tab" in the right-click menu of a project, "All" or "Unscheduled".
+- **Merge.** "Merge with…" in the same menus as "Edit project" [merges two projects](../records/merge.md#merge-with), and then the tab of the one that stays is open.
 - **Open the linked note.** "Project note" in the same menus as "Edit project", when the project has a linked note. It opens the note, not a project screen.
 
 ### Ending at once

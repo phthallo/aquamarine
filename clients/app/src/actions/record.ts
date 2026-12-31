@@ -16,6 +16,7 @@ import { watchItem } from "../web_watches";
 import { inDemo } from "../extensions/hosts";
 import { extensionOf } from "../extensions/menu";
 import { extensionSettings } from "./extension";
+import { mergeable, mergeEntry } from "../merge_menu";
 import { SEPARATOR, type Action, type MenuEntry } from "./action";
 
 // What the record menu reads about its target, looked up again each time
@@ -116,7 +117,8 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
   } else if (t.kind === "project") {
     const listOf = { filter: { project_id: id } };
     add({ label: "Open tasks", glyph: ListChecks, run: () => nav.open("tasks/list", listOf) },
-      { label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab("tasks/list", listOf) });
+      { label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab("tasks/list", listOf) },
+      ...mergeEntry(store, null, id, (into) => nav.go(`project/${into}`)));
   } else if (t.kind === "routine") {
     add({ label: "Open", glyph: FileText, run: () => nav.routine(id) });
     const routine = f.routine;
@@ -135,6 +137,8 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
   } else if (t.kind === "record" && c.frameMenu) {
     const menu = c.frameMenu;
     add(...menu.items.filter((i) => !i.danger).map((i) => frameAction(menu, i)));
+    const [ext, collection, record] = t.ref.split("/");
+    if (ext === collection && mergeable(ext)) add(...mergeEntry(store, ext, record!, (into) => openRecord(store, nav, ext, into)));
     if (menu.items.some((i) => i.danger)) add(SEPARATOR, ...menu.items.filter((i) => i.danger).map((i) => frameAction(menu, i)));
   }
 
