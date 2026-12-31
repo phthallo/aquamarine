@@ -73,7 +73,7 @@ describe("Conversations that wait for an answer", () => {
   });
 });
 
-const change = (summary: string) => ({ tool: "update_event", remote: null, summary });
+const change = (summary: string) => ({ tool: "events_update", remote: null, summary });
 
 // The widget over a server whose `/working` answer the test sets, and whose
 // live stream says `ready`.

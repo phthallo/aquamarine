@@ -11,6 +11,7 @@ import { openNeeds } from "~/needs"
 import { pressAccept } from "~/keep_focus"
 import { NOTHING, notice, partly, Refused, silentUndo } from "~/notify"
 import { createPlace, drawsIn, ROW, usePlaced } from "~/one_place"
+import { isOwnTool, ownOf } from "~/own_words"
 import { useNow, useStore } from "~/solid"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
@@ -19,14 +20,14 @@ const OBJECTS: Record<string, string> = { tasks: "task", events: "event", notes:
 
 // The accept button's words: "Add task", "Apply edit", "Add people". A
 // message to another person is sent from its card in Needs you only.
-export function acceptLabel(action: AiAction) {
+export function acceptLabel(action: AiAction, store: Store) {
   if (action.reply) return "Open in Needs you"
   const own = ownVerbs(action)
   if (own) return own.accept
   const verb = acceptVerb(action)
   if (verb === "Accept") return verb
   if (verb === "Apply") return "Apply edit"
-  const object = OBJECTS[action.tool.split("_")[0]] ?? action.summary.match(/^([^:]+):/)?.[1].toLowerCase()
+  const object = isOwnTool(action) ? ownOf(store, action)?.singular : OBJECTS[action.tool.split("_")[0]] ?? action.summary.match(/^([^:]+):/)?.[1].toLowerCase()
   return object ? `${verb} ${object}` : verb
 }
 
@@ -191,11 +192,11 @@ function DecideButtons(props: DecideProps & { ref: (el: HTMLElement) => void }) 
       }>
         <Show when={props.icons} fallback={
           <>
-            <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
+            <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action, props.store)}</Button>
             <Button variant={passed() ? "outline" : "ghost"} size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>{dismissLabel(props.action)}</Button>
           </>
         }>
-          <IconButton class="accept" label={passed() ? `${acceptLabel(props.action)}. ${TIME_PASSED}` : acceptLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={12} /> : <Check size={12} />}</IconButton>
+          <IconButton class="accept" label={passed() ? `${acceptLabel(props.action, props.store)}. ${TIME_PASSED}` : acceptLabel(props.action, props.store)} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={12} /> : <Check size={12} />}</IconButton>
           <IconButton label={dismissLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "reject")}><X size={16} /></IconButton>
         </Show>
       </Show>

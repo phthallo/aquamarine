@@ -8,6 +8,7 @@ import { changeClock, labelOf, moment, taskDetail } from "../change_detail";
 import { changeTime } from "../event_times";
 import { openNoteLine } from "../journal_link";
 import { addedNow } from "../note_log";
+import { ownLabel, ownOf, ownPerson } from "../own_words";
 import { asText, SentArgs } from "./sent_args";
 import { OwnChange } from "./own_change";
 
@@ -148,7 +149,11 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
     const c = change();
     return c ? diffText(c.before, c.after) : [];
   });
-  const rest = () => listed(props.action, !!change());
+  const own = createMemo(() => ownOf(props.store, props.action));
+  const rest = () => {
+    const at = (key: string) => own()?.order.indexOf(key) ?? 0;
+    return listed(props.action, !!change()).sort(([a], [b]) => at(a) - at(b));
+  };
   // The link itself goes to the note.
   const findLine = (page: string) => { const { quote } = props.action.arguments; if (typeof quote === "string") openNoteLine(() => {}, page, quote); };
   // `tasks` of a meeting's note, each as the change that would make it.
@@ -156,6 +161,8 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
   const shown = (key: string, value: unknown) => {
     if (props.action.tool === "meetings_tasks" && key === "tasks" && Array.isArray(value) && value.length) return value.map(taskRow).join("\n");
     if (typeof value !== "string" || !value) return asText(value);
+    const person = own() && ownPerson(props.store!, value);
+    if (person !== undefined) return person;
     return (key.endsWith("_id") && recordName(props.store, value)) || readable(value, props.action, props.store);
   };
   return (
@@ -184,7 +191,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
       <Show when={rest().length}>
         <dl class={props.class}>
           <For each={rest()}>{([key, value]) => (
-            <><dt>{labelOf(key)}</dt><dd>{shown(key, value)}</dd></>
+            <><dt>{ownLabel(own(), key) ?? labelOf(key)}</dt><dd>{shown(key, value)}</dd></>
           )}</For>
         </dl>
       </Show>

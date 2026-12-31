@@ -1485,7 +1485,12 @@ const plural = (word: string) =>
   Object.keys(IRREGULAR).find((many) => IRREGULAR[many] === word) ?? (/[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : /(s|x|ch|sh)$/.test(word) ? `${word}es` : `${word}s`);
 
 // What a change is called by.
-type Named = Pick<AiAction, "tool" | "remote" | "summary" | "moves"> & { arguments?: AiAction["arguments"] };
+type Named = Pick<AiAction, "tool" | "remote" | "summary" | "moves"> & { arguments?: AiAction["arguments"]; workflow_name?: AiAction["workflow_name"] };
+
+// A talk a workflow found in a note, such as People pages' "Maya Chen ·
+// last talked about: budget, 18 Dec": one row each, not a change set. An
+// added one leaves; Activity keeps its Undo.
+export const isTalk = (action: Named) => action.tool === "people_log_interaction" && !!action.workflow_name;
 
 // The verb and the kind of record an action works on, for one and for
 // several: ["Add", "task", "tasks"]. An extension's summary reads
@@ -1614,8 +1619,10 @@ const namedSummary = (summary: string) =>
 // A summary the server wrote, as the app shows it.
 export const shownSummary = (summary: string) => quotedDays(namedSummary(summary));
 // An extension's summary reads as a sentence here: "People: update
-// interaction “…”" is "Change interaction “…”".
-export function summaryText(action: Named) {
+// interaction “…”" is "Change interaction “…”", and "Reading list: add
+// “Dune”" is "Add “Dune” to Reading list".
+export const summaryText = (action: Named) => extensionTitle(action) ?? sentenceOf(action);
+function sentenceOf(action: Named) {
   if (action.moves) return moveTitle(action.moves, action.arguments?.title);
   const verb = CORE[action.tool] || action.tool === "needs_hold" ? null : verbOf(action);
   const summary = verb && verb[1] !== "record" ? action.summary.replace(/^[^:“]+:[^“(]*(?=“)/, `${verb[0]} ${verb[1]} `) : action.summary;
@@ -1645,12 +1652,12 @@ function moveTitle(moves: Moves, title: unknown): string {
   return `${moveVerb(moves)} ${name ? `“${name}”` : "an event"} ${where}${moves.until ? ` until ${day(moves.until)}` : ""}${renamed && renamed !== name ? `, title to “${renamed}”` : ""}`;
 }
 
-// An extension's change with its verb first, where `summaryText` keeps the
-// extension's name in front: "Add “Dune” to Reading list", "Change an
-// encrypted record in People". Null for any other change.
-export function extensionTitle(action: AiAction): string | null {
-  const verb = CORE[action.tool] ? null : verbOf(action);
-  const text = summaryText(action);
+// A change to a record that its summary names no kind of: "Add “Dune” to
+// Reading list", "Change an encrypted record in People". Null for any other
+// change.
+function extensionTitle(action: Named): string | null {
+  const verb = CORE[action.tool] || action.tool === "needs_hold" || isTalk(action) ? null : verbOf(action);
+  const text = sentenceOf(action);
   const name = verb && text.match(/^([^:“]+): /)?.[1];
   if (!verb || !name) return null;
   const what = text.match(/“.*/s)?.[0] ?? (text.endsWith("(end-to-end encrypted record)") ? "an encrypted record" : `${/^[aeiou]/.test(verb[1]) ? "an" : "a"} ${verb[1]}`);

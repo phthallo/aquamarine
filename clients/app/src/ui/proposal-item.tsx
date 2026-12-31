@@ -62,7 +62,7 @@ export function ProposalRow(props: ProposalRowProps) {
   const decide = (verb: Verb) => () => decideWithUndo(local.store, local.action, verb, local.before)
   const menu = (): MenuEntry[] => {
     const a = local.action
-    if (a.status === "proposed") return place.elsewhere(a.id) ? [] : [a.reply ? { label: acceptLabel(a), glyph: ChevronRight, run: openNeeds } : { label: acceptLabel(a), glyph: Check, run: decide("apply") },{ label: dismissLabel(a), glyph: X, run: decide("reject") }]
+    if (a.status === "proposed") return place.elsewhere(a.id) ? [] : [a.reply ? { label: acceptLabel(a, local.store), glyph: ChevronRight, run: openNeeds } : { label: acceptLabel(a, local.store), glyph: Check, run: decide("apply") },{ label: dismissLabel(a), glyph: X, run: decide("reject") }]
     return a.status === "applied" && a.undoable ? [{ label: "Undo", glyph: Undo2, run: decide("undo") }] : []
   }
   return (

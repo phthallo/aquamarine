@@ -4,6 +4,7 @@
 // names and icons are kept: no code runs from here. Kept apart from host.ts
 // so the app's first screen does not load the host with it.
 import type { ViewEntry } from "./host";
+import type { OwnCollection } from "./own";
 
 interface Storage { accountId: string | null; read(key: string): string | null; copyKey(part: "own_collections"): string }
 
@@ -29,9 +30,12 @@ const isListing = (l: any): l is NonNullable<ViewEntry["listing"]> =>
 // and no setting turns it on.
 export const isOwn = (extensionId: string) => extensionId.startsWith("own-");
 
+// The own collections that this device last had, as host.ts keeps them.
+export const keptOwn = (store: Storage) => list(store, store.copyKey("own_collections")) as ((Partial<OwnCollection> & { tab?: unknown }) | null)[];
+
 // The kept tabs, own collections last.
 export const keptViews = (store: Storage): ViewEntry[] =>
-  [...keptExtensionViews(store), ...(list(store, store.copyKey("own_collections")) as ({ tab?: unknown } | null)[]).map((c) => c?.tab).filter(isEntry)];
+  [...keptExtensionViews(store), ...keptOwn(store).map((c) => c?.tab).filter(isEntry)];
 
 // The kept tabs of extensions still installed and turned on here.
 export function keptExtensionViews(store: Storage): ViewEntry[] {
