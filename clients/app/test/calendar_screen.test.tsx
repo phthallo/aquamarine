@@ -190,6 +190,63 @@ describe("calendar screen", () => {
     expect(patches().map((r: { path: string }) => r.path)).toEqual(["/calendar_events/e1", "/calendar_events/e4"]);
   });
 
+  // Undo writes over the event, so a wrong one loses its times or its series.
+  it("puts a moved event back with each Undo, and an occurrence moved on its own back in its series", async () => {
+    clearUndo();
+    const weekly = { recurrence: "FREQ=WEEKLY;BYDAY=TU", excluded_dates: ["2026-11-17"], timezone: "UTC" };
+    const server = fakeServer({
+      events: [
+        { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine" },
+        { id: "e2", title: "Seminar", starts_at: at(3, 13), ends_at: at(3, 14), all_day: false, source: "aquamarine", ...weekly }
+      ]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const pointer = (type: string, y: number) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: y, button: 0 });
+    const drag = async (id: string, day: string) => {
+      screen!.el.querySelector(`.block[data-ref="event:${id}"]`)!.dispatchEvent(pointer("pointerdown", 0));
+      window.dispatchEvent(pointer("pointermove", 30));
+      screen!.el.querySelector(`.col[data-date="${day}"]`)!.dispatchEvent(pointer("pointermove", 0));
+      window.dispatchEvent(pointer("pointerup", 0));
+      await wait();
+    };
+    const times = (id: string) => { const e = store.eventNow(id)!; return [e.starts_at, e.ends_at].map((t) => new Date(t).toISOString()); };
+    const start = [at(3, 10), at(3, 11)];
+
+    await drag("e1", "2026-11-04");
+    const second = times("e1");
+    await drag("e1", "2026-11-05");
+    expect(await undoLast()).toBe(true);
+    expect(times("e1")).toEqual(second);
+    expect(await undoLast()).toBe(true);
+    expect(times("e1")).toEqual(start);
+
+    const change = async (scope: string) => {
+      await drag("e2", "2026-11-04");
+      const dialog = await vi.waitFor(() => { const d = document.querySelector("[role=dialog]"); if (!d) throw new Error("no dialog"); return d; });
+      [...dialog.querySelectorAll<HTMLElement>("label")].find((l) => l.textContent?.includes(scope))!.click();
+      [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Change")!.click();
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog]")).toBeNull());
+      await wait(30);
+    };
+    const series = () => { const e = store.eventNow("e2")!; return [...times("e2"), e.recurrence, e.excluded_dates]; };
+    const whole = [at(3, 13), at(3, 14), weekly.recurrence, weekly.excluded_dates];
+    await change("All events");
+    expect(series()).not.toEqual(whole);
+    expect(await undoLast()).toBe(true);
+    expect(series()).toEqual(whole);
+
+    await change("This event");
+    await vi.waitFor(() => expect(server.state.events).toHaveLength(3));
+    expect(store.eventNow("e2")!.excluded_dates).toContain("2026-11-03");
+    expect(await undoLast()).toBe(true);
+    expect(series()).toEqual(whole);
+    await vi.waitFor(() => expect(server.state.events).toHaveLength(2));
+  });
+
   it("moves an event dragged in a calendar this device has no key for, since its times are not sealed", async () => {
     const server = fakeServer({
       events: [{ id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", tags: [] }]
