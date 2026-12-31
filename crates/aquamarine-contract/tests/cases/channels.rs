@@ -44,6 +44,7 @@ pub const CASES: &[Case] = &[
     ),
     case("channels/no-wider-agent-gets-a-task", none_wider),
     case("channels/only-the-member-approves-a-plan", member_approves),
+    case("channels/a-reply-to-a-plan-is-no-approval", plan_refused),
     case("channels/a-choice-and-a-call-at-once", choice_at_once),
     case(
         "channels/an-orchestrator-and-a-changed-task",
@@ -1327,6 +1328,41 @@ fn member_approves(env: &Env) -> Outcome {
         _ => return Err(format!("the agent heard {}", excerpt(&heard))),
     }
     reply(env, &ws, &ws.token, plan, body())?.status(201)
+}
+
+/// The agent that made a plan and the one that leads hear that a reply doesn't
+/// approve it, and a yes that comes after it changes nothing.
+fn plan_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    let claim = tool(&ws, &led.doer, "tasks_claim", led.claim())?["claim"].clone();
+    let plan = json!({ "action": "plan", "claim": claim, "session": "a", "text": "Dig",
+        "needs_ok": "Cut the tree" });
+    let first = tool(&ws, &led.doer, "tasks_claim", plan.clone())?["message_id"].clone();
+    let id = first.as_str().ok_or("no plan")?;
+    let no = json!({ "version": 1, "text": "No, leave the tree" });
+    reply(env, &ws, &ws.token, id, no)?.status(201)?;
+    let yes = json!({ "version": 1, "choice": 0 });
+    let late = reply(env, &ws, &ws.token, id, yes)?;
+    late.status(409)?;
+    late.same("/question/answer/picked", json!(false))?;
+
+    // The same plan again is a new one, which waits.
+    let again = tool(&ws, &led.doer, "tasks_claim", plan)?;
+    if again["message_id"] == first {
+        return Err("the refused plan was answered again".into());
+    }
+    let read = json!({ "channel": led.garden, "session": "lead" });
+    let read = tool(&ws, &led.lead, "channel_read", read)?;
+    for (heard, list) in [(&again, "your_answers"), (&read, "messages")] {
+        let mut all = heard[list].as_array().into_iter().flatten();
+        let answer = all.find(|m| m["answers"] == first);
+        if answer.is_none_or(|m| m["approved"] != json!(false)) {
+            return Err(format!("{list} has {}", excerpt(heard)));
+        }
+    }
+    Ok(())
 }
 
 /// Only the member whose agents they are has a plan's step and finished work in

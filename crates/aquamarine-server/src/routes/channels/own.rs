@@ -299,7 +299,8 @@ async fn led(
 }
 
 /// What the owner wrote for `own` since it last heard: in the channels `led`, and in
-/// the threads of the tasks that it was given.
+/// the threads of the tasks that it was given. Of the answers, only one that refuses
+/// another agent's plan.
 async fn said(
     conn: &mut PgConnection,
     account: Uuid,
@@ -311,7 +312,10 @@ async fn said(
            AND r.client = $2 AND r.session = $3 LEFT JOIN projects p ON p.id = c.project_id \
          WHERE c.account_id = $4 AND {} AND p.archived_at IS NULL \
          AND m.number > GREATEST(r.read_to, r.heard_to) AND NOT ({OWN}) AND {CONCERNS} \
-         AND m.author_kind = 'member' AND m.author_id = $5 AND answered.message_id IS NULL \
+         AND m.author_kind = 'member' AND m.author_id = $5 AND (answered.message_id IS NULL \
+           OR (answered.kind = 'plan' AND answered.picked IS NOT TRUE AND NOT EXISTS \
+             (SELECT 1 FROM channel_messages o WHERE o.id = answered.message_id \
+              AND o.author_id = $1))) \
          AND (m.channel_id = ANY($6) OR EXISTS (SELECT 1 FROM task_briefs b \
            WHERE b.task_id = m.thread_id AND b.to_agent = $1 AND b.state <> 'ended')) \
          ORDER BY m.channel_id, m.number LIMIT {HEARD}",
@@ -514,6 +518,7 @@ async fn wake(pool: &PgPool, account: Uuid, agent: Uuid) -> Result<(), ApiError>
     let mut marks = last_of_each(&said);
     marks.extend(asked.iter().map(|(_, channel, number)| (*channel, *number)));
     heard(&mut tx, &who, &marks).await?;
+    let said = questions::given(&mut tx, account, &who, said).await?;
     let answers = match has_answers {
         true => questions::went_on(&mut tx, account, &who, None, ws.zone).await?,
         false => Vec::new(),
