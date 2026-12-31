@@ -385,6 +385,12 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
         drawn: () => { setDrawn(posted); props.onPainted?.(); },
+        // Not while the person types elsewhere, such as in the AI bar.
+        opened: () => {
+          if (typing(document.activeElement)) return;
+          frame?.el.focus({ preventScroll: true });
+          frame?.post({ t: "focus-form" });
+        },
         undrawn: () => { undrawn = recordsMoved = true; },
         unsaved: (dirty, editing) => {
           // An update draws the view again, so it also waits while an emptied
