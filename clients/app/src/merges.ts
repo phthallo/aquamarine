@@ -1,7 +1,7 @@
 // The workspace's merges of two records as this device uses them: which record
 // stands for which, and the links in end-to-end encrypted records, which the
 // server can't follow. Loaded after the first sync.
-import { mergedPairs, takeMerges } from "./kept";
+import { hiddenLinks, mergedPairs, takeMerges } from "./kept";
 import type { StoredRecord } from "./collection_keys";
 import type { Store } from "./store";
 import { runsJson, wasmRuns } from "./wasm_runs";
@@ -65,6 +65,31 @@ export async function followed<T extends Pick<StoredRecord, "id" | "data">>(rows
   const { follow_links } = await wasmRuns();
   const read = JSON.parse(follow_links(JSON.stringify(mergedPairs()), runsJson(rows.map((r) => [r.id, r.data ?? {}])))) as [string, Record<string, unknown>][];
   return rows.map((row, i) => ({ ...row, data: read[i]![1] }));
+}
+
+// The same for an extension, whose reads are remembered with the links as they
+// are stored. The server says those of what it can read in `stored`.
+export async function readFollowed<T extends Pick<StoredRecord, "id" | "data"> & { stored?: Data }>(rows: T[]): Promise<T[]> {
+  const read = await followed(rows);
+  return read.map((row, i) => {
+    const { stored: said, ...rest } = row;
+    const data = row.data ?? {}, was = { ...rows[i]!.data, ...said };
+    const stored = Object.fromEntries(Object.entries(was).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(data[field])));
+    const reads = hiddenLinks.get(row.id);
+    if (Object.keys(stored).length) remember(row.id, reads ?? [], { read: data, stored });
+    else if (reads?.at(-1)) reads.push(null);
+    return rest as unknown as T;
+  });
+}
+
+type Data = Record<string, unknown>;
+type Read = { read: Data; stored: Data };
+// Enough for a list, the change and its Undo.
+const READS = 6;
+
+function remember(id: string, reads: (Read | null)[], now: Read) {
+  const text = JSON.stringify(now);
+  hiddenLinks.set(id, [...reads.filter((r) => JSON.stringify(r) !== text), now].slice(-READS));
 }
 
 // `sent`, which was made from the followed `stored`, with each link that was

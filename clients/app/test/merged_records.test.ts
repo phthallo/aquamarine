@@ -51,3 +51,20 @@ it("keeps a file that a merged record still has, for Undo", async () => {
   await host.call("probe", "files.delete", [own]);
   expect(server.state.files.map((f) => shared.includes(f.id))).toEqual([true]);
 });
+
+it("puts a link to a merged record back as it was stored when Undo of a delete makes the record that has it again", async () => {
+  const { server, host, data } = await merged({ name: "Ana B" }, { name: "Ana Bell" });
+  const [LOG, SHARED, FRIEND] = [3, 4, 5].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+  const row = (id: string, people: string[], stored: string[]) => ({ id, extension_id: "probe", collection: "probe", data: { name: "Talk", people }, stored: { people: stored }, created_at: "", updated_at: "" });
+  server.state.records.push(row(LOG, [KEPT], [HIDDEN]), row(SHARED, [KEPT, FRIEND], [HIDDEN, FRIEND]));
+  const read = await host.call("probe", "records.list", ["probe", {}]) as { id: string }[];
+  expect(read.some((r) => "stored" in r)).toBe(false);
+  const [log, shared] = [LOG, SHARED].map((id) => read.find((r) => r.id === id) as unknown as { data: { people: string[] } });
+  expect(log.data.people).toEqual([KEPT]);
+  await host.call("probe", "records.delete", ["probe", LOG]);
+  await host.call("probe", "records.update", ["probe", SHARED, { people: [FRIEND] }]);
+  await host.call("probe", "records.create", ["probe", log.data, { id: LOG }]);
+  await host.call("probe", "records.update", ["probe", SHARED, { people: shared.data.people }]);
+  expect(data(LOG).people).toEqual([HIDDEN]);
+  expect(data(SHARED).people).toEqual([HIDDEN, FRIEND]);
+});

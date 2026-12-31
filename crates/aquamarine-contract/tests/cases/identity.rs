@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::extensions::install;
-use super::{Case, case};
+use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
     case("identity/merge-undo", merge_undo),
@@ -18,6 +18,7 @@ pub const CASES: &[Case] = &[
     case("identity/edit-waits-for-merge", edit_waits),
     case("identity/chain", chain),
     case("identity/deleted", deleted),
+    case("identity/delete-undone", delete_undone),
     case("identity/permissions", permissions),
     case("identity/refusals", refusals),
     case("identity/not-the-same", not_the_same),
@@ -891,7 +892,9 @@ fn chain(env: &Env) -> Outcome {
 }
 
 /// The hidden record can't be deleted. Deleting the kept one takes all that
-/// were merged into it, and what is kept of their merges and pairs.
+/// were merged into it, and their merges and pairs. Only of people,
+/// organisations and places is something kept, for Undo: a project's delete is
+/// sent once its Undo is over. A record with none merged into it leaves nothing.
 fn deleted(env: &Env) -> Outcome {
     let ws = people(env)?;
     let rows = |table: &str| -> Result<i64, String> {
@@ -912,6 +915,7 @@ fn deleted(env: &Env) -> Outcome {
                 project(name)
             }
         };
+        let was = rows("deleted_merges")?;
         let (a, b, c) = (make("A")?, make("B")?, make("C")?);
         let apart = make("D")?;
         let task = ws.create("/tasks", json!({ "title": "Dig" }))?;
@@ -947,6 +951,15 @@ fn deleted(env: &Env) -> Outcome {
                 return Err(format!("{table} has rows after the {kind} was deleted"));
             }
         }
+        let held = rows("deleted_merges")?;
+        if (held > was) != (kind == RECORD) {
+            return Err(format!("{} rows are kept of a deleted {kind}", held - was));
+        }
+        ws.delete(&format!("{path}/{apart}"))?.status(204)?;
+        if rows("deleted_merges")? != held {
+            return Err(format!("something is kept of a {kind} without merges"));
+        }
+        let apart = make("D")?;
         undo(&ws, &last)?.refused(404, "not found")?;
         merge(&ws, kind, &c, &apart)?.refused(404, "not found")?;
         merge(&ws, kind, &apart, &c)?.refused(404, "not found")?;
@@ -954,6 +967,190 @@ fn deleted(env: &Env) -> Outcome {
             .same("/project_id", Value::Null)?;
     }
     Ok(())
+}
+
+/// Undo of a delete makes the kept record again under its id, and all that was
+/// merged into it comes back as it was, a chain too: values, tags, photos, ink,
+/// links, the pair and the merges, whose Undo then works. Until then nobody
+/// sees any of it, another workspace never gets it, and after a day it is gone.
+fn delete_undone(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let ids_of = |table: &str| -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar(&format!(
+                "SELECT count(*) FROM {table} WHERE account_id = $1"
+            ))
+            .bind(ws.account_id),
+        )
+    };
+    let files = "/extensions/people/files";
+    let photo = || -> Result<(String, String), String> {
+        let id = Uuid::new_v4().to_string();
+        ws.post(
+            files,
+            json!({ "id": id, "ciphertext": super::keys::blob()? }),
+        )?
+        .status(201)?;
+        let handle = format!("{id}#{}", "k".repeat(43));
+        Ok((id, handle))
+    };
+    let (own, own_photo) = photo()?;
+    let (hidden_file, hidden_photo) = photo()?;
+    let (used, used_photo) = photo()?;
+    let make = |name: &str, job: &str, photo: Option<&str>, tag: &str| {
+        let mut data = json!({ "name": name, "job": job, "food": format!("{name} eats") });
+        if let Some(photo) = photo {
+            data["photo"] = json!(photo);
+        }
+        ws.create(PEOPLE, json!({ "data": data, "tags": [tag] }))
+    };
+    let a = make("Ana A", "Baker", Some(&hidden_photo), "climbing")?;
+    let b = make("Ana B", "Cook", Some(&used_photo), "chess")?;
+    let c = make("Ana C", "Pilot", Some(&own_photo), "work")?;
+    let d = make("Ana D", "Smith", Some(&used_photo), "work")?;
+    env.exec(
+        sqlx::query("UPDATE extension_records SET untrusted = true WHERE id::text = $1")
+            .bind(a.clone()),
+    )?;
+    let talk = ws.create(
+        "/extensions/people/records/interactions",
+        json!({ "data": { "person_ids": [a], "kind": "talked", "date": "2026-05-01" } }),
+    )?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Call", "record_refs": [format!("people/{a}")] }),
+    )?;
+    let drawn = ws.post(
+        "/ink",
+        json!({ "target_kind": "record", "target_id": a, "field": "top", "extension_id": "people",
+            "collection": "people", "data": { "strokes": [], "anchor": { "quote": "x" } } }),
+    )?;
+    drawn.status(201)?;
+    let first = merged(&ws, RECORD, &a, &b)?;
+    let second = merged(&ws, RECORD, &b, &c)?;
+    ws.put(
+        "/merges/pairs",
+        json!({ "record_type": RECORD, "ids": [c, d], "distinct": true }),
+    )?
+    .ok()?;
+    let path = |id: &str| format!("{PEOPLE}/{id}");
+    let state = || -> Result<Value, String> {
+        let merges = ws.get("/merges")?;
+        Ok(json!({
+            "people": [saved(&ws, &path(&a))?, saved(&ws, &path(&b))?, saved(&ws, &path(&c))?],
+            "marked": ws.get(&path(&c))?.at("/untrusted"),
+            "list": ids(&ws.get(PEOPLE)?),
+            "merges": merges.at("/merges"),
+            "pairs": merges.at("/pairs"),
+            "talk": ws.get(&format!("/extensions/people/records/interactions/{talk}"))?.at("/data"),
+            "refs": ws.get(&format!("/tasks/{task}"))?.at("/record_refs"),
+            "ink": ws.get(&format!("/ink?target_kind=record&target_id={a}"))?.body,
+        }))
+    };
+    let before = state()?;
+    let kept = saved(&ws, &path(&c))?;
+    let remake = json!({ "id": c, "data": kept["data"], "tags": kept["tags"] });
+
+    ws.delete(&path(&c))?.status(204)?;
+    expect("the list", json!(ids(&ws.get(PEOPLE)?)), json!([d]))?;
+    let export = ws.get("/settings/export.json")?.body.to_string();
+    let found = ws.get(&format!("{PEOPLE}?query=Ana&merged=1"))?;
+    for text in [export, found.body.to_string()] {
+        if ["Ana A", "Ana B", "Ana C"].iter().any(|n| text.contains(n)) {
+            return Err("a deleted person is still given out".into());
+        }
+    }
+    let readable: i64 = env.scalar(sqlx::query_scalar(
+        "SELECT count(*) FROM deleted_merges d WHERE to_jsonb(d)::text ~ 'Ana|Baker'",
+    ))?;
+    expect("rows with a name", json!(readable), json!(0))?;
+    // The app deletes the photo of a deleted person after two minutes.
+    ws.delete(&format!("{files}/{own}"))?.status(204)?;
+    for file in [&own, &hidden_file, &used] {
+        ws.get(&format!("{files}/{file}"))?.ok()?;
+    }
+    let other = people(env)?;
+    let taken = other.post(PEOPLE, json!({ "id": c, "data": { "name": "Mine" } }))?;
+    taken.status(201)?;
+    taken.same("/merged", Value::Null)?;
+    expect(
+        "the other workspace",
+        json!(ids(&other.get(PEOPLE)?)),
+        json!([c]),
+    )?;
+    other.delete(&path(&c))?.status(204)?;
+
+    let both = at_once(
+        || ws.post(PEOPLE, remake.clone()),
+        || ws.post(PEOPLE, remake.clone()),
+    )?;
+    let mut answers = both.iter().map(|made| made.status).collect::<Vec<_>>();
+    answers.sort_unstable();
+    expect("Undo twice", json!(answers), json!([201, 409]))?;
+    let back = both.iter().find(|made| made.status == 201).ok_or("none")?;
+    back.same("/merged", json!(2))?;
+    expect("after Undo", state()?, before)?;
+    expect("rows kept", json!(ids_of("deleted_merges")?), json!(0))?;
+
+    // Again, with encryption turned on before the Undo, and with a new key.
+    ws.delete(&path(&c))?.status(204)?;
+    let held = super::keys::encrypt(env, &ws, "people", "people")?;
+    super::keys::rekey(env, &ws, &held, ("people", "people"))?;
+    let plain: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM deleted_merges WHERE account_id = $1 \
+             AND (kind IN ('record', 'ink') AND data IS NOT NULL OR kind IN ('record', 'ink', 'merge') \
+             AND key_version IS DISTINCT FROM 2)",
+        )
+        .bind(ws.account_id),
+    )?;
+    expect("rows not sealed", json!(plain), json!(0))?;
+    let sealed = json!({ "id": c, "ciphertext": super::keys::blob()?, "key_version": 2,
+        "tags": kept["tags"] });
+    ws.post(PEOPLE, sealed.clone())?.same("/merged", json!(2))?;
+    for id in [&a, &b] {
+        ws.get(&path(id))?.same("/key_version", json!(2))?;
+    }
+    let undone = |id: &str, into: &str| -> Outcome {
+        let at = ws.get(&path(into))?.at("/updated_at").clone();
+        let sent = json!({ "read_at": { into: at },
+            "record": { "ciphertext": super::keys::blob()?, "key_version": 2 } });
+        ws.post(&format!("/merges/{id}/undo"), sent)?
+            .same("/left", json!([]))
+    };
+    undone(&second, &c)?;
+    undone(&first, &b)?;
+    for (id, tag) in [(&a, "climbing"), (&b, "chess"), (&c, "work")] {
+        ws.get(&path(id))?.same("/tags", json!([tag]))?;
+    }
+
+    // After a day all of it goes, with the files that nothing else needs.
+    let merge_again = json!({ "record_type": RECORD, "from": a, "into": c,
+        "read_at": { &a: ws.get(&path(&a))?.at("/updated_at"), &c: ws.get(&path(&c))?.at("/updated_at") },
+        "record": { "ciphertext": super::keys::blob()?, "key_version": 2 },
+        "undo": [{ "id": Uuid::new_v4(), "ciphertext": super::keys::blob()?, "key_version": 2 }] });
+    ws.post("/merges", merge_again)?.status(201)?;
+    ws.delete(&format!("{}?files={own},{hidden_file}", path(&c)))?
+        .status(204)?;
+    env.exec(
+        sqlx::query(
+            "UPDATE deleted_merges SET created_at = created_at - interval '25 hours' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    run_job(env, "SessionCleanupJob", json!({}))?;
+    expect(
+        "rows after a day",
+        json!(ids_of("deleted_merges")?),
+        json!(0),
+    )?;
+    for (file, status) in [(&own, 404), (&hidden_file, 404), (&used, 200)] {
+        ws.get(&format!("{files}/{file}"))?.status(status)?;
+    }
+    let late = ws.post(PEOPLE, sealed)?;
+    late.status(201)?;
+    late.same("/merged", Value::Null)
 }
 
 /// Only the app's own session of a member writes or reads merges. Every

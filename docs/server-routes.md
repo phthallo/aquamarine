@@ -3049,6 +3049,11 @@ tried again twice and then answers 409, also in `POST` and `PATCH /tasks`.
 `GET /projects`, `/search`, `/about` by name and an extension's records leave
 out what a merge hides; `merged=1` on the records lists it, for a re-key.
 `GET /changes` answers a hidden record with `record` null and `merged_into`.
+A record that is read or listed by the records' routes has in `stored` each
+field that names a hidden record as it is stored, and so has the `record_id` of
+an extension's events when they are listed. DELETE of a record keeps
+those merged into it for a day; `files` names the photos of a sealed one. POST
+with its `id` brings them back, and `merged` says how many.
 
 Every other read names the kept record in the links to a hidden one:
 `record_refs`, an event's `record_id` and an extension record's `data`. What

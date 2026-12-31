@@ -5,6 +5,8 @@
 //! same rules and sends the result sealed: see [`Sealed`]. A merge locks as
 //! every other write does: the tasks, then the records, each by id, then the
 //! change log.
+pub(crate) mod deleted;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -269,18 +271,24 @@ pub(crate) async fn group(
 
 /// Locks `group`, from [`group`], whose records are about to be deleted with
 /// `id`, and deletes what is kept of their merges and pairs. Refuses a record
-/// that a merge hides: only the kept one can be deleted.
+/// that a merge hides: only the kept one can be deleted. `undo` names an
+/// extension record's collection, and the group's files as its device knows
+/// them, for Undo of the delete ([`deleted`]).
 pub(crate) async fn forget(
     conn: &mut PgConnection,
     account: Uuid,
     record_type: &str,
     id: Uuid,
     group: &[Uuid],
+    undo: Option<(&Records, &[Uuid])>,
 ) -> Result<(), ApiError> {
     lock(conn, account, record_type, group).await?;
     refuse_hidden(conn, account, record_type, id).await?;
     if self::group(conn, account, record_type, id).await? != group {
         return Err(meanwhile());
+    }
+    if let Some((records, files)) = undo.filter(|_| group.len() > 1) {
+        deleted::keep(conn, records, id, group, files).await?;
     }
     for sql in [
         "DELETE FROM record_merges WHERE account_id = $1 AND record_type = $2 \
@@ -766,23 +774,26 @@ pub(super) fn kept_undo(at_rest: &at_rest::Key, data: Option<&str>) -> Result<Va
 
 /// Keeps what Undo of the merge `id` needs of the records' fields as a device
 /// sealed it: the server is left with the tags and the mark for outside text.
+/// `table` is `record_merges`, or `deleted_merges` for one that was deleted.
 pub(super) async fn seal_undo(
     conn: &mut PgConnection,
     at_rest: &at_rest::Key,
+    table: &str,
     id: Uuid,
     ciphertext: &str,
     key_version: i32,
 ) -> Result<(), ApiError> {
-    let data: Option<String> = sqlx::query_scalar("SELECT data FROM record_merges WHERE id = $1")
-        .bind(id)
-        .fetch_one(&mut *conn)
-        .await?;
+    let data: Option<String> =
+        sqlx::query_scalar(&format!("SELECT data FROM {table} WHERE id = $1"))
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?;
     let mut undo = kept_undo(at_rest, data.as_deref())?;
     undo["fields"] = json!({});
     undo["take"] = json!([]);
-    sqlx::query(
-        "UPDATE record_merges SET data = $2, ciphertext = $3, key_version = $4 WHERE id = $1",
-    )
+    sqlx::query(&format!(
+        "UPDATE {table} SET data = $2, ciphertext = $3, key_version = $4 WHERE id = $1"
+    ))
     .bind(id)
     .bind(at_rest.encrypt(&undo.to_string()))
     .bind(ciphertext)

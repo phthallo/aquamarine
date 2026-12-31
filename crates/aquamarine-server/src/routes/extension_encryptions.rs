@@ -29,7 +29,7 @@ use super::agent_instructions;
 use super::ai::{self, blocks};
 use super::extension_records as records;
 use super::extensions::{self, CORE, Install};
-use super::identity;
+use super::identity::{self, deleted::to_seal};
 use super::keys::{self, Grants, refuse};
 use super::members::lock_account;
 use super::pages::{NAME_MAX_CIPHERTEXT_BYTES, like_escape};
@@ -891,10 +891,17 @@ fn attached_sources(
                  AND from_id IN (SELECT id FROM extension_records \
                  WHERE account_id = $1 AND extension_id = $2 AND collection = $3)",
             ),
+            (
+                DELETED,
+                " AND extension_id = $2 AND collection = $3 AND (kind IN ('record', 'ink') \
+                 OR kind = 'merge' AND data IS NOT NULL AND stored ->> 'undone_at' IS NULL)",
+            ),
         ],
     }
 }
 const MERGES: &str = "record_merges";
+/// What Undo of a delete needs (`identity/deleted.rs`).
+const DELETED: &str = "deleted_merges";
 
 /// A row's `updated_at` and `data` in `table`. What a merge keeps is encrypted
 /// at rest, and only changes in a save of the record that it kept, whose own
@@ -902,6 +909,10 @@ const MERGES: &str = "record_merges";
 fn attached_columns(table: &str) -> (&'static str, &'static str) {
     match table {
         MERGES => ("created_at AS updated_at", "to_jsonb(data) AS data"),
+        DELETED => (
+            "created_at AS updated_at",
+            "jsonb_build_array(kind, data) AS data",
+        ),
         _ => ("updated_at", "data"),
     }
 }
@@ -909,7 +920,7 @@ const ATTACHED_MAX_CIPHERTEXT_BYTES: usize = 128 * 1024;
 
 fn attached_ciphertext(table: &str, ciphertext: &str) -> Result<(), ApiError> {
     let most = match table {
-        MERGES => RECORD_MAX_CIPHERTEXT_BYTES,
+        MERGES | DELETED => RECORD_MAX_CIPHERTEXT_BYTES,
         _ => ATTACHED_MAX_CIPHERTEXT_BYTES,
     };
     if ciphertext.len() > most || !crypto::well_formed(ciphertext) {
@@ -981,14 +992,22 @@ async fn attached(
             item["ciphertext"] = json!(ciphertext);
             item["key_version"] = json!(row.try_get::<Option<i32>, _>("key_version")?);
         } else {
-            let mut data = row.try_get::<Option<Value>, _>("data")?;
-            if row.try_get::<String, _>("source")? == MERGES {
-                let stored = data.as_ref().and_then(Value::as_str);
-                let undo = identity::kept_undo(&state.at_rest, stored)?;
-                data = Some(json!({ "fields": undo["fields"], "take": undo["take"] }));
-            }
-            // What a device seals for these rows is `{"data": ...}`.
-            item["data"] = json!({ "data": data });
+            let data = row.try_get::<Option<Value>, _>("data")?;
+            // What a device seals for these rows is `{"data": ...}`, and for a
+            // deleted record its data.
+            item["data"] = match row.try_get::<String, _>("source")?.as_str() {
+                MERGES => to_seal(
+                    &state.at_rest,
+                    "merge",
+                    data.as_ref().and_then(Value::as_str),
+                )?,
+                DELETED => {
+                    let data = data.unwrap_or_default();
+                    let kind = data[0].as_str().unwrap_or_default();
+                    to_seal(&state.at_rest, kind, data[1].as_str())?
+                }
+                _ => json!({ "data": data }),
+            };
         }
         out.push(item);
     }
@@ -1047,8 +1066,22 @@ async fn rewrite_attached(
             .find(|t| **t == source)
             .ok_or_else(conflict)?;
         attached_ciphertext(table, &ciphertext)?;
-        if *table == MERGES {
-            identity::seal_undo(tx, at_rest, id, &ciphertext, version).await?;
+        if *table == DELETED {
+            let sealed = sqlx::query(
+                "UPDATE deleted_merges SET data = NULL, ciphertext = $2, key_version = $3 \
+                 WHERE id = $1 AND kind <> 'merge'",
+            )
+            .bind(id)
+            .bind(&ciphertext)
+            .bind(version)
+            .execute(&mut *tx)
+            .await?;
+            if sealed.rows_affected() > 0 {
+                continue;
+            }
+        }
+        if matches!(*table, MERGES | DELETED) {
+            identity::seal_undo(tx, at_rest, table, id, &ciphertext, version).await?;
             continue;
         }
         sqlx::query(&format!(

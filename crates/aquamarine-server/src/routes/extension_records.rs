@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use super::extensions::{self, Install};
 use super::goal_keeper;
+use super::identity::deleted::bring_back;
 use super::identity::{self as merges, RECORD_SHOWN};
 use crate::auth::{Controller, Ctx, Rule, Storage, read_verb, reads_decrypted_notes};
 use crate::changes::Changes;
@@ -396,6 +397,23 @@ impl Record {
         Ok(json)
     }
 
+    /// Adds to `json`, the record as its reader gets it, each field that names a
+    /// record that a merge hides as it is `stored`. The app puts that back when
+    /// Undo of a delete makes the record again.
+    fn add_stored(&self, records: &Records, json: &mut Value) -> Result<(), ApiError> {
+        if records.merges.is_empty() || !self.readable(records) {
+            return Ok(());
+        }
+        let mut stored = self.payload(records)?;
+        if let Some(fields) = stored.as_object_mut() {
+            fields.retain(|field, value| json["data"].get(field) != Some(value));
+            if !fields.is_empty() {
+                json["stored"] = stored;
+            }
+        }
+        Ok(())
+    }
+
     fn base_json(&self, zone: Tz) -> Value {
         let mut json = json!({
             "id": self.id.to_string(),
@@ -426,9 +444,16 @@ fn json_of(id: Uuid, clear: &str) -> Result<Value, ApiError> {
     })
 }
 
-fn many(rows: &[PgRow], records: &Records) -> Result<Vec<Value>, ApiError> {
+fn many(rows: &[PgRow], records: &Records, stored: bool) -> Result<Vec<Value>, ApiError> {
     rows.iter()
-        .map(|row| Record::from_row(row)?.json(records))
+        .map(|row| {
+            let record = Record::from_row(row)?;
+            let mut json = record.json(records)?;
+            if stored {
+                record.add_stored(records, &mut json)?;
+            }
+            Ok(json)
+        })
         .collect()
 }
 
@@ -462,6 +487,8 @@ pub(crate) struct Narrow {
     pub(crate) tag: Option<String>,
     /// With the records that a merge hides, as a move to a new key needs.
     pub(crate) merged: bool,
+    /// With the links as they are stored ([`Record::add_stored`]).
+    pub(crate) stored: bool,
 }
 
 /// Leaves out what a merge hides, unless `merged`.
@@ -486,6 +513,7 @@ pub(crate) async fn search(
         filter,
         tag,
         merged,
+        stored,
     } = narrow;
     let shown = shown(merged);
     let offset = offset.clamp(0, MAX_PER_COLLECTION);
@@ -501,7 +529,7 @@ pub(crate) async fn search(
             .bind(limit.min(MAX_PER_COLLECTION - offset))
             .fetch_all(&mut *conn)
             .await?;
-        return many(&rows, records);
+        return many(&rows, records, stored);
     }
 
     let rows = records
@@ -537,6 +565,9 @@ pub(crate) async fn search(
         }
         let mut json = record.base_json(records.zone);
         json["data"] = payload;
+        if stored {
+            record.add_stored(records, &mut json)?;
+        }
         found.push(json);
         if found.len() as i64 == limit {
             break;
@@ -679,7 +710,7 @@ async fn index(
             .bind(&ids)
             .fetch_all(&state.pool)
             .await?;
-        return Ok(Json(Value::Array(many(&rows, records)?)));
+        return Ok(Json(Value::Array(many(&rows, records, false)?)));
     }
 
     let filter = if params.present("filter") {
@@ -720,6 +751,7 @@ async fn index(
         filter,
         tag,
         merged,
+        stored: true,
     };
     let found = search(&mut conn, records, narrow, limit, offset).await?;
     Ok(Json(Value::Array(found)))
@@ -754,7 +786,9 @@ pub(crate) fn contains(value: &Value, wanted: &Value) -> bool {
 async fn show(access: Access, State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let record = find(&mut conn, &access.records, access.id.as_deref()).await?;
-    Ok(Json(record.json(&access.records)?))
+    let mut json = record.json(&access.records)?;
+    record.add_stored(&access.records, &mut json)?;
+    Ok(Json(json))
 }
 
 /// The controller's `data`: the `data` parameter, which must be an object.
@@ -940,6 +974,28 @@ pub(crate) async fn create(
         None => (Some(records.at_rest.encrypt(&payload)), None, None),
     };
     insert(conn, records, changes, id, data, ciphertext, key_version).await
+}
+
+/// The data of each record of the collection that the request can read, but
+/// those of `group`, as text.
+pub(crate) async fn others(
+    conn: &mut PgConnection,
+    records: &Records,
+    group: &[Uuid],
+) -> Result<Vec<String>, ApiError> {
+    let rows = records
+        .scoped(&format!("SELECT {COLUMNS} {SCOPE} AND id <> ALL($4)"))
+        .bind(group)
+        .fetch_all(conn)
+        .await?;
+    let mut texts = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let record = Record::from_row(row)?;
+        if record.readable(records) {
+            texts.push(record.payload(records)?.to_string());
+        }
+    }
+    Ok(texts)
 }
 
 /// Marks a record as filled in by a visitor on a public form.
@@ -1160,14 +1216,18 @@ pub(crate) async fn retag(
     Ok(record)
 }
 
-/// `record.destroy!`, with the records merged into it.
+/// `record.destroy!`, with the records merged into it. `files`: theirs, which
+/// the device says where only it can read them.
 pub(crate) async fn destroy(
     conn: &mut PgConnection,
+    records: &Records,
     changes: &mut Changes,
     id: Uuid,
+    files: &[Uuid],
 ) -> Result<(), ApiError> {
     let group = merges::group(conn, changes.account(), RECORD, id).await?;
-    merges::forget(conn, changes.account(), RECORD, id, &group).await?;
+    let undo = Some((records, files));
+    merges::forget(conn, changes.account(), RECORD, id, &group, undo).await?;
     for id in group {
         tags::remove_all(conn, RECORD, id).await?;
         let gone: Option<(String, String, Option<String>)> = sqlx::query_as(
@@ -1195,7 +1255,8 @@ pub(crate) async fn destroy(
 
 /// `POST .../records/:collection`: `data`, or `ciphertext` and
 /// `key_version` with the record's `id`. Plain data may name an `id` too,
-/// so Undo after a delete brings the record back under the same id.
+/// so Undo after a delete brings the record back under the same id, with
+/// what was merged into it: `merged` says how many records.
 async fn create_record(
     access: Access,
     State(state): State<AppState>,
@@ -1219,6 +1280,7 @@ async fn create_record(
         let payload = data(&params)?;
         create(&mut tx, records, &mut changes, payload, id).await?
     };
+    let merged = bring_back(&mut tx, records, &mut changes, record.id).await?;
     let record = retag(
         &mut tx,
         records,
@@ -1230,7 +1292,11 @@ async fn create_record(
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok((StatusCode::CREATED, Json(record.json(records)?)))
+    let mut json = record.json(records)?;
+    if merged > 0 {
+        json["merged"] = json!(merged);
+    }
+    Ok((StatusCode::CREATED, Json(json)))
 }
 
 /// `PATCH .../records/:collection/:id`: merges the given fields into the
@@ -1306,22 +1372,32 @@ async fn update_once(
     Ok(Json(record.json(records)?))
 }
 
+/// `DELETE .../records/:collection/:id`. `files`: the ids of the files that
+/// a sealed record and those merged into it name, which only the device knows.
 async fn destroy_record(
     access: Access,
     State(state): State<AppState>,
+    params: Params,
 ) -> Result<StatusCode, ApiError> {
-    match destroy_once(&access, &state).await {
-        Err(error) if error.deadlock() => goal_keeper::again(destroy_once(&access, &state).await),
+    let files = batch_ids(&params.text("files"));
+    match destroy_once(&access, &state, &files).await {
+        Err(error) if error.deadlock() => {
+            goal_keeper::again(destroy_once(&access, &state, &files).await)
+        }
         done => done,
     }
 }
 
-async fn destroy_once(access: &Access, state: &AppState) -> Result<StatusCode, ApiError> {
+async fn destroy_once(
+    access: &Access,
+    state: &AppState,
+    files: &[Uuid],
+) -> Result<StatusCode, ApiError> {
     let records = &access.records;
     let mut tx = state.pool.begin().await?;
     let record = find(&mut tx, records, access.id.as_deref()).await?;
     let mut changes = Changes::new(records.account_id);
-    destroy(&mut tx, &mut changes, record.id).await?;
+    destroy(&mut tx, records, &mut changes, record.id, files).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);

@@ -50,7 +50,9 @@ stateDiagram-v2
     Two --> Apart: not the same (commit)
     Apart --> Merged: merge (commit)
     Apart --> Two: not the same, taken back (commit)
-    Merged --> [*]: delete the kept record (commit)
+    Merged --> Deleted: delete the kept record (commit)
+    Deleted --> Merged: Undo of the delete (commit)
+    Deleted --> [*]: a day later
 ```
 
 ### Starting
@@ -113,7 +115,16 @@ The hidden record stays whole. It is left out of lists, of search, of how many r
 
 **Not the same** is kept for the two records, in either order, whatever is edited later. It can be taken back, and a merge takes it back.
 
-**Deleting the kept record** in Aquamarine also deletes every record merged into it and what was kept for Undo. Deleting the hidden one is refused. A kept project that is deleted in Todoist takes no other with it: see Edge cases.
+**Deleting the kept record** in Aquamarine also deletes every record merged into it. None of them is in a list, a search, a count, the change feed, the export or a tool any more. Deleting the hidden one is refused.
+
+**Undo of that delete**, by the notice or Ctrl+Z, brings the kept record back with all that was merged into it, hidden as before: values, tags, photos, handwriting, the links that name it, what was marked as not the same, and the merges, so that Undo of each merge still works.
+
+- For a person, an organisation or a place, the server keeps the hidden records and the merges aside, encrypted, and gives them back when the record is made again under its id in the same workspace. The daily clean-up deletes them for good once they are 24 hours old, so 24 to 48 hours after the delete, with the files that nothing else needs.
+- After that, Undo brings back the kept record alone, and a notice that stays says so: "The record that was merged into it could not be brought back.", or "2 records that were merged into it could not be brought back."
+- A project's delete is sent only when its Undo is over, so the server deletes the group at once and keeps nothing.
+- Undo a second time, or on another device too, changes nothing.
+
+A kept project that is deleted in Todoist takes no other with it: see Edge cases.
 
 ## Modifiers
 
@@ -121,7 +132,7 @@ The hidden record stays whole. It is left out of lists, of search, of how many r
 |---|---|---|
 | A chain | A merged into B, then B into C: both stand for C. Undoing the first merge is refused until the second is undone. | No effect. |
 | Two merges into one record | Each has its own Undo, in any order. What the other one also gives stays. | No effect. |
-| Encrypted collection | The device that has the key makes the merge or its Undo, and sends the kept record and what Undo needs sealed. | Turning encryption on, and moving to a new key, takes the hidden records and what Undo needs along. |
+| Encrypted collection | The device that has the key makes the merge or its Undo, and sends the kept record and what Undo needs sealed. | Turning encryption on, and moving to a new key, takes the hidden records and what Undo needs along, also of a record that was deleted in the last day. |
 | Encrypted notes | No effect. | No effect. |
 | Member (not owner) | Same as owner. | No effect. |
 
@@ -184,12 +195,14 @@ Either the whole merge or Undo is saved, or none of it. Two merges of the same t
 - The title of a birthday event keeps the name it was made with.
 - A link that is taken off, saved and put back, also by Undo of that edit in the app, now names the kept record. After Undo of the merge it still does, and not the record it was first made for.
 - The same goes for a link in a list that is itself inside an item of a list, when that inner list is changed. No extension that comes with Aquamarine has such a link.
-- When the kept record is deleted and then put back by Undo of the delete, it comes back alone. The records merged into it and the merge stay deleted. Links that were made to one of those counted as links to the kept record until then. They now name a record that doesn't exist, so the kept record no longer has them.
+- Deleting a person also deletes their log entries, gifts, debts and events, and Undo makes them again. One that was made for the hidden record is made for that one again. An app from before this makes it for the kept record.
+- After Undo of a delete, a record that holds text from outside and was edited since the merge keeps its mark for good, also after Undo of the merge.
+- If a record with the id of a hidden one was made meanwhile, that one stays as it is and the merge is not brought back.
 - If the kept person has no birthday event of its own, the hidden one's shows for it. Changing the kept person's birthday then changes that event, and Undo doesn't change it back.
 - Both birthday events stay in Google Calendar when events are sent there.
 - A workflow of one tool that changes the hidden record fails with the id of the kept one.
 
 ## Open questions and verification
 
-- Kept tests: contract cases `identity/merge-undo`, `identity/projects`, `identity/edited-then-undo`, `identity/one-of-two-undone`, `identity/ai-undo-after-merge`, `identity/outside-text`, `identity/two-at-once`, `identity/task-joins-during-merge`, `identity/edit-waits-for-merge`, `identity/chain`, `identity/deleted`, `identity/permissions`, `identity/refusals`, `identity/not-the-same`, `identity/lists-leave-out-hidden`, `identity/encrypted`, `identity/chosen-values`, `identity/links-follow`, `identity/own-links-follow`, `identity/lists-saved-as-sent`, `identity/edit-reaches-each-link`, `identity/birthdays-show-once`, `identity/views-and-checks-follow`, `service-sync/todoist-projects-merged` and `service-sync/todoist-merged-project-deleted-there`. Unit tests in `crates/aquamarine-core/src/identity.rs`: `a_merge_fills_empty_fields_and_joins_lists_without_repeats`, `a_link_to_a_hidden_record_reads_as_one_to_the_last_of_its_chain` `a_save_of_what_was_read_keeps_the_stored_links`, `a_saved_list_keeps_equal_items_and_gives_each_stored_link_its_edit`, `a_save_over_no_link_to_a_merged_record_is_saved_as_sent`, `undo_of_one_of_two_merges_keeps_what_the_other_gives`, `a_late_change_to_a_hidden_record_fills_the_kept_one_and_names_the_rest`, `pairs_to_ask_about_leave_out_all_that_no_member_should_be_asked` and `a_save_of_all_that_was_read_changes_nothing`; in `crates/aquamarine-server/src/routes/workflow_conditions.rs`: `a_condition_on_a_hidden_record_holds_for_what_links_the_kept_one`.
+- Kept tests: contract cases `identity/merge-undo`, `identity/projects`, `identity/edited-then-undo`, `identity/one-of-two-undone`, `identity/ai-undo-after-merge`, `identity/outside-text`, `identity/two-at-once`, `identity/task-joins-during-merge`, `identity/edit-waits-for-merge`, `identity/chain`, `identity/deleted`, `identity/delete-undone`, `identity/permissions`, `identity/refusals`, `identity/not-the-same`, `identity/lists-leave-out-hidden`, `identity/encrypted`, `identity/chosen-values`, `identity/links-follow`, `identity/own-links-follow`, `identity/lists-saved-as-sent`, `identity/edit-reaches-each-link`, `identity/birthdays-show-once`, `identity/views-and-checks-follow`, `service-sync/todoist-projects-merged` and `service-sync/todoist-merged-project-deleted-there`. Unit tests in `crates/aquamarine-core/src/identity.rs`: `a_merge_fills_empty_fields_and_joins_lists_without_repeats`, `a_link_to_a_hidden_record_reads_as_one_to_the_last_of_its_chain` `a_save_of_what_was_read_keeps_the_stored_links`, `a_saved_list_keeps_equal_items_and_gives_each_stored_link_its_edit`, `a_save_over_no_link_to_a_merged_record_is_saved_as_sent`, `undo_of_one_of_two_merges_keeps_what_the_other_gives`, `a_late_change_to_a_hidden_record_fills_the_kept_one_and_names_the_rest`, `pairs_to_ask_about_leave_out_all_that_no_member_should_be_asked` and `a_save_of_all_that_was_read_changes_nothing`; in `crates/aquamarine-server/src/routes/workflow_conditions.rs`: `a_condition_on_a_hidden_record_holds_for_what_links_the_kept_one`.
 - Not confirmed: how the tasks of a large project arrive in the real Todoist, which limits requests.
