@@ -1,6 +1,7 @@
-import { batch, createSignal, For, Show } from "solid-js";
+import { batch, createMemo, createSignal, For, Show } from "solid-js";
 import type { Task, Project } from "../types";
 import type { Store } from "../store";
+import { TASK_CHOICES, taskParts } from "./generic/filter_parts";
 import { taskDay } from "./task_day";
 import { isSnoozed } from "./task_meta";
 import { isClosed } from "../task_status";
@@ -33,18 +34,13 @@ export const EMPTY_FILTER: Readonly<TaskFilter> = Object.freeze({ status: "open"
 
 const KEYS = Object.keys(EMPTY_FILTER) as (keyof TaskFilter)[];
 const DAY_KEYS: (keyof TaskFilter)[] = ["when", "from", "to", "by"];
-const STATUSES: [string, string][] = [["open", "Open"], ["all", "All"], ["inbox", "Unscheduled"], ["planned", "Planned"], ["done", "Done"]];
-const PRIORITIES: [string, string][] = [["", "Any priority"], ["1", "Low and up"], ["2", "Medium and up"], ["3", "High"]];
-const MADE_BY: [string, string][] = [["", "Made by anyone"], ["agents", "Made by agents"]];
-const WHEN: [string, string][] = [["", "Any day"], ["overdue", "Overdue"], ["today", "Today"], ["tomorrow", "Tomorrow"], ["this_week", "This week"], ["next_week", "Next week"], ["this_month", "This month"], ["next_month", "Next month"]];
-const BY: [string, string][] = [["", "Planned or due"], ["due", "Due date"]];
 
 export function normalizeFilter(filter: unknown): TaskFilter {
   const out: TaskFilter = { ...EMPTY_FILTER };
   const given = (filter && typeof filter === "object" ? filter : {}) as Record<string, unknown>;
   for (const key of KEYS) if (given[key] != null) out[key] = String(given[key]);
-  if (!STATUSES.some(([id]) => id === out.status)) out.status = "open";
-  if (!WHEN.some(([id]) => id === out.when)) out.when = "";
+  if (!TASK_CHOICES.status.includes(out.status)) out.status = "open";
+  if (!TASK_CHOICES.when.includes(out.when)) out.when = "";
   if (out.when) out.from = out.to = "";
   if (out.by !== "due") out.by = "";
   return out;
@@ -160,9 +156,10 @@ export function tagNames(tasks: Task[]) {
 export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?: string[]; onChange: (filter: TaskFilter) => void; lockedTag?: string | undefined; field?: (el: HTMLInputElement) => void }) {
   const f = () => normalizeFilter(props.filter);
   const change = (key: keyof TaskFilter) => (e: Event) => props.onChange({ ...f(), [key]: (e.currentTarget as HTMLInputElement | HTMLSelectElement).value });
-  const select = (key: keyof TaskFilter, options: () => [string, string][], label: string) => (
-    <select aria-label={label} value={f()[key]} onChange={change(key)}>
-      <For each={options()}>{([value, name]) => <option value={value} selected={f()[key] === value}>{name}</option>}</For>
+  const parts = createMemo(() => new Map(taskParts(props).map((part) => [part.key, part])));
+  const select = (key: keyof TaskFilter) => (
+    <select aria-label={parts().get(key)!.label} value={f()[key]} onChange={change(key)}>
+      <For each={parts().get(key)!.choices}>{([value, name]) => <option value={value} selected={f()[key] === value}>{name}</option>}</For>
     </select>
   );
   // "Dates" chosen with both fields empty, which the filter doesn't hold.
@@ -180,19 +177,19 @@ export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?:
   return (
     <div class={active() ? "vfilter active" : "vfilter"}>
       <input ref={(el) => props.field?.(el)} type="search" enterkeyhint="search" placeholder="Search" aria-label="Search tasks" value={f().text} onInput={change("text")} />
-      {select("status", () => STATUSES, "Status")}
-      {props.lockedTag == null && select("tag", () => [["", "Any tag"], ...(props.tags || []).map((t): [string, string] => [t, `#${t}`])], "Tag")}
-      {select("project_id", () => [["", "Any project"], ...(props.projects || []).map((p): [string, string] => [p.id, p.name])], "Project")}
-      {select("priority", () => PRIORITIES, "Priority")}
-      {select("made_by", () => MADE_BY, "Made by")}
+      {select("status")}
+      {props.lockedTag == null && select("tag")}
+      {select("project_id")}
+      {select("priority")}
+      {select("made_by")}
       <select aria-label="Day" value={day()} onChange={(e) => pickDay(e.currentTarget.value)}>
-        <For each={[...WHEN, ["dates", "Dates"]]}>{([value, name]) => <option value={value} selected={day() === value}>{name}</option>}</For>
+        <For each={[...parts().get("when")!.choices, ["dates", "Dates"]]}>{([value, name]) => <option value={value} selected={day() === value}>{name}</option>}</For>
       </select>
       <Show when={day() === "dates"}>
         <input type="date" aria-label="From" value={f().from} onChange={(e) => setDays({ from: e.currentTarget.value }, true)} />
         <input type="date" aria-label="To" value={f().to} onChange={(e) => setDays({ to: e.currentTarget.value }, true)} />
       </Show>
-      <Show when={day()}>{select("by", () => BY, "Which day")}</Show>
+      <Show when={day()}>{select("by")}</Show>
       <Show when={active()}>
         <Button size="sm" variant="ghost" onClick={() => { setNoDates(false); props.onChange(bare()); }}>Clear</Button>
       </Show>
