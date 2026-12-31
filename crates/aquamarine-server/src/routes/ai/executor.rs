@@ -24,6 +24,7 @@ use super::catalog::Service;
 use super::extension_tools;
 use super::line_changes::REMOVE;
 use super::origins;
+use super::saved_views;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
@@ -152,6 +153,10 @@ pub(super) async fn refuse_twin(
     }
     if let Some(why) = meeting_notes::taken(conn, ws, action).await? {
         return Err(Failure::Refused(why.into()));
+    }
+    let view = (action.tool.as_str(), &action.arguments);
+    if let Some(why) = saved_views::refusal(conn, ws.account_id, action.user_id, view).await? {
+        return Err(Failure::Refused(why));
     }
     let goal = (action.goal.as_ref(), &action.arguments);
     if let Some(why) = goal_keeper::taken(conn, ws.account_id, ws.zone, goal).await? {
@@ -2050,6 +2055,11 @@ pub(super) async fn undo(
     changes.by_undo();
     let mut announced = Vec::new();
     let reverted = match reverts {
+        true if undo["kind"] == saved_views::UNDO => {
+            saved_views::revert(conn, &mut changes, ws.account_id, &undo)
+                .await
+                .map(|kept| left = kept)
+        }
         true => revert(conn, ws, &mut changes, &mut announced, &undo).await,
         false => Ok(()),
     };

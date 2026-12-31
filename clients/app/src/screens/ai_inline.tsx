@@ -8,7 +8,7 @@ import { bulkWithUndo, Decide, decideWithUndo, ProposalRow } from "~/ui/proposal
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
-import { extensionOf, groupLabel, itemLabel, pendingTask, setVerb, summaryText, targetOf, type BulkVerb } from "../ai_session";
+import { extensionOf, groupLabel, itemLabel, makesView, pendingTask, setVerb, summaryText, targetOf, type BulkVerb } from "../ai_session";
 import { changeDetail, taskChanges } from "../change_detail";
 import { dayOf } from "../zone";
 import { TIME_PASSED, timePassed, workspaceTime } from "../event_times";
@@ -41,6 +41,7 @@ function placeOf(store: Store, action: AiAction): { path?: string; task?: string
   if (target?.kind === "task" && store.tasks.has(target.id)) return { task: target.id };
   if (target?.kind === "page") return { page: target.id };
   if (target?.kind === "event" || action.tool === "events_create") return { path: "calendar" };
+  if (makesView(action) && action.status === "applied") return { path: `view/${action.result?.id}` };
   if (action.tool === "tasks_create") {
     const t = pendingTask(action);
     if (t.page_id) return { page: t.page_id };

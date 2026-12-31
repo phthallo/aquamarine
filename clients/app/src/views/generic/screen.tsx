@@ -34,9 +34,9 @@ import { dated, groupable } from "./view_items";
 import { pickParts } from "./filter_parts";
 import { KIND_OPTIONS, RecordView, daysOfEvents } from "./record_view";
 import { NoView, type RowSlot } from "./view_tabs";
-import { sourceChoices, sourceName, useSource, type Source } from "./sources";
+import { pictures, sourceChoices, sourceName, useSource, type Source } from "./sources";
 import { NAME_MAX, createView, deleteView, duplicateView, feedable, type ViewPatch, resumeFeed, roomForView, savedView, savedViews, startFeed, stopFeed, tagPatch, updateView, viewFeeds, viewTag, type ViewFeed } from "./saved";
-import { defaultPick } from "../../collections";
+import { defaultsFor } from "./defaults";
 import { sameSource, type Layout, type SavedView, type ViewKind, type ViewSource } from "./types";
 import { Facts } from "~/ui/facts";
 
@@ -114,12 +114,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
     const next = now?.field !== field ? { field } : now.desc ? undefined : { field, desc: true };
     change({ sort: next });
   };
-  const image = (item: { id: string; values: Record<string, unknown> }, field: string) => {
-    const src = view().source;
-    const handle = item.values[field];
-    if (src.kind !== "records" || typeof handle !== "string" || !handle) return Promise.resolve(null);
-    return hostFor(props.store)?.image(src.extension, handle, 480) ?? Promise.resolve(null);
-  };
+  const image = pictures(props.store, () => view().source);
   const isTasks = () => view().source.kind === "tasks";
   const filter = () => normalizeFilter(view().filter);
   const picks = (): Record<string, string> => (view().source.kind === "events" ? { tag: viewTag(view()) } : view().filter ?? {});
@@ -425,26 +420,6 @@ export async function newViewDialog(store: Store, preset?: ViewPatch, { sources,
       </Dialog>
     );
   });
-}
-
-// The settings a new view of `source` starts with, so every kind shows
-// something before the member picks fields.
-function defaultsFor(store: Store, source: ViewSource): ViewPatch {
-  if (source.kind === "tasks") return { group: "column", date: "day", columns: ["day", "project", "priority"], subtitle: "project", filter: { status: "open" } };
-  if (source.kind === "notes") return { group: "folder", date: "edited", columns: ["folder", "tags", "edited"], subtitle: "folder" };
-  if (source.kind === "events") return { group: "tags", date: "starts_at", end: "ends_at", columns: ["starts_at", "location"], subtitle: "location" };
-  const entry = hostFor(store)?.collections().find((c) => c.extensionId === source.extension && c.collection === source.collection);
-  const fields = entry ? fieldsOf(entry.schema) : [];
-  const first = (type: string) => fields.find((f) => f.type === type)?.id;
-  const hidden = fields.filter((f) => f.type === "boolean" && defaultPick(f.id));
-  return {
-    ...(hidden.length && { filter: Object.fromEntries(hidden.map((f) => [f.id, defaultPick(f.id)])) }),
-    group: first("choice") ?? first("boolean") ?? "tags",
-    date: first("date") ?? first("datetime"),
-    image: first("image"),
-    subtitle: fields.find((f) => f.type === "text" && f.id !== entry?.title)?.id,
-    columns: fields.filter((f) => f.type !== "image" && f.id !== entry?.title).slice(0, 4).map((f) => f.id)
-  };
 }
 
 // The Saved view widget: one saved view in a pane, at the pane's size.
