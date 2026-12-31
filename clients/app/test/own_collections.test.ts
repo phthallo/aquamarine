@@ -1,16 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../src/api";
 import { Store } from "../src/store";
 import { ExtensionHost } from "../src/extensions/host";
 import { keptViews } from "../src/extensions/kept_views";
 import { followed } from "../src/views/generic/sources";
 import type { SavedView } from "../src/views/generic/types";
+import { keysFor } from "../src/collection_keys";
+import { encryptRecords } from "./account_key_fixture";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
 const ID = "own-3f2a91c4";
 const RECORD = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const field = (type: string, title: string) => ({ type, title });
 const BOOKS = {
-  id: ID, name: "Lent books", singular: "book", icon: "book", listing: { title: "title" },
+  id: ID, name: "Lent books", singular: "book", icon: "book", listing: { name: "Lent books", singular: "book", icon: "book", view: "list", title: "title", new: "new" },
   schema: { type: "object", required: ["title"], properties: { pages: field("string", "Pages"), title: field("string", "Book") } },
   order: ["title", "pages"], tools: [], removed: {}, can_delete: true
 };
@@ -88,5 +91,80 @@ describe("collections made without an extension", () => {
     expect((await host.collectionRecords(ID, "records", { query: "dune" }))[0]!.data).toEqual(data);
     const view = { id: "v", name: "", kind: "table", created_at: "", source: { kind: "records", extension: ID, collection: "records" }, columns: ["pages"], sort: { field: "pages" }, filter: { pages: "412", tag: "a" } } as SavedView;
     expect(followed(store, view)).toMatchObject({ columns: ["pages_2"], sort: { field: "pages_2" }, filter: { tag: "a" } });
+  });
+
+  // Two records sealed with a key this device has: Dune with 412 pages, and
+  // one whose pages are no number. `own` is what the server says of the
+  // collection, and it takes a record only for the fields it has then.
+  async function sealed() {
+    const at = { own: { ...BOOKS, key_version: 1 } as typeof BOOKS & { key_version: number }, down: false, refuse: 0, sent: [] as { path: string; body: any }[] };
+    const { store, host, server } = await started(() => json([]));
+    const [dune] = await encryptRecords(server, store, [{ title: "Dune", pages: "412" }, { title: "Emma", pages: "many" }], ID, "records");
+    const rows = server.state.records as any[];
+    rows.forEach((r, i) => { r.updated_at = `2026-11-01T00:00:0${i}.000Z`; });
+    const get = store.api.get.bind(store.api);
+    vi.spyOn(store.api, "get").mockImplementation((async (path: string, ...rest: []) => {
+      if (at.down) throw new ApiError(0, "offline");
+      if (path !== "/collections" && !path.includes("/records/records")) return get(path, ...rest);
+      if (path === "/collections") return [at.own];
+      const id = path.split("/records/records/")[1];
+      return structuredClone(id ? rows.find((r) => r.id === id) : rows);
+    }) as typeof store.api.get);
+    vi.spyOn(store.api, "patch").mockImplementation((async (path: string, body: any) => {
+      if (at.down) throw new ApiError(0, "offline");
+      at.sent.push({ path, body: structuredClone(body) });
+      if (at.refuse-- > 0) throw new ApiError(409, "records changed since they were read; read them again and retry");
+      if (path === `/collections/${ID}`) {
+        for (const r of body.sealed.records) if (r.ciphertext) rows.find((row) => row.id === r.id).ciphertext = r.ciphertext;
+        return (at.own = { ...RETYPED, key_version: 1 } as never);
+      }
+      if (String(body.fields) !== String(at.own.order)) throw new ApiError(409, "The fields changed.", { fields_changed: true });
+      const row = rows.find((r) => path.endsWith(r.id));
+      return structuredClone(Object.assign(row, { ciphertext: body.ciphertext }));
+    }) as typeof store.api.patch);
+    await host.readOwn();
+    const kept = async (id: string) => (await keysFor(store).open(rows.find((r) => r.id === id))).data;
+    return { at, store, host, dune, rows, kept };
+  }
+
+  it("changes the type of an encrypted field on the device, again when a record was saved meanwhile, and never shows a value under the wrong field", async () => {
+    const { at, host, dune, rows, kept } = await sealed();
+    const ops = { change: [{ field: "pages", type: "number" }] };
+    expect(await host.changeOwn(ID, ops, true)).toEqual({ values: 1, titles: ["Emma"] });
+    expect(at.sent).toEqual([]);
+    at.refuse = 1;
+    await host.changeOwn(ID, ops);
+    expect(at.sent).toHaveLength(2);
+    expect(at.sent[1]!.body.sealed).toMatchObject({ key_version: 1, into: ["pages_2"] });
+    expect(JSON.stringify(at.sent)).not.toMatch(/"412"|Dune|many/);
+    const read = await host.collectionRecords(ID, "records");
+    expect(read.map((r) => r.data)).toEqual([{ title: "Dune", pages_2: 412 }, { title: "Emma" }]);
+    // What didn't fit is still there, unseen, for as long as it can come back.
+    expect(await kept(rows[1].id)).toEqual({ title: "Emma", pages: "many" });
+    await host.updateRecord(ID, "records", rows[1].id, { title: "Emma 2" });
+    expect(await kept(rows[1].id)).toEqual({ title: "Emma 2", pages: "many" });
+    expect(await kept(dune!)).toEqual({ title: "Dune", pages: "412", pages_2: 412 });
+  });
+
+  it("puts an encrypted edit made offline into the field whose type changed meanwhile", async () => {
+    const { at, store, host, dune, kept } = await sealed();
+    await host.collectionRecords(ID, "records");
+    at.down = true;
+    await host.updateRecord(ID, "records", dune!, { pages: "500" });
+    expect(store.extensionWrites(ID)).toHaveLength(1);
+    at.down = false;
+    at.own = { ...RETYPED, key_version: 1 } as never;
+    await vi.waitFor(async () => {
+      await store.flush();
+      expect(store.extensionWrites(ID)).toHaveLength(0);
+    });
+    expect(await kept(dune!)).toEqual({ title: "Dune", pages: "500", pages_2: 500 });
+  });
+
+  it("takes no record for a collection that waits for its key, says why, and sends nothing", async () => {
+    const { store, host, asked } = await started((path) => (path === "/collections" ? json([{ ...BOOKS, key_version: 0 }]) : undefined));
+    await expect(host.createRecord(ID, "records", { title: "Dune" })).rejects.toThrow("Lent books takes no records yet: it waits for its encryption key.");
+    expect(asked.filter((path) => path !== "/collections")).toEqual([]);
+    expect(store.extensionWrites(ID)).toEqual([]);
   });
 });

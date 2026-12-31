@@ -6,7 +6,7 @@
 //! `ciphertext` and `key_version` instead of `data`. A token that carries
 //! the key reads and writes `data`, which is sealed under the collection's
 //! current key on save.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use aquamarine_core::identity::{self, Merges};
@@ -196,6 +196,11 @@ impl FromRequestParts<AppState> for Access {
                 "a runner reads only end-to-end encrypted records",
             ));
         }
+        if matches!(parts.method, Method::POST | Method::PATCH)
+            && records.install.waits_for_key(&records.collection)
+        {
+            return Err(locked(&records));
+        }
         // A token that carries keys reaches only the collections it has
         // the current key for.
         if records.keys.is_some()
@@ -262,6 +267,9 @@ pub(crate) fn require_extension_data_scope<C>(
 
 /// `ExtensionRecord::Locked`.
 fn locked(records: &Records) -> ApiError {
+    if records.install.waits_for_key(&records.collection) {
+        return ApiError::forbidden(records.install.waiting());
+    }
     ApiError::forbidden(format!(
         "{}'s {} are end-to-end encrypted, and this token does not carry their key",
         records.install.extension_id, records.collection
@@ -787,9 +795,14 @@ fn data(params: &Params) -> Result<Map<String, Value>, ApiError> {
 }
 
 /// `ciphertext_is_acceptable`, as full messages.
-fn ciphertext_problems(records: &Records, ciphertext: &str, key_version: i64) -> Option<String> {
-    let install = &records.install;
-    let collection = &records.collection;
+pub(super) fn ciphertext_problems(
+    (install, collection): (&Install, &str),
+    ciphertext: &str,
+    key_version: i64,
+) -> Option<String> {
+    if install.waits_for_key(collection) {
+        return Some(install.waiting());
+    }
     if !install.encrypted(collection) {
         return Some("Ciphertext is only for an end-to-end encrypted collection".into());
     }
@@ -943,6 +956,31 @@ fn sealed(params: &Params) -> (String, i64) {
     (ciphertext, key_version)
 }
 
+/// Refuses with 409 a ciphertext that a device made for other `fields` than
+/// the own collection has now. The server can't bring it up to date, as it
+/// does with plain data (`Shape::settle`), so the device does and retries.
+fn require_same_fields(records: &Records, params: &Params) -> Result<(), ApiError> {
+    let (Some(shape), Some(sent)) = (records.install.shape(), params.list("fields")) else {
+        return Ok(());
+    };
+    let now: HashSet<&str> = shape.order().iter().map(String::as_str).collect();
+    if sent
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<HashSet<_>>()
+        == now
+    {
+        return Ok(());
+    }
+    Err(ApiError::with(
+        StatusCode::CONFLICT,
+        json!({
+            "error": format!("The fields of {} changed. Read them again and retry.", shape.name),
+            "fields_changed": true,
+        }),
+    ))
+}
+
 /// `require_key_for_payload`: data for an end-to-end encrypted collection
 /// is sealed under its current key, which the request must carry. Answers
 /// that key version, or `None` for a plain collection.
@@ -1062,9 +1100,13 @@ pub(crate) async fn create_sealed(
     ciphertext: &str,
     key_version: i64,
 ) -> Result<Record, ApiError> {
-    let mut errors: Vec<String> = ciphertext_problems(records, ciphertext, key_version)
-        .into_iter()
-        .collect();
+    let mut errors: Vec<String> = ciphertext_problems(
+        (&records.install, &records.collection),
+        ciphertext,
+        key_version,
+    )
+    .into_iter()
+    .collect();
     errors.extend(room_problem(conn, records).await?);
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
@@ -1095,7 +1137,11 @@ pub(crate) async fn save_sealed(
     base: Option<chrono::NaiveDateTime>,
 ) -> Result<Record, ApiError> {
     merges::refuse_hidden(conn, records.account_id, RECORD, record.id).await?;
-    if let Some(error) = ciphertext_problems(records, ciphertext, key_version) {
+    if let Some(error) = ciphertext_problems(
+        (&records.install, &records.collection),
+        ciphertext,
+        key_version,
+    ) {
         return Err(params::invalid(&[error]));
     }
     let same = record.data.is_none()
@@ -1290,6 +1336,7 @@ async fn create_record(
     };
     let record = if params.has("ciphertext") {
         let id = id.ok_or_else(params::bad_request)?;
+        require_same_fields(records, &params)?;
         let (ciphertext, key_version) = sealed(&params);
         create_sealed(&mut tx, records, &mut changes, id, &ciphertext, key_version).await?
     } else {
@@ -1362,6 +1409,7 @@ async fn update_once(
     let record = if names.is_some() && !params.has("ciphertext") && !params.has("data") {
         record
     } else if params.has("ciphertext") {
+        require_same_fields(records, params)?;
         let (ciphertext, key_version) = sealed(params);
         save_sealed(
             &mut tx,

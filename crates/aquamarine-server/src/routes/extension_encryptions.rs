@@ -70,7 +70,7 @@ pub fn router() -> Router<AppState> {
 
 /// Rails takes a body of any size; this server holds one in memory, and a
 /// re-key carries every record of the collection.
-const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
+pub(super) const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 const PAGE: i64 = 500;
 /// `SealedRows::MAX_STAMPS`.
 const MAX_STAMPS: i64 = 20_000;
@@ -138,7 +138,7 @@ fn core(collection: &str) -> Option<&'static Core> {
 
 const RUNNER_REFUSED: &str = "a runner reads only the sealed notes here";
 
-fn conflict() -> ApiError {
+pub(super) fn conflict() -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
         "records changed since they were read; read them again and retry",
@@ -179,7 +179,7 @@ fn millis(at: NaiveDateTime) -> String {
 
 /// `Time.iso8601(text)` truncated to the millisecond, or `None` where Ruby
 /// raises.
-fn parse_millis(text: &str) -> Option<i64> {
+pub(super) fn parse_millis(text: &str) -> Option<i64> {
     let text = text.trim();
     let at = DateTime::parse_from_rfc3339(text)
         .map(|t| t.naive_utc())
@@ -487,9 +487,11 @@ async fn update_once(
     let install = extensions::find(&mut tx, account, extension_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    // A new own collection that waits for its first key, empty.
+    let waited = install.waits_for_key(collection);
     let current = install
         .key_version(collection)
-        .filter(|v| !v.is_null())
+        .filter(|v| !v.is_null() && !waited)
         .map(preferences::integer);
 
     let identity = ctx.session.identity_id;
@@ -532,7 +534,10 @@ async fn update_once(
 
     let revoked = keys::revoked(&mut tx, ctx, params).await?;
     // Turning encryption on gives every member the key; a re-key keeps
-    // everyone who held the old one, except revoked tokens.
+    // everyone who held the old one, except revoked tokens. A collection that
+    // waits takes no record until this is done, so it doesn't wait for every
+    // member's account key as well: the device wraps it for the members it
+    // has verified, and the others get it as they get the notes' key.
     let (people, tokens) = match current {
         Some(current) => {
             let current = i32::try_from(current).unwrap_or(i32::MAX);
@@ -549,6 +554,7 @@ async fn update_once(
                 .await?,
             )
         }
+        None if waited => (Vec::new(), Vec::new()),
         None => (everyone(&mut tx, account).await?, Vec::new()),
     };
 
@@ -620,8 +626,10 @@ async fn update_once(
         // The device sealed what it was shown. What the records kept of removed
         // fields is gone, as the server keeps no readable copy.
         if let Some(mut shape) = install.shape() {
-            shape.forget(&shape.removed_before(None));
-            extensions::declare(&mut tx, install.id, &shape.name, &shape.declaration()).await?;
+            if !waited {
+                shape.forget(&shape.removed_before(None));
+                extensions::declare(&mut tx, install.id, &shape.name, &shape.declaration()).await?;
+            }
             changes.updated(crate::changes::COLLECTION, install.id);
         }
         redact_ai_history(&mut tx, account, &install, collection).await?;

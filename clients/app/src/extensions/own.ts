@@ -3,10 +3,11 @@
 // declaration that the server wrote.
 import type { Manifest } from "./manifest";
 import type { ViewEntry } from "./host";
-import { OWN_VIEW, ownView } from "./kept_views";
 import { EXTENSION_ICONS } from "./icons";
+import { VIEW_ICONS } from "../screens/nav";
 
 export const OWN_RECORDS = "records";
+const OWN_VIEW = "list";
 
 interface Removed { property?: Record<string, unknown>; at?: string; after?: string; into?: string }
 
@@ -22,6 +23,9 @@ export interface OwnCollection {
   order: string[];
   tools: Manifest["tools"];
   removed: Record<string, Removed>;
+  // Null when the records are not end-to-end encrypted, 0 while the server
+  // waits for a device to give them a key.
+  key_version?: number | null;
 }
 
 const isCollection = (c: any): c is OwnCollection =>
@@ -29,6 +33,11 @@ const isCollection = (c: any): c is OwnCollection =>
 
 export function ownList(value: unknown): OwnCollection[] {
   return Array.isArray(value) ? value.filter(isCollection) : [];
+}
+
+export function ownView(c: OwnCollection): ViewEntry {
+  const icon = Object.hasOwn(VIEW_ICONS, c.icon) ? c.icon : "box";
+  return { extensionId: c.id, id: OWN_VIEW, name: c.name, icon, wide: true, listing: { collection: OWN_RECORDS, name: c.name, icon } };
 }
 
 export const ownViews = (c: OwnCollection) => new Map<string, ViewEntry>([[OWN_VIEW, ownView(c)]]);

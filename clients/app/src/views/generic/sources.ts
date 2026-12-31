@@ -219,9 +219,10 @@ export async function allRecords(store: Store, extensionId: string, collection: 
   if (!host) return [];
   const out = [];
   for (let offset = 0; offset < RECORD_LIMIT; offset += RECORD_PAGE) {
-    const rows = await host.collectionRecords(extensionId, collection, { limit: RECORD_PAGE, offset });
+    const rows = await host.collectionRecords(extensionId, collection, { limit: RECORD_PAGE, offset, whole: true });
     out.push(...rows);
-    if (rows.length < RECORD_PAGE) break;
+    // More than a page is all of them.
+    if (rows.length !== RECORD_PAGE) break;
   }
   return out;
 }

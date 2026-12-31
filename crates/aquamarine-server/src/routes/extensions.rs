@@ -150,6 +150,20 @@ impl Install {
         self.encrypted_collections.get(collection)
     }
 
+    /// End-to-end encrypted, but no device has given it a key yet, which the
+    /// version 0 stands for. It takes no record until then.
+    pub(crate) fn waits_for_key(&self, collection: &str) -> bool {
+        self.key_version(collection).and_then(Value::as_i64) == Some(0)
+    }
+
+    /// Why a collection that [`Install::waits_for_key`] takes no record.
+    pub(crate) fn waiting(&self) -> String {
+        format!(
+            "{} takes no records yet: it waits for its encryption key. Open Aquamarine on a computer that has your account key",
+            self.name
+        )
+    }
+
     pub fn core(&self) -> bool {
         self.extension_id == CORE
     }
