@@ -4,7 +4,7 @@
 
 A turned-on extension can add three things: a widget (a pane of HTML), a tab (a view, with its own address) and commands in the palette. This document covers what the person sees and does with them. How extensions are installed and turned on is in [manage extensions](manage-extensions.md). Records are in [extension records](extension-records.md).
 
-The extension's code runs in a Web Worker inside a hidden sandboxed frame. It returns an HTML string. The app cleans the HTML, then draws it in a visible sandboxed frame that takes the person's theme, accent, font and density (and their custom CSS when "Apply custom CSS to extension views and widgets" is on). The frame cannot load anything from the network, so images, styles, scripts and links are removed. Widgets and tabs work the same in the desktop app and the web app.
+The extension's code runs in a Web Worker inside a hidden sandboxed frame. It returns an HTML string. The app cleans the HTML, then draws it in a visible sandboxed frame that takes the person's theme, accent, font, density and text size (and their custom CSS when "Apply custom CSS to extension views and widgets" is on). The frame cannot load anything from the network, so images, styles, scripts and links are removed. Widgets and tabs work the same in the desktop app and the web app.
 
 - **Widget:** added from the widget tray (the "Widgets" button in the header row) to any pane. It shows the open note when the extension has `read:notes`, and the open route when it has `read:workspace`. It cannot use forms or inputs.
 - **Tab:** a sidebar entry under the heading "Extensions", with an icon from a fixed set. A tab that a collection's `listing` names is reached from its tab on the [Collections screen](collections.md) instead, and has a sidebar entry only once the person shows it. Its route is `ext/<extension>/<path>` for the extension's main view (the one named after the extension, else its only view), such as `ext/recipes`, and `ext/<extension>/<view>/<path>` for any other view, such as `ext/goals/time`. An old address that repeats the main view, such as `ext/recipes/recipes`, still opens it and changes to the short form, in the address bar and in saved tabs and sidebar order. The tab fills its pane's width at the page inset. It can use forms, tables and inputs.
@@ -125,7 +125,7 @@ The person is left on the tab with the last page drawn, or on the error.
 
 **Notifications and webhooks.** None.
 
-**Preferences.** The theme, accent, font and density apply inside frames. "Apply custom CSS to extension views and widgets" adds the person's custom CSS.
+**Preferences.** The theme, accent, font, density and text size apply inside frames. "Apply custom CSS to extension views and widgets" adds the person's custom CSS.
 
 ## Edge cases
 

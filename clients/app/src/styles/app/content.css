@@ -32,7 +32,7 @@
 .task, .page-row { transition: background-color var(--t-state) var(--ease-out); }
 /* Rows the arrow keys move between; see ROW in keys.ts. */
 :is(.task, .project-row, .routine-row, .page-row, [data-row]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.task .time { width: 58px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.task .time { width: calc(58px * var(--text-scale)); font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .task .check-btn { flex-shrink: 0; }
 .task .body { flex: 1; min-width: 0; }
 /* A task's title is the button that opens it; the row's click handler does the opening. */

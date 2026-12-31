@@ -5,6 +5,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { instant, wallClock } from "../zone";
 import type { More, Placed, Timed } from "../calendar";
+import { textScale } from "../text_size";
 import { blockStyle, fitLanes, lanesThatFit, MORE_STRIP, visibleHours } from "../calendar_grid";
 import type { PastRow } from "../today_timeline";
 import { clock, openEvent, workWindow } from "./today_timeline";
@@ -31,7 +32,7 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
   const tz = () => store().pref("timezone") || undefined;
   const at = (ms: number) => clock(ms, store().timeFormat, tz());
   const coarse = useMedia(COARSE);
-  const least = () => (coarse() ? TOUCH_ROW : ROW);
+  const least = () => (coarse() ? TOUCH_ROW : ROW * textScale());
   // The time column and the track beside it, as `.tl` has them.
   const aside = () => (store().timeFormat === "12h" ? 64 : 44) + 20;
   const empty = () => !props.loading && !props.rows.length;

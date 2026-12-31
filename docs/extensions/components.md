@@ -34,7 +34,7 @@ into a plain string.
 ## Classes
 
 Markup that is not made by a builder uses these classes, which follow
-the person's theme, font and density. `spec.json` lists the same
+the person's theme, font, density and text size. `spec.json` lists the same
 classes. A test fails when a community extension uses a class that is
 neither listed here nor its own (see [ui.style](#uistyle)).
 

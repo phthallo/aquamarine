@@ -9,6 +9,7 @@ import type { BrowserTask } from "../types";
 import { sitesDone } from "../browser_task";
 import { fmtMinutes, fmtRelative, fmtTime, noteTitle } from "../format";
 import { plainText } from "../markdown";
+import { textScale } from "../text_size";
 import { shownSummary } from "../ai_session";
 import { changeText } from "../done_words";
 import { asSentence, changes, runResult, type RunResult } from "../run_result";
@@ -256,7 +257,11 @@ export function WorkingWidget(props: WidgetProps) {
     setRow((last) => Math.max(list === before ? last : 0, ...drawn));
     return list;
   }, "");
-  const px = (name: string) => parseFloat(getComputedStyle(root()!).getPropertyValue(name)) || 0;
+  // A height that follows the text size reads "calc(30px * 1.3)".
+  const px = (name: string) => {
+    const [, scaled, value] = /^\s*(calc\()?([\d.]+)/.exec(getComputedStyle(root()!).getPropertyValue(name)) ?? [];
+    return (Number(value) || 0) * (scaled ? textScale() : 1);
+  };
   // The heading line and "+N more" are each as tall as a small button.
   const line = () => px("--btn-h-sm");
   const endedRow = (item: FinishedItem) => px(outcomeOf(item).detail ? "--uc-ended-two" : "--uc-ended-one");
@@ -264,7 +269,7 @@ export function WorkingWidget(props: WidgetProps) {
   const asks = () => {
     const { items, asks } = all();
     if (!box().height) return asks.slice(0, 3);
-    let room = box().height - PAD - (items.length ? (row() || ROW) + GAP : 0);
+    let room = box().height - PAD - (items.length ? (row() || ROW * textScale()) + GAP : 0);
     const cut = asks.findIndex((item) => (room -= endedRow(item)) < 0);
     return cut < 0 ? asks : asks.slice(0, Math.max(1, cut));
   };
@@ -272,7 +277,7 @@ export function WorkingWidget(props: WidgetProps) {
   const shown = () => {
     const { count, items, finished } = all();
     if (!box().height) return items.slice(0, 2);
-    const rows = (room: number) => Math.max(1, Math.floor((room + GAP) / ((row() || ROW) + GAP)));
+    const rows = (room: number) => Math.max(1, Math.floor((room + GAP) / ((row() || ROW * textScale()) + GAP)));
     const waiting = asks().reduce((sum, item) => sum + endedRow(item), 0);
     const room = box().height - PAD - (waiting && waiting + GAP) - (finished.length && box().height >= TALL ? GAP + line() + endedRow(finished[0]!) : 0);
     const fit = rows(room);

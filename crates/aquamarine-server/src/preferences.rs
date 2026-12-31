@@ -43,6 +43,7 @@ const MEMBER_KEYS: &[&str] = &[
     "accent",
     "font",
     "density",
+    "text_size",
     "panels",
     "tabs",
     "start_page",
@@ -223,12 +224,13 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 70] {
+fn defaults() -> [(&'static str, Value); 71] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
         ("font", json!("sans")),
         ("density", json!("comfortable")),
+        ("text_size", json!("default")),
         ("panels", json!("rounded")),
         ("tabs", json!("text")),
         ("start_page", json!("today")),
@@ -529,7 +531,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     let mut add = |key: &str, message: &str| {
         errors.push(format!("{} {message}", humanize(key)));
     };
-    let inclusions: [(&str, &[&str]); 17] = [
+    let inclusions: [(&str, &[&str]); 18] = [
         ("event_reminder", EVENT_REMINDER),
         ("task_owner", &["mine", "everyone"]),
         ("ai_after_outside_send", SEND_RULES),
@@ -543,6 +545,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ),
         ("font", &["sans", "serif", "mono"]),
         ("density", &["comfortable", "compact"]),
+        ("text_size", &["default", "large", "larger"]),
         ("panels", &["flush", "rounded"]),
         ("tabs", &["text", "tiles"]),
         (
@@ -767,7 +770,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 70);
+        assert_eq!(prefs.len(), 71);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

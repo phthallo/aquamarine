@@ -19,7 +19,7 @@ export function reuse<T>(before: T[] | undefined, next: T[]): T[] {
 }
 
 export const HOUR_HEIGHT = 48;
-const MIN_BLOCK_HEIGHT = 18;
+export const MIN_BLOCK_HEIGHT = 18;
 // What holds its lane by its real time still holds it for the shortest event
 // that a drag makes.
 const LEAST_MS = 15 * 60000;

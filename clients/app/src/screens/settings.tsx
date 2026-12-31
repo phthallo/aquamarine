@@ -603,6 +603,7 @@ function SectionBody(props: { store: Store; extension?: string | undefined; run?
         <div class="group">
           <PrefRow store={props.store} name="font" />
           <PrefRow store={props.store} name="density" />
+          <PrefRow store={props.store} name="text_size" />
           <Show when={!touchPhone()}>
             <PrefRow store={props.store} name="panels" />
           </Show>

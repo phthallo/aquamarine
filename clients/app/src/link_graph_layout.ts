@@ -4,6 +4,7 @@
 // tests can run it without a browser.
 
 import { cutLabel } from "./format";
+import { textScale } from "./text_size";
 
 export type NodeKind = "note" | "missing" | "task" | "event" | "record" | "tag" | "daily" | "more";
 // "out" holds what the centre links, "in" what links the centre.
@@ -241,7 +242,7 @@ export function fitView(nodes: readonly { x: number; y: number; r: number }[], w
     left = Math.min(left, n.x - n.r - 30);
     right = Math.max(right, n.x + n.r + 30);
     top = Math.min(top, n.y - n.r);
-    bottom = Math.max(bottom, n.y + n.r + LABEL_HEIGHT + 4);
+    bottom = Math.max(bottom, n.y + n.r + LABEL_HEIGHT * textScale() + 4);
   }
   const k = clampZoom(Math.min((width - 2 * pad) / (right - left), (height - 2 * pad) / (bottom - top), FIT_ZOOM));
   return { k, tx: width / 2 - ((left + right) / 2) * k, ty: height / 2 - ((top + bottom) / 2) * k };
@@ -303,12 +304,13 @@ export function placeLabels(candidates: readonly LabelCandidate[], opts: { zoom:
   const placed: PlacedLabel[] = [];
   for (const c of pool) {
     const text = cutLabel(c.text, c.forced ? FORCED_CHARS : LABEL_CHARS);
-    const width = opts.measure(text) + 2;
+    const width = opts.measure(text) * textScale() + 2;
     let x = c.x;
     if (c.forced) x = Math.min(Math.max(x, width / 2), Math.max(width / 2, opts.width - width / 2));
-    const tops = [c.y + c.r + 2, c.y - c.r - 2 - LABEL_HEIGHT];
+    const height = LABEL_HEIGHT * textScale();
+    const tops = [c.y + c.r + 2, c.y - c.r - 2 - height];
     if (c.above) tops.reverse();
-    const boxes = tops.map((top) => ({ id: c.id, text, x, left: x - width / 2, right: x + width / 2, top, bottom: top + LABEL_HEIGHT }));
+    const boxes = tops.map((top) => ({ id: c.id, text, x, left: x - width / 2, right: x + width / 2, top, bottom: top + height }));
     const free = boxes.find((b) =>
       b.left >= 0 && b.right <= opts.width && b.top >= 0 && b.bottom <= opts.height
       && !placed.some((p) => hits(p, b))

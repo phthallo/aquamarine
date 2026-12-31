@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMo
 import { Folder, Lock } from "lucide-solid";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
+import { textScale } from "../text_size";
 import type { Store } from "../store";
 import type { Page } from "../types";
 import { isNoteOrCanvas } from "../page_kind";
@@ -72,13 +73,14 @@ function galleryLevel(tree: Map<string, Page[]>, folderId: string | null) {
 
 // How many columns and rows fit in the space the gallery has.
 function galleryLayout(width: number, height: number, folderCount: number) {
-  const cols = Math.max(1, Math.floor((width + GAP) / (CARD_MIN_WIDTH + GAP)));
-  const folderCols = Math.max(1, Math.floor((width + GAP) / (FOLDER_MIN_WIDTH + GAP)));
-  const folderBlock = folderCount ? Math.ceil(folderCount / folderCols) * (FOLDER_HEIGHT + GAP) : 0;
-  const space = height - BAR_HEIGHT;
+  const scale = textScale(), cardMin = CARD_MIN_HEIGHT * scale;
+  const cols = Math.max(1, Math.floor((width + GAP) / (CARD_MIN_WIDTH * scale + GAP)));
+  const folderCols = Math.max(1, Math.floor((width + GAP) / (FOLDER_MIN_WIDTH * scale + GAP)));
+  const folderBlock = folderCount ? Math.ceil(folderCount / folderCols) * (FOLDER_HEIGHT * scale + GAP) : 0;
+  const space = height - BAR_HEIGHT * scale;
   const fit = (room: number) => {
-    const rows = Math.max(0, Math.floor((room + GAP) / (CARD_MIN_HEIGHT + GAP)));
-    return { rows, height: rows ? Math.max(CARD_MIN_HEIGHT, Math.floor((room - GAP * (rows - 1)) / rows)) : CARD_MIN_HEIGHT };
+    const rows = Math.max(0, Math.floor((room + GAP) / (cardMin + GAP)));
+    return { rows, height: rows ? Math.max(cardMin, Math.floor((room - GAP * (rows - 1)) / rows)) : cardMin };
   };
   const rest = fit(space);
   rest.rows = Math.max(1, rest.rows);
@@ -224,7 +226,7 @@ export function NoteGallery(props: { store: Store; folderId: string | null }) {
     <div ref={el} class="note-gallery" classList={{ paged: paged() }} onKeyDown={onKeyDown}>
       <Show when={count() || level().folders.length} fallback={<EmptyState size="line" title={props.folderId ? "No notes in this folder" : "No notes yet"} />}>
         <Show when={level().folders.length && (!paged() || page() === 0)}>
-          <div class="note-folders" style={grid(layout().folderCols, FOLDER_HEIGHT)}>
+          <div class="note-folders" style={grid(layout().folderCols, FOLDER_HEIGHT * textScale())}>
             <For each={level().folders}>{(f) => {
               const n = () => (store().pageTree.get(f.id) || []).length;
               return (
@@ -238,7 +240,7 @@ export function NoteGallery(props: { store: Store; folderId: string | null }) {
           </div>
         </Show>
         <Show when={shownIds().length}>
-          <div class="note-cards" style={grid(layout().cols, !paged() ? CARD_HEIGHT : page() === 0 ? layout().firstCardHeight : layout().cardHeight)}>
+          <div class="note-cards" style={grid(layout().cols, !paged() ? CARD_HEIGHT * textScale() : page() === 0 ? layout().firstCardHeight : layout().cardHeight)}>
             <For each={shownIds()}>{(id) => <NoteCard store={props.store} id={id} group={groups().get(id) ?? null} tagged={tagged()} seen={seen} />}</For>
           </div>
         </Show>

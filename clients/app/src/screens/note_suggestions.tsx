@@ -7,6 +7,7 @@ import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
+import { textScale } from "../text_size";
 import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../link_search";
@@ -1206,7 +1207,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const right = pane.getBoundingClientRect().left + pane.clientLeft + pane.clientWidth;
     setGeom({ left, free: Math.floor(right - box.left - left) });
     let last = -Infinity;
-    const gap = mode() === "rows" ? ROW_HEIGHT + 4 : 12;
+    const gap = mode() === "rows" ? ROW_HEIGHT * textScale() + 4 : 12;
     placeLines(box);
     const marks = dotsOf(latest, box.top);
     setDots(marks);
@@ -1336,7 +1337,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const d = hotDot();
     const host = hostEl();
     if (!d || !host || open()) return null;
-    if (mode() === "rows") return { labels: d.labels, top: d.y - PREVIEW_LINE / 2, left: geom().left + DOCK_LEFT, width: Math.min(DOCK_WIDTH, geom().free - DOCK_LEFT - DOCK_EDGE), below: false };
+    if (mode() === "rows") return { labels: d.labels, top: d.y - PREVIEW_LINE * textScale() / 2, left: geom().left + DOCK_LEFT, width: Math.min(DOCK_WIDTH, geom().free - DOCK_LEFT - DOCK_EDGE), below: false };
     const top = host.getBoundingClientRect().top;
     const ends = d.blocks.flatMap((b) => { const at = edit.anchor(b.from + b.text.length); return at ? [at.bottom - top] : []; });
     return { labels: d.labels, top: Math.max(d.y, ...ends) + 4, left: 0, width: geom().left, below: true };

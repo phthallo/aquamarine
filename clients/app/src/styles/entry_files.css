@@ -17,7 +17,7 @@
 .entry-file > .icon-btn { flex: none; color: var(--ink-3); }
 .entry-file-actions { display: flex; gap: 12px; }
 /* Not going up: the icon, the name and the size on one line. */
-.entry-file:is([data-state="stored"], [data-state="missing"]) { gap: 0 6px; line-height: 21px; }
+.entry-file:is([data-state="stored"], [data-state="missing"]) { gap: 0 6px; line-height: calc(21px * var(--text-scale)); }
 .entry-file:is([data-state="stored"], [data-state="missing"]) > .entry-file-text { display: flex; align-items: baseline; gap: 8px; line-height: inherit; }
 .entry-file:is([data-state="stored"], [data-state="missing"]) .entry-file-note { flex: none; }
 @media (pointer: coarse) { .entry-file { min-height: 44px; } }

@@ -5,6 +5,7 @@ import { fetchActivity, type Receipt } from "../activity";
 import { countLabel, needsCount, setCardToShow, setTodayTab, waitingCards } from "../needs";
 import { needRows } from "../needs_rows";
 import { rowsThatFit, useBox } from "~/ui/responsive";
+import { textScale } from "../text_size";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { ReceiptLine } from "./receipts";
 import { OpenButton, type WidgetProps } from "./widgets";
@@ -20,7 +21,7 @@ export function ActivityWidget(props: WidgetProps) {
   const [root, setRoot] = createSignal<HTMLDivElement>();
   const box = useBox(root);
   const [page, { mutate }] = createResource(() => store().generation, () => fetchActivity(props.store.api, { limit: 20 }).then((p) => p.receipts));
-  const shown = () => (page() ?? []).slice(0, rowsThatFit(box().height - PAD, ROW, 6));
+  const shown = () => (page() ?? []).slice(0, rowsThatFit(box().height - PAD, ROW * textScale(), 6));
   const replace = (next: Receipt) => mutate((all) => all?.map((r) => (r.id === next.id ? next : r)));
   return (
     <WidgetBody class="activity-widget" ref={setRoot}>
@@ -50,7 +51,7 @@ export function NeedsWidget(props: WidgetProps) {
   const box = useBox(root);
   // 46 px is the body's padding and the count above the lines. Of these, those
   // that fit whole show, as one with a project is higher.
-  const shown = () => rowsThatFit(box().height - 46, ROW, 4);
+  const shown = () => rowsThatFit(box().height - 46 * textScale(), ROW * textScale(), 4);
   let list: HTMLUListElement | undefined;
   createEffect(() => {
     lines();

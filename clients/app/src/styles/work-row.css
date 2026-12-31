@@ -11,8 +11,8 @@
   --uc-work-inset: 8px;
   /* A finished row's height with one line and with two. The widget counts the
      rows that fit by these, so no line wraps. */
-  --uc-ended-one: 32px;
-  --uc-ended-two: 50px;
+  --uc-ended-one: calc(32px * var(--text-scale));
+  --uc-ended-two: calc(50px * var(--text-scale));
 }
 .working-widget, .working-sheet .uc-sheet-body { container-type: inline-size; }
 .uc-work-list, .uc-work-ended-list { list-style: none; margin: 0; padding: 0; }
@@ -113,7 +113,7 @@
 }
 
 @media (pointer: coarse) {
-  .working-widget, .working-sheet { --uc-ended-one: 44px; --uc-ended-two: 52px; }
+  .working-widget, .working-sheet { --uc-ended-one: 44px; --uc-ended-two: calc(52px * var(--text-scale)); }
   .uc-work { grid-template-rows: minmax(44px, auto); }
   /* The whole row opens the record, except for its other buttons. */
   .uc-work-title.uc-work-open::after { content: ""; position: absolute; inset: 0; }
@@ -122,7 +122,7 @@
 
 /* E-ink: black icons, and taller rows for a finger. */
 :root[data-eink="on"] .uc-work-icon { color: var(--ink); }
-:root[data-eink="on"] :is(.working-widget, .working-sheet) { --uc-ended-one: 56px; --uc-ended-two: 56px; }
+:root[data-eink="on"] :is(.working-widget, .working-sheet) { --uc-ended-one: 56px; --uc-ended-two: calc(56px * var(--text-scale)); }
 
 /* The smallest tiles, where a name beside the result would keep only a word:
    the result goes under the name, in place of the change. Stop is beside both

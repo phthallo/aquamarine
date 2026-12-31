@@ -23,6 +23,7 @@
         "accent": "blue",
         "font": "sans",
         "density": "comfortable",
+        "text_size": "default",
         "panels": "rounded",
         "tabs": "text",
         "start_page": "today",
