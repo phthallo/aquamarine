@@ -71,8 +71,8 @@ export function taskTimes(store: Store, task: Partial<Task>, first: Pick<TimeRow
         if (task.id) return store.changeTime(store.serverId(task.id), r.id || store.serverId(task.id), { starts_at: fromInput(at, store.timezone).toISOString(), minutes: Number(r.minutes()) || null, done: r.done() }, true);
       });
     },
-    // Whether every time is ticked, which finishes the task.
-    finished: () => shown().length > 1 && shown().every((r) => r.done()),
+    // Whether the last open time was ticked here, which finishes the task.
+    finished: () => shown().length > 1 && shown().every((r) => r.done()) && (firstDone() || shown().some((r) => r !== own && !(r.was && JSON.parse(r.was)[2]))),
     // Saves the times but the sheet's own fields, on the task `id`.
     async save(id: string) {
       for (const r of all()) {

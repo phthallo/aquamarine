@@ -64,6 +64,12 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
     const id = session()?.task_id;
     return (id && store().tasks.get(id)) || null;
   };
+  // The task with the time that is worked on: the last that has started, also
+  // once a later one is the next.
+  const worked = () => {
+    const t = task();
+    return t && (timesOf(t, tz()).filter((x) => t.other_times?.length && !isClosed(x) && x.scheduled_at && Date.parse(x.scheduled_at) <= now()).at(-1) ?? t);
+  };
   onMount(() => {
     if (props.id && !props.store.focusSessions.has(props.id)) attempt(() => props.store.loadFocusSession(props.id!));
   });
@@ -115,9 +121,9 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
       const next = isClosed(sub) ? await props.store.reopenTask(sub.id) : await props.store.completeTask(sub.id);
       const list = subtasks().map((x) => (x.id === sub.id ? withCompletion(x, next) : x));
       setSubtasks(list);
-      // Checking off the last subtask completes the task.
-      const s = session();
-      if (s && !s.ended_at && next.status === "done" && list.every(isClosed)) await props.store.finishFocus(s.id, "finished", "done");
+      // Checking off the last subtask completes the task, unless it is planned again later.
+      const s = session(), t = worked();
+      if (s && !s.ended_at && !(t && laterTime(t)) && next.status === "done" && list.every(isClosed)) await props.store.finishFocus(s.id, "finished", "done");
     });
   }
 
@@ -144,12 +150,13 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
   };
   const finish = (then?: FocusThen) => {
     const s = running();
-    const t = then && then !== "pause" ? task() : null;
+    const t = then && then !== "pause" ? worked() : null;
     // Only the time it was planned for is done while a later one remains.
     if (s && t && laterTime(t)) {
       act(async () => {
         const from = Date.parse(t.scheduled_at || "");
-        const minutes = Math.ceil((Date.now() - from) / 60000);
+        // As the server does for one time: a block that was over stays as it is.
+        const minutes = taskBlock(t) && taskBlock(t)!.end < Date.parse(s.started_at) ? 0 : Math.ceil((Date.now() - from) / 60000);
         await props.store.finishFocus(s.id, "finished");
         await finishTime(props.store, t, then === "done_now" && minutes > 0 && minutes <= 1440 ? minutes : undefined);
       });
@@ -180,7 +187,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
   const suggestions = createMemo(() => {
     const current = session()?.task_id;
     const t = now();
-    const open = store().openTasks.filter((x) => x.id !== current && !x.parent_id).flatMap((x) => timesOf(x)).filter((x) => !isClosed(x));
+    const open = store().openTasks.filter((x) => x.id !== current && !x.parent_id).flatMap((x) => (x.scheduled_at ? timesOf(x) : x)).filter((x) => !isClosed(x));
     const blocks = open
       .map((x) => ({ task: x, block: taskBlock(x) }))
       .filter((x): x is { task: Task; block: { start: number; end: number } } => !!x.block && x.block.end > t && new Date(x.block.start).toDateString() === new Date(t).toDateString())
@@ -396,7 +403,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                 </Show>
                 <div class="footer">
                   <Show when={s().task_id} fallback={<Button size="sm" onClick={() => finish()} disabled={busy()}>Stop <kbd>E</kbd></Button>}>
-                    <Button size="sm" onClick={() => finish("done")} disabled={busy()}>{task() ? doneLabel(task()!, tz()) : "Done"} <kbd>E</kbd></Button>
+                    <Button size="sm" onClick={() => finish("done")} disabled={busy()}>{worked() ? doneLabel(worked()!, tz(), now()) : "Done"} <kbd>E</kbd></Button>
                   </Show>
                   <DropdownMenu open={extendOpen()} onOpenChange={setExtendOpen}>
                     <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })} disabled={busy() || s().planned_minutes >= MAX_MINUTES}>Extend <kbd>+</kbd></DropdownMenuTrigger>
@@ -412,7 +419,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                     <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}>Actions <kbd>/</kbd></DropdownMenuTrigger>
                     <DropdownMenuContent class="focus-actions">
                       <Show when={s().task_id}>
-                        <DropdownMenuItem onSelect={() => finish("done")}>{task() ? doneLabel(task()!, tz()) : "Done"}<DropdownMenuShortcut>E</DropdownMenuShortcut></DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => finish("done")}>{worked() ? doneLabel(worked()!, tz(), now()) : "Done"}<DropdownMenuShortcut>E</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => finish("done_now")}>Done now<DropdownMenuShortcut>{MOD}E</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => finish("pause")}>Pause<DropdownMenuShortcut>Space</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuSeparator />

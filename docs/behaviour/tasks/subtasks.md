@@ -44,7 +44,7 @@ Adding is a single step. For an existing task, the subtask is created on this de
 - **Title field** (label "Subtask title"). Each subtask's title in the task editor is a text field. Editing it and pressing Enter or leaving the field saves the new title as one queued write (a PATCH of the subtask's title). An empty title is not saved and the old title comes back. Focus has no rename.
 - **"x" button** (label "Remove <title>") asks `Delete “<title>”?` with "Delete" and a cancel button, then removes the subtask.
 - **Pending lines** (new task only) can be removed with their "x" and have no check box that works. Their titles are not editable until the task is saved.
-- **Focus.** Clicking a row or its check button completes or reopens the subtask. Checking off the last open subtask finishes the focus session as done and completes the task ([complete, pause and reopen](complete-pause-and-reopen.md)). Focus has no remove.
+- **Focus.** Clicking a row or its check button completes or reopens the subtask. Checking off the last open subtask finishes the focus session as done and completes the task ([complete, pause and reopen](complete-pause-and-reopen.md)), unless another of its [times](task-editor.md#several-times) is ahead. Focus has no remove.
 
 ### Finishing
 

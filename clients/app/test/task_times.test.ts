@@ -67,6 +67,16 @@ describe("a task with several times", () => {
     ]);
   });
 
+  it("gives a new start to a new time, not to a ticked one that has the task's own id", async () => {
+    const { store, sent, starts } = await withTask({ scheduled_at: null, status: "inbox", other_times: [other("essay", fri, true)] });
+    await updateWithUndo(store, store.tasks.get("essay")!, { scheduled_at: sun }, "Moved");
+    expect(starts()).toEqual([[fri, true], [sun, false]]);
+    await store.flush();
+    expect(sent[0].slice(0, 2)).toEqual(["POST", "/tasks/essay/times"]);
+    await undoLast();
+    expect(starts()).toEqual([[fri, true]]);
+  });
+
   it("makes a deleted task again with all its times", async () => {
     const { store } = await withTask({ other_times: [other("t2", sat, true), other("t3", sun)] });
     const made = await store.remakeTask(store.tasks.get("essay")!);

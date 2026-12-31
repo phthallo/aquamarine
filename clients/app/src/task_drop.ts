@@ -5,6 +5,8 @@ import type { Task } from "./types";
 import { todayOf } from "./needs";
 import { isClosed } from "./task_status";
 import { saveWithUndo } from "./notify";
+import type { Payload } from "./dnd";
+import { timeId, timesOf } from "./task_times";
 import { moveToDay } from "./views/task_day";
 
 export type TaskDestination =
@@ -20,7 +22,13 @@ export function routeDestination(route: string, store: Store): TaskDestination |
   return null;
 }
 
-// `task`: with the time that was dragged, when it has several.
+// The dragged task, with the time of its block or row when it has several.
+export function draggedTask(store: Store, p: Payload) {
+  const task = p.type === "task" && p.task_id ? store.tasks.get(p.task_id) : undefined;
+  return (task && p.type === "task" && p.time_id && timesOf(task, store.timezone).find((t) => timeId(t) === p.time_id)) || task;
+}
+
+// `task`: as `draggedTask` answers it.
 export async function moveTask(store: Store, id: string, to: TaskDestination, task = store.tasks.get(id)) {
   if (!task || isClosed(task)) return;
   const patch = dropPatch(task, to, store.timezone);

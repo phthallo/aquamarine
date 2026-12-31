@@ -394,7 +394,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Removes a task's scheduled time. Of a task with several times, that is the next one, or the one that `time_id` names; the others stay."
+          "description": "Removes a task's scheduled time. Of a task with several times, that is the next one, or the one that `time_id` names; the others stay. Without `time_id`, the next of them takes its place after 5 minutes."
         },
         {
           "verbs": [
@@ -415,7 +415,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Changes `starts_at`, `minutes` or `done` of one time, or removes it. `done` on the last time that is not done completes the task. A `PATCH` of the task changes the next time, or the one that `time_id` in its body names."
+          "description": "Changes `starts_at`, `minutes` or `done` of one time, or removes it. `done` never completes the task, also on its last time: `POST /tasks/:id/complete` does. A `PATCH` of the task changes the next time, or the one that `time_id` in its body names."
         },
         {
           "verbs": [

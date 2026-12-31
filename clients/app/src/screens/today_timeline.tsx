@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import { MOVED_MS, moveToDay, SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
-import { dayAt, doneLabel, laterTime, timeEdits, timesOf } from "../task_times";
+import { dayAt, doneLabel, laterTime, timeEdits, timeId, timesOf } from "../task_times";
 import { ArrowLeft, ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -632,10 +632,10 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   });
 
   const skip = (id: string) => { props.later.skip(id); if (picked() === id) setPicked(null); };
-  // To the Now row's end. A missed task's is over, so startFocus takes its length.
+  // To the Now row's end. A missed task's is over, so it runs for the row's length.
   async function focus(row: { task: Task; at: number; minutes: number }) {
     const left = Math.ceil((row.at - Date.now()) / 60_000 + row.minutes);
-    if (await attempt(() => props.store.startFocus(row.task.id, left > 0 ? left : undefined))) props.nav.go("focus");
+    if (await attempt(() => props.store.startFocus(row.task.id, left > 0 ? left : row.minutes))) props.nav.go("focus");
   }
   const tf = () => store().timeFormat;
   const left = () => timeline().left;
@@ -713,7 +713,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               return (
               <li class="tl-row now" data-band={bandOf().get(row)} data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}<small>to {clock(end(), tf(), tz())}</small></time><i />
                 <div class="tl-now" role="group" aria-label={label()}>
-                  <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id , time_id: r().task.time_id }), () => r().task.title)}>{r().task.title}</button>
+                  <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id, time_id: timeId(r().task) }), () => r().task.title)}>{r().task.title}</button>
                   <Show when={r().task.project_id ? store().project(r().task.project_id) : null}>{(p) => <span class="tl-project">{p().name}</span>}</Show>
                   <span class="tl-ends" data-wide={missed() || then() ? "" : undefined}>{missed() ? label() : `Until ${clock(end(), tf(), tz())}`}{then()}</span>
                   <WithReply store={props.store} task={props.hidden || props.at != null ? undefined : r().task} before={about()} typing={(on) => { typing = on; if (!on) setNow(Date.now()); }} after={<>
@@ -812,7 +812,7 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: strin
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
         <li class="tl-row planned" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time>
           <Show when={props.check} fallback={<i />}><CheckButton done={false} label={r().task.title} onCheck={() => done(props.store, r().task)} /></Show>
-          <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id , time_id: r().task.time_id }), () => r().task.title)}>{r().task.title}</button>
+          <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id, time_id: timeId(r().task) }), () => r().task.title)}>{r().task.title}</button>
           <small>{lengthAndBlockers(store(), r().task, r().minutes)}</small>
           <SourceLine store={props.store} source={r().task.source} open />
           <DraftNotice store={props.store} id={r().task.id} /></li>

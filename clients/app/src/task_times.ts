@@ -22,7 +22,7 @@ export const timeEdits = () => import("./task_time_edits");
 export const timeId = (t: Task) => t.time_id ?? t.id;
 export const plus = (iso: string, minutes: number) => new Date(Date.parse(iso) + minutes * 60_000).toISOString();
 export const byStart = (a: TaskTime, b: TaskTime) => Date.parse(a.starts_at) - Date.parse(b.starts_at);
-export const dayAt = (iso: string, zone?: string) => dayOf(new Date(iso), zone);
+export const dayAt = (at: string | number, zone?: string) => dayOf(new Date(at), zone);
 
 export function times(t: Task): TaskTime[] {
   const others = t.other_times ?? [];
@@ -51,7 +51,7 @@ export function timesOf(t: Task, zone?: string): Task[] {
 export const laterTime = (t: Task, now = Date.now()) => t.other_times?.find((x) => !x.done && Date.parse(x.ends_at) > now);
 
 // What Done on the time in `scheduled_at` does: all of the task, or that time.
-export function doneLabel(t: Task, zone?: string) {
-  const later = laterTime(t);
-  return !later ? "Done" : `Done for ${dayAt(later.starts_at, zone) === dayAt(t.scheduled_at!, zone) ? "now" : "today"}`;
+export function doneLabel(t: Task, zone?: string, now = Date.now()) {
+  const later = laterTime(t, now);
+  return later ? `Done for ${dayAt(later.starts_at, zone) === dayAt(now, zone) ? "now" : "today"}` : "Done";
 }

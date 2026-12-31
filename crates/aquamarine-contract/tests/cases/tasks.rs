@@ -29,6 +29,7 @@ pub const CASES: &[Case] = &[
     case("tasks/several-times", several_times),
     case("tasks/several-times-old-clients", times_old_clients),
     case("tasks/several-times-move-on", times_move_on),
+    case("tasks/several-times-reminders", times_reminders),
     case("tasks/reorder", reorder),
     case("tasks/autoplan", autoplan),
     case("tasks/autoplan-preview", autoplan_preview),
@@ -1070,10 +1071,18 @@ fn several_times(env: &Env) -> Outcome {
     }
     ws.post(&format!("/tasks/{id}/reopen"), json!({}))?.ok()?;
     has(&ws, &id, &[(2, " done"), (3, " next"), (5, "")])?;
-    // The last unticked time finishes the task.
+    // Each moved onto the start of the one after it, as when all move a day.
+    ws.patch(
+        &time(1),
+        json!({ "starts_at": format!("{}T09:00:00Z", on_day(5)) }),
+    )?
+    .ok()?;
+    has(&ws, &id, &[(2, " done"), (5, ""), (5, " next")])?;
+    // A tick on the last open time leaves the task to the person.
     ws.patch(&time(2), json!({ "done": true }))?.ok()?;
     ws.patch(&time(1), json!({ "done": true }))?
-        .same("/status", json!("done"))?;
+        .same("/status", json!("inbox"))?;
+    has(&ws, &id, &[(2, " done"), (5, " done"), (5, " done")])?;
     // One time for a task that repeats.
     let daily = ws.create("/tasks", json!({ "title": "Water", "recurrence": "daily", "scheduled_at": format!("{}T09:00:00Z", today()) }))?;
     ws.post(
@@ -1161,8 +1170,66 @@ fn times_move_on(env: &Env) -> Outcome {
         .bind(&id),
     )?;
     has(&ws, &id, &[(-2, " next"), (3, "")])?;
+    let run = || super::run_job(env, "RemindersDueJob", json!({}));
+    // The time that a focus session runs on stays, also over an edit.
+    let focus = ws.create("/focus_sessions", json!({ "task_id": id }))?;
+    ws.patch(&format!("/tasks/{id}"), json!({ "title": "Essay" }))?
+        .ok()?;
+    run()?;
+    has(&ws, &id, &[(-2, " next"), (3, "")])?;
+    ws.post(&format!("/focus_sessions/{focus}/finish"), json!({}))?
+        .ok()?;
+    run()?;
+    has(&ws, &id, &[(-2, ""), (3, " next")])?;
+    // An older app clears the time, and the one after it is still planned.
+    let (id, _) = timed(&ws, &[1, 3])?;
+    ws.patch(&format!("/tasks/{id}"), json!({ "scheduled_at": null }))?
+        .ok()?;
+    run()?;
+    has(&ws, &id, &[(3, "")])?;
+    env.exec(
+        sqlx::query(
+            "UPDATE tasks SET updated_at = updated_at - interval '6 minutes' WHERE id = $1::uuid",
+        )
+        .bind(&id),
+    )?;
+    run()?;
+    has(&ws, &id, &[(3, " next")])?;
+    // A start that Postgres can't read would stop every workspace's times.
+    ws.post(
+        &format!("/tasks/{id}/times"),
+        json!({ "starts_at": "0000-06-01T09:00:00Z" }),
+    )?
+    .refused(422, "Scheduled at is not a time")
+}
+
+/// A time that is ticked and unticked isn't reminded of twice.
+fn times_reminders(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "Essay", "scheduled_at": at(10), "reminder_minutes": 30 }),
+    )?;
+    ws.post(
+        &format!("/tasks/{id}/times"),
+        json!({ "starts_at": at(3000) }),
+    )?
+    .ok()?;
+    let listed = || super::notifications::listed(&ws, "task_reminder").map(|list| list.len());
     super::run_job(env, "RemindersDueJob", json!({}))?;
-    has(&ws, &id, &[(-2, ""), (3, " next")])
+    if listed()? != 1 {
+        return Err("no reminder of the next time".into());
+    }
+    for done in [true, false] {
+        ws.patch(&format!("/tasks/{id}/times/{id}"), json!({ "done": done }))?
+            .ok()?;
+        super::run_job(env, "RemindersDueJob", json!({}))?;
+        if listed()? != 0 {
+            return Err(format!("reminded again, done {done}"));
+        }
+    }
+    Ok(())
 }
 
 fn reorder(env: &Env) -> Outcome {

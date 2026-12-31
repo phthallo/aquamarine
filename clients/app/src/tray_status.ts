@@ -33,7 +33,7 @@ export const nextEvents = (now: number, events: CalendarEvent[], endOfDay: numbe
 // later today, such as "Standup in 25m" or "Review at 15:00". Empty when
 // nothing is left.
 export function trayStatus(now: number, events: CalendarEvent[], tasks: Iterable<Task>, clock: (iso: string) => string, endOfDay: number): string {
-  const open = [...tasks].filter((t) => !isClosed(t) && !t.parent_id).flatMap((t) => timesOf(t)).filter((t) => !isClosed(t)).map((t) => timed(t.title, t.scheduled_at));
+  const open = [...tasks].filter((t) => !t.parent_id).flatMap((t) => timesOf(t)).filter((t) => !isClosed(t)).map((t) => timed(t.title, t.scheduled_at));
   const [next] = soonest<Timed>([...timedEvents(events), ...open], now, endOfDay);
   if (!next) return "";
   const minutes = minutesUntil(next.at, now);

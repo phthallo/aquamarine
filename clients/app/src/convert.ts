@@ -63,6 +63,7 @@ type Notes = Omit<Converted, "made">;
 export function convert(from: Original, to: RecordKind, ctx: ConvertContext): Converted {
   const out: Notes = { dropped: [], warn: [] };
   if (from.kind === "event" && to === "event") return { made: { kind: "event", attrs: editableCopy(from, ctx, out) }, ...out };
+  if (from.kind === "task" && from.task.other_times?.length) out.dropped.push(to === "event" ? "Only the next time was kept" : "The times weren't kept");
   const fields = read(from, ctx, out);
   const made: Made = to === "task" ? { kind: "task", attrs: toTask(fields, out) }
     : to === "event" ? { kind: "event", attrs: toEvent(fields, ctx, out) }
@@ -94,7 +95,6 @@ function read(from: Original, ctx: ConvertContext, out: Notes): Fields {
     const t = from.task;
     const checklist = from.subtasks.map((s) => checkboxLine(s.title, isClosed(s))).join("\n");
     const start = t.scheduled_at ? new Date(t.scheduled_at) : null;
-    if (t.other_times?.length) out.dropped.push("Only the next time was kept");
     // Only tasks send reminders.
     if (t.reminder_minutes != null) out.dropped.push("The reminder wasn't kept");
     if (t.blocked_by?.length) out.dropped.push("What it was blocked by wasn't kept");

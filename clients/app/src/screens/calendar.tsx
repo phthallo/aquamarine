@@ -27,9 +27,9 @@ import { blockMinutes, isLocal, SWITCHED } from "../store";
 import { attempt, EditedSince, eventEditedSince, finishTask, notice, Refused, sameValue, undoNote, type Step } from "../notify";
 import { CheckButton } from "~/ui/check-button";
 import { isClosed, isWontDo } from "../task_status";
-import { moveTask } from "../task_drop";
+import { draggedTask, moveTask } from "../task_drop";
 import { finishTime, placeIn, reopenTime } from "../task_time_edits";
-import { timeId, timesOf } from "../task_times";
+import { timeId } from "../task_times";
 import { confirm, unsavedGuard } from "./confirm";
 import { choose } from "./choose";
 import { RepeatField } from "./repeat_field";
@@ -805,20 +805,14 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     window.addEventListener("pointercancel", finish);
     window.addEventListener("keydown", escape);
   };
-  // The time of a dragged block, of a task that has several.
-  const draggedTime = (p: Payload) => {
-    if (p.type !== "task" || !p.time_id) return undefined;
-    const task = props.store.tasks.get(p.task_id!);
-    return task && timesOf(task, zone()).find((t) => timeId(t) === p.time_id);
-  };
   // A task dropped on a column is scheduled at the quarter hour under the
   // pointer, keeping its length. Blocks dragged within the calendar move the
   // same way.
   const [dropAt, setDropAt] = createSignal<{ date: string; start: Date; minutes: number } | null>(null);
   const dropMinutes = (p: Payload) => {
     if (p.type === "event") return p.minutes;
-    const task = p.type === "task" && p.task_id ? props.store.tasks.get(p.task_id) : null;
-    return task ? blockMinutes(draggedTime(p) ?? task) : 30;
+    const task = draggedTask(props.store, p);
+    return task ? blockMinutes(task) : 30;
   };
   // Events from a connected calendar stay where that calendar put them,
   // unless changes here are sent to it. An extension's event follows its
@@ -876,7 +870,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           return;
         }
         if (p.type !== "task" || !p.task_id) return;
-        attempt(() => moveTask(props.store, p.task_id!, { kind: "slot", at }, draggedTime(p)));
+        attempt(() => moveTask(props.store, p.task_id!, { kind: "slot", at }, draggedTask(props.store, p)));
       },
       // The keyboard lands on the hours, each at its start.
       spots: () => {

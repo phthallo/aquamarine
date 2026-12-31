@@ -4,15 +4,15 @@
 use aquamarine_core::api::tasks::{Task, TaskTime};
 use axum::Json;
 use axum::extract::{Path, State};
-use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, NaiveDateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{
-    COLUMNS, Fields, Stored, TasksController, Ws, complete_task, find_for_update, lock_for_move,
-    one, refuse_blocked, reopen_by_hand, rows, save, tried,
+    COLUMNS, Fields, Stored, TasksController, Ws, find_for_update, lock_for_move, one,
+    reopen_by_hand, rows, save, tried,
 };
 use crate::auth::Ctx;
 use crate::changes::Changes;
@@ -23,6 +23,9 @@ use crate::{ApiError, AppState, time};
 /// The most times one task has, the next one included.
 pub(super) const LIMIT: usize = 50;
 pub(super) const REPEATS: &str = "A task that repeats has one time";
+/// How long a task keeps no next time after a client that knows of one cleared
+/// it. Until then the same request, sent again, clears no second one.
+const CLEARED: TimeDelta = TimeDelta::minutes(5);
 /// Whether a task has a time in `$2..=$3` beside its next one. Follows
 /// `scheduled_at BETWEEN $2 AND $3 `.
 pub(crate) const OR_OTHER_IN_RANGE: &str = "OR (other_times <> '[]' AND EXISTS (SELECT 1 FROM \
@@ -74,7 +77,7 @@ impl Stored {
         })
     }
 
-    fn take_next(&mut self) -> Option<Time> {
+    pub(crate) fn take_next(&mut self) -> Option<Time> {
         let next = self.next_time()?;
         self.f.scheduled_at = None;
         self.f.time_id = None;
@@ -121,16 +124,18 @@ impl Stored {
         self.f.other_times.sort_by_key(|t| (t.starts(), t.id));
     }
 
-    /// Before a save over `before`. A writer that knows of one time only can
-    /// send another time of the task as `scheduled_at`, as a full save or a
-    /// retry does: that changes nothing. When it clears `scheduled_at`, no
-    /// other time takes the place, so that its retry clears no second one.
+    /// Before a save over `before`. A writer that names no time can send
+    /// another time of the task as `scheduled_at`, as a full save or a retry
+    /// does: that changes nothing. When it clears `scheduled_at`, no other
+    /// time takes the place for [`CLEARED`].
     pub(super) fn keep_times(&mut self, before: &Fields) {
+        let named = self.names_time;
         let f = &mut self.f;
         if f.other_times.is_empty() {
             return;
         }
-        if f.scheduled_at != before.scheduled_at
+        if !named
+            && f.scheduled_at != before.scheduled_at
             && f.time_id == before.time_id
             && f.scheduled_at
                 .is_some_and(|at| f.other_times.iter().any(|t| t.starts() == at))
@@ -146,11 +151,20 @@ impl Stored {
         }
     }
 
+    /// Whether Postgres, which reads the other times as text, can read them.
+    pub(super) fn readable_times(&self) -> bool {
+        let years = 1..=9999;
+        let mut times = self.f.other_times.iter();
+        times.all(|t| years.contains(&t.starts().year()))
+    }
+
     /// Gives the task the times of `from`, which is merged into it: the next
     /// one too, unless it is already this task's or `from` has just that one.
-    pub(crate) fn merge_times(&mut self, from: &Stored) {
-        if from.f.other_times.is_empty() || self.f.recurrence.is_some() {
-            return;
+    /// Answers those that it can't take.
+    pub(crate) fn merge_times(&mut self, from: &Stored) -> Vec<NaiveDateTime> {
+        let mut left = Vec::new();
+        if from.f.other_times.is_empty() {
+            return left;
         }
         let taken = from
             .next_time()
@@ -159,10 +173,16 @@ impl Stored {
         for t in taken {
             let same = self.f.scheduled_at == Some(t.starts())
                 || self.f.other_times.iter().any(|o| o.starts() == t.starts());
-            if !same && self.f.other_times.len() + 1 < LIMIT {
+            if same {
+                continue;
+            }
+            if self.f.recurrence.is_none() && self.f.other_times.len() + 1 < LIMIT {
                 self.f.other_times.push(t);
+            } else {
+                left.push(t.starts());
             }
         }
+        left
     }
 
     /// Adds a time. One that the task has already, by its id, is left as is.
@@ -267,23 +287,38 @@ pub(crate) fn in_range(
     all
 }
 
+/// Whether a focus session on the task runs. Its next time then stays, also
+/// once it has ended: it is the one that the session's Done ticks, and the
+/// session can still make it longer.
+pub(super) async fn in_focus(conn: &mut PgConnection, task: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM focus_sessions WHERE task_id = $1 AND ended_at IS NULL)",
+    )
+    .bind(task)
+    .fetch_one(conn)
+    .await
+}
+
 /// Moves on the tasks whose next time has ended while another is ahead, once
-/// a minute. One in a running focus session waits: the session can still
-/// make that time longer.
+/// a minute, and those left without a next time for [`CLEARED`]. One in a
+/// running focus session waits ([`in_focus`]).
 pub(crate) async fn settle_due(pool: &PgPool) -> Result<(), Failure> {
     let now = time::now();
     let found: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
         "SELECT t.id, t.account_id, a.preferences FROM tasks t JOIN accounts a ON a.id = t.account_id \
-         WHERE t.other_times <> '[]' AND t.scheduled_at IS NOT NULL \
+         WHERE t.other_times <> '[]' AND (t.scheduled_at IS NOT NULL OR t.updated_at <= $2) \
          AND t.status NOT IN ('done', 'wont_do') \
          AND EXISTS (SELECT 1 FROM jsonb_array_elements(t.other_times) o \
            WHERE NOT (o->>'done')::boolean \
-           AND (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC' > $1 - interval '1 day' \
-           AND (t.scheduled_at <= $1 \
-             OR (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC' < t.scheduled_at)) \
+           AND CASE WHEN t.scheduled_at IS NULL \
+             THEN (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC' > $1 \
+             ELSE (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC' > $1 - interval '1 day' \
+             AND (t.scheduled_at <= $1 \
+               OR (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC' < t.scheduled_at) END) \
          AND NOT EXISTS (SELECT 1 FROM focus_sessions f WHERE f.task_id = t.id AND f.ended_at IS NULL)",
     )
     .bind(now)
+    .bind(now - CLEARED)
     .fetch_all(pool)
     .await?;
     for (id, account, preferences) in found {
@@ -313,6 +348,10 @@ async fn move_on(
     let Some(before) = rows(&row)?.pop() else {
         return Ok(());
     };
+    // Cleared since it was found.
+    if before.f.scheduled_at.is_none() && before.updated_at > now - CLEARED {
+        return Ok(());
+    }
     let mut task = before.clone();
     task.settle(&ws, now);
     if task.f == before.f {
@@ -380,9 +419,9 @@ async fn write(
     lock_for_move(&mut tx, &ws, task, None, done.is_some()).await?;
     let before = find_for_update(&mut tx, &ws, task).await?;
     let mut task = before.clone();
-    // What finishes or reopens the task as a whole comes after the times are
-    // saved, as its own save.
-    let (mut finishes, mut reopens) = (false, false);
+    task.names_time = true;
+    // Reopens the task as a whole once its times are saved, as its own save.
+    let mut reopens = false;
     match change {
         Change::Add => {
             let id = super::super::client_ids::requested(params)?.unwrap_or_else(Uuid::new_v4);
@@ -411,39 +450,28 @@ async fn write(
             } else {
                 task.change_other(id, starts, minutes);
             }
-            if done == Some(true) && !before.closed() {
-                let open = task.open_others().any(|t| t.id != id);
-                if is_next && open {
-                    let ticked = task.take_next().map(|t| Time { done: true, ..t });
-                    task.f.other_times.extend(ticked);
-                } else if !is_next {
-                    for t in task.f.other_times.iter_mut().filter(|t| t.id == id) {
-                        t.done = true;
-                    }
-                    finishes = task.f.scheduled_at.is_none() && !open;
-                } else {
-                    finishes = true;
-                }
-            } else if done == Some(false) {
+            // A tick never finishes the task: another device can have removed
+            // the later time for whose sake this one alone was ticked.
+            if is_next && done == Some(true) && !before.closed() {
+                let ticked = task.take_next().map(|t| Time { done: true, ..t });
+                task.f.other_times.extend(ticked);
+            } else if let Some(done) = done.filter(|done| !done || !before.closed()) {
                 for t in task.f.other_times.iter_mut().filter(|t| t.id == id) {
-                    t.done = false;
+                    t.done = done;
                 }
-                reopens = before.closed();
+                reopens = !done && before.closed();
             }
         }
     }
-    task.settle(&ws, time::now());
-    if finishes {
-        refuse_blocked(&mut tx, ws.account_id, &before).await?;
+    if task.f.scheduled_at.is_none() || !in_focus(&mut tx, task.id).await? {
+        task.settle(&ws, time::now());
     }
     let mut task = if task.f == before.f {
         task
     } else {
         save(&mut tx, &mut changes, &ws, &before, task, None).await?
     };
-    if finishes {
-        task = complete_task(&mut tx, &mut changes, &ws, &task).await?;
-    } else if reopens {
+    if reopens {
         task = reopen_by_hand(&mut tx, &mut changes, &ws, &task).await?;
     }
     let body = one(&mut tx, &ws, &task).await?;
@@ -464,8 +492,7 @@ pub(super) async fn create(
     tried(|| write(&ctx, &state, &id, &params, &Change::Add)).await
 }
 
-/// `PATCH /tasks/:id/times/:time_id`. `done` on the last unticked time
-/// completes the task.
+/// `PATCH /tasks/:id/times/:time_id`.
 pub(super) async fn update(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,

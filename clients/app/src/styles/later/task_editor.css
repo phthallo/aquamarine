@@ -97,12 +97,17 @@
   .task-editor form.te { flex: 1 1 auto; min-height: 0; max-height: none; }
 }
 /* The times of a task that has several: a tick, the day, the clock time, the length and remove. */
-.te-times { display: grid; grid-template-columns: auto auto auto minmax(76px, 1fr) auto; flex: 1 1 100%; min-width: 0; list-style: none; margin: 0; padding: 0; }
+.te-times { display: grid; grid-template-columns: auto auto auto minmax(48px, 1fr) auto; flex: 1 1 100%; min-width: 0; list-style: none; margin: 0; padding: 0; }
 .te-times li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 36px; font-variant-numeric: tabular-nums; }
-.te-times input[type="checkbox"] { margin: 0 0 0 11px; }
-.erow .te-times .when-time { width: calc(8ch + 16px); padding-inline: 8px; }
-.erow .te-times[data-clock="24h"] .when-time { width: calc(5ch + 16px); }
+.te-times input[type="checkbox"] { margin: 0 4px 0 0; }
+.erow .te-times .when-time { width: calc(8ch + 8px); padding-inline: 4px; }
+.erow .te-times[data-clock="24h"] .when-time { width: calc(5ch + 8px); }
 .te-times .done :is(.when-date > span, .when-time, select) { color: var(--ink-3); text-decoration: line-through; }
+.te-times .when-date > span { padding-inline: 4px; }
+/* A length cut off without a mark would read as another one. */
+.erow .te-times select { padding-inline: 4px 20px; background-position: calc(100% - 8px) 50%, calc(100% - 4px) 50%; text-overflow: ellipsis; }
+/* Its larger text and remove button leave the length no room for the arrow. */
+:root[data-eink="on"] .erow .te-times select { padding-right: 0; background-image: none; }
 .te-add-time { color: var(--ink-3); }
 @media (pointer: coarse) { .te-times li { min-height: 44px; } }
 .erow .field.repeat-every { flex-direction: row; align-items: center; gap: 4px; }

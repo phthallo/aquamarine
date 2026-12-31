@@ -335,6 +335,8 @@ pub(crate) struct Stored {
     pub(crate) f: Fields,
     /// `Task#resize_for_focus!`: the new length keeps `duration_before_focus`.
     pub(crate) resizing_for_focus: bool,
+    /// The change says which of the task's times it is of.
+    names_time: bool,
 }
 
 impl Stored {
@@ -396,6 +398,7 @@ impl Stored {
                     .map(|source| source.0),
             },
             resizing_for_focus: false,
+            names_time: false,
         })
     }
 
@@ -406,6 +409,7 @@ impl Stored {
             updated_at: NaiveDateTime::MIN,
             f: Fields::default(),
             resizing_for_focus: false,
+            names_time: false,
         }
     }
 
@@ -681,6 +685,7 @@ impl Stored {
             .sent()
             .and_then(params::filled)
             .and_then(|id| Uuid::parse_str(&id).ok());
+        self.names_time = time.is_some();
         let gone = time.is_some_and(|id| self.time_gone(id));
         let other = time.filter(|id| !gone && self.f.other_times.iter().any(|t| t.id == *id));
         let f = &mut self.f;
@@ -730,9 +735,6 @@ impl Stored {
         let f = &mut self.f;
         if let Some(recurrence) = p.recurrence.sent() {
             f.recurrence = params::filled(recurrence);
-            if f.recurrence.is_some() && !f.other_times.is_empty() {
-                return Err(params::invalid(&[times::REPEATS.into()]));
-            }
         }
         if let Some(on) = p.repeat_from_completion.sent() {
             f.repeat_from_completion = on.unwrap_or(false);
@@ -1556,8 +1558,19 @@ pub(crate) async fn save(
     // What a provider changed isn't sent back to it, so a next time that moves
     // there is left to `times::settle_due`, whose change is.
     task.keep_times(&before.f);
-    if !changes.by_a_provider() && task.f.scheduled_at.is_some() {
-        task.settle(ws, time::now());
+    if !task.f.other_times.is_empty() {
+        if task.f.recurrence.is_some() && task.f.recurrence != before.f.recurrence {
+            return Err(params::invalid(&[times::REPEATS.into()]));
+        }
+        if !changes.by_a_provider()
+            && task.f.scheduled_at.is_some()
+            && !times::in_focus(conn, task.id).await?
+        {
+            task.settle(ws, time::now());
+        }
+        if !task.readable_times() {
+            return Err(params::invalid(&["Scheduled at is not a time".into()]));
+        }
     }
     task.before_save(Some(&before.f));
     if task.f.project_id != before.f.project_id {
@@ -3055,6 +3068,9 @@ async fn plan_with(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND status NOT IN ('done', 'wont_do') \
          AND (scheduled_at IS NULL OR ($3 AND scheduled_at < $4)) \
+         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(other_times) o \
+           WHERE NOT (o->>'done')::boolean \
+           AND (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC' > $4) \
          AND (snoozed_until IS NULL OR snoozed_until < $2) \
          AND NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(tasks.blocked_by) \
            AND b.status NOT IN ('done', 'wont_do') AND b.scheduled_at IS NULL)"
@@ -3224,6 +3240,7 @@ impl Busy {
         let tasks = sqlx::query(
             "SELECT scheduled_at, duration_minutes FROM tasks WHERE account_id = $1 \
              AND parent_id IS NULL AND scheduled_at BETWEEN $2 AND $3 \
+             AND (other_times = '[]' OR status NOT IN ('done', 'wont_do')) \
              UNION ALL SELECT (o->>'starts_at')::timestamptz AT TIME ZONE 'UTC', (o->>'minutes')::int \
              FROM tasks t, jsonb_array_elements(t.other_times) o WHERE t.account_id = $1 \
              AND t.parent_id IS NULL AND t.other_times <> '[]' \

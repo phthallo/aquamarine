@@ -18,6 +18,10 @@ export function placeIn(t: Task) {
   return all.length > 1 ? `, ${all.findIndex((x) => x.id === timeId(t)) + 1} of ${all.length}` : "";
 }
 
+// The id for a new start of the task: the next time's, or without one an id
+// that none of its other times has.
+const startId = (t: Task) => (!t.scheduled_at && t.other_times?.some((x) => x.id === t.id) ? crypto.randomUUID() : timeId(t));
+
 // The task with its time `id` changed, added (`add`), or removed (no `set`),
 // with the time in `scheduled_at` that the server will put there.
 export function withTime(t: Task, id: string, set: Partial<TaskTime> | null, add = false): Task {
@@ -38,7 +42,7 @@ export function withTime(t: Task, id: string, set: Partial<TaskTime> | null, add
 
 // Store.updateTask with a new start or length for the time `time` of a task
 // that has several.
-export async function updateTime(store: Store, known: Task, time: string, { scheduled_at: start, duration_minutes: minutes, ...rest }: Partial<Task>, editedNotes?: string, whenRefused?: () => void) {
+export async function updateTime(store: Store, known: Task, time = startId(known), { scheduled_at: start, duration_minutes: minutes, ...rest }: Partial<Task>, editedNotes?: string, whenRefused?: () => void) {
   const set = start === null ? null : { ...(start && { starts_at: start }), ...(minutes !== undefined && { minutes }) };
   // An Undo brings back a time that was removed.
   const add = !!start && !times(known).some((x) => x.id === time);
@@ -84,9 +88,11 @@ export async function remakeTimes(store: Store, from: Task, id: string) {
 // of that time also once another is the next one, and brings it back when the
 // change removed it.
 export async function undoableTime(store: Store, task: Task, patch: Partial<Task>, save: (fields: Partial<Task>) => unknown): Promise<Step> {
+  // The length of a task without a next time is no time's.
+  if (!task.scheduled_at && !patch.scheduled_at) return undoable(store, { ...task, other_times: [] }, patch, save);
   const { scheduled_at = task.scheduled_at ?? null, duration_minutes = task.duration_minutes ?? null, ...rest } = patch;
   const others = Object.keys(rest).length ? await undoable(store, task, rest, save) : null;
-  const time_id = timeId(task);
+  const time_id = startId(task);
   const same = (at: string | null | undefined, minutes: number | null | undefined) => {
     const known = store.knownTask(store.serverId(task.id));
     const now = known && times(known).find((x) => x.id === store.serverId(time_id));

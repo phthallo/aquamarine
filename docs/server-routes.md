@@ -299,7 +299,7 @@ and enqueue `Integrations::PushJob` when a provider is connected.
 - [x] POST /api/v1/tasks/:id/resume
 - [x] POST /api/v1/tasks/:id/unschedule
 - [x] POST /api/v1/tasks/:id/times (Rust only; case `tasks/several-times`)
-- [x] PATCH and DELETE /api/v1/tasks/:id/times/:time_id (Rust only; cases `tasks/several-times`, `tasks/several-times-old-clients`, `tasks/several-times-move-on`)
+- [x] PATCH and DELETE /api/v1/tasks/:id/times/:time_id (Rust only; cases `tasks/several-times`, `tasks/several-times-old-clients`, `tasks/several-times-move-on`, `tasks/several-times-reminders`)
 - [x] POST /api/v1/tasks/reorder
 - [x] POST /api/v1/tasks/autoplan
 
