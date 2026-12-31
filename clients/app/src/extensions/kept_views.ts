@@ -31,7 +31,7 @@ export const isOwn = (extensionId: string) => extensionId.startsWith("own-");
 
 // The kept tabs, own collections last.
 export const keptViews = (store: Storage): ViewEntry[] =>
-  [...keptExtensionViews(store), ...(list(store, store.copyKey("own_collections")) as { tab: ViewEntry }[]).map((c) => c.tab)];
+  [...keptExtensionViews(store), ...(list(store, store.copyKey("own_collections")) as ({ tab?: unknown } | null)[]).map((c) => c?.tab).filter(isEntry)];
 
 // The kept tabs of extensions still installed and turned on here.
 export function keptExtensionViews(store: Storage): ViewEntry[] {
