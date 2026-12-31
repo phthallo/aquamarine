@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::agent::data_text;
 use super::browser::suggest;
 use super::workspace::{array, of_workspace, task_agents};
-use super::{reply_check, sign_in_offer, workflow_draft};
+use super::{drawing, reply_check, sign_in_offer, workflow_draft};
 use crate::routes::extensions::CORE;
 use crate::routes::identity::{kept_id, standing};
 use crate::routes::tasks::{self, Ws};
@@ -350,6 +350,7 @@ pub(super) fn is_display(name: &str) -> bool {
         || name == suggest::SUGGEST_BROWSER_TASK
         || name == sign_in_offer::OFFER_SIGN_IN
         || name == workflow_draft::DRAFT_WORKFLOW
+        || name == drawing::DRAW
 }
 
 /// Offered only in capture runs, beside `journal_note`. The app takes the
@@ -809,7 +810,8 @@ pub(crate) async fn forget_collection(
 }
 
 /// Removes from the stored answer of `run`, which has ended, the titles of
-/// records that are end-to-end encrypted by now, and the reasons beside them.
+/// records that are end-to-end encrypted by now, and the reasons beside them,
+/// and a drawing made from a note that was encrypted after it was read.
 pub(super) async fn forget_sealed_titles(
     conn: &mut PgConnection,
     run: Uuid,
@@ -831,6 +833,17 @@ pub(super) async fn forget_sealed_titles(
         if !encrypted[sealed.0][sealed.1].is_null() {
             forget_titles(conn, &mut left, sealed).await?;
         }
+    }
+    let drawn = drawing::notes_of(&left[0].1, true);
+    let sealed_since: bool = !drawn.is_empty()
+        && sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pages WHERE id = ANY($1) AND ciphertext <> '')",
+        )
+        .bind(&drawn)
+        .fetch_one(&mut *conn)
+        .await?;
+    if sealed_since && let Some(blocks) = left[0].1.as_array_mut() {
+        blocks.retain(|b| b["type"] != json!(drawing::BLOCK));
     }
     store(conn, &stored, &left).await
 }
@@ -918,13 +931,14 @@ async fn store(
     Ok(())
 }
 
-/// The answer in order: the reply, the follow-up buttons, so that a long list
+/// The answer in order: the reply, its drawing, the follow-up buttons, so that a long list
 /// doesn't push them out of view, a search-first answer's sources, the record
 /// lists, a capture run's journal, covered tasks, workflow, filing and link blocks, the
 /// proposed changes (shown from the run's actions) and a suggested browser
 /// task. The buttons come last when there are changes or a question to decide
 /// on first. `searched_first`: a finished search-first run, whose reply says
-/// it is not from the notes when nothing else says where it is from.
+/// it is not from the notes when nothing else says where it is from. Each
+/// part of a drawing says that itself.
 pub(super) fn answer(
     reply: Option<&str>,
     stored: &Value,
@@ -952,11 +966,20 @@ pub(super) fn answer(
         out.push(json!({ "type": "text", "text": reply }));
     }
     out.extend(of(sign_in_offer::BLOCK));
+    out.extend(of(drawing::BLOCK).map(drawing::shown));
+    let drawn = of(drawing::BLOCK).next().is_some();
     let decide_first = proposed || asked.is_some();
     if !decide_first {
         out.extend(of("actions"));
     }
-    let mut sources = of(SOURCES).peekable();
+    let named = drawing::notes_of(&json!(stored), false);
+    let named: Vec<String> = named.iter().map(Uuid::to_string).collect();
+    let repeats = |sources: &Value| {
+        let mut notes = sources["notes"].as_array().into_iter().flatten();
+        let known = |id: &Value| named.iter().any(|named| id == named);
+        drawn && sources["web"] != json!(true) && notes.all(|note| known(&note["id"]))
+    };
+    let mut sources = of(SOURCES).filter(|b| !repeats(b)).peekable();
     let listed = of("records").any(|b| !array(b.get("items")).is_empty());
     // A longer reply says more than its list does.
     let short = |reply: &str| {
@@ -965,7 +988,11 @@ pub(super) fn answer(
     };
     if sources.peek().is_some() {
         out.extend(sources);
-    } else if searched_first && !decide_first && replied.is_some_and(|r| !(listed && short(r))) {
+    } else if searched_first
+        && !drawn
+        && !decide_first
+        && replied.is_some_and(|r| !(listed && short(r)))
+    {
         out.push(json!({ "type": SOURCES, "notes": [], "web": false, "urls": [] }));
     }
     out.extend(of("records"));

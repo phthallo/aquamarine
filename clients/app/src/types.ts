@@ -1403,6 +1403,10 @@ export type AiBlock =
   // A task the AI suggests for the member's own browser. Nothing runs until
   // the member starts it. `sites`: addresses it named, which may be none.
   | { type: "browser_task"; title: string; prompt: string; sites: string[] }
+  // What the AI drew, one part at a time under tabs. The text in it is the
+  // model's: shown as text only. `text` stands for it in an app that doesn't
+  // know the block, and each part's own for a part that this app can't draw.
+  | { type: "drawing"; text?: string; parts: DrawingPart[] }
   // A service the member added, which was signed out during the run. `id`: its
   // AiServer. `acted`: the run may have changed something in another service.
   | { type: "sign_in"; id: string; name: string; service?: string | null; acted?: true }
@@ -1411,6 +1415,33 @@ export type AiBlock =
   // a folder or note for "note" (null for the top level), a note for
   // "append", a project for "project", null for "recipe".
   | { type: "filing"; anchor: string | null; kind: "note" | "append" | "project" | "recipe"; destination_id: string | null; title: string; confidence: number; reason: string };
+
+// `notes`: what it is made from; none, and it is not from the member's notes.
+// `added`: what in it isn't from them. `differs`: what they say otherwise.
+export interface DrawingPart {
+  kind: string;
+  title: string;
+  say?: string;
+  notes: { id: string }[];
+  added?: string;
+  differs?: string;
+  text: string;
+}
+// `in`, `from` and `to` are places in `items`.
+export interface DiagramPart extends DrawingPart {
+  items: { name: string; in?: number }[];
+  arrows: { from: number; to: number; label: string }[];
+}
+export interface GraphSlider { name: string; label: string; unit: string; min: number; max: number; step: number; value: number }
+export interface GraphPart extends DrawingPart {
+  x: { label: string; unit: string; min: number; max: number };
+  y: { label: string; unit: string; min?: number; max?: number };
+  curves: { name: string; formula?: string; points?: [number, number][] }[];
+  sliders: GraphSlider[];
+}
+// `right`: a place in `answers`, or without them the forms of a typed answer.
+export type QuizQuestion = { question: string; why: string } & ({ answers: string[]; right: number } | { answers?: undefined; right: string[] });
+export interface QuizPart extends DrawingPart { questions: QuizQuestion[] }
 
 // The run whose question a new one asks again. `retries`: a failed run; 409
 // while its changes are in place. `after_sign_in`: a run that offered a

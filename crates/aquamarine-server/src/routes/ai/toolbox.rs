@@ -33,8 +33,8 @@ use super::workflow_draft::{self, DRAFT_WORKFLOW};
 use super::workspace::found::conversations;
 use super::workspace::{self, Writes};
 use super::{
-    changes_since, existing_records, github, internal, mail, meeting_notes, near_tasks, origins,
-    servers, sources, web_fetch, web_search,
+    changes_since, drawing, existing_records, github, internal, mail, meeting_notes, near_tasks,
+    origins, servers, sources, web_fetch, web_search,
 };
 use crate::auth::{self, Session};
 use crate::changes::Maker;
@@ -630,6 +630,8 @@ pub(super) struct Toolbox {
     sign_ins: Option<Vec<Offer>>,
     /// With `draft_workflow`, for the app's own chat.
     drafts: bool,
+    /// With `draw`, where the app shows the answer.
+    draws: bool,
     /// With `left_off`, for a run that can propose tasks and whose text can
     /// be kept.
     left_off: bool,
@@ -1076,6 +1078,7 @@ impl Toolbox {
             browser: false,
             sign_ins: None,
             drafts: false,
+            draws: false,
             left_off: false,
             reads: None,
             read: AtomicBool::new(false),
@@ -1427,6 +1430,9 @@ impl Toolbox {
             out.extend(display);
             if self.drafts {
                 out.push(workflow_draft::definition(&self.connected()));
+            }
+            if self.draws {
+                out.push(drawing::definition());
             }
             if self.journal {
                 out.push(blocks::journal_definition());
@@ -1788,6 +1794,15 @@ impl Toolbox {
     /// Whether `draft_workflow` is offered.
     pub(super) fn drafts_workflows(&self) -> bool {
         self.drafts && !self.bare
+    }
+
+    pub(super) fn drawing(&mut self) {
+        self.draws = true;
+    }
+
+    /// Whether `draw` is offered.
+    pub(super) fn draws(&self) -> bool {
+        self.draws && !self.bare
     }
 
     /// The connected services, by id and the name `draft_workflow` takes: the
