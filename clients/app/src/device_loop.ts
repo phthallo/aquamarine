@@ -6,11 +6,13 @@
 // `drop_thinking`), which the server and the runner use and this must keep
 // matching.
 import { ApiError, type Api } from "./api";
+import type { Store } from "./store";
 import { nowLine } from "./device_time";
 import { inTauri } from "./platform";
 import { webLocks } from "./store/shared";
 import type { AiContext, DeviceFailure, DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, FailureCause, ProviderKey, WorkflowStep } from "./types";
 import { wasmReady } from "./wasm";
+import { wasmRuns } from "./wasm_runs";
 import { provider_error, reader_body, reader_failed, reader_notes, steps_ai_text, steps_fill, steps_reply, steps_shorten, steps_stopped } from "./wasm/aquamarine_wasm.js";
 // Loaded with this module rather than on its own: alone, the build's chunk
 // merging puts it in a chunk loaded at startup.
@@ -55,7 +57,8 @@ export class ProviderError extends Error {
 
 // What a run has used so far: its provider's base URL, and the last tool it
 // called, in its present step if it has steps.
-interface Used { endpoint: string; tool?: string | undefined }
+// `blind`: its model takes no pictures.
+interface Used { endpoint: string; tool?: string | undefined; blind?: boolean }
 
 const blank = (text: unknown) => typeof text !== "string" || !text.trim();
 const asText = (value: unknown) => (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value));
@@ -171,8 +174,9 @@ async function providerFetch(api: Api): Promise<ProviderFetch> {
 
 // The error for an answer with an error status. Neither it nor the log gets
 // text of the answer, which can quote the prompt.
-async function refused(name: string, key: ProviderKey, response: Response) {
+async function refused(name: string, key: ProviderKey, response: Response, pictures: boolean) {
   const text = await response.text().catch(() => "");
+  if (pictures && (await wasmRuns()).pictures_refused(response.status, text)) return new ProviderError(`${key.model} can't see pictures.`, { cause: "pictures" });
   await wasmReady;
   const id = response.headers.get("request-id") ?? response.headers.get("x-request-id") ?? undefined;
   const error: { message: string; cause: FailureCause; kind: string; request_id: string } = JSON.parse(provider_error(name, key.model, key.kind === "anthropic", response.status, text, id));
@@ -181,7 +185,8 @@ async function refused(name: string, key: ProviderKey, response: Response) {
 }
 
 // One request, retried once on a failed connection, 408, 409, 429 or 5xx.
-async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Message): Promise<Turn> {
+// `pictures`: it holds some.
+async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Message, pictures = false): Promise<Turn> {
   const base = key.base_url.replace(/\/+$/, "");
   let name: string;
   try {
@@ -212,7 +217,7 @@ async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Mess
     if (!response) throw new ProviderError(timedOut ? `${name} took too long to answer.` : `Could not reach ${name}.`, timedOut ? {} : { cause: "unreachable" });
     break;
   }
-  if (!response.ok) throw await refused(name, key, response);
+  if (!response.ok) throw await refused(name, key, response, pictures);
   let answer: Message;
   try {
     answer = await response.json();
@@ -262,6 +267,25 @@ async function readIntoNotes(fetchFn: ProviderFetch, key: ProviderKey, result: D
   return { id: result.id, content: notes ?? reader_failed(), is_error: notes == null };
 }
 
+// `pictures::read_into_notes`: the message's pictures, opened here, go to a
+// reader request with no tools, whose notes take the result's place.
+async function readPictures(store: Store | undefined, fetchFn: ProviderFetch, key: ProviderKey, result: DeviceToolResult, used: Used): Promise<DeviceToolResult> {
+  if (!result.pictures || !store) return result;
+  const { openPictures } = await import("./pictures");
+  const opened = JSON.stringify(await openPictures(store, result.pictures.ids));
+  const rules = await wasmRuns();
+  const body = rules.pictures_body(key.kind, key.model, asText(result.pictures.question), result.pictures.own, opened);
+  let answer: string | undefined;
+  try {
+    if (body) answer = (await providerTurn(fetchFn, key, JSON.parse(body), true)).text;
+    used.blind ||= !!answer && rules.pictures_unseen(answer);
+  } catch (e) {
+    if (!(e instanceof ProviderError)) throw e;
+    used.blind ||= e.failure.cause === "pictures";
+  }
+  return { id: result.id, content: rules.pictures_told(answer, used.blind ? key.model : undefined, opened), is_error: false };
+}
+
 const runLock = (runId: string) => `aquamarine:run:${runId}`;
 
 // Ends a run that the page before a reload drove, which stopped with that
@@ -286,18 +310,19 @@ export function driveDeviceRun(...run: Parameters<typeof drive>): ReturnType<typ
 // from an AI step's text. `answer` answers the tool calls of a run whose text
 // the server may not see: the calls and the reply then stay on this device.
 // `unreachable`: the provider's base URL, when no request to it got a
-// response.
-async function drive(api: Api, offer: DeviceLoopOffer, userText: string | ((instructions: string) => string), answer?: Answer): Promise<{ unreachable: string | null }> {
+// response. `store` opens the pictures of a run's message.
+async function drive(api: Api, offer: DeviceLoopOffer, userText: string | ((instructions: string) => string), answer?: Answer, store?: Store): Promise<{ unreachable: string | null }> {
   const used: Used = { endpoint: "" };
   let unreachable: string | null = null;
-  let end: { reply: string | null; failed: boolean; error: string | null; failure?: DeviceFailure };
+  let end: { reply: string | null; failed: boolean; error: string | null; failure?: DeviceFailure; pictures_unseen?: boolean };
   const stop = new AbortController();
   driving.set(offer.run_id, stop);
   const textFor = typeof userText === "string" ? () => userText : userText;
   try {
     end = offer.steps?.length
       ? await walk(api, offer, offer.steps, textFor, used, stop.signal)
-      : await loop(api, offer, textFor(offer.instructions), used, stop.signal, { left: MAX_STEPS }, answer);
+      : await loop(api, offer, textFor(offer.instructions), used, stop.signal, { left: MAX_STEPS }, answer, store);
+    if (used.blind) end.pictures_unseen = true;
     if (answer) end.reply = null;
   } catch (e) {
     // Stopped by the member, or failed by the server.
@@ -371,7 +396,7 @@ export async function modelFor(api: Api, providerId: string | null, conversation
   return { key, fetchFn, ask };
 }
 
-async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Used, stop: AbortSignal, budget: { left: number }, answer?: Answer) {
+async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Used, stop: AbortSignal, budget: { left: number }, answer?: Answer, store?: Store) {
   const { key, fetchFn, ask } = await modelFor(api, offer.provider_id, offer.conversation_id, stop);
   used.endpoint = key.base_url.replace(/\/+$/, "");
   let transcript: Message[] = [{ role: "user", content: userText }];
@@ -398,7 +423,7 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Us
     stop.throwIfAborted();
     const results = answer ? await answer(sent) : (await api.deviceToolCalls(offer.run_id, sent)).results;
     const read: DeviceToolResult[] = [];
-    for (const r of results) read.push(await readIntoNotes(fetchFn, key, r));
+    for (const r of results) read.push(await readPictures(store, fetchFn, key, await readIntoNotes(fetchFn, key, r), used));
     const byId = new Map(read.map((r) => [r.id, r]));
     const answered: Result[] = turn.calls.map((call, i) => {
       const r = i < CALLS_PER_REQUEST ? byId.get(call.id) : undefined;

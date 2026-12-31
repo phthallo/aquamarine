@@ -1575,7 +1575,9 @@ export class CaptureChat {
     const place = message.phone && page && from?.anchor ? { pageId: page, anchor: from.anchor } : null;
     let run: AiRun;
     try {
-      const context = { capture: true, screen: "capture", written_at: message.sent.toISOString(), timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...agreed, ...places, ...journal, ...(message.to && { answers: message.to.id, sent_id: message.sentId! }) };
+      const files = splitLinks(message.text, message.links).files;
+      const pictures = files.length && (await (await import("./pictures")).pictureIds(store, files.join("\n")));
+      const context = { capture: true, ...(pictures && { pictures }), screen: "capture", written_at: message.sent.toISOString(), timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...agreed, ...places, ...journal, ...(message.to && { answers: message.to.id, sent_id: message.sentId! }) };
       run = message.to ? await this.sendOnce(() => store.aiRun(text, context, message.to!.conversation_id), message.to, message.sentId!)
         : await this.goOn((conversation) => store.aiRun(text, context, conversation), generation);
       if (!message.to) this.conversation = run.conversation_id;
@@ -1849,7 +1851,7 @@ export class CaptureChat {
     for (;;) {
       let run: AiRun;
       try {
-        run = await this.store.api.aiRunStatus(id);
+        run = await this.store.aiRunStatus(id);
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) return null;
         throw e;
@@ -1918,13 +1920,13 @@ export class CaptureChat {
   private async follow(message: CaptureMessage, started: AiRun | string, generation: number, before?: SettledBefore) {
     const store = this.store;
     try {
-      let run = typeof started === "string" ? await store.api.aiRunStatus(started) : started;
+      let run = typeof started === "string" ? await store.aiRunStatus(started) : started;
       for (;;) {
         if (store.stale(generation)) return;
         this.put(message, run);
         if (run.status !== "running") break;
         await new Promise((r) => setTimeout(r, RUN_POLL_MS));
-        run = await store.api.aiRunStatus(run.id);
+        run = await store.aiRunStatus(run.id);
       }
     } catch (e) {
       if (store.stale(generation)) return;
@@ -2258,7 +2260,8 @@ export class CaptureChat {
   }
 
   // After the run, done or failed: saves the events the server left to
-  // this device (an encrypted calendar) and fetches what the run changed.
+  // this device (an encrypted calendar), but none that waits for the person
+  // (`wait_reason`), and fetches what the run changed.
   // A finished run then links the entry's words. A message that made a task
   // keeps its words in the journal; a request, or a lone checkbox line,
   // leaves it.
@@ -2267,8 +2270,7 @@ export class CaptureChat {
     const store = this.store;
     const run = message.run;
     if (!run || run.status === "running") return;
-    // One with a reason, such as a page that the AI read first, waits for the person.
-    const waiting = run.actions.filter((a) => a.tool === "events_create" && store.ai.latest(a).status === "proposed" && !a.wait_reason);
+    const waiting = run.actions.filter((a) => a.tool === "events_create" && !a.wait_reason && store.ai.latest(a).status === "proposed");
     for (const action of waiting) {
       await store.ai.decide(store.ai.latest(action), "apply");
       if (store.stale(generation)) return;

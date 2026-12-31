@@ -26,6 +26,7 @@ use super::endpoint::channel_tools;
 use super::extension_tools::{self, Declared};
 use super::history;
 use super::left_off;
+use super::pictures::Reach;
 use super::relied::{self, Relied};
 use super::saved_views;
 use super::servers::Stored;
@@ -37,7 +38,7 @@ use super::workspace::{self, Writes};
 use super::written::Written;
 use super::{
     changes_since, drawing, existing_records, github, internal, mail, meeting_notes, near_tasks,
-    origins, own_collections, servers, service_jobs, sources, web_fetch, web_search,
+    origins, own_collections, pictures, servers, service_jobs, sources, web_fetch, web_search,
 };
 use crate::auth::{self, Session};
 use crate::changes::Maker;
@@ -679,6 +680,10 @@ pub(super) struct Toolbox {
     outside: std::sync::Mutex<Outside>,
     /// Whether any of it is more than the words of `unanswered`.
     outside_read: AtomicBool,
+    /// The pictures the run may open.
+    pictures: Reach,
+    /// Whether it, or a run before it in the conversation, opened any.
+    opened_pictures: bool,
     /// The records the run has read; only ever added to.
     relied: std::sync::Mutex<Relied>,
     /// Whether a run nobody watches is offered `show_records`.
@@ -1111,6 +1116,8 @@ impl Toolbox {
             read_page: false,
             outside: Default::default(),
             outside_read: AtomicBool::new(false),
+            pictures: Reach::default(),
+            opened_pictures: false,
             relied: Default::default(),
             lists: false,
             quotes: false,
@@ -1532,6 +1539,9 @@ impl Toolbox {
         if self.left_off {
             out.push(left_off::definition());
         }
+        if self.pictures.any() {
+            out.push(pictures::definition());
+        }
         out
     }
 
@@ -1947,6 +1957,23 @@ impl Toolbox {
                 false => (s.id, s.name().to_string()),
             })
             .collect()
+    }
+
+    /// Offers `pictures_open` when `reach` holds any.
+    pub(super) fn opening_pictures(&mut self, reach: Reach) {
+        self.pictures = reach;
+    }
+
+    pub(super) fn pictures(&self) -> &Reach {
+        &self.pictures
+    }
+
+    pub(super) fn opened_pictures(&mut self) {
+        self.opened_pictures = true;
+    }
+
+    pub(super) fn has_opened_pictures(&self) -> bool {
+        self.opened_pictures
     }
 
     /// The tool that adds what the run reports with `left_off`, when it is

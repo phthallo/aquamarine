@@ -296,6 +296,11 @@ fn reader_object(answer: &str) -> Option<(Value, bool)> {
 /// the four fields are kept, each cleaned again and cut short; a link that
 /// is not https is dropped. `None` when the answer holds no such object.
 pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
+    notes(answer, source, FACTS)
+}
+
+/// [`reader_notes`] with at most `most` facts.
+pub(crate) fn notes(answer: &str, source: &str, most: usize) -> Option<String> {
     let (found, mut cut) = reader_object(answer)?;
     let line = |value: &Value, limit: usize| -> Option<String> {
         let text = value.as_str()?;
@@ -313,7 +318,7 @@ pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
     let facts: Vec<String> = list("facts")
         .iter()
         .filter_map(|f| line(f, FACT_CHARS))
-        .take(FACTS)
+        .take(most)
         .collect();
     let links: Vec<String> = list("links")
         .iter()

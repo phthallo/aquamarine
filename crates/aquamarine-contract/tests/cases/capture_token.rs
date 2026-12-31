@@ -42,7 +42,7 @@ fn sends_entries(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let second = env.account("Second", ws.user_id)?;
     let token = made(&ws, &ws.token, second)?;
-    let asked = json!({ "host": "api.anthropic.com", "terms": 3 });
+    let asked = json!({ "host": "api.anthropic.com", "terms": 4 });
     let asked = Body::Json(&asked);
     env.call("POST", "/journal/check", Some(&token), None, asked)?
         .same("/reads", json!(false))?;

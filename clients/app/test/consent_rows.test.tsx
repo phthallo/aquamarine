@@ -113,7 +113,7 @@ it("follows what another tab allowed and took back: a waiting question goes, and
   const asked = { name: "Anthropic", host: "api.anthropic.com" };
   const elsewhere = (hosts: string[]) => {
     const key = "aquamarine.capture-ai.u1.a1";
-    localStorage.setItem(key, JSON.stringify({ terms: 3, hosts }));
+    localStorage.setItem(key, JSON.stringify({ terms: 4, hosts }));
     window.dispatchEvent(new StorageEvent("storage", { key }));
   };
   await chat.send("lunch with Sam");

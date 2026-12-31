@@ -30,6 +30,10 @@ pub const CASES: &[Case] = &[
         "capture_requests/an-unsaved-request-stays-in-its-note",
         unsaved_request_stays,
     ),
+    case(
+        "capture_requests/pictures-go-only-to-a-question",
+        pictures_of_a_question,
+    ),
     case("capture_requests/an-entry-with-no-run", entry_with_no_run),
     case(
         "capture_requests/a-failed-read-shows-in-working-now",
@@ -607,6 +611,93 @@ fn unsaved_request_stays(env: &Env) -> Outcome {
     })
 }
 
+/// A run asks the device for the pictures of its own message, and never for
+/// those of another line of the day, which was only filed. What it then makes
+/// waits for the member. Nothing of a picture stays on the row.
+fn pictures_of_a_question(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (filed, asked) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    let turns: Vec<Turn> = vec![
+        vec![],
+        vec![(
+            "pictures_open",
+            json!({ "question": "What is on the list?" }),
+        )],
+        vec![("tasks_create", json!({ "title": "Buy milk" }))],
+        vec![],
+        vec![
+            ("not_journal", json!({})),
+            ("tasks_create", json!({ "title": "Call the plumber" })),
+        ],
+        vec![],
+    ];
+    with_model(&ws, turns, || {
+        let send = |text: &str, picture: &str, conversation: &Value| {
+            let sent = ws.post(
+                "/ai/runs",
+                json!({ "prompt": text, "conversation_id": conversation, "opens_pictures": true,
+                    "context": { "capture": true, "written_at": WRITTEN, "pictures": [picture] } }),
+            )?;
+            sent.status(202)?;
+            Ok::<Resp, String>(sent)
+        };
+        let first = send("lunch with Mum", &filed, &Value::Null)?;
+        finished(&ws, &id_of(first.at(""))?)?.same("/status", json!("done"))?;
+        let run = send("turn this into tasks", &asked, first.at("/conversation_id"))?;
+        let path = format!("/ai/runs/{}", id_of(run.at(""))?);
+        let started = Instant::now();
+        loop {
+            let now = ws.get(&path)?;
+            if !now.at("/pictures_wanted").is_null() {
+                now.same("/pictures_wanted", json!([asked]))?;
+                break;
+            }
+            if started.elapsed() > Duration::from_secs(20) {
+                return Err("the run never asked for its picture".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let pictures = format!("{path}/pictures");
+        let copy = |id: &str, data: &str| {
+            ws.post(
+                &pictures,
+                json!({ "id": id, "type": "image/jpeg", "data": data }),
+            )
+        };
+        const JPEG: &str = "/9j/4AAQSkZJRgABAQ==";
+        copy(&filed, JPEG)?.status(409)?;
+        copy(&asked, "iVBORw0KGgo=")?.status(422)?;
+        copy(&asked, JPEG)?.status(204)?;
+        let done = finished(&ws, path.trim_start_matches("/ai/runs/"))?;
+        done.same("/status", json!("done"))?;
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/pictures_wanted", Value::Null)?;
+        copy(&asked, JPEG)?.status(409)?;
+        // The notes on the picture are still in what the next line's run reads.
+        let next = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "call the plumber", "conversation_id": first.at("/conversation_id"),
+                "context": { "capture": true, "written_at": WRITTEN } }),
+        )?;
+        next.status(202)?;
+        let next = finished(&ws, &id_of(next.at(""))?)?;
+        next.same("/actions/0/status", json!("proposed"))?;
+        if next.at("/blocks").to_string().contains("not_journal") {
+            return Err("a line left the note after a picture was opened".into());
+        }
+        let kept: bool = env.scalar(
+            sqlx::query_scalar(
+                "SELECT bool_or(r::text LIKE '%4AAQSkZJRg%') FROM ai_runs r WHERE account_id = $1",
+            )
+            .bind(uuid(&ws.account())?),
+        )?;
+        if kept {
+            return Err("a run's row holds the picture".into());
+        }
+        Ok(())
+    })
+}
+
 /// The host of the member's provider, as the app compares it.
 fn host(ws: &Workspace) -> Result<String, String> {
     let url: String = ws.env.scalar(
@@ -620,7 +711,7 @@ fn host(ws: &Workspace) -> Result<String, String> {
 
 fn agreed(mut entry: Value, host: &str) -> Value {
     entry["host"] = json!(host);
-    entry["terms"] = json!(3);
+    entry["terms"] = json!(4);
     entry
 }
 
@@ -764,9 +855,9 @@ fn sealed_without_consent(env: &Env) -> Outcome {
         entry["terms"] = json!(terms);
         ws.post("/journal", entry)?.status(409)
     };
-    reads(&host, 3, true)?;
-    reads("api.example.com", 3, false)?;
-    reads(&host, 2, false)?;
+    reads(&host, 4, true)?;
+    reads("api.example.com", 4, false)?;
+    reads(&host, 3, false)?;
     let long = agreed(to_read(&"long ".repeat(1_700)), &host);
     ws.post("/journal", long)?.status(422)?;
     ws.post("/journal", to_read("walk"))?
@@ -780,10 +871,10 @@ fn sealed_without_consent(env: &Env) -> Outcome {
         )
     };
     set("ai_providers", "local = true", "user_id")?;
-    reads(&host, 3, false)?;
+    reads(&host, 4, false)?;
     set("ai_providers", "local = false", "user_id")?;
     set("users", "ai_enabled = false", "id")?;
-    reads(&host, 3, false)?;
+    reads(&host, 4, false)?;
 
     let saved: i64 = env.scalar(
         sqlx::query_scalar(

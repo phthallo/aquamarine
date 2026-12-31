@@ -423,7 +423,7 @@ fn scopes(env: &Env) -> Outcome {
     read["read"] = json!(true);
     send_as(&ws, &notes, &read)?
         .refused(403, "Only a full token can have the AI read an entry.")?;
-    let asked = json!({ "host": "api.anthropic.com", "terms": 3 });
+    let asked = json!({ "host": "api.anthropic.com", "terms": 4 });
     let (asked, account) = (Body::Json(&asked), ws.account());
     env.call(
         "POST",

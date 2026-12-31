@@ -22,7 +22,7 @@ use super::saved_views;
 use super::toolbox::Outside;
 use super::{
     actions, blocks, browser, browser::suggest, fixed_step, left_off, line_changes, member_memory,
-    member_questions, providers, require_ai_enabled, settled, sign_in_offer, whats_new,
+    member_questions, pictures, providers, require_ai_enabled, settled, sign_in_offer, whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -112,6 +112,7 @@ const CONTEXT_OF_CONVERSATION: &[&str] = &["light", "capture"];
 // the message's checkbox lines, or null for a removed one; the run updates
 // them instead of making them again. `days`: dates as `YYYY-MM-DD`.
 // `records`: extension records as `<extension>/<collection>/<id>`.
+// `pictures`: the ids of the files that are the message's pictures.
 const CONTEXT_LISTS: &[&str] = &[
     "task_ids",
     "event_ids",
@@ -120,6 +121,7 @@ const CONTEXT_LISTS: &[&str] = &[
     "project_ids",
     "days",
     "records",
+    pictures::SENT,
 ];
 // `labels`: what the device shows for records it sent, by the `records`
 // entry, for those in collections the server cannot read.
@@ -203,6 +205,7 @@ impl AiRun {
                 out.insert(key.into(), value.clone());
             }
         }
+        pictures::answered(&self.context, self.status == RunStatus::Running, &mut out);
         out.insert("prompt".into(), json!(self.prompt));
         out.insert("reply".into(), json!(self.reply));
         out.insert("status".into(), json!(self.status.as_str()));
@@ -864,6 +867,9 @@ async fn finish(
         failed: bool,
         error: Option<Value>,
         failure: Value,
+        /// The model that the device called takes no pictures.
+        #[serde(deserialize_with = "super::flag")]
+        pictures_unseen: bool,
     }
     let sent: Sent = params.parse()?;
     // What the model said of an encrypted selection is not kept.
@@ -878,6 +884,7 @@ async fn finish(
         sent.failed,
         sent.error.as_ref().and_then(Value::as_str),
         &sent.failure,
+        sent.pictures_unseen,
     )
     .await?;
     let mut conn = state.pool.acquire().await?;
@@ -1448,6 +1455,8 @@ async fn create(
         seals_left_off: bool,
         #[serde(deserialize_with = "super::flag")]
         runs_browser_tasks: bool,
+        #[serde(deserialize_with = "super::flag")]
+        opens_pictures: bool,
     }
     let Sent {
         prompt,
@@ -1457,6 +1466,7 @@ async fn create(
         after_sign_in,
         seals_left_off,
         runs_browser_tasks,
+        opens_pictures,
     } = params.parse()?;
     let retry_of = may_repeat(
         &mut tx,
@@ -1518,6 +1528,7 @@ async fn create(
     journal_entry(&mut tx, ctx.account.id, &mut context).await?;
     answers(&mut tx, conversation.as_ref(), &mut context).await?;
     quick_tasks(&mut tx, ctx.account.id, retry_of, &mut context).await?;
+    pictures::keep(&mut tx, retry_of, &mut context).await?;
     if context.get("capture").and_then(params::boolean) != Some(true) {
         context.remove("destinations");
         context.remove("written_at");
@@ -1553,6 +1564,9 @@ async fn create(
     context.remove(suggest::RUNS_IN_APP);
     if runs_browser_tasks && ctx.session.app() {
         context.insert(suggest::RUNS_IN_APP.into(), json!(true));
+    }
+    if opens_pictures && ctx.session.app() {
+        context.insert(pictures::OPENS.into(), json!(true));
     }
     if local {
         context.insert("device_loop".into(), json!(true));
@@ -1666,7 +1680,7 @@ async fn reader(
 
 /// The version of the wording that asks to send an encrypted workspace's
 /// entries to a provider: `CAPTURE_TERMS` in `clients/app/src/suggest_setting.ts`.
-const ENTRY_TERMS: i64 = 3;
+const ENTRY_TERMS: i64 = 4;
 
 /// What a member agreed to on the device that sends an encrypted workspace's
 /// entry: the host that gets the text, and the wording's version.

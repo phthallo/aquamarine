@@ -108,6 +108,8 @@ Enter needs a file or text. On Journal, one entry is written: each file's link o
 
 The entry shows its photos as 72 px thumbnails that open the file, and every other file as its name and size. Files upload one at a time. The one going up has a progress bar; the ones after it read "Waiting". Without a server a file reads "Uploads when online" and is tried again after a sync. Each of these has a remove button, which stops the upload and takes the link out of the note; its Undo puts the link back and starts the upload again. A refused file reads "Not uploaded:" with the reason, and Discard, with Try again when that can help. "Undo" on the entry, and discarding an entry that couldn't be written, also stop its uploads; the status note "Entry removed" or "Entry discarded" then has an Undo that puts the entry back and starts them again.
 
+With the AI on, it can look at the entry's pictures when the words ask about them ([pictures](../ai/ai-bar.md#pictures)).
+
 "Make it a task" on an entry with files makes the task from the words and puts the links in its notes. In an encrypted workspace an entry with files has no such button.
 
 After Send, a file is kept on this device until the server has it, and so is a file added in a note. If the app closes, the upload starts again at the next start, or at the next sync if there is no connection then. Files of another workspace wait until the user opens that workspace again. In an encrypted workspace only the encrypted file is kept. One kept before the workspace was encrypted is encrypted at the next sync, or when the user next opens that workspace. A file the server refuses as too large is deleted from the device.

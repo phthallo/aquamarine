@@ -898,9 +898,11 @@ export class Api {
   // A reply passes the conversation it belongs to and its own context; the
   // server keeps the conversation's kind of run and time zone.
   async aiRun(prompt: string, context: AiContext, conversationId?: string, again?: RunAgain) {
-    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }), ...again, ...(await this.sealsLeftOff({ runs_browser_tasks: true })) });
+    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }), ...again, opens_pictures: true, ...(await this.sealsLeftOff({ runs_browser_tasks: true })) });
   }
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
+  // A picture the run waits for (pictures.ts), or why there is none.
+  sendPicture(id: string, picture: object) { return this.post<null>(`/ai/runs/${id}/pictures`, picture); }
   // Stops the run before its next request to the model.
   cancelAiRun(id: string) { return this.post<AiRun>(`/ai/runs/${id}/cancel`); }
   // The workflow that entry `id` asked for is no longer wanted.
@@ -1012,7 +1014,7 @@ export class Api {
     }
     return { ...call, arguments: { items: sealed } };
   }
-  finishDeviceRun(runId: string, end: { reply: string | null; failed: boolean; error: string | null; failure?: DeviceFailure }) { return this.post<AiRun>(`/ai/runs/${runId}/finish`, end); }
+  finishDeviceRun(runId: string, end: { reply: string | null; failed: boolean; error: string | null; failure?: DeviceFailure; pictures_unseen?: boolean }) { return this.post<AiRun>(`/ai/runs/${runId}/finish`, end); }
   // Sets up the workflow an extension's manifest declares, or resumes it.
   // `scopes`: those of the scope option this member picked, which the member's runs of the extension's workflows get.
   ensureWorkflow(extensionId: string, key: string, scopes: string[]) { return this.put<Workflow>(`/workflows/extensions/${encodeURIComponent(extensionId)}/${encodeURIComponent(key)}`, { scopes }); }

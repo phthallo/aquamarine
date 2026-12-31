@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import { Store } from "../src/store";
 import { ApiError } from "../src/api";
 import { keysFor } from "../src/collection_keys";
-import { saveAutonomy, suggestionCounts } from "../src/suggest_setting";
+import { saveAutonomy, saveCaptureAiHost, suggestionCounts } from "../src/suggest_setting";
 import { fileEntry, unfile } from "../src/filing";
 import { CaptureChat } from "../src/capture";
 import { clearUndo, notice, redoLast, undoLast } from "../src/notify";
@@ -71,7 +71,7 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     const keys = keysFor(store);
     keys.ready = async () => {};
     keys.encrypted = () => true;
-    localStorage.setItem("aquamarine.capture-ai.u1.a1", JSON.stringify({ terms: 2, hosts: ["api.anthropic.com"] }));
+    localStorage.setItem("aquamarine.capture-ai.u1.a1", JSON.stringify({ terms: 3, hosts: ["api.anthropic.com"] }));
 
     await store.captureChat.send("lunch with Sam");
     expect(store.captureChat.consent).toEqual({ name: "Claude", host: "api.anthropic.com" });
@@ -93,6 +93,39 @@ async function chat(blocks: unknown[], actions: unknown[] = [], more: { pages?: 
   const body = () => server.state.pages.find((p: any) => p.id === "p1").body as string;
   return { store, body, ai, server };
 }
+
+it("leaves an event to the person when the AI's change waits for them", async () => {
+  const event = { id: "a1", tool: "events_create", summary: "Create event “Dentist”", arguments: { title: "Dentist", starts_at: "2026-11-04T10:00:00Z", ends_at: "2026-11-04T11:00:00Z" }, wait_reason: "This change waits for you because the AI opened a picture first." };
+  const { store, ai } = await chat([], [event]);
+  await store.captureChat.send("what does this say?");
+  expect(ai.requests.filter((r: { path: string }) => r.path.startsWith("/ai/actions/") && r.path.endsWith("/apply"))).toEqual([]);
+  store.stop();
+});
+
+it("sends a picture of encrypted notes only for a message from this device", async () => {
+  const { store } = await chat([]);
+  const keys = keysFor(store);
+  keys.ready = async () => {};
+  keys.encrypted = () => true;
+  vi.spyOn(store.api, "aiSettings").mockResolvedValue({ providers: [{ id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true }] } as any);
+  saveCaptureAiHost(store, { name: "Claude", host: "api.anthropic.com" });
+  vi.spyOn(store.attachments, "loaded", "get").mockReturnValue(true);
+  vi.spyOn(store.attachments, "find").mockImplementation((name) => (name === "list.jpg" ? { id: "mine", name, content_type: "image/jpeg" } as any : null));
+  vi.spyOn(store.attachments, "load").mockResolvedValue(undefined as any);
+  const sent = vi.spyOn(store.api, "sendPicture").mockResolvedValue(null);
+  const { pictureIds, sendPictures } = await import("../src/pictures");
+  await pictureIds(store, "![[list.jpg]]");
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  try {
+    void sendPictures(store, { id: "r1", pictures_wanted: ["other", "mine"] } as any);
+    await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+    expect(sent.mock.calls.map(([, picture]) => (picture as any).id)).toEqual(["mine"]);
+  } finally {
+    vi.useRealTimers();
+    localStorage.clear();
+  }
+  store.stop();
+});
 
 const task = (id: string, title: string) => ({ id, tool: "tasks_create", summary: `Create task “${title}”`, arguments: { title } });
 
