@@ -9,7 +9,7 @@ import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
-import { CORE, coreRef, savedName } from "../links";
+import { CORE, coreRef, savedName } from "../link_search";
 import { cellPipes, clauseBounds, CODE_CHAR, dayIsFor, hideCode, isRepeat, likelyTime, linkBeside, linkBounds, localSameAs, MAX_CANDIDATES, onlyLeadIn, pickCandidates, sentenceBounds, sentenceTitle, timesOf, titleBounds, type Span } from "../suggest_card";
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countDismissal, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, savedAiSuggestions, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
 import { offerOff, turnOff, type OffOffer, type SwitchedKind } from "../suggest_off";

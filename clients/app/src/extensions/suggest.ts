@@ -6,7 +6,7 @@ import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { acceptVerb, countVerbs } from "../ai_session";
 import { fmtDayLabel, fmtFullDate, isoDate, localDay } from "../format";
-import { linkPill } from "../links";
+import { linkPill } from "../link_search";
 import { heldReason } from "~/ui/proposal-row";
 import type { StoredRecord } from "../collection_keys";
 import { hostFor } from "./hosts";
