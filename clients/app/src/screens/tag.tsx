@@ -23,6 +23,7 @@ import { isClosed } from "../task_status";
 import type { SavedView } from "../views/generic/types";
 import { retagViews, savedViews, viewTag } from "../views/generic/saved";
 import { OpenView, openFromTab, viewPanel, ViewTabs, type Pick, type RowSlot } from "../views/generic/view_tabs";
+import "../styles/later/pane_widgets.css";
 
 // Everything carrying one tag. Tasks and pages come from the store; events
 // are not synced, so they come from the server.
