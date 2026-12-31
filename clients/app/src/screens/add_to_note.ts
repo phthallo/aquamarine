@@ -1,6 +1,7 @@
 import type { NoteEdit } from "../attachments";
 import { withBlock, withoutBlock } from "../drawing/block";
 import { noteTitle } from "../format";
+import { splitFrontmatter } from "../markdown";
 import { nextTask } from "../next_task";
 import { EditedSince, notice } from "../notify";
 import { isNote } from "../page_kind";
@@ -47,7 +48,8 @@ export async function addToNote(store: Store, route: string, block: string, told
   const add = async () => {
     const edit = editor();
     if (edit?.insertBlock) { edit.insertBlock(block); return; }
-    await change(store, id, (body) => { before = body; return (after = withBlock(body, block)); });
+    const { openFence } = await import("../editor/markdown_doc");
+    await change(store, id, (body) => { before = body; return (after = withBlock(body, block, openFence(splitFrontmatter(body)[1]))); });
   };
   const undo = async () => {
     const edit = editor();
