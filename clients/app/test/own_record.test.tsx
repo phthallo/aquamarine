@@ -48,3 +48,51 @@ it("saves one field without the others, keeps what is typed when that fails, and
   await undoLast();
   expect(data.shelf).toBe("D");
 });
+
+// The record on a server of its own, where `wait` holds back the first save.
+function book(wait?: Promise<void>) {
+  const store = new Store(memoryStorage({ server: "https://s", token: "t", account: "a1" }), { fetch: fakeServer().fetch, session: memoryStorage() });
+  const at = { data: { title: "Dune", shelf: "A" } as Record<string, unknown> | null };
+  const told = () => { store.extensionRecordsVersion++; store.changed(); };
+  const updateRecord = vi.fn(async (_e: string, _c: string, _id: string, change: Record<string, unknown>) => {
+    if (updateRecord.mock.calls.length === 1) await wait;
+    at.data = { ...at.data, ...change };
+    told();
+  });
+  const createRecord = vi.fn(async (_e: string, _c: string, data: Record<string, unknown>, id: string) => { at.data = data; told(); return id; });
+  registerHost(store, { record: async () => at.data && { id: ID, data: at.data, tags: [] }, updateRecord, createRecord, running: new Map(), views: () => [], collectionRecords: async () => [], ownMissing: () => "This collection was deleted." } as unknown as ExtensionHost);
+  const show = (record: string | null = ID) => render(() => <OwnRecord store={store} nav={{} as never} own={BOOKS} main record={record} show={() => {}} />);
+  const type = async (label: string, value: string) => { const el = await screen.findByLabelText<HTMLTextAreaElement>(label); fireEvent.input(el, { target: { value } }); return el; };
+  return { store, at, told, updateRecord, createRecord, show, type };
+}
+const note = () => document.getElementById("note")?.textContent;
+
+it("forgets what was typed once it is saved after leaving, so it never goes over a newer value", async () => {
+  const { at, show, type } = book();
+  const page = show();
+  await type("Shelf", "B");
+  page.unmount();
+  await vi.waitFor(() => expect(at.data!.shelf).toBe("B"));
+  await new Promise((done) => setTimeout(done));
+  at.data = { ...at.data, shelf: "C" };
+  const again = show();
+  await vi.waitFor(async () => expect((await screen.findByLabelText<HTMLTextAreaElement>("Shelf")).value).toBe("C"));
+  again.unmount();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(at.data!.shelf).toBe("C");
+});
+
+it("saves in the order of typing, also when the page was left while the first save was on its way", async () => {
+  let go!: () => void;
+  const { at, show, type } = book(new Promise((done) => { go = done; }));
+  const page = show();
+  await type("Shelf", "B");
+  page.unmount();
+  show();
+  fireEvent.focusOut(await type("Shelf", "BC"));
+  await new Promise((done) => setTimeout(done, 20));
+  go();
+  await vi.waitFor(() => expect(note()).toContain("Saved “Shelf”"));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(at.data!.shelf).toBe("BC");
+});

@@ -36,6 +36,11 @@ type Drafts = Record<string, string>;
 // that a second try after a lost answer doesn't make it twice.
 interface Edits { drafts: Drafts; id: string }
 
+// Every page of a record reads what is kept again once one changes it, and
+// saves behind the others: a save goes on after its page was left.
+const [turns, setTurns] = createSignal(0);
+const saves = new Map<string, Promise<unknown>>();
+
 const TITLE = "title";
 const DAY = /^\d{4}-\d\d-\d\d$/;
 // More digits than a number keeps.
@@ -73,9 +78,13 @@ export function OwnRecord(props: {
   const fresh = props.record === null;
   const kept = keptEdits<Edits>(props.store, "record");
   const key = `${props.own.id}/${props.record ?? "new"}`;
-  const before = kept.get(key);
-  const id = props.record ?? before?.id ?? crypto.randomUUID();
-  const [drafts, setDrafts] = createSignal<Drafts>(before?.drafts ?? {});
+  const id = props.record ?? kept.get(key)?.id ?? crypto.randomUUID();
+  const drafts = (): Drafts => (turns(), kept.get(key)?.drafts ?? {});
+  const setDrafts = (change: (now: Drafts) => Drafts) => {
+    const next = change(drafts());
+    kept.set(key, Object.keys(next).length ? { drafts: next, id } : null);
+    setTurns((n) => n + 1);
+  };
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [busy, setBusy] = createSignal(false);
   const [problem, setProblem] = createSignal("");
@@ -83,8 +92,7 @@ export function OwnRecord(props: {
   let done = false;
   const { generation } = props.store;
   let left = false;
-  createEffect(() => { const now = drafts(); if (!done) kept.set(key, Object.keys(now).length ? { drafts: now, id } : null); });
-  const finish = () => { done = true; kept.set(key, null); };
+  const finish = () => { done = true; setDrafts(() => ({})); };
 
   // `null` once it is known to be gone.
   const version = createMemo(() => store().extensionRecordsVersion);
@@ -174,8 +182,12 @@ export function OwnRecord(props: {
   }
 
   // Saves one after another, so an earlier one never comes last.
-  let last: Promise<unknown> = Promise.resolve();
-  const queued = <T,>(run: () => Promise<T>) => { const mine = last.then(run); last = mine.catch(() => {}); return mine; };
+  const queued = <T,>(run: () => Promise<T>) => {
+    const mine = (saves.get(id) ?? Promise.resolve()).then(run);
+    const over = mine.catch(() => {}).then(() => { if (saves.get(id) === over) saves.delete(id); });
+    saves.set(id, over);
+    return mine;
+  };
   const write = (field: string, value: unknown) => host().updateRecord(props.own.id, OWN_RECORDS, id, { [field]: value });
   // Puts `to` back where the field still has `from`.
   const turn = (field: string, from: unknown, to: unknown, verb: "undo" | "redo") => async () => {
@@ -196,6 +208,8 @@ export function OwnRecord(props: {
     void queued(async () => {
       // Another workspace, or signed out.
       if (props.store.stale(generation)) return;
+      // Saved, put back or typed on since.
+      if (drafts()[field] !== text) return;
       const was = data()[field] ?? null;
       // An unlinked name that only looks like the link's isn't a change.
       if (was === value || text === savedText(field)) { if (drafts()[field] === text) drop(field); return; }
