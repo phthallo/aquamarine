@@ -437,19 +437,31 @@ fn items(service: &'static str, answer: &Value, found: &mut Vec<Report>) {
 }
 
 /// A mail thread, which is also about the item that its newest message names
-/// when a service sent it.
+/// when a service sent it. The message's own key comes last: it tells a later
+/// read that nothing came since, also when the date can't.
 pub(super) fn of_thread(thread: &Value) -> Option<Report> {
     let newest = mail::newest(thread)?;
     let mut keys = vec![Key::mail(&newest.thread)];
     keys.extend(of_message(&newest.address, &newest.subject, &newest.body));
+    keys.extend(newest.message.as_deref().map(message));
     let invited = links(&newest.body)
         .find(|key| key.service == crate::integrations::google::KEY && !keys.contains(key));
     Some(Report {
         keys,
         invited,
         reporter: "gmail",
-        at: newest.at,
+        // Its sender can write any date. One still to come says nothing, and
+        // as the time of the read it would make the mail new in each run.
+        at: newest
+            .at
+            .filter(|at| *at <= time::now() + MAIL_DELAY)
+            .or(newest.arrived),
     })
+}
+
+/// One mail, whatever thread it is in.
+pub(super) fn message(id: &str) -> Key {
+    Key::new("gmail", format!("message:{id}"))
 }
 
 /// A key as it is stored: nobody can read the repository or the thread from
@@ -532,7 +544,7 @@ async fn keep(conn: &mut PgConnection, by: By, report: Report) -> Result<(), sql
             .bind(hashed(by.user, key))
             .bind(key.service)
             .bind(report.reporter)
-            // A mail's own date can be in the future.
+            // A mail's own date can be a little ahead.
             .bind(report.at.map(|at| at.min(now)))
             .bind(&record_type)
             .bind(record_id)
