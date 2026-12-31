@@ -10,7 +10,7 @@ import { draggable } from "../dnd";
 import { fmtMonth, fmtWeekday } from "../format";
 import { todayOf } from "../needs";
 import { byDue, DraftNotice } from "./tasks";
-import { FilterBar, filterActive, filterClock, filterCount, filterTasks, normalizeFilter, ownedTasks, tagNames, taskOwner, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { FilterBar, filterActive, filterClock, filterCount, filterTasks, normalizeFilter, onlyProject, ownedTasks, tagNames, taskOwner, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { taskDay } from "../views/task_day";
 import { isViewId } from "../views/task_views";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
@@ -159,7 +159,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: 
   );
   const time = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? store().clock(t.scheduled_at) : "");
   return (
-    <Show when={rows().length} fallback={<Show when={filterActive(props.filter)} fallback={<WidgetEmpty text="No open tasks" />}><NothingMatches words={normalizeFilter(props.filter).text} filters={filterActive({ ...normalizeFilter(props.filter), text: "" })} /></Show>}>
+    <Show when={rows().length} fallback={<Show when={filterActive(props.filter) && !onlyProject(props.filter)} fallback={<WidgetEmpty text="No open tasks" />}><NothingMatches words={normalizeFilter(props.filter).text} filters={filterActive({ ...normalizeFilter(props.filter), text: "" })} /></Show>}>
       <div class="simple-tasks" classList={{ grouped: props.grouped }}>
         <Show when={props.grouped} fallback={<><WidgetHeading>Tasks <span class="count">{rows().length}</span></WidgetHeading><For each={rows()}>{(r) => <Row row={r} when={dateCell(r.day)} />}</For></>}>
           <For each={groups()}>{(g) => (
