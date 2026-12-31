@@ -2,7 +2,7 @@
 // where the server can't: gives a new one its key, and brings each record up
 // to date with a change of the fields, by the server's own rules
 // (aquamarine_core::own_collections) as WebAssembly.
-import { ApiError, staysQueued } from "../api";
+import { ApiError, staysQueued, Superseded } from "../api";
 import { keysFor, type StoredRecord } from "../collection_keys";
 import type { Store } from "../store";
 import { wasmRuns } from "../wasm_runs";
@@ -120,6 +120,7 @@ export async function changeSealed(host: ExtensionHost, id: string, ops: FieldOp
         return { id: r.id, updated_at: r.updated_at, ...(sealed && { ciphertext: sealed.ciphertext }) };
       })));
     }
+    if (store.stale(generation)) throw new Superseded();
     try {
       return await store.api.patch<OwnCollection>(`/collections/${id}`, { ...ops, sealed: { key_version: Math.min(...versions, keys.version(id, OWN_RECORDS)!), into: found.into, records } });
     } catch (e) {

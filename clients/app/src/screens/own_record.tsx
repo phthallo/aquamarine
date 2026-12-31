@@ -23,6 +23,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dro
 import { IconButton } from "~/ui/icon-button";
 import { LoadState } from "./load_state";
 import { openRecord } from "./open_reference";
+import { quoted } from "./own_words";
 import { LinkedFrom, refParts } from "./record_links_field";
 import { FormActions } from "./settings/row";
 import { Field } from "./shared_fields";
@@ -48,7 +49,6 @@ const DAY = /^\d{4}-\d\d-\d\d$/;
 const DIGITS = 15;
 const PEOPLE = "people";
 
-const quoted = (text: string) => { const line = [...text.trim().replace(/\s+/g, " ")]; return `“${line.length > 60 ? `${line.slice(0, 57).join("")}...` : line.join("")}”`; };
 const filled = (data: Data | undefined) => Object.fromEntries(Object.entries(data ?? {}).filter(([, value]) => value != null));
 const sameData = (a: Data, b: Data) => Object.keys({ ...a, ...b }).every((id) => a[id] === b[id]);
 
