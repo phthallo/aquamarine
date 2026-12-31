@@ -32,7 +32,7 @@ import { parseCanvas, type FileNode } from "../canvas/model";
 import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_day";
-import { PageTree } from "./page_tree";
+import { PageTree, type TreeHandle } from "./page_tree";
 import { PathLine } from "./path_crumbs";
 import { notesView, saveNotesView, type NotesView } from "../notes_view";
 import { WidgetMenu } from "./widgets";
@@ -152,7 +152,7 @@ function EditorFailed(props: { error: unknown; body: string }) {
 // the pane's header, whose settings menu then holds the switch.
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab">; folderId?: () => string | null; pane?: NotesPane }) {
   const store = useStore(props.store);
-  let tree: { create(kind: "folder" | "section"): void } | undefined;
+  let tree: TreeHandle | undefined;
   const [showArchived, setShowArchived] = createSignal(false);
   const [deviceView, setView] = createSignal<NotesView>(notesView());
   const view = () => (props.pane ? props.pane.view() ?? "list" : deviceView());
@@ -164,6 +164,14 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
   // A folder opened in the gallery; the tree shows every folder at once.
   const folder = () => (view() === "gallery" ? props.folderId?.() ?? null : null);
   const folderPage = () => { const id = folder(); return id ? store().pages.get(id) : undefined; };
+  // A new note goes in the folder shown, or in the list in the one last pressed,
+  // as from the sidebar.
+  const into = () => {
+    const parent = view() === "list" ? tree?.current() : folder();
+    if (parent && view() === "list") tree?.expand(parent);
+    return parent ?? null;
+  };
+  const newNote = () => props.nav.newPage(undefined, into() ?? undefined);
   // Folders and sections are named in the tree's rename field, so the tree
   // shows for it; the device's saved view stays as it was.
   const create = (kind: "folder" | "section") => {
@@ -199,9 +207,9 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
           <OverflowMenu actions={[
             ...(phone() && !props.pane ? [viewAction()] : []),
             { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
-            { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(undefined, folder() ?? undefined), options: [
-              { label: "New note", icon: FilePlus, run: () => props.nav.newPage(undefined, folder() ?? undefined) },
-              { label: "New canvas", icon: LayoutDashboard, run: () => props.nav.page(props.store.createPage("Canvas", "", folder(), "canvas").id) },
+            { label: "New note", icon: Plus, primary: true, run: newNote, options: [
+              { label: "New note", icon: FilePlus, run: newNote },
+              { label: "New canvas", icon: LayoutDashboard, run: () => props.nav.page(props.store.createPage("Canvas", "", into(), "canvas").id) },
               { label: "New note from template", icon: LayoutTemplate, run: () => newFromTemplate(props.store, props.nav) },
               { label: "New folder", icon: FolderPlus, run: () => create("folder") },
               { label: "New section", icon: Rows3, run: () => create("section") }

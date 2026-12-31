@@ -199,7 +199,7 @@ export function PageTree(props: TreeProps) {
     if (el && treeEl?.contains(el)) {
       const row = el.closest<HTMLElement>(ROWS);
       placeRow = row?.dataset.pageId ?? row?.dataset.folderId ?? null;
-    } else if (!el?.closest(".note-actions, .tree-head, [role=menu], [role=dialog], .head-search")) placeRow = null;
+    } else if (!el?.closest(".note-actions, .tree-head, .notes-head, [role=menu], [role=dialog], .head-search")) placeRow = null;
   };
   document.addEventListener("focusin", trackFocus);
   onCleanup(() => document.removeEventListener("focusin", trackFocus));
