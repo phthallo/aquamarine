@@ -102,7 +102,7 @@ describe("flashcards as a part of Study", () => {
 
   it("brings Study on for a member who had Flashcards, with the same cards, and opens Cards the first time only", async () => {
     const { server, again, kept, state, store } = await updated(["flashcards"]);
-    expect([state("study"), state("flashcards")]).toEqual([["0.2.1", true, true, null], ["0.2.0", true, true, null]]);
+    expect([state("study"), state("flashcards")]).toEqual([["0.3.0", true, true, null], ["0.2.0", true, true, null]]);
     expect(JSON.stringify(server.state.records)).toBe(kept);
     // Study's own token never reads notes: with that scope it could not
     // write tasks or events while notes are end-to-end encrypted.
@@ -118,7 +118,7 @@ describe("flashcards as a part of Study", () => {
 
   it("updates Study without a question where both were on, and asks where it was on alone", async () => {
     const both = await updated(["flashcards", "study"]);
-    expect([both.state("study"), both.state("flashcards")]).toEqual([["0.2.1", true, true, null], ["0.2.0", true, true, null]]);
+    expect([both.state("study"), both.state("flashcards")]).toEqual([["0.3.0", true, true, null], ["0.2.0", true, true, null]]);
     const ahead = await updated(["flashcards", "study"], { flashcards: "0.2.0", study: "0.2.0" });
     expect(Object.keys(ahead.again.installed.get("study")!.manifest.parts)).toEqual(["flashcards"]);
     await vi.waitFor(() => expect(ownViews(ahead.store).map((v) => v.extensionId)).toEqual(["study"]));
