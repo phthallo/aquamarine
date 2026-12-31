@@ -624,7 +624,7 @@ fn attr(tag: &str, name: &str) -> Option<String> {
 
 /// What the first `name` element of `html` holds, up to its matching close
 /// or the end of the page.
-fn inner<'a>(html: &'a str, lower: &str, name: &str) -> Option<&'a str> {
+pub(crate) fn inner<'a>(html: &'a str, lower: &str, name: &str) -> Option<&'a str> {
     let open = next_open(lower, name, 0)?;
     let start = open + lower[open..].find('>')? + 1;
     let end = close_of(lower, name, start).unwrap_or(html.len());
@@ -918,6 +918,7 @@ fn sent(url: &str, body: String) -> Result<Page, String> {
         kind: Kind::Html,
         body,
         cut: false,
+        told: None,
     })
 }
 
@@ -996,6 +997,7 @@ mod tests {
             kind: Kind::Html,
             body: body.into(),
             cut: false,
+            told: None,
         }
     }
 
