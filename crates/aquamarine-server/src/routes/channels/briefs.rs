@@ -6,7 +6,7 @@
 //!
 //! An orchestrator works for one member: it gives only what that member asked
 //! for in the channel, only to agents of that member, and to none that may do
-//! more than itself.
+//! more than itself. That member's own agents are among them (`own.rs`).
 use std::collections::HashMap;
 
 use chrono::{NaiveDateTime, TimeDelta};
@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::orchestrator::{self, works};
 use super::questions::{self, line};
 use super::{Channel, Draft, PLACE_LASTS, Who, after, checks, claims, folded, hold, id_in, open};
-use super::{post, refused};
+use super::{own, post, refused};
 use crate::auth::{self, Session};
 use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, params, time};
@@ -64,6 +64,11 @@ pub(super) struct Brief {
     /// Who checks the work; the orchestrator when it names nobody.
     pub(super) checker_client: Option<String>,
     pub(super) checker_session: Option<String>,
+    /// The member's own agents, whose names are in `by_client`, `to_client` and
+    /// `checker_client` then.
+    pub(super) by_agent: Option<Uuid>,
+    pub(super) to_agent: Option<Uuid>,
+    pub(super) checker_agent: Option<Uuid>,
     pub(super) state: String,
     pub(super) version: i64,
 }
@@ -71,20 +76,36 @@ pub(super) struct Brief {
 pub(super) const COLUMNS: &str = "b.id, b.channel_id, b.task_id, b.message_id, b.from_id, b.goal, b.settled, \
      b.check_how, b.stop, b.by_user, b.by_client, b.by_session, b.sign_in_id, b.to_client, \
      b.to_session, b.claim_id, b.created_at, b.by_member, b.checker_client, b.checker_session, \
-     b.state, b.version";
+     b.state, b.version, b.by_agent, b.to_agent, b.checker_agent";
 
 /// An agent as `give` names it: its app, and the session if one is meant.
 pub(super) fn shown_name(client: &str, session: Option<&str>) -> String {
-    session.map_or_else(|| client.to_string(), |s| format!("{client}/{s}"))
+    // An own agent has none.
+    match session.filter(|s| !s.is_empty()) {
+        Some(session) => format!("{client}/{session}"),
+        None => client.to_string(),
+    }
+}
+
+/// An agent of the member that a brief names: an app, in one session if one is
+/// meant, or the member's own agent.
+#[derive(Clone, PartialEq)]
+struct Named {
+    name: String,
+    session: Option<String>,
+    agent: Option<Uuid>,
 }
 
 impl Brief {
     /// Whether it gives its task to `who`.
     fn is_for(&self, who: &Who) -> bool {
-        who.kind == "client"
-            && self.by_user == who.user
-            && self.to_client == who.client
+        who.is(self.by_user, &self.to_client, self.to_agent)
             && self.to_session.as_ref().is_none_or(|s| *s == who.session)
+    }
+
+    /// Whether `choice` still is the agent that gave the task.
+    pub(super) fn led_by(&self, choice: &orchestrator::Choice) -> bool {
+        choice.is(self.by_user, &self.by_client, self.by_agent)
     }
 
     /// Why its task can't be taken or given, once the work is finished.
@@ -101,12 +122,16 @@ impl Brief {
     }
 
     /// The sign-ins that it stands on: the one that gave the task, or those of
-    /// the same app when it signed in again.
+    /// the same app when it signed in again. An own agent's stands for as long as it
+    /// is on Auto.
     pub(super) async fn givers(
         &self,
         conn: &mut PgConnection,
         account: Uuid,
     ) -> Result<Vec<Session>, sqlx::Error> {
+        if let Some(agent) = self.by_agent {
+            return Ok(Vec::from_iter(own::fit(conn, account, agent).await?));
+        }
         let mut agents = auth::agents_of(conn, account, self.by_user).await?;
         agents.retain(|s| s.client() == self.by_client && works(s));
         if agents.iter().any(|s| s.id == self.sign_in_id) {
@@ -233,14 +258,29 @@ impl Give {
     }
 }
 
-/// Finds the agent of `who`'s member that `named` means, "Codex" or "Codex/one".
+/// Finds the agent of `who`'s member that `named` means, "Codex" or "Codex/one". An
+/// app can't take the name of one of their own agents, `own`.
 async fn agent_named(
     conn: &mut PgConnection,
     channel: &Channel,
     who: &Who,
-    agents: &[Session],
+    (agents, own): (&[Session], &[own::Own]),
     named: &str,
-) -> Result<(String, Option<String>), ApiError> {
+) -> Result<Named, ApiError> {
+    if let Some(agent) = own.iter().find(|a| folded(&a.name) == folded(named)) {
+        if agent.why().is_some() {
+            let name = &agent.name;
+            return Err(refused(format!(
+                "{name} isn't on Auto, so it can't work in channels. Name another agent, or ask \
+                 your member to change that."
+            )));
+        }
+        return Ok(Named {
+            name: agent.name.clone(),
+            session: None,
+            agent: Some(agent.id),
+        });
+    }
     let mut apps: Vec<&str> = agents
         .iter()
         .filter(|s| works(s))
@@ -249,7 +289,11 @@ async fn agent_named(
     apps.sort_unstable();
     apps.dedup();
     if let Some(app) = apps.iter().find(|app| folded(app) == folded(named)) {
-        return Ok((app.to_string(), None));
+        return Ok(Named {
+            name: app.to_string(),
+            session: None,
+            agent: None,
+        });
     }
     // The longest first, as an app's name can have a "/".
     apps.sort_by_key(|app| std::cmp::Reverse(app.chars().count()));
@@ -258,6 +302,7 @@ async fn agent_named(
         Some((*app, session))
     });
     let Some((app, session)) = found else {
+        apps.extend(own.iter().filter(|a| a.why().is_none()).map(|a| &*a.name));
         apps.sort_unstable();
         return Err(refused(format!(
             "Your member has no agent with this name here. Theirs are: {}.",
@@ -269,7 +314,7 @@ async fn agent_named(
          AND client = $3 AND session = $4 AND used_at > $5)",
     )
     .bind(channel.id)
-    .bind(who.user)
+    .bind(who.member)
     .bind(app)
     .bind(session)
     .bind(time::now() - PLACE_LASTS)
@@ -280,7 +325,31 @@ async fn agent_named(
             "{app} has no session “{session}” in this channel. Send `agent` as \"{app}\"."
         )));
     }
-    Ok((app.to_string(), Some(session.to_string())))
+    Ok(Named {
+        name: app.to_string(),
+        session: Some(session.to_string()),
+        agent: None,
+    })
+}
+
+/// What `named` may do and `own` may not, in words, if anything. `agents` are the
+/// sign-ins of its member.
+async fn beyond(
+    conn: &mut PgConnection,
+    account: Uuid,
+    agents: &[Session],
+    named: &Named,
+    own: &Session,
+) -> Result<Option<String>, sqlx::Error> {
+    if let Some(agent) = named.agent {
+        return wider(conn, &Session::own_agent(agent, &named.name, account), own).await;
+    }
+    for sign_in in agents.iter().filter(|s| s.client() == named.name) {
+        if let Some(more) = wider(conn, sign_in, own).await? {
+            return Ok(Some(more));
+        }
+    }
+    Ok(None)
 }
 
 /// Gives a task to an agent in the channel that `channel` names, after
@@ -323,7 +392,8 @@ pub(crate) async fn give(
     hold(conn, &channel).await?;
     orchestrator::act(conn, account, &channel, who).await?;
     let [goal, settled, check, stop] = &give.texts;
-    let agents = auth::agents_of(conn, account, who.user).await?;
+    let agents = auth::agents_of(conn, account, who.member).await?;
+    let owns = own::of_member(conn, account, who.member).await?;
     let mut named = give.agent.clone();
     if named.is_empty() {
         // One that was reopened goes to whoever had it last.
@@ -333,26 +403,34 @@ pub(crate) async fn give(
         )
         .bind(account)
         .bind(task.id)
-        .bind(who.user)
+        .bind(who.member)
         .fetch_optional(&mut *conn)
         .await?;
         named = last.ok_or_else(|| refused("Give `agent`."))?;
     }
-    let (app, session) = agent_named(conn, &channel, who, &agents, &named).await?;
-    let (checker, checks_in) = if give.checker.is_empty() {
-        (None, None)
+    let doer = agent_named(conn, &channel, who, (&agents, &owns), &named).await?;
+    let checker = if give.checker.is_empty() {
+        None
     } else {
-        let checker = agent_named(conn, &channel, who, &agents, &give.checker).await?;
-        if checker == (app.clone(), session.clone()) {
+        let checker = agent_named(conn, &channel, who, (&agents, &owns), &give.checker).await?;
+        if checker == doer {
             return Err(refused(SAME_CHECKER));
         }
-        (Some(checker.0), checker.1)
+        Some(checker)
+    };
+    let as_named = |name: &Option<String>, session: &Option<String>, agent| {
+        name.as_ref().map(|name| Named {
+            name: name.clone(),
+            session: session.clone(),
+            agent,
+        })
     };
     if let Some(before) = &before
-        && (before.by_user, &before.by_client) == (who.user, &who.client)
-        && (&before.to_client, &before.to_session) == (&app, &session)
+        && who.is(before.by_user, &before.by_client, before.by_agent)
+        && as_named(&Some(before.to_client.clone()), &before.to_session, before.to_agent)
+            == Some(doer.clone())
         && before.from_id == give.from
-        && (&before.checker_client, &before.checker_session) == (&checker, &checks_in)
+        && as_named(&before.checker_client, &before.checker_session, before.checker_agent) == checker
         && before.by_member == give.by_member
         && matches!(&*before.state, "given" | "working")
         && [&before.goal, &before.settled, &before.check_how, &before.stop]
@@ -383,37 +461,33 @@ pub(crate) async fn give(
     )
     .bind(channel.id)
     .bind(give.from)
-    .bind(who.user)
+    .bind(who.member)
     .fetch_one(&mut *conn)
     .await?;
     if !by_member {
         return Err(refused(FROM));
     }
-    for sign_in in agents.iter().filter(|s| s.client() == app) {
-        if let Some(more) = wider(conn, sign_in, own).await? {
-            return Err(refused(format!(
-                "{app} can {more} and you can't. Give the task to another agent, or ask your \
-                 member to change what {app} may do."
-            )));
-        }
+    if let Some(more) = beyond(conn, account, &agents, &doer, own).await? {
+        let app = &doer.name;
+        return Err(refused(format!(
+            "{app} can {more} and you can't. Give the task to another agent, or ask your \
+             member to change what {app} may do."
+        )));
     }
-    for sign_in in agents
-        .iter()
-        .filter(|s| checker.as_deref() == Some(s.client()))
+    if let Some(checker) = &checker
+        && let Some(more) = beyond(conn, account, &agents, checker, own).await?
     {
-        if let Some(more) = wider(conn, sign_in, own).await? {
-            let name = sign_in.client();
-            return Err(refused(format!(
-                "{name} can {more} and you can't. Name another `checker`, or ask your member to \
-                 change what {name} may do."
-            )));
-        }
+        let name = &checker.name;
+        return Err(refused(format!(
+            "{name} can {more} and you can't. Name another `checker`, or ask your member to \
+             change what {name} may do."
+        )));
     }
     let now = time::now();
     if let Some(before) = before {
         end(conn, before.id, "given_again").await?;
     }
-    let to = shown_name(&app, session.as_deref());
+    let to = shown_name(&doer.name, doer.session.as_deref());
     draft.text.insert_str(0, &format!("@{to}\n\n"));
     let (message, new) = post(conn, account, &channel, who, draft, ws.zone).await?;
     if !new {
@@ -425,9 +499,9 @@ pub(crate) async fn give(
          VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(message)
-    .bind(who.user)
-    .bind(&app)
-    .bind(&session)
+    .bind(doer.agent.unwrap_or(who.member))
+    .bind(if doer.agent.is_some() { "" } else { &doer.name })
+    .bind(&doer.session)
     .bind(&to)
     .execute(&mut *conn)
     .await?;
@@ -435,8 +509,9 @@ pub(crate) async fn give(
         "INSERT INTO task_briefs AS b (account_id, channel_id, task_id, message_id, from_id, goal, \
          settled, check_how, stop, for_id, by_user, by_client, by_session, sign_in_id, to_client, \
          to_session, created_at, changed_at, by_member, checker_user, checker_client, \
-         checker_session) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, \
-         $14, $15, $16, $16, $17, CASE WHEN $18 IS NOT NULL THEN $10 END, $18, $19) \
+         checker_session, by_agent, to_agent, checker_agent) VALUES ($1, $2, $3, $4, $5, $6, $7, \
+         $8, $9, $10, $10, $11, $12, $13, $14, $15, $16, $16, $17, \
+         CASE WHEN $18 IS NOT NULL THEN $10 END, $18, $19, $20, $21, $22) \
          RETURNING {COLUMNS}"
     ))
     .bind(account)
@@ -448,16 +523,23 @@ pub(crate) async fn give(
     .bind(settled)
     .bind(check)
     .bind(stop)
-    .bind(who.user)
-    .bind(&who.client)
+    .bind(who.member)
+    .bind(who.agent().map_or(&who.client, |_| &who.name))
     .bind(&who.session)
     .bind(own.id)
-    .bind(&app)
-    .bind(&session)
+    .bind(&doer.name)
+    .bind(&doer.session)
     .bind(now)
     .bind(give.by_member)
-    .bind(&checker)
-    .bind(&checks_in)
+    .bind(checker.as_ref().map(|checker| &checker.name))
+    .bind(
+        checker
+            .as_ref()
+            .and_then(|checker| checker.session.as_ref()),
+    )
+    .bind(who.agent())
+    .bind(doer.agent)
+    .bind(checker.as_ref().and_then(|checker| checker.agent))
     .fetch_one(&mut *conn)
     .await?;
     gave(conn, &channel, &made, false).await
@@ -470,15 +552,18 @@ async fn gave(
     brief: &Brief,
     again: bool,
 ) -> Result<Value, ApiError> {
+    // An own agent is started by the server.
     let listens: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM channel_places WHERE channel_id = $1 AND reader_id = $2 \
-         AND client = $3 AND ($4::text IS NULL OR session = $4) AND waits_until > $5)",
+        "SELECT $6 OR EXISTS (SELECT 1 FROM channel_places WHERE channel_id = $1 \
+         AND reader_id = $2 AND client = $3 AND ($4::text IS NULL OR session = $4) \
+         AND waits_until > $5)",
     )
     .bind(channel.id)
     .bind(brief.by_user)
     .bind(&brief.to_client)
     .bind(&brief.to_session)
     .bind(time::now())
+    .bind(brief.to_agent.is_some())
     .fetch_one(conn)
     .await?;
     let to = brief.to();
@@ -562,7 +647,7 @@ pub(super) async fn for_claim(
         && (time::now() < brief.created_at + claims::LASTS
             // Finished work, which goes to the member when its agent doesn't go on.
             || checks::wrong(conn, brief.id).await?.is_some());
-    if kept && choice.is(brief.by_user, &brief.by_client) {
+    if kept && brief.led_by(&choice) {
         return Err(refused(format!(
             "Nothing was changed. The orchestrator gave this task to {}. Take another one.",
             brief.to()
@@ -686,7 +771,7 @@ pub(super) async fn back(
     session: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE task_briefs SET state = 'given', claim_id = NULL, to_session = $2, \
+        "UPDATE task_briefs SET state = 'given', claim_id = NULL, to_session = NULLIF($2, ''), \
          version = version + 1, changed_at = $3 WHERE id = $1",
     )
     .bind(brief)
@@ -709,9 +794,10 @@ pub(super) async fn again(
         "INSERT INTO task_briefs (account_id, channel_id, task_id, message_id, from_id, goal, \
          settled, check_how, stop, by_member, for_id, by_user, by_client, by_session, sign_in_id, \
          to_client, to_session, checker_user, checker_client, checker_session, created_at, \
-         changed_at) SELECT account_id, channel_id, task_id, $2, from_id, goal, settled, \
+         changed_at, by_agent, to_agent, checker_agent) SELECT account_id, channel_id, task_id, $2, from_id, goal, settled, \
          check_how, stop, by_member, for_id, by_user, by_client, by_session, sign_in_id, \
-         to_client, $3, checker_user, checker_client, checker_session, $4, $4 \
+         to_client, NULLIF($3, ''), checker_user, checker_client, checker_session, $4, $4, \
+         by_agent, to_agent, checker_agent \
          FROM task_briefs WHERE id = $1",
     )
     .bind(brief)
@@ -758,20 +844,19 @@ pub(super) async fn refuse_given_back(
     let last: Option<Brief> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM (SELECT * FROM task_briefs WHERE account_id = $1 AND task_id = $2 \
            ORDER BY created_at DESC LIMIT 1) b \
-         WHERE b.end_reason = 'given_back' AND b.by_user = $3 AND b.to_client = $4"
+         WHERE b.end_reason = 'given_back' AND b.by_user = $3"
     ))
     .bind(account)
     .bind(task)
-    .bind(who.user)
-    .bind(&who.client)
+    .bind(who.member)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some(brief) = last else {
+    let app = |brief: &Brief| who.is(brief.by_user, &brief.to_client, brief.to_agent);
+    let Some(brief) = last.filter(app) else {
         return Ok(());
     };
     let choice = orchestrator::choice(conn, brief.channel_id).await?;
-    if !choice.is(brief.by_user, &brief.by_client) || brief.givers(conn, account).await?.is_empty()
-    {
+    if !brief.led_by(&choice) || brief.givers(conn, account).await?.is_empty() {
         return Ok(());
     }
     Err(refused(format!(
@@ -833,22 +918,21 @@ pub(super) async fn first_for(
     channel: &Channel,
     who: &Who,
     task: Uuid,
-) -> Result<Option<(String, String)>, sqlx::Error> {
+) -> Result<Option<(String, String, Option<Uuid>)>, sqlx::Error> {
     let brief = open_brief(conn, account, task, "").await?;
     let Some(brief) = brief.filter(|b| b.channel_id == channel.id && b.is_for(who)) else {
         return Ok(None);
     };
     // It would ask itself.
-    if (&brief.by_client, &brief.by_session) == (&who.client, &who.session) {
+    if who.is(brief.by_user, &brief.by_client, brief.by_agent) && brief.by_session == who.session {
         return Ok(None);
     }
     orchestrator::hold_default(conn, channel).await?;
     let choice = orchestrator::choice(conn, channel.id).await?;
-    if !choice.is(brief.by_user, &brief.by_client) || brief.givers(conn, account).await?.is_empty()
-    {
+    if !brief.led_by(&choice) || brief.givers(conn, account).await?.is_empty() {
         return Ok(None);
     }
-    Ok(Some((brief.by_client, brief.by_session)))
+    Ok(Some((brief.by_client, brief.by_session, brief.by_agent)))
 }
 
 /// What an orchestrator answers a question, or advises the member on it.
@@ -909,7 +993,9 @@ pub(crate) async fn reply(
     let question = questions::locked_one(conn, account, id)
         .await?
         .ok_or_else(none)?;
-    if question.channel_id != channel.id || question.first_user != Some(who.user) {
+    if question.channel_id != channel.id
+        || (question.first_user, question.first_agent) != (Some(who.member), who.agent())
+    {
         return Err(none());
     }
     let advice = (!text.is_empty()).then_some(&text);
@@ -924,7 +1010,11 @@ pub(crate) async fn reply(
     if same {
         return Ok(Ok(done));
     }
-    if question.state != "waiting" || question.for_client != who.client {
+    let has_it = match who.agent() {
+        Some(_) => !question.for_client.is_empty(),
+        None => question.for_client == who.client,
+    };
+    if question.state != "waiting" || !has_it {
         return Err(none());
     }
     if passes_on {
@@ -990,16 +1080,18 @@ pub(crate) async fn overview(
          FROM task_briefs b LEFT JOIN tasks t ON t.id = b.task_id AND t.account_id = b.account_id \
          LEFT JOIN LATERAL (SELECT * FROM task_checks WHERE brief_id = b.id \
            ORDER BY round DESC LIMIT 1) k ON true \
-         WHERE b.channel_id = $1 AND b.by_user = $2 AND b.by_client = $3 \
+         WHERE b.channel_id = $1 AND b.by_user = $2 AND b.by_agent IS NOT DISTINCT FROM $5 \
+         AND ($5 IS NOT NULL OR b.by_client = $3) \
          AND (b.state <> 'ended' OR (b.changed_at > $4 \
            AND b.end_reason NOT IN ('given_again', 'sent_back'))) \
          ORDER BY b.state = 'ended', b.changed_at DESC LIMIT {LISTED}",
         claims::UNTIL
     ))
     .bind(channel.id)
-    .bind(who.user)
+    .bind(who.member)
     .bind(&who.client)
     .bind(now - LISTED_FOR)
+    .bind(who.agent())
     .fetch_all(&mut *conn)
     .await?;
     let tasks: Vec<Value> = given
@@ -1027,12 +1119,12 @@ pub(crate) async fn overview(
          ORDER BY used_at DESC",
     )
     .bind(channel.id)
-    .bind(who.user)
+    .bind(who.member)
     .bind(now)
     .bind(now - LISTED_FOR)
     .fetch_all(&mut *conn)
     .await?;
-    let mut apps: Vec<String> = auth::agents_of(conn, account, who.user)
+    let mut apps: Vec<String> = auth::agents_of(conn, account, who.member)
         .await?
         .iter()
         .filter(|s| works(s))
@@ -1040,7 +1132,7 @@ pub(crate) async fn overview(
         .collect();
     apps.sort();
     apps.dedup();
-    let agents: Vec<Value> = apps
+    let mut agents: Vec<Value> = apps
         .iter()
         .map(|app| {
             let here = || places.iter().filter(|(client, ..)| client == app);
@@ -1049,6 +1141,10 @@ pub(crate) async fn overview(
             json!({ "agent": app, "listens": listens, "sessions": sessions })
         })
         .collect();
+    let owns = own::of_member(conn, account, who.member).await?;
+    for own in owns.iter().filter(|own| own.why().is_none()) {
+        agents.push(json!({ "agent": own.name, "listens": true, "sessions": [] }));
+    }
     let questions = questions::first_of(conn, account, channel.id, who, zone).await?;
     Ok(Some(
         json!({ "tasks": tasks, "agents": agents, "questions": questions }),

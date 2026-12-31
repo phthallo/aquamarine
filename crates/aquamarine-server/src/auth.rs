@@ -500,6 +500,39 @@ pub struct Session {
 }
 
 impl Session {
+    /// What the member's own agent `id` may do beside their outside agents: as much as
+    /// one signed in with the level Change and no more (`access.rs`), so not publish,
+    /// start workflows, use the browser or see the workspace and settings. It signs in
+    /// nowhere, so only channels ask it.
+    pub(crate) fn own_agent(id: Uuid, name: &str, account: Uuid) -> Self {
+        let scopes = ALL_SCOPES.iter().filter(|scope| {
+            (scope.starts_with("read:") || scope.starts_with("write:"))
+                && !scope.ends_with(":workspace")
+                && !scope.ends_with(":settings")
+        });
+        Self {
+            id,
+            identity_id: Uuid::nil(),
+            kind: "agent".into(),
+            name: Some(name.to_string()),
+            scopes: Some(scopes.map(|scope| scope.to_string()).collect()),
+            account_id: Some(account),
+            extension_id: None,
+            secret_digest: None,
+            expires_at: None,
+            created_at: NaiveDateTime::default(),
+            last_used_at: None,
+            last_used_ip: None,
+            interactive: false,
+            idle_days: None,
+            client: None,
+            secret: None,
+            presented: None,
+            email_address: String::new(),
+            user: None,
+        }
+    }
+
     /// The identity's email address and its user, `None` before the profile
     /// is set up. Empty once taken.
     fn take_identity(&mut self) -> (String, Option<User>) {

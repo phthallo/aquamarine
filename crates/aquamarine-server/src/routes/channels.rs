@@ -39,6 +39,7 @@ pub(crate) mod briefs;
 pub(crate) mod checks;
 pub(crate) mod claims;
 pub(crate) mod orchestrator;
+pub(crate) mod own;
 pub(crate) mod questions;
 pub(crate) mod waiters;
 
@@ -111,6 +112,8 @@ pub(crate) struct Who {
     /// The member, the agent Aquamarine runs, or the member that an outside
     /// agent is signed in for.
     pub(crate) user: Uuid,
+    /// The member whose agent it is, or the member.
+    pub(crate) member: Uuid,
     pub(crate) name: String,
     /// An outside agent's app; empty for the others.
     pub(crate) client: String,
@@ -120,10 +123,25 @@ pub(crate) struct Who {
 }
 
 impl Who {
+    /// The agent that Aquamarine runs, if it is one.
+    pub(crate) fn agent(&self) -> Option<Uuid> {
+        (self.kind == "agent").then_some(self.user)
+    }
+
+    /// Whether it is the own agent `agent` or, without one, the app `client` of
+    /// `member`.
+    fn is(&self, member: Uuid, client: &str, agent: Option<Uuid>) -> bool {
+        match agent {
+            Some(_) => self.agent() == agent,
+            None => self.kind == "client" && self.user == member && self.client == client,
+        }
+    }
+
     fn member(ctx: &ChannelsCtx) -> Self {
         Self {
             kind: "member",
             user: ctx.user.id,
+            member: ctx.user.id,
             name: ctx.user.name.clone(),
             client: String::new(),
             session: String::new(),
@@ -1244,7 +1262,8 @@ pub(crate) async fn member_left(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE task_claims SET expires_at = LEAST(expires_at, $3), told = true \
-         WHERE id IN (SELECT id FROM task_claims WHERE account_id = $1 AND holder_id = $2 \
+         WHERE id IN (SELECT id FROM task_claims WHERE account_id = $1 AND (holder_id = $2 \
+           OR holder_id IN (SELECT id FROM users WHERE is_agent AND owner_id = $2)) \
          AND ended_at IS NULL FOR UPDATE SKIP LOCKED)",
     )
     .bind(account)
@@ -1443,8 +1462,9 @@ async fn switch(
     .await?
     .rows_affected();
     // General is on without a row, and a project's channel is off without one.
+    let mut turned = changed > 0;
     if changed == 0 && on == project.is_some() {
-        sqlx::query(
+        let made = sqlx::query(
             "INSERT INTO channels (account_id, project_id, enabled, turned_on_by, turned_on_at, \
              created_at) SELECT $1, $2, $3, CASE WHEN $3 THEN $4::uuid END, \
              CASE WHEN $3 THEN $5::timestamp END, $5 WHERE NOT EXISTS (SELECT 1 FROM channels \
@@ -1458,6 +1478,10 @@ async fn switch(
         .bind(time::now())
         .execute(&mut *tx)
         .await?;
+        turned = made.rows_affected() > 0;
+    }
+    if on && turned {
+        own::arrives_in(&mut tx, account, project).await?;
     }
     tell(&mut tx, account, project).await?;
     let channel = list(&mut tx, &ctx, Some(&key(project))).await?.pop();
@@ -1679,7 +1703,7 @@ async fn messages(
 /// `GET /channels/:id/people`: `mention`, whom a message of the member may
 /// name, `recent`, the members and agents that used the channel in the last
 /// 30 days, the last one first, an agent with when it did, and the channel's
-/// `orchestrator`.
+/// `orchestrator`. The member's own agent has in `why` what keeps it from starting.
 async fn people(
     ctx: ChannelsCtx,
     State(state): State<AppState>,
@@ -1719,7 +1743,11 @@ async fn people(
     .await?;
     let waiting = waiters::waiting_in(&mut tx, account, channel.id).await?;
     let orchestrator = orchestrator::choice(&mut tx, channel.id).await?;
-    let orchestrator = orchestrator.json(&mut tx, account).await?;
+    let orchestrator = orchestrator.json(&mut tx, account, who.user).await?;
+    let mut held = HashMap::new();
+    for (agent, ..) in recent.iter().filter(|(.., is_agent, _)| *is_agent) {
+        held.insert(*agent, own::held(&mut tx, account, *agent, who.user).await?);
+    }
     tx.commit().await?;
     let recent: Vec<Value> = recent
         .into_iter()
@@ -1728,7 +1756,8 @@ async fn people(
             if !client.is_empty() {
                 json!({ "kind": "agent", "name": client, "member": name, "user_id": user, "at": at })
             } else if agent {
-                json!({ "kind": "agent", "name": name, "user_id": user, "at": at })
+                let why = held.get(&user).copied().flatten();
+                json!({ "kind": "agent", "name": name, "user_id": user, "at": at, "why": why })
             } else {
                 // When a member was here is not for the others.
                 json!({ "kind": "member", "name": name, "user_id": user })

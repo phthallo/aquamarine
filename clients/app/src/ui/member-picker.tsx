@@ -2,13 +2,13 @@ import { For, Show } from "solid-js"
 import { ChevronDown } from "lucide-solid"
 
 import { Button } from "~/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "~/ui/dropdown-menu"
 
 // The radio value for nobody; a user id is a UUID, so it never matches one.
 const NONE = "none"
 
-// `disabled`: shown while it is the value, but not to choose.
-export type PickedMember = { user_id: string; name: string; you?: boolean; disabled?: boolean }
+// `disabled`: shown, but not to choose, and `note` says why.
+export type PickedMember = { user_id: string; name: string; you?: boolean; disabled?: boolean; note?: string | null }
 
 // Picks one member of a workspace, one of its agents, or nobody. `value` is
 // a user id, or "" for nobody, which needs the words `none`; someone no longer in the lists shows as
@@ -29,7 +29,7 @@ export const MemberPicker = (props: { id: string; label: string; none?: string; 
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuRadioGroup value={props.value || NONE} onChange={(v: string) => props.onChange(v === NONE ? "" : v)}>
-          <For each={props.members}>{(m) => <DropdownMenuRadioItem value={m.user_id} disabled={!!m.disabled} closeOnSelect>{nameOf(m)}</DropdownMenuRadioItem>}</For>
+          <For each={props.members}>{(m) => <DropdownMenuRadioItem value={m.user_id} disabled={!!m.disabled} closeOnSelect>{nameOf(m)}<Show when={m.note}>{(note) => <DropdownMenuShortcut class="tracking-normal opacity-100">{note()}</DropdownMenuShortcut>}</Show></DropdownMenuRadioItem>}</For>
           <Show when={agents().length}>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>

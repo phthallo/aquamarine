@@ -95,8 +95,19 @@ export function agentNames(items: readonly { agent: string }[]) {
   return names.length > 3 ? `${names.length} agents` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "";
 }
 
+// "Codex finished", without those that stopped before they were done, unless all did.
+export function workBy(work: readonly { agent: string; why: string | null }[]) {
+  const finished = work.filter((w) => w.why !== "stopped");
+  return finished.length ? `${agentNames(finished)} finished` : `${agentNames(work)} stopped`;
+}
+
+// "2 finished tasks", or "2 tasks" when one of them isn't.
+export function workCount(work: readonly { why: string | null }[]) {
+  return `${work.length} ${work.some((w) => w.why === "stopped") ? "" : "finished "}${work.length === 1 ? "task" : "tasks"}`;
+}
+
 function channelRow({ plans, checks = [] }: ChannelNeed): NeedRow {
-  if (!plans) return { title: checks.length > 1 ? `${checks.length} finished tasks` : checks[0]!.title, why: `${agentNames(checks)} finished`, mark: "client" };
+  if (!plans) return { title: checks.length > 1 ? workCount(checks) : checks[0]!.title, why: workBy(checks), mark: "client" };
   const agents = new Set(plans.map((p) => p.agent)).size;
   return { title: plans.length > 1 ? `Approve ${plans.length} plans` : plans[0]!.text, why: agents > 1 ? `${agents} agents are waiting` : `${plans[0]!.agent} is waiting`, mark: "client" };
 }

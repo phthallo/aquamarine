@@ -63,7 +63,8 @@ macro_rules! until {
         "GREATEST(expires_at, (SELECT max(CASE WHEN q.answer_id IS NULL \
            THEN q.asked_at + interval '7 days' ELSE q.answered_at + interval '2 hours' END) \
          FROM channel_questions q WHERE q.claim_id = task_claims.id AND q.ended_at IS NULL \
-           AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id)))"
+           AND (EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id) \
+             OR EXISTS (SELECT 1 FROM users a WHERE a.id = q.sign_in_id AND a.is_agent))))"
     };
 }
 pub(super) const UNTIL: &str = until!();
@@ -622,7 +623,8 @@ pub(super) async fn changed(
              WHERE c.account_id = $1 AND c.record_id = $2 AND c.id > $3 AND c.record_type = 'Task' \
              AND ((c.caller = $4 OR c.origin = 'mcp' AND c.client = $4) \
              AND c.writer_identity_id = \
-               (SELECT identity_id FROM users WHERE id = $5)) IS NOT TRUE",
+               (SELECT identity_id FROM users WHERE id = $5) \
+             OR $4 = '' AND c.origin = 'agent') IS NOT TRUE",
         )
         .bind(account)
         .bind(claim.task_id)

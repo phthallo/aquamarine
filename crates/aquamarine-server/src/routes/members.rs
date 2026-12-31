@@ -959,6 +959,7 @@ async fn delete_agent(
     changes: &mut Changes,
 ) -> Result<(), ApiError> {
     unassign(&mut *tx, account, agent, changes).await?;
+    super::channels::own::agent_left(&mut *tx, account, agent).await?;
     super::workflows::delete_of_agent(&mut *tx, agent).await?;
     sqlx::query("DELETE FROM users WHERE id = $1 AND is_agent")
         .bind(agent)
@@ -1216,15 +1217,21 @@ impl AgentRun {
         }))
     }
 
-    /// What leads the run's prompt: who it is, its own instructions and its
-    /// memory note. `keeps`: the run has the tools that read and write it.
-    /// A note over `MEMORY_CHARS` gives the parts that fit `request`.
-    pub(crate) fn preamble(&self, keeps: bool, request: &str) -> String {
+    /// Who it is and its own instructions.
+    pub(crate) fn introduction(&self) -> String {
         let mut out = format!("You are {}, an agent in this workspace.", self.name);
         if let Some(instructions) = &self.instructions {
             out.push('\n');
             out.push_str(instructions);
         }
+        out
+    }
+
+    /// What leads the run's prompt: who it is, its own instructions and its
+    /// memory note. `keeps`: the run has the tools that read and write it.
+    /// A note over `MEMORY_CHARS` gives the parts that fit `request`.
+    pub(crate) fn preamble(&self, keeps: bool, request: &str) -> String {
+        let mut out = self.introduction();
         match &self.memory {
             Some((_, Some(body))) if !keeps && !body.trim().is_empty() => {
                 let body = memory::fitted(body, request, MEMORY_CHARS);
