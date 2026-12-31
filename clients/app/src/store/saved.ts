@@ -226,7 +226,8 @@ export abstract class StoreSaved extends StoreViews {
     // writes taken over, after their tab's copy is gone.
     await within(this.savesDone(), HOLD_WAIT);
     if (this.stale(generation) || key !== this._outboxKey) return;
-    const { text, taken } = await this.readOutbox(key, true);
+    this._outboxTaking = true;
+    const { text, taken } = await this.readOutbox(key, true).finally(() => { this._outboxTaking = false; });
     if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
     this._outboxText = text;
     // Queued in the closed tab against a record this tab has since sent.
@@ -501,8 +502,12 @@ export abstract class StoreSaved extends StoreViews {
     if (current && value === this._outboxText) return;
     if (current) this._outboxText = value;
     const db = this._outboxDb;
+    this._outboxWaiting++;
     this._outboxWrites = this._outboxWrites
-      .then(() => db.write(key, value))
+      // Writes the newest text, not the one from when this was queued, because
+      // the write removes the copy that leaveOutbox made of the newest.
+      .then(() => db.write(key, key === this._outboxKey && this._outboxText !== undefined ? this._outboxText : value))
+      .finally(() => { this._outboxWaiting--; })
       // A save that lands after the session ended changes what it left.
       .then(() => (this.held?.key === baseOf(key) ? this.holdWrites(baseOf(key)) : undefined))
       .then(() => {
@@ -517,6 +522,25 @@ export abstract class StoreSaved extends StoreViews {
         if (this._outboxKey === key) this._outboxText = undefined;
         this.atRisk();
       });
+  }
+
+  // Keeps the outbox at once when the page may end before its last write is
+  // on the disk. Answers false when it doesn't hold every change.
+  protected leaveOutbox(): boolean {
+    const key = this._outboxKey;
+    const db = this._outboxDb;
+    if (key == null || !db.leave) return true;
+    if (this._unkept.has(key)) return false;
+    // A save that is still sealing text would finish too late. Without text to
+    // seal, the outbox can be kept as it is.
+    if (this._savedSeq !== this._saveSeq || this._outboxText === undefined) {
+      if (this.outbox.some((e) => !e.sealed && splitEntry(e))) return false;
+      this.keepOutbox(key, [...this.outbox], new Map());
+    }
+    if (!this._outboxWaiting) return true;
+    // `_outboxText` lacks the writes being taken over.
+    if (this._outboxTaking || this._outboxText === undefined) return false;
+    return db.leave(key, this._outboxText);
   }
 
   // Says once that unsent changes exist only in memory.
@@ -882,7 +906,12 @@ export abstract class StoreSaved extends StoreViews {
   saveNow(closing = false): Promise<void> {
     this.writeRecords();
     this.dispatchEvent(new Event("save-drafts"));
-    if (closing) this.commitHolds(true);
+    if (closing) {
+      this.commitHolds(true);
+      // Records without a deleted one would hide it here for good while the
+      // server, never asked, still has it.
+      if (!this.leaveOutbox()) this._recordsDue = null;
+    }
     // A capture message being written queues its note write first. A load
     // of the kept outbox in progress saves it with the queued writes.
     return (this.captureChat.keepsPending ? within(this.captureChat.settled, HOLD_WAIT) : Promise.resolve())

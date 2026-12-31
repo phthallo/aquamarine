@@ -264,6 +264,10 @@ export abstract class StoreState extends EventTarget {
   // The outbox as last kept, null for none, undefined when unknown.
   protected _outboxText: string | null | undefined = null;
   protected _outboxWrites: Promise<void> = Promise.resolve();
+  // How many of those are not on the disk yet.
+  protected _outboxWaiting = 0;
+  // This tab is taking over the writes of closed ones.
+  protected _outboxTaking = false;
   // `server|workspace|` of workspaces gone from this device this session.
   protected _forgotten = new Set<string>();
   // IndexedDB could not be read, so writes kept there earlier are unread.

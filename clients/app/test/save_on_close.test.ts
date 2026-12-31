@@ -9,6 +9,7 @@ import { saveOnClose } from "../src/save_on_close";
 import { newTrayDraft } from "../src/tray_draft";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
+import { memoryIdb } from "./memory_idb";
 
 // A workspace whose note text is sealed on this device, with the server out
 // of reach so an edit stays queued.
@@ -139,6 +140,46 @@ describe("saving on close", () => {
     window.dispatchEvent(new Event("pagehide"));
     await store.flush();
     expect(deletes()).toEqual(["/tasks/t1"]);
+  });
+
+  // One for both cases, as the app keeps its connection for the session.
+  const kept = memoryIdb();
+  it.each([["plain", false], ["encrypted", true]])("sends a delete made just before the page goes once the app opens again, with %s notes", async (_, encrypted) => {
+    kept.empty();
+    vi.stubGlobal("indexedDB", kept.indexedDB);
+    try {
+      const server = fakeServer();
+      const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+      // A reload keeps the tab's session storage.
+      const session = memoryStorage({});
+      let ended = false;
+      const store = new Store(storage, { fetch: async (url, init) => { if (ended) throw new TypeError("offline"); return server.fetch(url, init); }, session });
+      await store.refresh();
+      if (encrypted) await encryptPages(server, store, "Lunch with Anna");
+      await store.saveNow();
+      stop = await saveOnClose(store);
+      ended = true;
+
+      // The page ends before IndexedDB or the server answers.
+      kept.state.silent = "aquamarine_outbox";
+      store.holdDelete("task", "t1", new Promise(() => {}));
+      window.dispatchEvent(new Event("pagehide"));
+      stop();
+      kept.close(false);
+      const left = memoryStorage(Object.fromEntries(Array.from({ length: storage.length! }, (_, i) => storage.key!(i)!).map((k) => [k, storage.getItem(k)])));
+
+      store.stop();
+      await new Promise((r) => setTimeout(r, 300));
+      kept.state.silent = "";
+      const next = new Store(left, { fetch: server.fetch, session });
+      await next.refresh();
+      await next.flush();
+      expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual(["/tasks/t1"]);
+      expect(next.tasks.has("t1")).toBe(false);
+      next.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("sends a held delete when the page is hidden after its Undo window ran out with its timer stopped, and not before", async () => {
