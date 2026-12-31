@@ -7,15 +7,14 @@ import type { Store } from "./store";
 import type { TrayAnswer } from "./screens/today_tray";
 import type { TrayOffer } from "./extensions/host";
 import type { Finished, Question } from "./channels";
-import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask, Task } from "./types";
+import type { AiAction, AiRun, BrowserTask, LeftOffItem, RunFailure, Task } from "./types";
 import { followUps, refreshAgentCards, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { eventTimes } from "./event_times";
-import { shiftDay } from "./recurrence";
 import { isClosed } from "./task_status";
-import { dayOf } from "./zone";
-import { askKey, askLater, type AskLater } from "./ask_later";
-import { hideUntilSent, laterDismissed } from "./ai_session";
+import { askLater, type AskLater } from "./ask_later";
+import { laterDismissed } from "./later_dismissed";
+import { awake, cardKey, laterKey, mergedInto, putOff, setKey, takeBack, todayOf } from "./needs_keys";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone,
 // except those over its limit, which are one set.
@@ -58,16 +57,9 @@ export function closedWith(store: Store, id: string | null | undefined) {
 export const replyOf = (store: Store, task: Task) =>
   store.ai.toServices.find((a) => a.reply?.task_id === task.id && !isClosed(task) && store.mine(task) && !laterDismissed().has(a.id));
 
-// The run whose card shows this held change; null when its set stands alone.
-function mergedInto(action: AiAction): string | null {
-  return action.review?.held && action.review.kind === "merged" ? action.review.merged_into : null;
-}
-
 // `store.ai` puts those that a sync brings first, which would move the rows
 // of a card that is being read.
 const oldestFirst = (a: AiAction, b: AiAction) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
-
-const setKey = (action: AiAction) => mergedInto(action) ?? action.run_id ?? action.burst_id ?? action.id;
 
 // Sets the Reviewer held back, one per run, shown when the member asks.
 export function heldSets(store: Store): AiAction[][] {
@@ -87,42 +79,7 @@ export const workflowRef = (name: string): AgentRef => ({ id: `workflow:${name}`
 export const ownerOf = (action: AiAction | undefined): AgentRef | null =>
   action?.agent ?? (action?.workflow_name && !action.booking ? workflowRef(action.workflow_name) : null);
 
-export { hideUntilSent, laterDismissed };
-// The keys of this device's own suggestions in `laterDismissed`, which wait
-// the same way so that each dismiss has its Undo.
-export const laterKey = {
-  found: (f: { key: string }) => `found:${f.key}`,
-  file: (f: { key: string }) => `file:${f.key}`,
-  question: (id: string) => `question:${id}`,
-  ask: (a: Parameters<typeof askKey>[0]) => `ask:${askKey(a)}`,
-  offer: (o: { extensionId: string; id: string }) => `offer:${o.extensionId}:${o.id}`,
-  start: (w: { id: string }) => `start:${w.id}`
-};
-
-// One key for each card, which its row and Tomorrow go by. Those that the
-// server knows are a kind and an id.
-export const cardKey = {
-  ...laterKey,
-  changes: ([first]: AiAction[]) => `changes:${first.reply ? first.id : setKey(first)}`,
-  stuck: (s: StuckTask) => `stuck:${s.task_id}`,
-  followUp: (f: FollowUp) => `follow_up:${f.id}`,
-  browser: (b: { id: string }) => `browser:${b.id}`,
-  channel: (n: ChannelNeed) => `${n.plans ? "plans" : "check"}:${n.id}`
-};
-
-// The key Tomorrow is stored under. A suggestion's own key has its title,
-// which stays on this device.
-function snoozeKey(key: string) {
-  if (!key.startsWith("ask:")) return key;
-  let h = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
-  return `ask:${(h >>> 0).toString(16).padStart(8, "0")}`;
-}
-
-// Whether the card has not been put off to a later day.
-export const awake = (store: Store, key: string) => !((store.snoozed[snoozeKey(key)] ?? "") > todayOf(store));
-export const putOff = (store: Store, key: string) => store.snooze(snoozeKey(key), shiftDay(todayOf(store), 1));
-export const takeBack = (store: Store, key: string) => store.snooze(snoozeKey(key), null);
+export { awake, cardKey, laterDismissed, laterKey, putOff, takeBack, todayOf };
 
 // How many cards are put off. A set decided in the AI bar meanwhile is not.
 export function putOffCount(store: Store) {
@@ -362,10 +319,6 @@ export async function dismissQuestion(store: Store, id: string) {
   dropRemoteQuestion(id);
   store.changed();
   store.workWatch?.changed();
-}
-
-export function todayOf(store: Store) {
-  return store.today?.date || dayOf(new Date(), store.timezone);
 }
 
 // The suggestions kept to answer later.
