@@ -126,7 +126,7 @@ export function widgetDays(today: Today, calendar: Calendar | null, read: Read):
     days[date] = widgetDay(date, date === today.date ? today : {
       events,
       scheduled: scheduled.filter(shown),
-      due: due.filter(shown),
+      due: due.filter((t) => !t.scheduled_at && shown(t)),
       overdue: date < today.date ? [] : [...unfinished.values()].filter(late).sort((a, b) => a.due_on!.localeCompare(b.due_on!))
     }, read)
     if (date >= today.date) for (const t of [...scheduled, ...due]) unfinished.set(t.id, t)
