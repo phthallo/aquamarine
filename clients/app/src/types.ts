@@ -1442,6 +1442,10 @@ export interface GraphPart extends DrawingPart {
 // `right`: a place in `answers`, or without them the forms of a typed answer.
 export type QuizQuestion = { question: string; why: string } & ({ answers: string[]; right: number } | { answers?: undefined; right: string[] });
 export interface QuizPart extends DrawingPart { questions: QuizQuestion[] }
+// A timeline's have a label, the date. Worked steps have none.
+export interface EntriesPart extends DrawingPart { entries: { label?: string; text: string }[] }
+// Each row is its name and a cell for each column.
+export interface ComparisonPart extends DrawingPart { columns: string[]; rows: string[][] }
 
 // The run whose question a new one asks again. `retries`: a failed run; 409
 // while its changes are in place. `after_sign_in`: a run that offered a
