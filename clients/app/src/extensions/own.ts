@@ -10,6 +10,8 @@ export const OWN_RECORDS = "records";
 export const OWN_VIEW = "list";
 // The path of the form for a new record.
 export const OWN_NEW = "new";
+// The path of the page that changes the fields.
+export const OWN_FIELDS = "fields";
 
 interface Removed { property?: Record<string, unknown>; at?: string; after?: string; into?: string }
 

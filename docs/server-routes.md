@@ -824,7 +824,8 @@ Cases: `collections/made-by-a-member`, `collections/two-devices-add-at-once`,
 `collections/person-renamed-since`, `collections/encrypted-while-changed`,
 `collections/deleted-with-workspace`, `collections/type-of-5000-records`,
 `collections/gone-after-30-days`, `collections/deleted-in-the-app`,
-`collections/kept-for-its-collection`, `collections/outside-text-put-back`. Each is an extension install with the
+`collections/kept-for-its-collection`, `collections/outside-text-put-back`,
+`collections/type-there-and-back`. Each is an extension install with the
 id `own-<8 hex>`, so the record routes above serve its records, in the
 collection `records`. `PUT` and `DELETE /extensions/own-*` answer 422. A
 removed field, or a deleted collection, can be put back for 30 days; then the
