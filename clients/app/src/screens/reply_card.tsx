@@ -69,12 +69,9 @@ export default function ReplyCard(props: {
   const link = () => thread()?.link;
   const original = () => reply().original ?? reply().text;
   const [editing, setEditing] = createSignal(false);
-  // On a task's card a long draft is cut, and goes out only once it was seen
-  // whole.
+  // On a task's card a long draft is cut.
   const [whole, setWhole] = createSignal(false);
-  const [read, setRead] = createSignal(false);
   const draft = cutText(whole);
-  const seen = () => !props.task || editing() || read() || !draft.long();
   const tooLong = () => [...text()].length > reply().limit;
   // The service said neither who it goes to nor where.
   const unnamed = () => !!thread() && !thread()!.person && !thread()!.channel;
@@ -133,7 +130,6 @@ export default function ReplyCard(props: {
   const field = () => card.querySelector<HTMLTextAreaElement>(".reply-field");
   const edit = () => {
     setEditing(true);
-    setRead(true);
     // At once, inside the press, as iOS opens the keyboard only then.
     const box = field();
     box?.focus();
@@ -197,7 +193,7 @@ export default function ReplyCard(props: {
         <div class="reply-draft" role="group" aria-label="Reply">
           <p class="reply-words" ref={draft.ref} data-open={whole() ? "" : undefined} onClick={() => { if (idle() && !getSelection()?.toString()) edit(); }}>{text()}</p>
           <Show when={idle()}><IconButton label="Edit" size="sm" data-edit onClick={edit}><Pencil size={14} aria-hidden="true" /></IconButton></Show>
-          <Show when={draft.long()}><More open={whole()} all toggle={() => { setWhole(!whole()); setRead(true); }} /></Show>
+          <Show when={draft.long()}><More open={whole()} all toggle={() => setWhole(!whole())} /></Show>
         </div>
       </Show>
     }>
@@ -223,12 +219,13 @@ export default function ReplyCard(props: {
       <Status />
       <div class="reply-foot">
         <Switch fallback={<>
-          <Switch fallback={<Show when={seen()}><Button size="sm" variant={main()} data-key="a" data-next={editing() ? undefined : ""} disabled={!canSend()} onClick={send}>{at() === "failed" ? "Try again" : words.send}</Button></Show>}>
+          <Switch fallback={<Button size="sm" variant={main()} data-key="a" data-next={editing() ? undefined : ""} disabled={!canSend()} onClick={send}>{at() === "failed" ? "Try again" : words.send}</Button>}>
             <Match when={lost() || unread()}><Recover /></Match>
             <Match when={unnamed()}><OpenMain /></Match>
-            <Match when={outdated()}><Show when={!editing()}><Edit main /></Show><Show when={seen()}><Button size="sm" variant="ghost" disabled={!canSend()} onClick={send}>{words.anyway}</Button></Show></Match>
+            <Match when={tooLong() && !editing()}><Edit main /></Match>
+            <Match when={outdated()}><Show when={!editing()}><Edit main /></Show><Button size="sm" variant="ghost" disabled={!canSend()} onClick={send}>{words.anyway}</Button></Match>
           </Switch>
-          <Show when={editing()} fallback={<Others edit={!outdated() || lost() || unread() || unnamed()} />}>
+          <Show when={editing()} fallback={<Others edit={!(outdated() || tooLong()) || lost() || unread() || unnamed()} />}>
             <Button size="sm" variant="outline" disabled={tooLong()} onClick={save}>Save</Button>
             <Show when={text() !== original()}><Button size="sm" variant="ghost" onClick={restore}>Restore draft</Button></Show>
           </Show>
