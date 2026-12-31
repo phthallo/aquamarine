@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { ChevronRight, GripVertical, SquareCheckBig } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
@@ -28,6 +28,8 @@ import { saysDay, type RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, askedLine, hasDetails, isTask, taskText } from "./ai_args";
 import { changeDetail } from "../change_detail";
+import { ownTitle, ownAsk } from "../own_changes";
+import { OwnDone } from "./own_change";
 import { type CoveredBlock, CoveredLine } from "./covered_line";
 import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
 import { RunFailure } from "./run_failure";
@@ -36,6 +38,7 @@ import type { AsksAgain } from "./ai_sign_in";
 import "../styles/related.css";
 
 const SignIn = lazy(() => import("./ai_sign_in").then((m) => ({ default: m.SignIn })));
+const OwnResult = lazy(() => import("./own_result").then((m) => ({ default: m.OwnResult })));
 const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
 const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default: m.SuggestedTask })));
 
@@ -155,7 +158,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
               <li data-status={action().status}>
                 <span class="summary">{changeText(action())}</span>
                 <Show when={hasDetails(action(), props.store)}>
-                  <details class="ai-args" open={action().remote && !action().reply && action().status === "proposed"}>
+                  <details class="ai-args" open={(action().remote && !action().reply && action().status === "proposed") || !!ownAsk(action())}>
                     <summary>{argsHeading(action())}</summary>
                     <ActionArgs action={action()} store={props.store} />
                   </details>
@@ -248,6 +251,15 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
   );
 }
 
+// A question that comes in shows from its first line, under the card's head.
+// Its buttons stay at the card's end.
+function showAsk(el: HTMLElement) {
+  queueMicrotask(() => {
+    const box = el.closest(".ai-answer, .ai-card-body");
+    if (box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.querySelector<HTMLElement>(".ai-answer-head")?.offsetHeight ?? 0);
+  });
+}
+
 // One change, one line: what it does, which finds it on screen, then its
 // buttons right after it. A new task's title and date edit in place. Under
 // that, its day, time and changed fields, so nothing is accepted unseen; the
@@ -262,12 +274,16 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
   const [details, setDetails] = createSignal(false);
   const editable = () => action().tool === "tasks_create" && action().status === "proposed";
   const done = () => (action().status === "applied" ? doneWords(action()) : null);
+  // A collection made or changed shows with its first records, and one that
+  // asks says what goes above its buttons.
+  const collection = () => (action().status === "applied" ? action().collection : undefined);
+  const asks = () => ownAsk(action());
   const waitsToSend = () => action().remote && action().status === "proposed";
   // An editable task shows its time, else its due date, in its own field.
   const sets = () => changeDetail(store(), action(), editable() ? [action().arguments.scheduled_at ? "scheduled_at" : "due_on"] : []);
   // The line under a task's name already holds what its details would, but
   // for its notes.
-  const folds = () => (isTask(action()) ? !!taskText(action()) : hasDetails(action(), props.store));
+  const folds = () => !collection() && !asks() && (isTask(action()) ? !!taskText(action()) : hasDetails(action(), props.store));
   // The lines under a done change give its day and fields already.
   const label = () => {
     const words = done();
@@ -278,12 +294,16 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
     if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
   return (
-    <ProposalRow as="li" class="ai-item" store={props.store} action={action()} icons={props.icons} before={() => Promise.all(props.saving)} {...marks(action())}
+    <ProposalRow as="li" class="ai-item" store={props.store} action={action()} icons={props.icons && !asks()} before={() => Promise.all(props.saving)} {...marks(action())}
       name={
         <>
           {props.tick}
           <Show when={editable()} fallback={
-            <button type="button" class="name" title={changeText(action())} onClick={show}>{label()}</button>
+            <Show when={collection()} fallback={
+              <Show when={asks()} fallback={<button type="button" class="name" title={changeText(action())} onClick={show}>{label()}</button>}>
+                <div class="own-ask" ref={showAsk}><p class="own-question">{ownTitle(action())}</p><ActionArgs action={action()} store={props.store} /></div>
+              </Show>
+            }><OwnDone action={action()} /></Show>
           }>
             <TaskFields store={props.store} action={action()} saving={props.saving} />
           </Show>
@@ -294,7 +314,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
       }
       state={
         <>
-          <Show when={stateOf(action()) && !(props.headSaysDone && action().status === "applied")}><span class="state">{stateOf(action())}</span></Show>
+          <Show when={!collection() && stateOf(action()) && !(props.headSaysDone && action().status === "applied")}><span class="state">{stateOf(action())}</span></Show>
           <Show when={!waitsToSend() && folds()}>
             <button type="button" class="ai-more" aria-expanded={details() ? "true" : "false"} aria-label="Details" title={argsHeading(action())} onClick={() => setDetails(!details())}><ChevronRight size={12} class="chev" /></button>
           </Show>
@@ -303,6 +323,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
       <Show when={(details() && folds()) || waitsToSend()}>
         <div class="ai-args"><ActionArgs action={action()} store={props.store} named /></div>
       </Show>
+      <Show when={collection()}><Suspense><OwnResult store={props.store} nav={props.nav} action={action()} /></Suspense></Show>
     </ProposalRow>
   );
 }
