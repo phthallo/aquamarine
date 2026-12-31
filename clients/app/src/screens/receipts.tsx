@@ -17,7 +17,7 @@ import { ownMenu } from "../menu_target";
 import type { Action } from "../actions/action";
 
 // What a receipt needs to open its record.
-type Go = Pick<Nav, "go" | "task">;
+export type Go = Pick<Nav, "go" | "task">;
 
 // The record's name as this device knows it: an encrypted note or task is
 // named from the store, which holds it decrypted.

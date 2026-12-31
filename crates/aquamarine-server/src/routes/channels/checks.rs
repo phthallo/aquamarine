@@ -27,10 +27,11 @@ use super::questions::{self, changed_names, line, task_now};
 use super::{Channel, ChannelsCtx, Draft, Who, app_only, claims, hold, id_in, key, lock, open};
 use super::{own, post, project_of, refused, shown, tell, waiters};
 use crate::auth::{self, Session};
-use crate::changes::Changes;
+use crate::changes::{Changes, EXTENSION_RECORD};
 use crate::params::{self, Params};
+use crate::routes::activity;
 use crate::routes::tasks::{self, Ws};
-use crate::{ApiError, AppState, time};
+use crate::{ApiError, AppState, at_rest, time};
 
 /// How long a checker can take, from the finish or its last message about it.
 const CHECKS_FOR: TimeDelta = TimeDelta::hours(2);
@@ -39,6 +40,16 @@ const MAX_TEXT: usize = 1_000;
 const MAX_RECOMMEND: usize = 500;
 /// The most that one look answers.
 const LISTED: i64 = 20;
+/// The records that finished work lists, and their types: those that the app opens.
+const RECORDS: usize = 50;
+const OPENED: &[&str] = &[
+    "Task",
+    "Page",
+    "CalendarEvent",
+    "Project",
+    "Routine",
+    EXTENSION_RECORD,
+];
 
 const WAITS: &str = "Nothing was changed. This task is being checked, or waits for the person.";
 const GIVEN: &str = "Nothing was changed. An orchestrator gave this task to an agent, which ends its \
@@ -989,13 +1000,15 @@ struct Waiting {
 
 /// The finished work that waits for the member `viewer`, by its channel, the longest
 /// waiting first. `said` is what the agent that did it last wrote of it, without the
-/// characters that show nothing.
+/// characters that show nothing. With `key`, `records` has what it [`changed_in`]
+/// that work.
 pub(in crate::routes) async fn waiting(
     conn: &mut PgConnection,
     account: Uuid,
     viewer: Uuid,
     zone: Tz,
-) -> Result<HashMap<Uuid, Vec<Value>>, sqlx::Error> {
+    key_of: Option<&at_rest::Key>,
+) -> Result<HashMap<Uuid, Vec<Value>>, ApiError> {
     let found: Vec<Waiting> = sqlx::query_as(&format!(
         "SELECT {}, c.project_id, t.title, b.changed_at, \
            (SELECT m.body FROM task_claims d JOIN channel_messages m ON m.channel_id = b.channel_id \
@@ -1012,6 +1025,10 @@ pub(in crate::routes) async fn waiting(
     .fetch_all(&mut *conn)
     .await?;
     let ids: Vec<Uuid> = found.iter().map(|one| one.brief.id).collect();
+    let mut records = match key_of {
+        Some(key) => changed_in(conn, account, &ids, key).await?,
+        None => HashMap::new(),
+    };
     let checks: Vec<Check> = sqlx::query_as(&format!(
         "{CHECK} WHERE c.brief_id = ANY($1) ORDER BY c.round"
     ))
@@ -1032,9 +1049,59 @@ pub(in crate::routes) async fn waiting(
         work["title"] = json!(one.title);
         work["said"] = json!(said.join("\n"));
         work["at"] = json!(time::json(one.changed_at, zone));
+        if key_of.is_some() {
+            work["records"] = json!(records.remove(&one.brief.id).unwrap_or_default());
+        }
         waiting.entry(one.brief.channel_id).or_default().push(work);
     }
     Ok(waiting)
+}
+
+/// The records that the work on each of `briefs` changed, the newest change first, by
+/// the change log: what the app or the own agent that had the task wrote from its
+/// claim to its finish. Without the task itself. The log doesn't say which session
+/// of an app wrote, so what was written while it had another task too is left out.
+async fn changed_in(
+    conn: &mut PgConnection,
+    account: Uuid,
+    briefs: &[Uuid],
+    key: &at_rest::Key,
+) -> Result<HashMap<Uuid, Vec<Value>>, ApiError> {
+    let during = "c.account_id = $1 AND c.created_at BETWEEN w.created_at AND w.asked_at \
+         AND c.record_type = ANY($3) AND c.record_id <> w.task_id";
+    let found: Vec<(Uuid, i64)> = sqlx::query_as(&format!(
+        "WITH w AS (SELECT k.brief_id, k.asked_at, d.*, u.identity_id FROM task_checks k \
+             JOIN task_claims d ON d.id = k.claim_id JOIN users u ON u.id = d.holder_id \
+             WHERE k.brief_id = ANY($2)), \
+           wrote AS (SELECT w.*, c.id AS change, c.record_id, c.created_at AS at \
+               FROM w JOIN changes c ON {during} AND c.call_id IS NOT NULL \
+                 AND c.writer_identity_id = w.identity_id AND c.caller = w.client \
+               WHERE w.client <> '' \
+             UNION ALL SELECT w.*, c.id, c.record_id, c.created_at \
+               FROM w JOIN changes c ON {during} \
+                 JOIN ai_runs r ON r.id = c.run_id AND r.context ? 'channel' \
+                 JOIN workflows f ON f.id = r.workflow_id AND f.agent_id = w.holder_id \
+               WHERE w.client = '') \
+         SELECT brief_id, max(change) FROM wrote WHERE NOT EXISTS (SELECT 1 FROM task_claims o \
+           WHERE o.holder_id = wrote.holder_id AND o.client = wrote.client AND o.id <> wrote.id \
+           AND o.created_at <= wrote.at AND COALESCE(o.ended_at, o.expires_at) >= wrote.at) \
+         GROUP BY brief_id, record_id ORDER BY max(change) DESC"
+    ))
+    .bind(account)
+    .bind(briefs)
+    .bind(OPENED)
+    .fetch_all(&mut *conn)
+    .await?;
+    let ids: Vec<i64> = found.iter().map(|(_, change)| *change).collect();
+    let mut records = activity::records(conn, account, key, &ids).await?;
+    let mut changed: HashMap<Uuid, Vec<Value>> = HashMap::new();
+    for (brief, change) in found {
+        let of = changed.entry(brief).or_default();
+        if of.len() < RECORDS {
+            of.extend(records.remove(&change));
+        }
+    }
+    Ok(changed)
 }
 
 /// `GET /channels/checks`: the finished work that waits for the member, also what
@@ -1045,7 +1112,8 @@ async fn index(
 ) -> Result<Json<Vec<Value>>, ApiError> {
     app_only(&ctx)?;
     let mut conn = state.pool.acquire().await?;
-    let found = waiting(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
+    let key = Some(&state.at_rest);
+    let found = waiting(&mut conn, ctx.account.id, ctx.user.id, ctx.zone, key).await?;
     Ok(Json(found.into_values().flatten().collect()))
 }
 
