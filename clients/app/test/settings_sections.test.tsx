@@ -111,7 +111,7 @@ describe("settings sections", () => {
       await wait(450);
     };
     const pick = (name: string, item: string) => pickFrom(el.querySelector<HTMLElement>(`[aria-label="${name} actions"]`)!, "menuitem", item);
-    const setLevel = (name: string, level: string) => pickFrom(el.querySelector<HTMLElement>(`[aria-label^="Changes for ${name}:"]`)!, "menuitemradio", level);
+    const flip = (name: string) => el.querySelector<HTMLInputElement>(`tr [role=switch][aria-label="${name}"]`)!.click();
     const cell = (name: string, column: string) => rowOf(el, name)?.querySelector(`.workflows-${column}`)?.textContent;
     // The whole of what the "Starts" cell says in short.
     const hint = (name: string) => rowOf(el, name)?.querySelector<HTMLElement>(".workflows-starts")?.title;
@@ -126,7 +126,7 @@ describe("settings sections", () => {
     const formButton = (text: string) => [...form().querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === text);
     const starts = () => [...inCard("Start 1", "Start").options].map((o) => o.textContent);
     const hints = () => [...form().querySelectorAll(".hint")].map((h) => h.textContent);
-    return { server, screen, el, nav, wait, form, field, pick, setLevel, cell, hint, card, inCard, choose, formButton, starts, hints };
+    return { server, screen, el, nav, wait, form, field, pick, flip, cell, hint, card, inCard, choose, formButton, starts, hints };
   }
   const plainStart = { days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
   const start = (kind: string, more: Record<string, unknown> = {}) => ({ ...plainStart, kind, ...more });
@@ -135,7 +135,7 @@ describe("settings sections", () => {
     // The Undo window of a delete is 10 seconds.
     vi.useFakeTimers();
     try {
-      const { server, screen, el, wait, form, field, pick, setLevel, hint, inCard, choose, formButton, starts } = await workflows({
+      const { server, screen, el, wait, form, field, pick, flip, hint, inCard, choose, formButton, starts } = await workflows({
         ai: { servers: [{ id: "s1", name: "Notion", url: "https://mcp.notion.com/mcp", enabled: true, auth_kind: "none", status: "ready", last_error: null, tools: [] }] }
       });
       const tick = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!.click();
@@ -193,9 +193,10 @@ describe("settings sections", () => {
       expect(sent("POST", "/workflows/w1/run")).toHaveLength(1);
       expect(hint("By hand")).toMatch(/^Only when you run it. Ran today at \d\d:\d\d$/);
 
-      await setLevel("By hand", "Off");
-      expect(sent("PATCH", "/workflows/w1")).toEqual([{ level: "off" }]);
-      expect(hint("By hand")).toBe("Paused. Only when you run it");
+      flip("By hand");
+      await wait();
+      expect(sent("PATCH", "/workflows/w1")).toEqual([{ enabled: false }]);
+      expect(hint("By hand")).toBe("Only when you run it");
 
       await pick("By hand", "Delete");
       expect(rowOf(el, "By hand")).toBeUndefined();
@@ -1010,7 +1011,7 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const extension = { id: "daily", key: "brief", name: "Daily brief", purpose: "write your morning briefing" };
-      const { server, el, wait, pick, setLevel, hint } = await workflows({
+      const { server, el, wait, pick, flip, hint } = await workflows({
         workflows: [
           { ...saved, id: "u1", name: "Tidy" },
           { ...saved, id: "e1", name: "Morning brief", starts: [daily("06:30")], runs_on: "device", extension }
@@ -1032,11 +1033,11 @@ describe("settings sections", () => {
       server.state.requests.length = 0;
 
       const answer = async (label: string) => {
-        await setLevel("Morning brief", "Off");
+        flip("Morning brief");
         await wait();
         const ask = document.querySelector<HTMLElement>(".confirm")!;
         expect(ask.textContent).toContain("Pause Morning brief?");
-        expect(ask.textContent).toContain("Daily brief uses it to write your morning briefing. It stops until you resume it.");
+        expect(ask.textContent).toContain("Daily brief uses it to write your morning briefing. It stops until you turn it on.");
         [...ask.querySelectorAll("button")].find((b) => b.textContent === label)!.click();
         await wait();
       };
@@ -1045,7 +1046,7 @@ describe("settings sections", () => {
       // The menu just used stays in the document under jsdom.
       expect([...document.querySelectorAll("[role=menu] [role=menuitem]")].map((i) => i.textContent)).toEqual(["Run now", "Edit"]);
       await answer("Pause");
-      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ level: "off" }]);
+      expect(patches().map((r: { body: unknown }) => r.body)).toEqual([{ enabled: false }]);
     } finally {
       vi.useRealTimers();
     }
@@ -1573,7 +1574,7 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const timed = { starts: [daily()], next_run_at: "2999-01-01T07:00:00Z" };
-      const { server, el, wait, form, field, pick, hint } = await workflows({
+      const { server, el, wait, form, field, pick, flip, hint } = await workflows({
         ai: { ai_enabled: false },
         workflowTools,
         workflows: [
@@ -1598,12 +1599,14 @@ describe("settings sections", () => {
       expect(field("Tool")).toBeDefined();
       button(el, "Cancel").click();
 
-      await pick("Fixed", "Resume");
+      flip("Fixed");
+      await wait();
       expect(sent("PATCH", "/workflows/f1")).toEqual([{ enabled: true }]);
       await pick("Fixed", "Run now");
       expect(sent("POST", "/workflows/f1/run")).toHaveLength(1);
 
-      await pick("Asks", "Resume");
+      flip("Asks");
+      await wait();
       expect(sent("PATCH", "/workflows/a1")).toEqual([]);
     } finally {
       vi.useRealTimers();

@@ -35,12 +35,15 @@
 .workflows-review { display: flex; width: fit-content; min-height: 24px; margin-left: -1px; font-size: var(--text-sm); font-weight: 500; color: var(--ink); }
 .workflows-table :is(.num, .workflows-level, .workflows-with) { white-space: nowrap; }
 .workflows-with { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.workflows-switch { width: 1%; }
+.workflow-switch { display: flex; flex: none; }
+.workflow-pane-head > .workflow-switch { margin-right: 8px; }
 .workflows-more, .workflows-act { width: 1%; white-space: nowrap; text-align: right; }
 .workflows-result { max-width: 0; width: 60%; }
 .workflows-result > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The button cuts its own text, and its focus outline must show whole. */
 .workflows-result > span:has(> .workflows-failed) { overflow: visible; }
-.workflows-row.off :is(td, .gview-open), .workflows-off { color: var(--ink-3); }
+.workflows-row.off :is(td, .gview-open) { color: var(--ink-3); }
 .workflows-table .workflows-row[aria-current="true"] { background: var(--selected); }
 /* A row's fill starts 8px before its text, which lines up with the page title. */
 .workflows-table tbody tr:hover > :first-child { box-shadow: -8px 0 var(--surface); }
@@ -51,8 +54,8 @@
 .workflows-list .workflows-table thead th { position: sticky; top: 0; z-index: var(--z-raised); border-bottom: 0; background: var(--pane-bg, var(--bg)); box-shadow: inset 0 -1px var(--line); }
 .workflows-list .workflows-row :is(button, a) { scroll-margin-top: 44px; }
 
-/* The open record sits beside its list, which keeps its name and level. */
-.workflows:has(> .workflow-pane) { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); column-gap: 28px; align-items: start; }
+/* The open record sits beside its list, which keeps its name, level and switch. */
+.workflows:has(> .workflow-pane) { display: grid; grid-template-columns: minmax(200px, 310px) minmax(0, 1fr); column-gap: 28px; align-items: start; }
 .workflows-list { min-width: 0; }
 /* The list stays beside a long form and scrolls by itself when it is longer
    than the view, whose height is 100cqh (.main or a widget's body). The
@@ -117,13 +120,16 @@ p.workflows-fact > .hint { text-align: right; }
   /* In the Runs tab the whole row does the same, and the name above keeps its area. */
   :root .workflows-under > .workflows-failed::after { content: none; }
   .workflows-fact { min-height: 44px; }
+  .workflow-switch [role="switch"] + div { position: relative; }
+  .workflow-switch [role="switch"] + div::after { content: ""; position: absolute; inset: -14px -6px; }
   .wf-card > .hint > a { display: inline-flex; align-items: center; min-height: 44px; }
   .workflow-pane .run-row > summary { padding-block: 12px; }
 }
 :root[data-eink="on"] :is(.workflow-pane select, .workflows-attention > button, .workflows-paused > button, .workflows-review, .workflows-row .workflows-failed, .workflows-fact) { min-height: 48px; }
 /* The open record has the same menu. */
 :root[data-phone="on"] .workflows-more { display: none; }
-:root[data-phone="on"] td.workflows-level { padding-right: 0; text-align: right; }
+:root[data-phone="on"] td.workflows-level { text-align: right; }
+:root[data-phone="on"] td.workflows-switch { padding-right: 0; }
 :root[data-phone="on"] .workflows-level > .workflows-pick { margin: 0; padding-right: 0; }
 :root[data-phone="on"] .workflows-filters .search-box { flex-basis: 100%; max-width: none; margin-right: 0; }
 :root[data-phone="on"] .workflows-pick:first-of-type { margin-left: calc(-1 * var(--btn-pad-sm)); }
