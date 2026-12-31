@@ -658,7 +658,7 @@ async fn handles(
     )
     .bind(channel.id)
     .bind(time::now() - PLACE_LASTS)
-    .bind(who.user)
+    .bind(who.member)
     .fetch_all(conn)
     .await?;
     let people: HashSet<String> = handles.iter().map(|h| folded(&h.name)).collect();
@@ -670,7 +670,7 @@ async fn handles(
     for (user, client, session) in &apps {
         let app = folded(client);
         // The writer's own come first.
-        let shared = *user != who.user && users[&app].len() > 1;
+        let shared = *user != who.member && users[&app].len() > 1;
         // An app can't take a member's or an agent's name.
         if shared || people.contains(&app) {
             continue;
