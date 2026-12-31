@@ -32,7 +32,7 @@ import { COLLECTIONS } from "../screens/nav";
 import { parseExtRoute } from "../ext_routes";
 import { screenUrl } from "../app_links";
 import { replaceHash } from "../history_nav";
-import { keptViews } from "./kept_views";
+import { isOwn, keptViews } from "./kept_views";
 import { keysFor, tagName } from "../collection_keys";
 import type { AiAction } from "../types";
 import { handwritingOn } from "../ink/setting";
@@ -220,7 +220,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // A render that failed offline is tried again once the server answers.
   const reachable = createMemo(() => !store().offline);
   createEffect(on(reachable, (up) => { if (up && error()) load(); }, { defer: true }));
-  const missing = createMemo(() => !entry() && !arriving() && !!host() && !host()!.installed.has(props.extensionId));
+  const own = () => isOwn(props.extensionId);
+  const missing = createMemo(() => !entry() && !arriving() && !!host() && !own() && !host()!.installed.has(props.extensionId));
   const indexToRead = createMemo(() => (store(), missing() && reachable() ? host()!.indexUrl : null));
   createEffect(() => { if (indexToRead()) void host()!.learnNames(); });
   const missingName = () => (store(), host()?.missingName(props.extensionId));
@@ -695,7 +696,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       {/* Code is installed per device; turning it on is synced. */}
       <Show when={entry()} fallback={
         <Show when={!arriving()} fallback={<p class="empty ext-loading">Loading</p>}>
-        <Show when={missing()} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
+        <Show when={missing()} fallback={own() ? <p class="empty">{host()?.ownMissing()}</p> : <p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
           <p class="empty"><Show when={missingName()} fallback="This tab's extension">{(name) => <span class="missing-name" title={name()}>{name()}</span>}</Show> isn't installed on this device. <Button variant="link" onClick={() => void installHere()}>Install it</Button></p>
         </Show>
         </Show>

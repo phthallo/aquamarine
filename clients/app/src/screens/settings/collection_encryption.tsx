@@ -1,6 +1,7 @@
 import { createResource, createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { ExtensionState } from "../../extensions/host";
+import { isOwn } from "../../extensions/kept_views";
 import { keysFor } from "../../collection_keys";
 import { UNREACHABLE } from "../../api";
 import { Button } from "~/ui/button";
@@ -12,6 +13,7 @@ import type { WorkflowKeyEntry } from "../../types";
 
 // "People" for People's `people`, "Gifts in People" for its `gifts`.
 function collectionName(extension: string, id: string, collection: string) {
+  if (isOwn(id)) return extension;
   const words = collection.replace(/[_-]+/g, " ").trim();
   if ([id, extension.toLowerCase()].includes(words.toLowerCase())) return extension;
   return `${words[0]!.toUpperCase()}${words.slice(1)} in ${extension}`;
