@@ -96,6 +96,13 @@ fn made_by_a_member(env: &Env) -> Outcome {
     let path = format!("/collections/{id}");
     lee("DELETE", &path, Value::Null)?.status(204)?;
     lee("GET", &records(&id), Value::Null)?.status(404)?;
+    let activity = lee("GET", "/activity", Value::Null)?;
+    if activity.body.to_string().contains("Dune") {
+        return Err(format!(
+            "Activity shows a deleted collection: {}",
+            activity.body
+        ));
+    }
     lee("POST", &format!("{path}/restore"), json!({}))?.same("/name", json!("Books"))?;
     lee("GET", &records(&id), Value::Null)?.same("/1/data/title", json!("Dune"))?;
     // A token that only reads or suggests changes nothing, and one of another
