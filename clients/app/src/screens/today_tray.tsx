@@ -758,7 +758,7 @@ export function DayTray(props: {
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}
-            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} />}>
+            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} />}>
             {(run) => {
               // Index can give this row a message with no reply before Show
               // removes it, so what is drawn until then is the last reply.
@@ -768,7 +768,7 @@ export function DayTray(props: {
               }, { message: e().message!, run: run() });
               const f = fold(() => had().message, () => had().run);
               return (
-                <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
+                <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
                   <Show when={f.open() && !f.done()}>
                     <div class="tray-reply">
                       {replyFor(() => had().message, () => had().run)}
@@ -886,8 +886,11 @@ interface Press { box: symbol; id: string; body: string; line: number; done: boo
 // Ticks, or clears, the box on a line of the note. `pressed`: what a press that
 // still waits leaves it as.
 interface Tick { press: (line: number, done: boolean) => void; pressed: (line: number) => boolean | undefined }
+// Opens the note at a line of an entry, by its words: the first line has none,
+// as the entry's time finds it.
+type OpenLine = (words?: string) => void;
 // `line`: the note's line that the words start on, for an entry in the note.
-function Said(props: { words: string; line: number | undefined; tick: Tick | null }) {
+function Said(props: { words: string; line: number | undefined; tick: Tick | null; open: OpenLine | undefined }) {
   // Runs of text lines, and between them each box: its line, mark and words.
   const parts = createMemo(() => {
     const parts: { text: string[]; at: number; done: boolean }[] = [{ text: [], at: 0, done: false }];
@@ -913,15 +916,19 @@ function Said(props: { words: string; line: number | undefined; tick: Tick | nul
         </label>
       );
     }
-    return <Words parts={words()} />;
+    return <Words parts={words()} open={props.open} first={!i} />;
   }}</Index>;
 }
 
 // `parts`: as shownWords gives them. A text drawn again would move what is
 // beside it, so each is one node.
-function Words(props: { parts: string[] }) {
+function Words(props: { parts: string[]; open?: OpenLine | undefined; first?: boolean }) {
   return <Index each={props.parts.filter((_, i) => i % 3 !== 1)}>{(part, i) => {
     if (i % 2) return <Picture url={part()} alt={props.parts[(i - 1) / 2 * 3 + 1] ?? ""} />;
+    if (props.open) return <Index each={part().split("\n")}>{(line, n) => {
+      const open = () => props.open?.(props.first && !i && !n ? undefined : line());
+      return <>{n ? "\n" : ""}<Show when={line().trim()} fallback={line()}><span role="link" tabindex="0" class="tray-line" onClick={open} onKeyDown={(e) => { if (e.key === "Enter" && !e.repeat) open(); }}>{line()}</span></Show></>;
+    }}</Index>;
     const text = document.createTextNode("");
     createRenderEffect(() => { text.data = part(); });
     return text;
@@ -973,13 +980,19 @@ export interface Fold {
 
 // One journal entry, its words in full. One line says what became of it, opens
 // its reply, and has one Undo for all that it names.
-function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; line: number | undefined; tick: Tick | null; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; line: number | undefined; tick: Tick | null; pageId: string | undefined; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
   const tip = createHoverPopover();
   let check!: HTMLButtonElement;
   const tipFocused = () => !!document.activeElement?.closest(".tray-tip");
   const noHover = useMedia("(hover: none)");
   const m = () => props.message;
+  // On a past day a press on a line opens the note there: `pageId` is that note.
+  const openLine: OpenLine = (words) => void import("../journal_link").then((l) => {
+    const id = props.pageId!, to = () => props.nav.page(id);
+    if (words == null) l.openJournalEntry(to, id, props.anchor);
+    else l.openNoteLine(to, id, words);
+  });
   // What Undo takes back, each in words and with its own way back.
   const done = createMemo(() => {
     const now = m(), chat = store().captureChat, openNote = (id: string) => props.nav.page(id);
@@ -1064,7 +1077,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   return (
     <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!dated() }}>
       <time>{dated() ? `${fmtDate(localDay(dated()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
-      <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said"><Said words={words()} line={props.line == null ? undefined : props.line + parts().files.length} tick={props.tick} /></p>}</Show>
+      <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said"><Said words={words()} line={props.line == null ? undefined : props.line + parts().files.length} tick={props.tick} open={props.pageId && props.line != null ? openLine : undefined} /></p>}</Show>
       <span class="tray-meta">
         <Show when={!props.fold}>{line()}</Show>
         <Show when={canBeTask()}>
