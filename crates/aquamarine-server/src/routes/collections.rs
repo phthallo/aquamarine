@@ -903,11 +903,13 @@ async fn forget_kept(
     super::ai::corrections::forget_collection(&mut conn, account, (id, COLLECTION)).await?;
     sqlx::query(&format!(
         "UPDATE ai_runs SET {} WHERE account_id = $1 AND status <> 'running' \
-         AND transcript::text LIKE $2",
+         AND (transcript::text LIKE $2 OR question::text LIKE $2)",
         super::extension_encryptions::UNTOLD
     ))
     .bind(account)
-    .bind(format!("%{}%", super::pages::like_escape(&tools)))
+    // By a tool, or by a record it was shown, which names the id itself: `_`
+    // stands for the dash of that too.
+    .bind(format!("%{}%", id.replace('-', "_")))
     .execute(&mut *conn)
     .await?;
     Ok(())

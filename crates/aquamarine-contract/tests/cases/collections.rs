@@ -3,6 +3,7 @@ use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 
 use super::agent_access::suggest;
+use super::asked_twice::{ask, says};
 use super::mcp::{call_tool, structured};
 use super::{Case, case, crossed_on, keys, run_job};
 
@@ -430,13 +431,29 @@ fn type_of_5000_records(env: &Env) -> Outcome {
 }
 
 fn gone_after_30_days(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
+    let ws = super::ai::enabled(env)?;
     let kept = books(&ws, json!([["Dune", "Zebediah", "2027-01-31"]]))?;
     let deleted = books(&ws, json!([["Emma"]]))?;
     let path = format!("/collections/{kept}");
     let record = ws.get(&records(&kept))?.at("/0/id").clone();
     let edit = json!({ "id": record, "who_has_it": "Zebedee" });
     structured(&call_tool(&ws, &tool(&kept, "update"), edit)?)?;
+    // A run that is shown the record, and calls no tool of the collection.
+    let shown = format!("{kept}/records/{}", record.as_str().unwrap_or_default());
+    let context = json!({ "records": [shown] });
+    ask(&ws, "Who has this?", context, &[says("Ask them.")])?;
+    let told = || -> Result<bool, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(bool_or(transcript::text LIKE '%Zebed%'), false) \
+                 FROM ai_runs WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )
+    };
+    if !told()? {
+        return Err("the run wasn't shown the record".into());
+    }
     ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
     ws.patch(&path, json!({ "remove": ["back_by"] }))?.ok()?;
     ws.delete(&format!("/collections/{deleted}"))?.status(204)?;
@@ -492,6 +509,9 @@ fn gone_after_30_days(env: &Env) -> Outcome {
     )?;
     if actions.is_empty() || actions.contains("Zebed") {
         return Err(format!("the AI's earlier change keeps: {actions}"));
+    }
+    if told()? {
+        return Err("what a run was told keeps the value".into());
     }
     // Another field of the same name starts empty, and the field that was
     // removed later still comes back.
