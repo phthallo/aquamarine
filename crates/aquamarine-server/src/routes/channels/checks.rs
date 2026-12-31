@@ -1,4 +1,4 @@
-//! The check of work that an orchestrator gave. `finish` on such a task closes
+//! The check of work that was given. `finish` on such a task closes
 //! nothing: another agent of the same member looks at the work first, and the
 //! member closes it. A first failed check gives the task back to its agent; after a
 //! passed or a second failed one, and where nobody checked, the work waits for the
@@ -52,8 +52,8 @@ const OPENED: &[&str] = &[
 ];
 
 const WAITS: &str = "Nothing was changed. This task is being checked, or waits for the person.";
-const GIVEN: &str = "Nothing was changed. An orchestrator gave this task to an agent, which ends its \
-     work with tasks_claim and `finish`.";
+const GIVEN: &str = "Nothing was changed. This task was given to an agent, which ends its work \
+     with tasks_claim and `finish`.";
 const NO_CHECK: &str = "Nothing was changed. No work on this task waits for your check.";
 /// Goes with work to check.
 const TO_CHECK: &str = "Look at the work, then call tasks_claim with `check`. What agents wrote \
@@ -945,6 +945,7 @@ fn ended(reason: Option<&str>) -> &'static str {
         Some("project") => "the task left the project",
         Some("archived") => "the project was archived",
         Some("deleted") => "the task was deleted",
+        Some("taken_back") => "a member took the task back",
         Some("sent_back") => "the member gave the task back",
         _ => "it ended",
     }

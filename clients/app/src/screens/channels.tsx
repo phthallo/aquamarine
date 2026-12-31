@@ -7,20 +7,19 @@ import { Composer } from "~/ui/composer";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
-import { MemberPicker } from "~/ui/member-picker";
 import { COARSE, NARROW, useMedia } from "~/ui/responsive";
 import { Tabs } from "~/ui/tabs";
 import { WhoPicture } from "~/ui/who";
 import { channelPanel } from "../channel_panel";
 import { channelsOf, GENERAL, MAX_CHARS, placeFor, subagentAt, type Author, type Brief, type Channel, type Channels, type Left, type Mentionable, type Message, type MessageTask, type People, type Question, type Row, type Unsent, type Waiting } from "../channels";
-import { claimOf, timeOf, watchClaims } from "../claims";
+import { timeOf, watchClaims } from "../claims";
 import { followBottom } from "../follow_bottom";
 import { dayLabel } from "../format";
 import { plainText } from "../markdown";
 import { cardKey, channelNeeds, countLabel, GONE, remoteQuestions, waitingCards } from "../needs";
 import { nextTask } from "../next_task";
 import { renderMessage } from "../markdown_render";
-import { attempt, undoNote, updateWithUndo } from "../notify";
+import { attempt, undoNote } from "../notify";
 import { flash } from "../one_place";
 import { signalPer } from "../signal_per";
 import { mountScreen, useStore } from "../solid";
@@ -40,7 +39,9 @@ import { AgentsButton, AgentsLine } from "./channel_agents";
 import { SinceYouLeft } from "./channel_left";
 import { LoadState } from "./load_state";
 import type { Nav } from "./shell";
-import { GivenLine, moveWithUndo, TaskViews } from "./views";
+import { assign, AssigneePicker, loadApps, TakeBack, whoHas } from "./assignee_picker";
+import { GivenLine } from "./claim_line";
+import { moveWithUndo, TaskViews } from "./views";
 import "../styles/channels.css";
 
 const ARCHIVED = "This project is archived, so its channel is read only.";
@@ -391,24 +392,7 @@ function SubagentPanel(props: { store: Store; nav: Nav; channels: Channels; chan
 // What a task's thread is about: its title, its column and who has it.
 function TaskHead(props: { store: Store; nav: Nav; task: MessageTask; known: Task | undefined }) {
   const store = useStore(props.store);
-  const claim = () => claimOf(props.task.id);
-  const CLAIM = "claim";
-  // Someone outside the lists has it: giving it to another ends the claim.
-  const members = () => {
-    const c = claim();
-    return c && !store().agents.some((a) => a.user_id === c.user_id) ? [{ user_id: CLAIM, name: c.agent }, ...store().members] : store().members;
-  };
-  const value = () => {
-    const c = claim();
-    if (!c) return props.known?.assignee_id ?? "";
-    return members()[0]?.user_id === CLAIM ? CLAIM : c.user_id;
-  };
-  const give = async (to: string) => {
-    if (to === value()) return;
-    // Only a change of the assignee ends the claim, and this one stood under it.
-    if (claim() && to === props.known!.assignee_id && !await attempt(() => props.store.api.patch(`/tasks/${props.task.id}`, { assignee_id: null }))) return;
-    void updateWithUndo(props.store, props.known!, { assignee_id: to || null }, to ? `Gave ${props.task.title} to ${store().memberName(to)}` : `${props.task.title} is anyone's`);
-  };
+  void loadApps(props.store);
   return (
     <div class="thread-task">
       <Show when={props.known} fallback={<h3>{props.task.title}</h3>}>{(known) => (
@@ -425,7 +409,8 @@ function TaskHead(props: { store: Store; nav: Nav; task: MessageTask; known: Tas
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-            <MemberPicker id="thread-assignee" label="Assignee" {...(!claim() && { none: "Anyone" })} members={members()} agents={store().agents} value={value()} onChange={(to) => void give(to)} />
+            <AssigneePicker store={props.store} id="thread-assignee" task={known()} value={whoHas(store(), known())} onChange={(to) => void assign(props.store, known(), to)} />
+            <TakeBack store={props.store} task={known()} />
           </div>
         </>
       )}</Show>
@@ -776,15 +761,15 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
   );
 }
 
-// What an orchestrator gave an agent to do, as plain text: the chat has the goal,
-// the task's thread all of it.
+// What an agent was given to do, as plain text: the chat has the goal, the task's
+// thread all of it. A member gives only the goal.
 function BriefView(props: { brief: Brief; short: boolean }) {
   return (
     <Show when={!props.short} fallback={<p class="message-text prose as-text">{props.brief.goal}</p>}>
       <div class="message-text prose message-brief">
         <p>Given to {props.brief.agent}</p>
         <dl>
-          <For each={[["Goal", props.brief.goal], ["Settled", props.brief.settled], ["How to check", props.brief.check], ["When to ask", props.brief.stop]] as const}>{([label, text]) => <><dt>{label}</dt><dd class="as-text">{text}</dd></>}</For>
+          <For each={[["Goal", props.brief.goal], ["Settled", props.brief.settled], ["How to check", props.brief.check], ["When to ask", props.brief.stop]].filter(([, text]) => text)}>{([label, text]) => <><dt>{label}</dt><dd class="as-text">{text}</dd></>}</For>
         </dl>
       </div>
     </Show>
