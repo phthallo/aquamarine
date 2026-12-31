@@ -84,7 +84,10 @@ async function workspace({ pages = {}, installed = [], encrypted = false, ai = f
   const host = new ExtensionHost(store, { fetch: communityFetch as typeof globalThis.fetch, sandbox: inlineSandbox });
   await host.load();
   registerHost(store, host);
-  for (const id of installed) await host.ensureOfficial(id);
+  for (const id of installed) {
+    await host.install((await host.index()).find((e) => e.id === id)!);
+    await host.enable(id);
+  }
 
   const chat = store.captureChat;
   const send = async (url: string, words = "") => {
