@@ -1,22 +1,32 @@
-/* "Same person?" in Needs you (screens/same_person.tsx): the merged record's
-   fields, each with the other value where the two records differ. */
-.same-count { margin-inline-start: auto; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.same-who { min-width: 0; }
-.same-name { margin: 0; font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
-.same-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.same-photo { flex: none; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
-.same-fields { display: flex; flex-direction: column; max-width: 36rem; margin: 0; font-size: var(--text-sm); }
-.same-fields > div { display: grid; grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding-block: 6px; }
-.same-fields > div + div { border-top: 1px solid var(--line); }
-.same-fields dt { color: var(--ink-2); overflow-wrap: anywhere; }
-.same-fields dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-width: 0; margin: 0; }
-.same-value { flex: 1 1 8rem; }
-.same-value, .same-other { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; min-width: 0; overflow-wrap: anywhere; }
-.same-fields button { flex: 0 1 auto; max-width: 100%; height: auto; min-height: var(--btn-h-sm); padding-block: 4px; white-space: normal; text-align: start; }
+/* "Same person?" in Needs you (screens/same_person.tsx): the two records side
+   by side, then the fields, with both values where the records differ. */
+.same-card .scope-option { align-items: center; padding: 6px 8px; border-radius: var(--radius); overflow-wrap: anywhere; }
+.same-card .scope-option input { margin: 0; }
+.same-card .scope-option .stack { min-width: 0; }
+.same-card .scope-option:hover { background: var(--state-hover); }
+.same-card .scope-choice { max-width: 40rem; gap: 4px; }
+.same-card legend { font-size: var(--text-sm); font-weight: 400; color: var(--ink-2); }
+.same-names .scope-option:has(:checked) { background: var(--key-pressed); color: var(--key-pressed-ink); }
+.same-card .needs-why { overflow-wrap: anywhere; }
+.same-name { font-weight: 600; }
+.same-photo { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+.same-fields { max-width: 40rem; margin: 0; }
+.same-fields > div { display: grid; grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr); gap: 4px 12px; padding-block: 8px; border-top: 1px solid var(--line); }
+.same-fields dt { font-size: var(--text-sm); line-height: var(--text-line); color: var(--ink-2); overflow-wrap: anywhere; }
+.same-fields :is(dd, p) { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.same-fields .scope-choice { margin: -6px -8px; }
+.same-fields .scope-option { align-items: flex-start; }
+.same-fields .scope-option input { margin-top: 2px; }
+.same-fields .scope-option:has(input:not(:checked)) { color: var(--ink-2); }
 .same-more { align-self: flex-start; }
 .same-card > .needs-actions { align-items: center; }
-/* What is decided stays in view under a record with many fields. */
-.needs-box .same-card > .needs-actions { position: sticky; bottom: 0; z-index: 1; padding-block: 8px; background: var(--bg); }
-@container not (min-width: 560px) {
+/* What is decided stays in view under a record with many fields. The shadow
+   covers those that pass below it, in the padding of the pane. */
+.needs-box .same-card > .needs-actions { position: sticky; bottom: 0; z-index: 1; padding-block: 8px; background: var(--bg); box-shadow: 0 24px 0 var(--bg); }
+@container (min-width: 480px) {
+  .same-names { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container not (min-width: 480px) {
   .same-fields > div { grid-template-columns: minmax(0, 1fr); }
 }
+@media (pointer: coarse) { .same-card .scope-option { min-height: 44px; } }

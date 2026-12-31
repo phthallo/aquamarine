@@ -16,14 +16,16 @@ Needs you asks about two records that may be the same: see [the card](#the-card)
 
 ## The card
 
-One card in [Needs you](../today/needs-you.md) asks "Same person?", "Same organisation?", "Same place?" or "Same project?". While more pairs wait it says "1 of 2", and the next one shows after this one.
+One card in [Needs you](../today/needs-you.md) asks "Same person?", "Same organisation?", "Same place?" or "Same project?". When more pairs wait, the next one shows after this one.
 
-- **What it shows.** The one record that the merge would make: its name, why the two match ("Same email address: ana@example.com"), and its fields. Beside the timeline two fields show and "8 more" shows the rest.
-- **Where the two differ** in a field that holds one value, the kept value shows, with a button for the other: "Use Ruiz & Co". It swaps them, as often as the member likes.
+- **Why.** One line says what the two share: "Both have ana@example.com", "Both have mofay on GitHub" or "Both are called Ana Bell".
+- **Name to keep** has both names side by side, or one under the other where the card is narrow. Each says when the record was made and what it holds: "Added in March, 14 notes", or for a project "Added in March, 9 open tasks". The first is chosen. Choosing the other keeps that record instead, with its values.
+- **Where the two differ** in a field that holds one value, both values show, the first record's first, with the kept record's chosen. The member can choose the other one. A new choice of the name sets every value again.
+- **Everything else** needs no choice: the email addresses, phone numbers and postal addresses of both, and how many open tasks the kept project then has, "also moved in Todoist" when a task that moves is there. "Show 3 more" has the rest, and beside the timeline the addresses too.
 - **The name that doesn't stay** becomes one of the kept record's other names while there is room (20), so that search, @ and & still find it.
-- **A project** says how many tasks move to it, and "also in Todoist" when one of them is there.
-- **Merge** merges. The line "Merged into “Ana Bell”" has Undo until the next decision or until the member leaves the page. Ctrl+Z still undoes it after that. What was edited since stays, and a notice names it.
-- **Not the same** keeps the two apart for everyone in the workspace. Its Undo asks again.
+- **Merge** merges. The line "Merged Ana B into Ana Bell" has Undo until the next decision or until the member leaves the page. Ctrl+Z still undoes it after that. What was edited since stays, and a notice names it. The card then asks again. When another device has merged the two the other way round meanwhile, that merge stands and the line says so.
+- **Not the same** keeps the two apart for everyone in the workspace: "Kept separate: Ana Bell and Ana B". Its Undo asks again.
+- **Two records of one name** are told apart by when they were made, or, when that was at the same time, by the first field that differs: "Merged Ana Bell (added last week) into Ana Bell (added in March)". The row in Needs you then says "Same person? Ana Bell" and "One added in March, one added last week". It does so too when two long names are alike as far as it shows them.
 - **Offline** both buttons are off, with "Connect to merge". If one of the two changed since the card showed it, nothing is merged and the card shows them again.
 
 **Which records match.** This device works it out, for plain and encrypted records alike, once the first lists are in and the app is idle, and again after records change, at most every 30 seconds. Two match by the same email address, the same GitHub name, the same account at Instagram, X, Bluesky, Mastodon, Threads, Facebook, LinkedIn, TikTok, Telegram or Discord, or the same name or other name of two words or more. Never by a phone number (nor a WhatsApp or Signal account, which is one), a nickname or a website. Left out are:
@@ -32,7 +34,7 @@ One card in [Needs you](../today/needs-you.md) asks "Same person?", "Same organi
 - archived records;
 - addresses of a role such as info@, that an organisation or a place has, or that three or more people have, and any detail that more than ten records share.
 
-The one with more filled fields is kept, or the project with more tasks. A device without the key of an encrypted collection of people, organisations or places asks about none of these.
+The one with more filled fields comes first, or the project with more tasks. A device without the key of an encrypted collection of people, organisations or places asks about none of these.
 
 > Technical note: `pairs` in `crates/aquamarine-core/src/identity.rs`, `clients/app/src/same_person.ts` and `clients/app/src/screens/same_person.tsx`.
 
@@ -86,7 +88,7 @@ The kept record changes like this:
 
 - An empty field gets the hidden record's value.
 - A list gets the items it lacks. Case and spacing don't count for other names, nor case for an email address or a GitHub name, nor a label.
-- A field that both have keeps its value. The other value stays on the hidden record, and so does the hidden record's name. The app can ask for the other value instead (`take`), and always asks for the name to be added to the other names.
+- A field that both have keeps its value. The other value stays on the hidden record, and so does the hidden record's name. The app can ask for the other value instead (`take`), and always asks for the name to be added to the other names. A value of the kept record that was replaced this way is then only in what Undo needs, and a value that stays on the hidden record is in the workspace export. No screen shows either.
 - A link from the hidden record to the kept one is not copied.
 - It gets the tags of both.
 - If the hidden record holds text from outside, such as a public form's answers, the kept one is marked as holding it too.
@@ -106,7 +108,7 @@ A project's tasks are the exception: they are moved, as above, and Undo moves th
 
 The hidden record stays whole. It is left out of lists, of search, of how many records use a tag, and of what the AI, MCP clients and captures are given. It can't be edited, archived or deleted. It is still read by its id, is in the workspace export and counts towards a collection's 5000 records. A hidden project's keyword stays taken.
 
-**Undo** goes field by field. A field that nobody edited since the merge gets the value it would have without that merge: its earlier value, with what the later merges that still stand give. One that was edited since stays, and the answer names it (`left`). Tags count as one field, and a new name for a tag is no edit. The tasks that moved and are still in the kept project go back, but one that a later merge brought too goes back with that merge; `left` has "tasks" when some are elsewhere. The mark for text from outside goes when no such text can be left: not while another marked record is merged here, nor when the kept record was edited at all since the merge, as an edit can move the text to another field. Another merge or its Undo is no edit. 90 days after the merge the mark always stays, because the log of changes goes back no further. The two then count as not the same. A repeated Undo answers as the first one did.
+**Undo** goes field by field. A field that nobody edited since the merge gets the value it would have without that merge: its earlier value, with what the later merges that still stand give. One that was edited since stays, and the answer names it (`left`). Tags count as one field, and a new name for a tag is no edit. The tasks that moved and are still in the kept project go back, but one that a later merge brought too goes back with that merge; `left` has "tasks" when some are elsewhere. The mark for text from outside goes when no such text can be left: not while another marked record is merged here, nor when the kept record was edited at all since the merge, as an edit can move the text to another field. Another merge or its Undo is no edit. 90 days after the merge the mark always stays, because the log of changes goes back no further. The two then count as not the same; the card takes that back, as it asks again. A repeated Undo answers as the first one did.
 
 **Not the same** is kept for the two records, in either order, whatever is edited later. It can be taken back, and a merge takes it back.
 
