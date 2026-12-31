@@ -961,6 +961,20 @@ pub(super) fn tools() -> Vec<Tool> {
             &["id", "after", "text"],
         ),
         tool(
+            super::own_collections::CREATE,
+            "write:extensions",
+            super::own_collections::CREATE_DESCRIPTION,
+            super::own_collections::create_schema(),
+            &["name", "singular", "fields"],
+        ),
+        tool(
+            super::own_collections::CHANGE,
+            "write:extensions",
+            super::own_collections::CHANGE_DESCRIPTION,
+            super::own_collections::change_schema(),
+            &["collection"],
+        ),
+        tool(
             super::merges::NOTES_MERGE,
             "write:notes",
             "Merge the note `from` into the note `id`: the lines `id` lacks move to its end, with `from`'s tags, folder (when `id` has none) and tasks; links to `from` in other notes point at `id`; `from` is archived.",
@@ -2620,6 +2634,9 @@ async fn result(
         }
         super::merges::NOTES_MERGE | super::merges::TASKS_MERGE | super::merges::TAGS_MERGE => {
             super::merges::apply(conn, ws, keys, writes, name, args).await?
+        }
+        super::own_collections::CREATE | super::own_collections::CHANGE => {
+            Box::pin(super::own_collections::apply(conn, ws, writes, name, args)).await?
         }
         super::self_tuning::TOOL => {
             let (reply, undo) = super::self_tuning::apply(conn, ws, args).await?;

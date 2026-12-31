@@ -56,6 +56,7 @@ pub(crate) mod oauth;
 mod old_instructions;
 pub mod onboarding;
 mod origins;
+pub(crate) mod own_collections;
 mod own_style;
 pub mod people;
 pub mod providers;

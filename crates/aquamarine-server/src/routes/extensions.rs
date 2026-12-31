@@ -95,7 +95,7 @@ pub(crate) struct Install {
     version: String,
     pub(crate) declaration: Value,
     encrypted_collections: Value,
-    updated_at: NaiveDateTime,
+    pub(crate) updated_at: NaiveDateTime,
     /// Who made an own collection.
     pub(crate) made_by: Option<Uuid>,
 }

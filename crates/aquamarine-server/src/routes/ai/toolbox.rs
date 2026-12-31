@@ -34,7 +34,7 @@ use super::workspace::found::conversations;
 use super::workspace::{self, Writes};
 use super::{
     changes_since, existing_records, github, internal, mail, meeting_notes, near_tasks, origins,
-    servers, sources, web_fetch, web_search,
+    own_collections, servers, sources, web_fetch, web_search,
 };
 use crate::auth::{self, Session};
 use crate::changes::Maker;
@@ -1203,8 +1203,9 @@ impl Toolbox {
     /// The system prompt's list of the extensions the member turned on that
     /// this run may know of: one with tools when one of its tools is
     /// offered, and a tool-less one when the run may read notes or that
-    /// extension's records. A keyed run gets none, as a manager can change
-    /// a description without a key.
+    /// extension's records, then what it is told of the collections made here.
+    /// A keyed run gets none, as others can change a description, or a
+    /// collection's names, without a key.
     pub(super) async fn extension_listing(
         &self,
         conn: &mut PgConnection,
@@ -1227,7 +1228,11 @@ impl Toolbox {
                     && extensions::visible(install, false, offered, |scope| self.allows(scope))
             })
             .collect();
-        Ok(extensions::listing(&shown, self.journal))
+        let mut listing = extensions::listing(&shown, self.journal);
+        if self.find(own_collections::CREATE).is_some() {
+            listing.push_str(&own_collections::prompt(conn, account).await?);
+        }
+        Ok(listing)
     }
 
     /// Whether the run may read what `scope` covers: everything, unless it
@@ -1856,6 +1861,8 @@ impl Toolbox {
             .into_iter()
             .map(|t| (t.name, t.scope))
             .collect();
+        // An extension's token changes no collection made without one.
+        self.tools.retain(|t| !own_collections::is(t));
         self.tools.retain(|t| {
             extension_allows(
                 t,
@@ -2633,6 +2640,9 @@ pub(super) async fn summary(
                 "to the top level".into()
             };
             format!("Move {} {to}", page(conn, account, &arg("id")).await?)
+        }
+        name @ (super::own_collections::CREATE | super::own_collections::CHANGE) => {
+            super::own_collections::summary(conn, account, name, args).await?
         }
         super::merges::NOTES_MERGE => format!(
             "Merge {} into {}",

@@ -26,7 +26,7 @@ use super::workspace::{
 };
 use super::{
     agent, corrections, fact_doubts, fixed_step, line_changes, merges, old_instructions,
-    require_ai_enabled, toolbox, whats_new,
+    own_collections, require_ai_enabled, toolbox, whats_new,
 };
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
@@ -1505,7 +1505,7 @@ pub(super) async fn suggestion_base(
         return Ok(None);
     };
     let table = suggested_table(tool);
-    executor::hold_tools_collections(conn, ws.account_id, &[tool]).await?;
+    executor::hold_tools_collections(conn, ws.account_id, &[tool], &[]).await?;
     if table == "tasks" {
         // The order every write to tasks locks them in.
         let closes = tool == "tasks_complete" || tasks::closes(args.get("status"));
@@ -1541,7 +1541,12 @@ async fn lock_records(conn: &mut PgConnection, ws: &Ws, ids: &[Uuid]) -> Result<
         .collect();
     found.retain(|a| ids.contains(&a.id) && a.status == ActionStatus::Proposed && !a.remote());
     let tools: Vec<&str> = found.iter().map(|a| a.tool.as_str()).collect();
-    executor::hold_tools_collections(conn, ws.account_id, &tools).await?;
+    let changed: Vec<String> = found
+        .iter()
+        .filter(|a| a.tool == own_collections::CHANGE)
+        .filter_map(|a| a.arguments.as_object().map(own_collections::collection_id))
+        .collect();
+    executor::hold_tools_collections(conn, ws.account_id, &tools, &changed).await?;
     let mut rows: HashMap<&str, Vec<Uuid>> = HashMap::new();
     // The rows that go with these: a folder's notes, a repeating event's
     // changed occurrences.
