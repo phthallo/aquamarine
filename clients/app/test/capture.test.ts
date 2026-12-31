@@ -107,6 +107,15 @@ describe("capture chat messages in the daily note", () => {
     store.stop();
   });
 
+  it("saves an event that this device has to encrypt, and leaves one that waits for the person", async () => {
+    const event = (id: string, more: object = {}) => ({ id, tool: "events_create", summary: "Create event “Swim”", arguments: { title: "Swim", starts_at: "2026-11-04T10:00:00Z", ends_at: "2026-11-04T11:00:00Z" }, ...more });
+    const { store } = await chat([], [event("a1"), event("a2", { wait_reason: "This change waits for you because the AI read a web page first." })]);
+    const decide = vi.spyOn(store.ai, "decide");
+    await store.captureChat.send("swimming, see https://pool.example/times");
+    expect(decide.mock.calls.map(([action]) => action.id)).toEqual(["a1"]);
+    store.stop();
+  });
+
   it("goes last in the day before's note when sent after midnight, before the app has the new day", async () => {
     vi.setSystemTime(new Date(2026, 10, 3, 22, 0));
     const { store, body } = await chat([]);

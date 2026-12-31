@@ -2267,7 +2267,8 @@ export class CaptureChat {
     const store = this.store;
     const run = message.run;
     if (!run || run.status === "running") return;
-    const waiting = run.actions.filter((a) => a.tool === "events_create" && store.ai.latest(a).status === "proposed");
+    // One with a reason, such as a page that the AI read first, waits for the person.
+    const waiting = run.actions.filter((a) => a.tool === "events_create" && store.ai.latest(a).status === "proposed" && !a.wait_reason);
     for (const action of waiting) {
       await store.ai.decide(store.ai.latest(action), "apply");
       if (store.stale(generation)) return;
