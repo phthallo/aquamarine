@@ -89,6 +89,8 @@ pub struct Speech {
     whisper: Mutex<Option<Whisper>>,
     // Counts the sessions, to know whether the model was used meanwhile.
     used: AtomicU64,
+    // Counts how often a window was left, also when nothing listened yet.
+    left: AtomicU64,
     download: Mutex<Download>,
 }
 
@@ -146,6 +148,7 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
 // The window was left or hidden: nothing in it may listen any more.
 pub fn leave<R: Runtime>(app: &AppHandle<R>, window: &str) {
     if let Some(speech) = app.try_state::<Arc<Speech>>() {
+        speech.left.fetch_add(1, Ordering::SeqCst);
         speech.leave(Some(window));
     }
 }
@@ -251,6 +254,7 @@ pub fn speech_start<R: Runtime>(
     language: String,
     events: Channel<Event>,
 ) -> Result<(), Failure> {
+    let left = speech.left.load(Ordering::SeqCst);
     let dir = dir(window.app_handle())?;
     if !whisper::supported() || !model::ready(&dir) {
         return Err(Failure::Missing);
@@ -280,8 +284,11 @@ pub fn speech_start<R: Runtime>(
         leave,
         thread,
     });
-    // The focus may have gone before there was a session to stop.
-    if !window.is_focused().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
+    // The focus or the page may have gone before there was a session to stop.
+    if speech.left.load(Ordering::SeqCst) != left
+        || !window.is_focused().unwrap_or(false)
+        || !window.is_visible().unwrap_or(false)
+    {
         speech.leave(Some(window.label()));
         return Err(Failure::Left);
     }
