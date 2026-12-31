@@ -20,6 +20,7 @@
 // `ext_enabled` lists what runs on this device. The member's `extensions`
 // preference syncs what they enabled, with the scopes, scope option and
 // source approved; a device that has the same code turns those on by itself.
+import { isHidden, kept, mergedPairs } from "../kept";
 import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, effectiveScopes, tokenScopes, APP_VERSION, API_VERSION, KIND, VIEW_PATH, type Listing, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
@@ -2324,7 +2325,7 @@ export class ExtensionHost extends EventTarget {
         keys,
         entry
       }, ref).catch(() => []);
-      return rows.map((e) => ({ ref: e.target, label: e.label, kind: "record" as const }));
+      return rows.map((e) => ({ ref: kept(e.target), label: e.label, kind: "record" as const }));
     })));
     return found.flat();
   }
@@ -2332,6 +2333,7 @@ export class ExtensionHost extends EventTarget {
   // The current label of a linked record, or null when it cannot be read:
   // the extension is off, the record is gone, or its key is locked.
   async currentReferenceLabel(extensionId: string, recordId: string, label: string): Promise<string | null> {
+    recordId = kept(recordId);
     const core = parseCoreRef(`${extensionId}/${recordId}`);
     if (core) return coreLabel(this.store, core.kind, core.id);
     const entry = this.referenceFor(extensionId, label);
@@ -2352,7 +2354,7 @@ export class ExtensionHost extends EventTarget {
     const entry = this.referenceFor(extensionId, label);
     if (!entry || !this.running.has(extensionId)) return null;
     try {
-      const row = await this.records.row(extensionId, entry.collection, recordId);
+      const row = await this.records.row(extensionId, entry.collection, kept(recordId));
       const keys = keysFor(this.store);
       if (!row || (row.ciphertext != null && !keys.holds(extensionId, entry.collection, row.key_version))) return null;
       const title = (await keys.open(row)).data?.[entry.title];
@@ -2611,6 +2613,7 @@ export class ExtensionHost extends EventTarget {
         return row;
       } catch (e) {
         if (write.op === "update" && e instanceof ApiError && e.status === 404) await this.records.remove(extId, collection, record);
+        if (e instanceof ApiError && e.data?.merged_into) throw new Error(MERGED);
         // A server that answered with an error still tells the extension.
         if (!(e instanceof ApiError && e.status === 0)) throw e;
       }
@@ -2656,7 +2659,7 @@ export class ExtensionHost extends EventTarget {
       try {
         return await ext.api.patch<StoredRecord>(path, body);
       } catch (e) {
-        if (!(e instanceof ApiError && e.status === 409) || attempt >= 2) throw e;
+        if (!(e instanceof ApiError && e.status === 409) || e.data?.merged_into || attempt >= 2) throw e;
         merge = true;
       }
     }
@@ -2668,7 +2671,7 @@ export class ExtensionHost extends EventTarget {
     const row = await ext.api.get<StoredRecord>(path);
     const current = await keys.open({ ...row, ...at });
     const own = await keys.open({ ...row, ...at, ...write.changes });
-    const merged = Object.fromEntries(Object.entries({ ...current.data, ...own.data }).filter(([, v]) => v != null));
+    const merged = await withChanges(current, own.data);
     const { ciphertext, key_version } = await keys.seal(write.ext, write.collection, write.record, merged);
     const tags = (write.body as { tags?: string[] } | undefined)?.tags;
     return { ciphertext, key_version, ...(tags && { tags }), base_updated_at: row.updated_at };
@@ -2746,7 +2749,7 @@ export class ExtensionHost extends EventTarget {
     const waiting = this.eventsWaiting();
     const full = record == null && rows.length < EVENT_LIST_LIMIT;
     if (record != null || full) {
-      for (const [eventId, e] of copy.rows) if (!waiting.has(eventId) && (record == null || e.record_id === record)) copy.rows.delete(eventId);
+      for (const [eventId, e] of copy.rows) if (!waiting.has(eventId) && (record == null || ofRecord(e, record))) copy.rows.delete(eventId);
     }
     for (const e of rows) if (!waiting.has(e.id)) copy.rows.set(e.id, e);
     if (record != null) copy.listed.add(record);
@@ -2819,9 +2822,9 @@ export class ExtensionHost extends EventTarget {
     const declared = (manifest.collections[collection]?.schema as { properties?: Record<string, unknown> } | null)?.properties ?? {};
     const values = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "id" && key !== "tags" && Object.hasOwn(declared, key)));
     if (action === "update") {
-      const row = await HANDLERS["records.get"].call(this, ext, [collection, args.id]) as StoredRecord;
+      const row = await this.stored(ext, collection, String(args.id));
       if (readAt && !sameInstant(readAt, row.updated_at)) throw new ApiError(409, RECORD_READ_STALE, { read_stale: true });
-      const merged = Object.fromEntries(Object.entries({ ...row.data, ...values }).filter(([, v]) => v != null));
+      const merged = await withChanges(row, values);
       return { ...(await keys.seal(manifest.id, collection, row.id, merged)), base_updated_at: row.updated_at };
     }
     const record = await keys.seal(manifest.id, collection, crypto.randomUUID(), values);
@@ -2871,7 +2874,7 @@ export class ExtensionHost extends EventTarget {
     const ext = this.running.get(extension);
     const keys = ext && await this.collectionKeys(ext, collection);
     if (!ext || !keys) return null;
-    const rows = await keys.openAll(await keys.readAll(ext.api, extension, collection));
+    const rows = await followLinks(await keys.openAll(await keys.readAll(ext.api, extension, collection)));
     return rows.map((row) => ({ id: row.id, data: (row.data ?? {}) as Record<string, unknown>, updated_at: row.updated_at }));
   }
 
@@ -2900,6 +2903,23 @@ const BODIES_SETTLE = 50;
 function firstCopy<T extends Task | null>(ext: Running, task: T): T {
   if (task && !ext.tasksRead.has(task.id)) ext.tasksRead.set(task.id, task);
   return task;
+}
+
+// The server's words for a change to a hidden record name the kept one by its id.
+const MERGED = "Not saved: this was merged into another record. Change that one instead.";
+const ofRecord = (e: CalendarEvent, record: string) => kept(e.record_id ?? "") === record;
+
+// Records read here, with each link to a hidden record made one to the kept
+// record, as the server does in what it can read.
+async function followLinks<T extends Pick<StoredRecord, "id" | "data">>(rows: T[]): Promise<T[]> {
+  return mergedPairs().length ? (await import("../merges")).followed(rows) : rows;
+}
+
+// The data of the sealed record `row` with `changes`, of which a null one
+// goes. A link they leave alone stays as it is stored.
+async function withChanges(row: StoredRecord, changes: Record<string, unknown> | undefined) {
+  const data = Object.fromEntries(Object.entries({ ...row.data, ...changes }).filter(([, v]) => v != null));
+  return mergedPairs().length ? (await import("../merges")).unfollowed(row.id, row.data, data) : data;
 }
 
 // One handler per method in spec.json; `this` is the host. The check after
@@ -3057,10 +3077,10 @@ const HANDLERS: Record<string, Handler> = {
   // has read, so an extension never takes "none" for an event it can't see.
   async "calendar.list"(ext, [options]) {
     const o = options == null ? {} : obj(options, "options");
-    const record = o.record_id == null ? null : id(o.record_id);
+    const record = o.record_id == null ? null : kept(id(o.record_id));
     const extId = ext.manifest.id;
     const copy = this.eventCopy(extId);
-    const fromCopy = () => [...copy.rows.values()].filter((e) => record == null || e.record_id === record);
+    const fromCopy = () => [...copy.rows.values()].filter((e) => record == null || ofRecord(e, record));
     let rows: CalendarEvent[];
     try {
       rows = await this.store.api.extensionEvents(extId, record == null ? {} : { record_id: record });
@@ -3283,10 +3303,11 @@ const HANDLERS: Record<string, Handler> = {
     const path = recordsPath(ext, name);
     const tag = typeof o.tag === "string" && o.tag.trim() ? o.tag : undefined;
     const narrow = {
-      query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : obj(o.filter, "filter"), tag,
+      query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : (await followLinks([{ id: "", data: obj(o.filter, "filter") }]))[0]!.data, tag,
       limit: typeof o.limit === "number" ? o.limit : undefined, offset: typeof o.offset === "number" ? o.offset : undefined
     };
-    const onDevice = async (keys: CollectionKeys) => search(await keys.openAll(await keys.readAll(ext.api, ext.manifest.id, String(name))), narrow);
+    const opened = async (keys: CollectionKeys, rows: StoredRecord[]) => search(await followLinks(await keys.openAll(rows)), narrow);
+    const onDevice = async (keys: CollectionKeys) => opened(keys, await keys.readAll(ext.api, ext.manifest.id, String(name)));
     const extId = ext.manifest.id;
     const collection = String(name);
     let keys = await this.collectionKeys(ext, name);
@@ -3294,9 +3315,9 @@ const HANDLERS: Record<string, Handler> = {
     // queued, so the view shows it, and while the server cannot be reached.
     const waiting = this.recordsWaiting(extId, collection);
     const fromCopy = async () => {
-      const rows = (await this.records.rows(extId, collection)).map((r: StoredRecord) => ({ ...r, extension_id: extId, collection }));
+      const rows = (await this.records.rows(extId, collection)).filter((r: StoredRecord) => !isHidden(r.id)).map((r: StoredRecord) => ({ ...r, extension_id: extId, collection }));
       const sealed = rows.some((r: StoredRecord) => r.ciphertext != null);
-      return search(sealed ? await (keys ?? await this.sealedKeys(ext, name)).openAll(rows) : rows, narrow);
+      return sealed ? opened(keys ?? await this.sealedKeys(ext, name), rows) : search(await followLinks(rows), narrow);
     };
     if (await this.listsBehindCopy(ext, collection, keys)) return fromCopy();
     try {
@@ -3312,7 +3333,7 @@ const HANDLERS: Record<string, Handler> = {
         const rows = await keys.readAll(ext.api, extId, collection);
         await this.records.took(extId, collection, rows, true, waiting);
         this.listRead(extId, collection);
-        return waiting.size ? fromCopy() : search(await keys.openAll(rows), narrow);
+        return waiting.size ? fromCopy() : opened(keys, rows);
       }
       const query: Record<string, string> = {};
       if (typeof o.query === "string" && o.query) query.query = o.query;
@@ -3332,7 +3353,9 @@ const HANDLERS: Record<string, Handler> = {
       return fromCopy();
     }
   },
-  async "records.get"(ext, [name, recordId]) { return this.stored(ext, name, id(recordId)); },
+  async "records.get"(ext, [name, recordId]) {
+    return (await followLinks([await this.stored(ext, name, kept(id(recordId)))]))[0];
+  },
   async "records.create"(ext, [name, data, options]) {
     recordsPath(ext, name);
     const tags = tagOption(options);
@@ -3353,6 +3376,7 @@ const HANDLERS: Record<string, Handler> = {
     const tags = tagOption(options);
     const changes = obj(data, "data");
     const keys = await this.collectionKeys(ext, name);
+    if (isHidden(wanted)) throw new Error(MERGED);
     const write: ExtensionRecordWrite = { ext: extId, collection, record: wanted, op: "update" };
     const now = () => new Date().toISOString();
     // The server merges a plain update itself; the local copy merges the
@@ -3371,14 +3395,14 @@ const HANDLERS: Record<string, Handler> = {
     if (!current || (!this.recordsWaiting(extId, collection).has(wanted) && this.store.online())) {
       // The server answering 404 means another member deleted it.
       try {
-        await HANDLERS["records.get"].call(this, ext, [name, wanted]);
+        await this.stored(ext, name, wanted);
       } catch (e) {
         throw e instanceof ApiError && e.status === 404 ? deleted(collection) : e;
       }
       current = await this.records.row(extId, collection, wanted);
     }
     if (!current) throw new Error("not found");
-    const merged = Object.fromEntries(Object.entries({ ...(await keys.open(current)).data, ...changes }).filter(([, v]) => v != null));
+    const merged = await withChanges(await keys.open(current), changes);
     const { ciphertext, key_version } = await keys.seal(extId, collection, wanted, merged);
     // Sent at once, `current` is the server's copy read just now.
     write.body = { ciphertext, key_version, ...tags, base_updated_at: current.updated_at };
@@ -3387,7 +3411,8 @@ const HANDLERS: Record<string, Handler> = {
     const sealed: StoredRecord = { ...current, updated_at: now(), ciphertext, key_version, ...(tags.tags && { tags: tags.tags }) };
     const row = await this.writeRecord(ext, write, () => sealed);
     // Merged again with another device's change on the way.
-    return row && row.ciphertext !== ciphertext ? keys.open({ ...row, extension_id: extId, collection }) : withData(row, merged);
+    const saved = row && row.ciphertext !== ciphertext ? await keys.open({ ...row, extension_id: extId, collection }) : withData(row, merged);
+    return saved && (await followLinks([saved]))[0];
   },
   async "records.delete"(ext, [name, recordId]) {
     recordsPath(ext, name);

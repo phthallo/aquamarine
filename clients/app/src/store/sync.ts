@@ -10,6 +10,7 @@ import { Live } from "../live";
 import { desktopKeys } from "../platform";
 import { INK_TYPES, inkChanged } from "../ink/feed";
 import { nextTask } from "../next_task";
+import { isHidden } from "../kept";
 import { reportedRoute, screenReport, type ScreenReport } from "../screen_report";
 import type { Store } from "../store";
 
@@ -236,6 +237,7 @@ export abstract class StoreSync extends StoreSession {
       }
       this._cursor = me.cursor;
       this._tagCursor = null;
+      this.mergesMoved();
       this.dropLeftWorkspaces(me, this.accounts);
       this.accounts = me.accounts;
       this.offline = false;
@@ -495,8 +497,14 @@ export abstract class StoreSync extends StoreSession {
     this.extensionRecordsVersion++;
   }
 
+  // Two records were merged or separated, here or elsewhere.
+  protected mergesMoved() {
+    void import("../merges").then((m) => m.loadMerges(this as unknown as Store)).catch(() => {});
+  }
+
   apply(change: Change): boolean {
     const { type, record_id: id, record } = change;
+    if (change.merged_into || isHidden(id)) this.mergesMoved();
     if (type === "Task" || type === "CalendarEvent") this.calendarVersion++;
     if (type === "ExtensionRecord") {
       this.recordsChanged();

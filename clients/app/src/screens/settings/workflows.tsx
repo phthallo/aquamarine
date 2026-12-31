@@ -968,7 +968,7 @@ export function Workflows(props: {
   // a proposal on the server.
   const deviceOffered = () => !owned() && !reviewing() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
   const names: Names = {
-    project: (id) => props.store.projects.get(id)?.name,
+    project: (id) => props.store.project(id)?.name,
     note: (id) => { const p = props.store.pages.get(id); return p && noteTitle(p); },
     member: (id) => props.store.memberName(id),
     get records() { return props.blocks?.records; }

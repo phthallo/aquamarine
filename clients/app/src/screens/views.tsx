@@ -1,3 +1,4 @@
+import { kept } from "../kept";
 import { createMemo, createSignal, createUniqueId, lazy, onCleanup, onMount, For, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { einkOn, onDisplayChange } from "../eink";
@@ -119,7 +120,11 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const [unsaved, setUnsaved] = createSignal<TaskFilter | null>(null);
   const [text, setText] = createSignal(typedText(props.store));
   const saved = () => ({ ...normalizeFilter(unsaved() ?? store().preferences.task_filter), text: "" });
-  const filter = createMemo(() => (scope() === "global" ? { ...saved(), text: text() } : normalizeFilter(local())));
+  const filter = createMemo(() => {
+    const own = scope() === "global" ? { ...saved(), text: text() } : normalizeFilter(local());
+    const project_id = (store(), kept(own.project_id));
+    return project_id === own.project_id ? own : { ...own, project_id };
+  });
   // The filter bar stays collapsed until asked for, unless text is applied;
   // the toggle shows when another filter is.
   const [filterToggled, setShowFilter] = createSignal(!!filter().text);

@@ -1,3 +1,4 @@
+import { kept } from "../../kept";
 import type { ViewField } from "./types";
 import type { ViewGroup } from "./model.js";
 
@@ -36,7 +37,8 @@ export function filterItems<T extends { values: Record<string, unknown> }>(items
     if (id === "tag") return Array.isArray(values.tags) && values.tags.includes(value);
     const has = values[id];
     if (value === "false" && has == null) return true;
-    return Array.isArray(has) ? has.map(String).includes(value) : String(has ?? "") === value;
+    const wanted = kept(value);
+    return Array.isArray(has) ? has.map(String).includes(wanted) : String(has ?? "") === wanted;
   }));
 }
 
