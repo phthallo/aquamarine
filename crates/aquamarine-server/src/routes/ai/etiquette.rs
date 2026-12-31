@@ -157,12 +157,15 @@ struct Held {
     target: Option<Target>,
     /// Of a run that edits the note for the member (`note_edits.rs`).
     edits: bool,
+    /// The member stopped that run.
+    stopped: bool,
 }
 
 async fn load(conn: &mut PgConnection, action: Uuid) -> Result<Option<Held>, sqlx::Error> {
     let Some(row) = sqlx::query(&format!(
         "SELECT a.account_id, a.user_id, COALESCE(a.ai_run_id, a.id) AS holder, a.tool, \
-         a.arguments, a.margin_only AND {} AS edits \
+         a.arguments, a.margin_only AND {} AS edits, \
+         (r.status = 'cancelled') IS TRUE AS stopped \
          FROM ai_actions a LEFT JOIN ai_runs r ON r.id = a.ai_run_id WHERE a.id = $1",
         note_edits::EDITS
     ))
@@ -180,6 +183,7 @@ async fn load(conn: &mut PgConnection, action: Uuid) -> Result<Option<Held>, sql
         holder: row.try_get("holder")?,
         target: target(&tool, &arguments),
         edits: row.try_get("edits")?,
+        stopped: row.try_get("stopped")?,
     }))
 }
 
@@ -269,12 +273,18 @@ pub(super) async fn save_one(pool: &PgPool, id: Uuid, since: NaiveDateTime) -> R
         holder,
         target,
         edits,
+        stopped,
     }) = load(&mut tx, id).await?
     else {
         return Ok(());
     };
     let row = actions::locked(&mut tx, user, account, &id.to_string()).await?;
     if row.status != ActionStatus::Proposed {
+        return Ok(());
+    }
+    if edits && stopped {
+        note_edits::drop_held(&mut tx, id).await?;
+        tx.commit().await?;
         return Ok(());
     }
     let Some(t) = target else {

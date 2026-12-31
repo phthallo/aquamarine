@@ -917,6 +917,16 @@ fn edit_note(env: &Env) -> Outcome {
         shown.same("/edit/status", json!("cancelled"))?;
         shown.same("/edit/held", json!([]))?;
 
+        // However it was stopped, nothing goes in once the note is closed.
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_actions SET status = 'proposed', agent_pending = now() WHERE id = $1",
+            )
+            .bind(uuid(&held[2])?),
+        )?;
+        ws.delete(&viewing)?.status(204)?;
+        is(&note, &format!("{left}More.\r\n"))?;
+
         // With the note closed there is nobody to decide.
         ws.delete(&viewing)?.status(204)?;
         start()?;

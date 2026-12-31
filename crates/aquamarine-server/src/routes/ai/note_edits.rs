@@ -163,6 +163,20 @@ pub(crate) async fn stopped(pool: &PgPool, run: Uuid) -> Result<(), sqlx::Error>
     Ok(())
 }
 
+/// The held change `action` of a run that was stopped, however it was: it
+/// doesn't go in once the note is closed.
+pub(super) async fn drop_held(conn: &mut PgConnection, action: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ai_actions SET status = 'rejected', agent_pending = NULL, updated_at = $2 \
+         WHERE id = $1",
+    )
+    .bind(action)
+    .bind(time::now())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Holds the change for the open app.
 pub(super) async fn hold(conn: &mut PgConnection, action: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE ai_actions SET agent_pending = $2 WHERE id = $1")
