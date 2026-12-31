@@ -109,6 +109,24 @@ describe("study extension", () => {
     expect(JSON.stringify(s.events())).toBe(JSON.stringify(JSON.parse(before)[1]));
   });
 
+  it("keeps one pair of dates for a term and renames it on all of its courses", async () => {
+    const s = await study();
+    const term = (id: string) => s.data(id).term;
+    const [a, b, other] = [["Cell biology", "Spring term"], ["Data structures", "spring term "], ["Creative writing", "Summer school"]].map(([name, term]) => s.add("courses", { name, term }));
+    const address = async (section: string) => {
+      const div = document.createElement("div");
+      div.innerHTML = await s.list();
+      return [...div.querySelectorAll(".ext-section")].find((e) => e.querySelector("h2")!.textContent!.startsWith(section))!.querySelector("[data-go^=term]")!.getAttribute("data-go")!;
+    };
+    const save = async (section: string, term_name: string, starts: string, ends: string) => s.act("save_term", { term_name, starts, ends }, await address(section));
+    await save("Spring term", "Spring term", "2027-03-26", "2027-01-04");
+    expect(s.records("terms")).toEqual([]);
+    await save("Spring term", "Spring 2027", "2027-01-04", "2027-03-26");
+    expect([term(a!), term(b!), term(other!)]).toEqual(["Spring 2027", "Spring 2027", "Summer school"]);
+    await save("Spring 2027", "Spring 2027", "2027-01-11", "2027-03-26");
+    expect(s.records("terms").map((r: any) => r.data)).toEqual([{ name: "Spring 2027", starts: "2027-01-11", ends: "2027-03-26" }]);
+  });
+
   it("takes over a date or tick changed in Lists, also from before it noted them, and a second pass changes nothing", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2027-03-01");
