@@ -90,7 +90,7 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 - Ctrl+Tab and Ctrl+Shift+Tab (desktop app) move to the next and previous tab, wrapping around.
 - Tabs can be dragged to reorder them and dropped into panes. See the tabs and panes documents.
 
-**Saved layout.** The tabs, the active tab and the panes are saved as the member's own `layout` preference 400 ms after the last change, and sync like any preference, to the member's other devices only. On launch without a route, the saved active tab opens. A layout arriving from another device replaces this device's layout only when this device has no unsaved layout change and no divider is being dragged.
+**Saved layout.** The tabs, the active tab and the panes are saved as the member's own `layout` preference 400 ms after the last change, and sync like any preference, to the member's other devices only. On launch without a route, the saved active tab opens. A layout arriving from another device replaces this device's layout only when this device has no unsaved layout change and no pane or divider is being dragged.
 
 ## Modifiers
 

@@ -14,7 +14,7 @@ import { arrowKeys } from "~/ui/arrow_keys";
 import { setBarFree, titleMenu } from "~/ui/bar_title";
 import { normalizeLayout, withoutText, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, preloadWidgets, type View, type WidgetDef } from "./widgets";
-import { draggable, dragging, dropTarget, markAt, type Payload } from "../dnd";
+import { draggable, dragging, dropTarget, markAt, type DropHandlers, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
 import { keptView } from "../extensions/kept_views";
 import { ExtensionMenu, extensionOf } from "../extensions/menu";
@@ -168,9 +168,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   let layout = normalizeLayout(store.preferences.layout);
   // Edits not yet on the server; a sync must not overwrite them.
   let dirty = false;
-  // A divider drag holds the layout: neither the save timer nor a store
-  // change may swap it out from under the pointer.
+  // A drag of a pane or a divider holds the layout: neither the save timer
+  // nor a store change may swap it out from under the pointer.
   let resizing = false;
+  let disposed = false;
   // Before the first sync the layout is a placeholder and must not be saved
   // over the real one. After a workspace switch `me` still describes the old
   // workspace until the new one loads.
@@ -319,10 +320,36 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     save
   };
 
+  // Dragging panes, loaded once a wide window has two.
+  let moves: ReturnType<typeof import("../pane_moves").paneMoves> | undefined;
+  let asked = false;
+  let mainStrip!: DropHandlers;
+  const movesPane = (p: Payload) => p.type === "widget" && !!moves?.on();
+  function loadMoves() {
+    if (asked || narrow() || panes().length < 2) return;
+    asked = true;
+    void import("../pane_moves").then((m) => {
+      if (disposed) return;
+      moves = m.paneMoves({
+        tiles: box.parentElement!,
+        layout: () => layout,
+        covered: () => narrow() || !!full(),
+        rects: () => geometry().rects,
+        style: rectStyle,
+        paneEl: (node) => paneEls.get(node),
+        order: visualOrder,
+        strip: () => mainStrip,
+        hold,
+        move: (p, target) => { void place(p, target); }
+      });
+    });
+  }
+
   // A header holding a horizontal list of tabs as a drop target: the
   // insertion point comes from the pointer against each tab's middle and is
   // marked on that tab. A drag that rests on a tab switches to it (`show`),
-  // unless it is one of the list's own tabs being reordered (`own`).
+  // unless it is one of the list's own tabs being reordered (`own`). Answers
+  // its handlers, for pane_moves.ts, which takes the drags of panes.
   function listTarget(list: HTMLElement, selector: string, accepts: (p: Payload) => boolean, drop: (p: Payload, at: number) => void, own: Payload["type"], show: (i: number) => void) {
     const indexAt = (e: MouseEvent) => {
       const items = [...list.querySelectorAll(selector)];
@@ -333,7 +360,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       list.classList.remove("drop-active");
       markAt(list.querySelectorAll(selector), null);
     };
-    onCleanup(dropTarget(list, {
+    const handlers: DropHandlers = {
       accepts,
       over: (_p, e) => {
         list.classList.add("drop-active");
@@ -345,7 +372,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         const i = [...list.querySelectorAll(selector)].indexOf(document.elementFromPoint(e.clientX, e.clientY)?.closest(selector)!);
         if (p.type !== own && i >= 0) show(i);
       }
-    }));
+    };
+    onCleanup(dropTarget(list, { ...handlers, accepts: (p, e) => !movesPane(p) && accepts(p) }));
+    return handlers;
   }
 
   // The main view's tab strip takes a tab to reorder, a note or sidebar
@@ -641,7 +670,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       else if (t.right > l.right) list.scrollLeft += t.right - l.right;
     });
     return (
-      <div class="tabs" ref={(head) => listTarget(head, ".tab", acceptsTab, dropOnTabs, "tab", activate)}>
+      <div class="tabs" ref={(head) => { mainStrip = listTarget(head, ".tab", acceptsTab, dropOnTabs, "tab", activate); }}>
         <Show when={lead && stripAtLeft()}>{lead!()}</Show>
         <div class="tab-list" role="tablist" ref={list}
           onWheel={(e) => {
@@ -754,7 +783,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const overlay = body.querySelector<HTMLElement>(":scope > .drop-overlay")!;
     let zone: Side | null = null;
     onCleanup(dropTarget(body, {
-      accepts: (p) => !!widgetFor(p),
+      accepts: (p) => !movesPane(p) && !!widgetFor(p),
       over: (p, e) => {
         const rect = body.getBoundingClientRect();
         zone = zoneAt(rect, e.clientX, e.clientY);
@@ -1070,10 +1099,18 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     save();
   }
 
+  function hold(on: boolean) {
+    resizing = on;
+    if (on) return;
+    // What waited: this device's edit, else what the server sent.
+    if (dirty) save();
+    else ws.update();
+  }
+
   const dispose = mount(() => {
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
-    createEffect(() => { structure(); sortPanes(); });
+    createEffect(() => { structure(); sortPanes(); loadMoves(); });
     return (
       <div class="tiles">
         <div class="panes" ref={box}>
@@ -1090,7 +1127,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   widgetPicker.className = "widget-picker";
   const disposePicker = mount(() => <WidgetPicker />, widgetPicker);
 
-  return {
+  const ws: Workspace = {
     el,
     main,
     switcher,
@@ -1185,6 +1222,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     },
     closeActive,
     update() {
+      // A drag ends with another update.
+      if (resizing && store.accountId === account) return void setTick((n) => n + 1);
       if (store.accountId !== account) {
         // Another workspace: its saved layout and active tab open once it loads.
         account = store.accountId;
@@ -1220,7 +1259,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         if (moved) save({ route: true });
         restore = false;
         setStructure((n) => n + 1);
-      } else if (fresh && !dirty && !resizing) {
+      } else if (fresh && !dirty) {
         // Not saved: two open windows would replace each other's tab without end.
         // The text goes back first: it tells two tabs on the same list apart.
         keepText(fromServer);
@@ -1272,6 +1311,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       return false;
     },
     dispose() {
+      disposed = true;
+      moves?.dispose();
       clearTimeout(saveTimer);
       document.removeEventListener("click", onDocumentClick);
       narrowQuery?.removeEventListener("change", onNarrow);
@@ -1280,4 +1321,5 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       disposePicker();
     }
   };
+  return ws;
 }
