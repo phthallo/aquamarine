@@ -25,8 +25,8 @@ const WAIT_POLL_MS = 30_000;
 const RESULTS = [["review", "To review"], ["running", "Running"], ["done", "Done"], ["failed", "Failed"], ["cancelled", "Stopped"]] as const;
 const DATES = [["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"]] as const;
 
-// `onOpen`: opens a workflow, at `run` when it is given.
-export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (workflow: string, run?: string) => void; onChanged: () => void }) {
+// `onOpen`: opens a workflow at `run`.
+export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (workflow: string, run: string) => void; onChanged: () => void }) {
   const store = useStore(props.store);
   const [typed, setTyped] = createSignal("");
   const [q, setQ] = createSignal("");
@@ -149,20 +149,20 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
             </tr></thead>
             <tbody>
               <For each={runs()}>{(r) => {
-                const open = (run?: string) => { if (r.workflow) props.onOpen(r.workflow.id, run); };
+                // Every press on a row opens the workflow at that run.
+                const open = () => { if (r.workflow) props.onOpen(r.workflow.id, r.id); };
                 const failed = () => runState(store(), r).tone === "error";
-                // A failed run's row and text open the workflow at that run.
                 const outcome = (oneLine?: boolean) => (
                   <Show when={failed()} fallback={<>{summary(r)}<Show when={said(r)}>{(text) => <>. <span class="workflows-said">{text()}</span></>}</Show></>}>
-                    <Button variant="link" data-tone="danger" class="workflows-failed" aria-label={`${summary(r)}, ${r.workflow?.name ?? "Workflow"}`} onClick={() => open(r.id)}>
+                    <Button variant="link" data-tone="danger" class="workflows-failed" aria-label={`${summary(r)}, ${r.workflow?.name ?? "Workflow"}`} onClick={open}>
                       <Show when={oneLine} fallback={summary(r)}><span>{parts(r)[0]}</span><Show when={parts(r)[1]}>{(also) => <span> {also()}</span>}</Show></Show>
                     </Button>
                   </Show>
                 );
                 return (
-                  <tr onClick={(e) => { if (!(e.target as Element).closest("button, a")) open(failed() ? r.id : undefined); }}>
+                  <tr onClick={(e) => { if (!(e.target as Element).closest("button, a")) open(); }}>
                     <td class="workflows-name">
-                      <button type="button" class="gview-open" onClick={() => open()}>{r.workflow?.name ?? "Workflow"}</button>
+                      <button type="button" class="gview-open" onClick={open}>{r.workflow?.name ?? "Workflow"}</button>
                       <span class="hint workflows-under">{outcome()}</span>
                     </td>
                     <td class="workflows-result" title={said(r) || summary(r)}><span>{outcome(true)}</span></td>
