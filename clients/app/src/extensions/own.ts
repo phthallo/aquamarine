@@ -3,6 +3,7 @@
 // declaration that the server wrote.
 import type { Manifest } from "./manifest";
 import type { ViewEntry } from "./host";
+import type { OwnPart } from "../types";
 import { EXTENSION_ICONS } from "./icons";
 import { VIEW_ICONS } from "../screens/nav";
 
@@ -32,6 +33,9 @@ export interface OwnCollection {
   key_version?: number | null;
   // Whether this member may delete the collection.
   can_delete?: boolean;
+  // What this member's agents did to its fields without asking, in the last
+  // day, the first one first.
+  last?: { id: string; by: string | null; parts: OwnPart[] }[];
 }
 
 export type OwnKind = "text" | "person" | "date" | "number" | "checkbox";

@@ -18,10 +18,9 @@ import { nextTask } from "../next_task";
 import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { atMost, useTileSize } from "~/ui/responsive";
-import { defaultsFor } from "../views/generic/defaults";
+import { ownListView } from "../views/generic/own_view";
 import { ViewBody } from "../views/generic/screen";
 import type { ViewPatch } from "../views/generic/saved";
-import type { Part, SavedView } from "../views/generic/types";
 import { OpenView, stayHere, type RowSlot } from "../views/generic/view_tabs";
 import { CollectionActions, CollectionHead, collectionPanel, CollectionTabs, listedViews } from "./collection_tabs";
 import { LoadState } from "./load_state";
@@ -99,6 +98,15 @@ function Collection(props: Props) {
     if (own()) had = true;
     else if (props.main && had && !props.store.stale(generation) && !keptViews(props.store).some((v) => v.extensionId === props.id)) replaceHash(COLLECTIONS.route);
   });
+  // What an agent did to it, for a page that is seen.
+  const [seen, setSeen] = createSignal(!document.hidden);
+  const look = () => setSeen(!document.hidden);
+  document.addEventListener("visibilitychange", look);
+  onCleanup(() => document.removeEventListener("visibilitychange", look));
+  createEffect(() => {
+    const now = own();
+    if (seen() && now?.last) void import("./own_notice").then((m) => m.sayLast(props.store, now));
+  });
   // How the list is drawn and searched stays while a record is open over it.
   const [patch, setPatch] = createSignal<ViewPatch>({});
   const [words, setWords] = createSignal("");
@@ -120,9 +128,6 @@ function Collection(props: Props) {
   );
 }
 
-// The most fields a list's row has under its title (model.js VIEW_PARTS).
-const ROW_FIELDS = 7;
-
 function List(props: Props & { own: OwnCollection; patch: ViewPatch; setPatch: (patch: ViewPatch) => void; words: string; setWords: (words: string) => void }) {
   const store = useStore(props.store);
   const tabsId = props.main ? "collection" : `collection-${createUniqueId()}`;
@@ -132,14 +137,7 @@ function List(props: Props & { own: OwnCollection; patch: ViewPatch; setPatch: (
   const [panel, setPanel] = createSignal<HTMLElement>();
   let field!: HTMLInputElement;
   const size = useTileSize(panel);
-  const view = createMemo((): SavedView => {
-    const source = { kind: "records", extension: props.id, collection: OWN_RECORDS } as const;
-    const fields = props.own.order.filter((id) => id !== "title");
-    const parts: Part[] = [{ part: "title" }, ...fields.slice(0, ROW_FIELDS).map((id) => ({ part: "field", field: id, as: "text", label: true }) as const)];
-    const kind = atMost(size(), "medium") ? { kind: "custom", layout: { arrange: "list", size: "medium", parts } } as const : { kind: "table" } as const;
-    // Without a column, a table would choose some.
-    return { ...defaultsFor(props.store, source), id: `all-${props.id}`, name: props.own.name, source, created_at: "", columns: ["title", ...fields], ...kind } as SavedView;
-  }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const view = createMemo(() => ownListView(props.store, props.own, atMost(size(), "medium")), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return (
     <>
       <CollectionTabs store={props.store} nav={props.nav} id={tabsId} extensionId={props.id} collection={OWN_RECORDS} label={props.own.name} route={route}

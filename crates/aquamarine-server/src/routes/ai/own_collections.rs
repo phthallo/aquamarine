@@ -4,6 +4,8 @@
 //! only ones. Here is what a tool needs beside them: a trial that says what a
 //! change would do before it is saved or waits, an Undo of the whole change,
 //! and what the prompt says of the collections that are there.
+use std::collections::HashMap;
+
 use aquamarine_core::own_collections::{COLLECTION, Kind, Shape, Step, stamp};
 use chrono::NaiveDateTime;
 use serde::de::DeserializeOwned;
@@ -11,6 +13,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::actions::{Action, ActionStatus, UNDO_KEPT};
 use super::agent::data_text;
 use super::executor::Failure;
 use super::toolbox::{Outside, Tool, quoted};
@@ -748,7 +751,10 @@ pub(super) async fn revert(
         let mut more = Vec::new();
         for (field, step) in &came {
             let loses = if !install.encrypted(COLLECTION) {
-                collections::count(conn, account, &install, step.clone()).await? > 0
+                boxed(|| collections::loses(conn, account, &install, step.clone()))
+                    .await?
+                    .values
+                    > 0
             } else if step.writes() {
                 true
             } else {
@@ -919,6 +925,302 @@ impl Back<'_> {
             self.leaves(id, "name");
         }
     }
+}
+
+/// What the member is told of a change beside its arguments.
+pub(super) struct Told {
+    /// `id`, `name` and `parts`: each field that the change is about, by its
+    /// name, and what is done to it. `deleted`: the collection is gone.
+    /// `loses`: it waits because of the values that it takes out of sight.
+    pub(super) json: Value,
+    /// A waiting change in one line, in place of its summary.
+    pub(super) title: Option<String>,
+}
+
+/// What `action`, one of the two tools', does or did. `None` where its own
+/// summary says it: a create that isn't done, or a collection that is gone for
+/// good.
+pub(super) async fn told_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    action: &Action,
+) -> Result<Option<Told>, ApiError> {
+    let nothing = Map::new();
+    let args = action.arguments.as_object().unwrap_or(&nothing);
+    let applied = action.status == ActionStatus::Applied;
+    let id = if action.tool == CREATE {
+        let made = action.result.as_ref().and_then(|made| made["id"].as_str());
+        match made.filter(|_| applied) {
+            Some(id) => id.to_string(),
+            None => return Ok(None),
+        }
+    } else {
+        collection_id(args)
+    };
+    let install = extensions::find(conn, account, &id).await?;
+    let install = install.filter(Install::own);
+    let shape = match &install {
+        Some(install) => install.shape(),
+        None => sqlx::query_as::<_, (String, Value)>(
+            "SELECT name, declaration FROM removed_collections \
+             WHERE account_id = $1 AND extension_id = $2",
+        )
+        .bind(account)
+        .bind(&id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .and_then(|(name, declaration)| Shape::of(&name, &declaration)),
+    };
+    let Some(shape) = shape else {
+        return Ok(None);
+    };
+    let waits = action.status == ActionStatus::Proposed;
+    let undo = action
+        .undo
+        .as_ref()
+        .filter(|undo| undo["kind"] == UNDO_CHANGE);
+    let parts = match undo {
+        _ if action.tool == CREATE => Vec::new(),
+        Some(undo) if applied => did(undo),
+        _ => {
+            let (mut parts, steps) = asked(&shape, args);
+            if let Some(install) = install.as_ref().filter(|_| waits) {
+                for (at, step) in steps {
+                    let (values, titles) = if install.encrypted(COLLECTION) {
+                        // Without a key it has no records.
+                        let none = install.waits_for_key(COLLECTION);
+                        (none.then_some(0), Vec::new())
+                    } else {
+                        // One that can't be counted doesn't keep the others
+                        // from being listed.
+                        match boxed(|| collections::loses(conn, account, install, step)).await {
+                            Ok(loses) => (Some(loses.values), loses.titles),
+                            Err(_) => (None, Vec::new()),
+                        }
+                    };
+                    parts[at]["values"] = json!(values);
+                    parts[at]["titles"] = json!(titles);
+                }
+            }
+            parts
+        }
+    };
+    let title = waits.then(|| title(&shape.name, &parts)).flatten();
+    let mut json = json!({ "id": id, "name": shape.name, "parts": parts });
+    if install.is_none() {
+        json["deleted"] = json!(true);
+    }
+    let why = action.wait_reason();
+    if waits
+        && [LOSES_WAIT_REASON, UNCOUNTED_WAIT_REASON]
+            .map(Some)
+            .contains(&why)
+    {
+        json["loses"] = json!(true);
+    }
+    Ok(Some(Told { json, title }))
+}
+
+pub(super) const STALE: &str =
+    "The collection changed since this was shown. Check the change again.";
+
+/// Whether `action`, which waits, would now take other values out of sight
+/// than its card, which had the parts `shown`, said. Holds the collection's
+/// row, so that no record is saved before the change is.
+pub(super) async fn loses_other(
+    conn: &mut PgConnection,
+    account: Uuid,
+    action: &Action,
+    shown: &Value,
+) -> Result<bool, ApiError> {
+    let args = action.arguments.as_object();
+    let Some(args) = args.filter(|_| action.tool == CHANGE) else {
+        return Ok(false);
+    };
+    // One that is gone says so when the change is made.
+    match collections::locked(conn, account, &collection_id(args)).await {
+        Err(error) if error.status().as_u16() == 404 => return Ok(false),
+        found => found?,
+    };
+    let told = boxed(|| told_of(conn, account, action)).await?;
+    let parts = told.map(|told| told.json["parts"].clone());
+    let parts = parts.as_ref().and_then(Value::as_array);
+    Ok(parts.into_iter().flatten().enumerate().any(|(at, part)| {
+        let loses = part.get("values").is_some_and(|values| *values != 0);
+        loses && *part != shown[at]
+    }))
+}
+
+fn kind_of(shape: &Shape, id: &str) -> &'static str {
+    let removed = || Kind::of(&shape.removed().get(id).unwrap_or(&Value::Null)["property"]);
+    shape.kind(id).unwrap_or_else(|_| removed()).as_str()
+}
+
+/// The parts of a change that isn't made, for the fields as they are now, and
+/// for those that can lose a value the part's place and what it does to the
+/// records.
+fn asked(shape: &Shape, args: &Map<String, Value>) -> (Vec<Value>, Vec<(usize, Step)>) {
+    let list = |key: &str| args.get(key).and_then(Value::as_array).cloned();
+    let list = |key: &str| list(key).unwrap_or_default();
+    let at = stamp(time::now());
+    let mut parts = Vec::new();
+    let mut steps = Vec::new();
+    let part = |op: &str, id: &str| {
+        let mut part = json!({ "op": op, "field": id, "type": kind_of(shape, id) });
+        // One that is gone for good has no name.
+        if shape.knows(id) {
+            part["name"] = json!(shape.field_name(id));
+        }
+        if !live(shape, id) {
+            part["gone"] = json!(true);
+        }
+        part
+    };
+    for id in list("remove") {
+        let id = params::to_s(&id);
+        let id = shape.now(&id);
+        if let Ok(Some(step)) = shape.clone().remove(id, &at) {
+            steps.push((parts.len(), step));
+        }
+        parts.push(part("remove", id));
+    }
+    for change in list("change") {
+        let id = params::to_s(&change["field"]);
+        let id = shape.now(&id);
+        if let Some(to) = change["type"].as_str() {
+            let retyped = Kind::parse(to).and_then(|kind| shape.clone().retype(id, kind, &at));
+            if let Ok(Some((_, step))) = retyped {
+                steps.push((parts.len(), step));
+            }
+            let mut part = part("type", id);
+            part["to"] = json!(to);
+            parts.push(part);
+        }
+        if let Some(to) = change["name"].as_str() {
+            let mut part = part("rename", id);
+            part["to"] = json!(to);
+            parts.push(part);
+        }
+        if let Some(due) = change["due"].as_bool() {
+            parts.push(part(if due { "due" } else { "not_due" }, id));
+        }
+        if change.get("after").is_some() {
+            parts.push(part("move", id));
+        }
+    }
+    for added in list("add") {
+        parts.push(json!({ "op": "add", "name": added["name"], "type": added["type"] }));
+    }
+    records_part(&mut parts, list("records").len());
+    (parts, steps)
+}
+
+fn records_part(parts: &mut Vec<Value>, count: usize) {
+    if count > 0 {
+        parts.push(json!({ "op": "records", "count": count }));
+    }
+}
+
+/// The parts of a change that is made, from its Undo.
+fn did(undo: &Value) -> Vec<Value> {
+    let shape =
+        |at: usize, key: &str| Shape::of(undo["name"][at].as_str().unwrap_or_default(), &undo[key]);
+    let (Some(before), Some(after)) = (shape(0, "before"), shape(1, "after")) else {
+        return Vec::new();
+    };
+    let mut parts = Vec::new();
+    let mut came: Vec<&str> = Vec::new();
+    for id in before.order() {
+        let now = after.now(id);
+        let name = after.field_name(now);
+        if !live(&after, now) {
+            parts.push(json!({ "op": "remove", "name": before.field_name(id) }));
+            continue;
+        }
+        came.push(now);
+        if before.field_name(id) != name {
+            parts.push(json!({ "op": "rename", "name": before.field_name(id), "to": name }));
+        }
+        if now != id {
+            parts.push(json!({ "op": "type", "name": name, "to": kind_of(&after, now) }));
+            continue;
+        }
+        let due = |shape| property(shape, id)["x-due"] == true;
+        if due(&before) != due(&after) {
+            let op = if due(&after) { "due" } else { "not_due" };
+            parts.push(json!({ "op": op, "name": name }));
+        }
+    }
+    for id in after.order() {
+        if !came.contains(&id.as_str()) {
+            parts.push(json!({ "op": "add", "name": after.field_name(id) }));
+        }
+    }
+    for id in undo["moved"].as_array().into_iter().flatten() {
+        let name = id.as_str().map(|id| after.field_name(after.now(id)));
+        parts.push(json!({ "op": "move", "name": name }));
+    }
+    let added = undo["records"].as_object();
+    records_part(&mut parts, added.map_or(0, Map::len));
+    parts
+}
+
+/// "Delete the field “Back by” from “Lent books”", "Make 3 changes to “Lent
+/// books”". The app has the same words without the collection's name.
+fn title(collection: &str, parts: &[Value]) -> Option<String> {
+    let of = quoted(collection);
+    let [part] = parts else {
+        let some = !parts.is_empty();
+        return some.then(|| format!("Make {} changes to {of}", parts.len()));
+    };
+    let text = |key: &str| part[key].as_str().unwrap_or_default();
+    let name = quoted(text("name"));
+    Some(match text("op") {
+        "remove" => format!("Delete the field {name} from {of}"),
+        "type" => format!("Change {name} to {} in {of}", text("to")),
+        "rename" => format!("Rename {name} to {} in {of}", quoted(text("to"))),
+        "due" => format!("Mark {name} as due in {of}"),
+        "not_due" => format!("Mark {name} as not due in {of}"),
+        "move" => format!("Move {name} in {of}"),
+        "add" => format!("Add the field {name} to {of}"),
+        _ if part["count"] == 1 => format!("Add 1 record to {of}"),
+        _ => format!("Add {} records to {of}", part["count"]),
+    })
+}
+
+/// By collection, what the member's agents did to its fields without asking
+/// while that can still be undone, the first one first. For the app to say so
+/// where the member opens it.
+pub(crate) async fn last(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<HashMap<String, Vec<Value>>, sqlx::Error> {
+    let rows: Vec<(Uuid, Value, Option<String>)> = sqlx::query_as(
+        "SELECT a.id, a.undo, COALESCE(a.client, ag.name, w.name) FROM ai_actions a \
+         LEFT JOIN ai_runs r ON r.id = a.ai_run_id LEFT JOIN workflows w ON w.id = r.workflow_id \
+         LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
+         WHERE a.user_id = $1 AND a.account_id = $2 AND a.tool = $3 AND a.status = 'applied' \
+         AND a.applied_at > $4 AND a.undo ->> 'kind' = $5 AND a.wait_reason IS NULL \
+         AND NOT a.suggested ORDER BY a.applied_at, a.id",
+    )
+    .bind(user)
+    .bind(account)
+    .bind(CHANGE)
+    .bind(time::now() - UNDO_KEPT)
+    .bind(UNDO_CHANGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut found: HashMap<String, Vec<Value>> = HashMap::new();
+    for (id, undo, by) in rows {
+        let mut parts = did(&undo);
+        parts.retain(|part| part["op"] != "records");
+        if let Some(collection) = undo["id"].as_str().filter(|_| !parts.is_empty()) {
+            let change = json!({ "id": id.to_string(), "by": by, "parts": parts });
+            found.entry(collection.into()).or_default().push(change);
+        }
+    }
+    Ok(found)
 }
 
 /// SQL for whether the change `a` is one of these tools' to the collection
