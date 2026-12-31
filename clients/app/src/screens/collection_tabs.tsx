@@ -9,7 +9,7 @@ import type { Nav } from "./shell";
 import type { ViewEntry } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
 import { EXTENSION_ICONS } from "../extensions/icons";
-import { keptViews } from "../extensions/kept_views";
+import { isOwn, keptViews } from "../extensions/kept_views";
 import { parseExtRoute, viewRoute } from "../ext_routes";
 import type { MenuEntry } from "../actions/action";
 import { extensionSettings } from "../actions/extension";
@@ -43,7 +43,7 @@ function menuOf(store: Store, nav: Nav, view: ListedView): MenuEntry[] {
     isShown(store, route)
       ? { label: "Hide from sidebar", glyph: EyeOff, run: () => setShown(store, route, false) }
       : { label: "Show in sidebar", glyph: Eye, run: () => setShown(store, route, true) },
-    extensionSettings(view.extensionId, nav.go)
+    ...(isOwn(view.extensionId) ? [] : [extensionSettings(view.extensionId, nav.go)])
   ];
 }
 const openInNewTab = (nav: Nav, route: string) => ({ label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(route) });

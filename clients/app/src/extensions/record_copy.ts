@@ -166,6 +166,18 @@ export class RecordCopy {
     this.save(copy);
   }
 
+  // The fields of a collection changed, but no record's time: its rows go,
+  // but for those in `waiting`, whose write is still queued.
+  async outdated(ext: string, name: string, waiting: Set<string>) {
+    const copy = await this.collections();
+    const c = copy[`${ext}/${name}`];
+    if (!c) return;
+    const kept = Object.entries(c.rows).filter(([id]) => waiting.has(id));
+    if (kept.length) copy[`${ext}/${name}`] = { full: false, rows: Object.fromEntries(kept) };
+    else delete copy[`${ext}/${name}`];
+    this.save(copy);
+  }
+
   // A refused write: the server's version is read again next time.
   async forget(ext: string, name: string, id: string) {
     const copy = await this.collections();
