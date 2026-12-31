@@ -5,7 +5,7 @@
 // stopped at the AI limit, and what AI runs left off, in no count.
 import { batch, createComputed, createContext, createEffect, createMemo, createResource, createSignal, createUniqueId, For, getOwner, lazy, on, onCleanup, onMount, runWithOwner, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { ArrowLeft, CalendarDays, ChevronRight, FileText, Globe, Mail, NotebookPen, Plug, Puzzle, Users, X } from "lucide-solid";
+import { ArrowLeft, CalendarDays, ChevronRight, FileText, FolderClosed, Globe, GraduationCap, Mail, NotebookPen, Plug, Puzzle, Target, Users, X } from "lucide-solid";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -36,6 +36,8 @@ import { changeLine, isTalk, setTitle, tuning } from "../needs_titles";
 import { answerInChannel, answerQuestion, hasWords, replyTo, type Answered } from "../question_reply";
 import { channelsOf, GENERAL, type Reply as ChannelReply } from "../channels";
 import { askWord, QuestionCard } from "./channel_question";
+import { MomentCard } from "./moment_card";
+import { askHere } from "../asks_here";
 import { planItem, workItem } from "../channel_sets";
 import { cardIds, WaitingCard } from "./channel_cards";
 import { dropReply, replyInTray, stopReplying, trayReplying } from "../unsent_replies";
@@ -105,7 +107,8 @@ const isResults = (actions: AiAction[]) => actions.length === 1 && actions[0]!.t
 
 const MARKS: Record<Mark, typeof Mail> = {
   ai: WRITERS.ai.icon, workflow: WRITERS.workflow.icon, agent: WRITERS.agent.icon, client: Plug, browser: Globe, message: Mail,
-  booking: CalendarDays, extension: Puzzle, journal: NotebookPen, note: FileText, people: Users
+  booking: CalendarDays, extension: Puzzle, journal: NotebookPen, note: FileText, people: Users,
+  study: GraduationCap, goal: Target, project: FolderClosed, date: CalendarDays
 };
 
 // The `n` cards to show beside the timeline. While one of those shown (`was`)
@@ -573,6 +576,8 @@ function Waiting(props: NeedsProps) {
     void refreshStuck(props.store);
     void refreshFollowUps(props.store);
   }));
+  // An extension's own question shows once it has a place.
+  void askHere(props.store);
   onMount(() => {
     const shown = { shown: () => !props.hidden && !props.store.stale(generation), decided };
     lists.add(shown);
@@ -697,7 +702,7 @@ function Waiting(props: NeedsProps) {
 
   const questionCard = (id: string) => {
     const q = askedAs(id)!, run = asked().find((r) => r.id === id);
-    return <Dynamic component={q.channel_question ? AskedInChannel : Asked} store={props.store} question={q} go={props.nav} open={() => {
+    return <Dynamic component={q.channel_question ? AskedInChannel : q.moment ? AskedItself : Asked} store={props.store} question={q} go={props.nav} open={() => {
       // The write box is the reply field of its own conversation.
       const own = run && props.store.ai.threads.find((t) => t.runs.includes(run))?.id === props.store.ai.boxId;
       if (!own && compact()) turnQuestion(q);
@@ -1232,6 +1237,16 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
       </div>
     </section>
   );
+}
+
+// What the app asks by itself.
+function AskedItself(props: { store: Store; question: RemoteQuestion; open: () => void }) {
+  const needs = useNeeds();
+  const { store, question: q } = untrack(() => ({ store: props.store, question: props.question }));
+  const key = laterKey.question(q.id);
+  const [card, setCard] = createSignal<HTMLElement>();
+  createPlace(CARD, card, () => [questionKey(q.id)], () => setCardToShow(key));
+  return <MomentCard store={store} question={q} primary={!needs.compact()} reply={props.open} decided={() => needs.decided(key)} ref={(el) => { keyed(key)(el); setCard(el); }} />;
 }
 
 // A question that an outside agent asked in a channel: the card that its thread

@@ -2383,6 +2383,7 @@ pub(crate) async fn delete_of_member(
     delete(conn, &ids).await?;
     goal_keeper::forget_member(conn, account, user).await?;
     super::ai::member_questions::forget_member(conn, account, user).await?;
+    super::asks::forget_member(conn, account, user).await?;
     meeting_notes::forget_member(conn, account, user).await
 }
 
@@ -4934,7 +4935,13 @@ async fn begin(
     let goals = match trigger {
         Trigger::HandedOff(_) | Trigger::AskedInPlace(_) | Trigger::Channel(_) => None,
         _ if goal_keeper::checks(conn, workflow_id).await? => {
-            let look = goal_keeper::look(conn, (account, user), zone, now, tried).await?;
+            let by_itself = !tried && !matches!(trigger, Trigger::Asked(_) | Trigger::Requested(_));
+            let saves = row.try_get("saves")?;
+            let look =
+                match by_itself && !goal_keeper::may_ask(conn, (account, user), saves).await? {
+                    true => None,
+                    false => goal_keeper::look(conn, (account, user), zone, now, tried).await?,
+                };
             if look.is_none() {
                 return match trigger {
                     Trigger::Due | Trigger::Fallback => {

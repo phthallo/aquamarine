@@ -189,6 +189,7 @@ fn sensitive_notes(env: &Env) -> Outcome {
         )
         .bind(sam.ws.user_id),
     )?;
+    super::asks::age(&sam.ws, 1)?;
     pass(&sam)?;
     let prompt = model.prompt();
     let sent = |text: &str| prompt.contains(text);

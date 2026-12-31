@@ -182,6 +182,7 @@ object NeedsRows {
     val workflow = item.text("workflow_name")
     val row = when (kind) {
       "question" -> opens("question", question)
+      "moment" -> opens("question", item.optJSONObject("card")?.text("title"))
       // It opens at the question in its thread.
       "channel_question" -> opens("question", question) {
         val asked = item.optJSONObject("channel_question")

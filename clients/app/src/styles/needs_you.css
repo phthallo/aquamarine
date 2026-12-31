@@ -48,6 +48,12 @@
   .needs:not([data-compact]) > .needs-list { padding-inline-end: 16px; }
   .needs-open { position: sticky; top: 0; padding: 0 4px 24px 24px; border-inline-start: 1px solid var(--line); }
 }
+/* Several answers stand under each other, equally wide, until then. */
+@container (max-width: 719.98px) {
+  .needs-box .needs-actions[data-answers] { flex-direction: column; }
+  .needs-box .needs-actions[data-answers] > [data-variant="outline"] { justify-content: flex-start; margin-inline-end: 0; }
+  .needs-box .needs-actions[data-answers] > [data-variant="ghost"] { align-self: flex-start; }
+}
 /* Where the pane keeps its height, each column scrolls on its own. */
 @container (min-width: 760px) {
   .today-timeline:not([data-low]) .needs:not([data-compact]) { min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
@@ -175,3 +181,8 @@
   .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) > :is(.uc-foot, .needs-actions, .reply-foot) { grid-area: 1 / 2; position: static; margin: 0; padding: 0; }
   .needs[data-compact] .needs-card > .needs-from { display: none; }
 }
+/* The card of what the app asks by itself (screens/moment_card.tsx). The ticks
+   are channel_cards.css's. */
+.needs-ticks .card-row { gap: 10px; padding-block: 6px; border: 0; cursor: pointer; }
+.needs-ticks .card-text { gap: 0; color: var(--ink); }
+.needs-ticks small { font-size: var(--text-sm); color: var(--ink-2); }

@@ -32,6 +32,8 @@ pub mod meetings;
 pub mod memory;
 pub mod messages;
 #[cfg(feature = "dates")]
+pub mod moments;
+#[cfg(feature = "dates")]
 pub mod note_agents;
 #[cfg(feature = "dates")]
 pub mod note_search;

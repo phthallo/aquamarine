@@ -138,6 +138,21 @@ export interface Parsed {
   parent_id?: string;
 }
 
+// What an answer to a card of `asks.rs` makes (moments::Make in
+// aquamarine-core). In a reply's, `title` is empty: it is what was typed.
+export type MomentMake =
+  | { type: "task"; title: string; due_on: string | null; time?: string; project_id: string | null; tag: string | null; refs: string[] }
+  | { type: "event"; title: string; day: string; time: string | null; minutes: number; refs: string[] }
+  | { type: "goal" | "note"; title: string }
+  | { type: "course"; title: string; term: string }
+  | { type: "term"; title: string; starts: string; ends: string };
+export interface MomentAnswer { label: string; detail?: string; on?: boolean; make: MomentMake[]; done?: string }
+// A card that the app asks by itself: moments::Card with its kind and last day.
+export interface MomentCard {
+  kind: string; until: string | null; title: string; place?: string; why: string; row: string; on?: string;
+  mark: "people" | "study" | "goal" | "project" | "date"; answers: MomentAnswer[]; ticks?: boolean; reply: MomentMake; ai?: boolean;
+}
+
 export interface CalendarEvent {
   id: string;
   title: string;

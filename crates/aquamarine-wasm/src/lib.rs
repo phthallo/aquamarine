@@ -22,6 +22,7 @@ use aquamarine_core::estimate;
 use aquamarine_core::ink;
 use aquamarine_core::markdown::highlight;
 use aquamarine_core::memory;
+use aquamarine_core::moments;
 use aquamarine_core::note_search;
 use aquamarine_core::note_write::log;
 use aquamarine_core::people;
@@ -35,6 +36,23 @@ use aquamarine_core::workflow_steps;
 use chrono::{NaiveDate, Weekday};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::wasm_bindgen;
+
+/// The moments to ask about (device_moments.ts), as a JSON array of
+/// `moments::Moment`. `facts` is the JSON of `moments::Facts`.
+#[wasm_bindgen]
+pub fn moments_find(facts: &str) -> String {
+    serde_json::from_str(facts)
+        .map(|facts| json!(moments::find(&facts)).to_string())
+        .unwrap_or_else(|_| "[]".into())
+}
+
+/// Whether `text` names one of `names`, a JSON array, and touches death or
+/// conflict.
+#[wasm_bindgen]
+pub fn moments_sad(text: &str, names: &str) -> bool {
+    let names: Vec<String> = serde_json::from_str(names).unwrap_or_default();
+    moments::names_any(text, &names) && moments::touchy(text)
+}
 
 /// The phrases in `text` as a JSON array of `DatePhrase` (date_phrases.ts).
 /// `today` is YYYY-MM-DD; `order` is "mdy", "dmy" or empty.

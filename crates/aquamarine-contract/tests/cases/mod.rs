@@ -10,6 +10,7 @@ mod ai;
 mod ai_honest_reply;
 mod ai_records;
 mod asked_twice;
+mod asks;
 mod attachments;
 mod audience_agents;
 mod auth;
@@ -122,6 +123,7 @@ pub fn all() -> Vec<Case> {
         reports::CASES,
         meetings::CASES,
         member_questions::CASES,
+        asks::CASES,
         memory::CASES,
         memory_tidy::CASES,
         note_conflicts::CASES,
