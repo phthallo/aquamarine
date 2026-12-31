@@ -143,6 +143,9 @@ pub struct ConnectionState {
     pub last_error: Option<String>,
     /// Setting key to value.
     pub settings: Map<String, Value>,
+    /// The signed-in member connected it and hasn't chosen yet what it does.
+    #[serde(default)]
+    pub offers_jobs: bool,
 }
 
 /// `POST /settings/connections`: the provider's sign-in page.

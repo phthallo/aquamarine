@@ -159,7 +159,7 @@ fn seconds(value: Option<&Value>) -> Option<i64> {
 pub async fn complete(
     pool: &PgPool,
     provider: &str,
-    account: Uuid,
+    (account, user): (Uuid, Uuid),
     code: String,
     verifier: String,
 ) -> Result<Uuid, Failure> {
@@ -189,7 +189,17 @@ pub async fn complete(
     if !accepted {
         return Err(Failure::Refused(answer.status));
     }
-    store(pool, provider, account, &answer.body, oauth.team).await
+    let connection = store(pool, provider, account, &answer.body, oauth.team).await?;
+    // Only a new connection asks its member which jobs to turn on, not one
+    // that was signed in to again.
+    sqlx::query(
+        "UPDATE connections SET offers_jobs_to = $2 WHERE id = $1 AND created_at = updated_at",
+    )
+    .bind(connection)
+    .bind(user)
+    .execute(pool)
+    .await?;
+    Ok(connection)
 }
 
 /// `store!`, plus Slack's team, user token and ids when `team` is set (a

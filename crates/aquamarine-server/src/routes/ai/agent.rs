@@ -58,7 +58,8 @@ use super::written::Written;
 use super::{
     actions, ask, changes_since, corrections, drawing, executor, existing_records, extension_tools,
     fixed_step, left_off, mail, meeting_notes, member_memory, member_rules, near_tasks, own_style,
-    relied, same_section, servers, sign_in_offer, step, whats_new, workflow_draft, workspace,
+    relied, same_section, servers, service_jobs, sign_in_offer, step, whats_new, workflow_draft,
+    workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -1981,6 +1982,10 @@ async fn prepare(
     if for_goals {
         tools.suggesting_steps();
     }
+    let job = service_jobs::of_run(&run.context);
+    if let Some(job) = job {
+        tools.for_service_job(job);
+    }
     // Last, so that nothing above adds a tool that sends data out, and
     // before `opening`, which reads the run's row.
     let reads = match (keyed, run.workflow_id) {
@@ -2062,7 +2067,7 @@ async fn prepare(
         tools.numbering_lines();
     }
     let repeats = unattended && run.workflow_id.is_some() && !run.context.contains_key("replay");
-    if repeats && !from_meeting && !for_goals && !in_channel {
+    if repeats && !from_meeting && !for_goals && !in_channel && job.is_none() {
         tools.reading_changes();
     }
     if !from_meeting
@@ -5035,6 +5040,24 @@ async fn handle(
             }
         };
     }
+    let job = service_jobs::of_run(&run.context);
+    let mut added = None;
+    if let Some(job) = job {
+        if let Err(refused) = service_jobs::bound(tool, &mut input, time::now()) {
+            return Ok(result(&call.id, refused, true));
+        }
+        if job.adds_to_event() && tool.name == job.makes {
+            let by = sources::By {
+                run: run.id,
+                user: run.user_id,
+                account: run.account_id,
+            };
+            match service_jobs::ready(conn, by, &mut input).await? {
+                Ok(messages) => added = Some(messages),
+                Err(refused) => return Ok(result(&call.id, refused, true)),
+            }
+        }
+    }
     if tool.server.is_none() && tool.name == toolbox::GOALS_ASK {
         let by = (run.id, run.account_id, run.user_id);
         let (text, error) = goal_keeper::ask(conn, by, ws.zone, &run.context, &input).await?;
@@ -5216,6 +5239,10 @@ async fn handle(
         return Ok(answer);
     }
     let mut args = tool.sent_args(&input);
+    // What `service_jobs::ready` wrote, which the model isn't told it can send.
+    if added.is_some() {
+        args.insert("description".into(), input["description"].clone());
+    }
     // In the assistant, only a new note saves at once, as a draft the
     // member keeps or discards; every other change is proposed.
     let draft = makes_draft(&run.context, tool, &args);
@@ -5321,6 +5348,13 @@ async fn handle(
         }
         None => (None, Vec::new(), sources::Apart::default()),
     };
+    // Without a message that the run read nothing could tell a repeat.
+    if job.is_some()
+        && let Some((_, about)) = &about
+        && about.keys().next().is_none()
+    {
+        return Ok(result(&call.id, service_jobs::NAME_IT.to_string(), true));
+    }
     if seen.settling {
         // Two of one title can be for two days, and no model is there to say.
         let (changes, records) = near_tasks::made(conn, run.id, &tool.action_tool(), &args).await?;
@@ -5619,6 +5653,10 @@ async fn handle(
         None => {
             let summary =
                 toolbox::summary(conn, tool, &args, run.account_id, ws.zone, None).await?;
+            let summary = match added {
+                Some(messages) => service_jobs::summary(messages, &summary),
+                None => summary,
+            };
             (summary, Effect::Unknown)
         }
     };
@@ -5717,6 +5755,23 @@ async fn handle(
     let mut tx = conn.begin().await?;
     if moves_dates {
         moved_dates::lock(&mut tx, (run.user_id, run.account_id), None).await?;
+    }
+    // Two runs can find one message at the same moment, such as two jobs that
+    // start together.
+    if let Some((kind, about)) = &about
+        && about.keys().next().is_some()
+        && sources::Kind::of(tool) == Some(*kind)
+    {
+        let attended = !mode(&run.context).unattended;
+        sources::lock(&mut tx, reader).await?;
+        if let Checked::Repeat { answer, record } =
+            sources::check(&mut tx, reader, (tool, *kind), &input, &seen.made, attended).await
+        {
+            return Ok(match record {
+                Some(record) => names_record(&call.id, record, &answer),
+                None => result(&call.id, answer, false),
+            });
+        }
     }
     // A change to the same record, or a new page or task of the same title,
     // still waiting from earlier in the conversation, or from an earlier run

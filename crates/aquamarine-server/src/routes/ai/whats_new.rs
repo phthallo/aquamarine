@@ -32,6 +32,7 @@ use super::browser::results::plain;
 use super::catalog::{self, News, Service};
 use super::origins::{self, Origin};
 use super::servers::{self, first};
+use super::service_jobs;
 use super::sources::{self, By, Key, Report};
 use super::toolbox::Outside;
 use super::{mail, step};
@@ -261,8 +262,8 @@ impl Place {
     }
 
     /// The place `stored` names, or the first one of a new read.
-    fn read(stored: Option<&String>, now: NaiveDateTime) -> Self {
-        let oldest = now - FIRST_READ;
+    fn read(stored: Option<&String>, now: NaiveDateTime, first_read: TimeDelta) -> Self {
+        let oldest = now - first_read;
         let place = stored.and_then(|text| {
             let mut parts = text.splitn(4, ' ');
             let mut time = || NaiveDateTime::parse_from_str(parts.next()?, SECONDS).ok();
@@ -532,6 +533,8 @@ pub(super) async fn read(
             .fetch_all(&mut *conn)
             .await?;
     let positions: HashMap<String, String> = positions.into_iter().collect();
+    let first_read = service_jobs::first_read(&mut conn, workflow).await?;
+    let first_read = first_read.unwrap_or(FIRST_READ);
     drop(conn);
     let mut feeds: Vec<Feed> = Vec::new();
     let mut unread: Vec<Unread> = Vec::new();
@@ -546,7 +549,16 @@ pub(super) async fn read(
             }
         };
         let first = feeds.len();
-        let (read, why) = read_source(pool, by, server, source, &positions, now, first).await?;
+        let (read, why) = read_source(
+            pool,
+            by,
+            server,
+            source,
+            (&positions, first_read),
+            now,
+            first,
+        )
+        .await?;
         unread.extend(why);
         if !read.is_empty() {
             feeds.extend(read);
@@ -703,7 +715,7 @@ async fn read_source(
     by: By,
     server: &servers::Stored,
     source: &Source,
-    positions: &HashMap<String, String>,
+    (positions, first_read): (&HashMap<String, String>, TimeDelta),
     now: NaiveDateTime,
     offset: usize,
 ) -> Result<(Vec<Feed>, Option<Unread>), Stop> {
@@ -717,7 +729,7 @@ async fn read_source(
         if !only.is_empty() {
             position.push_str(&format!(":{}", only.join(",")));
         }
-        let place = Place::read(positions.get(&position), now);
+        let place = Place::read(positions.get(&position), now, first_read);
         let from = place.from;
         let newest = service.key == "gmail" && place.window.is_some();
         let (place, stopped) = match newest {
@@ -1336,12 +1348,19 @@ mod tests {
         };
         let open = Place::at(at("2026-12-26T08:00:00"));
         for place in [place, open] {
-            assert_eq!(Place::read(Some(&place.written()), at(NOW)), place);
+            assert_eq!(
+                Place::read(Some(&place.written()), at(NOW), FIRST_READ),
+                place
+            );
         }
         let new = Place::at(at("2026-11-26T09:00:00"));
         for stored in [None, Some("7"), Some("2026-10-01T00:00:00")] {
             let stored = stored.map(str::to_string);
-            assert_eq!(Place::read(stored.as_ref(), at(NOW)), new, "{stored:?}");
+            assert_eq!(
+                Place::read(stored.as_ref(), at(NOW), FIRST_READ),
+                new,
+                "{stored:?}"
+            );
         }
     }
 

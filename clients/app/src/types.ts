@@ -927,6 +927,11 @@ export interface AiService {
   // Where on GitHub to install it or choose its repositories.
   install_url: string | null;
   server: AiServer | null;
+  // What it can do for the member here; `reads` are labels of the ones above.
+  // An older server leaves both out.
+  jobs?: { key: string; title: string; example: string; reads: string[]; on: boolean; workflow_id: string | null }[];
+  // The member signed in and hasn't chosen among them yet.
+  offers_jobs?: boolean;
 }
 
 // The search API behind the AI's web_search tool. The key never comes back.
@@ -1878,6 +1883,8 @@ export interface Connection {
   last_synced_at: string | null;
   last_error: string | null;
   settings: Record<string, string | boolean>;
+  // This member connected it and hasn't chosen what it does yet.
+  offers_jobs?: boolean;
 }
 
 export interface Provider {

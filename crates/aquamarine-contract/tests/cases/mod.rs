@@ -72,6 +72,7 @@ mod runs_on_auto;
 mod scenarios;
 mod sealed;
 mod search_first;
+mod service_jobs;
 mod services;
 mod settings;
 mod signin;
@@ -193,6 +194,7 @@ pub fn all() -> Vec<Case> {
         mail::CASES,
         sources::CASES,
         left_off::CASES,
+        service_jobs::CASES,
         services::CASES,
         sync_retries::CASES,
         thinking::CASES,

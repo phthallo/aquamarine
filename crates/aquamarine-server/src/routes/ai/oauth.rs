@@ -683,7 +683,8 @@ async fn finish(
     let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE remote_mcp_servers SET oauth_tokens = $2, \
-         account = jsonb_build_object('signed_in_at', $3), updated_at = $3 WHERE id = $1",
+         account = jsonb_build_object('signed_in_at', $3), updated_at = $3, \
+         offers_jobs = offers_jobs OR tools_refreshed_at IS NULL WHERE id = $1",
     )
     .bind(server.id)
     .bind(encrypt_json(&Value::Object(tokens))?)

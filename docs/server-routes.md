@@ -888,6 +888,7 @@ authorization server on 127.0.0.1:3960.
 - [x] POST /api/v1/ai/servers/:id/refresh
 - [x] POST /api/v1/ai/servers/:id/sign_in
 - [x] GET /api/v1/ai/services
+- [x] POST /api/v1/ai/services/:key/jobs (`src/routes/ai/service_jobs.rs`)
 - [x] GET /integrations/mcp/start (out of API)
 - [x] GET /integrations/mcp/callback (out of API)
 
@@ -1091,6 +1092,7 @@ because those revoke even when the provider is not configured.
 - [x] PATCH /api/v1/settings/connections/:provider
 - [x] DELETE /api/v1/settings/connections/:provider (outbound revoke)
 - [x] POST /api/v1/settings/connections/:provider/sync (enqueues `Integrations::SyncJob`)
+- [x] POST /api/v1/settings/connections/:provider/jobs
 - [x] GET /api/v1/settings/connections/google_calendar/calendars (new in
   Rust, as are the two below, all for admins only in
   `routes/calendar/google_settings.rs`: `calendars` of `{id, name, primary,

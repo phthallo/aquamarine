@@ -28,7 +28,8 @@ use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_too
 use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
 use super::{
-    existing_records, internal, mail, meeting_notes, merges, moved_dates, servers, sources,
+    existing_records, internal, mail, meeting_notes, merges, moved_dates, servers, service_jobs,
+    sources,
 };
 use crate::auth::Session;
 use crate::changes::Changes;
@@ -151,6 +152,9 @@ pub(super) async fn refuse_twin(
         return Err(Failure::Refused(existing.refusal()));
     }
     if let Some(why) = meeting_notes::taken(conn, ws, action).await? {
+        return Err(Failure::Refused(why.into()));
+    }
+    if let Some(why) = service_jobs::taken(conn, ws.account_id, action).await? {
         return Err(Failure::Refused(why.into()));
     }
     let goal = (action.goal.as_ref(), &action.arguments);

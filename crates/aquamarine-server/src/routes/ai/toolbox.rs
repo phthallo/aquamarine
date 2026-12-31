@@ -34,7 +34,7 @@ use super::workspace::found::conversations;
 use super::workspace::{self, Writes};
 use super::{
     changes_since, drawing, existing_records, github, internal, mail, meeting_notes, near_tasks,
-    origins, servers, sources, web_fetch, web_search,
+    origins, servers, service_jobs, sources, web_fetch, web_search,
 };
 use crate::auth::{self, Session};
 use crate::changes::Maker;
@@ -1633,6 +1633,29 @@ impl Toolbox {
             if let Some(required) = tool.input_schema["required"].as_array_mut() {
                 required.push(json!(meeting_notes::SOURCE));
             }
+        }
+    }
+
+    /// For a run of a job of a connected service (`service_jobs`): the reads of
+    /// that service that the job needs, a list of the workspace's to compare
+    /// with, and the one change it is for.
+    pub(super) fn for_service_job(&mut self, job: &service_jobs::Job) {
+        self.search = None;
+        self.tools.retain(|t| {
+            t.server.is_none()
+                && t.extension.is_none()
+                && (t.name == job.looks || t.name == job.makes)
+        });
+        self.remote.retain(|t| {
+            let server = t.server.as_ref().and_then(|server| server.service());
+            let name = t.remote_name.as_deref().unwrap_or_default();
+            job.may_read(server, name)
+        });
+        if job.adds_to_event()
+            && let Some(tool) = self.tools.iter_mut().find(|t| t.name == job.makes)
+        {
+            tool.description = "Add messages from Slack below the description of an event.".into();
+            tool.input_schema = service_jobs::event_schema();
         }
     }
 
