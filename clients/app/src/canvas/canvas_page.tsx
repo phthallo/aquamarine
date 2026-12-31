@@ -1,9 +1,11 @@
 // A canvas page as pages.tsx loads it: the surface with the app's cards, drops
 // and opening, in one lazy chunk with them.
 
-import { createSignal, onCleanup, Show } from "solid-js";
-import { AddPicker } from "./add_picker";
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
+import { AddPicker, LinkField } from "./add_picker";
 import { freeSpot, nearSpot, nodeId } from "./edit";
+import { LINK_FIELD, linkSize } from "./link_info";
+import { linkReader, willRead, type LinkReader } from "./links";
 import { isImagePath } from "./cards/resolve";
 import type { Store } from "../store";
 import { useStore } from "../solid";
@@ -29,9 +31,32 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
     } else if (node.type === "link") window.open(node.url, "_blank", "noopener,noreferrer");
   };
   let surface: SurfaceApi | undefined;
-  // The kind the open search adds, and where its card goes.
-  const [adding, setAdding] = createSignal<{ kind: AddKind; spot: AddSpot } | null>(null);
+  // The kind the open search adds, and where its card goes. `card`: the link
+  // card whose address is being edited.
+  const [adding, setAdding] = createSignal<{ kind: AddKind; spot: AddSpot; card?: CanvasNode } | null>(null);
   const focus = () => surface?.root.focus({ preventScroll: true });
+  let links: LinkReader | undefined;
+  const place = (node: CanvasNode) => {
+    Object.assign(node, nearSpot(node, parseCanvas(props.body)?.nodes ?? []));
+    surface?.add([node]);
+  };
+  function addLink(url: string, at: { x: number; y: number }) {
+    const size = linkSize(willRead(props.store, url));
+    const node: CanvasNode = { id: nodeId(), type: "link", url, x: Math.round(at.x - size.width / 2), y: Math.round(at.y - size.height / 2), ...size };
+    place(node);
+    links?.read(node.id);
+  }
+  function editLink(id: string, url: string) {
+    const node = surface?.node(id);
+    if (node?.type !== "link") return;
+    if (node.url !== url) {
+      const { [LINK_FIELD]: _, ...rest } = node;
+      surface?.change({ ...rest, url } as CanvasNode);
+    }
+    links?.read(id, true);
+  }
+  // A card that comes back with a redo, or whose canvas opens again, is read.
+  createEffect(on(() => [props.body, props.readOnly], () => links?.look(), { defer: true }));
   // Pasted or dropped files go up as attachments, each a file card; an image
   // shows as itself.
   const files = (list: File[], at: { x: number; y: number }) => {
@@ -55,24 +80,33 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
       imageUrl={(file) => (store(), props.store.attachments.lookup(baseName(file))?.url ?? null)}
       onAdd={(kind, spot) => setAdding({ kind, spot })}
       hasPeople={() => !!hostFor(store())?.collections().some((c) => c.extensionId === "people" && c.collection === "people")}
-      adding={adding()?.spot}
+      adding={adding()?.card ? null : adding()?.spot}
+      onLink={addLink}
+      onEditLink={(card, client) => setAdding({ kind: "link", card, spot: { at: { x: card.x, y: card.y }, client, above: false } })}
       onFiles={files}
       onOpen={open}
       cardLabel={(node) => (store(), cardLabel(props.store, node) ?? cardTitle(node))}
       card={(_node, slot) => <CanvasCard store={props.store} nav={props.nav} slot={slot} />}
       onReady={(api) => {
         surface = api;
+        const reader = links = linkReader(props.store, api, props.pageId, () => !!props.readOnly);
+        reader.look();
+        onCleanup(() => reader.stop());
         onCleanup(acceptDrops(props.store, api, props.pageId, () => !!props.readOnly));
         onCleanup(pointAndPlace(api));
       }}
     />
-    <Show when={adding()} keyed>{(a) => (
+    <Show when={adding()} keyed>{(a) => a.kind === "link" ? (
+      <LinkField spot={a.spot} url={a.card?.type === "link" ? a.card.url : undefined}
+        onClose={() => { setAdding(null); focus(); }}
+        onBack={a.card ? undefined : () => { setAdding(null); surface?.openKinds(a.spot); }}
+        onPick={(url) => { if (a.card) editLink(a.card.id, url); else addLink(url, a.spot.at); focus(); }} />
+    ) : (
       <AddPicker store={props.store} kind={a.kind} canvasId={props.pageId} spot={a.spot}
         onClose={() => { setAdding(null); focus(); }}
         onBack={() => { setAdding(null); surface?.openKinds(a.spot); }}
         onPick={(node) => {
-          Object.assign(node, nearSpot(node, parseCanvas(props.body)?.nodes ?? []));
-          surface?.add([node]);
+          place(node);
           focus();
         }} />
     )}</Show>

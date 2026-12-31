@@ -74,7 +74,7 @@ From the keyboard, C on a selected card (not a group) starts an arrow from it to
 
 ### Adding a card
 
-A small list of kinds opens where the user points: Text, Note, Task, Project, Person, Event and "Search every kind". A dot marks where the card will go. Person is there only while the People extension is on. Text is picked when the list opens, so Enter right after a double-click adds a text card and starts writing.
+A small list of kinds opens where the user points: Text, Note, Task, Project, Person, Event, Link and "Search every kind". A dot marks where the card will go. Person is there only while the People extension is on. Text is picked when the list opens, so Enter right after a double-click adds a text card and starts writing.
 
 | Action | Opens | The card goes |
 |---|---|---|
@@ -87,7 +87,8 @@ A small list of kinds opens where the user points: Text, Note, Task, Project, Pe
 - A double-tap on touch adds nothing, because two quick taps while panning are common. A double-click whose second press becomes a drag adds nothing either.
 - With cards or arrows selected, Shift+F10 opens their own menu.
 - Text goes exactly where asked from a double-click or a right-click. Any other card that would cover one there moves the shortest way that clears it, 12 px off.
-- Every kind but Text opens a search held to that kind, at the same place. Before anything is typed it lists the notes last edited, the open tasks by due date, the projects, the people by name, or the events from today on. "Search every kind" lists the notes and tasks opened lately, and also finds routines and other extensions' records. Arrow keys and Enter pick; Backspace in the empty field, or Back to kinds, returns to the list; Escape closes it.
+- Link opens a field for an address, "Paste an address". Enter or "Add <host>" adds the card. An address typed without `https://` gets it. Anything else says "Not a web address".
+- Every other kind but Text opens a search held to that kind, at the same place. Before anything is typed it lists the notes last edited, the open tasks by due date, the projects, the people by name, or the events from today on. "Search every kind" lists the notes and tasks opened lately, and also finds routines and other extensions' records. Arrow keys and Enter pick; Backspace in the empty field, or Back to kinds, returns to the list; Escape closes it.
 - On a phone the list is a sheet along the bottom, with Paste, and the rest of the canvas menu under More. The search is the palette's dialog.
 - Adding a card is one change that Ctrl+Z undoes.
 - A read-only canvas has no kinds: a right-click shows Select all and Zoom to fit.
@@ -102,8 +103,22 @@ At the full level of detail each card shows its contents:
 - **Image or other attachment** (a file node naming an attachment). An image fills the card. Any other file shows its name; clicking it opens a PDF, a video or a sound in the [file viewer](files.md) and downloads the rest.
 - **Record card** (a text card whose whole text is one `aquamarine:` link, such as `[Buy milk](aquamarine:aquamarine/task-<id>)`). The record's chip, with its icon and current name; clicking the chip opens the record. A task has a tick box that completes it (with Undo) or reopens it. An event shows its start time, or "All day". A record that cannot be read shows its saved name in the missing style.
 - **Text card.** The text rendered as Markdown. An empty text card shows "Double-click to write", or "Tap to write" on a touch device.
-- **Link card.** The site's host name, which opens the address in a new window, and the full address under it. A screen reader reads it as "Link: " and the address; Tab to it and Enter opens it.
+- **Link card.** The page's title, which opens the address in a new window, over the name of its site, and the page's picture above them when it has one and the card is at least 140 high. Until the page is read, and when it can't be, the card shows the host name over the address. A screen reader reads it as "Link: " and the title or the address; Tab to it and Enter opens it. See [Reading a link's page](#reading-a-links-page).
 - **Group.** Its name, or "Group" when it has none.
+
+### Reading a link's page
+
+A link card made by pasting an address or with Link is read by the server (`POST /web/read`, see [reading a web page](../external/web-read.md)), which keeps nothing. The card says "Loading" meanwhile.
+
+- **The question.** Before the first address leaves the device the app asks "Let the server open links you add?", with "Allow" and "Not now", in every workspace. It isn't asked when the member already allowed it for [Saved](../extensions/saved.md), and a yes here counts for Saved too. The switch "Server opens links you add" in Settings turns it off for both. "Not now" sends nothing, and new cards don't ask again. The answer is kept on the device for the person and workspace.
+- **Addresses never sent.** The same as for Saved: any that isn't https, local and internal ones, and ones that may hold a secret. The part after "#" is never sent.
+- **What is kept.** The title, the site's name and the picture's file name, in the card's `x_aquamarine_link` with the address they are of. They show only while that is the card's address. Obsidian and older versions of the app keep the field and show the address. The picture is an attachment, encrypted where notes are. All of it is outside text and shows as text only.
+- **Size.** A card without a picture shrinks to its text, and one that was as low as a line grows for its picture, unless someone sized it.
+- **Undo.** Reading a page is no step of its own: Ctrl+Z right after takes the card away, also while the page is being read, and a redo brings it back with its title.
+- **Later.** Pages are read one at a time, and an address on two cards is read once. When the server can't be reached or has read enough pages for now (30 in 10 minutes), the rest show their address and are tried again each minute, and when the canvas opens again on this device.
+- **Can't be read.** A page that asks to sign in, answers an error or has no title leaves the address on the card.
+- **Edit** in a link card's menu opens its address. Saving it reads the page again, and asks again after a "Not now". Cards from before this version stay as they are until then.
+- A paste with more than one address in it stays a text card.
 
 Every note and record card carries `data-ref`, so Ctrl+J can point at it.
 
@@ -192,7 +207,7 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 ## Open questions and verification
 
 - **Not covered here.** Exporting a selection rather than the whole canvas.
-- **Not built yet.** Dropping a block of a note, and pasting a web address or an image to make a card.
+- **Not built yet.** Dropping a block of a note, and a card for each of several pasted addresses.
 - Keyboard and screen readers: `clients/app/test/canvas_surface.test.tsx` has "lets Tab leave the canvas after the last card and Shift+Tab before the first", "takes Tab past the last card to the next control after the canvas", "reaches a group with Tab before the cards inside it", "selects cards with Tab in reading order and moves them with the arrows, by 64 with Shift" and "connects two cards from the keyboard with C, picking the target with Tab, and names the arrow on both cards". `clients/app/test/canvas_cards.test.tsx` "cards for screen readers" covers the missing and link names, and Tab then Enter on a link card.
 - Opening and levels of detail: `clients/app/test/canvas_viewport.test.ts` covers the fit, the phone's opening view, culling, which cards stay loaded and reading order. `clients/app/test/canvas_surface.test.tsx` has "shows only the cards in view and a quarter screen around it, in full once zoomed in, keeping the others mounted but hidden".
 - Cards: `clients/app/test/canvas_cards.test.tsx`, and in `clients/app/test/canvas_surface.test.tsx` "edits the card under a double-click that pointer capture aimed at the surface, adding no card". Checked in a running build: pen strokes draw over cards, a double-click edits the card under it with the pen off and edits none with the pen on, and typing P in a card's editor does not switch to the pen.
@@ -201,5 +216,6 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 - AI: `clients/app/test/canvas_point.test.ts` covers what Ctrl+J asks about. `clients/app/test/canvas_cards.test.tsx` has "makes a text card from a dragged answer block, the question in bold above it" and "makes cards for records listed in an answer, by their own payload, and none for the canvas itself". `clients/app/test/ai_answer.test.tsx` has "asks about the whole canvas from an empty spot, and Place on canvas puts the answer there as a text card"; `clients/app/test/canvas_ai.test.ts` covers what each card sends. Dragging the handle onto a canvas was checked in headless Chromium on 2026-12-15, not in a test.
 - Pen: `clients/app/test/canvas_ink_layer.test.tsx` "saves a pen stroke as one change, beside the cards, without the surface seeing the pen"; "leaves touch to the surface, and a mouse too until P or E picks a tool"; "removes every stroke one eraser press crosses in one change, and keeps the rest"; "leaves a pen on a card to the surface with the select tool, and inks over it with the pen tool"; "keeps a double-click that drew from the surface, so it starts no text card"; "pans instead of drawing while Space is held, with the pen tool on"; "takes Escape to leave the pen tool only, and lets it through to the surface with the select tool"; "draws only the strokes on screen and in the margin around it, and follows a pan"; "saves the next stroke in the colour picked from the toolbar's colour button". `clients/app/test/canvas_ink.test.ts` covers storage, rounding and simplifying, eraser hit tests and which pointer inks.
 - Free arrows: `clients/app/test/canvas_arrows.test.ts` covers where an end snaps and moving an arrow between the two lists with its id; `clients/app/test/canvas_surface.test.tsx` has "leaves an arrow dropped on empty space with a free end, and snaps an end dropped just outside a card to it, keeping the arrow's id". The server's checks and published copy are tested in `crates/aquamarine-server/src/routes/pages/canvas.rs`.
+- Link cards: `clients/app/test/canvas_links.test.ts` covers that nothing is sent without a yes, and that Undo and Redo keep what was read. The rest was checked in headless Chromium on 2026-12-31 with a stand-in for the server's answer.
 - Export: `clients/app/test/canvas_export.test.ts` "draws cards, arrows and ink in the look's colours, framing all of them" and the text-wrapping test. The theme colours, the menu items and the saved files were checked by hand in Chromium, light and dark.
-- Behaviour above is from the canvas code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`, `touch.ts`, `card_list.tsx`, `ink*` for the pen, `cards/` for the cards and `export.ts` for export).
+- Behaviour above is from the canvas code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`, `touch.ts`, `card_list.tsx`, `ink*` for the pen, `cards/` for the cards and `export.ts` for export, `links.ts` and `link_info.ts` for link cards).
