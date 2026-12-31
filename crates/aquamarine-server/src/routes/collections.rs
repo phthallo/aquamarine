@@ -539,9 +539,14 @@ async fn run(
         save,
         |saved, data| {
             let mut unseen = 0;
-            let names = |reference: &str| names.get(reference).cloned();
+            let renamed = |reference: &str, at: &str| {
+                names
+                    .get(reference)
+                    .is_none_or(|(_, since)| since.as_str() > at)
+            };
+            let names = |reference: &str| Some(names.get(reference)?.0.clone());
             for step in &steps {
-                unseen += usize::from(step.run(data, saved, &names));
+                unseen += usize::from(step.run(data, saved, &names, &renamed));
             }
             if unseen > 0 {
                 loses.values += unseen;
@@ -631,13 +636,14 @@ async fn each_batch(
     Ok(())
 }
 
-/// What each person is called, by the reference that a field holds. Nobody,
-/// where People is end-to-end encrypted or not installed.
+/// What each person is called, by the reference that a field holds, and when
+/// that may last have changed, as [`stamp`] writes it. Nobody, where People is
+/// end-to-end encrypted or not installed.
 pub(crate) async fn people(
     conn: &mut PgConnection,
     account: Uuid,
     at_rest: &at_rest::Key,
-) -> Result<HashMap<String, String>, ApiError> {
+) -> Result<HashMap<String, (String, String)>, ApiError> {
     const PEOPLE: &str = "people";
     let install = extensions::find(conn, account, PEOPLE).await?;
     let Some(install) = install.filter(|i| i.collection(PEOPLE) && !i.encrypted(PEOPLE)) else {
@@ -655,14 +661,17 @@ pub(crate) async fn people(
     };
     let named = extension_records::scan(conn, &records, None, None, |person| {
         let name = person.data["name"].as_str()?.to_string();
-        Some((person.id.to_string(), name))
+        Some((person.id.to_string(), name, stamp(person.updated_at)))
     })
     .await?;
     let mut names = HashMap::new();
-    for (id, name) in named {
-        // A field can still hold the reference of a person merged into this one.
-        for id in merges.group(&id) {
-            names.insert(format!("{PEOPLE}/{id}"), name.clone());
+    let now = stamp(time::now());
+    for (id, name, saved) in named {
+        // A field can still hold the reference of a person merged into this
+        // one, who had a name of their own until then.
+        for from in merges.group(&id) {
+            let since = if from == id { &saved } else { &now };
+            names.insert(format!("{PEOPLE}/{from}"), (name.clone(), since.clone()));
         }
     }
     Ok(names)

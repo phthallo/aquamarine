@@ -282,8 +282,15 @@ impl Step {
     }
 
     /// Changes `data`, a record's, last saved at `saved`, and answers whether
-    /// a value that was seen there no longer is.
-    pub fn run(&self, data: &mut Map<String, Value>, saved: &str, names: Names) -> bool {
+    /// a value that was seen there no longer is. `renamed` says whether the
+    /// person of a reference may have had another name at a time.
+    pub fn run(
+        &self,
+        data: &mut Map<String, Value>,
+        saved: &str,
+        names: Names,
+        renamed: &dyn Fn(&str, &str) -> bool,
+    ) -> bool {
         match self {
             Self::Hide { field } => data.get(field).is_some_and(|value| !nothing(value)),
             Self::Convert { from, to } => {
@@ -306,6 +313,12 @@ impl Step {
                 let was = data.get(&old.0).and_then(|value| along(value, path, names));
                 if saved <= at.as_str() || now == was {
                     return false;
+                }
+                // Another name of the person is no edit. As the two can't be
+                // told apart, the reference stays: nothing else has it.
+                let person = data.get(&old.0).and_then(Value::as_str);
+                if person.is_some_and(|text| text.starts_with(PERSON) && renamed(text, at)) {
+                    return now.is_some_and(|value| !nothing(&value));
                 }
                 let back = now
                     .as_ref()
@@ -890,6 +903,10 @@ mod tests {
         (reference == "people/1").then(|| "Lee".into())
     }
 
+    fn same(_: &str, _: &str) -> bool {
+        false
+    }
+
     #[test]
     fn each_type_becomes_another_only_without_a_guess() {
         use Kind::{Checkbox, Date, Number, Person, Text};
@@ -1083,7 +1100,7 @@ mod tests {
         ];
         let lost = records
             .each_mut()
-            .map(|data| there.run(data, "2027-01-09", &lee));
+            .map(|data| there.run(data, "2027-01-09", &lee, &same));
         assert_eq!(lost, [false, true, false, false]);
         // C got another date since, and D none.
         records[2].insert(new.clone(), json!("2027-03-01"));
@@ -1095,7 +1112,7 @@ mod tests {
                 .iter_mut()
                 .zip(["2027-01-09", "2027-01-09", "2027-01-11", "2027-01-11"])
         {
-            assert!(!back.run(data, saved, &lee));
+            assert!(!back.run(data, saved, &lee, &same));
         }
         let now = records.map(|data| data.get("back_by").cloned());
         assert_eq!(

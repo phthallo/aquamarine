@@ -14,6 +14,7 @@ pub const CASES: &[Case] = &[
     case("collections/type-of-5000-records", type_of_5000_records),
     case("collections/gone-after-30-days", gone_after_30_days),
     case("collections/undo-loses-no-value", undo_loses_no_value),
+    case("collections/person-renamed-since", person_renamed_since),
 ];
 
 /// "Lent books" with Book, Who has it and Back by, and the records `rows`.
@@ -298,6 +299,48 @@ fn undo_loses_no_value(env: &Env) -> Outcome {
         "/data",
         json!({ "title": "Dune", "who_has_it": "Bob", "back_by_2": "in spring" }),
     )
+}
+
+/// A person field that was text for a while still names its person, whose own
+/// name changed meanwhile, but in the record where the text was edited.
+fn person_renamed_since(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.put("/extensions/people", super::extensions::manifest("people")?)?
+        .ok()?;
+    let people = "/extensions/people/records/people";
+    let person = |name: &str| ws.create(people, json!({ "data": { "name": name } }));
+    let lee = person("Lee")?;
+    let max = person("Max")?;
+    let (to_lee, to_max) = (format!("people/{lee}"), format!("people/{max}"));
+    let id = books(&ws, json!([["Dune", to_lee], ["Emma", to_max]]))?;
+    let list = records(&id);
+    let listed = ws.get(&list)?;
+    let at = |title: &str| -> String {
+        let rows = listed.body.as_array().into_iter().flatten();
+        let mut found = rows.filter(|row| row["data"]["title"] == title);
+        let id = found.next().map_or(&Value::Null, |row| &row["id"]);
+        format!("{list}/{}", id.as_str().unwrap_or_default())
+    };
+    let path = format!("/collections/{id}");
+    ws.patch(
+        &path,
+        json!({ "change": [{ "field": "who_has_it", "type": "text" }] }),
+    )?
+    .ok()?;
+    ws.patch(
+        &format!("{people}/{lee}"),
+        json!({ "data": { "name": "Leo" } }),
+    )?
+    .ok()?;
+    ws.patch(&at("Dune"), json!({ "data": { "back_by": "2027-01-31" } }))?
+        .ok()?;
+    ws.patch(&at("Emma"), json!({ "data": { "who_has_it_2": "Ann" } }))?
+        .ok()?;
+    ws.patch(&path, json!({ "restore": ["who_has_it"] }))?
+        .ok()?;
+    ws.get(&at("Dune"))?
+        .same("/data/who_has_it", json!(to_lee))?;
+    ws.get(&at("Emma"))?.same("/data/who_has_it", json!("Ann"))
 }
 
 /// A new type for a field of 5,000 records in one call, while another device

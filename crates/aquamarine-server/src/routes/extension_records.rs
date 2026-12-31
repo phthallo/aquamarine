@@ -881,7 +881,7 @@ async fn settled(
     let none = Map::new();
     shape
         .settle(stored.as_object().unwrap_or(&none), payload, &|reference| {
-            names.get(reference).cloned()
+            Some(names.get(reference)?.0.clone())
         })
         .map_err(|wrong| params::invalid(&wrong[..wrong.len().min(3)]))
 }
