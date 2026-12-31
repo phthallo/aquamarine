@@ -11,6 +11,14 @@ const FIXES: Partial<Record<FailureCause, { label: string; href: string } | null
   key: MODELS, model: MODELS, balance: MODELS, limit: LIMITS, ai_off: USE_AI, access: null, too_long: null, refused: null,
   sign_in: { label: "MCP servers", href: "#/settings/models-and-tools/mcp-servers" }
 };
+// The server's refusal of an ask or an add that needs a setting first ("Add an
+// AI provider in Settings > Models and tools first."), as its words without the
+// page's name and that page. Only the sentence tells, as older servers send no more.
+export function settingFirst(error: string) {
+  const [, words, page] = /^([^.]+) in Settings > (Models and tools|Behaviour) first\.$/.exec(error) ?? [];
+  const fix = page && (page === USE_AI.label ? USE_AI : MODELS);
+  return fix ? { text: `${words} first.`, label: `Settings, ${fix.label}`, href: fix.href } : null;
+}
 export const fixOf = (run: { failure?: RunFailure | null }) => {
   const { cause, service } = run.failure ?? {};
   if (cause === "sign_in" && service) return { label: "Reconnect", href: `#/settings/integrations/${service}` };
