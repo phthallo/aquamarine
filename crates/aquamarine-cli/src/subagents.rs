@@ -121,6 +121,11 @@ fn can_be(asked: &str, kind: &str) -> bool {
     asked.is_empty() || kind.is_empty() || asked == kind
 }
 
+/// Whether `call`, which was at `at`, can have started `one`.
+fn could(call: &Call, at: u64, one: &One) -> bool {
+    can_be(&call.kind, &one.kind) && one.started.saturating_add(LATE) >= at
+}
+
 impl Noted {
     fn hear(&mut self, change: &Change, at: u64) {
         if self.heard_at.saturating_add(KEPT) < at {
@@ -216,11 +221,22 @@ impl Noted {
                     made.call.agent.clone_from(&call.agent);
                 }
             }
-            None => self.calls.push(Made {
-                call: call.clone(),
-                at,
-                answered,
-            }),
+            None => {
+                // A subagent that another call was only given can be this one's, when
+                // this one is noted late.
+                let all = &self.all;
+                for made in self.calls.iter_mut().filter(|made| !made.answered) {
+                    let its = |one: &&One| made.call.agent.as_ref() == Some(&one.id);
+                    if all.iter().find(its).is_some_and(|one| could(call, at, one)) {
+                        made.call.agent = None;
+                    }
+                }
+                self.calls.push(Made {
+                    call: call.clone(),
+                    at,
+                    answered,
+                });
+            }
         }
         if self.running() != before {
             self.changes += 1;
@@ -243,9 +259,7 @@ impl Noted {
             .filter(|one| one.started > 0 && !given(&one.id))
             .collect();
         let open = |made: &Made| made.call.agent.is_none() && !made.answered;
-        let could = |made: &Made, one: &One| {
-            can_be(&made.call.kind, &one.kind) && one.started.saturating_add(LATE) >= made.at
-        };
+        let could = |made: &Made, one: &One| could(&made.call, made.at, one);
         let mut pairs = Vec::new();
         let mut wait: Option<u64> = None;
         for (n, made) in self.calls.iter().enumerate().filter(|(_, m)| open(m)) {
@@ -418,5 +432,13 @@ mod tests {
         assert_eq!(told(&mut refused, 9_900), [None]);
         call(&mut refused, "b", None, 8_990);
         assert_eq!(told(&mut refused, 9_900), [None]);
+
+        // The same at once, when the later call is noted last.
+        let mut late = Noted::default();
+        call(&mut late, "a", None, 1_000);
+        start(&mut late, "1", 2_000);
+        told(&mut late, 2_600);
+        call(&mut late, "b", None, 1_990);
+        assert_eq!(told(&mut late, 2_700), [None]);
     }
 }
