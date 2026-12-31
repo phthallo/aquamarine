@@ -5,7 +5,7 @@ import type { Nav, Screen } from "./shell";
 import type { Answer, SearchRecord, SearchResults } from "../types";
 import { ApiError } from "../api";
 import { errorText, undoNote } from "../notify";
-import { BookOpen, CalendarDays, Circle, FilePlus, FileText, History, MessageCircleQuestion, Plus, Repeat, Shapes, User, X } from "lucide-solid";
+import { BookOpen, CalendarDays, Circle, FilePlus, FileText, History, MessageCircleQuestion, MessageSquare, Plus, Repeat, Shapes, User, X } from "lucide-solid";
 import { taskGlyph } from "./palette";
 import { Button, buttonVariants } from "~/ui/button";
 import { Chip } from "~/ui/chip";
@@ -25,7 +25,7 @@ import { recentRecords } from "../recent";
 import { dropUnanswered, noteSearched, noteUnanswered, searchedRecently, unansweredQuestions } from "../searches";
 import { linkedPeople, type LinkedPerson } from "../linked_people";
 import { viewRoute } from "./routes";
-import { openEvent, openFoundRecord, openSource } from "./open_reference";
+import { openEvent, openFoundRecord, openMessage, openSource } from "./open_reference";
 import { oneForSaved } from "../saved_search";
 
 const DEBOUNCE = 250;
@@ -72,8 +72,8 @@ function oppositeWords(f: SearchFilters, key: FilterKey) {
   return `Show ${filterWords(f, key).toLowerCase()}`;
 }
 
-// The server's search over pages, tasks, projects, routines, events and
-// extension records; local records only cover what the store has synced.
+// The server's search over pages, tasks, projects, routines, events,
+// extension records and messages in channels; local records only cover what the store has synced.
 // Enter opens the first result, or asks when there is none. Ask shows only when the workspace has answers on and a key saved.
 export function Search(props: { store: Store; nav: Nav; initial?: string | undefined }) {
   const [query, setQuery] = createSignal(props.initial || "");
@@ -216,7 +216,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
 
   const total = () => {
     const r = results();
-    return r ? r.pages.length + r.tasks.length + r.projects.length + r.routines.length + r.events.length + r.records.length : 0;
+    return r ? r.pages.length + r.tasks.length + r.projects.length + r.routines.length + r.events.length + r.records.length + (r.messages?.length ?? 0) : 0;
   };
   // The records found, a section per collection, in the order found.
   const recordGroups = () => {
@@ -259,7 +259,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
     else if (r.projects[0]) props.nav.open("tasks/list", { filter: { project_id: r.projects[0].id } });
     else if (r.routines[0]) props.nav.go(`routines/${r.routines[0].id}`);
     else if (r.events[0]) openEvent(props.store, props.nav, r.events[0]);
-    else openFound(r.records[0]!);
+    else if (r.records[0]) openFound(r.records[0]);
+    else openMessage(props.nav, r.messages![0]!);
   }
 
   return (
@@ -458,6 +459,15 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
                 )}</For>
               </section>
             )}</For>
+            <Show when={r().messages?.length}>
+              <section class="section">
+                <h2>Messages <span class="count">{r().messages!.length}</span></h2>
+                <For each={r().messages}>{(m) => (
+                  <RecordRow onClick={() => openMessage(props.nav, m)} icon={MessageSquare} when={fmtDate(new Date(m.at))}
+                    title={<><span class="name">{m.author.name} in {m.channel_name}</span><Snippet text={m.snippet} query={r().query} /></>} />
+                )}</For>
+              </section>
+            </Show>
           </div>
         );
       }}</Show>

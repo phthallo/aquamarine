@@ -1422,7 +1422,7 @@ fn search_scoped(env: &Env) -> Outcome {
     ws.get("/search?q=%20")?.same(
         "",
         json!({ "query": "", "pages": [], "tasks": [], "projects": [], "routines": [],
-            "events": [], "records": [] }),
+            "events": [], "records": [], "messages": [] }),
     )?;
     let search = |scopes: &[&str]| {
         let token = ws.scoped(scopes)?;

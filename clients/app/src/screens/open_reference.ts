@@ -1,5 +1,5 @@
 import type { Store } from "../store";
-import type { Answer, CalendarEvent, SearchRecord } from "../types";
+import type { Answer, CalendarEvent, FoundMessage, SearchRecord } from "../types";
 import type { Nav } from "./shell";
 import { hostFor } from "../extensions/hosts";
 import { viewRoute } from "./routes";
@@ -37,6 +37,9 @@ export function openFoundRecord(store: Store, nav: Pick<Nav, "go">, rec: SearchR
   if (rec.view) return nav.go(viewRoute(rec.extension_id, rec.view, rec.id));
   openRecord(store, nav, rec.extension_id, rec.id);
 }
+
+// A message in its thread, which marks it.
+export const openMessage = (nav: Pick<Nav, "go">, m: FoundMessage) => nav.go(`channels/${m.channel}/thread/${m.thread}/${m.number}`);
 
 // A note, event or task that an Ask answer used.
 export function openSource(store: Store, nav: Pick<Nav, "go">, { type, id }: Answer["sources"][number]) {

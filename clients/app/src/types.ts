@@ -479,7 +479,13 @@ export interface SearchResults {
   routines: Routine[];
   events: CalendarEvent[];
   records: SearchRecord[];
+  // Not from an older server.
+  messages?: FoundMessage[];
 }
+
+// A message in a channel, whose author's name and `snippet`, a line of it around
+// the match, are others' words. `thread`: its thread's first message, or a task.
+export interface FoundMessage { id: string; number: number; thread: string; channel: string; channel_name: string; author: { kind: "member" | "agent"; name: string }; snippet: string; at: string }
 
 // An extension record Search found by the title field its manifest names.
 // `view` is the extension's view that shows it, when it has one.

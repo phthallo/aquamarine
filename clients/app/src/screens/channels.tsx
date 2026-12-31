@@ -19,6 +19,7 @@ import { dayLabel } from "../format";
 import { plainText } from "../markdown";
 import { renderMessage } from "../markdown_render";
 import { attempt, undoNote, updateWithUndo } from "../notify";
+import { flash } from "../one_place";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import { columnOf } from "../task_status";
@@ -48,12 +49,13 @@ const OPENS_MS = 1000;
 const TITLE_CHARS = 300;
 
 // `channels/<general or a project's id>`, with `/board` for its board and
-// `/thread/<a message or a task>` for the thread open beside either.
-interface Place { id: string | undefined; board: boolean; thread: string | undefined }
+// `/thread/<a message or a task>` for the thread open beside either, and there
+// `/<number>` for the message to mark.
+interface Place { id: string | undefined; board: boolean; thread: string | undefined; mark?: number }
 function placeOf(route: string): Place {
   const [, id, ...rest] = route.split("/");
   const thread = rest.indexOf("thread");
-  return { id: id || undefined, board: rest[0] === "board", thread: thread < 0 ? undefined : rest[thread + 1] };
+  return { id: id || undefined, board: rest[0] === "board", thread: thread < 0 ? undefined : rest[thread + 1], mark: thread < 0 ? 0 : Number(rest[thread + 2]) || 0 };
 }
 const routeOf = (p: Place) => ["channels", p.id, p.board && "board", p.thread && `thread/${p.thread}`].filter(Boolean).join("/");
 
@@ -227,7 +229,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
         <div class="channel-panel" {...(project() && { role: "tabpanel", id: "channel-panel", "aria-labelledby": `channel-${board() ? "board" : "chat"}` })}>
           <Show when={board()} fallback={
             <Show when={props.channel.on} fallback={off()}>
-              <Talk store={props.store} channels={props.channels} channel={props.id} thread={null} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} onConnect={props.channel.read_only ? undefined : connect} />
+              <Talk store={props.store} nav={props.nav} channels={props.channels} channel={props.id} thread={null} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} onConnect={props.channel.read_only ? undefined : connect} />
               <AskedAbove store={props.store} channels={props.channels} channel={props.id} onThread={openThread} />
               <p class="channel-waiting"><Show when={!props.channel.read_only && !store().offline && people()}>{(people) => <AgentsLine store={props.store} channels={props.channels} channel={props.channel} people={people()} />}</Show></p>
               <Write store={props.store} channels={props.channels} channel={props.channel} thread={null} mention={people()?.mention ?? []} />
@@ -240,13 +242,13 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
         </div>
       </section>
       <Show when={thread()} keyed>{(id) => (
-        <Thread store={props.store} nav={props.nav} channels={props.channels} channel={props.channel} id={id} mention={people()?.mention ?? []} onOpen={focusThread} onClose={closeThread} />
+        <Thread store={props.store} nav={props.nav} channels={props.channels} channel={props.channel} id={id} mark={props.place.mark} mention={people()?.mention ?? []} onOpen={focusThread} onClose={closeThread} />
       )}</Show>
     </div>
   );
 }
 
-function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Channel; id: string; mention: Mentionable[]; onOpen: (el: HTMLElement) => void; onClose: () => void }) {
+function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Channel; id: string; mark?: number | undefined; mention: Mentionable[]; onOpen: (el: HTMLElement) => void; onClose: () => void }) {
   const store = useStore(props.store);
   const log = props.channels.log(props.channel.id, props.id);
   const known = createMemo(() => store().knownTask(props.id));
@@ -267,7 +269,7 @@ function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Ch
       <Show when={task()}>{(task) => <TaskHead store={props.store} nav={props.nav} task={task()} known={known()} />}</Show>
       <Show when={props.channel.on && log.standing[0]()}>{(standing) => <WhereItStands standing={standing()} from={standingFrom(standing(), store())} />}</Show>
       <Show when={props.channel.on} fallback={<p class="channel-line">{props.channel.read_only ? ARCHIVED : "This channel is off."}</p>}>
-        <Talk store={props.store} channels={props.channels} channel={props.channel.id} thread={props.id} onAnswer={() => { if (!coarse()) el.querySelector("textarea")?.focus({ preventScroll: true }); }} />
+        <Talk store={props.store} nav={props.nav} channels={props.channels} channel={props.channel.id} thread={props.id} mark={props.mark} onAnswer={() => { if (!coarse()) el.querySelector("textarea")?.focus({ preventScroll: true }); }} />
         <Show when={!deleted()} fallback={<p class="channel-line">This task was deleted.</p>}>
           <Write store={props.store} channels={props.channels} channel={props.channel} thread={props.id} mention={props.mention} />
         </Show>
@@ -323,7 +325,7 @@ function TaskHead(props: { store: Store; nav: Nav; task: MessageTask; known: Tas
 }
 
 // The messages of a channel or a thread, the newest at the bottom.
-function Talk(props: { store: Store; channels: Channels; channel: string; thread: string | null; open?: string | undefined; onThread?: (id: string, reply?: boolean) => void; onTask?: ((m: Message) => void) | undefined; onConnect?: (() => void) | undefined; onAnswer?: () => void }) {
+function Talk(props: { store: Store; nav: Nav; channels: Channels; channel: string; thread: string | null; open?: string | undefined; mark?: number | undefined; onThread?: (id: string, reply?: boolean) => void; onTask?: ((m: Message) => void) | undefined; onConnect?: (() => void) | undefined; onAnswer?: () => void }) {
   const store = useStore(props.store);
   const log = props.channels.log(props.channel, props.thread);
   const rows = createMemo(() => log.rows[0]().filter((row) => !props.channels.undone(row.message[0]())), [], { equals: (a, b) => a.length === b.length && a.every((row, i) => row === b[i]) });
@@ -525,6 +527,20 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
     const thread = props.open && props.channels.log(props.channel, props.open);
     return [log.last[0](), log.unread[0](), thread && [thread.last[0](), thread.loaded[0](), thread.gap[0]()]];
   }, () => queueMicrotask(look)));
+  // Goes to the message that a search found, once.
+  createEffect(on(() => log.loaded[0]() && props.mark, async (number) => {
+    if (!number) return;
+    const at = () => rows().find((r) => r.number === number);
+    if (!at() && !log.error[0]()) await log.around(number);
+    requestAnimationFrame(() => {
+      const el = at() && find(at()!.id);
+      if (!el) return;
+      el.scrollIntoView({ block: "center" });
+      // What loads next must not take the thread back to its end.
+      follow.onScroll();
+      flash(el);
+    });
+  }));
   createEffect(on(() => unsent().length, (now, before = 0) => { if (now > before) follow.reveal(true); }));
   createEffect(on(() => unsent().map((one) => one.error[0]()), () => follow.reveal()));
   onMount(() => {

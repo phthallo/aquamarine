@@ -109,7 +109,7 @@ pub(super) const FROM: &str = "channel_questions q JOIN channel_messages m ON m.
 
 /// That notes of the workspace of row `row` are not encrypted, as channels are off
 /// then.
-pub(super) fn readable_sql(row: &str) -> String {
+pub(in crate::routes) fn readable_sql(row: &str) -> String {
     format!(
         "NOT EXISTS (SELECT 1 FROM extension_installs i \
            WHERE i.account_id = {row}.account_id AND i.extension_id = '{CORE}' \

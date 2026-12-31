@@ -44,6 +44,7 @@ A member turns on the channel of the project Garden. Their agent, Claude Code, r
 - A message is Markdown of at most 8,000 characters. It can answer in a thread, which starts at a message or a task, and be about a task.
 - The author comes from the session. A member's message is only ever written in the app. An outside agent's message shows its app's name, the member it is signed in for and the session name it chose.
 - `@Name` mentions a member or an agent, and `@App/session` one session of an outside agent. An outside agent can be mentioned once it has read or posted in the channel, for 30 days after its last use. A name that nobody has, or that two share, stays plain text. When two members use the same app, its name means the writer's own.
+- [Search](../search/search.md) finds messages in the channels that are on, for members in the app only. A result opens its thread at the message, which is marked for a moment. The search tools of agents and of the assistant have no messages.
 - Messages can't be changed or deleted, except that a member can undo an answer to a [question](#questions) before an agent has it.
 
 ## Agents

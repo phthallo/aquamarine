@@ -21,7 +21,7 @@ use super::identity::{self, PROJECT, PROJECT_SHOWN};
 use super::pages::{canvas, like_escape};
 use super::records::{self, Event};
 use super::tasks::{self, Stored, Ws};
-use super::{calendar, projects, routines};
+use super::{calendar, channels, projects, routines};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::recurrence::Span;
@@ -825,12 +825,12 @@ impl SearchFilter {
             || self.archived
     }
 
-    /// Events and extension records are never archived either.
+    /// Events, extension records and messages are never archived either.
     fn wants(&self, family: &str, tagged: bool, has_status: bool) -> bool {
         self.kind.as_deref().is_none_or(|k| k == family)
             && (tagged || self.tag.is_none())
             && (has_status || self.done.is_none())
-            && !(self.archived && ["tasks", "events", "records"].contains(&family))
+            && !(self.archived && ["tasks", "events", "records", "messages"].contains(&family))
     }
 
     /// The archive state the families with one must be in.
@@ -992,6 +992,75 @@ async fn matching_events(
     Ok(records::events(conn, ws.account_id, ws.zone, &events).await?)
 }
 
+/// Messages in the channels that a member can open which hold the words of
+/// `query`, best match first, then newest first, each with the line around the
+/// match. None while notes are encrypted, as channels are off then.
+async fn matching_messages(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    query: &str,
+    days: Option<u32>,
+) -> Result<Vec<Value>, ApiError> {
+    let (pattern, words, forms) = patterns(query);
+    let since = days.map_or(String::new(), |days| {
+        format!(" AND m.created_at >= (now() AT TIME ZONE 'UTC') - interval '{days} days'")
+    });
+    type Row = (
+        Uuid,
+        i64,
+        Uuid,
+        Option<Uuid>,
+        String,
+        String,
+        String,
+        String,
+        NaiveDateTime,
+    );
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT m.id, m.number, COALESCE(m.thread_id, m.id), c.project_id, \
+           COALESCE((SELECT name FROM projects WHERE projects.id = c.project_id), 'General'), \
+           CASE WHEN m.author_kind = 'member' THEN 'member' ELSE 'agent' END, \
+           COALESCE(NULLIF(m.client, ''), m.author_name), m.body, m.created_at \
+         FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
+         WHERE m.account_id = $1 AND {} AND {} AND {}{since} \
+         ORDER BY {}, m.created_at DESC, m.id LIMIT $3",
+        channels::shown(),
+        channels::questions::readable_sql("m"),
+        matches("NULL", "m.body"),
+        match_rank("NULL::text", "m.body")
+    ))
+    .bind(ws.account_id)
+    .bind(pattern)
+    .bind(SEARCH_LIMIT)
+    .bind(query)
+    .bind(words)
+    .bind(forms)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, number, thread, project, channel, kind, name, body, at)| {
+                // What matched can be in a mark that the line leaves out.
+                let line = snippet("", &body, query).unwrap_or_else(|| {
+                    let start = SNIPPET_BEFORE + SNIPPET_AFTER;
+                    plain(&body).chars().take(start).collect()
+                });
+                json!({
+                    "id": id,
+                    "number": number,
+                    "thread": thread,
+                    "channel": channels::key(project),
+                    "channel_name": channel,
+                    "author": { "kind": kind, "name": name },
+                    "snippet": line,
+                    "at": time::json(at, ws.zone),
+                })
+            },
+        )
+        .collect())
+}
+
 /// How many of a collection's newest records a search reads, since their
 /// data is decrypted here to find the title.
 const RECORDS_SCANNED: i64 = 500;
@@ -1131,10 +1200,11 @@ pub(crate) async fn daily_notes_on(
     Ok(ids)
 }
 
-/// `GET /search?q=`: pages, tasks, projects, routines, events and extension
-/// records matching the text and the filters, each section empty for a
-/// family the token cannot read. Blank text finds everything the filters
-/// allow; blank text and no filter finds nothing.
+/// `GET /search?q=`: pages, tasks, projects, routines, events, extension
+/// records and messages in channels matching the text and the filters, each
+/// section empty for a family the token cannot read. Only the app's own session
+/// finds messages. Blank text finds everything the filters allow, but no records
+/// or messages; blank text and no filter finds nothing.
 async fn search(
     ctx: Ctx<SearchesController>,
     State(state): State<AppState>,
@@ -1146,7 +1216,7 @@ async fn search(
     if params::blank(query) && !filter.any() {
         return Ok(Json(json!({
             "query": query, "pages": [], "tasks": [], "projects": [], "routines": [],
-            "events": [], "records": [],
+            "events": [], "records": [], "messages": [],
         })));
     }
     let ws = Ws::of(&ctx);
@@ -1306,6 +1376,10 @@ async fn search(
         )
         .await?;
     }
+    let mut found_messages = Vec::new();
+    if ctx.session.app() && !params::blank(query) && filter.wants("messages", false, false) {
+        found_messages = matching_messages(&mut conn, &ws, query, filter.days).await?;
+    }
     Ok(Json(json!({
         "query": query,
         "pages": pages,
@@ -1314,6 +1388,7 @@ async fn search(
         "routines": found_routines,
         "events": found_events,
         "records": found_records,
+        "messages": found_messages,
     })))
 }
 
