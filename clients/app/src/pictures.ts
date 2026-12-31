@@ -20,8 +20,10 @@ const MOST_BYTES = 3 * 1024 * 1024;
 
 const isPicture = (type: string, name: string) => kindOf(type, name) === "photo" || /^tiff?$/.test(fileExtension(name) ?? "");
 
-// The ids of the pictures that `words` link, in their order.
-export async function pictureIds(store: Files, words: string): Promise<string[]> {
+// The ids of the pictures that `words` link, in their order. `words` are the
+// links the app wrote for the files sent with a message, never text of a note
+// or text that was typed or pasted, which could name any file.
+export async function pictureIds(store: Store, words: string): Promise<string[]> {
   const { attachments } = store;
   if (!attachments.loaded) await attachments.load();
   const ids = noteWikilinks(words).flatMap(({ title }) => {
