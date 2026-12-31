@@ -29,6 +29,7 @@ fn stored(ws: &Workspace) -> Result<Value, String> {
              'events', (SELECT jsonb_agg(to_jsonb(e) - 'updated_at' ORDER BY id) FROM calendar_events e WHERE account_id = $1), \
              'taggings', (SELECT jsonb_agg(to_jsonb(g) ORDER BY id) FROM taggings g WHERE account_id = $1), \
              'focus', (SELECT jsonb_agg(to_jsonb(f) ORDER BY id) FROM focus_sessions f WHERE account_id = $1), \
+             'follow_ups', (SELECT jsonb_agg(to_jsonb(f) ORDER BY id) FROM follow_ups f WHERE account_id = $1), \
              'ink', (SELECT jsonb_agg(to_jsonb(i) ORDER BY id) FROM ink i WHERE account_id = $1))",
         )
         .bind(ws.account_id),
@@ -105,6 +106,15 @@ fn task_whole(env: &Env) -> Outcome {
         let ids = [&id, &block].map(|id| Uuid::parse_str(id).expect("an id"));
         env.exec(sqlx::query(sql).bind(ids[0]).bind(ids[1]))?;
     }
+    env.exec(
+        sqlx::query(
+            "INSERT INTO follow_ups (account_id, user_id, task_id, person_ref, text, created_at) \
+             VALUES ($1, $2, $3::uuid, 'people/1', 'Any news on the beans?', now())",
+        )
+        .bind(ws.account_id)
+        .bind(ws.user_id)
+        .bind(id.clone()),
+    )?;
     let before = stored(&ws)?;
     ws.delete(&format!("/tasks/{id}"))?.status(204)?;
     let line = ws.get("/activity")?;

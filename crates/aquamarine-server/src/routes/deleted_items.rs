@@ -74,6 +74,8 @@ pub(crate) async fn keep(
              WHERE taggable_type = 'Task' AND taggable_id = ANY($1) \
              OR taggable_type = 'CalendarEvent' AND taggable_id = ANY($2)), \
            'ink', (SELECT jsonb_agg(to_jsonb(i)) FROM ink i WHERE {ink}), \
+           'follow_ups', (SELECT jsonb_agg(to_jsonb(f)) FROM follow_ups f \
+             WHERE f.task_id = ANY($1)), \
            'focus', (SELECT jsonb_agg(jsonb_build_object('id', id, 'task', task_id)) \
              FROM focus_sessions WHERE task_id = ANY($1)), \
            'spawned', (SELECT jsonb_agg(jsonb_build_object('id', id, 'task', spawned_from_id)) \
@@ -437,8 +439,14 @@ async fn restore_attached(
     taggings.retain(|g| uuid(&g["tag_id"]).is_some_and(|tag| tags.contains(&tag)));
     insert(conn, account, "taggings", taggings).await?;
     let mut ink = rows(kept, "ink");
+    let mut follow_ups = rows(kept, "follow_ups");
     let people = format!("{ASSIGNABLE} AND u.id = ANY($2)");
-    let people = found(conn, account, &people, ids(&ink, "user_id")).await?;
+    let mut named = ids(&ink, "user_id");
+    named.extend(ids(&follow_ups, "user_id"));
+    let people = found(conn, account, &people, named).await?;
+    // Each is one member's own, and goes with them.
+    follow_ups.retain(|f| uuid(&f["user_id"]).is_some_and(|user| people.contains(&user)));
+    insert(conn, account, "follow_ups", follow_ups).await?;
     clear_gone(&mut ink, "user_id", &people);
     let (tasks, events): (Vec<Value>, Vec<Value>) =
         ink.into_iter().partition(|i| i["target_kind"] == "task");
