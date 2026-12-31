@@ -1,7 +1,7 @@
 //! The tokens a run's model calls reported, and what they count toward the
 //! monthly token limit.
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::providers::Stored as Provider;
@@ -15,6 +15,26 @@ pub(crate) const COUNTED_TOKENS: &str = "COALESCE((usage ->> 'counted_tokens')::
 /// Whether a model call of any of the `ai_runs` summed over came back without
 /// token counts, so that their sum is too low.
 pub(crate) const ANY_UNREPORTED: &str = "COALESCE(bool_or(usage ? 'unreported'), false)";
+
+/// The tokens of `run` and of `first`, the run it continues, as one run's; none
+/// when neither reached a model.
+pub(super) async fn of_both(
+    conn: &mut PgConnection,
+    run: Uuid,
+    first: &Value,
+) -> Result<Option<Value>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT jsonb_object_agg(key, CASE WHEN jsonb_typeof(value) = 'number' \
+           THEN to_jsonb(total) ELSE value END) FROM (SELECT DISTINCT ON (u.key) u.key, u.value, \
+           sum(CASE WHEN jsonb_typeof(u.value) = 'number' THEN u.value::text::numeric END) \
+             OVER (PARTITION BY u.key) AS total \
+           FROM ai_runs r, jsonb_each(r.usage) u WHERE r.id::text IN ($1, $2)) both_runs",
+    )
+    .bind(run.to_string())
+    .bind(first.as_str())
+    .fetch_one(conn)
+    .await
+}
 
 /// One answer's tokens. `input` leaves out what was read from the provider's
 /// cache or written to it.
