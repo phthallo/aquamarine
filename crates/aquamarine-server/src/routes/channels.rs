@@ -1070,7 +1070,7 @@ pub(crate) async fn read(
 }
 
 /// The channels that are on, of projects that are not merged into others.
-fn shown() -> String {
+pub(super) fn shown() -> String {
     format!(
         "c.enabled AND (c.project_id IS NULL OR EXISTS (SELECT 1 FROM projects \
          WHERE projects.id = c.project_id AND {PROJECT_SHOWN}))"

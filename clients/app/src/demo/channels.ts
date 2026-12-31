@@ -4,7 +4,8 @@
 import type { Answer, Author, Brief, Finished, Message, Question, TaskChange } from "../channels";
 import type { Claim, Given } from "../claims";
 import { isClosed } from "../task_status";
-import type { Project, Task } from "../types";
+import { snippetOf } from "../ui/snippet";
+import type { FoundMessage, Page, Project, Task } from "../types";
 
 type Kept = Omit<Message, "replies" | "last_reply_at" | "task" | "question"> & { request_id?: string; asked?: Asked };
 // What the server keeps of a question. `due`: the task's when it was asked.
@@ -16,7 +17,7 @@ type Taken = Omit<Claim, "report">;
 // Finished work that waits for the member, with the task as it was and what the
 // member did with it. `sent`: the message that sent it back.
 type Work = Omit<Finished, "title"> & { due: string | null; done?: boolean; sent?: string | undefined };
-interface State { tasks: Task[]; projects: Project[]; channels: Record<string, DemoChannel>; claims: Taken[]; given?: Given[]; work?: Work[]; lead?: string | null }
+interface State { pages: Page[]; tasks: Task[]; projects: Project[]; channels: Record<string, DemoChannel>; claims: Taken[]; given?: Given[]; work?: Work[]; lead?: string | null }
 
 const YOU = "demo-user";
 const MARA: Author = { kind: "member", name: "Mara", user_id: "demo-mara" };
@@ -92,6 +93,14 @@ export function seedChannels(state: State, task: (fields: Partial<Task> & { titl
     checker: GEMINI.name, why: "passed", wrong: null, recommend: null, by_member: false, due: null
   }];
   state.claims = [took(leads, GEMINI, 20), took(map, CLAUDE, 18), took(badges, CODEX, 16), took(form, CLAUDE, 56), took(mail, CODEX, 25), took(sponsors, GEMINI, 38)];
+}
+
+// The messages that `GET /search` finds, the newest first.
+export function foundMessages(s: State, query: string): FoundMessage[] {
+  return Object.entries(s.channels).filter(([, c]) => c.on).flatMap(([key, c]) => c.messages.filter((m) => m.text.toLowerCase().includes(query)).map((m) => ({
+    id: m.id, number: m.number, thread: m.thread ?? m.id, channel: key, channel_name: s.projects.find((p) => p.id === key)?.name ?? "General", author: { kind: m.author.kind, name: m.author.name }, at: m.at,
+    snippet: snippetOf({ body: m.text }, query)
+  }))).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
 // What of it `GET /needs` lists.

@@ -45,6 +45,10 @@ pub const CASES: &[Case] = &[
     case("channels/no-wider-agent-gets-a-task", none_wider),
     case("channels/only-the-member-approves-a-plan", member_approves),
     case("channels/a-reply-to-a-plan-is-no-approval", plan_refused),
+    case(
+        "channels/a-search-finds-only-what-may-be-read",
+        found_by_member,
+    ),
     case("channels/a-choice-and-a-call-at-once", choice_at_once),
     case(
         "channels/an-orchestrator-and-a-changed-task",
@@ -1363,6 +1367,47 @@ fn plan_refused(env: &Env) -> Outcome {
         }
     }
     Ok(())
+}
+
+/// The member's search finds messages in channels that are on, and a token's none.
+fn found_by_member(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let doer = app(env, ws.identity_id, "Doer")?;
+    let post = json!({ "channel": garden, "text": "The bakery needs the dietary list" });
+    let said = tool(&ws, &doer, "channel_post", post)?;
+    let found = |token: &str| {
+        let account = ws.account();
+        let none = aquamarine_contract::Body::None;
+        env.call(
+            "GET",
+            "/search?q=dietary+bakery",
+            Some(token),
+            Some(&account),
+            none,
+        )
+    };
+    let mine = found(&ws.token)?;
+    mine.same("/messages/0/id", said["id"].clone())?;
+    mine.same("/messages/0/thread", said["id"].clone())?;
+    mine.same("/messages/0/author/name", json!("Doer"))?;
+    found(&doer)?.same("/messages", json!([]))?;
+    let switch = |on: bool| {
+        ws.put(&format!("/channels/{garden}"), json!({ "on": on }))?
+            .ok()
+    };
+    switch(false)?;
+    found(&ws.token)?.same("/messages", json!([]))?;
+    switch(true)?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_installs (account_id, extension_id, name, version, \
+             declaration, encrypted_collections, created_at, updated_at) \
+             VALUES ($1, 'aquamarine', 'Aquamarine', '1', '{}', '{\"pages\": 1}', now(), now())",
+        )
+        .bind(ws.account_id),
+    )?;
+    found(&ws.token)?.same("/messages", json!([])).map(|_| ())
 }
 
 /// Only the member whose agents they are has a plan's step and finished work in

@@ -8,7 +8,7 @@ import type { CalendarEvent, Task } from "../types";
 import { dayOf } from "../zone";
 import { todayOf } from "../needs";
 import type { Nav } from "./shell";
-import { openEvent, openFoundRecord } from "./open_reference";
+import { openEvent, openFoundRecord, openMessage } from "./open_reference";
 import { recentOpened } from "../recent";
 import { isClosed, isWontDo } from "../task_status";
 import { useStore } from "../solid";
@@ -50,7 +50,7 @@ export interface PaletteItem extends Command {
 }
 
 // The kinds that name a record; every other kind is an action.
-const RECORD_KINDS = new Set(["Note", "Task", "Done", "Event", "Project", "Routine", "Saved", "Record"]);
+const RECORD_KINDS = new Set(["Note", "Task", "Done", "Event", "Project", "Routine", "Saved", "Record", "Message"]);
 const isRecord = (item: PaletteItem) => RECORD_KINDS.has(item.kind);
 
 // A day as a task row writes it, or the time when it is today.
@@ -221,6 +221,10 @@ export function paletteSearch(props: SearchProps) {
           ...r.records.map((rec) => ({
             label: rec.title, kind: rec.note ? "Saved" : "Record", glyph: rec.note ? BookOpen : Shapes, run: () => openFoundRecord(s, props.nav, rec),
             line: rec.note && line(rec.title, rec.note), of: rec.note && { "data-ref": `page:${rec.note.id}` }
+          })),
+          ...(r.messages ?? []).map((m) => ({
+            label: `${m.author.name} in ${m.channel_name}`, kind: "Message", detail: () => dayOrTime(s, m.at), glyph: MessageSquare, run: () => openMessage(props.nav, m),
+            line: () => ({ text: m.snippet, query: words }), of: { "data-ref": `message:${m.id}` }
           }))
         ];
       } catch {
