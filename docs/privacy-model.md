@@ -401,7 +401,7 @@ when listening stops. The web view gets only the words. Only the app's own pages
 in the main window and the launcher can start it, never an extension's frame,
 and only one of them listens at a time. While the microphone is on, the box says
 "Starting" or "Listening". It goes off when the box or its window loses the
-focus, closes or is hidden, when the page reloads, when the app or the screen
+focus, closes or is hidden, when the page reloads or crashes, when the app or the screen
 locks and when the computer sleeps. The app's process checks the window, the
 screen lock and sleep itself. Before the first use the person downloads the speech
 model from the releases of Aquamarine's repository on GitHub, which sees the
