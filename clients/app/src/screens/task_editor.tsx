@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, lazy, onCleanup, For, Show, Suspense } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, lazy, onCleanup, For, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -94,7 +94,7 @@ export async function taskEditor(store: Store, { id = null, patch = {}, parseTit
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
         <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onOpenAutoFocus={(e: Event) => focusOnOpen(e, id ? null : "#task-title")}>
-          <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
+          <Show when={!id || store.tasks.has(store.serverId(id))} fallback={<p class="muted">This task was deleted.</p>}>
             <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} unsaved={(check) => { unsaved = check; }} />
           </Show>
         </DialogContent>
@@ -108,7 +108,9 @@ export async function taskEditor(store: Store, { id = null, patch = {}, parseTit
 // without the parsed fragments.
 function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: ((kind: "task", id: string) => void) | undefined; signal?: AbortSignal | undefined; onClose: (result: true | null) => void; unsaved: (check: () => boolean) => void }) {
   const store = useStore(props.store);
-  const id = props.id;
+  let id = props.id;
+  // A task made on this device takes its server id while the sheet is open.
+  createComputed(() => { if (id) id = store().serverId(id); });
   const existing = id ? props.store.tasks.get(id) : undefined;
   const isSubtask = !!existing?.parent_id;
   const task: Partial<Task> = existing || { title: "", tags: [], priority: 0, ...props.patch };
