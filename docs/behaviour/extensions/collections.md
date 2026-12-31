@@ -103,7 +103,7 @@ A member or an agent can also make a collection with no extension behind it (`ow
   - **Moving** says the new place, as in "Moved “Back by” to 2 of 4", and the focus stays on the field's button. After "Remove" it is on the next field's.
   - **Another type** converts the values that fit. For the others the row says "2 of 3 values don't fit and go in 30 days", with Undo, until the app is reloaded. Choosing the earlier type again within the 30 days brings them back as well. In an encrypted collection this device counts and converts them; without the key the row says why it can't.
   - **"New field"** at the end takes a name, then a type. With 30 fields it reads "Lent books has 30 fields already".
-  - **"Removed fields"**, closed and only there when there are some, has each with "Goes in 12 days" and "Put back", which brings it back in its place with its values.
+  - **"Removed fields"**, closed and only there when there are some, has each with "Goes in 12 days" and "Put back", which brings it back in its place with its values. Turning on end-to-end encryption for the collection deletes them at once, which its confirm says.
   - While the server can't be reached only a name can be typed, and it isn't saved until the box is left again.
 - **Delete** under the collection's "⋯" is there for who made it, an admin and the owner, and off while the server can't be reached. It asks "Delete “Lent books”?" with the number of its records. Undo puts back the collection with them.
 - **Deleting a record** has Undo, which brings it back with its tags and with what it kept of removed fields.

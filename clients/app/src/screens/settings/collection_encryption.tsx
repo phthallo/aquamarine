@@ -31,7 +31,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
 
   async function encrypt(state: ExtensionState, collection: string) {
     const ok = await confirm(`Encrypt ${collectionName(state.manifest.name, state.id, collection)} end to end?`, {
-      body: `Records are encrypted on this device. The server can no longer search them or check them against the schema, and MCP clients need a token that carries the key. Every member's account key gets the key, and devices you approved under Account key can open the records. ${FALLBACK_NOTICE}`,
+      body: `Records are encrypted on this device. The server can no longer search them or check them against the schema, and MCP clients need a token that carries the key. Every member's account key gets the key, and devices you approved under Account key can open the records. ${isOwn(state.id) ? "The values of removed fields are deleted now, not after 30 days. " : ""}${FALLBACK_NOTICE}`,
       action: "Encrypt"
     });
     if (ok) await move(state, collection);
