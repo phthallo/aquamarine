@@ -162,8 +162,9 @@ struct AiRun {
 }
 
 impl AiRun {
-    /// A search-first run whose blocks the server keeps. A device that
-    /// drives the run keeps none, so where its answer came from is unknown.
+    /// A search-first run whose blocks the server keeps. A run that a device
+    /// drives keeps only the records it listed, so an answer without any may
+    /// still be from them.
     fn searched_first(&self) -> bool {
         self.context.as_object().is_some_and(|context| {
             super::agent::searches_first(context)
