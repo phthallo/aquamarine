@@ -78,8 +78,10 @@
   :root .allday-list .block.task .open::before { left: 32px; }
   :root .week .block.task .check-btn { pointer-events: none; }
   :root .week .block.task .check-btn::before { content: none; }
-  /* 79px inside the padding is a block 88px wide. One that the next block
-     cuts short has no 44px for the tick. */
+  /* One that the next block cuts short has no 44px for the tick, and can be
+     lower than the circle. */
+  :root .col .block.task.short .check-btn { display: none; }
+  /* 79px inside the padding is a block 88px wide. */
   @container (min-width: 79px) {
     :root .col .block.task:not(.short) .check-btn { width: 44px; height: 44px; margin: -2px -4px 0 -3px; border-width: 0; border-radius: 0; background: none; pointer-events: auto; }
     :root .col .block.task:not(.short) .check-btn svg { box-sizing: border-box; width: 20px; height: 20px; padding: 2px; border: 1.5px solid; border-color: inherit; border-radius: 50%; background: var(--bg); }
