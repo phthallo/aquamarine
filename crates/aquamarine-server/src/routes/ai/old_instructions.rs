@@ -10,6 +10,7 @@
 //! is an `ai_actions` row of the workspace whose note it cites.
 use std::collections::{BTreeMap, HashMap};
 
+use aquamarine_core::markdown::line::plain_line;
 use aquamarine_core::memory;
 use aquamarine_core::note_write::headings;
 use axum::http::StatusCode;
@@ -75,6 +76,16 @@ fn micros(at: NaiveDateTime) -> i64 {
 pub(super) fn said(line: &str) -> Option<String> {
     let line = memory::texts(line.trim()).pop()?;
     Some(line.said)
+}
+
+/// The title of the question about `line`, in full: its card asks about the
+/// whole line.
+pub(super) fn summary(line: &str) -> String {
+    let said = said(line).unwrap_or_else(|| line.to_string());
+    let said: Vec<&str> = said.split_whitespace().collect();
+    // `said` took the list mark off.
+    let said = plain_line(&format!("# {}", said.join(" ")));
+    format!("Remove “{said}” from your instructions")
 }
 
 /// The key of a line that says `said`, the same in any case and spacing.

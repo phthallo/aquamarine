@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use aquamarine_core::agent::Call;
 use aquamarine_core::labels::{self, Kind, Labels, Rule, SendRules, Setting, Sink, Verdict};
+use aquamarine_core::markdown::line::plain_line;
 use aquamarine_core::messages::AfterRead;
 use aquamarine_core::untrusted;
 
@@ -2839,7 +2840,7 @@ pub(super) async fn summary(
             if sealed_note {
                 format!("Add entries to {note}")
             } else {
-                format!("Add entries to {note}: {}", quoted(&arg("section")))
+                format!("Add entries to {note}: {}", quoted_heading(&arg("section")))
             }
         }
         "notes_add_card" => {
@@ -2858,7 +2859,7 @@ pub(super) async fn summary(
         "notes_replace_section" => format!(
             "Edit {}: rewrite {}",
             page(conn, account, &arg("id")).await?,
-            quoted(&arg("heading"))
+            quoted_heading(&arg("heading"))
         ),
         "notes_replace_line" if has("link") => format!(
             "Link a line of {} to {}",
@@ -2867,18 +2868,11 @@ pub(super) async fn summary(
         ),
         "notes_replace_line" if has(super::line_changes::REMOVE) => format!(
             "Remove {} from {}",
-            quoted(&arg("line")),
+            quoted_line(&arg("line")),
             page(conn, account, &arg("id")).await?
         ),
         super::old_instructions::TOOL => {
-            let line = arg("line");
-            let said = super::old_instructions::said(&line).unwrap_or(line);
-            // In full: its card asks about the whole line.
-            let said: Vec<&str> = said.split_whitespace().collect();
-            return Ok(format!(
-                "Remove “{}” from your instructions",
-                said.join(" ")
-            ));
+            return Ok(super::old_instructions::summary(&arg("line")));
         }
         super::fact_doubts::TOOL => return Ok(super::fact_doubts::summary(&arg("line"))),
         super::fact_tidy::MERGE => return Ok(super::fact_tidy::summary(true, args)),
@@ -2886,12 +2880,12 @@ pub(super) async fn summary(
         "notes_replace_line" => format!(
             "Edit {}: {}",
             page(conn, account, &arg("id")).await?,
-            quoted(&arg("text"))
+            quoted_line(&arg("text"))
         ),
         workspace::in_place::INSERT_AFTER => format!(
             "Add to {}: {}",
             page(conn, account, &arg("id")).await?,
-            quoted(arg("text").lines().next().unwrap_or_default())
+            quoted_line(arg("text").lines().next().unwrap_or_default())
         ),
         "notes_move" => {
             let to = if has("parent_id") {
@@ -3099,6 +3093,22 @@ pub(super) fn quoted(text: &str) -> String {
         cut
     };
     format!("“{shown}”")
+}
+
+/// `quoted` for words of a note, as the note shows them.
+pub(super) fn quoted_line(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(plain_line).collect();
+    quoted(&lines.join(" "))
+}
+
+/// `quoted_line` for a heading, which can come without its marks and then
+/// start with a number of its own ("1. Budget").
+pub(super) fn quoted_heading(text: &str) -> String {
+    let text = text.trim();
+    match text.trim_start_matches('#') {
+        rest if rest != text && rest.starts_with(char::is_whitespace) => quoted_line(text),
+        _ => quoted_line(&format!("# {text}")),
+    }
 }
 
 /// `text` with its first letter in upper case and the rest as it was.

@@ -21,6 +21,7 @@ pub mod drawing;
 pub mod highlight;
 mod html;
 mod images;
+pub mod line;
 pub mod live_list;
 mod note_links;
 pub mod publish;

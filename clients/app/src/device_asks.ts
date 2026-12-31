@@ -4,6 +4,7 @@
 // its own copy of the note, asks the member's model, and sends each change
 // sealed, to wait in the note's margin. The rules are the server's own,
 // built as WebAssembly.
+import { quotedLine } from "./ai_session";
 import { ApiError } from "./api";
 import { driveDeviceRun } from "./device_loop";
 import { nowLine } from "./device_time";
@@ -37,7 +38,7 @@ export async function askOnDevice(store: Store, agentId: string, note: AskedNote
     said(() => ask_changed(note.body, lines, name, arg(key), arg("text")));
     const says = {
       arguments: { [key]: arg(key), text: arg("text"), ...(arg("reason") && { reason: arg("reason") }), ...(arg("link") && { link: arg("link") }) },
-      summary: `${key === "after" ? "Add to" : "Edit"} ${quoted(note.title || "Untitled")}: ${quoted(arg("text"))}`
+      summary: `${key === "after" ? "Add to" : "Edit"} ${quoted(note.title || "Untitled")}: ${quotedLine(arg("text").trim().split("\n")[0]!)}`
     };
     const send = async () => {
       const id = crypto.randomUUID();

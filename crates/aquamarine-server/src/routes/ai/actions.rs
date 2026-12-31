@@ -18,6 +18,7 @@ use sqlx::postgres::PgQueryResult;
 use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
+use super::change_titles::with_plain_lines;
 use super::executor::{self, Failure};
 use super::moved_dates::{self, SHOWN};
 use super::sealed_changes;
@@ -280,7 +281,7 @@ impl Action {
         let mut out = json!({
             "id": self.id.to_string(),
             "tool": self.tool,
-            "summary": self.summary,
+            "summary": with_plain_lines(&self.tool, &self.summary, &self.arguments),
             "arguments": self.arguments,
             "status": self.status.as_str(),
             "error": self.error,
