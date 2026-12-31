@@ -343,7 +343,7 @@ async fn ensure_watch(pool: &PgPool, connection: &Connection, calendar: &str) ->
     }
     let channel_id = Uuid::new_v4().to_string();
     let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes)
+    getrandom::fill(&mut bytes)
         .map_err(|_| Error::Provider("No randomness for the channel token.".into()))?;
     let token = crate::auth::hex(&bytes);
     let address = format!("{origin}/integrations/google_calendar/notifications");

@@ -83,7 +83,7 @@ impl RelyingParty {
 /// `encoder.encode(SecureRandom.random_bytes(32))`.
 pub fn new_challenge() -> Result<String, getrandom::Error> {
     let mut bytes = [0u8; CHALLENGE_LEN];
-    getrandom::getrandom(&mut bytes)?;
+    getrandom::fill(&mut bytes)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 

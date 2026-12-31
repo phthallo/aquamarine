@@ -177,7 +177,7 @@ pub(crate) async fn enqueue_now(pool: &PgPool, job: Job) -> Result<(), sqlx::Err
 pub(crate) fn retry_delay(executions: u32) -> Duration {
     let base = f64::from(executions.saturating_pow(4));
     let mut byte = [0u8; 1];
-    let fraction = match getrandom::getrandom(&mut byte) {
+    let fraction = match getrandom::fill(&mut byte) {
         Ok(()) => f64::from(byte[0]) / 255.0,
         Err(_) => 0.0,
     };

@@ -78,7 +78,7 @@ impl Device {
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(error)?;
         listener.set_nonblocking(true).map_err(error)?;
         let mut auth = [0u8; 16];
-        getrandom::getrandom(&mut auth).map_err(|e| e.to_string())?;
+        getrandom::fill(&mut auth).map_err(|e| e.to_string())?;
         let device = Self {
             key: SecretKey::generate(),
             auth,

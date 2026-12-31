@@ -303,7 +303,7 @@ pub(crate) async fn deliver(pool: &PgPool, args: &Value) -> Result<(), Failure> 
         .and_then(|bytes| device_key(&bytes))
         .ok_or_else(unreadable)?;
     let mut salt = [0u8; 16];
-    getrandom::getrandom(&mut salt).map_err(|_| Failure::Retry("no system randomness".into()))?;
+    getrandom::fill(&mut salt).map_err(|_| Failure::Retry("no system randomness".into()))?;
     let body = encrypt(
         payload.to_string().as_bytes(),
         &device,

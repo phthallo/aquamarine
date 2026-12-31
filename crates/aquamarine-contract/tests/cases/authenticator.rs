@@ -60,8 +60,8 @@ impl Authenticator {
     pub fn new(sign_count: u32) -> Result<Self, String> {
         let mut secret = [0u8; 32];
         let mut id = vec![0u8; 16];
-        getrandom::getrandom(&mut secret).map_err(|e| e.to_string())?;
-        getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
+        getrandom::fill(&mut secret).map_err(|e| e.to_string())?;
+        getrandom::fill(&mut id).map_err(|e| e.to_string())?;
         let key = SigningKey::from_slice(&secret).map_err(|e| e.to_string())?;
         Ok(Self {
             key,
