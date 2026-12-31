@@ -33,6 +33,8 @@ export interface Receipt {
   saves?: number;
   items: ReceiptItem[];
   actions: AiAction[];
+  // The deleted tasks and events it can bring back, each with what went with it.
+  restore?: ReceiptItem[];
 }
 
 export interface ActivityPage { receipts: Receipt[]; next: string | null }
@@ -83,6 +85,13 @@ export function noun(item: Pick<ReceiptItem, "record_type" | "collection">, plur
   return (NOUNS[item.record_type] ?? ["record", "records"])[plural ? 1 : 0];
 }
 
+// The one record a receipt is about. A deleted task stands for its subtasks.
+export function single(r: Receipt): ReceiptItem | null {
+  if (r.actions.length) return null;
+  if (r.restore?.length === 1) return r.restore[0];
+  return r.items.length === 1 && r.count === 1 ? r.items[0] : null;
+}
+
 // What the receipt did, before the record's name: "Added task", or for
 // several records "Added 3 tasks, updated 1 note". `named` is false when
 // the line names no single record.
@@ -93,8 +102,8 @@ export function verbLine(r: Receipt): { text: string; named: boolean } {
     return { text: text.replace(/^Added line$/, "Added a line to").replace(/ line$/, " a line in"), named: true };
   }
   if (r.actions.length) return { text: kindSummary(r.actions, true, ", "), named: false };
-  if (r.items.length === 1 && r.count === 1) {
-    const item = r.items[0];
+  const item = single(r);
+  if (item) {
     return { text: `${upper(PAST[item.action])} ${noun(item)}`, named: true };
   }
   const kinds = new Map<string, { item: ReceiptItem; n: number }>();
@@ -113,8 +122,8 @@ export function verbLine(r: Receipt): { text: string; named: boolean } {
 // resolves a sealed or extension record on this device.
 export function named(r: Receipt, title: (item: ReceiptItem) => string | null): string | null {
   if (r.actions.length === 1) return itemLabel(r.actions[0]);
-  if (r.items.length !== 1 || r.count !== 1) return null;
-  const item = r.items[0];
+  const item = single(r);
+  if (!item) return null;
   const found = title(item) ?? item.title;
   if (found) return found;
   if (item.sealed) return `an encrypted ${noun(item)}`;
@@ -176,8 +185,9 @@ export function sourceLine(r: Receipt): string {
   return parts.join(", ");
 }
 
-// "undone", "failed" or "some failed"; "" where the changes stand.
+// "undone", also of a delete just taken back, "failed" or "some failed"; "" where the changes stand.
 export function statusWords(r: Receipt): string {
+  if (r.restore?.every((i) => i.present)) return "undone";
   const statuses = new Set(r.actions.map((a) => a.status));
   // A sent notification stays sent when the rest of its run is undone.
   const kept = r.actions.some((a) => a.status !== "undone" && !isSentNotification(a));
@@ -186,17 +196,19 @@ export function statusWords(r: Receipt): string {
 }
 
 // What Undo does for a receipt, when it can work: the AI's own undo while
-// it is kept, or deleting records the person added that are still there.
-export type UndoPlan = { kind: "actions"; actions: AiAction[] } | { kind: "delete"; items: ReceiptItem[] } | null;
+// it is kept, bringing back what was deleted, or deleting records the person
+// added that are still there.
+export type UndoPlan = { kind: "actions"; actions: AiAction[] } | { kind: "restore"; items: ReceiptItem[] } | { kind: "delete"; items: ReceiptItem[] } | null;
 
 const DELETABLE = new Set(["Task", "Project", "Routine"]);
 
 export function undoPlan(r: Receipt): UndoPlan {
   if (r.actions.length) {
     const actions = r.actions.filter((a) => a.status === "applied" && a.undoable);
-    return actions.length ? { kind: "actions", actions } : null;
+    if (actions.length) return { kind: "actions", actions };
   }
-  if (r.writer.kind !== "you" || r.count !== r.items.length) return null;
+  if (r.restore?.some((i) => !i.present)) return { kind: "restore", items: r.restore };
+  if (r.actions.length || r.writer.kind !== "you" || r.count !== r.items.length) return null;
   const all = r.items.every((i) => i.action === "created" && i.present && DELETABLE.has(i.record_type));
   return all && r.items.length ? { kind: "delete", items: r.items } : null;
 }

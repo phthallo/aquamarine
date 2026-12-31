@@ -75,7 +75,7 @@ Saving an event that already repeated asks "Save repeating event" first, see "Re
 
 If the calendar's text is encrypted and this device cannot seal it, the sheet shows the reason as soon as it opens, with an "Open settings" link to the encryption settings. Save then stays on the sheet and shows the same reason after "Not saved.".
 
-**Delete** has no confirmation for an ordinary event. It removes the block at once, queues `event.delete` and shows "Deleted <title>" with Undo. Undo makes the event again with the same fields under a new id. An event this device cannot read (encrypted, no key) or an extension's event asks "Delete “<title>”?" first and has no Undo. So does a Google event, with "Delete “<title>” here and in Google Calendar?". If Google refuses the deletion, the event stays in Google and nothing here says so. A repeating event asks which events to delete, see "Repeating events".
+**Delete** has no confirmation for an ordinary event. It removes the block at once, queues `event.delete` and shows "Deleted <title>" with Undo. Undo makes the event again with the same fields under a new id. An event this device cannot read (encrypted, no key) or an extension's event asks "Delete “<title>”?" first and has no Undo. So does a Google event, with "Delete “<title>” here and in Google Calendar?". If Google refuses the deletion, the event stays in Google and nothing here says so. Any deleted event but a Google one can be brought back from [Activity](../shell/activity.md) for 30 days, under its old id. A repeating event asks which events to delete, see "Repeating events".
 
 In an encrypted calendar the title, location and notes are sealed before sending ([locked records](../encryption/locked-records.md)).
 

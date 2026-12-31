@@ -25,6 +25,7 @@ mod channels;
 mod collections;
 mod context;
 mod corrections;
+mod deleted_items;
 mod device;
 mod device_records;
 mod diagnostics;
@@ -196,6 +197,7 @@ pub fn all() -> Vec<Case> {
         existing_records::CASES,
         repeated_creates::CASES,
         identity::CASES,
+        deleted_items::CASES,
         audience_agents::CASES,
         search_first::CASES,
         slack::CASES,

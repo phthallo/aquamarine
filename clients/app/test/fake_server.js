@@ -1666,6 +1666,7 @@ export function fakeServer(options = {}) {
       }
       return json({ date: from, from, to, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced, realistic });
     }
+    if (/^\/(tasks|calendar_events)\/[^/]+\/restore$/.test(path)) return new Response(null, { status: 204 });
     const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|wont_do|reopen|pause|resume|unschedule)$/);
     if (taskAction) {
       const task = state.tasks.find((t) => t.id === taskAction[1]);

@@ -115,6 +115,7 @@ pub(super) async fn context_now(
         full: asker.full,
         types: activity::readable(|scope| (asker.allows)(scope)),
         at_rest: crate::encryption::key()?,
+        app: false,
     };
     let missed = match since {
         Some(_) => activity::list(conn, &reader, &sent, MISSED).await?,

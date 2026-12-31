@@ -60,6 +60,18 @@ describe("Activity", () => {
     expect(el.textContent).not.toContain("Show more");
   });
 
+  it("brings a deleted task back on Undo and links its name again", async () => {
+    const gone = (id: string, title: string) => ({ record_type: "Task", record_id: id, action: "deleted" as const, fields: [], title, present: false });
+    const deleted: Receipt = { ...added, writer: { kind: "member", name: "Sam", extension_id: null }, count: 2, items: [gone("t3", "Look up the number"), gone("t2", "Call the vet")], restore: [gone("t2", "Call the vet")] };
+    const { rows, server } = await open([deleted]);
+    await vi.waitFor(() => expect(rows().map((r) => [words(r), buttons(r)])).toEqual([["Sam Deleted task Call the vet", ["Undo"]]]));
+    expect(rows()[0].querySelector("a")).toBeNull();
+    rows()[0].querySelector<HTMLButtonElement>(".uc-act button")!.click();
+    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual([]));
+    expect(rows()[0].querySelector("a")!.textContent).toBe("Call the vet");
+    expect(server.state.requests.filter((r: { method: string }) => r.method === "POST").map((r: { path: string }) => r.path)).toEqual(["/tasks/t2/restore"]);
+  });
+
   it("asks the server again for one writer or the words searched", async () => {
     const { rows, el, asked } = await open([added, aiRun, note(2)]);
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
