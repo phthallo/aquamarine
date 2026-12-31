@@ -158,7 +158,8 @@ pub(crate) async fn look(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         return Ok(());
     }
     let facts = gather(&mut conn, &member, now).await?;
-    let found = moments::find(&facts);
+    let mut found = moments::find(&facts);
+    drop_sad(&mut conn, &member, &mut found).await?;
     withdraw(&mut conn, &member, &found, now).await?;
     let asleep = preferences::get(&member.preferences, "background_paused") == json!(true);
     let away = member.away(now);
@@ -238,6 +239,32 @@ async fn first_today(
     Ok(mine.rows_affected() > 0)
 }
 
+/// Takes those out of `found` that wait with a card and that a note since made
+/// sad. The others are held against the notes before they are asked about.
+async fn drop_sad(
+    conn: &mut PgConnection,
+    member: &Member,
+    found: &mut Vec<Moment>,
+) -> Result<(), sqlx::Error> {
+    let waiting: Vec<String> = sqlx::query_scalar(
+        "SELECT key FROM asks WHERE account_id = $1 AND user_id = $2 AND card IS NOT NULL \
+         AND outcome IS NULL",
+    )
+    .bind(member.account)
+    .bind(member.user)
+    .fetch_all(&mut *conn)
+    .await?;
+    for key in waiting {
+        let at = found.iter().position(|m| m.key == key);
+        if let Some(at) = at
+            && sad(conn, member.account, &found[at].names).await?
+        {
+            found.remove(at);
+        }
+    }
+    Ok(())
+}
+
 /// Takes back the cards whose moment is gone, such as with a plan made since.
 /// Nobody decided on them, so that is no dismissal.
 async fn withdraw(
@@ -273,12 +300,19 @@ async fn sad(
     if names.is_empty() {
         return Ok(false);
     }
+    // Not every database lowers a letter such as É, so it looks for the longest
+    // part without one.
+    let cased = |c: char| !c.is_ascii() && (c.is_lowercase() || c.is_uppercase());
+    let parts: Vec<&str> = names
+        .iter()
+        .filter_map(|name| name.split(cased).max_by_key(|part| part.len()))
+        .collect();
     let mut rows = sqlx::query_scalar::<_, String>(
         "SELECT title || E'\\n' || body FROM pages WHERE account_id = $1 AND ciphertext IS NULL \
          AND EXISTS (SELECT 1 FROM unnest($2::text[]) n WHERE strpos(lower(title || E'\\n' || body), n) > 0)",
     )
     .bind(account)
-    .bind(names)
+    .bind(parts)
     .fetch(conn);
     while let Some(text) = rows.try_next().await? {
         if moments::names_any(&text, names) && moments::touchy(&text) {
