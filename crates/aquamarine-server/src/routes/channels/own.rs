@@ -438,8 +438,9 @@ async fn wake(pool: &PgPool, account: Uuid, agent: Uuid) -> Result<(), ApiError>
     }
     let led = led(&mut tx, account, &own).await?;
     let ids: Vec<Uuid> = led.iter().map(|(id, _)| *id).collect();
-    let said = said(&mut tx, account, &own, &ids).await?;
+    // Questions first: what the owner wrote before one of them is then found too.
     let mut asked = asked(&mut tx, &own, &ids).await?;
+    let said = said(&mut tx, account, &own, &ids).await?;
     // Questions count as heard with the messages before them.
     if said.len() >= usize::try_from(HEARD).unwrap_or(1) {
         asked.clear();
