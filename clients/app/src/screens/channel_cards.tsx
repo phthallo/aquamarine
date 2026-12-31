@@ -1,7 +1,7 @@
 // The card for a channel's plans that wait for the member's yes, and the one for
 // its finished work: one component in Needs you, in the chat and in a thread. All
 // that agents wrote in it is only ever text.
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { MAX_CHARS, type Channels, type Question } from "../channels";
@@ -14,15 +14,19 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import { MOVED_MS } from "../views/task_day";
 import { changeWords } from "./channel_question";
+import type { Go } from "./receipts";
 import "../styles/change-set.css";
 import "../styles/channel_cards.css";
+
+// Loads with the first work that has records.
+const Changed = lazy(() => import("./channel_records"));
 
 // What differs in Needs you, which has its own line for what was decided.
 export interface InNeeds { ref: (card: HTMLElement) => void; where: string; primary: boolean; done: (done: Done) => void }
 
 export const cardIds = (items: readonly Item[]) => items.map((i) => (i.plan ? questionKey(i.id) : `check:${i.id}`));
 
-interface Props { store: Store; channels: Channels; kind: Kind; channel: string; items: Item[]; inThread?: boolean; onThread?: ((id: string) => void) | undefined; need?: InNeeds; typing?: ((on: boolean) => void) | undefined }
+interface Props { store: Store; nav?: Go; channels: Channels; kind: Kind; channel: string; items: Item[]; inThread?: boolean; onThread?: ((id: string) => void) | undefined; need?: InNeeds; typing?: ((on: boolean) => void) | undefined }
 
 interface Row { item: Item; gone: boolean; late: boolean }
 
@@ -134,7 +138,7 @@ export function WaitingCard(props: Props) {
           <For each={ids()}>{(id) => {
             const row = createMemo((was: Row) => rows().find((r) => r.item.id === id) ?? was, untrack(rows).find((r) => r.item.id === id)!);
             const mark = markOf(untrack(row));
-            return <CardRow store={props.store} channels={props.channels} item={row().item} gone={row().gone} away={!!elsewhere()} many={many()} ticked={mark.ticked} refused={mark.refused[0]} replying={mark.replying} off={off()}
+            return <CardRow store={props.store} nav={props.nav} channels={props.channels} item={row().item} gone={row().gone} away={!!elsewhere()} many={many()} ticked={mark.ticked} refused={mark.refused[0]} replying={mark.replying} off={off()}
               open={props.inThread ? undefined : open(row().item)} anyway={() => press([row().item], true)} reply={(text) => decide([row().item], { text })} />;
           }}</For>
         </ul>
@@ -163,7 +167,7 @@ function checkLine({ work }: Item) {
 }
 
 function CardRow(props: {
-  store: Store; channels: Channels; item: Item; gone: boolean; away: boolean; many: boolean; ticked: ReturnType<typeof createSignal<boolean>>; refused: Accessor<NotSent | null>; replying: ReturnType<typeof createSignal<boolean>>;
+  store: Store; nav: Go | undefined; channels: Channels; item: Item; gone: boolean; away: boolean; many: boolean; ticked: ReturnType<typeof createSignal<boolean>>; refused: Accessor<NotSent | null>; replying: ReturnType<typeof createSignal<boolean>>;
   off: { disabled: boolean; title?: string }; open: (() => void) | undefined; anyway: () => void; reply: (text: string) => Promise<boolean>;
 }) {
   const store = useStore(props.store);
@@ -195,6 +199,7 @@ function CardRow(props: {
         </>}>{(work) => <>
           <p class="card-main" id={id} hidden={!props.many}>{title()}</p>
           <Show when={work().said}><Said text={work().said} /></Show>
+          <Show when={props.nav && work().records?.length}><Changed store={props.store} nav={props.nav!} records={work().records!} /></Show>
           <p class="card-check"><Show when={props.many && work().why !== "stopped"}><span>{props.item.agent} finished</span></Show><span>{checkLine(props.item)}</span><Show when={work().by_member}><span>Waits for your check</span></Show></p>
           <Show when={work().wrong}><p><Show when={work().why === "failed"}><b>Still wrong</b></Show>{work().wrong}</p></Show>
           <Show when={work().recommend}><p><b>{work().checker} recommends</b>{work().recommend}</p></Show>

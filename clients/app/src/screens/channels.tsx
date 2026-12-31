@@ -496,7 +496,7 @@ function Talk(props: { store: Store; nav: Nav; channels: Channels; channel: stri
     <Show when={places[kind]() === row}>
       <Show when={!props.thread && decks[kind].done[0]()}>{(done) => <DecidedInChannel store={props.store} done={done()} />}</Show>
       <Show when={waiting[kind]().length || typing() === kind}>
-        <WaitingCard store={props.store} channels={props.channels} kind={kind} channel={props.channel} items={waiting[kind]()} inThread={!!props.thread} typing={(on) => setTyping((was) => (on ? kind : was === kind ? null : was))} onThread={props.onThread && ((id) => props.onThread!(id))} />
+        <WaitingCard store={props.store} nav={props.nav} channels={props.channels} kind={kind} channel={props.channel} items={waiting[kind]()} inThread={!!props.thread} typing={(on) => setTyping((was) => (on ? kind : was === kind ? null : was))} onThread={props.onThread && ((id) => props.onThread!(id))} />
       </Show>
     </Show>
   );

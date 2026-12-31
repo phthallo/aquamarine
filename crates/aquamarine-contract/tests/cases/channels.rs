@@ -49,6 +49,7 @@ pub const CASES: &[Case] = &[
         "channels/a-search-finds-only-what-may-be-read",
         found_by_member,
     ),
+    case("channels/finished-work-has-its-own-records", own_records),
     case("channels/a-choice-and-a-call-at-once", choice_at_once),
     case(
         "channels/an-orchestrator-and-a-changed-task",
@@ -1408,6 +1409,43 @@ fn found_by_member(env: &Env) -> Outcome {
         .bind(ws.account_id),
     )?;
     found(&ws.token)?.same("/messages", json!([])).map(|_| ())
+}
+
+/// Finished work lists the records that its agent changed meanwhile, not those of
+/// the member or of another agent, nor one that is gone.
+fn own_records(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let led = led(&ws)?;
+    let make = |token: &str, title: &str| {
+        Ok::<_, String>(tool(&ws, token, "tasks_create", json!({ "title": title }))?["id"].clone())
+    };
+    tool(&ws, &led.lead, LEAD, led.give())?;
+    make(&led.doer, "Before")?;
+    let claim = tool(&ws, &led.doer, "tasks_claim", led.claim())?["claim"].clone();
+    let gloves = make(&led.doer, "Buy gloves")?;
+    let gone = make(&led.doer, "Gone")?;
+    make(&led.lead, "Another agent's")?;
+    ws.create("/tasks", json!({ "title": "The member's" }))?;
+    ws.delete(&format!("/tasks/{}", gone.as_str().ok_or("no task")?))?
+        .ok()?;
+    let finish = json!({ "action": "finish", "claim": claim, "session": "a" });
+    tool(&ws, &led.doer, "tasks_claim", finish)?;
+    make(&led.doer, "After")?;
+    tool(&ws, &led.lead, "tasks_claim", led.check(true))?;
+    let work = ws.get("/channels/checks")?;
+    let records = work.at("/0/records");
+    let ids: Vec<&Value> = records
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| &r["record_id"])
+        .collect();
+    if ids != [&gloves] {
+        return Err(format!("the work has {}", excerpt(records)));
+    }
+    ws.get("/needs")?
+        .same("/items/0/checks/0/records/0/title", json!("Buy gloves"))
+        .map(|_| ())
 }
 
 /// Only the member whose agents they are has a plan's step and finished work in

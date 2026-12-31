@@ -1300,7 +1300,7 @@ function OfChannel(props: { store: Store; nav: Nav; id: string }) {
   const [card, setCard] = createSignal<HTMLElement>();
   createPlace(CARD, card, () => cardIds(items()), () => setCardToShow(props.id));
   return (
-    <WaitingCard store={props.store} channels={channels} kind={first.plans ? "plans" : "check"} channel={first.channel} items={items()} onThread={(id) => props.nav.go(`channels/${first.channel}/thread/${id}`)} need={{
+    <WaitingCard store={props.store} nav={props.nav} channels={channels} kind={first.plans ? "plans" : "check"} channel={first.channel} items={items()} onThread={(id) => props.nav.go(`channels/${first.channel}/thread/${id}`)} need={{
       ref: (el) => { keyed(props.id)(el); setCard(el); },
       get where() { return first.channel === GENERAL ? "General" : store().projects.get(first.channel)?.name ?? "Channel"; },
       get primary() { return !needs.compact(); },

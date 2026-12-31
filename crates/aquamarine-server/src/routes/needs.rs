@@ -512,7 +512,11 @@ async fn index(
         false => HashMap::new(),
     };
     let mut finished = match has_finished {
-        true => checks::waiting(&mut conn, account, user, ctx.zone).await?,
+        true => {
+            // A token may not read all of these records.
+            let key = ctx.session.app().then_some(&state.at_rest);
+            checks::waiting(&mut conn, account, user, ctx.zone, key).await?
+        }
         false => HashMap::new(),
     };
     let mut items = Vec::new();

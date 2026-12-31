@@ -3,6 +3,7 @@
 // Kept while the workspace is open, so what was loaded can be read offline and
 // after leaving the screen.
 import { batch, createSignal, onCleanup, untrack, type Signal } from "solid-js";
+import type { ReceiptItem } from "./activity";
 import { ApiError } from "./api";
 import { underLock } from "./capture";
 import { change, refreshNeeds } from "./needs";
@@ -57,10 +58,11 @@ export const askedIn = (channels: Channels, channel: string) => channels.asked[0
   .filter((q) => q.state === "waiting" && q.channel === channel)
   .sort((a, b) => Number(b.blocked) - Number(a.blocked) || Date.parse(a.at) - Date.parse(b.at));
 // Work that waits for this member to close it. `said`: what `agent` wrote last. `why`
-// is "passed" or "failed" once `checker` looked, else why it didn't.
+// is "passed" or "failed" once `checker` looked, else why it didn't. `records`: what
+// the server knows that `agent` changed for it; an older one says nothing.
 export interface Finished {
   id: string; task_id: string; title: string; channel: string; at: string; version: number; agent: string; said: string;
-  agent_id?: string | null; checker: string | null; why: string | null; wrong: string | null; recommend: string | null; by_member: boolean;
+  agent_id?: string | null; checker: string | null; why: string | null; wrong: string | null; recommend: string | null; by_member: boolean; records?: ReceiptItem[];
 }
 export interface TaskChange { field: string; from?: unknown; to?: unknown }
 export type Reply = { choice: number } | { text: string } | { dismiss: true };
