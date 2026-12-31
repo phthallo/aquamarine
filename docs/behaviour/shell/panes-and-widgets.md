@@ -84,8 +84,10 @@ A press that moves past the drag threshold ([actions and input](../foundations/a
 - **Stack.** The widget is added to the pane's row at the drop place and becomes the shown one.
 - **Move.** A pane that moves keeps its text, scroll place and open frames. Moving a widget out of a pane takes it from there. A pane left with no widgets goes; a split left with one child is replaced by the child, and the remaining panes share the space.
 - **Close.** The widget goes. If it was the last in its pane, the pane goes. In a narrow window the main view is then shown.
-- **Resize.** Releasing the divider (or each arrow press, 5% of the split) saves the layout. Escape during the drag, a pointer cancel or a change of the window's size puts the sizes back. A double-click on a divider makes the panes on both sides equal, and those of the dividers in line with it; with Shift only its own.
-- **Keys on a focused widget tab.** Arrow keys move between widget tabs. Shift+arrow docks the widget to that edge of the whole window as a pane of its own; focus stays on it.
+- **Resize.** Releasing the divider (or each arrow press) saves the layout. Escape during the drag, a pointer cancel or a change of the window's size puts the sizes back. A double-click on a divider makes the panes on both sides equal, and those of the dividers in line with it; with Shift only its own.
+- **Keys on a focused widget tab.** Arrow keys move between widget tabs. Shift+arrow docks the widget to that edge of all the panes as a pane of its own; focus stays on it. One already there says so to a screen reader and stays.
+- **M on a focused widget tab** picks it up ([keyboard drag](../foundations/drag-and-drop.md)). The arrow keys step through the places, each side of each pane and then the tab rows, leaving out those that come to the same layout. The other panes move aside as for a pointer, and the name and the place ("Left of Today") stand in the gap. Space or Enter drops it, Escape puts it back.
+- **Keys on a focused divider.** An arrow moves it by 5% of its split, with the dividers in line, and stops at a half and at the thirds on the way. With Shift it moves by 1%, alone. A screen reader hears the two sides: "Today 62%, Calendar 38%".
 
 Dropping a dragged tab on a pane closes the tab and shows its screen in the pane. Whether the main view is unaffected by a widget showing the same screen is not confirmed.
 
