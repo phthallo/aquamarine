@@ -41,6 +41,7 @@ import type { Action } from "../actions/action";
 import { imageActions } from "../editor/image_view";
 import { signalPer } from "../signal_per";
 import { isMac, keyLabel, keysOf } from "../shortcuts";
+import "../styles/later/note_editor.css";
 import "prosemirror-view/style/prosemirror.css";
 import "../styles/docked_toolbar.css";
 import "../styles/draft-card.css";

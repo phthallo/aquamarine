@@ -16,6 +16,7 @@ import { dayOf } from "../zone";
 import { ApiError } from "../api";
 import { attempt, undoNote } from "../notify";
 import { isImage, isPdf } from "./file_view";
+import "../styles/later/note_editor.css";
 import "../styles/files.css";
 
 function when(store: Store, at: string, seconds: boolean) {

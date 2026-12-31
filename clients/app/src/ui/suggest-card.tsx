@@ -3,6 +3,7 @@ import { Ellipsis, type LucideProps } from "lucide-solid"
 
 import { Button } from "~/ui/button"
 import { cn } from "~/lib/utils"
+import "../styles/later/note_editor.css"
 
 // The parts a note suggestion is shown with: the card it is acted on from
 // and the row that stands for it in the margin. Colours, radius and spacing

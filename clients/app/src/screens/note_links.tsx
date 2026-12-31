@@ -16,6 +16,7 @@ import { hostFor } from "../extensions/hosts";
 import { firstRows, linkRows } from "../link_list";
 import { openNode, showGraph, type GraphNav } from "../link_open";
 import { signalPer } from "../signal_per";
+import "../styles/later/note_editor.css";
 import "../styles/note_links.css";
 
 const SNIPPET = 160;

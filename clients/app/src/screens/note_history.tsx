@@ -12,6 +12,7 @@ import { dayOf } from "../zone";
 import { attempt, EditedSince, Refused, undoNote } from "../notify";
 import { ApiError } from "../api";
 import { NO_PAGE_KEY } from "../sealing";
+import "../styles/later/note_editor.css";
 
 // "Today 14:05", "11 Dec 09:30" on the workspace's clock: when the note
 // held the version's text.

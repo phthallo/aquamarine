@@ -198,7 +198,6 @@
 .widget-tile .label { max-width: 100%; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
 @media (hover: hover) and (pointer: fine) { .widget-tile:hover { color: var(--ink); background: var(--state-hover); border-color: var(--line); } }
 .widget-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.workspace.has-toc .doc .page-outline { display: none; }
 
 .side .workspace {
   display: flex;
