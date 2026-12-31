@@ -2132,6 +2132,16 @@ export class ExtensionHost extends EventTarget {
     return this.deleteRecord(entry.extensionId, entry.collection, recordId);
   }
 
+  // Study got its terms after some workspaces had encrypted their courses, which
+  // hold the same names: those are not kept in plain text beside them.
+  private async sealTerms() {
+    const keys = keysFor(this.store);
+    await keys.ready();
+    if (!keys.encrypted("study", "courses") || keys.encrypted("study", "terms")) return;
+    await keys.moveToNewKey("study", "terms");
+    if (!keys.encrypted("study", "terms")) throw new Error("The term couldn't be encrypted, so it wasn't saved.");
+  }
+
   // A record made as the extension, so an encrypted collection is sealed on
   // the device. Null while the extension isn't running. `id`: a UUID.
   async createRecord(extensionId: string, collection: string, data: Record<string, unknown>, id?: string, tags?: string[]): Promise<string | null> {
@@ -3391,6 +3401,7 @@ const HANDLERS: Record<string, Handler> = {
     const wanted = options == null || obj(options, "options").id === undefined ? null : id(obj(options, "options").id);
     const recordId = wanted ?? crypto.randomUUID();
     const values = await asStored(recordId, obj(data, "data"), true);
+    if (ext.manifest.id === "study" && name === "terms") await this.sealTerms();
     const keys = await this.collectionKeys(ext, name);
     const body = keys ? { ...await keys.seal(ext.manifest.id, String(name), recordId, values), ...tags } : { data: values, ...tags, id: recordId };
     const now = new Date().toISOString();

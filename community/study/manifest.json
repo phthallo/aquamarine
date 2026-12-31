@@ -1,7 +1,7 @@
 {
   "id": "study",
   "name": "Study",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "minAppVersion": "0.1.11",
   "description": "A Study tab with your courses and your flashcards: each deadline as a task and each timed exam on your calendar, the score you need for your target grade, and cards from lines in your notes written as question :: answer, or pasted from an Anki export, reviewed on a spaced schedule (FSRS).",
   "capture": "An assessment, exam or assignment for a course, with its due date and weight: add it with study_assessments_add, or record a mark with study_assessments_update.",
@@ -50,6 +50,19 @@
           "done": { "type": "boolean", "readOnly": true, "x-input": "hidden", "description": "Kept by the app: whether its task is finished. Leave unset." },
           "event_id": { "type": "string", "x-ref": "event", "maxLength": 64, "readOnly": true, "x-input": "hidden", "description": "Kept by the app. Leave unset." },
           "session_ids": { "type": "array", "x-ref": "task", "maxItems": 20, "items": { "type": "string", "maxLength": 64 }, "readOnly": true, "x-input": "hidden", "description": "Kept by the app: its study session tasks. Leave unset." }
+        }
+      }
+    },
+    "terms": {
+      "description": "When a term starts and ends. `name` is the `term` of its courses, and each name has one record.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "starts", "ends"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 60, "title": "Name" },
+          "starts": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "title": "Starts", "description": "YYYY-MM-DD" },
+          "ends": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "title": "Ends", "description": "YYYY-MM-DD" }
         }
       }
     },
