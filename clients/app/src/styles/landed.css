@@ -2,6 +2,8 @@
 .landed { flex: none; container: landed / inline-size; font-size: var(--text-sm); color: var(--ink-3); }
 .landed-row { display: grid; grid-template: "title when actions" auto "more more more" auto / minmax(0, auto) 1fr auto; align-items: center; }
 .landed-title { grid-area: title; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+button.landed-title { justify-self: start; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { button.landed-title:hover { text-decoration: underline; } }
 .landed-when { grid-area: when; margin-left: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .landed-actions { grid-area: actions; display: flex; align-items: center; gap: 12px; margin-left: 12px; }
 .landed-actions > .icon-btn { margin: 0 -4px; }
@@ -10,12 +12,13 @@
 .landed-more > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The title keeps the first line to itself. */
 @container landed (max-width: 440px) {
-  .landed-row { grid-template: "title title actions" auto "when more more" auto / auto minmax(0, 1fr) auto; }
+  .landed-row { grid-template: "title title title" auto "when more actions" auto / auto minmax(0, 1fr) auto; }
   .landed-when { margin: 0 10px 0 0; }
 }
 @media (pointer: coarse) {
   .landed-actions { gap: 4px; }
   .landed-actions > .link { min-width: 44px; min-height: 44px; }
+  button.landed-title { min-height: 44px; }
 }
 /* A short tile has room for one of these over the box: the chips, the line or
    the last entry. */
