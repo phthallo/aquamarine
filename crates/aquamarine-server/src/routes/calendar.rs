@@ -1585,6 +1585,7 @@ pub(crate) struct Starting {
     pub(crate) sealed: bool,
     pub(crate) starts_at: NaiveDateTime,
     pub(crate) all_day: bool,
+    pub(crate) repeats: bool,
 }
 
 /// The occurrences of [`occurring`] that start in `from..=to`, unopened.
@@ -1607,6 +1608,7 @@ pub(crate) async fn starting(
                     title: e.title,
                     starts_at,
                     all_day: e.all_day.unwrap_or(false),
+                    repeats: e.recurrence.is_some(),
                 })
             })
             .collect(),

@@ -723,11 +723,12 @@ impl Leads {
 }
 
 /// Whether an occurrence starting at `starts` is due its reminder `lead`
-/// minutes before, at `now`: from that time until shortly after it starts, and
-/// not when that time is long past, as for an event made the day it is on.
-fn event_due(starts: NaiveDateTime, lead: i64, now: NaiveDateTime) -> bool {
+/// minutes before, at `now`: from that time until shortly after it starts. One
+/// of a repeating event is not when that time is long past, or a long lead
+/// would remind of several occurrences at once.
+fn event_due(starts: NaiveDateTime, lead: i64, repeats: bool, now: NaiveDateTime) -> bool {
     let due = starts - TimeDelta::minutes(lead);
-    due <= now && now - due <= LATE && now <= starts + EVENT_LATE
+    due <= now && (!repeats || now - due <= LATE) && now <= starts + EVENT_LATE
 }
 
 /// What an event's reminder is titled. Nothing of a sealed event's text
@@ -876,7 +877,7 @@ async fn send_events(pool: &PgPool) -> Result<(), Failure> {
             }
             for &user in leads.settings.keys() {
                 let lead = leads.get(event.id, user);
-                if !lead.is_some_and(|lead| event_due(event.starts_at, lead, now)) {
+                if !lead.is_some_and(|lead| event_due(event.starts_at, lead, event.repeats, now)) {
                     continue;
                 }
                 let claimed = sqlx::query(
@@ -975,7 +976,9 @@ mod tests {
             (1440, "2026-12-17 17:01", false),
         ];
         for (lead, now, due) in cases {
-            assert_eq!(event_due(starts, lead, at(now)), due, "{lead} min, {now}");
+            let found = event_due(starts, lead, true, at(now));
+            assert_eq!(found, due, "{lead} min, {now}");
         }
+        assert!(event_due(starts, 1440, false, at("2026-12-17 17:01")));
     }
 }
