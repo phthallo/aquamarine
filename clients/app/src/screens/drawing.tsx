@@ -6,6 +6,7 @@ import { Tabs } from "~/ui/tabs";
 import { TextField, TextFieldInput, TextFieldLabel } from "~/ui/text-field";
 import { curvesAt, heightOf, pathOf, sayNumber } from "../drawing/lines";
 import { pictureLines, readPart, type Readable } from "../drawing/read";
+import { routed } from "../drawing/route";
 import { type Cell, rowsOf } from "../drawing/rows";
 import { einkOn, onDisplayChange } from "../eink";
 import { hostFor } from "../extensions/hosts";
@@ -108,44 +109,35 @@ function From(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | unde
   );
 }
 
-interface Box { x: number; y: number; w: number; h: number }
-const middle = (b: Box) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
-// Where the line from the middle of `box` to `to` leaves it.
-function edgeOf(box: Box, to: { x: number; y: number }) {
-  const from = middle(box);
-  const dx = to.x - from.x, dy = to.y - from.y;
-  const part = Math.min(dx ? box.w / 2 / Math.abs(dx) : Infinity, dy ? box.h / 2 / Math.abs(dy) : Infinity, 1);
-  return { x: from.x + dx * part, y: from.y + dy * part };
-}
-
-// Boxes in rows that wrap, the lines between them drawn behind the words.
+// Boxes in rows that wrap, and the arrows between them in the gaps.
 function Diagram(props: { part: DiagramPart }) {
   const { part } = props;
   const rows = rowsOf(part);
   let root!: HTMLDivElement;
   const [lines, setLines] = createSignal<{ d: string; head: string }[]>([]);
+  const inside = (n: number, of: number) => {
+    for (let up = part.items[n]!.in; up !== undefined; up = part.items[up]!.in) if (up === of) return true;
+    return false;
+  };
   const measure = () => {
     const origin = root.getBoundingClientRect();
     if (!origin.width) return;
-    const boxOf = (el: Element): Box => {
+    const boxes = new Map([...root.querySelectorAll<HTMLElement>("[data-at]")].map((el) => {
       const r = el.getBoundingClientRect();
-      return { x: r.x - origin.x, y: r.y - origin.y, w: r.width, h: r.height };
-    };
-    const find = (name: string) => [...root.querySelectorAll(`[data-at="${name}"]`)].map(boxOf);
-    const inside = (n: number, of: number) => {
-      for (let up = part.items[n]!.in; up !== undefined; up = part.items[up]!.in) if (up === of) return true;
-      return false;
-    };
-    setLines(part.arrows.flatMap(({ from, to }, n) => {
-      const start = find(inside(to, from) ? `t${from}` : `i${from}`)[0], end = find(inside(from, to) ? `t${to}` : `i${to}`)[0];
-      if (!start || !end) return [];
-      const via = [...find(`l${n}`), ...find(`p${n}`)].map(middle);
-      const first = edgeOf(start, via[0] ?? middle(end)), last = edgeOf(end, via.at(-1) ?? middle(start));
-      const back = via.at(-1) ?? first;
-      const angle = Math.atan2(last.y - back.y, last.x - back.x);
-      const wing = (turn: number) => `${(last.x - 9 * Math.cos(angle + turn)).toFixed(1)} ${(last.y - 9 * Math.sin(angle + turn)).toFixed(1)}`;
-      return [{ d: `M${[first, ...via, last].map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join("L")}`, head: `M${wing(0.45)}L${last.x.toFixed(1)} ${last.y.toFixed(1)}L${wing(-0.45)}` }];
+      return [el.dataset.at!, { x: r.x - origin.x, y: r.y - origin.y, w: r.width, h: r.height }];
     }));
+    const groups = part.items.flatMap((_, n) => (rows.has(n) ? [n] : []));
+    setLines(routed(
+      { w: origin.width, h: origin.height },
+      [...boxes].flatMap(([at, box]) => (at[0] === "i" && rows.has(Number(at.slice(1))) ? [] : [box])),
+      groups.map((n) => boxes.get(`i${n}`)!),
+      part.arrows.map(({ from, to }, n) => ({
+        from: { box: boxes.get(`i${from}`)!, within: inside(to, from) },
+        to: { box: boxes.get(`i${to}`)!, within: inside(from, to) },
+        label: boxes.get(`l${n}`),
+        open: groups.map((g) => inside(from, g) || inside(to, g))
+      }))
+    ));
   };
   onMount(() => {
     // Every box, as larger text can move one without a change of the whole.
@@ -159,14 +151,13 @@ function Diagram(props: { part: DiagramPart }) {
   const CellBox = (own: { cell: Cell }): JSX.Element => {
     const { cell } = own;
     if ("label" in cell) return <span class="diagram-label" data-at={`l${cell.label}`} dir="auto">{part.arrows[cell.label]!.label}</span>;
-    if ("pass" in cell) return <span class="diagram-pass" data-at={`p${cell.pass}`} />;
     const n = cell.item, name = part.items[n]!.name || "–";
     return rows.has(n)
       ? <div class="diagram-group" data-at={`i${n}`}><span class="diagram-name" data-at={`t${n}`} dir="auto">{name}</span><Rows of={n} /></div>
       : <span class="diagram-item" data-at={`i${n}`} dir="auto">{name}</span>;
   };
   return (
-    <div class="diagram" ref={root} aria-hidden="true">
+    <div class="diagram" ref={root} style={{ "--lanes": Math.min(part.arrows.length, 12) }} aria-hidden="true">
       <svg class="diagram-lines"><For each={lines()}>{(line) => <><path d={line.d} /><path d={line.head} /></>}</For></svg>
       <Rows of={-1} />
     </div>
