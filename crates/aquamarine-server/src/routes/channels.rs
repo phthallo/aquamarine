@@ -38,6 +38,7 @@ use crate::{ApiError, AppState, time};
 pub(crate) mod briefs;
 pub(crate) mod checks;
 pub(crate) mod claims;
+mod left;
 pub(crate) mod orchestrator;
 pub(crate) mod questions;
 pub(crate) mod waiters;
@@ -1582,7 +1583,8 @@ async fn unread_threads(
 /// A question has its card, and `standing` is where a thread's work stands.
 /// With `chat`, those outside threads and the first of each task's thread, each
 /// with what is [`beneath`] it; after a number, `answered` has the earlier ones
-/// with new replies. `unread` has the [`unread_threads`].
+/// with new replies. `unread` has the [`unread_threads`], and with `left` too,
+/// `left` has what came [`left::since`] the member's last visit.
 async fn messages(
     ctx: ChannelsCtx,
     State(state): State<AppState>,
@@ -1659,6 +1661,10 @@ async fn messages(
         }
         answer["answered"] = json!(take(&ids[shown..]));
         answer["unread"] = unread_threads(&mut tx, &channel, &who).await?;
+        if params.get("left").and_then(params::boolean) == Some(true) {
+            let account = ctx.account.id;
+            answer["left"] = left::since(&mut tx, account, &channel, &who, ctx.zone).await?;
+        }
     } else if let Some(id) = thread {
         let task: Option<(String, String, i64)> = sqlx::query_as(
             "SELECT title, status, board_column::bigint FROM tasks WHERE account_id = $1 AND id = $2",
@@ -1772,7 +1778,8 @@ async fn write(
 }
 
 /// `POST /channels/:id/read` with `number`: the member has read up to that
-/// message. A lower number than before changes nothing.
+/// message. A lower number than before moves nothing. The first read after
+/// [`left::AWAY`] begins a visit.
 async fn mark_read(
     ctx: ChannelsCtx,
     State(state): State<AppState>,
@@ -1790,12 +1797,15 @@ async fn mark_read(
     sqlx::query(
         "INSERT INTO channel_places AS r (channel_id, reader_id, read_to, used_at) \
          VALUES ($1, $2, $3, $4) ON CONFLICT (channel_id, reader_id, client, session) \
-         DO UPDATE SET read_to = GREATEST(r.read_to, $3), used_at = $4",
+         DO UPDATE SET read_to = GREATEST(r.read_to, $3), used_at = $4, \
+         left_at = CASE WHEN r.used_at <= $5 THEN r.used_at ELSE r.left_at END, \
+         back_at = CASE WHEN r.used_at <= $5 THEN $4 ELSE r.back_at END",
     )
     .bind(channel.id)
     .bind(ctx.user.id)
     .bind(number.clamp(0, channel.last_number))
     .bind(time::now())
+    .bind(time::now() - left::AWAY)
     .execute(&mut *tx)
     .await?;
     // The member's other devices show the new count.

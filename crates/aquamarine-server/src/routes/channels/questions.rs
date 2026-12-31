@@ -82,7 +82,7 @@ pub(super) fn router() -> Router<AppState> {
 
 /// What became of question `q`, by the rows that [`FROM`] joins. Only one that
 /// is 'waiting' can be answered.
-fn state() -> String {
+pub(super) fn state() -> String {
     format!(
         "CASE WHEN q.answer_id IS NOT NULL THEN 'answered' \
          WHEN q.ended_at IS NOT NULL THEN q.end_reason \
@@ -98,7 +98,7 @@ fn state() -> String {
     )
 }
 
-const FROM: &str = "channel_questions q JOIN channel_messages m ON m.id = q.message_id \
+pub(super) const FROM: &str = "channel_questions q JOIN channel_messages m ON m.id = q.message_id \
      JOIN channels c ON c.id = m.channel_id \
      LEFT JOIN tasks t ON t.id = m.task_id AND t.account_id = q.account_id \
      LEFT JOIN channel_messages a ON a.id = q.answer_id";

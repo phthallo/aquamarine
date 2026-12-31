@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { ArrowDown, ArrowLeft, ChevronDown, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plug, Plus, PowerOff, Reply, X } from "lucide-solid";
 import { Button } from "~/ui/button";
@@ -12,7 +12,7 @@ import { COARSE, useMedia } from "~/ui/responsive";
 import { Tabs } from "~/ui/tabs";
 import { WhoPicture } from "~/ui/who";
 import { channelPanel } from "../channel_panel";
-import { channelsOf, GENERAL, MAX_CHARS, type Author, type Brief, type Channel, type Channels, type Mentionable, type Message, type MessageTask, type Question, type Row, type Unsent, type Waiting, type WaitingAgent } from "../channels";
+import { channelsOf, GENERAL, MAX_CHARS, type Author, type Brief, type Channel, type Channels, type Left, type Mentionable, type Message, type MessageTask, type Question, type Row, type Unsent, type Waiting, type WaitingAgent } from "../channels";
 import { claimOf, timeOf, watchClaims } from "../claims";
 import { followBottom } from "../follow_bottom";
 import { dayLabel } from "../format";
@@ -30,6 +30,7 @@ import { askWord, QuestionCard, standingFrom, WhereItStands } from "./channel_qu
 import { deckOf, planItem, workItem, type Item, type Kind } from "../channel_sets";
 import { DecidedInChannel, PlanView, WaitingCard } from "./channel_cards";
 import { AgentsButton } from "./channel_agents";
+import { SinceYouLeft } from "./channel_left";
 import { LoadState } from "./load_state";
 import type { Nav } from "./shell";
 import { GivenLine, moveWithUndo, TaskViews } from "./views";
@@ -38,6 +39,10 @@ import "../styles/channels.css";
 const ARCHIVED = "This project is archived, so its channel is read only.";
 // How near the top, in pixels, older messages start to load.
 const NEAR_TOP = 400;
+// After this long the member has left, as on the server (routes/channels/left.rs).
+const AWAY_MS = 30 * 60_000;
+// How long after coming back the chat may still go to what came in between.
+const OPENS_MS = 1000;
 // The most characters that the server takes for a task's title.
 const TITLE_CHARS = 300;
 
@@ -373,10 +378,55 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
     const thread = props.channels.log(props.channel, props.open);
     return thread.loaded[0]() && !thread.gap[0]() && thread.last[0]() >= one.last;
   };
+  // Whether the member comes back now, after which the next page says what agents did
+  // since. A window that sleeps hears no event for it.
+  let opens = log.loaded[0]() ? 0 : Infinity;
+  const back = () => {
+    if (props.thread || document.hidden || !document.hasFocus()) return false;
+    const away = !!log.here && Date.now() - log.here >= AWAY_MS;
+    log.here = Date.now();
+    if (away) {
+      log.asksLeft = true;
+      opens = performance.now() + OPENS_MS;
+    }
+    return away;
+  };
+  // Those lines stand under the last message from before: undefined while it isn't
+  // loaded, null when there is none.
+  const leftUnder = createMemo(() => {
+    const left = log.left[0]();
+    if (!left) return undefined;
+    const at = Date.parse(left.at);
+    return rows().filter((r) => Date.parse(r.message[0]().at) <= at).at(-1)?.id ?? (log.more[0]() ? undefined : null);
+  });
+  // The last ones, for as long as it takes them to go.
+  const left = createMemo<Left | null>((was) => log.left[0]() ?? was, null);
+  const lines = () => <SinceYouLeft store={props.store} left={left()!} onThread={(id) => props.onThread?.(id)} />;
+  // Opens the chat at them, once, when they are above what the newest messages leave.
+  const toLeft = () => {
+    const el = list.querySelector<HTMLElement>(".channel-left");
+    if (!log.goes || !el?.offsetHeight || !follow.atBottom()) return;
+    log.goes = false;
+    list.scrollTop = list.scrollHeight;
+    if (el.getBoundingClientRect().top >= list.getBoundingClientRect().top) return;
+    list.scrollTop = el.offsetTop - 8;
+    setUnseen(true);
+    scrolled();
+  };
+  // Else what is read keeps its place when they come or go. A computed runs before
+  // the page changes.
+  let held: { el: HTMLElement; top: number } | undefined;
+  createComputed(on(log.left[0], () => {
+    const box = list?.getBoundingClientRect();
+    const el = box && [...list.querySelectorAll<HTMLElement>("[data-message]")].find((one) => one.getBoundingClientRect().bottom > box.top);
+    held = el && { el, top: el.getBoundingClientRect().top };
+  }, { defer: true }));
+
   // The member has read up to the newest message once it was in view, but not
   // past a reply that wasn't.
   const look = () => {
     if (props.thread || !log.loaded[0]()) return;
+    if (back()) void log.catchUp();
     const { threads, to } = log.unread[0]();
     const here = !document.hidden && document.hasFocus();
     // Also when only replies came since it was.
@@ -466,6 +516,16 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
     follow.reveal(!before?.length);
     queueMicrotask(() => { note(); older(); });
   }));
+  createEffect(on(log.left[0], (left) => {
+    const goes = left && follow.atBottom() && performance.now() < opens;
+    if (!follow.atBottom() && held?.el.isConnected) list.scrollTop += held.el.getBoundingClientRect().top - held.top;
+    follow.reveal();
+    if (goes) queueMicrotask(toLeft);
+    else if (list.clientHeight) log.goes = false;
+    note();
+  }, { defer: true }));
+  // On a phone a thread covered the chat.
+  createEffect(on(() => props.open, (open) => { if (!open) queueMicrotask(toLeft); }, { defer: true }));
   createEffect(on(() => {
     const thread = props.open && props.channels.log(props.channel, props.open);
     return [log.last[0](), log.unread[0](), thread && [thread.last[0](), thread.loaded[0](), thread.gap[0]()]];
@@ -474,7 +534,9 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
   createEffect(on(() => unsent().map((one) => one.error[0]()), () => follow.reveal()));
   onMount(() => {
     log.shown++;
-    if (!log.loaded[0]() || log.stale) void log.catchUp();
+    if (back() || !log.loaded[0]() || log.stale) void log.catchUp();
+    const looks = setInterval(look, 60_000);
+    onCleanup(() => clearInterval(looks));
     for (const event of ["focus", "visibilitychange"]) {
       window.addEventListener(event, look, true);
       onCleanup(() => window.removeEventListener(event, look, true));
@@ -488,10 +550,12 @@ function Talk(props: { store: Store; channels: Channels; channel: string; thread
       <div class="channel-log" ref={(el) => { list = el; follow.watch(el); }} onScroll={scrolled} role="group" aria-label={props.thread ? "Thread" : "Messages"} tabIndex={0}>
         <Show when={log.loaded[0]()} fallback={<LoadState error={log.error[0]()} retry={() => void log.load()} />}>
           <Show when={rows().length || unsent().length} fallback={<EmptyState size="line" title="No messages yet" action={props.onConnect && <Button variant="link" tone="quiet" size="sm" onClick={props.onConnect}>Connect an agent</Button>} />}>
+            <Show when={leftUnder() === null}>{lines()}</Show>
             <For each={rows()}>{(row) => (
               <>
                 <Show when={days().get(row.id)}>{(day) => <p class="channel-day">{dayLabel(day(), dayOf(new Date(), store().timezone))}</p>}</Show>
                 <MessageView store={props.store} channels={props.channels} onReply={reply} message={row.message[0]()} open={!!props.open && threadOf(row.message[0]()) === props.open} onThread={props.onThread} onTask={props.onTask} />
+                <Show when={leftUnder() === row.id}>{lines()}</Show>
                 {cardOf("plans", row.id)}
                 {cardOf("check", row.id)}
               </>
