@@ -1107,9 +1107,9 @@ async fn before(
     })
 }
 
-/// Whether the run is of a job of a connected service (`service_jobs`).
-async fn in_job(conn: &mut PgConnection, by: By) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ai_runs WHERE id = $1 AND context ? $2)")
+/// The job of a connected service that the run is of (`service_jobs`).
+async fn in_job(conn: &mut PgConnection, by: By) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT context ->> $2 FROM ai_runs WHERE id = $1")
         .bind(by.run)
         .bind(service_jobs::CONTEXT)
         .fetch_one(conn)
@@ -1158,19 +1158,60 @@ async fn same_mail(
     .bind(by.run)
     .fetch_optional(conn)
     .await?;
-    Ok(earlier.map(|(action, record, item, status)| {
-        let before = match status.as_str() {
-            "proposed" => Before::Waits(action),
-            "rejected" | "undone" => Before::Dismissed,
-            _ => Before::Done(record),
-        };
-        let place = Place {
-            action: Some(action),
-            record,
-            item,
-        };
-        (before, place)
-    }))
+    Ok(earlier.map(decided))
+}
+
+/// What the member has from a change with this id, record, item and status.
+fn decided((action, record, item, status): (Uuid, Option<Uuid>, i32, String)) -> (Before, Place) {
+    let before = match status.as_str() {
+        "proposed" => Before::Waits(action),
+        "rejected" | "undone" => Before::Dismissed,
+        _ => Before::Done(record),
+    };
+    let place = Place {
+        action: Some(action),
+        record,
+        item,
+    };
+    (before, place)
+}
+
+/// The change that the member has about one of these issues or pull requests,
+/// for a run of `job`. GitHub says only that something changed there, such as
+/// a comment, so what they dismissed, finished or deleted doesn't come back
+/// for that. A pull request that waits for a review once the task of the last
+/// one is done was asked for again.
+async fn same_issue(
+    conn: &mut PgConnection,
+    by: By,
+    kind: Kind,
+    about: &About,
+    job: &str,
+) -> Result<Option<(Before, Place)>, sqlx::Error> {
+    let named = about.items.iter().flatten();
+    let keys: Vec<&[u8]> = named
+        .filter(|named| named.service == "github")
+        .map(|named| named.key.as_slice())
+        .collect();
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let earlier: Option<(Uuid, Option<Uuid>, i32, String)> = sqlx::query_as(
+        "SELECT a.id, h.record_id, h.item, a.status FROM handled_items h \
+         JOIN ai_actions a ON a.id = h.ai_action_id \
+         WHERE h.account_id = $1 AND h.user_id = $2 AND h.kind = $3 AND h.key = ANY($4) \
+         AND a.status NOT IN ('failed', 'replaced') AND NOT ($5 AND EXISTS \
+          (SELECT 1 FROM tasks t WHERE t.id = h.record_id AND t.status = 'done')) \
+         ORDER BY a.created_at DESC LIMIT 1",
+    )
+    .bind(by.account)
+    .bind(by.user)
+    .bind(kind.name())
+    .bind(&keys)
+    .bind(job == service_jobs::REVIEWS)
+    .fetch_optional(conn)
+    .await?;
+    Ok(earlier.map(decided))
 }
 
 /// The replies about these items through a service other than `server`: a
@@ -1350,15 +1391,19 @@ async fn checked(
     // reported is not.
     let name = (kind, named_in(args));
     let job = in_job(conn, by).await?;
-    if kind != Kind::Notice && !job && made.0.contains(&name) {
+    if kind != Kind::Notice && job.is_none() && made.0.contains(&name) {
         return go(about, Vec::new(), apart);
     }
     let mut found = before(conn, by, kind, &about).await?;
-    if matches!(found.before, Before::Nothing)
-        && let Some((change, place)) = same_mail(conn, by, kind, &about, job).await?
-    {
-        found.before = change;
-        found.places = vec![Some(place); about.items.len()];
+    if matches!(found.before, Before::Nothing) {
+        let mut same = same_mail(conn, by, kind, &about, job.is_some()).await?;
+        if let (None, Some(job)) = (&same, &job) {
+            same = same_issue(conn, by, kind, &about, job).await?;
+        }
+        if let Some((change, place)) = same {
+            found.before = change;
+            found.places = vec![Some(place); about.items.len()];
+        }
     }
     apart.changes.extend(found.kept);
     let news = matches!(found.before, Before::Nothing | Before::Older(_));

@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("service-jobs/one-task-from-two-runs", one_task),
     case("service-jobs/disconnected", disconnected),
     case("service-jobs/adds-below-an-event", adds_below),
+    case("service-jobs/dismissed-stays-away", dismissed),
 ];
 
 fn stamp(hours: i64) -> String {
@@ -319,8 +320,58 @@ fn disconnected(env: &Env) -> Outcome {
     check("the same workflow", before == after, (&before, &after))
 }
 
-/// Messages go below what an event's description has, once each. When the
-/// description changed since, accepting would lose that, so it is refused.
+/// Something that only changes on an issue, or a mail whose sender wrote a
+/// date to come, doesn't bring back what the member dismissed.
+fn dismissed(env: &Env) -> Outcome {
+    let (services, ws, servers) = setup(env)?;
+    let link = "https://github.com/mona/notes/issues/7";
+    let changed = |hours: i64| {
+        services.change(|w| {
+            w.issues = vec![json!({ "number": 7, "title": "Typo", "state": "open",
+                "updated_at": stamp(hours), "html_url": link })];
+        });
+    };
+    let dismiss = |what: &str| -> Outcome {
+        let changes = waiting(&ws)?;
+        check(what, changes.len() == 1, &changes)?;
+        let id = changes[0]["id"].as_str().unwrap_or("");
+        ws.post(&format!("/ai/actions/{id}/reject"), json!({}))?
+            .ok()
+    };
+    let workflow = |key: &str, at: usize| -> Result<String, String> {
+        let id = service(&ws, key)?["jobs"][at]["workflow_id"].clone();
+        Ok(id.as_str().unwrap_or("").to_string())
+    };
+    changed(5);
+    let turns = || vec![vec![adds("Typo", &[link])]];
+    turn_on(&services, &ws, "github", "assigned", turns())?;
+    dismiss("an issue")?;
+    changed(0);
+    services.run(&ws, &workflow("github", 1)?, turns())?;
+    check("a comment on it", waiting(&ws)?.is_empty(), waiting(&ws)?)?;
+
+    services.change(|w| {
+        let asks = mail("Sam <sam@post.example>", "Form", &stamp(-90 * 24), "Well?");
+        w.receive("t-form", asks);
+    });
+    let turns = || {
+        let search = Servers::tool(servers.gmail, "gmail", "gmail_search_threads");
+        vec![
+            vec![(search, json!({ "query": "in:inbox" }))],
+            vec![adds("Reply to Sam", &["t-form"])],
+        ]
+    };
+    turn_on(&services, &ws, "gmail", "replies", turns())?;
+    dismiss("a mail")?;
+    services.run(&ws, &workflow("gmail", 2)?, turns())?;
+    check("a forged date", waiting(&ws)?.is_empty(), waiting(&ws)?)?;
+    services.run(&ws, &workflow("gmail", 2)?, turns())?;
+    check("a third day", waiting(&ws)?.is_empty(), waiting(&ws)?)
+}
+
+/// Messages go below what an event's description has, once each, as Slack
+/// gives them and not as the model writes them. When the description changed
+/// since, accepting would undo that, so it is refused.
 fn adds_below(env: &Env) -> Outcome {
     let (services, ws, servers) = setup(env)?;
     let at = |hours: i64| stamp(-hours);
