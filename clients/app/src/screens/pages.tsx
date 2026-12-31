@@ -23,7 +23,7 @@ import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
 import { RoutineIcon } from "./routine_icon";
 import { Segmented } from "~/ui/segmented";
-import { NARROW, useMedia, useTileSize } from "~/ui/responsive";
+import { NARROW, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, notice, undoNote } from "../notify";
 import { fitTables } from "../table_fit";
@@ -384,7 +384,7 @@ function PageEditor(props: PageViewProps) {
   const [noteRoot, setNoteRoot] = createSignal<HTMLElement>();
   const [marksSlot, setMarksSlot] = createSignal<HTMLElement>();
   const marks = noteMarks(props.store, () => (page()?.kind === "canvas" ? null : serverId()), () => page()?.updated_at, () => typedAt);
-  reportViewing(props.store, serverId, () => { const at = document.activeElement; return !!at && !!noteRoot()?.contains(at); });
+  reportViewing(props.store, serverId, () => { const at = document.activeElement; return !!at && !!noteRoot()?.contains(at); }, () => inHiddenTab(noteRoot()));
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<unknown> | null = null;
   let dirty = false;

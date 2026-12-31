@@ -309,14 +309,14 @@ async function widgetTitles(browser, url, seeded) {
     for (let el = h; el && el !== body.ownerDocument.body; el = el.parentElement) { const r = el.getBoundingClientRect(); if (r.width <= 1 || r.height <= 1) return false; }
     return true;
   }).map((h) => h.textContent.trim());
-  const body = page.locator(".workspace .leaf .widget-body.screen");
+  const body = page.locator(".workspace .leaf-body .widget-body.screen");
   for (const [i, route] of routes.entries()) {
     // Twenty-odd widget tabs overlap in one pane's strip, so the click is sent
     // to the tab itself.
     await tabs.nth(i).dispatchEvent("click");
     // The widget before stays a moment while this one replaces it.
     await page.waitForTimeout(500);
-    const drawn = await page.waitForFunction(() => document.querySelector(".workspace .leaf .widget-body.screen > :not(:empty)"), null, { timeout: 30000 }).then(() => true, () => false);
+    const drawn = await page.waitForFunction(() => document.querySelector(".workspace .leaf-body .widget-body.screen > :not(:empty)"), null, { timeout: 30000 }).then(() => true, () => false);
     let frame = null;
     for (let tries = 0; drawn && route.startsWith("ext/") && !frame && tries < 60; tries++) {
       const candidate = await (await body.locator("iframe").elementHandle({ timeout: 1000 }).catch(() => null))?.contentFrame();

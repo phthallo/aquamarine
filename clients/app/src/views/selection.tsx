@@ -2,6 +2,7 @@ import { Show, Suspense, createEffect, createSignal, lazy, on, onCleanup, type A
 import type { Store } from "../store";
 import type { MenuEntry } from "../actions/action";
 import { createSelection, type RecordRef, type Selection } from "../actions/selection";
+import { inHiddenTab } from "~/ui/responsive";
 
 // Multi-select for a list of record rows: the task views, the note tree and
 // search. Ctrl or Cmd with a click adds or takes away one row, Shift with a
@@ -135,7 +136,7 @@ export function createListSelection(options: { skip?: string } = {}): ListSelect
 
   // Escape from anywhere outside a menu, dialog or field ends the selection.
   function onWindowKey(e: KeyboardEvent) {
-    if (e.key !== "Escape" || e.defaultPrevented || !refs().length) return;
+    if (e.key !== "Escape" || e.defaultPrevented || !refs().length || inHiddenTab(list)) return;
     const at = e.target as Element;
     if (at.closest?.(`${TYPING}, [role=menu], [role=dialog], dialog`)) return;
     clear();

@@ -17,6 +17,7 @@ import { DraftCard } from "~/ui/draft-card";
 import { MarkDot, MarkTint } from "~/ui/mark-dot";
 import { DESCRIBE_EVENT, findBlock, INSERT_AFTER, MARGIN, type Described, markBlocks, markHue, markPlace, markSummary, proposedText, rangesOf, shownBlocks, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
 import "../styles/marks.css";
+import { inHiddenTab } from "~/ui/responsive";
 
 // Change marks (G9) and the changes button (G10) on a note. Changes already
 // made show nothing until the button is pressed: each block they touched
@@ -305,9 +306,10 @@ export default function NoteMarks(props: {
   // The Next and Previous shortcuts step through the marks while they are all shown or one is open.
   onMount(() => {
     const key = (e: KeyboardEvent) => {
+      if (inHiddenTab(props.root)) return;
       // The Comments shortcut belongs to the note with the focus, or the only note open.
       const at = document.activeElement;
-      const mine = !at || at === document.body ? document.querySelectorAll(".marks-slot").length === 1
+      const mine = !at || at === document.body ? [...document.querySelectorAll(".marks-slot")].filter((slot) => !inHiddenTab(slot)).length === 1
         : props.root.contains(at) || !!props.slot?.contains(at) || inMarks(at) || inSheet(at);
       if (noteShortcut(e) === "comments" && mine) {
         e.preventDefault();

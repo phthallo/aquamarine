@@ -42,6 +42,11 @@ export function useMedia(query: string): Accessor<boolean> {
   return matches;
 }
 
+// Heard on the document when a tab of a pane is shown or hidden: a hidden one
+// can stay loaded (screens/workspace.tsx), with `display: none`.
+export const PANE_SHOWN = "paneshown";
+export const inHiddenTab = (el: Element | null | undefined) => !!el?.closest(".leaf-kept");
+
 const ORDER: TileSize[] = ["compact", "medium", "full"];
 const EVENT = "tilechange";
 

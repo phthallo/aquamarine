@@ -4,6 +4,7 @@
 import { dragging, dropTarget, end, markAt, type DropHandlers, type Payload, type Spot } from "./dnd";
 import { keep, leaves, least, moveWidget, type LayoutNode, type LeafNode, type MainNode, type Side, type SplitNode, type Target, type Widget } from "./layout";
 import { paneUndo, type Before, type Panes } from "./pane_undo";
+import { paneTabs, type TabHost } from "./pane_tabs";
 import { say } from "./ui/drag-keys";
 import "./pane_moves.css";
 
@@ -16,7 +17,7 @@ interface Divider { split: SplitNode; a: number }
 type WidgetDrag = Extract<Payload, { type: "widget" }>;
 type Pane = LeafNode | MainNode;
 
-export interface Workspace extends Panes {
+export interface Workspace extends Panes, TabHost {
   // The box that holds the panes and the dividers.
   tiles: HTMLElement;
   // Its size and the gap between panes, in pixels.
@@ -28,8 +29,6 @@ export interface Workspace extends Panes {
   save: () => void;
   // The pane shown full screen.
   full: () => LayoutNode | null;
-  // One pane at a time.
-  narrow: () => boolean;
   rects: () => Map<LayoutNode, Rect>;
   style: (r: Rect | undefined) => Record<string, string>;
   paneEl: (node: LayoutNode) => HTMLElement | undefined;
@@ -78,6 +77,7 @@ interface Drag {
 export function paneMoves(ws: Workspace) {
   const { tiles } = ws;
   const undo = paneUndo(ws);
+  const tabs = paneTabs(ws);
   let drag: Drag | null = null;
   let sliding: ReturnType<typeof setTimeout> | undefined;
   const gap = document.createElement("div");
@@ -530,10 +530,14 @@ export function paneMoves(ws: Workspace) {
     nextPane,
     titleKeys,
     record: undo.record,
+    scrollBack: tabs.scrollBack,
+    unload: tabs.unload,
+    adopt: tabs.adopt,
     dispose() {
       if (drag) end();
       release?.(false);
       undo.dispose();
+      tabs.dispose();
       for (const [type, f] of heard) tiles.removeEventListener(type, f as EventListener);
       clearTimeout(sliding);
       stop();
