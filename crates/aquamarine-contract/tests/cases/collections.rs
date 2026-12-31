@@ -19,6 +19,10 @@ pub const CASES: &[Case] = &[
     case("collections/gone-after-30-days", gone_after_30_days),
     case("collections/undo-loses-no-value", undo_loses_no_value),
     case("collections/deleted-in-the-app", deleted_in_the_app),
+    case(
+        "collections/kept-for-its-collection",
+        kept_for_its_collection,
+    ),
     case("collections/person-renamed-since", person_renamed_since),
     case(
         "collections/encrypted-while-changed",
@@ -399,6 +403,22 @@ fn deleted_in_the_app(env: &Env) -> Outcome {
         .ok()?;
     ws.post(&list, json!({ "id": dune, "data": data, "kept": kept }))?
         .same("/data/who_has_it", json!("Zebedee"))
+}
+
+/// What a delete answers doesn't show a removed value in another collection,
+/// which has a field of the same name.
+fn kept_for_its_collection(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = books(&ws, json!([["Dune", "Zebedee", null]]))?;
+    let other = books(&ws, json!([]))?;
+    let dune = ws.get(&records(&id))?.at("/0/id").clone();
+    let path = format!("/collections/{id}");
+    ws.patch(&path, json!({ "remove": ["who_has_it"] }))?.ok()?;
+    let at = format!("{}/{}", records(&id), dune.as_str().unwrap_or_default());
+    let kept = ws.delete(&at)?.at("/kept").clone();
+    let body = json!({ "id": dune, "data": { "title": "Dune" }, "kept": kept });
+    ws.post(&records(&other), body)?
+        .same("/data", json!({ "title": "Dune" }))
 }
 
 /// A person field that was text for a while still names its person, whose own
