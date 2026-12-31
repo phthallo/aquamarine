@@ -49,6 +49,8 @@ struct AskSent {
     block_from: Option<usize>,
     block_to: Option<usize>,
     ask: Option<String>,
+    #[serde(deserialize_with = "super::ai::flag")]
+    edit: bool,
 }
 
 const SEALED_ASK: &str = "Notes here are end-to-end encrypted, so an agent can't read the \
@@ -59,6 +61,8 @@ const SEALED_ASK: &str = "Notes here are end-to-end encrypted, so an agent can't
 /// server reads the lines from the note, so no note text is sent. The
 /// run's changes wait in the note's margin. Answers the run's id. Where
 /// notes are sealed the app runs the ask itself (`ai/device_asks.rs`).
+/// `edit`: the member asked for an edit of the whole note, so there are no
+/// blocks, and its changes go into the note (`ai/note_edits.rs`).
 async fn ask(
     ctx: Ctx<AgentsController>,
     State(state): State<AppState>,
@@ -72,7 +76,10 @@ async fn ask(
         .as_deref()
         .and_then(|p| Uuid::parse_str(p).ok())
         .ok_or_else(|| crate::params::invalid(&["Page id must be a note's id".to_string()]))?;
-    let (Some(block_from), Some(block_to)) = (sent.block_from, sent.block_to) else {
+    let edit = sent.edit;
+    let whole = edit.then_some(0);
+    let (Some(block_from), Some(block_to)) = (whole.or(sent.block_from), whole.or(sent.block_to))
+    else {
         return Err(crate::params::invalid(&[
             "Block from and block to must be numbers".to_string(),
         ]));
@@ -89,6 +96,9 @@ async fn ask(
             "Ask is too long (maximum is {} characters)",
             in_place::ASK_CHARS
         )]));
+    }
+    if edit && ask.is_none() {
+        return Err(crate::params::invalid(&["Say what to change".to_string()]));
     }
     super::ai::runs::rate_limited(&state, ctx.user.id)?;
     let mut tx = state.pool.begin().await?;
@@ -127,13 +137,19 @@ async fn ask(
             "A canvas has no lines to ask about".to_string(),
         ]));
     }
-    let lines = in_place::selection(&body.unwrap_or_default(), block_from, block_to)
-        .map_err(|why| crate::params::invalid(&[why.to_string()]))?;
+    let body = body.unwrap_or_default();
+    let lines = if edit {
+        in_place::whole(body)
+    } else {
+        in_place::selection(&body, block_from, block_to)
+    }
+    .map_err(|why| crate::params::invalid(&[why.to_string()]))?;
     let asked = in_place::InPlace {
         page_id: page,
         block_from,
         block_to,
         ask,
+        edit,
         lines,
         title: title.unwrap_or_default(),
     };

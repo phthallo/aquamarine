@@ -52,6 +52,7 @@ pub(crate) mod merges;
 pub(crate) mod moved_dates;
 pub mod near_tasks;
 pub(crate) mod note_conflicts;
+pub(crate) mod note_edits;
 pub(crate) mod oauth;
 mod old_instructions;
 pub mod onboarding;
@@ -183,7 +184,7 @@ fn scalar<'de, D: Deserializer<'de>>(sent: D) -> Result<Option<Value>, D::Error>
 
 /// A field `ActiveModel::Type::Boolean` casts: set only when the cast is
 /// true.
-fn flag<'de, D: Deserializer<'de>>(sent: D) -> Result<bool, D::Error> {
+pub(super) fn flag<'de, D: Deserializer<'de>>(sent: D) -> Result<bool, D::Error> {
     Ok(params::boolean(&Value::deserialize(sent)?) == Some(true))
 }
 

@@ -71,6 +71,7 @@ pub fn router() -> Router<AppState> {
         .route("/ai/actions/{id}/undo", post(undo))
         .route("/ai/actions/{id}/reopen", post(reopen))
         .merge(reply::router())
+        .merge(super::note_edits::router())
 }
 
 fn columns() -> String {

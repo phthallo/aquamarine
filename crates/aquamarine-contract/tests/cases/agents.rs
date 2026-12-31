@@ -15,6 +15,7 @@ pub const CASES: &[Case] = &[
     case("agents/runs-of-every-workflow", runs_of_every_workflow),
     case("agents/handoffs", handoffs),
     case("agents/ask-in-place", ask_in_place),
+    case("agents/edit-an-open-note", edit_note),
     case(
         "agents/an-ask-on-a-sealed-note-takes-no-plain-text",
         ask_on_a_sealed_note,
@@ -735,6 +736,196 @@ fn handoffs(env: &Env) -> Outcome {
         (status, Some(error)) if status == "failed" && error.contains("tasks_hand_off") => Ok(()),
         other => Err(format!("tasks_update assigning another agent: {other:?}")),
     }
+}
+
+/// The member asks an agent to edit a note they have open. Each change is held
+/// for the app, which accepts it or has it wait beside its paragraph; undoing
+/// one takes back its own line only, after the member wrote more, and not one
+/// they wrote in. Without the note open the server saves the change itself.
+/// Every byte the agent did not change stays.
+fn edit_note(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const BODY: &str = "---\r\ntags: sale\r\n---\r\nWe can get in from 8:30.\r\n\r\n| a  |b|\r\n|--|:-:|\r\n| 1 | 2|\r\n\r\n*  Theo has the cash box.\r\n\r\nEverything needs a label.  \r\n\r\nMaya is asking her class.\r\n";
+    let ws = env.workspace()?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Library bake sale", "body": BODY }),
+    )?;
+    let other = ws.create("/pages", json!({ "title": "Other", "body": "Mine." }))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = super::ai::free_port()?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let (page, elsewhere) = (note.clone(), other.clone());
+    let listener = super::ai::listen_raw(port, requests.clone(), stop.clone(), move |_, n| {
+        let line = |id: &str, line: &str, text: &str| {
+            (
+                "notes_replace_line",
+                json!({ "id": id, "line": line, "text": text }),
+            )
+        };
+        let calls = match n {
+            0 => vec![
+                line(&page, "We can get in from 8:30.", "The hall opens at 8:30."),
+                line(
+                    &page,
+                    "*  Theo has the cash box.",
+                    "*  Theo brings the cash box.",
+                ),
+                line(&page, "Everything needs a label.  ", "Label everything."),
+                line(&page, "Not in the note", "x"),
+                // The member wrote on in this one before the agent came to it.
+                line(&page, "Maya is asking", "Maya asks"),
+                line(&elsewhere, "Mine.", "Yours."),
+            ],
+            2 => vec![(
+                "notes_insert_after",
+                json!({ "id": page, "after": "Everything needs a label.  ", "text": "Bring labels." }),
+            )],
+            _ => vec![],
+        };
+        let calls: Vec<Value> = calls.iter().enumerate().map(|(i, (name, args))| {
+            json!({ "id": format!("call_{n}_{i}"), "type": "function", "function": { "name": name, "arguments": args.to_string() } })
+        }).collect();
+        let message = match calls.is_empty() {
+            true => json!({ "role": "assistant", "content": "Done." }),
+            false => json!({ "role": "assistant", "content": null, "tool_calls": calls }),
+        };
+        let body =
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": message }] })
+                .to_string();
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let writer = add_agent(&ws, json!({ "name": "Writer", "instructions": "Write." }))?;
+        let asks = format!("/agents/{writer}/asks");
+        let marks = format!("/records/page/{note}/marks");
+        let viewing = format!("/records/page/{note}/viewing");
+        let body = |id: &str| -> Result<String, String> {
+            env.scalar(sqlx::query_scalar("SELECT body FROM pages WHERE id = $1").bind(uuid(id)?))
+        };
+        let is = |id: &str, want: &str| match body(id)? {
+            now if now == want => Ok(()),
+            now => Err(format!("the note reads {now:?}, not {want:?}")),
+        };
+        let start = || -> Result<(), String> {
+            let started = ws.post(
+                &asks,
+                json!({ "page_id": note, "edit": true, "ask": "Clearer" }),
+            )?;
+            started.status(201)?;
+            let run = started.body["run_id"].as_str().unwrap_or_default();
+            super::ai::finished(&ws, run)?.same("/status", json!("done"))
+        };
+        ws.post(&asks, json!({ "page_id": note, "edit": true }))?
+            .status(422)?;
+
+        ws.put(&viewing, json!({ "focused": true }))?.status(204)?;
+        start()?;
+        is(&note, BODY)?;
+        is(&other, "Mine.")?;
+        run_job(env, "AgentPendingJob", json!({}))?;
+        is(&note, BODY)?;
+        let shown = ws.get(&marks)?;
+        shown.same("/marks/0/arguments/line", json!("Maya is asking"))?;
+        shown.same("/marks/1", Value::Null)?;
+        shown.same("/edit/name", json!("Writer"))?;
+        shown.same("/edit/status", json!("done"))?;
+        let held: Vec<String> = (0..3)
+            .map(|i| {
+                shown.body["edit"]["held"][i]["id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
+        shown.same("/edit/held/3", Value::Null)?;
+
+        // Two go into the note and the third waits for the member.
+        ws.post(
+            "/ai/actions/batch",
+            json!({ "ids": held[..2], "decision": "accept" }),
+        )?
+        .ok()?;
+        ws.post(&format!("/ai/actions/{}/wait", held[2]), json!({}))?
+            .status(204)?;
+        let edited = BODY
+            .replace("We can get in from", "The hall opens at")
+            .replace("Theo has", "Theo brings");
+        is(&note, &edited)?;
+        let shown = ws.get(&marks)?;
+        shown.same("/edit/held", json!([]))?;
+        shown.same("/edit/made/0/id", json!(held[1]))?;
+        shown.same("/edit/made/1/id", json!(held[0]))?;
+        shown.same("/edit/made/2", Value::Null)?;
+        shown.same("/marks/0/kind", json!("suggestion"))?;
+
+        // One that went in as the member began to write there goes back to waiting.
+        let back = format!("/ai/actions/{}/wait", held[1]);
+        ws.post(&back, json!({}))?.status(204)?;
+        is(&note, &edited.replace("Theo brings", "Theo has"))?;
+        ws.post(
+            "/ai/actions/batch",
+            json!({ "ids": [held[1]], "decision": "accept" }),
+        )?
+        .same("/results/0/status", json!(200))?;
+        is(&note, &edited)?;
+
+        // The member writes on, in one of the two lines as well.
+        let written = edited.replace("the cash box.", "the cash box and coins.");
+        ws.patch(
+            &format!("/pages/{note}"),
+            json!({ "body": format!("{written}More.\r\n") }),
+        )?
+        .ok()?;
+        let undone = ws.post(
+            "/ai/actions/batch",
+            json!({ "ids": held[..2], "decision": "undo", "together": true }),
+        )?;
+        undone.same("/results/0/status", json!(200))?;
+        undone.same("/results/1/status", json!(409))?;
+        let left = written.replace("The hall opens at", "We can get in from");
+        is(&note, &format!("{left}More.\r\n"))?;
+
+        // Stop leaves out what was held.
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_actions SET agent_pending = now() WHERE id = $1 AND status = 'proposed'",
+            )
+            .bind(uuid(&held[2])?),
+        )?;
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET status = 'running' WHERE id = (SELECT ai_run_id FROM ai_actions WHERE id = $1)")
+                .bind(uuid(&held[2])?),
+        )?;
+        let run = ws.get(&marks)?.body["edit"]["run_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        ws.post(&format!("/working/{run}/stop"), json!({}))?.ok()?;
+        run_job(env, "AgentPendingJob", json!({}))?;
+        let shown = ws.get(&marks)?;
+        shown.same("/edit/status", json!("cancelled"))?;
+        shown.same("/edit/held", json!([]))?;
+
+        // With the note closed there is nobody to decide.
+        ws.delete(&viewing)?.status(204)?;
+        start()?;
+        let added = left.replace("label.  \r\n", "label.  \r\n\nBring labels.\n");
+        is(&note, &format!("{added}More.\r\n"))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    listener.join().ok();
+    result
 }
 
 /// The member selects lines of a note and asks an Auto agent about them.

@@ -2037,7 +2037,10 @@ pub(super) async fn undo(
             return Err(gone());
         };
         if expected.as_str() != Some(current.as_str()) {
-            let (narrowed, kept) = fields::narrow(conn, ws, &undo).await?;
+            let (narrowed, kept) = match super::note_edits::taken_back(conn, action, &undo).await? {
+                Some(lines) => (Some(lines), Vec::new()),
+                None => fields::narrow(conn, ws, &undo).await?,
+            };
             if narrowed.is_none() && !kept.is_empty() {
                 return Err(refused(tasks::EDITED_SINCE));
             }
