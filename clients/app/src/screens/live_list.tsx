@@ -16,8 +16,11 @@ import { SETTLE_MS } from "../views/task_day";
 import { TaskView } from "../views/task_views";
 import { useSource } from "../views/generic/sources";
 import { sameSource } from "../views/generic/types";
-import { listText, type ListLine, type ListText } from "../live_list";
-import { listParts, readLines, sourceOf, type ReadLines, type UnreadLine } from "../live_list_filter";
+import { listText, withHeading, withLines, type ListText } from "../live_list";
+import { filterLines, headingOf, linkedIn, listParts, nearChoices, readLines, sourceOf, type ReadLines, type UnreadLine } from "../live_list_filter";
+import { filterChips } from "../views/generic/filter_parts";
+import { FilterChips } from "../views/generic/filter_chips";
+import { FilterButton } from "~/ui/filter-button";
 import { LoadState } from "./load_state";
 import { DraftNotice } from "./tasks";
 import { NothingMatches, EmptyState } from "~/ui/empty-state";
@@ -37,7 +40,7 @@ export interface ListHost {
 const ROWS = 10;
 const MORE_ROWS = 50;
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 // What the rows are drawn from: the source and, once it is known, the filter
 // read with the source's own fields and tags.
@@ -145,33 +148,80 @@ export function ListRows(props: { host: ListHost; kind: ViewSource["kind"]; sour
   );
 }
 
-// One list, made again when its source changes.
-function Filtered(props: { host: ListHost; source: ViewSource; lines: ListLine[]; list: ListText; leave?: (() => void) | undefined }) {
+// One list, made again when its source changes. With `set`, which writes its
+// text, its heading and filter can be changed.
+interface ListProps { host: ListHost; text: string; leave?: (() => void) | undefined; set?: ((text: string) => void) | undefined }
+
+function Filtered(props: ListProps & { source: ViewSource; list: ListText }) {
   const store = useStore(props.host.store);
-  const lines = createMemo(() => props.lines, undefined, { equals: sameJson });
-  const tagged = createMemo(() => lines().some((l) => l.words?.startsWith("Tag: ")));
-  const { source, lines: read } = useList(props.host, props.source, (from) => {
-    const tags = tagged() ? from.tags() : [];
-    return readLines(store(), listParts(store(), props.source, from.fields, tags, lines()), { ...props.list, lines: lines() });
-  });
-  return <ListRows host={props.host} kind={props.source.kind} source={source()} lines={read()} leave={props.leave} />;
+  const lines = createMemo(() => props.list.lines, undefined, { equals: sameJson });
+  const [open, setOpen] = createSignal(false);
+  const tagged = createMemo(() => open() || lines().some((l) => l.words?.startsWith("Tag: ")));
+  const partsOf = (from: Source) => listParts(store(), props.source, from.fields, tagged() ? from.tags() : [], linkedIn(store(), lines()));
+  const { source, lines: read } = useList(props.host, props.source, (from) => readLines(store(), partsOf(from), { ...props.list, lines: lines() }));
+  // The same until they change, so that a chip or its menu keeps the focus
+  // through a sync.
+  const parts = createMemo(() => (props.set ? partsOf(source()) : []), undefined, { equals: sameJson });
+  const chips = () => filterChips(parts(), read().filter);
+  const editing = () => !!props.set && !source().missing() && (open() || (!!read().unread.length && !source().loading()));
+
+  // Lines that can't be read stay as they are. The heading follows the filter
+  // until the member types one.
+  const change = (filter: Record<string, string>, unread = read().unread) => {
+    const { heading, source: from } = props.list;
+    const text = withLines(props.text, from, filterLines(store(), parts(), filter), unread.map((l) => l.raw));
+    props.set!(heading === headingOf(parts(), read().filter, source().name) ? withHeading(text, headingOf(parts(), filter, source().name)) : text);
+  };
+  const actions = (line: UnreadLine) => {
+    const without = () => read().unread.filter((l) => l !== line);
+    return [
+      ...nearChoices(parts(), line.words).map((near) => ({ label: near.words, run: () => change({ ...read().filter, [near.key]: near.value }, without()) })),
+      { label: "Remove", run: () => change(read().filter, without()) }
+    ];
+  };
+  const unread = createMemo(() => read().unread.map((line) => ({ words: line.words, get actions() { return actions(line); } })));
+  return (
+    <>
+      <div class="live-head">
+        <Show when={props.set} fallback={<span class="live-heading">{props.list.heading}</span>}>
+          <input class="live-heading" type="text" aria-label="List heading" placeholder="Live list" value={props.list.heading}
+            onInput={(e) => props.set!(withHeading(props.text, e.currentTarget.value))}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); props.leave?.(); } }} />
+          <FilterButton quiet count={chips().length + read().unread.length} expanded={editing()} onClick={() => setOpen(!open())} />
+        </Show>
+      </div>
+      <Show when={editing()}>
+        <div class="live-filters">
+          <FilterChips parts={parts()} filter={read().filter} unread={unread()} onChange={(next) => change(next)} />
+        </div>
+      </Show>
+      <ListRows host={props.host} kind={props.source.kind} source={source()} lines={read()} leave={props.leave} />
+    </>
+  );
 }
 
-export function LiveList(props: { host: ListHost; text: string; leave?: (() => void) | undefined }) {
+export function LiveList(props: ListProps) {
   const list = createMemo(() => listText(props.text));
   const source = createMemo(() => sourceOf(list()?.source ?? ""), undefined, { equals: sameSource });
+  let root!: HTMLDivElement;
+  // A menu's Escape is its own.
+  const escape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !props.leave || !root.contains(e.target as Node)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    props.leave();
+  };
   return (
     <Show when={list()}>
-      <div role="group" aria-label={list()!.heading || "Live list"} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && props.leave) { e.preventDefault(); e.stopPropagation(); props.leave(); } }}>
-        <div class="live-head"><span class="live-heading">{list()!.heading}</span></div>
-        <Show when={source()} keyed>{(from) => <Filtered host={props.host} source={from} lines={list()!.lines} list={list()!} leave={props.leave} />}</Show>
+      <div ref={root} role="group" aria-label={list()!.heading || "Live list"} onKeyDown={escape}>
+        <Show when={source()} keyed>{(from) => <Filtered {...props} source={from} list={list()!} />}</Show>
       </div>
     </Show>
   );
 }
 
 // Draws the list of `text` into `el`, in place of what is there.
-export function drawList(el: HTMLElement, host: ListHost, text: Accessor<string>, leave?: () => void) {
+export function drawList(el: HTMLElement, host: ListHost, list: { text: Accessor<string>; leave?: () => void; set?: (text: string) => void }) {
   el.replaceChildren();
-  return render(() => <LiveList host={host} text={text()} leave={leave} />, el);
+  return render(() => <LiveList host={host} text={list.text()} leave={list.leave} set={list.set} />, el);
 }

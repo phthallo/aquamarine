@@ -13,6 +13,7 @@ import { richFinder } from "../editor/find_rich";
 import { slashAt, slashHint, textBeforeCaret, triggerHint } from "../editor/slash";
 import { triggerInsert } from "../editor/triggers";
 import { codeHighlight } from "../editor/code_highlight_rich";
+import { composeList, listComposer, type DrawComposer } from "../editor/list_composer";
 import { refreshRichSuggestions, richSuggestions, richSuggestKey } from "../editor/suggest_rich";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { afterFrontmatter, splitFrontmatter } from "../markdown";
@@ -77,8 +78,9 @@ const BY_FORMAT = new Map(BUTTONS.flat().map((b) => [b.format, b]));
 interface Tool { label: string; icon?: typeof Bold; glyph?: string; run: (v: RichView, button: HTMLElement) => void; enabled?: (s: EditorState) => boolean; pressed?: (s: EditorState) => boolean }
 
 // A row of the insert menu; `trigger` is what a "Link to" row types, shown
-// at the row's end.
-interface InsertItem { label: string; trigger?: string; run: (v: RichView) => void }
+// at the row's end. One that `asks` has a field of its own, which takes the
+// focus, and leaves the undo list alone until it is answered.
+interface InsertItem { label: string; trigger?: string; run: (v: RichView) => void; asks?: boolean }
 
 const CORE = WIKILINK_CLAIM.extensionId;
 const CORE_LABELS: Record<string, string> = { task: "Task", event: "Event" };
@@ -114,7 +116,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; liveList?: DrawList; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; liveList?: DrawList; listComposer?: DrawComposer; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -274,7 +276,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       // "@" over a selection asks an agent about it (G38) and keeps the text.
       new Plugin({ props: { handleTextInput: (v, from, to, text) => text === MENTION && from !== to
         && picker.askOn({ text: v.state.doc.textBetween(from, to, "\n", "\uFFFC"), coords: () => v.coordsAtPos(from), context: v.dom }) } }),
-      codeHighlight()
+      codeHighlight(),
+      ...(props.listComposer ? [listComposer(props.listComposer)] : [])
     ]
   };
 
@@ -561,7 +564,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         : [{ label: "Image", run: () => pickImage(false) }] : []),
       ...(blocks ? [
         { label: "Divider", run: (v: RichView) => insertBlock("divider")(v.state, v.dispatch) },
-        { label: "Code block", run: (v: RichView) => insertBlock("code")(v.state, v.dispatch) }
+        { label: "Code block", run: (v: RichView) => insertBlock("code")(v.state, v.dispatch) },
+        ...(props.listComposer ? [{ label: "Live list", asks: true, run: (v: RichView) => composeList(v.state, v.dispatch) }] : [])
       ] : []),
       // These formats toggle, so they leave the list where the caret already has them.
       ...(["callout", "task"] as const).filter((f) => !view || !active(view.state, f)).map((f) => ({ label: f === "callout" ? "Callout" : "Task list", run: (v: RichView) => runFormat(v, f) })),
@@ -597,11 +601,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     const open = inserting();
     setInserting(null);
     if (!view || !item || !open) return;
-    if (open.from != null) view.dispatch(view.state.tr.delete(open.from, view.state.selection.from));
+    if (open.from != null) view.dispatch(view.state.tr.delete(open.from, view.state.selection.from).setMeta("addToHistory", !item.asks));
     // The pick lands after the selection rather than over it.
     else if (!view.state.selection.empty) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)));
     item.run(view);
-    view.focus();
+    if (!item.asks) view.focus();
   }
   // Keeps an open menu's filter on what follows its slash, and closes it
   // when the caret leaves the slash or the slash is deleted, or, opened
@@ -723,7 +727,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     });
     const reposition = (e: Event) => { suggestions.scrolled(e.target); if (view && menu()) place(view); };
     document.addEventListener("scroll", reposition, true);
-    const within = (n: EventTarget | null) => n instanceof globalThis.Node && (view!.dom.contains(n) || !!menuEl?.contains(n));
+    // The formatting toolbar has nothing to do in a live list.
+    const inList = (n: EventTarget | null) => n instanceof Element && !!n.closest(".live-list, .live-composer");
+    const within = (n: EventTarget | null) => n instanceof globalThis.Node && !inList(n) && (view!.dom.contains(n) || !!menuEl?.contains(n));
     const focusIn = (e: FocusEvent) => setFocused(within(e.target));
     const focusOut = (e: FocusEvent) => { if (within(e.target) && !within(e.relatedTarget)) setFocused(false); };
     document.addEventListener("focusin", focusIn);

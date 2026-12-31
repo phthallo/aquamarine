@@ -18,7 +18,7 @@ async function draw(text: string) {
   const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn(), open: vi.fn() };
   const el = document.createElement("div");
   document.body.append(el);
-  return { store, nav, el, dispose: drawList(el, { store, nav, pageId: () => "p1" }, () => text), rows: () => [...el.querySelectorAll(".vtext")].map((n) => n.textContent) };
+  return { store, nav, el, dispose: drawList(el, { store, nav, pageId: () => "p1" }, { text: () => text }), rows: () => [...el.querySelectorAll(".vtext")].map((n) => n.textContent) };
 }
 
 it("shows no rows while a line of its filter can't be read", async () => {
