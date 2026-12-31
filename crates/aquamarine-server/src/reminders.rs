@@ -714,12 +714,11 @@ impl Leads {
     }
 
     /// Whether a reminder of `event` that `user` got before `now` still fits
-    /// what they chose. Turning the setting off takes none back.
+    /// what they chose for it. A change of the setting takes none back.
     fn stands(&self, event: Uuid, user: Uuid, starts: NaiveDateTime, now: NaiveDateTime) -> bool {
-        match self.get(event, user) {
-            Some(lead) => starts - TimeDelta::minutes(lead) <= now,
-            None => !self.choices.contains_key(&(event, user)),
-        }
+        self.choices.get(&(event, user)).is_none_or(|minutes| {
+            minutes.is_some_and(|lead| starts - TimeDelta::minutes(lead.into()) <= now)
+        })
     }
 }
 
