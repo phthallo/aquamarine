@@ -1203,6 +1203,9 @@ fn agent_copies_encrypted(env: &Env) -> Outcome {
     }
     later(env, &ws)?;
     keys::encrypt(env, &ws, id, "records")?;
+    let args =
+        json!({ "collection": id, "remove": ["who_has_it"], "why": "Only Zanzibar One has it" });
+    suggest(&ws, &ws.token, "collections_change", args)?;
     match kept(env, "Zanzibar")? {
         0 => Ok(()),
         n => Err(format!("{n} readable copies are left")),

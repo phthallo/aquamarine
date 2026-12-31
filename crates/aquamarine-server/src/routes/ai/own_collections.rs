@@ -467,9 +467,13 @@ pub(super) async fn trial(
         let id = collection_id(args);
         // Held until the caller's transaction ends, so that nobody gives a
         // field its first value between this and a save in that transaction.
-        found(conn, ws.account_id, &id).await?;
+        let install = found(conn, ws.account_id, &id).await?;
         // As `of_collection` finds it again.
         args.insert("collection".into(), json!(id));
+        if install.encrypted(COLLECTION) {
+            // It can quote a record, and what waits is kept readable.
+            args.remove("why");
+        }
     }
     let done = tried(conn, ws, user, (name, args)).await?;
     if !done.changed {
