@@ -46,7 +46,7 @@
     "perfect-freehand": "^1.2.3",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-history": "^1.5.1",
-    "prosemirror-inputrules": "^1.5.1",
+    "prosemirror-inputrules": "^1.7.0",
     "prosemirror-keymap": "^1.2.3",
     "prosemirror-markdown": "^1.13.9",
     "prosemirror-model": "^1.26.0",
