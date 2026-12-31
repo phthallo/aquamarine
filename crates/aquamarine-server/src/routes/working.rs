@@ -18,7 +18,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::activity::limit_of;
-use super::ai::change_titles::with_field_words;
+use super::ai::change_titles::{LINES_SQL, with_field_words, with_plain_lines};
 use super::ai::moved_dates::{MOVES, SHOWN};
 use super::ai::workspace::handoff::HandOff;
 use super::ai::workspace::in_place::InPlace;
@@ -92,8 +92,8 @@ fn title_of(prompt: &str) -> String {
 
 /// A change's summary, cut to a row's width. The fields are put in words
 /// first, as the app can't read a code that the cut left half of.
-fn summary_of(summary: &str) -> String {
-    title_of(&with_field_words(summary))
+fn summary_of(tool: &str, summary: &str, lines: &Value) -> String {
+    title_of(&with_field_words(&with_plain_lines(tool, summary, lines)))
 }
 
 /// The record a run works on: the note the member asked in, the task another
@@ -223,8 +223,9 @@ async fn index(
     // The latest changes each run has made: its step lines.
     let steps = sqlx::query(&format!(
         "SELECT ai_run_id, count(*)::bigint AS n, \
-           (array_agg(summary ORDER BY created_at DESC, id DESC))[1:{STEPS}] AS lines \
-         FROM ai_actions WHERE ai_run_id = ANY($1) AND user_id = $2 AND moved_with IS NULL \
+           (array_agg(jsonb_build_array(a.tool, a.summary, {LINES_SQL}) \
+             ORDER BY created_at DESC, id DESC))[1:{STEPS}] AS lines \
+         FROM ai_actions a WHERE ai_run_id = ANY($1) AND user_id = $2 AND moved_with IS NULL \
          GROUP BY ai_run_id"
     ))
     .bind(&runs)
@@ -282,15 +283,19 @@ async fn index(
         let made = steps
             .iter()
             .find(|s| s.try_get::<Uuid, _>("ai_run_id").ok() == Some(id));
-        let (count, mut lines): (i64, Vec<String>) = match made {
+        let (count, lines): (i64, Vec<Value>) = match made {
             Some(s) => (
                 s.try_get("n")?,
-                s.try_get::<Option<Vec<String>>, _>("lines")?
+                s.try_get::<Option<Vec<Value>>, _>("lines")?
                     .unwrap_or_default(),
             ),
             None => (0, Vec::new()),
         };
-        lines.reverse();
+        let step = |step: &Value| {
+            let text = |at: usize| step[at].as_str().unwrap_or("");
+            with_plain_lines(text(0), text(1), &step[2]).into_owned()
+        };
+        let lines: Vec<String> = lines.iter().rev().map(step).collect();
         item["steps"] = json!(lines);
         item["step_count"] = json!(count);
         item["step"] = json!(row.try_get::<Option<String>, _>("step")?);
@@ -401,11 +406,11 @@ async fn finished(
              count(*) FILTER (WHERE k.failed) AS failed, \
              count(*) FILTER (WHERE k.proposed) AS proposed, \
              count(*) FILTER (WHERE k.waiting) AS waiting, \
-             (array_agg(jsonb_build_object('tool', k.tool, 'remote', k.remote, 'summary', k.summary, \
+             (array_agg(jsonb_build_object('tool', k.tool, 'remote', k.remote, 'summary', k.summary, 'lines', k.lines, \
                  'moves', k.moves) \
                  ORDER BY k.proposed DESC, k.failed DESC, k.status = 'proposed' DESC, k.created_at, k.id) \
                FILTER (WHERE k.made OR k.failed OR k.proposed))[1] AS change \
-           FROM (SELECT a.id, a.tool, {status} AS status, a.summary, a.created_at, {MOVES} AS moves, \
+           FROM (SELECT a.id, a.tool, {status} AS status, a.summary, {LINES_SQL} AS lines, a.created_at, {MOVES} AS moves, \
                (a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%') AS remote, \
                ({status} = 'applied' OR {saving}) AND a.tool <> $5 AS made, \
                (a.status = 'applied' OR {saving}) AND a.tool = $5 AS sent, \
@@ -435,7 +440,12 @@ async fn finished(
         let error: Option<String> = row.try_get("error")?;
         let mut change: Option<Value> = row.try_get("change")?;
         if let Some(change) = &mut change {
-            change["summary"] = json!(summary_of(change["summary"].as_str().unwrap_or("")));
+            let lines = change["lines"].take();
+            let text = |key: &str| change[key].as_str().unwrap_or("");
+            change["summary"] = json!(summary_of(text("tool"), text("summary"), &lines));
+            if let Some(change) = change.as_object_mut() {
+                change.remove("lines");
+            }
             if change["moves"].is_null()
                 && let Some(change) = change.as_object_mut()
             {

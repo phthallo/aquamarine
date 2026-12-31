@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::line_changes::{self, Pass, Proposal, SCHEMA_TOKENS, SENT_TOKENS, key_of, tokens};
 use super::member_questions::{Member, members};
 use super::providers::Stored;
-use super::toolbox::quoted;
+use super::toolbox::quoted_line;
 use super::{agent, fact_doubts};
 use crate::queue::Failure;
 use crate::routes::about;
@@ -318,7 +318,7 @@ fn seen(fact: &Stated) -> String {
 }
 
 fn proposal(item: &Item, goes: &Stated, stays: &Stated, same: bool) -> Proposal {
-    let (line, by) = (quoted(&goes.quote), quoted(&stays.quote));
+    let (line, by) = (quoted_line(&goes.quote), quoted_line(&stays.quote));
     // A card with several changes shows only this of each.
     let reason = match same {
         true => format!("{line} says the same as {by}"),
@@ -348,7 +348,7 @@ fn proposal(item: &Item, goes: &Stated, stays: &Stated, same: bool) -> Proposal 
 
 /// What the card says.
 pub(super) fn summary(merge: bool, args: &Map<String, Value>) -> String {
-    let line = |key: &str| quoted(args.get(key).and_then(Value::as_str).unwrap_or_default());
+    let line = |key: &str| quoted_line(args.get(key).and_then(Value::as_str).unwrap_or_default());
     match merge {
         true => format!("Merge {} into {}", line("line"), line("by")),
         false => format!("Mark {} as no longer true", line("line")),

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
+use super::ai::change_titles::{LINES_SQL, with_plain_lines};
 use super::ai::etiquette::VIEW_LEASE;
 use super::ai::moved_dates::SHOWN;
 use super::ai::sealed_changes::SEALED;
@@ -121,7 +122,7 @@ async fn index(
     // left is known only when the note, one of its versions or the next
     // change's undo holds the one saved then; otherwise `after` is null.
     let rows = sqlx::query(&format!(
-        "WITH marked AS (SELECT a.id, a.status, a.tool, a.summary, \
+        "WITH marked AS (SELECT a.id, a.status, a.tool, a.summary, {LINES_SQL} AS lines, \
          CASE WHEN $10 OR a.status = 'proposed' THEN a.arguments ELSE '{{}}'::jsonb END AS arguments, \
          CASE WHEN $10 OR a.status = 'proposed' THEN a.undo END AS undo, \
          {SEALED} AS sealed, a.depends_on, a.ai_run_id, a.applied_at, COALESCE(a.applied_at, a.created_at) AS at, \
@@ -181,13 +182,15 @@ async fn index(
             .map(|u| u["attrs"]["body"].clone())
             .unwrap_or(Value::Null);
         let depends_on: Vec<Uuid> = row.try_get("depends_on")?;
+        let tool: String = row.try_get("tool")?;
+        let summary: String = row.try_get("summary")?;
         let mut mark = json!({
             "id": row.try_get::<Uuid, _>("id")?.to_string(),
             "run_id": row.try_get::<Option<Uuid>, _>("ai_run_id")?.map(|r| r.to_string()),
             "kind": if status == "proposed" { "suggestion" } else { "change" },
             "status": status,
-            "tool": row.try_get::<String, _>("tool")?,
-            "summary": row.try_get::<String, _>("summary")?,
+            "tool": tool,
+            "summary": with_plain_lines(&tool, &summary, &row.try_get("lines")?),
             "arguments": row.try_get::<Value, _>("arguments")?,
             "before": before,
             "after": row.try_get::<Option<String>, _>("after")?,

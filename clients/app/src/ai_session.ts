@@ -14,6 +14,7 @@ import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
 import { fmtDate, fmtFullDate, localDay, noteTitle, quotedDays, titleDay, workspaceTimeOfDay, workspaceToday } from "./format";
 import { fieldWord } from "./field_labels";
+import { plainText } from "./markdown";
 import { proseDates } from "./note_dates";
 
 // The agent's note writes this device builds and encrypts where notes are
@@ -1617,6 +1618,29 @@ export function countVerbs(picked: string[], set = picked) {
   return set.length < 2 || !picked.length ? verb : `${verb} ${picked.length}`;
 }
 
+// Words of a note in a change's title, in quotes and at most 80 characters
+// (toolbox.rs `quoted`).
+const inQuotes = (text: string) => {
+  const chars = [...text.trim().replace(/\s+/g, " ")];
+  return `“${chars.length > 80 ? `${chars.slice(0, 77).join("")}...` : chars.join("") || "untitled"}”`;
+};
+export const quotedLine = (text: string) => inQuotes(text.split("\n").map(plainText).join(" "));
+// A heading can come without its marks, and then start with a number of its own.
+export const headingText = (text: string) => plainText(/^\s*#+\s/.test(text) ? text : `# ${text}`);
+
+// The summary with the words of a note that it quotes as the note shows them.
+// An older one, and one that only this device can read, quotes the Markdown.
+// Only what is exactly that is replaced, so no words are read twice
+// (change_titles.rs `with_plain_lines`).
+function summaryOf({ tool, summary, arguments: args }: Named) {
+  if (/^(notes|facts)_/.test(tool)) for (const key of ["text", "line", "by", "heading", "section"]) {
+    const text = (str(args?.[key]) ?? "").trim(), first = text.split("\n")[0]!;
+    const [was, words] = [[inQuotes(text), text], [inQuotes(first), first], [`“${text}”`, text]].find(([was]) => summary.includes(was!)) ?? [];
+    if (text && was) summary = summary.replace(was, () => (key === "heading" || key === "section" ? inQuotes(headingText(words!)) : quotedLine(words!)));
+  }
+  return summary;
+}
+
 // The summary with a quoted YYYY-MM-DD as the app shows dates. Where the
 // change names no record the server holds (an agent left out or garbled the
 // id), the server quotes "unknown task"; that reads as "a task" here.
@@ -1637,7 +1661,7 @@ export const summaryText = (action: Named) => extensionTitle(action) ?? sentence
 function sentenceOf(action: Named) {
   if (action.moves) return moveTitle(action.moves, action.arguments?.title);
   const verb = CORE[action.tool] || action.tool === "needs_hold" ? null : verbOf(action);
-  const summary = verb && verb[1] !== "record" ? action.summary.replace(/^[^:“]+:[^“(]*(?=“)/, `${verb[0]} ${verb[1]} `) : action.summary;
+  const summary = verb && verb[1] !== "record" ? action.summary.replace(/^[^:“]+:[^“(]*(?=“)/, `${verb[0]} ${verb[1]} `) : summaryOf(action);
   return shownSummary(summary);
 }
 
@@ -1681,7 +1705,7 @@ function extensionTitle(action: Named): string | null {
 // name, its date: "Interaction on 18 Dec" for "People: log interaction
 // “2026-12-18”".
 export function itemLabel(action: AiAction) {
-  const text = namedSummary(action.summary);
+  const text = namedSummary(summaryOf(action));
   const quoted = text.match(/“([^”]*)”/)?.[1];
   if (!quoted) return text;
   if (!titleDay(quoted)) return quoted;

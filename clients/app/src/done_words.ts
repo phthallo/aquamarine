@@ -1,4 +1,4 @@
-import { CORE, summaryText } from "./ai_session";
+import { CORE, headingText, summaryText } from "./ai_session";
 import { noteTitle, titleDay } from "./format";
 import type { AiAction } from "./types";
 
@@ -45,7 +45,7 @@ export function doneWords(action: Pick<AiAction, "tool" | "remote" | "summary" |
   const lead = [past, ...others].join(" ").replace(/^(\S+) (?:entries|task|event|project|routine|tag)(?= |$)/, verb === "Create" ? "$&" : "$1");
   // The section is where the text went, and a day's note is only a date.
   if (tool === "notes_upsert" || tool === "notes_replace_section") {
-    const section = text(args?.section ?? args?.heading).replace(/^#+ /, "") || quoted(after)?.name;
+    const section = headingText(text(args?.section ?? args?.heading)) || quoted(after)?.name;
     const day = titleDay(quoted(action.summary)?.name ?? "") ? `, ${name}` : "";
     return section ? { lead, name: section, rest: day } : { lead, name, rest: "" };
   }

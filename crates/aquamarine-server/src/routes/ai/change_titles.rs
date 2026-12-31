@@ -13,8 +13,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::actions::with_day_labels;
-use super::toolbox::{all_day_when, capitalize};
-use super::workspace;
+use super::toolbox::{all_day_when, capitalize, quoted, quoted_heading, quoted_line};
+use super::{old_instructions, workspace};
 use crate::recurrence::{self, Rule};
 use crate::routes::calendar;
 use crate::{params, preferences, time};
@@ -146,12 +146,59 @@ fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a valid pattern")
 }
 
+/// The arguments of change `a` that `with_plain_lines` reads.
+pub(crate) const LINES_SQL: &str = "jsonb_build_object('text', a.arguments -> 'text', \
+    'line', a.arguments -> 'line', 'by', a.arguments -> 'by', \
+    'heading', a.arguments -> 'heading', 'section', a.arguments -> 'section')";
+
+/// A stored summary with the words of a note that it quotes as the note shows
+/// them. Older ones quote the Markdown. Only what is exactly the Markdown of
+/// an argument is replaced, so that no words are read twice: "2. Call Sam",
+/// from "**2.** Call Sam", is no list item. The app does the same for changes
+/// that only it can read (`summaryOf` in clients/app/src/ai_session.ts).
+pub(crate) fn with_plain_lines<'a>(tool: &str, summary: &'a str, args: &Value) -> Cow<'a, str> {
+    let mut summary = Cow::Borrowed(summary);
+    if tool == old_instructions::TOOL
+        && let Some(line) = args["line"].as_str()
+    {
+        return Cow::Owned(old_instructions::summary(line));
+    }
+    if !(tool.starts_with("notes_") || tool.starts_with("facts_")) {
+        return summary;
+    }
+    for key in ["text", "line", "by", "heading", "section"] {
+        let Some(text) = args[key].as_str().map(str::trim) else {
+            continue;
+        };
+        let first = text.lines().next().unwrap_or_default();
+        // The nightly check quotes a whole line, however long.
+        let was = [
+            (quoted(text), text),
+            (quoted(first), first),
+            (format!("“{text}”"), text),
+        ];
+        if let Some((was, text)) = was.iter().find(|(was, _)| summary.contains(was)) {
+            let plain = match key {
+                "heading" | "section" => quoted_heading(text),
+                _ => quoted_line(text),
+            };
+            summary = Cow::Owned(summary.replacen(was, &plain, 1));
+        }
+    }
+    summary
+}
+
 fn words(change: &Change, before: Option<&Before>, look: &Look) -> String {
     static TUNED: LazyLock<Regex> =
         LazyLock::new(|| regex(r"^(.+?)(?: ·|,) dismissed \d+ times in \d+ days$"));
     if let Some(moves) = change.moves.filter(|moves| moves.is_object()) {
         return move_title(moves, change.arguments, look);
     }
+    let summary = with_plain_lines(change.tool, change.summary, change.arguments);
+    let change = &Change {
+        summary: &summary,
+        ..*change
+    };
     if change.remote {
         let named = change.server.and_then(|server| {
             let text = change.summary.strip_prefix(server)?.strip_prefix(": ")?;
