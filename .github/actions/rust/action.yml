@@ -11,6 +11,9 @@ inputs:
   save-cache:
     description: Set to "false" to only restore the cache.
     default: "true"
+  workspace:
+    description: The folder of the Cargo.lock and target that are cached.
+    default: "."
 
 runs:
   using: composite
@@ -49,3 +52,4 @@ runs:
       with:
         key: ${{ inputs.cache-key }}-${{ steps.image.outputs.name }}
         save-if: ${{ inputs.save-cache }}
+        workspaces: ${{ inputs.workspace }}
