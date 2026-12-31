@@ -69,6 +69,7 @@ mod reviewer;
 mod routines;
 mod runner;
 mod runs_on_auto;
+mod saved_views;
 mod scenarios;
 mod sealed;
 mod search_first;
@@ -112,6 +113,7 @@ pub fn all() -> Vec<Case> {
         workspace::CASES,
         projects::CASES,
         tasks::CASES,
+        saved_views::CASES,
         view_feeds::CASES,
         pages::CASES,
         presence::CASES,

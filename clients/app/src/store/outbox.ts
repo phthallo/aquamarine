@@ -629,7 +629,7 @@ export abstract class StoreOutbox extends StoreSync {
         this.focusSessions.set(entry.id, await api.focusSession(entry.id));
       } else if (entry.kind.startsWith("notification.")) {
         this.replaceRecords(this.notifications, await api.notifications());
-      } else if (entry.kind === "prefs" || entry.kind === "ext_approvals") {
+      } else if (entry.kind === "prefs" || entry.kind === "ext_approvals" || entry.kind === "views") {
         this.takeMe(await this.askMe(api));
       } else if (entry.kind === "need.snooze") {
         this.forgetSnooze(entry.key);
@@ -932,6 +932,10 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       case "prefs":
         await this.sendPrefs(api, entry.prefs);
+        break;
+      case "views":
+        this.takeMe(await api.updateViews(entry.changes, this.preferences.saved_views));
+        this.prefsAnswered++;
         break;
       case "ext_approvals":
         this.takeMe(await api.updateExtensionApprovals(entry.approvals));

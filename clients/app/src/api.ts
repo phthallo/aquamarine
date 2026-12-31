@@ -10,6 +10,7 @@ import type { AgentInstructionsPanel, AiAction, AiContext, AiConversation, AiPro
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
+import type { ViewChanges } from "./store/shared";
 import type { ScreenReport } from "./screen_report";
 import { filterParams, type SearchFilters } from "./search_filters";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
@@ -472,6 +473,8 @@ export class Api {
   requestOwnAccess(note: string) { return this.post<Access>("/access_request", { note }); }
   // From someone not signed in; every address gets the same answer.
   requestAccess(email: string, note: string) { return this.post<void>("/access_requests", { email_address: email, note }); }
+  // Changes the saved views named. A server from before that reads the map.
+  updateViews(changes: ViewChanges, saved_views: unknown) { return this.patch<Me>("/me", { saved_view_changes: changes, preferences: { saved_views } }); }
   // Sets each named extension's approval, or removes it where null.
   updateExtensionApprovals(approvals: Record<string, unknown>) { return this.patch<Me>("/me", { extension_approvals: approvals }); }
   today(date?: string) { return this.get<Today>("/today", date ? { date } : undefined); }
