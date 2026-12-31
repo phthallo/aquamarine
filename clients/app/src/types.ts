@@ -1031,6 +1031,17 @@ export interface GoalKeeper {
   earlier: { text: string; due_on: string | null; outcome: "applied" | "rejected" | "answered" }[];
 }
 
+// One part of a change of a collection made without an extension. `field`: its
+// id, `name`: what it is called, left out once it is gone for good; `type`:
+// what it holds; `to`: its new name or type. `values` and `titles`: what goes
+// out of sight, null where the server can't count it. `gone`: the field was
+// removed meanwhile.
+export interface OwnPart {
+  op: "remove" | "type" | "rename" | "due" | "not_due" | "move" | "add" | "records";
+  field?: string; name?: string; type?: string; to?: string; count?: number;
+  values?: number | null; titles?: string[]; gone?: boolean;
+}
+
 export interface AiAction {
   id: string;
   tool: string;
@@ -1094,6 +1105,9 @@ export interface AiAction {
   // Set on a change of a line that a nightly look suggests, with the newer
   // note that it comes from; null for a repeated line (routes/ai/line_changes.rs).
   memory?: { note: { id: string; title: string } | null };
+  // The collection made without an extension that it made or changes.
+  // `loses`: it waits because values go out of sight.
+  collection?: { id: string; name: string; parts: OwnPart[]; deleted?: boolean; loses?: boolean };
   // The agent whose workflow's run made it.
   agent?: { id: string; name: string };
   // Its workflow is on Suggest: it shows only where it applies.

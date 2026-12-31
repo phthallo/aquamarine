@@ -866,7 +866,13 @@ a saved one, or its Undo, is done by the job `CollectionChangedJob`. Cases:
 `collections/agent-undo-keeps-values`,
 `collections/agent-copies-encrypted`.
 
-- [x] GET /api/v1/collections
+A change of these tools has `collection` in its action's JSON: `{ id, name, parts,
+deleted, loses }`. Each of `parts` is one thing it does, `{ op, name, to }`, with the
+fields' names as they are now. While it waits, a part that takes values out of sight has
+`values`, counted at each read, null where they are encrypted, and `titles`, the first
+three records; its `summary` is then the question in one line.
+
+- [x] GET /api/v1/collections (each with `last` in the app: what the member's own agents did to its fields without asking in the last 24 hours and can still undo, as `{ id, by, parts }`)
 - [x] POST /api/v1/collections (`name`, `singular`, `icon`, `fields`: 1 to 30 of `{ name, type, due }`, the first a text that names the record; `records`: up to 100 lists of values in the order of the fields)
 - [x] PATCH /api/v1/collections/:id (`name`, `singular`, `icon`, `remove` and `restore`: field ids, `change`: `{ field, name, type, due, after }`, `add`, `records`, `dry`, `sealed`)
 - [x] DELETE /api/v1/collections/:id (who made it, an admin or the owner)
@@ -1034,9 +1040,9 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/browser/tasks/:id/messages
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
   `auto_apply=1` lists the waiting changes of workflow runs that save at once)
-- [x] POST /api/v1/ai/actions/batch (Rust only; `decision` is accept, skip, undo or reopen; `again` maps the id of a change that its service didn't confirm to its `unconfirmed_at`, to call the service again; a change that others were using at the same moment on each of three tries is refused with 409; case `agent-access/sets-at-the-same-moment`)
+- [x] POST /api/v1/ai/actions/batch (Rust only; `decision` is accept, skip, undo or reopen; `again` maps the id of a change that its service didn't confirm to its `unconfirmed_at`, to call the service again, and `shown` the id of a collection's change to its `parts`; a change that others were using at the same moment on each of three tries is refused with 409; case `agent-access/sets-at-the-same-moment`)
 - [x] PATCH /api/v1/ai/actions/:id (Rust only)
-- [x] POST /api/v1/ai/actions/:id/apply (Rust only: `again`, a change's `unconfirmed_at`, calls again a service that didn't confirm the change; without it that is refused with 409; case `ai/unconfirmed-service-change`)
+- [x] POST /api/v1/ai/actions/:id/apply (Rust only: `again`, a change's `unconfirmed_at`, calls again a service that didn't confirm the change; without it that is refused with 409; case `ai/unconfirmed-service-change`; `shown`: the `parts` of a collection's change as the card showed them, refused with 409 when it would now take other values out of sight; case `collections/agent-removes-values`)
 - [x] POST /api/v1/ai/actions/:id/reject
 - [x] POST /api/v1/ai/actions/:id/undo (Rust only: `left`, here and in the batch's results, lists the fields that were edited since and stay, each as its record's id and its name; 409 when no field is left to put back; case `ai/undo-keeps-newer-edits`)
 - [x] POST /api/v1/ai/actions/:id/reopen (Rust only: puts a dismissed change back to waiting within 24 hours; refused with 409 for a keyed or device run's change and a write to an end-to-end encrypted collection, whose dismiss stripped it, and, with the reason, for a Goal keeper suggestion that a run could not make now; cases `ai/reopen-dismissed-change`, `goal-keeper/undo-of-a-dismiss`)

@@ -1,0 +1,25 @@
+/* A change of a collection made without an extension (screens/own_change.tsx). */
+.own-change, .own-result { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+:is(.own-change, .own-result) :is(p, ul) { margin: 0; }
+.own-in, .own-why { color: var(--ink-2); }
+.own-change .link { display: inline; font: inherit; white-space: normal; }
+.own-loss { font-weight: 600; }
+/* Beside a line that loses something, the others are quiet. */
+.own-parts:has(.own-loss) > li:not(:has(.own-loss)) { color: var(--ink-2); }
+.own-parts > li:has(.own-loss) { font-weight: 600; }
+.own-titles { display: block; font-weight: 400; color: var(--ink-2); }
+.own-result > button { align-self: flex-start; }
+.own-parts { display: flex; flex-direction: column; gap: 8px; padding: 0; list-style: none; }
+.own-done { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.own-done > svg { flex: none; margin-top: 2px; }
+.own-done .link { display: inline; font: inherit; white-space: normal; text-align: start; }
+.own-ask { display: flex; flex-direction: column; gap: 8px; flex: 1 1 100%; min-width: 0; }
+.own-question { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* The buttons of a change that asks stay in sight under a long one. */
+:is(.ai-answer, .ai-card-body) .ai-item:has(> .own-ask) > .ai-decide { position: sticky; bottom: 0; z-index: 1; flex: 1 1 100%; margin: 0 -8px -4px; padding: 4px 8px 6px; border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, var(--surface)); }
+.ai-answer .ai-item:has(> .own-ask) > .ai-decide { bottom: -12px; }
+.needs-box .needs-card:has(.own-change) .uc-foot { position: sticky; bottom: 0; z-index: 1; padding-block: 8px; background: var(--bg); }
+/* The room under the card's own scroll box. */
+.needs-open .needs-card:has(.own-change) .uc-foot { bottom: -24px; }
+.ai-item > .own-done { flex: 1 1 0; }
+.own-result { flex: 1 1 100%; }

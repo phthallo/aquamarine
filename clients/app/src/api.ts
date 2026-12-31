@@ -1052,7 +1052,7 @@ export class Api {
       return this.send<AiAction>("POST", `/ai/actions/${action.id}/apply`, { body, timeout: SERVICE_TIMEOUT });
     }
     if (action.tool !== "events_create" || !(await this.sealing?.encrypts("calendar_events"))) {
-      return this.post<AiAction>(`/ai/actions/${action.id}/apply`);
+      return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { shown: action.collection?.parts });
     }
     const id = crypto.randomUUID();
     const { ciphertext, key_version } = await this.sealing!.event(id, { title: "", ...action.arguments });
@@ -1077,7 +1077,9 @@ export class Api {
     return this.send<{ results: { id: string; status: number; action?: AiAction; error?: string }[] }>("POST", "/ai/actions/batch", {
       body: {
         ids: actions.map((a) => a.id), decision, ...(Object.keys(sealed).length ? { sealed } : {}), ...(together ? { together: true } : {}),
-        ...(again ? { again: { [actions[0].id]: again } } : {})
+        ...(again ? { again: { [actions[0].id]: again } } : {}),
+        // What the cards said of a collection's change, which is refused once it isn't so.
+        ...(actions.some((a) => a.collection) ? { shown: Object.fromEntries(actions.map((a) => [a.id, a.collection?.parts])) } : {})
       },
       ...(decision === "accept" && actions.some((a) => a.remote) ? { timeout: SERVICE_TIMEOUT } : {})
     });
