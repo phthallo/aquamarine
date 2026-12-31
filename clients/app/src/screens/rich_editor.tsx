@@ -4,7 +4,7 @@ import { Bold, ChevronDown, Code, Ellipsis, Heading1, Heading2, Heading3, Info, 
 import type { EditorState } from "prosemirror-state";
 import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
-import { active, createState, createView, insertBlock, markRange, reopenState, replaceState, runFormat, setLink, STEPS, type Format, type TableAction } from "../editor/rich";
+import { active, createState, createView, insertBlock, markRange, reopenState, replaceState, runFormat, setLink, STEPS, type DrawList, type Format, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
 import { watchPastes, type PasteHost } from "../editor/paste";
 import { pasteOffersPlugin } from "../editor/paste_rich";
@@ -114,7 +114,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; liveList?: DrawList; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -695,6 +695,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       lookupFile: props.attachments?.lookup,
       scroller: props.scroller,
       onDraftDiscard: (hash) => props.onDraftDiscard?.(hash),
+      liveList: props.liveList,
       onChange(doc) {
         rest = afterFrontmatter(front, toMarkdown(doc, parsed));
         props.onBody(front + rest);

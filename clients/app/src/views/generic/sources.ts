@@ -1,8 +1,8 @@
 import { createMemo, createResource, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { Store } from "../../store";
-import type { Nav } from "../../screens/shell";
+import type { Nav as FullNav } from "../../screens/shell";
 import type { CalendarEvent, Page, Task } from "../../types";
-import { useStore } from "../../solid";
+import { useNow, useStore } from "../../solid";
 import { attempt, errorText, finishTask, saveWithUndo, skipTask, undoNote } from "../../notify";
 import { isClosed } from "../../task_status";
 import { ARRIVING_MS, hostFor } from "../../extensions/hosts";
@@ -15,6 +15,9 @@ import { fieldsOf } from "./model.js";
 import { filterItems } from "./view_items";
 import { OWN_FIELDS } from "./fields";
 import type { SavedView, ViewField, ViewItem, ViewSource } from "./types";
+
+// What opening an item takes.
+type Nav = Pick<FullNav, "go" | "task" | "page">;
 
 // What a view draws from: the source's fields, its items as the view reads
 // them, how to open one, and, for fields a drag between board columns may
@@ -84,10 +87,15 @@ const none = () => null;
 function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>): Source {
   const projects = () => s().projectList.map((p) => ({ value: p.id, label: p.name }));
   const fields = OWN_FIELDS.tasks.map((f): ViewField => (f.id === "project" ? { ...f, get options() { return projects(); } } : f));
+  // A change of anything else, as each save of a note is, leaves these the
+  // same, so the tasks are not filtered and sorted again.
+  const all = createMemo(() => ownedTasks(s(), [...s().tasks.values()] as Task[]).filter((t) => !t.parent_id), undefined,
+    { equals: (a, b) => a.length === b.length && a.every((t, i) => t === b[i]) });
+  const now = useNow();
+  const clock = createMemo(() => filterClock(s(), Math.max(now(), Date.now())), undefined, { equals: (a, b) => a.tz === b.tz && a.weekStart === b.weekStart && Math.abs(a.now! - b.now!) < 30_000 });
   const items = createMemo(() => {
-    const tz = s().timezone;
-    const all = ownedTasks(s(), [...s().tasks.values()] as Task[]).filter((t) => !t.parent_id);
-    const shown = filterTasks(all, view().filter, filterClock(s()));
+    const { tz } = clock();
+    const shown = filterTasks(all(), view().filter, clock());
     // A table with no sort chosen lists by day and time, then as the Tasks
     // list orders them, tasks with no day last. A board or gallery keeps
     // position order, which dragging sets.
@@ -193,7 +201,18 @@ function eventSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Ac
 const RECORD_PAGE = 500;
 const RECORD_LIMIT = 5000;
 
-export async function allRecords(store: Store, extensionId: string, collection: string) {
+// Reads now running, so that two views of one collection share one.
+const reading = new WeakMap<Store, Map<string, ReturnType<typeof readRecords>>>();
+export function allRecords(store: Store, extensionId: string, collection: string) {
+  const key = [store.generation, store.extensionRecordsVersion, extensionId, collection].join(" ");
+  const running = reading.get(store) ?? new Map<string, ReturnType<typeof readRecords>>();
+  reading.set(store, running);
+  const read = running.get(key) ?? readRecords(store, extensionId, collection).finally(() => running.delete(key));
+  running.set(key, read);
+  return read;
+}
+
+async function readRecords(store: Store, extensionId: string, collection: string) {
   const host = hostFor(store);
   if (!host) return [];
   const out = [];

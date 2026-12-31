@@ -65,6 +65,16 @@ export function withLines(block: string, source: string, bullets: string[], unre
 
 const STARTS_BLOCK = /^ {0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d+[.)]\s|`{3}|~{3}|([-*_])[ \t]*(?:\1[ \t]*){2,}\s*$|<)/;
 
+// `body` with each of its live lists as a callout that holds its heading only
+// and whose type is `name` of its place.
+export function listsAs(body: string, name: (at: number) => string) {
+  const lines = body.split("\n");
+  listBlocks(lines).reverse().forEach(({ from, to, text }, i, all) => {
+    lines.splice(from, to - from, `> [!${name(all.length - 1 - i)}] ${text.split("\n")[0].replace(/^> ?\[![^\]]*\][+-]?/, "").trim()}`);
+  });
+  return lines.join("\n");
+}
+
 // The live lists that stand in these lines on the page or in a column, from
 // the line `from` up to `to`, found without reading the Markdown.
 export function listBlocks(lines: string[]): { from: number; to: number; text: string }[] {
