@@ -131,6 +131,8 @@ function emptyState(text, { label, go, action } = {}) {
   return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
 }
 let problem = "";
+// The field a save was refused for, "name" or a step's index, and why.
+let wrong = null;
 
 const { escape } = aquamarine.ui;
 
@@ -416,6 +418,10 @@ function shortText(text, n = 40) {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s || "Untitled step";
 }
 
+// A field's class and message when the last save was refused for it.
+const invalid = (at) => (wrong?.at === at ? " invalid" : "");
+const reason = (at) => (wrong?.at === at ? `<small class="ext-field-error" role="alert">${escape(wrong.text)}</small>` : "");
+
 // In the form every step after the first lists the earlier steps it takes,
 // ticked from what it takes now, so the default never has to be explained.
 function stepFieldset(step, i, steps, inputs) {
@@ -430,7 +436,7 @@ function stepFieldset(step, i, steps, inputs) {
     `</span></div>` +
     `<input type="hidden" name="step_index[]" value="${i}">` +
     `<div class="ext-row">` +
-      `<label class="ext-field recipe-instruction"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="e.g. cream together until fluffy">${escape(step.instruction || "")}</textarea></label>` +
+      `<label class="ext-field recipe-instruction${invalid(i)}"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="e.g. cream together until fluffy">${escape(step.instruction || "")}</textarea>${reason(i)}</label>` +
       `<label class="ext-field recipe-minutes"><span>Minutes</span><input type="number" name="step_minutes[]" value="${escape(step.minutes ?? "")}" min="0" step="1"></label>` +
     `</div>` +
     `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" data-refresh="preview" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="e.g. ½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
@@ -464,7 +470,7 @@ function editPage(record, draft) {
     `</div></section>`) +
     `<section class="ext-form-section">` +
       `<div class="ext-row recipe-name-row">` +
-        field("recipe_name", "Name", d.name, "text", " maxlength=\"200\" autocomplete=\"off\"") +
+        `<label class="ext-field${invalid("name")}"><span>Name</span><input type="text" name="recipe_name" value="${escape(d.name ?? "")}" maxlength="200" autocomplete="off">${reason("name")}</label>` +
         `<div class="ext-photo-field">` +
           (photo && !draft?.remove_photo ? `<span class="recipe-thumb">${aquamarine.ui.image(photo)}</span>` : "") +
           aquamarine.ui.imageInput("photo", { label: photo ? "Change photo" : "Add a photo" }) +
@@ -755,6 +761,7 @@ aquamarine.views.register({
       return recipePage(record);
     } finally {
       problem = "";
+      wrong = null;
     }
   },
   async action(name, data, { path }) {
@@ -804,10 +811,10 @@ aquamarine.views.register({
       if (op === "down" && at < draft.steps.length - 1) draft.steps = moveStep(draft.steps, at, at + 1);
       if (op !== "save") { drafts.set(path, draft); return; }
       const steps = draft.steps.filter((s) => s.instruction || s.ingredients);
-      if (!draft.name) problem = "Give the recipe a name.";
-      else if (steps.some((s) => !s.instruction)) problem = "Every step needs an instruction.";
-      else if (!steps.length) problem = "Add at least one step.";
-      if (problem) { drafts.set(path, draft); return; }
+      if (!draft.name) wrong = { at: "name", text: "Give the recipe a name." };
+      else if (steps.some((s) => !s.instruction)) wrong = { at: draft.steps.findIndex((s) => !s.instruction && s.ingredients), text: "Every step needs an instruction." };
+      else if (!steps.length) wrong = { at: 0, text: "Add at least one step." };
+      if (wrong) { drafts.set(path, draft); return; }
       const { photo_pending, remove_photo, tags, ...fields } = draft;
       // Tags live on the record, not in data; null removes keywords saved before 1.7.
       const recipe = { ...fields, keywords: null, steps: compactUses(moveEmpty(draft.steps)) };
