@@ -8,7 +8,7 @@ import { attempt, finishTask } from "../../notify";
 import { projectTasks } from "../../project_tasks";
 import { openRecord } from "../../screens/open_reference";
 import { taskDetail } from "../../screens/palette";
-import { byDue } from "../../screens/tasks";
+import { byDue } from "../../screens/task_row";
 import { isClosed, isWontDo } from "../../task_status";
 import type { Task } from "../../types";
 import { CheckButton } from "../../ui/check-button";
