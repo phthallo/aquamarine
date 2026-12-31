@@ -27,6 +27,7 @@ use super::extension_tools::{self, Declared};
 use super::history;
 use super::left_off;
 use super::relied::{self, Relied};
+use super::saved_views;
 use super::servers::Stored;
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workflow_draft::{self, DRAFT_WORKFLOW};
@@ -567,8 +568,9 @@ pub(super) async fn own_tools(
     for tool in workspace::tools() {
         // Only an agent's run hands work on (`handing_off`), and only the
         // Self-tuning and offer jobs propose a tuning, a tier or a tool, only
-        // a nightly look a removed instruction or an ended fact, and only a
-        // browser task its results.
+        // a nightly look a removed instruction or an ended fact, only a
+        // browser task its results, and only the member's own chat a saved view
+        // (`arranging_views`).
         if workspace::MCP_TOOLS.contains(&tool.name)
             || tool.name == workspace::handoff::TOOL
             || tool.name == super::self_tuning::TOOL
@@ -579,6 +581,7 @@ pub(super) async fn own_tools(
             || tool.name == super::fact_tidy::MERGE
             || tool.name == super::fact_tidy::RETIRE
             || tool.name == super::browser::results::TOOL
+            || [saved_views::CREATE, saved_views::UPDATE].contains(&tool.name)
         {
             continue;
         }
@@ -1752,6 +1755,16 @@ impl Toolbox {
         });
     }
 
+    /// Adds the tools for the member's saved views, for a run of their own chat
+    /// that the app sent the fields for. `one`: it was sent a view to change.
+    pub(super) fn arranging_views(&mut self, one: bool) {
+        let offered =
+            |name: &str| name == saved_views::CREATE || (one && name == saved_views::UPDATE);
+        let tools = workspace::tools().into_iter();
+        self.tools
+            .extend(tools.filter(|t| offered(t.name)).map(from_workspace));
+    }
+
     /// Adds `changes_since`, for a workflow's run.
     pub(super) fn reading_changes(&mut self) {
         self.tools.push(Tool {
@@ -2802,6 +2815,9 @@ pub(super) async fn summary(
                 }
                 _ => format!("Delete event {name} and its {changed} changed {events}"),
             }
+        }
+        name @ (saved_views::CREATE | saved_views::UPDATE) => {
+            saved_views::summary(name, args, &Value::Null, None)
         }
         "routines_start" => format!(
             "Start routine {}",

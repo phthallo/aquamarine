@@ -113,7 +113,8 @@ const listed = (action: AiAction, inDiff: boolean) => Object.entries((!action.me
 
 // Whether ActionArgs shows anything for the action.
 export function hasDetails(action: AiAction, store: Store | undefined): boolean {
-  if (!Object.keys(action.arguments || {}).length) return false;
+  // A saved view is drawn, or named by its summary.
+  if (!Object.keys(action.arguments || {}).length || action.tool.startsWith("views_")) return false;
   if (isTask(action)) return !!(taskLine(action, store) || cutTitle(action));
   const change = noteChange(action, store);
   return !!(change && (change.before || change.after)) || !!unread(action, store) || listed(action, !!change).length > 0;

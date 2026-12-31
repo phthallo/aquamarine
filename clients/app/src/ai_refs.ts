@@ -1,4 +1,5 @@
 import type { AiContext } from "./types";
+import { openViewIn } from "./view_routes";
 import { calendarZone } from "./zone";
 
 const SELECTION_LIMIT = 8000;
@@ -30,6 +31,8 @@ export function collectContext(route: string, withSelection: boolean, doc: Docum
   const context: AiContext = { screen: head };
   if (head === "page" && id) context.page_id = id;
   if (head === "ext" && id) context.extension_id = id;
+  const view = head === "view" ? id : openViewIn(route);
+  if (view) context.view = view;
   const zone = head === "calendar" ? calendarZone() : undefined;
   if (zone) context.timezone = zone;
   if (!withSelection) return context;

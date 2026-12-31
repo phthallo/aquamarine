@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { ChevronRight, GripVertical, SquareCheckBig } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
@@ -37,6 +37,9 @@ import "../styles/related.css";
 
 const SignIn = lazy(() => import("./ai_sign_in").then((m) => ({ default: m.SignIn })));
 const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
+const ViewProposal = lazy(() => import("./view_proposal"));
+const ViewPreview = lazy(() => import("./view_proposal").then((m) => ({ default: m.ViewPreview })));
+const waitingView = (action: AiAction) => action.status === "proposed" && action.tool.startsWith("views_");
 const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default: m.SuggestedTask })));
 
 const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
@@ -300,6 +303,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
           </Show>
         </>
       }>
+      <Show when={!props.alone && waitingView(action())}><div class="ai-view-row"><Suspense><ViewPreview store={props.store} nav={props.nav} action={action()} /></Suspense></div></Show>
       <Show when={(details() && folds()) || waitsToSend()}>
         <div class="ai-args"><ActionArgs action={action()} store={props.store} named /></div>
       </Show>
@@ -378,7 +382,9 @@ function GroupRow(props: GroupProps) {
         />
       </Show>
       <Show when={!allThere() && here().length === 1}>
-        <ul class="ai-items">{item(here()[0])}</ul>
+        <Show when={waitingView(here()[0])} fallback={<ul class="ai-items">{item(here()[0])}</ul>}>
+          <Suspense><ViewProposal store={props.store} nav={props.nav} action={here()[0]} /></Suspense>
+        </Show>
       </Show>
       </PlaceProvider>
       <Show when={there().length}>

@@ -201,17 +201,26 @@ export async function allRecords(store: Store, extensionId: string, collection: 
   return out;
 }
 
+// The picture that an image field of an item names.
+export function pictures(store: Store, source: Accessor<ViewSource>) {
+  return (item: { values: Record<string, unknown> }, field: string) => {
+    const src = source();
+    const handle = item.values[field];
+    if (src.kind !== "records" || typeof handle !== "string" || !handle) return Promise.resolve(null);
+    return hostFor(store)?.image(src.extension, handle, 480) ?? Promise.resolve(null);
+  };
+}
+
+// The fields a collection's records are shown by: its schema's, and the tags.
+export const recordFields = (schema: unknown): ViewField[] => [...fieldsOf(schema).filter((f) => f.id !== "tags"), { id: "tags", label: "Tags", type: "tags" }];
+
 function recordSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>, extensionId: string, collection: string): Source {
   const entry = () => (s(), hostFor(store))?.collections().find((c) => c.extensionId === extensionId && c.collection === collection) ?? null;
   const [waited, setWaited] = createSignal(false);
   const waiting = setTimeout(() => setWaited(true), ARRIVING_MS);
   onCleanup(() => clearTimeout(waiting));
   const starting = () => { const h = (s(), hostFor(store)); return !waited() && !entry() && (!h || h.arriving(extensionId)); };
-  const fields = createMemo(() => {
-    const e = entry();
-    const own = e ? fieldsOf(e.schema) : [];
-    return [...own.filter((f) => f.id !== "tags"), { id: "tags", label: "Tags", type: "tags" } as ViewField];
-  });
+  const fields = createMemo(() => recordFields(entry()?.schema));
   // An encrypted collection this device has no key for, or one never read
   // here while offline. What was read before stays.
   const [error, setError] = createSignal("");

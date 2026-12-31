@@ -129,6 +129,8 @@ export interface Queued { id: string; prompt: string; sent: Sent }
 
 export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot" | "noteText" | "place" | "hung">;
 
+const VIEW_WORDS = /\b(view|board|kanban|table|gallery|timeline|chart|graph|(book)?shel(f|ves)|layout|covers?|arrange|group(ed)? by)s?\b/i;
+
 let threadCount = 0;
 let queuedCount = 0;
 const newThread = (from: Partial<Thread> = {}): Thread => ({ id: `t${++threadCount}`, runs: [], busy: false, queued: [], error: null, ...from });
@@ -710,7 +712,9 @@ export class AiSession {
         void this.next(thread);
         return false;
       }
-      run = await this.store.aiRun(prompt, withServerIds(this.store, sent.context), thread.runs.at(-1)?.conversation_id, wanted.again);
+      const views = await this.viewsFor(thread, prompt, sent.context).catch(() => undefined);
+      if (this.store.stale(generation)) return false;
+      run = await this.store.aiRun(prompt, { ...withServerIds(this.store, sent.context), view: undefined, views }, thread.runs.at(-1)?.conversation_id, wanted.again);
     } catch (e) {
       thread.starting = thread.stopAsked = false;
       if (this.store.stale(generation)) return false;
@@ -744,6 +748,15 @@ export class AiSession {
     if (stop && run.status === "running") run = await this.stopRun(thread, run);
     void this.poll(thread, run, generation);
     return true;
+  }
+
+  // The fields of what a saved view can show, for a message that asks for one,
+  // with one open, or after one was proposed.
+  private async viewsFor(thread: Thread, prompt: string, { view, light, capture }: AiContext) {
+    const asked = thread.runs.flatMap((r) => r.actions).filter((a) => a.tool.startsWith("views_")).at(-1);
+    if (light || capture || !(view || asked || VIEW_WORDS.test(prompt))) return undefined;
+    const last = asked && this.latest(asked);
+    return (await import("./views/generic/ask")).viewsContext(this.store, prompt, view, last?.result?.id ?? str(last?.arguments.id));
   }
 
   // Shows the runs another window added to a thread's conversation, and
@@ -1331,6 +1344,9 @@ export function mergeContext(base: AiContext | undefined, now: AiContext): AiCon
   else delete out.labels;
   // The calendar the message is sent from may show another zone by now.
   if (now.timezone) out.timezone = now.timezone;
+  // The view that is open now, not when the thread started.
+  if (now.view) out.view = now.view;
+  else delete out.view;
   const selection = [base.selection, now.selection].filter(Boolean).join("\n\n");
   if (selection) out.selection = selection;
   return out;
@@ -1406,7 +1422,7 @@ export const CORE: Record<string, [string, string]> = {
   projects_create: ["Add", "project"], projects_update: ["Change", "project"], projects_archive: ["Archive", "project"],
   routines_start: ["Start", "routine"], routines_advance: ["Advance", "routine"], routines_defer: ["Defer", "routine step"],
   routines_abandon: ["Stop", "routine"], routines_create: ["Add", "routine"], workflows_create: ["Add", "workflow"],
-  views_create: ["Add", "saved view"],
+  views_create: ["Add", "saved view"], views_update: ["Change", "saved view"],
   notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"],
   workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], services_allow_tool: ["Always allow", "tool"], instructions_remove_line: ["Remove", "instruction"], notify_me: ["Send", "notification"],
   tasks_hand_off: ["Hand off", "task"], notes_add_card: ["Add", "card"], notes_edit_canvas: ["Change", "canvas"],

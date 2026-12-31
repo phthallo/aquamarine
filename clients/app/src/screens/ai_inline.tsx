@@ -41,6 +41,7 @@ function placeOf(store: Store, action: AiAction): { path?: string; task?: string
   if (target?.kind === "task" && store.tasks.has(target.id)) return { task: target.id };
   if (target?.kind === "page") return { page: target.id };
   if (target?.kind === "event" || action.tool === "events_create") return { path: "calendar" };
+  if (action.tool.startsWith("views_") && action.status === "applied") return { path: `view/${action.result?.id}` };
   if (action.tool === "tasks_create") {
     const t = pendingTask(action);
     if (t.page_id) return { page: t.page_id };

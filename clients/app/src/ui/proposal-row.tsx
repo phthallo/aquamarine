@@ -6,19 +6,19 @@ import { ownMenu } from "~/menu_target"
 
 import type { Store } from "~/store"
 import type { AiAction } from "~/types"
-import { acceptVerb, countLabel, summaryText, type BulkVerb, type Verb } from "~/ai_session"
+import { acceptVerb, countLabel, doneText, summaryText, type BulkVerb, type Verb } from "~/ai_session"
 import { ApiError } from "~/api"
 import { TIME_PASSED, timePassed } from "~/event_times"
 import { UsesPassed } from "~/linked_changes"
 import { openNeeds } from "~/needs"
 import { pressAccept } from "~/keep_focus"
-import { NOTHING, partly, Refused, silentUndo } from "~/notify"
+import { NOTHING, notice, partly, Refused, silentUndo } from "~/notify"
 import { createPlace, drawsIn, PlaceProvider, ROW, usePlaced } from "~/one_place"
 import { useNow, useStore } from "~/solid"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
 
-const OBJECTS: Record<string, string> = { tasks: "task", events: "event", notes: "note", routines: "routine", notify: "notification" }
+const OBJECTS: Record<string, string> = { tasks: "task", events: "event", notes: "note", routines: "routine", notify: "notification", views: "view" }
 
 // The accept button's words: "Add task", "Apply edit", "Add people". A
 // message to another person is sent from its card in Needs you only.
@@ -91,6 +91,11 @@ function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>
     forget()
     return left.length && here() ? partly(left.map((a) => store.ai.latest(a)), namesOf(left)) : NOTHING
   }, undefined, { dropped: forget, stale: () => ended && !applied().length })
+  // A tab the person may not see comes or changes, so a notice says so.
+  if (own.some((a) => a.tool.startsWith("views_"))) void running.then(() => {
+    const done = applied()
+    if (done.length && here()) notice({ text: done.length > 1 ? doneText(done) : summaryText(done[0]).replace(/^(Add|Change)\b/, (verb) => (verb === "Add" ? "Added" : "Changed")), action: { label: "Undo", run: () => void takeBack() } })
+  }, () => {})
   return running
 }
 

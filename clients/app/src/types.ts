@@ -1819,6 +1819,10 @@ export interface AiContext {
   // request; `memory_picked` has the sections that fit this one.
   memory?: string;
   memory_picked?: { sections: string[]; left_out: string[]; more: number; unnamed: boolean };
+  // The saved view that is open, and what the server is sent for it
+  // (views/generic/ask.ts).
+  view?: string | undefined;
+  views?: object | undefined;
   // Answer from the notes first, then the web or the model's own knowledge.
   search_first?: boolean;
   // Where notes are end-to-end encrypted: the notes this device found for
