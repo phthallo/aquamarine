@@ -930,8 +930,10 @@ export interface AiService {
   // What it can do for the member here; `reads` are labels of the ones above.
   // An older server leaves both out.
   jobs?: { key: string; title: string; example: string; reads: string[]; on: boolean; workflow_id: string | null }[];
-  // The member signed in and hasn't chosen among them yet.
+  // The member signed in and hasn't chosen among them yet. `was_read`: a run
+  // read something from it meanwhile.
   offers_jobs?: boolean;
+  was_read?: boolean;
 }
 
 // The search API behind the AI's web_search tool. The key never comes back.

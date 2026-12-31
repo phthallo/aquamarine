@@ -155,10 +155,14 @@ export function ServiceJobs(props: { store: Store; source: JobSource; load: () =
     const all = runs as AiRun[];
     const found = all.flatMap(changesOf);
     const broken = all.find((r) => r.status === "failed") ?? null;
+    // Stopped, such as by disconnecting elsewhere: what is there isn't known.
+    const stopped = all.some((r) => r.status === "cancelled");
+    // A run that couldn't read ends well too, and its reply says why.
+    const nothing = all.every((r) => /^nothing (found|new)\b/i.test(r.reply ?? "")) ? props.source.nothing : "No suggestions";
     batch(() => {
       setActions(found);
       setFailed(broken);
-      setSaid(refused || (found.length || broken ? null : props.source.nothing));
+      setSaid(refused || (found.length || broken || stopped ? null : nothing));
       setPhase(found.length ? "found" : "page");
     });
     focus(found.length ? ".accept" : ".service-jobs-said, .run-failure :is(a, button)");
