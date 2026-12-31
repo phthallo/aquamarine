@@ -445,7 +445,7 @@ async fn occurring(
             on.push(event);
         }
     }
-    on.sort_by_key(|e| e.starts_at);
+    on.sort_by_cached_key(|e| (e.starts_at, e.row.get::<Uuid, _>("id")));
     Ok(on)
 }
 

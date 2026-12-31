@@ -1686,7 +1686,7 @@ async fn occurring_in(
             }
         }
     }
-    out.sort_by_key(|e| e.starts_at);
+    out.sort_by_key(|e| (e.starts_at, e.id));
     Ok(out)
 }
 
