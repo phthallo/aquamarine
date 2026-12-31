@@ -186,6 +186,7 @@ The run also records where its outside text came from (`untrusted_from` in the r
 - A run opens at most 8 pages. A conversation with no link has no `web_fetch`.
 - Once a page was read, every change in that conversation waits for the member, a new note included, which is otherwise saved as a [draft](drafts.md).
 - Where notes are end-to-end encrypted, a run that a device drives counts as having read them, so "After reading encrypted notes, sending out" decides, and its default, Block, refuses the page. The assistant is told why.
+- When a page can't be opened or says only that it wants JavaScript, a sign-in or proof that one isn't a robot ([refusals](../external/web-read.md#refusals)), the assistant names the link and the reason and says that the member can paste the text.
 - Asked to quiz the member on a page, the assistant asks one question at a time, in the page's order.
 
 An address or a search can carry what a service answered to another company. So once a run has read any connected service, `web_fetch` opens only an address, and `web_search` searches only for words, that the member or the workflow wrote:

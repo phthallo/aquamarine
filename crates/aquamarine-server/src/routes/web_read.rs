@@ -365,7 +365,11 @@ fn save(page: &Page) -> Map<String, Value> {
     let (schema_type, schema) = main_item(ld_json(html)).unzip();
     let text = article(page);
     let text = text["text"].as_str().unwrap_or_default();
-    let markdown = article_markdown(page, out["title"].as_str(), text);
+    // A request to sign in or to turn on scripts is not kept as the page's text.
+    let markdown = match web_fetch::wall(page) {
+        Some(_) => String::new(),
+        None => article_markdown(page, out["title"].as_str(), text),
+    };
     out.insert("doi".into(), json!(doi(html)));
     out.insert("schema_type".into(), json!(schema_type));
     out.insert("schema".into(), json!(schema));
