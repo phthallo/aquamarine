@@ -288,6 +288,7 @@ export async function refreshNeeds(store: Store) {
     clearTimeout(runsOut);
     if (oldest) runsOut = setTimeout(() => void refreshNeeds(store), Math.min(Math.max(Date.parse(oldest.at) + 7 * 864e5 - Date.now(), 6e4), 6048e5));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
+    void import("./same_person").then((m) => m.look(store)).catch(() => {});
     void store.captureChat.takeAnswers(new Set(remote().items.map((q) => q.id)));
   } catch {
     // Offline or a scoped session: the count leaves these out.
@@ -347,6 +348,13 @@ const EACH = 3;
 // does, and one in Slack names the thread it goes to.
 export const answersMessage = (action: AiAction) => !!action.reply && (action.reply.draft || !!action.arguments?.thread_ts);
 
+// Pairs of records that may be one person, organisation, place or project
+// (same_person.ts). One card asks about the first; the others wait their turn.
+export interface SamePair { key: string; title: string; why: string; mark: "people" | "place" | "project" }
+const [same, setSame] = createSignal<{ generation: number; pairs: SamePair[] }>({ generation: -1, pairs: [] });
+export { setSame };
+export const samePairs = (store: Store) => (store.stale(same().generation) ? [] : same().pairs);
+
 // The cards that wait, first the one to answer first. The people an answer
 // named share one card.
 export function rankedCards(store: Store): RankedCard[] {
@@ -387,7 +395,8 @@ export function rankedCards(store: Store): RankedCard[] {
       ...(host?.peopleProposals(today).length ? [PEOPLE] : []),
       ...chat.found.filter((f) => !f.added).map(laterKey.found),
       ...chat.toFile.filter((f) => !f.filed).map(laterKey.file),
-      ...asksToAnswer(store).map(laterKey.ask)
+      ...asksToAnswer(store).map(laterKey.ask),
+      ...samePairs(store).slice(0, 1).map((p) => p.key)
     ]],
     [RANK.late, late]
   ];

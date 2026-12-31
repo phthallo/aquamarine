@@ -4,13 +4,39 @@
 
 Two records can turn out to be one person, one organisation, one place or one project. A merge hides one of them and keeps the other, which gets what it lacked. Undo shows the hidden record again. Two records can also be marked as not the same.
 
-Only the server has this so far. No screen, menu, shortcut, command or tool offers a merge, so nobody can make one in the app yet.
+Needs you asks about two records that may be the same: see [the card](#the-card). No menu, shortcut, command or tool offers a merge.
 
-> Technical note: `GET /merges`, `POST /merges`, `POST /merges/:id/undo` and `PUT /merges/pairs` ([server routes](../../server-routes.md)), for the app's own signed-in session only. The rules are in `crates/aquamarine-core/src/identity.rs` (`merged`) and `crates/aquamarine-server/src/routes/identity.rs`.
+> Technical note: `GET /merges`, `GET /merges/:id`, `POST /merges`, `POST /merges/:id/undo` and `PUT /merges/pairs` ([server routes](../../server-routes.md)), for the app's own signed-in session only. The rules are in `crates/aquamarine-core/src/identity.rs` (`merged_with`, `undone`) and `crates/aquamarine-server/src/routes/identity.rs`. The app runs the same rules as WebAssembly for encrypted records (`clients/app/src/merging.ts`).
 
 ## The simple case
 
 "Ana B" is merged into "Ana Bell". "Ana B" leaves every list. "Ana Bell" now also has Ana B's birthday, which was empty, and her phone number next to the email address that both had. Ana B's company differs, so it stays on the hidden record. A task, a note and a talk that link "Ana B" now count as Ana Bell's. Undo brings "Ana B" back as it was and takes the birthday and the phone number off "Ana Bell", and the task, the note and the talk are Ana B's again.
+
+<a id="the-card"></a>
+
+## The card
+
+One card in [Needs you](../today/needs-you.md) asks "Same person?", "Same organisation?", "Same place?" or "Same project?". When more pairs wait, the next one shows after this one.
+
+- **Why.** One line says what the two share: "Both have ana@example.com", "Both have mofay on GitHub" or "Both are called Ana Bell".
+- **Name to keep** has both names side by side, or one under the other where the card is narrow. Each says when the record was made and what it holds: "Added in March, 14 notes", or for a project "Added in March, 9 open tasks". The first is chosen. Choosing the other keeps that record instead, with its values.
+- **Where the two differ** in a field that holds one value, both values show, the first record's first, with the kept record's chosen. The member can choose the other one. A new choice of the name sets every value again.
+- **Everything else** needs no choice: the email addresses, phone numbers and postal addresses of both, and how many open tasks the kept project then has, "also moved in Todoist" when a task that moves is there. "Show 3 more" has the rest, and beside the timeline the addresses too.
+- **The name that doesn't stay** becomes one of the kept record's other names while there is room (20), so that search, @ and & still find it.
+- **Merge** merges. The line "Merged Ana B into Ana Bell" has Undo until the next decision or until the member leaves the page. Ctrl+Z still undoes it after that. What was edited since stays, and a notice names it. The card then asks again. When another device has merged the two the other way round meanwhile, that merge stands and the line says so.
+- **Not the same** keeps the two apart for everyone in the workspace: "Kept separate: Ana Bell and Ana B". Its Undo asks again.
+- **Two records of one name** are told apart by when they were made, or, when that was at the same time, by the first field that differs: "Merged Ana Bell (added last week) into Ana Bell (added in March)". The row in Needs you then says "Same person? Ana Bell" and "One added in March, one added last week". It does so too when two long names are alike as far as it shows them.
+- **Offline** both buttons are off, with "Connect to merge". If one of the two changed since the card showed it, nothing is merged and the card shows them again.
+
+**Which records match.** This device works it out, for plain and encrypted records alike, once the first lists are in and the app is idle, and again after records change, at most every 30 seconds. Two match by the same email address, the same GitHub name, the same account at Instagram, X, Bluesky, Mastodon, Threads, Facebook, LinkedIn, TikTok, Telegram or Discord, or the same name or other name of two words or more. Never by a phone number (nor a WhatsApp or Signal account, which is one), a nickname or a website. Left out are:
+
+- two that link each other, have different birthdays, are of two kinds, or that a member said are not the same, also through a record merged into one of them;
+- archived records;
+- addresses of a role such as info@, that an organisation or a place has, or that three or more people have, and any detail that more than ten records share.
+
+The one with more filled fields comes first, or the project with more tasks. A device without the key of an encrypted collection of people, organisations or places asks about none of these.
+
+> Technical note: `pairs` in `crates/aquamarine-core/src/identity.rs`, `clients/app/src/same_person.ts` and `clients/app/src/screens/same_person.tsx`.
 
 ## The interaction, event by event
 
@@ -43,7 +69,7 @@ These are refused, and nothing changes:
 | a project and an extension record, deleted, or in another workspace | "not found" |
 | archived, one or both | "An archived record can't be merged. Restore it first." |
 | merged into a third one, one or both | "This record was merged into <id>. Change that one instead.", with that record's id |
-| encrypted, or in a workspace whose notes are | "Records can't be merged or separated yet where data is end-to-end encrypted." |
+| changed since the app read them | "One of these records changed since your device read it. Read both again and retry." |
 | over a limit together | "Together they have 22 other names, and one record holds at most 20. Remove some first." |
 
 Merging two that are already merged, in either direction, answers the merge that stands.
@@ -62,7 +88,7 @@ The kept record changes like this:
 
 - An empty field gets the hidden record's value.
 - A list gets the items it lacks. Case and spacing don't count for other names, nor case for an email address or a GitHub name, nor a label.
-- A field that both have keeps its value. The other value stays on the hidden record, and so does the hidden record's name.
+- A field that both have keeps its value. The other value stays on the hidden record, and so does the hidden record's name. The app can ask for the other value instead (`take`), and always asks for the name to be added to the other names. A value of the kept record that was replaced this way is then only in what Undo needs, and a value that stays on the hidden record is in the workspace export. No screen shows either.
 - A link from the hidden record to the kept one is not copied.
 - It gets the tags of both.
 - If the hidden record holds text from outside, such as a public form's answers, the kept one is marked as holding it too.
@@ -82,7 +108,7 @@ A project's tasks are the exception: they are moved, as above, and Undo moves th
 
 The hidden record stays whole. It is left out of lists, of search, of how many records use a tag, and of what the AI, MCP clients and captures are given. It can't be edited, archived or deleted. It is still read by its id, is in the workspace export and counts towards a collection's 5000 records. A hidden project's keyword stays taken.
 
-**Undo** goes field by field. A field that nobody edited since the merge gets the value it would have without that merge: its earlier value, with what the later merges that still stand give. One that was edited since stays, and the answer names it (`left`). Tags count as one field, and a new name for a tag is no edit. The tasks that moved and are still in the kept project go back, but one that a later merge brought too goes back with that merge; `left` has "tasks" when some are elsewhere. The mark for text from outside goes when no such text can be left: not while another marked record is merged here, nor when the kept record was edited at all since the merge, as an edit can move the text to another field. Another merge or its Undo is no edit. 90 days after the merge the mark always stays, because the log of changes goes back no further. The two then count as not the same. A repeated Undo answers as the first one did.
+**Undo** goes field by field. A field that nobody edited since the merge gets the value it would have without that merge: its earlier value, with what the later merges that still stand give. One that was edited since stays, and the answer names it (`left`). Tags count as one field, and a new name for a tag is no edit. The tasks that moved and are still in the kept project go back, but one that a later merge brought too goes back with that merge; `left` has "tasks" when some are elsewhere. The mark for text from outside goes when no such text can be left: not while another marked record is merged here, nor when the kept record was edited at all since the merge, as an edit can move the text to another field. Another merge or its Undo is no edit. 90 days after the merge the mark always stays, because the log of changes goes back no further. The two then count as not the same; the card takes that back, as it asks again. A repeated Undo answers as the first one did.
 
 **Not the same** is kept for the two records, in either order, whatever is edited later. It can be taken back, and a merge takes it back.
 
@@ -94,21 +120,22 @@ The hidden record stays whole. It is left out of lists, of search, of how many r
 |---|---|---|
 | A chain | A merged into B, then B into C: both stand for C. Undoing the first merge is refused until the second is undone. | No effect. |
 | Two merges into one record | Each has its own Undo, in any order. What the other one also gives stays. | No effect. |
-| Encrypted collection or notes | Refused, as above. | Turning encryption on keeps a merged record hidden, encrypts it with the others, and deletes what its Undo would need. |
+| Encrypted collection | The device that has the key makes the merge or its Undo, and sends the kept record and what Undo needs sealed. | Turning encryption on, and moving to a new key, takes the hidden records and what Undo needs along. |
+| Encrypted notes | No effect. | No effect. |
 | Member (not owner) | Same as owner. | No effect. |
 
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Cannot happen. No screen offers a merge. | Cannot happen. |
+| Escape | Leaves the card. Nothing is merged. | Cannot happen. |
 | Click outside | Cannot happen. | Cannot happen. |
 | Navigate away | Cannot happen. | Cannot happen. |
 | Switch workspace | Cannot happen. | Cannot happen. |
 | Window hidden or closed | Cannot happen. | Cannot happen. |
 | Server unreachable | Nothing is merged. A merge is not queued. | The same. |
 | Signed out | Nothing is merged. | The same. |
-| Key unavailable | Cannot happen. Encrypted records are refused. | Cannot happen. |
+| Key unavailable | The card doesn't show. | Nothing is merged. |
 | Changed elsewhere | The merge and an edit wait for each other. An edit of the kept record keeps what the merge gave it. | The same. |
 | Deleted elsewhere | "not found". | The same. |
 | Input changes | Cannot happen. | Cannot happen. |
@@ -119,11 +146,13 @@ Either the whole merge or Undo is saved, or none of it. Two merges of the same t
 
 **Permissions.** Any member of the workspace can merge, undo and mark, and all of it counts for everyone. Tokens, extensions, runners, AI runs and MCP clients can't, and get the same refusal whether or not a record exists.
 
-**Encryption.** Refused for now. See the [privacy model](../../privacy-model.md) for what the server keeps.
+**Encryption.** The server can't check that two encrypted records are of one kind or not archived; the app does. It stores the sealed record and the sealed Undo data only while both records are as the device read them. Tags and the mark for text from outside stay with the server. See the [privacy model](../../privacy-model.md).
 
-**Offline and sync.** The change feed names both records. The hidden one comes without its data and with the id it was merged into, so a device drops it. Records that link it are not in the feed, so a device has their earlier links until it reads them again, after a merge and after an Undo. A device that saves such a link after the Undo stores it for the kept record. An edit of the hidden record that a device sends later is refused with that id.
+**Offline and sync.** The change feed names both records. The hidden one comes without its data and with the id it was merged into, so a device drops it. A device keeps which record stands for which, also for a start without a network, and reads it again when the feed names a merge or its Undo. Records that link the hidden one are not in the feed; the device follows their links itself. A device that saves such a link after the Undo stores it for the kept record.
 
-**Other devices and members.** They see the change with the next sync. "Not the same" is in no feed; it is read with the merges.
+**A change made offline** to the hidden record, sent after the merge, goes to the kept one: its empty fields are filled and its lists get the items they lack. A notice that stays names each field that already had another value there: "The record you changed was merged into “Ana Bell”. Not changed there: job." Fields of the form that were not changed don't count. A delete made offline deletes nothing, and a notice says so. With a connection, an edit of the hidden record in a form that was already open is refused, and the form keeps its words.
+
+**Other devices and members.** They see the change with the next sync. A screen that shows the hidden record goes to the kept one. "Not the same" is in no feed; it is read with the merges.
 
 **History and undo.** Activity has one entry for the merge and one for its Undo, with both records and the tasks that moved. On the hidden record it reads "merged into another or separated".
 
@@ -148,8 +177,10 @@ Either the whole merge or Undo is saved, or none of it. Two merges of the same t
 - If both projects are in Todoist, the old one stays there, empty. Deleting it there does not end the merge; Undo adds it there again.
 - If the kept project is deleted in Todoist, it is deleted here as any project is, but the ones merged into it are projects of their own there and are kept. Each merge into it ends: that project is shown again, as it was, with the tasks that moved with it and are still here. What was merged into that one stays merged.
 - A task that is under another one in Todoist moves with that one there.
-- The app itself doesn't follow links yet: a link in a note's text opens the hidden record, a saved view on the hidden project finds nothing on the screen, and a workflow's settings show the hidden one as "Deleted project".
-- Links in end-to-end encrypted text are not followed.
+- The app follows links as it reads them: in a note's text, "Linked from", the link graph, extension views, saved views, a project's address, tabs and task filters. The text of a note still has the old name.
+- An app from before this shows the hidden record where a link names it, and can't change it.
+- Undo of a merge that was made before the collection was encrypted by an earlier version of the server is refused, as what it needs was deleted.
+- The title of a birthday event keeps the name it was made with.
 - A link that is taken off, saved and put back, also by Undo of that edit in the app, now names the kept record. After Undo of the merge it still does, and not the record it was first made for.
 - The same goes for a link in a list that is itself inside an item of a list, when that inner list is changed. No extension that comes with Aquamarine has such a link.
 - When the kept record is deleted and then put back by Undo of the delete, it comes back alone. The records merged into it and the merge stay deleted. Links that were made to one of those counted as links to the kept record until then. They now name a record that doesn't exist, so the kept record no longer has them.
@@ -159,5 +190,5 @@ Either the whole merge or Undo is saved, or none of it. Two merges of the same t
 
 ## Open questions and verification
 
-- Kept tests: contract cases `identity/merge-undo`, `identity/projects`, `identity/edited-then-undo`, `identity/one-of-two-undone`, `identity/ai-undo-after-merge`, `identity/outside-text`, `identity/two-at-once`, `identity/task-joins-during-merge`, `identity/edit-waits-for-merge`, `identity/chain`, `identity/deleted`, `identity/permissions`, `identity/refusals`, `identity/not-the-same`, `identity/lists-leave-out-hidden`, `identity/encrypted`, `identity/links-follow`, `identity/own-links-follow`, `identity/lists-saved-as-sent`, `identity/edit-reaches-each-link`, `identity/birthdays-show-once`, `identity/views-and-checks-follow`, `service-sync/todoist-projects-merged` and `service-sync/todoist-merged-project-deleted-there`. Unit tests in `crates/aquamarine-core/src/identity.rs`: `a_merge_fills_empty_fields_and_joins_lists_without_repeats`, `a_link_to_a_hidden_record_reads_as_one_to_the_last_of_its_chain` `a_save_of_what_was_read_keeps_the_stored_links`, `a_saved_list_keeps_equal_items_and_gives_each_stored_link_its_edit`, `a_save_over_no_link_to_a_merged_record_is_saved_as_sent` and `a_save_of_all_that_was_read_changes_nothing`; in `crates/aquamarine-server/src/routes/workflow_conditions.rs`: `a_condition_on_a_hidden_record_holds_for_what_links_the_kept_one`.
+- Kept tests: contract cases `identity/merge-undo`, `identity/projects`, `identity/edited-then-undo`, `identity/one-of-two-undone`, `identity/ai-undo-after-merge`, `identity/outside-text`, `identity/two-at-once`, `identity/task-joins-during-merge`, `identity/edit-waits-for-merge`, `identity/chain`, `identity/deleted`, `identity/permissions`, `identity/refusals`, `identity/not-the-same`, `identity/lists-leave-out-hidden`, `identity/encrypted`, `identity/chosen-values`, `identity/links-follow`, `identity/own-links-follow`, `identity/lists-saved-as-sent`, `identity/edit-reaches-each-link`, `identity/birthdays-show-once`, `identity/views-and-checks-follow`, `service-sync/todoist-projects-merged` and `service-sync/todoist-merged-project-deleted-there`. Unit tests in `crates/aquamarine-core/src/identity.rs`: `a_merge_fills_empty_fields_and_joins_lists_without_repeats`, `a_link_to_a_hidden_record_reads_as_one_to_the_last_of_its_chain` `a_save_of_what_was_read_keeps_the_stored_links`, `a_saved_list_keeps_equal_items_and_gives_each_stored_link_its_edit`, `a_save_over_no_link_to_a_merged_record_is_saved_as_sent`, `undo_of_one_of_two_merges_keeps_what_the_other_gives`, `a_late_change_to_a_hidden_record_fills_the_kept_one_and_names_the_rest`, `pairs_to_ask_about_leave_out_all_that_no_member_should_be_asked` and `a_save_of_all_that_was_read_changes_nothing`; in `crates/aquamarine-server/src/routes/workflow_conditions.rs`: `a_condition_on_a_hidden_record_holds_for_what_links_the_kept_one`.
 - Not confirmed: how the tasks of a large project arrive in the real Todoist, which limits requests.

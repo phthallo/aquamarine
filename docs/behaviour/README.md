@@ -204,7 +204,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 ### Records
 
 - records/convert.md: converting or copying a task, event or note as one of the other kinds, what carries over, repeating events and Undo.
-- records/merge.md: merging two records of one person, organisation, place or project, Undo and "not the same" (server only).
+- records/merge.md: merging two records of one person, organisation, place or project, the card "Same person?" in Needs you, Undo and "not the same".
 
 ### Today
 
