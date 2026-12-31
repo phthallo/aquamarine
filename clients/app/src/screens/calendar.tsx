@@ -565,7 +565,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const least = () => (coarse() ? TOUCH_BLOCK : undefined);
   type Fitted = ReturnType<typeof fitLanes<Item>>;
   const fitted = createMemo<Map<string, Fitted>>((last) => new Map(items().map((c) => {
-    const { placed, more } = fitLanes(c.timed, maxLanes(), hourHeight(), least());
+    const { placed, more } = fitLanes(c.timed, maxLanes(), hourHeight(), least(), coarse() ? slotAt(c.day.date, hours().length, hours()[0] ?? 0, 1, zone()) : undefined);
     const before = last.get(c.day.date);
     const hidden = before?.more.flatMap((m) => m.hidden);
     return [c.day.date, { placed: reuse(before?.placed, placed), more: more.map((m) => ({ ...m, hidden: reuse(hidden, m.hidden) })) }];
@@ -581,8 +581,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
   // A record's block, at least a finger's height on a touch screen.
   const blockBox = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone(), least());
-  // A touch screen's blocks are tall enough for the title and time on two lines.
-  const short = (block: Timed<unknown>) => !coarse() && isShort(block, hourHeight());
+  const short = (block: Timed<unknown>) => isShort(block, hourHeight(), least());
 
   const title = () => {
     const a = localDay(range().from);

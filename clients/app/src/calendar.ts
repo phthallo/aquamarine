@@ -25,6 +25,9 @@ export interface Placed<T> extends Timed<T> {
   // Set when its cluster has more lanes than are shown: the blocks leave
   // room on the right for the "+N" button.
   capped?: boolean;
+  // Where the next block under it starts, for one that may be drawn longer
+  // than it lasts.
+  next?: Date;
 }
 
 // The blocks of one cluster left out for want of lanes, shown from a "+N"
@@ -44,6 +47,9 @@ export function reuse<T>(before: T[] | undefined, next: T[]): T[] {
 
 export const HOUR_HEIGHT = 48;
 const MIN_BLOCK_HEIGHT = 18;
+// What holds its lane by its real time still holds it for the shortest event
+// that a drag makes.
+const LEAST_MS = 15 * 60000;
 // Below this a block has room for one line, so title and time sit side by side.
 const TWO_LINE_HEIGHT = 32;
 
@@ -61,8 +67,10 @@ export function lanes<T>(items: Timed<T>[], hourHeight = HOUR_HEIGHT): Placed<T>
 // shows its first `max` lanes, and the blocks of the others go in `more`.
 // With `max` 0 every block of an overlap goes in `more`; a block that
 // overlaps nothing is always drawn.
-export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT): { placed: Placed<T>[]; more: More<T>[] } {
-  const drawnMs = (least / hourHeight) * 3600000;
+// With `until`, the end of the column, a block holds its lane for its real
+// time, however tall it is drawn, and ends where the next one under it starts.
+export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT, until?: Date): { placed: Placed<T>[]; more: More<T>[] } {
+  const drawnMs = until ? LEAST_MS : (least / hourHeight) * 3600000;
   const result: Placed<T>[] = [];
   const more: More<T>[] = [];
   let cluster: { timed: Timed<T>; lane: number }[] = [];
@@ -88,12 +96,25 @@ export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HE
     cluster.push({ timed, lane });
   }
   flush();
+  if (until) {
+    const under = (a: Placed<T>, b: Placed<T>) => a.lane / a.lanes < (b.lane + 1) / b.lanes && b.lane / b.lanes < (a.lane + 1) / a.lanes;
+    for (const block of result) {
+      // A capped one leaves room for the "+N" buttons.
+      const starts = [...result.filter((other) => under(block, other)), ...(block.capped ? [] : more)].map((other) => other.start.getTime());
+      block.next = new Date(Math.min(until.getTime(), ...starts.filter((at) => at > block.start.getTime() && at >= block.end.getTime())));
+    }
+  }
   return { placed: result, more };
 }
 
+function drawnHeight(block: Timed<unknown> & { next?: Date }, hourHeight: number, least: number) {
+  const pixels = (to: Date) => (Math.max(0, to.getTime() - block.start.getTime()) / 3600000) * hourHeight;
+  return Math.max(pixels(block.end), Math.min(least, block.next ? pixels(block.next) : Infinity));
+}
+
 // True when a block is drawn too short for its title and time on two lines.
-export function isShort(block: Timed<unknown>, hourHeight = HOUR_HEIGHT) {
-  return ((block.end.getTime() - block.start.getTime()) / 3600000) * hourHeight < TWO_LINE_HEIGHT;
+export function isShort(block: Timed<unknown> & { next?: Date }, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT) {
+  return drawnHeight(block, hourHeight, least) < TWO_LINE_HEIGHT;
 }
 
 // Blocks leave this strip on the right of a column empty, so there is always
@@ -114,11 +135,10 @@ export function lanesThatFit(width: number): number {
 // Pixel box of one placed block in a column whose first row is `firstHour`.
 export function blockStyle(block: Placed<unknown>, firstHour: number, hourHeight = HOUR_HEIGHT, tz?: string, least = MIN_BLOCK_HEIGHT): Record<string, string> {
   const startHour = hoursOf(block.start, tz);
-  const minutes = Math.max(0, (block.end.getTime() - block.start.getTime()) / 60000);
   const lane = `(100% - ${block.capped ? MORE_STRIP : FREE_STRIP}px) / ${block.lanes}`;
   return {
     top: `${Math.round((startHour - firstHour) * hourHeight)}px`,
-    height: `${Math.round(Math.max((minutes / 60) * hourHeight, least))}px`,
+    height: `${Math.round(drawnHeight(block, hourHeight, least))}px`,
     left: `calc(${lane} * ${block.lane} + 2px)`,
     width: `calc(${lane} - 4px)`
   };
@@ -145,9 +165,10 @@ export function visibleHours(hours: number[], blocks: Timed<unknown>[], tz?: str
   for (const b of blocks) {
     first = Math.min(first, clock(b.start, tz).hour);
     // The last row is the hour the block ends in; an end on the hour is
-    // already covered by the row before it.
+    // already covered by the row before it. One that ends at midnight or later
+    // goes to the end of the day.
     const end = clock(b.end, tz);
-    const lastRow = end.minute > 0 ? end.hour : end.hour - 1;
+    const lastRow = b.end > b.start && hoursOf(b.end, tz) <= hoursOf(b.start, tz) ? 23 : end.minute > 0 ? end.hour : end.hour - 1;
     last = Math.max(last, Math.min(lastRow, 23));
   }
   const out: number[] = [];
