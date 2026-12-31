@@ -562,6 +562,17 @@ pub(super) fn bound(tool: &Tool, input: &mut Value, now: NaiveDateTime) -> Resul
             }
             input["query"] = json!(query);
         }
+        "github_search_issues" | "github_search_pull_requests" => {
+            let query = plain_query(input, "()")?;
+            if query.split_whitespace().any(|word| word == "OR") {
+                return Err("Not done: write the search without OR.".into());
+            }
+            let words = query.split_whitespace();
+            let mut words: Vec<&str> = words.filter(|word| !word.contains("updated:")).collect();
+            let first = format!("updated:>={}", oldest.date());
+            words.push(&first);
+            input["query"] = json!(words.join(" "));
+        }
         "slack_read_channel" if tool.input_schema["properties"].get("oldest").is_some() => {
             let first = oldest.and_utc().timestamp();
             let sent = input.get("oldest").map(params::to_s).unwrap_or_default();
