@@ -30,6 +30,7 @@ import { linkText, pathLinkName } from "../note_links";
 import { calloutType, draftHash } from "../callout";
 import { noteShortcut } from "../shortcuts";
 import { keepComposer } from "./list_composer";
+import "../styles/later/note_text.css";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
 // Markdown the serializer can write.
