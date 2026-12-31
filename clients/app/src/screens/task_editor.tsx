@@ -19,7 +19,6 @@ import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkFiel
 import { biasSource, biasedMinutes, durationBias, estimateMinutes, isSnoozed } from "../views/task_meta";
 import { Chip } from "~/ui/chip";
 import { AlarmClock, Bell, CalendarDays, Hourglass, CalendarX2, Clock, Ellipsis, Flag, Folder, History, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
-import { MemberPicker } from "~/ui/member-picker";
 import { CheckButton } from "~/ui/check-button";
 import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -33,6 +32,9 @@ import { replyOf } from "../needs";
 import { PRIORITIES, REPEATS, durationChoices } from "../task_choices";
 import { parseLine } from "../quick_parse";
 import { discardDraft } from "./tasks";
+import { appOf, assign, AssigneePicker, loadApps, ownApps, whoHas } from "./assignee_picker";
+import { ClaimLine } from "./claim_line";
+import { holderOf, watchClaims } from "../claims";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { handwritingOn } from "../ink/setting";
 import { Facts } from "~/ui/facts";
@@ -157,7 +159,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // decides: a new task there is the member's own.
   const shared = () => store().shared;
   const [picked, setAssignee] = createSignal<string | undefined>();
-  const assignee = () => picked() ?? (existing ? task.assignee_id ?? "" : shared() ? store().me?.user.id ?? "" : "");
+  const assignee = () => picked() ?? (existing ? whoHas(store(), { ...existing, id: id! }) : shared() ? store().me?.user.id ?? "" : "");
+  // An agent has the task or gets it, which isn't a field of the task to save.
+  const held = () => !!id && !!holderOf(id);
+  const gives = () => picked() !== undefined && (held() ? picked() !== whoHas(store(), { ...existing!, id: id! }) : !!appOf(picked()!));
+  if (existing) watchClaims(props.store, store);
+  void loadApps(props.store);
   const [tags, setTags] = createSignal((task.tags || []).join(", "));
   const [category, setCategory] = createSignal(task.category || "");
   const [location, setLocation] = createSignal(task.location || "");
@@ -352,7 +359,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       record_refs: refs(),
       snoozed_until: snooze() ? instant(snooze(), 0, 0, zone).toISOString() : null,
       blocked_by: blockedBy(),
-      ...(picked() !== undefined && { assignee_id: picked() || null })
+      ...(picked() !== undefined && !held() && !gives() && { assignee_id: picked() || null })
     };
   }
   // The fields as last saved. Read through values() so a field's untouched
@@ -389,7 +396,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     const now = values();
     return Object.keys(now).some((key) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]));
   };
-  props.unsaved(() => unsavedFields() || pending().length > 0 || !!subtaskText().trim());
+  props.unsaved(() => unsavedFields() || gives() || pending().length > 0 || !!subtaskText().trim());
 
   // Saves first so edits made in the sheet are not lost on the way out.
   async function openPage() {
@@ -418,6 +425,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     // Enter inside the debounce window: parse first so fragments still get their fields.
     await parseNow();
     setPageId(linkedPage(props.store, pageId(), title()) || "");
+    let given = true;
     const ok = await attempt(async () => {
       // A view's placement (board column, matrix cell) has no control here.
       const changes = attrs();
@@ -435,13 +443,20 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       if (id && props.store.draftError(id)) void props.store.retryDraft(id);
       for (const line of pending()) await props.store.createTask({ title: line, parent_id: parentId });
       // A caller that takes the new task offers an Undo of its own.
-      if (!id && !props.onCreated) {
+      if (!id && !props.onCreated && !gives()) {
         const { text, undo, redo } = addedTasks(props.store, [parentId!]);
         undoNote(text, undo, redo);
       }
+      // After its fields, which the agent is given.
+      if (gives()) {
+        await props.store.flush();
+        const now = props.store.serverId(parentId!);
+        given = await assign(props.store, { title: title().trim(), assignee_id: null, ...props.store.tasks.get(now), id: now }, picked()!);
+      }
     });
     setStatus("");
-    return ok;
+    // A new task was made all the same, so the sheet closes.
+    return ok && (given || !id);
   }
 
   async function addSubtask() {
@@ -774,11 +789,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               </select>
             </Field>
           </EditorRow>
-          <Show when={shared() || store().agents.length}>
+          <Show when={shared() || store().agents.length || held() || (!closed && ownApps(store()).length)}>
             <EditorRow icon={<UserRound />}>
               <Field id="task-assignee" label="Assignee">
-                <MemberPicker id="task-assignee" label="Assignee" none="Anyone" members={store().members} agents={store().agents} value={assignee()} onChange={typed("assignee_id", setAssignee)} />
+                <AssigneePicker store={props.store} id="task-assignee" task={existing} value={assignee()} onChange={typed("assignee_id", setAssignee)} />
               </Field>
+              <Show when={id}>{(id) => <ClaimLine store={props.store} task={id()} />}</Show>
             </EditorRow>
           </Show>
           <Show when={shows("reminder")}>

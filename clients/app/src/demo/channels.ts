@@ -157,6 +157,27 @@ export function answerChannels(s: State, method: string, path: string, q: URLSea
     const given = (s.given ?? []).filter((g) => s.tasks.some((t) => t.id === g.task_id && !isClosed(t)));
     return ok([...given, ...s.claims.map((c): Claim => ({ ...c, report: all.filter((m) => m.thread === c.task_id && m.author.name === c.agent).map((m) => m.asked?.text ?? m.text).at(-1) ?? null }))]);
   }
+  if (key === "given") {
+    const task = s.tasks.find((t) => t.id === part);
+    if (!task) return refuse(404, "Not found");
+    const at = task.project_id ?? "general";
+    const channel = held(at);
+    const client = method === "PUT" ? String(body.client) : null;
+    if (client && !channel.on) return { status: 422, body: { error: "This project's channel is off. A member can turn it on in Aquamarine.", code: "channel_off" } };
+    s.claims = s.claims.filter((c) => c.task_id !== task.id);
+    s.work = (s.work ?? []).filter((w) => w.task_id !== task.id);
+    s.given = (s.given ?? []).filter((g) => g.task_id !== task.id);
+    if (!client) return ok(null, 204);
+    const now: Given = { task_id: task.id, agent: client, member: "You", user_id: YOU, state: "given", checker: "" };
+    const goal = [task.title, task.notes?.trim()].filter(Boolean).join("\n\n");
+    const said: Kept = {
+      id: id(), number: channel.last + 1, author: { kind: "member", name: "You", user_id: YOU }, text: `@${client}\n\nGoal: ${goal}`, thread: task.id, task_id: task.id, mentions: [client],
+      at: new Date().toISOString(), brief: { agent: client, goal, settled: "", check: "", stop: "" }
+    };
+    s.given.push(now);
+    s.channels[at] = { ...channel, last: said.number, messages: [...channel.messages, said] };
+    return ok(now);
+  }
   if (key === "checks") {
     if (!part) return ok(finished(s));
     const work = s.work?.find((w) => w.id === part);

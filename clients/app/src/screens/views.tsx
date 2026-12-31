@@ -9,13 +9,14 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
 import { attempt, finishTask, saveWithUndo } from "../notify";
-import { claimOf, givenOf, silentSince, watchClaims } from "../claims";
+import { claimOf, givenOf, watchClaims } from "../claims";
 import { plainText } from "../markdown";
 import { waitsOnTask } from "../needs";
 import { WhoPicture } from "~/ui/who";
 import { openJournalEntry } from "../journal_link";
 import { pendingTask } from "../ai_session";
 import { PendingTaskRow, PendingTasks, pendingTasks, TaskChanges } from "./ai_inline";
+import { ClaimLine } from "./claim_line";
 import { autoplanSheet, resetMyDay } from "./autoplan";
 import { createListSelection, SelectionSlot } from "../views/selection";
 import { archivedProjects, projectTabs } from "./projects";
@@ -79,38 +80,6 @@ export interface TaskViewsApi {
 // and so does undoing it.
 export const moveWithUndo = (store: Store, task: Task, patch: Patch) =>
   saveWithUndo(store, task, patch, (fields) => applyMove(store, store.tasks.get(store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`);
-
-// The agent that has a task, under what it waits for the member to do or else what
-// it last reported, or whom the task was given to.
-function ClaimLine(props: { store: Store; task: Task }) {
-  const now = useNow();
-  const store = useStore(props.store);
-  return (
-    <Show when={waitsOnTask(store(), props.task.id)} fallback={<Show when={claimOf(props.task.id)} fallback={<GivenLine store={props.store} task={props.task.id} />}>{(claim) => {
-      const said = () => silentSince(claim(), props.store, now()) ?? (claim().report ?? "").split("\n").filter((l) => !/^\s*(\||```)/.test(l)).map(plainText).filter(Boolean).join(" ");
-      return (
-        <div class="claim">
-          <Show when={said()}>{(text) => <p>{text()}</p>}</Show>
-          <span class="claim-agent"><WhoPicture name={claim().agent} agent size="sm" /><span>{claim().agent}</span></span>
-        </div>
-      );
-    }}</Show>}>{(waits) => (
-      <div class="claim">
-        <p class="claim-waits">{waits().text}</p>
-        <span class="claim-agent"><WhoPicture name={waits().agent} agent size="sm" /><span>{waits().agent}</span></span>
-      </div>
-    )}</Show>
-  );
-}
-
-export function GivenLine(props: { store: Store; task: string }) {
-  const store = useStore(props.store);
-  return (
-    <Show when={givenOf(props.task, store())}>{(given) => (
-      <div class="claim"><span class="claim-agent"><WhoPicture name={given().agent} agent size="sm" /><span>{given().text}</span></span></div>
-    )}</Show>
-  );
-}
 
 const SAVE_DELAY = 400;
 const OWNERS = [["mine", "Mine"], ["everyone", "Everyone"]] as const;
@@ -389,7 +358,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         onReorder={(_task, ids) => attempt(() => props.store.reorderTasks(ids))}
         onAdd={newTask}
         onNavigate={setAnchor}
-        cardExtra={(task) => <><Show when={shownView() === "kanban"}><ClaimLine store={props.store} task={task} /></Show><TaskChanges store={props.store} task={task} /></>}
+        cardExtra={(task) => <><Show when={shownView() === "kanban"}><ClaimLine store={props.store} task={task.id} /></Show><TaskChanges store={props.store} task={task} /></>}
         agentOf={(task) => claimOf(task.id)?.agent ?? givenOf(task.id, store())?.text}
         opened={props.opened}
         cardNotice={(task) => <DraftNotice store={props.store} id={task.id} />}

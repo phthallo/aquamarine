@@ -35,7 +35,7 @@ use super::{
     CONCERNS, HEARD, PAGE_CHARS, PLACE_LASTS, Who, arrive, heard, last_of_each, live, refused,
     shown,
 };
-use super::{checks, questions, refuse_encrypted, subagents as to_subagents, tell, unheard};
+use super::{checks, given, questions, refuse_encrypted, subagents as to_subagents, tell, unheard};
 use crate::auth;
 use crate::{ApiError, AppState, params, time};
 
@@ -203,6 +203,7 @@ pub(crate) async fn code(
 ) -> Result<String, ApiError> {
     let mut tx = pool.begin().await?;
     arrive(&mut tx, account, who).await?;
+    given::arrives(&mut tx, account, who).await?;
     tx.commit().await?;
     let something: bool = sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM channel_places r JOIN channels c ON c.id = r.channel_id \
@@ -480,6 +481,7 @@ async fn look_once(
     let (mut tasks, claims) = claims::changed(&mut tx, account, &who, None).await?;
     let (work, checks) = checks::changed(&mut tx, account, &who, false).await?;
     tasks.extend(work);
+    given::arrives(&mut tx, account, &who).await?;
     let mut found = unheard(&mut tx, account, &who, HEARD + 1).await?;
     // Also one that the agent heard over MCP since, and one that is still unheard
     // behind the messages in `found`. A task that it was given and an answer to its

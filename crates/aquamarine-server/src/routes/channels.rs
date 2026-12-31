@@ -38,6 +38,7 @@ use crate::{ApiError, AppState, time};
 pub(crate) mod briefs;
 pub(crate) mod checks;
 pub(crate) mod claims;
+pub(crate) mod given;
 mod left;
 pub(crate) mod orchestrator;
 pub(crate) mod own;
@@ -64,6 +65,7 @@ pub fn router() -> Router<AppState> {
         .route("/channels/{id}/people", get(people))
         .route("/channels/claims", get(claims::index))
         .merge(checks::router())
+        .merge(given::router())
         .merge(orchestrator::router())
         .merge(questions::router())
         .merge(waiters::router())
@@ -1077,6 +1079,7 @@ pub(crate) async fn read(
     args: &Map<String, Value>,
     zone: Tz,
 ) -> Result<Value, ApiError> {
+    given::arrives(conn, account, who).await?;
     let place = place(conn, channel, who).await?;
     let thread = id_in(args.get("thread"), "thread")?;
     let sent = args.get("after").and_then(params::integer);
@@ -1175,6 +1178,7 @@ pub(crate) async fn concerning(
     who: &Who,
     zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
+    given::arrives(conn, account, who).await?;
     // Two waits of one session at the same moment: the second looks after the first.
     sqlx::query(
         "SELECT 1 FROM channel_places r JOIN channels c ON c.id = r.channel_id \
