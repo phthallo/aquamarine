@@ -96,3 +96,15 @@ it("saves in the order of typing, also when the page was left while the first sa
   await new Promise((done) => setTimeout(done, 20));
   expect(at.data!.shelf).toBe("BC");
 });
+
+it("names a newer value that an edit replaces, and Undo puts that one back", async () => {
+  const { at, show, type } = book();
+  show();
+  const shelf = await type("Shelf", "B");
+  // Not synced to this device yet.
+  at.data = { ...at.data, shelf: "C" };
+  fireEvent.focusOut(shelf);
+  await vi.waitFor(() => expect(note()).toContain("Saved “Shelf” in place of “C”"));
+  await undoLast();
+  expect(at.data!.shelf).toBe("C");
+});

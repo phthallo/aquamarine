@@ -32,9 +32,10 @@ import { DateButton } from "./when_field";
 type Data = Record<string, unknown>;
 type Property = Record<string, unknown>;
 type Drafts = Record<string, string>;
-// What was typed and not saved yet, by field, and for a new record its id, so
-// that a second try after a lost answer doesn't make it twice.
-interface Edits { drafts: Drafts; id: string }
+// What was typed and not saved yet, by field, with the value that each was
+// typed over, and for a new record its id, so that a second try after a lost
+// answer doesn't make it twice.
+interface Edits { drafts: Drafts; over: Data; id: string }
 
 // Every page of a record reads what is kept again once one changes it, and
 // saves behind the others: a save goes on after its page was left.
@@ -80,9 +81,10 @@ export function OwnRecord(props: {
   const key = `${props.own.id}/${props.record ?? "new"}`;
   const id = props.record ?? kept.get(key)?.id ?? crypto.randomUUID();
   const drafts = (): Drafts => (turns(), kept.get(key)?.drafts ?? {});
-  const setDrafts = (change: (now: Drafts) => Drafts) => {
+  const setDrafts = (change: (now: Drafts) => Drafts, saved: Data = {}) => {
     const next = change(drafts());
-    kept.set(key, Object.keys(next).length ? { drafts: next, id } : null);
+    const over = Object.fromEntries(Object.keys(next).map((field) => [field, field in saved ? saved[field] : typedOver(field)]));
+    kept.set(key, Object.keys(next).length ? { drafts: next, over, id } : null);
     setTurns((n) => n + 1);
   };
   const [errors, setErrors] = createSignal<Record<string, string>>({});
@@ -106,6 +108,7 @@ export function OwnRecord(props: {
   });
   const loaded = () => (row.error ? undefined : row.latest);
   const data = (): Data => loaded()?.data ?? {};
+  const typedOver = (field: string) => { const over = kept.get(key)?.over ?? {}; return field in over ? over[field] : data()[field] ?? null; };
   const gone = () => !fresh && row.state === "ready" && row() === null;
 
   const property = (field: string): Property | undefined => props.own.schema.properties[field] ?? props.own.removed?.[field]?.property;
@@ -210,9 +213,14 @@ export function OwnRecord(props: {
       if (props.store.stale(generation)) return;
       // Saved, put back or typed on since.
       if (drafts()[field] !== text) return;
+      // A tab that is being closed has no time to ask first.
+      const now = document.hidden ? null : await host().record(props.own.id, OWN_RECORDS, id).catch(() => null);
+      if (now) mutate(now);
       const was = data()[field] ?? null;
       // An unlinked name that only looks like the link's isn't a change.
       if (was === value || text === savedText(field)) { if (drafts()[field] === text) drop(field); return; }
+      const words = kindOf(field) === "checkbox" ? "" : savedText(field);
+      const newer = was === null || was === typedOver(field) ? "" : ` in place of ${words ? quoted(words) : "a newer value"}`;
       try {
         await write(field, value);
       } catch (e) {
@@ -223,9 +231,10 @@ export function OwnRecord(props: {
       batch(() => {
         mutate((now) => now && { ...now, data: { ...now.data, [field]: value } });
         if (drafts()[field] === text) drop(field);
+        else setDrafts((now) => now, { [field]: value });
       });
       // One that was removed meanwhile has said so.
-      if (field in props.own.schema.properties) undoNote(`Saved ${quoted(name)}`, turn(field, value, was, "undo"), turn(field, was, value, "redo"));
+      if (field in props.own.schema.properties) undoNote(`Saved ${quoted(name)}${newer}`, turn(field, value, was, "undo"), turn(field, was, value, "redo"));
     });
   }
   const commitAll = () => { for (const field of Object.keys(drafts())) commit(field); };
