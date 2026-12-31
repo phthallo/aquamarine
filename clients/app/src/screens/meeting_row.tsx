@@ -10,7 +10,7 @@ import { attempt, undoNote } from "../notify";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { notesSealed } from "../suggest_setting";
-import { coreRef } from "../links";
+import { coreRef } from "../link_search";
 import "../styles/meeting_row.css";
 
 // `pending`: the title of a note that Save makes.

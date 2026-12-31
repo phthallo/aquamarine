@@ -46,7 +46,7 @@ import type { Rect } from "../ink/box";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
-import { coreRef } from "../links";
+import { coreRef } from "../link_search";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { COARSE, NARROW, atMost, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
 import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";

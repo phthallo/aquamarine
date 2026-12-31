@@ -14,7 +14,7 @@ import { asParsed, eventAttrs, taskAttrs } from "../composer_readings";
 import { offerAfterPaste, type PolicyKind } from "../suggest_policy";
 import { notesSealed } from "../suggest_setting";
 import { isDaily } from "../link_graph";
-import { coreRef } from "../links";
+import { coreRef } from "../link_search";
 import { fmtDay } from "../format";
 import { pasteOffers, type PasteOffer } from "./paste_detect";
 import { cardMarkdown, linkTaskLines, placeCard, swapBack, type Swap } from "./paste_apply";

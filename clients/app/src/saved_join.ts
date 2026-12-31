@@ -5,7 +5,7 @@ import { ApiError } from "./api";
 import { TO_READ, underLock } from "./capture";
 import type { StoredRecord } from "./collection_keys";
 import type { ExtensionHost } from "./extensions/host";
-import { notesLinking } from "./links";
+import { notesLinking } from "./link_search";
 import { notice, undoWindow } from "./notify";
 import { isNote } from "./page_kind";
 import { referenceHref } from "./references";

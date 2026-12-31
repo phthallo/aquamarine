@@ -18,7 +18,7 @@ import { suggestSource } from "../src/screens/note_suggestions";
 import { saveAccepted } from "../src/screens/suggest_records";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { askLater, dismissAskLater } from "../src/ask_later";
-import { linkedFrom } from "../src/links";
+import { linkedFrom } from "../src/link_search";
 import { needsCount } from "../src/needs";
 import type { Autonomy } from "../src/suggest_policy";
 import type { AiSuggestionRequest } from "../src/types";

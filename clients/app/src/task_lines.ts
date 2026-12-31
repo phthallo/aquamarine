@@ -1,5 +1,5 @@
 import { isLocal, type Store } from "./store";
-import { coreRef, notesLinking } from "./links";
+import { coreRef, notesLinking } from "./link_search";
 import { isClosed } from "./task_status";
 import { stampLength } from "./journal";
 

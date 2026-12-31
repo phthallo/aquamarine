@@ -3,7 +3,7 @@ import type { AiSuggestion } from "../types";
 import { keysFor } from "../collection_keys";
 import { holdWords, noteWords, storeWords } from "../note_words";
 import { hostFor, type ReferenceEntry } from "../extensions/host";
-import { coreRef } from "../links";
+import { coreRef } from "../link_search";
 import { restoredFields } from "../task_restore";
 import { isClosed } from "../task_status";
 

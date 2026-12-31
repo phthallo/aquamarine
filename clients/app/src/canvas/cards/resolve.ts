@@ -6,7 +6,8 @@ import type { Store } from "../../store";
 import type { Page } from "../../types";
 import { COARSE } from "../../ui/responsive";
 import { pagePath } from "../../vault";
-import { coreRef, type CoreKind } from "../../links";
+import type { CoreKind } from "../../links";
+import { coreRef } from "../../link_search";
 import { parseAnyRef, referenceMarkdown } from "../../references";
 import { fileCanvasName, fileNoteTitle, nodeId, PAGE_FIELD, type FileNode, type TextNode } from "../model";
 

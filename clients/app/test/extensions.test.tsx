@@ -41,7 +41,7 @@ import { connectFrame, inlineFrame, type FrameInk } from "../src/extensions/fram
 import { autosave, chart, tagPicker } from "../src/extensions/ui.js";
 import { back } from "../src/android";
 import { pushRoute, watchHistory } from "../src/history_nav";
-import { linkPill, linkedFrom } from "../src/links";
+import { linkPill, linkedFrom } from "../src/link_search";
 import { openRecord } from "../src/screens/open_reference";
 import spec from "../src/extensions/spec.json";
 import { ExtensionSources, Extensions } from "../src/screens/settings/extensions";

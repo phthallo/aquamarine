@@ -3,7 +3,7 @@ import type { Api } from "./api";
 import type { AskedNote } from "./device_asks";
 import { fetchAgents } from "./agents";
 import { blocks, plain } from "./editor/marks";
-import { CORE, CORE_CLAIMS } from "./links";
+import { CORE, CORE_CLAIMS } from "./link_search";
 import { isLocal, type Store } from "./store";
 import { notesSealed } from "./suggest_setting";
 import type { AiRun } from "./types";
