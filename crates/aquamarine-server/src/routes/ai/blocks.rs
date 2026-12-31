@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::agent::data_text;
 use super::browser::suggest;
 use super::workspace::{array, of_workspace, task_agents};
-use super::{drawing, reply_check, sign_in_offer, workflow_draft};
+use super::{drawing, relied, reply_check, sign_in_offer, workflow_draft};
 use crate::routes::extensions::CORE;
 use crate::routes::identity::{kept_id, standing};
 use crate::routes::tasks::{self, Ws};
@@ -49,8 +49,9 @@ const REASON_LIMIT: usize = 40;
 /// app.
 pub(super) const SCREENS: [&str; 1] = ["workflows"];
 
-pub(super) fn definitions() -> [Value; 2] {
-    [
+/// `quotes`: whether a record may come with the sentence relied on.
+pub(super) fn definitions(quotes: bool) -> [Value; 2] {
+    let mut out = [
         json!({
             "name": SHOW_RECORDS,
             "description": "Show tasks, events, notes, people or earlier conversations you looked up as a list under your reply, each with its title, date and status, which the user can open. Use it instead of naming them in your reply. The app shows overdue tasks first, then the rest by date. For a period with nothing in it, call it with no records.",
@@ -100,7 +101,11 @@ pub(super) fn definitions() -> [Value; 2] {
                 "required": ["actions"],
             },
         }),
-    ]
+    ];
+    if quotes {
+        out[0]["input_schema"]["properties"]["records"]["items"]["properties"]["quote"] = json!({ "type": "string", "maxLength": relied::QUOTE_LIMIT, "description": "The sentence in it that you relied on, copied exactly" });
+    }
+    out
 }
 
 pub(super) fn squished(value: Option<&Value>, limit: usize) -> String {
@@ -166,18 +171,20 @@ pub(super) fn actions(input: &Value) -> (Option<Value>, String) {
 /// A `show_records` call as a block, with each record read from this
 /// workspace, a conversation only of member `user`, and what the model is
 /// told. Ids that it may not list and ids that are not found are left out, and
-/// when that leaves none of those asked for, there is no block.
+/// when that leaves none of those asked for, there is no block. `quote` gives
+/// what is kept of the words asked for from a record.
 pub(super) async fn records(
     conn: &mut PgConnection,
     ws: &Ws,
     user: Uuid,
     input: &Value,
     may_list: impl Fn(&str, &Uuid) -> bool,
+    quote: impl Fn(&Uuid, &str) -> Option<String>,
 ) -> Result<(Option<Value>, String), ApiError> {
     let title = squished(input.get("title"), TITLE_LIMIT);
     let empty = squished(input.get("empty"), 60);
     let mut wanted: Vec<(&'static str, Uuid)> = Vec::new();
-    let mut reasons: Vec<String> = Vec::new();
+    let mut reasons: Vec<(String, Option<String>)> = Vec::new();
     let mut unread: HashSet<String> = HashSet::new();
     let merges = standing(conn, ws.account_id).await?;
     for item in array(input.get("records")) {
@@ -197,13 +204,16 @@ pub(super) async fn records(
             unread.insert(sent);
             continue;
         };
+        // Read as the record it was before a merge.
+        let quoted = item.get("quote").and_then(Value::as_str);
+        // What an earlier conversation said is no record's own text.
+        let quoted = quoted.filter(|_| kind != "conversation");
+        let quoted = quoted.and_then(|asked| quote(&id, asked));
         let id = kept_id(&merges, id);
         if !wanted.contains(&(kind, id)) {
             wanted.push((kind, id));
-            reasons.push(cut_at_word(
-                &squished(item.get("reason"), usize::MAX),
-                REASON_LIMIT,
-            ));
+            let reason = squished(item.get("reason"), usize::MAX);
+            reasons.push((cut_at_word(&reason, REASON_LIMIT), quoted));
         }
     }
     wanted.truncate(RECORDS_LIMIT);
@@ -260,10 +270,13 @@ pub(super) async fn records(
     let shown: Vec<Value> = wanted
         .iter()
         .zip(reasons)
-        .filter_map(|((kind, id), reason)| {
+        .filter_map(|((kind, id), (reason, quoted))| {
             let mut item = found.remove(&format!("{kind}:{id}"))?;
             if !reason.is_empty() {
                 item["reason"] = json!(reason);
+            }
+            if let Some(quoted) = quoted {
+                item["quote"] = json!(quoted);
             }
             Some(item)
         })
@@ -301,7 +314,8 @@ pub(super) async fn records(
     Ok(((!nothing).then_some(block), told))
 }
 
-/// One record of a list: the same keys for every kind, before its `reason`.
+/// One record of a list: the same keys for every kind, before its `reason`
+/// and `quote`.
 fn item(kind: &str, record: &Value) -> Value {
     let text = |key: &str| {
         record
@@ -733,7 +747,11 @@ pub(super) fn add_sources(stored: &mut Vec<Value>, notes: &[Value], web: bool, u
     if let Some(kept) = block["notes"].as_array_mut() {
         for note in notes {
             if kept.len() < SOURCE_NOTES_LIMIT && !kept.iter().any(|k| k["id"] == note["id"]) {
-                kept.push(json!({ "id": note["id"], "title": note["title"] }));
+                let mut one = json!({ "id": note["id"], "title": note["title"] });
+                if let Some(quote) = note.get("quote") {
+                    one["quote"] = quote.clone();
+                }
+                kept.push(one);
             }
         }
     }
@@ -769,9 +787,10 @@ const SEALED_MEANWHILE: &str = "sealed_meanwhile";
 
 /// Removes from the workspace's stored answers what quotes the records of a
 /// collection that was just end-to-end encrypted: the titles of its records
-/// in lists and sources, every reason in a list, and every block with free
-/// text, such as buttons and journal links. The ids stay, so the app still
-/// shows the lists.
+/// in lists and sources with their quotes, every reason and quote in a list,
+/// and every block with free text, such as buttons and journal links. The ids
+/// stay, so the app still shows the lists. A run still going lets go of what
+/// it read.
 pub(crate) async fn forget_collection(
     conn: &mut PgConnection,
     account: Uuid,
@@ -810,9 +829,15 @@ pub(crate) async fn forget_collection(
                 .filter_map(Value::as_object_mut)
             {
                 item.remove("reason");
+                item.remove("quote");
             }
         }
     }
+    sqlx::query("UPDATE ai_runs SET context = context - $2 WHERE account_id = $1 AND context ? $2")
+        .bind(account)
+        .bind(relied::TEXT_KEY)
+        .execute(&mut *conn)
+        .await?;
     for sealed in SEALED_KINDS {
         if (sealed.0, sealed.1) == (extension, collection) {
             forget_titles(conn, &mut left, sealed).await?;
@@ -822,8 +847,9 @@ pub(crate) async fn forget_collection(
 }
 
 /// Removes from the stored answer of `run`, which has ended, the titles of
-/// records that are end-to-end encrypted by now, and the reasons beside them,
-/// and its drawing when a collection was encrypted while it went on.
+/// records that are end-to-end encrypted by now, and the reasons and quotes
+/// beside them, and its drawing when a collection was encrypted while it
+/// went on.
 pub(super) async fn forget_sealed_titles(
     conn: &mut PgConnection,
     run: Uuid,
@@ -853,7 +879,42 @@ pub(super) async fn forget_sealed_titles(
     store(conn, &stored, &left).await
 }
 
-/// Clears the titles and reasons of one collection's records in the blocks
+/// Removes from the workspace's stored answers the quotes of `records`, which
+/// were just deleted for good.
+pub(crate) async fn forget_deleted(
+    conn: &mut PgConnection,
+    account: Uuid,
+    records: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    let ids: Vec<String> = records.iter().map(Uuid::to_string).collect();
+    let stored: Vec<(Uuid, Value)> = sqlx::query_as(
+        "SELECT id, blocks FROM ai_runs WHERE account_id = $1 AND EXISTS (SELECT 1 \
+         FROM jsonb_path_query(blocks, '$[*].*[*] ? (exists (@.quote)).id') quoted (id) \
+         WHERE quoted.id #>> '{}' = ANY($2)) ORDER BY id FOR UPDATE",
+    )
+    .bind(account)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut left = stored.clone();
+    let parts = left
+        .iter_mut()
+        .filter_map(|(_, blocks)| blocks.as_array_mut())
+        .flatten();
+    for part in parts {
+        for key in ["items", "notes"] {
+            let items = part.get_mut(key).and_then(Value::as_array_mut);
+            for item in items.into_iter().flatten().filter_map(Value::as_object_mut) {
+                if ids.iter().any(|id| item.get("id") == Some(&json!(id))) {
+                    item.remove("quote");
+                }
+            }
+        }
+    }
+    store(conn, &stored, &left).await
+}
+
+/// Clears the titles, reasons and quotes of one collection's records in the blocks
 /// of `runs`. A record that is still plain, such as an event from Google
 /// Calendar, keeps them.
 async fn forget_titles(
@@ -889,6 +950,7 @@ async fn forget_titles(
             item["title"] = Value::Null;
             if let Some(item) = item.as_object_mut() {
                 item.remove("reason");
+                item.remove("quote");
             }
         }
     }

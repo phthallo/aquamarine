@@ -119,12 +119,14 @@
 .ai-ref:has(.why) { display: inline-grid; grid-template-columns: auto minmax(0, auto) 1fr; row-gap: 0; }
 .ai-ref:has(.why) .when { white-space: nowrap; }
 .ai-ref .why { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere; font-size: var(--text-xs); color: var(--ink-3); }
+.ai-ref q { white-space: pre-line; }
 .ai-ref .about { display: contents; }
 /* In a narrow card the title has a line of its own, above the date and the reason. */
 @container ai-records (width < 380px) {
   .ai-records:not(.chips) .ai-ref { display: inline-grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 0; }
   .ai-records:not(.chips) .ai-ref .about { display: block; grid-column: 2; }
-  .ai-ref .when + .why { margin-left: 12px; }
+  .ai-ref .when + span.why { margin-left: 12px; }
+  .ai-ref q { display: block; }
 }
 .ai-records-more { margin-top: 4px; }
 @media (hover: hover) and (pointer: fine) { .ai-ref:hover { background: var(--state-hover); } }
@@ -202,6 +204,8 @@ span.ai-due { cursor: default; line-height: 22px; }
 @media (hover: hover) and (pointer: fine) { .ai-earlier:hover { color: var(--ink); } }
 .ai-history:not(.group) { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .ai-history .ai-run { opacity: 0.75; }
+/* Small text that is this faint would be hard to read. */
+.ai-history .ai-run :is(.ai-records, .ai-sources) { --ink-3: var(--ink); }
 .ai-picked { outline: 2px solid var(--accent) !important; outline-offset: 1px; }
 
 /* Changes the AI proposes, shown on the records they change. */
