@@ -845,6 +845,414 @@
       "readings": [
         {"score": 60, "kind": "task", "tasks": [{"title": "买牛奶 明天 🥛🥛 and", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
       ]
+    },
+    {
+      "text": "summarise my week",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "summarise my week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "summarize the last month",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "summarize the last month", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "summarise this page",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "summarise this page", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "summarise my notes on the kitchen",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "summarise my notes on the kitchen", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "find the note about the boiler",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "notes", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": "the boiler"},
+        {"score": 25, "kind": "task", "tasks": [{"title": "find the note about the boiler", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "find me the notes from the landlord meeting",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "events", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": null},
+        {"score": 25, "kind": "task", "tasks": [{"title": "find me the notes from the landlord meeting", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 25, "kind": "event", "title": "find me the notes from the landlord meeting", "date": null, "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "find any task that mentions the lease",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "find any task that mentions the lease", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "search my notes for the wifi password",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "search my notes for the wifi password", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "compare these two quotes",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "compare these two quotes", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "Compare those three laptops please",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "Compare those three laptops please", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "draft a reply to the landlord",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "draft a reply to the landlord", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "draft a short email to the council about the bins",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "draft a short email to the council about the bins", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "explain what a heat pump does",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "explain what a heat pump does", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "explain why the boiler loses pressure",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "explain why the boiler loses pressure", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "explain what to do when the fuse blows",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "explain what to do when the fuse blows", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "explain the lease to me",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "explain the lease to me", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "explain this error",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "explain this error", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "tell me what I said about the garden",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "tell me what I said about the garden", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "show me how the budget changed",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "show me how the budget changed", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "give me a summary of my notes",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "give me a summary of my notes", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "translate this letter into Dutch",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "translate this letter into Dutch", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "can you summarise my week",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "can you summarise my week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "please find the note about the boiler",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 65, "kind": "filter", "record": "notes", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": "the boiler"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "please find the note about the boiler", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "Summarise yesterday",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "Summarise yesterday", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "Summarise", "date": "2026-11-02", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "find a plumber",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "find a plumber", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "find the meeting room",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "events", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": null},
+        {"score": 25, "kind": "task", "tasks": [{"title": "find the meeting room", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 25, "kind": "event", "title": "find the meeting room", "date": null, "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "find my keys",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "find my keys", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "find the notes for the exam",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "notes", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": null},
+        {"score": 25, "kind": "task", "tasks": [{"title": "find the notes for the exam", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 25, "kind": "event", "title": "find the notes for the exam", "date": null, "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "find the event tickets",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "events", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": null},
+        {"score": 25, "kind": "task", "tasks": [{"title": "find the event tickets", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "search for a new flat",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "search for a new flat", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "draft the lease, 2h",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "draft the lease,", "due_on": null, "scheduled_at": null, "duration_minutes": 120, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "draft the lease",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "draft the lease", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "draft an email",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "draft an email", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "draft a contract for Sam",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "draft a contract for Sam", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "draft a reply to the landlord tomorrow",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "draft a reply to the landlord", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "draft a reply to the landlord", "date": "2026-11-04", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "explained the plan to Sam",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "explained the plan to Sam", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "explain the plan to Sam",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "explain the plan to Sam", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "explain how it works to Sam",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "explain how it works to Sam", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "planned the week",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "planned the week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "plan the week",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "plan the week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "compare prices",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "compare prices", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "compare quotes for the boiler",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "compare quotes for the boiler", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "compared these two quotes, took the cheaper one",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "compared these two quotes, took the cheaper one", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "summarised my week",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "summarised my week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "summarise chapter 3",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "summarise chapter 3", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "summarise the report for Anna",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "summarise the report for Anna", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "summarise my notes for the exam",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "summarise my notes for the exam", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 45, "kind": "event", "title": "summarise my notes for the exam", "date": null, "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "summary of my week",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "summary of my week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "summarise my week by friday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "summarise my week", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "summarise my week", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "tell me about it",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "tell me about it", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "tell Sam what happened",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "tell Sam what happened", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "show me the money",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "show me the money", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "give me a break",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "give me a break", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "translated this letter into Dutch",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "translated this letter into Dutch", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "translate the menu",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "translate the menu", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "this week: explain what a heat pump does",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "this week: explain what a heat pump does", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "find the note about the boiler. done",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "notes", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": "the boiler. done"},
+        {"score": 25, "kind": "task", "tasks": [{"title": "find the note about the boiler. done", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "- summarise my week",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "summarise my week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "fasse meine Woche zusammen",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "fasse meine Woche zusammen", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "finde die Notiz über den Boiler",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "finde die Notiz über den Boiler", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "vergleiche diese zwei Angebote",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "vergleiche diese zwei Angebote", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "résume ma semaine",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "résume ma semaine", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
     }
   ]
 }

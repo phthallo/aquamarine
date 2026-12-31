@@ -73,6 +73,9 @@ pub enum Intent {
     Workflow(Workflow),
     Filter(Filter),
     BulkMove(BulkMove),
+    /// A request to the assistant without a question mark, such as "summarise
+    /// my week".
+    Ask,
 }
 
 impl Intent {
@@ -84,6 +87,7 @@ impl Intent {
             Intent::Workflow(_) => 3,
             Intent::Filter(_) => 4,
             Intent::BulkMove(_) => 5,
+            Intent::Ask => 6,
         }
     }
 }
@@ -188,6 +192,9 @@ pub struct BulkMove {
 /// The most a line scores that tells what happened: no reading of it is
 /// picked over the journal.
 const PROSE: u8 = 60;
+
+/// The least that a reading picked over the journal scores.
+const SURE: u8 = 70;
 
 /// The most words a part of a long line has before the line reads as prose.
 const LONG_PART: usize = 8;
@@ -334,6 +341,12 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         for reading in &mut out {
             reading.score = reading.score.min(PROSE);
         }
+    } else if lines.len() == 1 && !item && out.iter().all(|r| r.score < SURE) && asks(text, &words)
+    {
+        out.push(Reading {
+            score: 80,
+            intent: Intent::Ask,
+        });
     }
     out.sort_by(|a, b| {
         b.score
@@ -1544,6 +1557,87 @@ fn asks_ai(text: &str) -> bool {
         .windows(2)
         .any(|p| TO_ME.contains(&p[0].lower.as_str()) && p[1].lower == "me");
     verb && (names || to_me)
+}
+
+/// Whether a line asks the assistant for something and can hardly be a chore
+/// or a journal line. The request word alone is too little ("find a plumber",
+/// "draft the lease", "compare prices"): what follows must show that the words
+/// are for the assistant. English only.
+fn asks(text: &str, words: &[Word]) -> bool {
+    const QUESTION: &[&str] = &[
+        "what", "whats", "what's", "how", "why", "when", "where", "who", "which", "whether", "if",
+    ];
+    const THESE: &[&str] = &["this", "these", "those"];
+    const OWN: &[&str] = &["my", "our", "the", "all"];
+    const PERIOD: &[&str] = &["day", "week", "weekend", "month", "year"];
+    const LETTER: &[&str] = &["reply", "response", "answer", "email", "message", "letter"];
+    const RECORD: &[&str] = &[
+        "note", "notes", "page", "pages", "task", "tasks", "event", "events", "meeting",
+        "meetings", "journal",
+    ];
+    // A label, or a second sentence, which can say that it is done.
+    if text.contains([':', ';']) || text.contains(". ") || text.contains("! ") {
+        return false;
+    }
+    let words: Vec<&str> = words
+        .iter()
+        .map(|w| w.lower.trim_matches(PUNCTUATION))
+        .filter(|w| !matches!(*w, "please" | "pls"))
+        .collect();
+    let words = match words.as_slice() {
+        ["can" | "could" | "would" | "will", "you", rest @ ..] => rest,
+        all => all,
+    };
+    // "Explain how it works to Sam" is for the member to do. "Explain what to
+    // do" is not.
+    let to_someone = || {
+        words.iter().rposition(|w| *w == "to").is_some_and(|at| {
+            (1..=2).contains(&(words.len() - at - 1)) && !QUESTION.contains(&words[at - 1])
+        })
+    };
+    match words {
+        ["explain", _, .., "to", "me"] => true,
+        ["explain", first, _, ..] if QUESTION.contains(first) => !to_someone(),
+        ["explain", first, ..] if THESE.contains(first) => !to_someone(),
+        ["tell" | "show", "me", first, _, _, ..] => QUESTION.contains(first),
+        ["give", "me", "a" | "an", what, "of", _, ..] => {
+            ["summary", "overview", "recap", "list"].contains(what)
+        }
+        [
+            "compare" | "summarise" | "summarize" | "translate",
+            first,
+            ..,
+        ] if THESE.contains(first) => !words.contains(&"for"),
+        ["summarise" | "summarize", "today" | "yesterday"] => true,
+        [
+            "summarise" | "summarize",
+            first,
+            "last" | "past" | "whole",
+            what,
+            ..,
+        ]
+        | ["summarise" | "summarize", first, what, ..] => {
+            OWN.contains(first)
+                && (PERIOD.contains(what) || RECORD.contains(what))
+                && !words.contains(&"for")
+        }
+        ["draft", "a" | "an", what, next, _, ..] | ["draft", "a" | "an", _, what, next, _, ..]
+            if LETTER.contains(what) =>
+        {
+            ["to", "about", "saying", "asking", "thanking"].contains(next)
+        }
+        ["find", which, what, next, _, ..] | ["find", "me", which, what, next, _, ..]
+            if RECORD.contains(what) =>
+        {
+            (OWN.contains(which) || ["that", "any", "every"].contains(which))
+                && [
+                    "about", "on", "from", "with", "where", "that", "which", "i", "we",
+                ]
+                .contains(next)
+        }
+        ["search", which, what, "for", _, ..] => OWN.contains(which) && RECORD.contains(what),
+        _ => false,
+    }
 }
 
 /// The time that `TIME` in `part_of_repeat` matched, in the part of the day
