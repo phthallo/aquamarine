@@ -14,6 +14,7 @@ import { Mail } from "lucide-solid";
 import { attempt, errorText } from "../notify";
 import { askSignOut, confirmLeave, SignOutButton } from "./confirm";
 import { openExternal } from "../platform";
+import "../styles/later/gate.css";
 
 // Screens before the workspace: server choice, sign-in, first-run profile
 // and workspace choice.
