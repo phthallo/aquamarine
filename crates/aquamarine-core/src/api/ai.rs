@@ -98,6 +98,9 @@ pub struct Service {
     /// The person signed in to it and hasn't chosen among `jobs` yet.
     #[serde(default)]
     pub offers_jobs: bool,
+    /// Whether a run read something from it, told only while `offers_jobs`.
+    #[serde(default)]
+    pub was_read: bool,
 }
 
 /// A ready-made workflow over what a service tells.

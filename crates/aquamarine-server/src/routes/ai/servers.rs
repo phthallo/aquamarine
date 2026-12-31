@@ -506,6 +506,10 @@ async fn services(
     let stored = of_user(&mut conn, ctx.user.id).await?;
     let mut servers = settings::servers(&mut conn, ctx.user.id, ctx.zone).await?;
     let jobs = service_jobs::Own::load(&mut conn, ctx.account.id, ctx.user.id).await?;
+    let asking: Vec<Uuid> = (stored.iter().filter(|s| s.offers_jobs))
+        .map(|s| s.id)
+        .collect();
+    let read = service_jobs::read_of(&mut conn, ctx.user.id, &asking).await?;
     let services = catalog::offered()
         .map(|service| {
             let of_service = |preset: &Option<String>| preset.as_deref() == Some(service.key);
@@ -552,6 +556,7 @@ async fn services(
                     .position(|s| of_service(&s.preset))
                     .map(|at| servers.swap_remove(at)),
                 offers_jobs: own.is_some_and(|s| s.offers_jobs) && !jobs.is_empty(),
+                was_read: own.is_some_and(|s| read.contains(&s.id)),
                 jobs,
             }
         })

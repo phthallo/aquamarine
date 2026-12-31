@@ -27,7 +27,7 @@ export function OwnJobs(props: { store: Store; service: AiService; load: () => P
     name: props.service.name,
     offers: !!props.service.offers_jobs,
     jobs: jobs().map((j) => ({ key: j.key, title: j.title, example: j.example, on: j.on, model: true, hint: hint(j.key, j.on) })),
-    allows: (ticked) => allowsReads(labels(ticked.map((j) => j.key)), jobs().some((j) => j.workflow_id)),
+    allows: (ticked) => allowsReads(labels(ticked.map((j) => j.key)), props.service.was_read || jobs().some((j) => j.workflow_id)),
     reading: `Reading ${props.service.name} from the last 7 days`,
     found: "Found in the last 7 days",
     nothing: "Nothing found in the last 7 days",

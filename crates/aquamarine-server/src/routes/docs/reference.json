@@ -1810,7 +1810,7 @@
           ],
           "path": "/ai/services",
           "scope": "full",
-          "description": "The services the user can connect, each with its `key`, `reads` (the tools that can be allowed without asking), `asks`, `needs_app`, `manifest` and `server`, the user's connection or null. `jobs` are what it can do for the user in this workspace, each with its `key`, `title`, `example`, `reads` and whether it is `on`, and `offers_jobs` says that they haven't chosen among them yet. Secrets are never returned."
+          "description": "The services the user can connect, each with its `key`, `reads` (the tools that can be allowed without asking), `asks`, `needs_app`, `manifest` and `server`, the user's connection or null. `jobs` are what it can do for the user in this workspace, each with its `key`, `title`, `example`, `reads` and whether it is `on`, and `offers_jobs` says that they haven't chosen among them yet; `was_read` then says whether a run read something from the service. Secrets are never returned."
         },
         {
           "verbs": [
