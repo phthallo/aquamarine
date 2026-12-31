@@ -1040,6 +1040,15 @@ export function fromMarkdown(source: string): Parsed {
 const TIGHT_TYPES = new Set(["heading", "horizontal_rule", "code_block", "drawing"]);
 const TIGHT = { has: (node: Node) => TIGHT_TYPES.has(node.type.name) && !node.attrs.align };
 
+// What closes the code that `source` ends in, when its fence was never closed.
+export function openFence(source: string): string {
+  const last = tokenizer.parse(source, {}).filter((tok) => tok.level === 0 && tok.nesting >= 0).at(-1);
+  if (!last?.map || (last.type !== "fence" && last.type !== "drawing")) return "";
+  const [open, ...rest] = source.split("\n").slice(...last.map);
+  const mark = FENCE.exec(open)![1];
+  return rest.some((line) => { const m = FENCE.exec(line); return m && m[1].startsWith(mark) && !line.slice(m[0].length).trim(); }) ? "" : mark;
+}
+
 // The page being written, for the serializer of a column layout, which
 // writes its own blocks from their remembered text.
 let writing: { groups: WeakMap<Node, Group>; emitted: Set<Group>; items: WeakMap<Node, ItemMemory>; usedItems: Set<ItemMemory> } | null = null;
@@ -1089,6 +1098,9 @@ function joinBlocks(children: readonly Node[]) {
       if (!flush(group) && !follows) separate();
       spans.push({ at: out.length, group });
       out += group.source;
+      // Code that ran to the end of the note would take in what follows it now.
+      const open = i + group.nodes.length < children.length && group.index === group.owner.length - 1 ? openFence(group.source) : "";
+      if (open) out += `${out.endsWith("\n") ? "" : "\n"}${open}\n${endsTight.get(group.nodes.at(-1)!) ? "" : "\n"}`;
       writing!.emitted.add(group);
       prev = group;
       direct = true;
