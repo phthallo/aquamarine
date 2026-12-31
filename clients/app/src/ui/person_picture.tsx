@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, on, onMount, type JSX } from "solid-js";
 import { X } from "lucide-solid";
 import { IconButton } from "./icon-button";
+import "../styles/later/gate.css";
 import "../styles/onboarding.css";
 
 // The person as setup knows them so far, beside the setup steps: their name

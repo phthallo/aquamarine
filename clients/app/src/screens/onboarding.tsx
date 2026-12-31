@@ -27,6 +27,7 @@ import {
 } from "../onboarding_plan";
 import { CRASH_HINT, CRASH_QUESTION } from "../crash_queue";
 import { hostFor } from "../extensions/hosts";
+import "../styles/later/gate.css";
 import "../styles/onboarding.css";
 
 // First run of a new workspace: what it is for and the usual hours, the
