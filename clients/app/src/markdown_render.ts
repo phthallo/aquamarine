@@ -115,9 +115,9 @@ function placeLinks(root: DocumentFragment, links: WikiMatch[], exists: (title: 
   }
 }
 
-// Footnotes as aquamarine-core (comrak) writes them: a reference is
-// numbered by the first time its note is referenced, notes nobody refers
-// to are left out, and a reference to no note is text.
+// Footnotes as aquamarine-core (comrak) writes them: a note is numbered by
+// the first reference to it, the text's references before those in the notes,
+// notes nobody refers to are left out, and a reference to no note is text.
 const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/;
 const NONBLANK = "(?=[ \\t]*\\S)[^\\n]*";
 // A line that continues the note's paragraph without indent: not another
@@ -180,21 +180,27 @@ const footnotes: TokenizerAndRendererExtension = {
 function withFootnotes(tokens: Token[]) {
   // Notes written in a quote or list count too; each renders as nothing where it stands.
   const defs = new Map<string, FootnoteDef>();
+  // The note each reference in one stands in: the innermost, which is walked last.
+  const within = new Map<Token, FootnoteDef>();
   marked.walkTokens(tokens, (t) => {
-    const key = t.type === "footnoteDef" ? (t as FootnoteDef).label.toLowerCase() : null;
-    if (key != null && !defs.has(key)) defs.set(key, t as FootnoteDef);
+    if (t.type !== "footnoteDef") return;
+    const def = t as FootnoteDef;
+    const key = def.label.toLowerCase();
+    if (!defs.has(key)) defs.set(key, def);
+    marked.walkTokens(def.tokens, (ref) => { if (ref.type === "footnoteRef") within.set(ref, def); });
   });
   if (!defs.size) return tokens;
   const order: FootnoteDef[] = [];
-  // References are numbered in document order, those in a definition where
-  // the definition stands.
-  marked.walkTokens(tokens, (t) => {
-    if (t.type !== "footnoteRef") return;
+  const number = (from: Token[], note?: FootnoteDef) => marked.walkTokens(from, (t) => {
+    if (t.type !== "footnoteRef" || within.get(t) !== note) return;
     const def = defs.get((t as FootnoteRef).label.toLowerCase());
     if (!def) return;
     if (def.ix == null) { order.push(def); def.ix = order.length; }
     Object.assign(t, { label: def.label, ix: def.ix, refNum: ++def.refs });
   });
+  number(tokens);
+  // Goes on over the notes it adds.
+  for (const def of order) number(def.tokens, def);
   if (order.length) tokens.push({ type: "footnotes", raw: "", items: order } as Tokens.Generic);
   return tokens;
 }
