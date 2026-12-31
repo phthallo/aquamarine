@@ -11,8 +11,10 @@ export function drawingBlock(text: string) {
   return `${fence}${DRAWING}\n${text}\n${fence}`;
 }
 
-// `body` with `block` at its end, a blank line before it.
-export function withBlock(body: string, block: string) {
+// `body` with `block` at its end, a blank line before it. `open` closes the
+// code that `body` ends in (openFence).
+export function withBlock(body: string, block: string, open: string) {
+  if (open) body += `${body.endsWith("\n") ? "" : "\n"}${open}\n`;
   const gap = !body || /(^|\n)\n$/.test(body) ? "" : body.endsWith("\n") ? "\n" : "\n\n";
   return `${body}${gap}${block}\n`;
 }

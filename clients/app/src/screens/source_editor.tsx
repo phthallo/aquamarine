@@ -5,6 +5,7 @@ import { isolateHistory } from "@codemirror/commands";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { withBlock, withoutBlock } from "../drawing/block";
 import { splitFrontmatter } from "../markdown";
+import { openFence } from "../editor/markdown_doc";
 import { createSource, keepSource, syncSource } from "../editor/source";
 import { refreshSourceSuggestions, sourceSuggestions } from "../editor/suggest_source";
 import { watchPastes, type PasteHost } from "../editor/paste";
@@ -134,7 +135,8 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
         while (block.parent?.parent) block = block.parent;
         at = Math.max(doc.lineAt(selection.main.head).to, block.parent ? doc.lineAt(block.to).to : 0, splitFrontmatter(doc.toString())[0].length);
       }
-      const before = withBlock(doc.sliceString(0, at), markdown), rest = doc.sliceString(at);
+      const above = doc.sliceString(0, at);
+      const before = withBlock(above, markdown, openFence(splitFrontmatter(above)[1])), rest = doc.sliceString(at);
       const insert = before.slice(at, rest.startsWith("\n") ? -1 : undefined) + (/^\n?(\n|$)/.test(rest) ? "" : "\n");
       view.dispatch({ changes: { from: at, insert }, annotations: isolateHistory.of("full"), effects: EditorView.scrollIntoView(at + insert.indexOf(markdown)) });
     },
