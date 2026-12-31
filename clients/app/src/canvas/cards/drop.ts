@@ -7,7 +7,7 @@ import { dropInto, type Payload } from "../../dnd";
 import type { Store } from "../../store";
 import type { CanvasNode } from "../model";
 import type { SurfaceApi } from "../surface";
-import { pageCard, recordCard } from "./resolve";
+import { pageCard, projectCard, recordCard } from "./resolve";
 import { answerBlockText, answerCard, answerCardText } from "../ai";
 
 // The card a drop of `payload` at canvas point `at` makes, or null when it
@@ -29,7 +29,7 @@ export function cardFor(store: Store, payload: Payload, at: { x: number; y: numb
     }
     case "project": {
       const project = store.projects.get(payload.project_id);
-      return project ? recordCard("project", project.id, project.name, at) : null;
+      return project ? projectCard(store, project.id, project.name, at) : null;
     }
     case "routine": {
       const routine = store.routines.get(payload.routine_id);
