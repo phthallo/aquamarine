@@ -14,7 +14,7 @@ import { askedIn, forYou, type Channel, type Channels, type Finished, type OwnOr
 import { allClaims, timeOf } from "../claims";
 import { attempt } from "../notify";
 import { projectTasks } from "../project_tasks";
-import { workCount } from "../needs_rows";
+import { waitsText } from "../needs";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import { agentKey, goneText, heldText, OrchestratorPicker, ownerOf } from "./orchestrator_picker";
@@ -57,7 +57,7 @@ function useDoing(props: About) {
     const same = (agent: { name: string; user_id?: string | undefined }) => agent.name === row.name && agent.user_id === row.user_id;
     const asked = askedIn(props.channels, props.channel.id).filter((q) => isBy(row, q, store().me?.user.id));
     const mine = asked.find(forYou);
-    if (mine) return { is: "asks", text: `Waits for you: “${mine.text}”`, asks: mine };
+    if (mine) return { is: "asks", text: waitsText(mine, [], []), asks: mine };
     if (asked[0]) return { is: "asks-other", text: `Waits for ${asked[0].first ?? asked[0].member}` };
     if (row.why) return { is: "here", text: row.why };
     const task = allClaims().filter((c) => same({ name: c.agent, user_id: c.user_id }) && Date.parse(c.until) > now())
@@ -178,8 +178,7 @@ function Agents(props: Props & { rows: Row[] }) {
     const plans = channels.plans[0]().map((id) => channels.question(id)!).filter((q) => q.state === "waiting" && its(q));
     const work = channels.finished[0]().filter(its);
     if (!plans.length && !work.length) return undefined;
-    const text = [plans.length && (plans.length > 1 ? `Approve ${plans.length} plans` : "Approve a plan"), work.length && workCount(work)].filter(Boolean).join(", ");
-    return { text: `Waits for you: ${text}`, thread: plans[0] ? threadOf(plans[0]) : work[0]!.task_id };
+    return { text: waitsText(undefined, plans, work), thread: plans[0] ? threadOf(plans[0]) : work[0]!.task_id };
   };
   // Those that wait for this member first, with their questions in the order of those
   // above the writing box, then those that work. Else the last one here is first.
