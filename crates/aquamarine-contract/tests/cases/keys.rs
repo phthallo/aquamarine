@@ -829,6 +829,31 @@ pub(super) fn encrypt(
     Ok(PagesKey { desktop, kim })
 }
 
+/// Turns on encryption for an extension's collection without ink, where
+/// `between` happens after the device read its records.
+pub(super) fn encrypt_after(
+    env: &Env,
+    ws: &Workspace,
+    (extension, collection): (&str, &str),
+    between: impl FnOnce() -> Outcome,
+) -> Result<Resp, String> {
+    let desktop = device(env, ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, ws, &desktop)?;
+    resp.status(201)?;
+    let stored = format!("/extensions/{extension}/records/{collection}?merged=1");
+    let records = sealed(&ws.get(&stored)?)?;
+    let grant = extension_key_grant(ws.account_id, &kim.key, &kim, (extension, collection), 1)?;
+    between()?;
+    call(
+        env,
+        ws,
+        &desktop.token,
+        "PUT",
+        &format!("/extensions/{extension}/encryption/{collection}"),
+        json!({ "key_version": 1, "records": records, "attached": [], "grants": [grant] }),
+    )
+}
+
 /// Moving pages to a new key keeps their named versions, sealed again, and
 /// drops the others. A move that leaves one out, or stops at one that isn't
 /// ciphertext, changes nothing.
