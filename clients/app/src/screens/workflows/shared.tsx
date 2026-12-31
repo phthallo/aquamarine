@@ -61,8 +61,8 @@ export function runState(store: Store, r: AiRun): { text: string; result: string
   };
 }
 
-// A workflow's level as quiet text that opens the four levels.
-export function LevelMenu(props: { name: string; level: Level; disabled?: (level: Level) => string | undefined; onLevel: (level: Level) => void }) {
+// The level of a workflow that is on, as quiet text that opens the levels.
+export function LevelMenu(props: { name: string; level: Level; onLevel: (level: Level) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="workflows-pick" aria-label={`Changes for ${props.name}: ${levelName(props.level)}`}>
@@ -70,8 +70,8 @@ export function LevelMenu(props: { name: string; level: Level; disabled?: (level
       </DropdownMenuTrigger>
       <DropdownMenuContent sheet={`Changes for ${props.name}`}>
         <DropdownMenuRadioGroup value={props.level} onChange={(next: string) => { if (next !== props.level) props.onLevel(next as Level); }}>
-          <For each={LEVELS}>{([level, label]) => (
-            <DropdownMenuRadioItem value={level} closeOnSelect disabled={!!props.disabled?.(level)} title={props.disabled?.(level)}>
+          <For each={LEVELS}>{([level, label]) => level !== "off" && (
+            <DropdownMenuRadioItem value={level} closeOnSelect>
               <span class="flex flex-col">{label}<span class="text-xs text-muted-foreground">{LEVEL_NOTES[level]}</span></span>
             </DropdownMenuRadioItem>
           )}</For>

@@ -487,7 +487,7 @@ export class DemoBackend extends EventTarget {
     const next = at(new Date(), RUN_AT);
     const last = this.state.runs.find((r) => r.id === w.last_run?.id);
     return {
-      ...w, next_run_at: !w.enabled || w.level === "off" ? null : new Date(next) > new Date() ? next : at(addDays(new Date(), 1), RUN_AT),
+      ...w, level: w.enabled ? w.level : "off", next_run_at: !w.enabled || w.level === "off" ? null : new Date(next) > new Date() ? next : at(addDays(new Date(), 1), RUN_AT),
       last_run: w.last_run && { ...w.last_run, undoable: !!last && this.workflowRun(last).actions.some((a) => a.status === "applied") }
     };
   }

@@ -128,7 +128,7 @@ export async function importWorkflows(store: Store, reload: () => unknown) {
   try { attrs = importFile(await file.text()); } catch (e) { return notice({ kind: "failed", text: errorText(e) }); }
   const list = attrs.map((a) => a.name).join(", ");
   if (!(await confirm(attrs.length === 1 ? `Add ${attrs[0].name}?` : `Add ${attrs.length} workflows?`, {
-    body: `${attrs.length === 1 ? "It is added paused" : `${list}. They are added paused`} and asks before saving changes. Resume ${attrs.length === 1 ? "it" : "each"} once you've read ${attrs.length === 1 ? "it" : "them"}.`,
+    body: `${attrs.length === 1 ? "It is added paused" : `${list}. They are added paused`} and asks before saving changes. Turn ${attrs.length === 1 ? "it" : "each"} on once you've read ${attrs.length === 1 ? "it" : "them"}.`,
     action: "Add"
   }))) return;
   const made: Workflow[] = [];

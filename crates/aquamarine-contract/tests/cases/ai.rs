@@ -13008,7 +13008,7 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
                 "workflow_paused",
                 1,
                 "News was paused after 3 failures".to_string(),
-                format!("Resume it from its menu in Workflows. Last error: {error}"),
+                format!("Turn it on in Workflows. Last error: {error}"),
             )
         } else {
             (

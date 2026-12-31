@@ -8,6 +8,7 @@ import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_f
 import { moreOf, MoreSteps, readMore, refusedStep, StepError, type MoreStep, type StepProblem } from "./workflow_steps";
 import { cardsOf, nextSource, ServerUnreadable, SourceCards, sourcesOf, sourcesProblem, WHATS_NEW, type SourceCard } from "./workflow_sources";
 import { Button } from "~/ui/button";
+import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { useStore } from "../../solid";
 import { causeOf } from "../../run_result";
 import { ApiError } from "../../api";
@@ -29,7 +30,7 @@ import { noticeWhenDone } from "../../background_notices";
 import { inDemo } from "../../extensions/hosts";
 import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, startsPhrase, tagGone, WorkflowBlocksForm, type BlocksDraft, type BlocksProblem, type Names } from "./workflow_blocks";
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
-import { autoSinceText, levelHint, LEVELS, setLevel as moveToLevel, type Level } from "../../workflow_levels";
+import { autoSinceText, levelHint, LEVELS, setLevel as moveToLevel, turnWorkflow, type Level } from "../../workflow_levels";
 import { Segmented } from "~/ui/segmented";
 import { Facts } from "~/ui/facts";
 
@@ -100,7 +101,27 @@ function extensionHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?:
 export function confirmPause(w: Workflow) {
   const ext = w.extension?.name ?? w.extension?.id ?? "An extension";
   const purpose = w.extension?.purpose ? ` uses it to ${w.extension.purpose.replace(/\.$/, "")}.` : " uses it.";
-  return confirm(`Pause ${w.name}?`, { body: `${ext}${purpose} It stops until you resume it.`, action: "Pause", danger: true, cancel: "Keep running" });
+  return confirm(`Pause ${w.name}?`, { body: `${ext}${purpose} It stops until you turn it on.`, action: "Pause", danger: true, cancel: "Keep running" });
+}
+
+// Whether a workflow is on, in its row and on its own page. `aiOff`: Use AI
+// is off, which the server refuses to turn one on with that follows instructions.
+export function WorkflowSwitch(props: { store: Store; workflow: Workflow; aiOff: boolean; saved: (w: Workflow) => void }) {
+  // What was pressed, until the server answers.
+  const [asked, setAsked] = createSignal<boolean | null>(null);
+  const held = () => !props.workflow.enabled && asked() === null && props.aiOff && usesModel(props.workflow);
+  async function turn(on: boolean) {
+    const { store, workflow, saved } = props;
+    if (asked() !== null || (!on && workflow.extension && !(await confirmPause(workflow)))) return;
+    setAsked(on);
+    await attempt(() => turnWorkflow(store.api, workflow, on, saved));
+    setAsked(null);
+  }
+  return (
+    <Switch class="workflow-switch" title={held() ? NEEDS_AI : undefined} checked={asked() ?? props.workflow.enabled} disabled={held()} onChange={(on) => void turn(on)}>
+      <SwitchControl size="sm" label={props.workflow.name}><SwitchThumb /></SwitchControl>
+    </Switch>
+  );
 }
 
 function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string): string[] {
@@ -111,8 +132,7 @@ function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: str
   const when = (iso: string) => dayAndTime(iso, timeFormat, tz);
   const at = () => when(run!.at);
   // How the last run went: one that needs the member, or just when it ran.
-  const status = !w.enabled ? "paused"
-    : !run ? null
+  const status = !w.enabled || !run ? null
     : run.status === "running" ? "running"
     : run.status === "failed" ? `failed ${at()}`
     : run.status === "cancelled" ? `stopped ${at()}`
@@ -204,7 +224,13 @@ export function Workflows(props: {
     replace(w);
     const shown = editing();
     if (shown?.id !== w.id) return;
-    keepClean(() => { if (level() === shown.level) setLevel(w.level); setEditing(w); });
+    batch(() => {
+      // The form of one that is off has no level to choose.
+      if (level() === shown.level || shown.level === "off" || w.level === "off") setLevel(w.level);
+      setEditing(w);
+      // The saved level isn't an edit, also beside one.
+      setFilled(JSON.stringify({ ...JSON.parse(filled()) as Fields, level: w.level }));
+    });
   };
 
   const [open, setOpen] = createSignal<string | null>(null);
@@ -494,7 +520,7 @@ export function Workflows(props: {
     const [from, now] = [JSON.parse(edits.from), JSON.parse(edits.now)] as [Fields, Fields];
     const put: { [F in keyof Fields]: (value: Fields[F]) => void } = {
       name: setName, agent: setAgent, instructions: setInstructions, first: setFirst, toolName: setToolName, values: (v) => { setToolName(now.toolName); setValues(v); }, sources: setSources, more: setMore, fetches: setFetches,
-      servers: setServers, level: setLevel, device: setDevice, keyDays: setKeyDays, keySearch: setKeySearch, searchAfter: setSearchAfter, saveAfter: setSaveAfter,
+      servers: setServers, level: (v) => { if (reviewing() || editing()?.level !== "off") setLevel(v); }, device: setDevice, keyDays: setKeyDays, keySearch: setKeySearch, searchAfter: setSearchAfter, saveAfter: setSaveAfter,
       starts: () => setDraft(structuredClone(edits.draft)), conditions: () => setDraft(structuredClone(edits.draft)),
       fullAccess: (v) => setFullAccess(new Set(v)), fullIntegrations: (v) => setFullIntegrations(new Set(v)), chosenKeys: (v) => setChosenKeys(v && new Set(v))
     };
@@ -767,7 +793,6 @@ export function Workflows(props: {
     const extra = readMore(more(), tools(), news());
     if ("problem" in extra) return void setRefused(extra.problem);
     const current = editing();
-    if (current?.extension && current.enabled && level() === "off" && !(await confirmPause(current))) return;
     const full = attrs(step, extra);
     // A proposal's save sends every setting, which the server needs to turn it on.
     const sent: Partial<WorkflowAttrs> & { name: string; enabled?: boolean; full_access_clients?: string[] } = current?.extension
@@ -926,11 +951,7 @@ export function Workflows(props: {
     if (id && await attempt(() => api().cancelAiRun(id))) notice({ text: `Stopped ${w.name}` });
     await refresh();
   }
-  const resume = (w: Workflow) => attempt(async () => changed(await api().updateWorkflow(w.id, { enabled: true })));
-  async function changeLevel(w: Workflow, next: Level) {
-    if (w.extension && next === "off" && !(await confirmPause(w))) return;
-    await attempt(() => moveToLevel(api(), w, next, changed));
-  }
+  const changeLevel = (w: Workflow, next: Level) => attempt(() => moveToLevel(api(), w, next, changed));
 
   // The row goes at once and the DELETE is sent when the Undo window ends,
   // so Undo brings the workflow back with its runs.
@@ -1183,8 +1204,6 @@ export function Workflows(props: {
   };
   const toReview = (w: Workflow) => (!proposed(w) && w.waiting) || 0;
   const startsText = (w: Workflow) => startsPhrase(w.starts ?? [], store().timeFormat, names.records);
-  // One that is off starts at no time.
-  const startsLine = (w: Workflow) => (w.level === "off" && !proposed(w) ? <span class="workflows-off">Off. {startsText(w)}</span> : startsText(w));
   const lastRun = (w: Workflow) => {
     const run = w.last_run;
     if (!run) return "";
@@ -1202,7 +1221,6 @@ export function Workflows(props: {
   const history = () => import("./workflow_history");
   // An extension's workflow has no Delete: it goes when the extension is uninstalled.
   const actionsOf = (w: Workflow): (MenuAction | false)[] => [
-    !w.enabled && { label: "Resume", run: () => void resume(w), ...needsAi(w) },
     !w.extension && !inDemo(props.store) && { label: "Duplicate", run: () => leave(() => duplicate(w)) },
     !w.extension && !inDemo(props.store) && { label: "History", run: () => void history().then((m) => m.openWorkflowHistory(props.store, w, changed)) },
     !w.extension && { label: "Export", run: () => void history().then((m) => m.exportWorkflow(w)) },
@@ -1212,12 +1230,12 @@ export function Workflows(props: {
   const workflowRow = (id: string) => (
     <Show when={byId(id)}>{(w) => (
       <tr ref={(el) => rows.set(id, el)} class="workflows-row" classList={{ off: !w().enabled && !proposed(w()) }} aria-current={editing()?.id === id ? "true" : undefined}
-        onClick={(e) => { if (!(e.target as Element).closest("button, a, [role=menu], [role=dialog]")) openRow(w()); }}>
+        onClick={(e) => { if (!(e.target as Element).closest("button, a, [role=menu], [role=dialog], .workflows-switch")) openRow(w()); }}>
         <td class="workflows-name">
           <button type="button" class="gview-open" onClick={() => openRow(w())}>{w().name}</button>
           <Show when={w().extension}>{(ext) => <span class="hint">From {ext().name ?? ext().id}</span>}</Show>
           <span class="hint workflows-under">
-            <Facts of={[(running(w()) || failed(w())) && lastRunText(w), startsLine(w())]} />
+            <Facts of={[(running(w()) || failed(w())) && lastRunText(w), startsText(w())]} />
           </span>
           <Show when={toReview(w())}>{(n) => (
             <Button variant="link" class="workflows-review" aria-label={`${waitingText(n())}, ${w().name}`} onClick={() => review(w())}>{waitingText(n())}</Button>
@@ -1228,15 +1246,15 @@ export function Workflows(props: {
             <span class="hint workflows-attention">{w().week!.kept}% kept <Button variant="link" onClick={() => void changeLevel(w(), "suggest")}>Lower to Suggest</Button></span>
           </Show>
         </td>
-        <td class="workflows-starts" title={hintOf(w())}>{startsLine(w())}</td>
+        <td class="workflows-starts" title={hintOf(w())}>{startsText(w())}</td>
         <td class="workflows-with">{runsWithOf(w())[1]}</td>
         <Show when={!proposed(w())} fallback={
-          <td class="workflows-level" colSpan={3}><Button size="sm" variant="outline" onClick={() => openRow(w())}>Review</Button></td>
+          <td class="workflows-level" colSpan={4}><Button size="sm" variant="outline" onClick={() => openRow(w())}>Review</Button></td>
         }>
           <td class="workflows-level">
-            <LevelMenu name={w().name} level={w().level} onLevel={(next) => void changeLevel(w(), next)}
-              disabled={(next) => (next !== "off" && !w().enabled ? needsAi(w()).title : undefined)} />
+            <Show when={w().level !== "off"}><LevelMenu name={w().name} level={w().level} onLevel={(next) => void changeLevel(w(), next)} /></Show>
           </td>
+          <td class="workflows-switch"><WorkflowSwitch store={props.store} workflow={w()} aiOff={!props.enabled} saved={changed} /></td>
           <td class="num workflows-last">{lastRunText(w)}</td>
           <td class="workflows-more">
             <MoreMenu label={`${w().name} actions`} actions={[
@@ -1325,7 +1343,7 @@ export function Workflows(props: {
               <Table label="Workflows">
                 <thead><tr>
                   <th scope="col">Name</th><th scope="col" class="workflows-starts">Starts</th><th scope="col" class="workflows-with">Runs with</th>
-                  <th scope="col" class="workflows-level">Changes</th><th scope="col" class="num workflows-last">Last run</th><th scope="col" class="workflows-more"><span class="sr-only">Actions</span></th>
+                  <th scope="col" class="workflows-level">Changes</th><th scope="col" class="workflows-switch"><span class="sr-only">On</span></th><th scope="col" class="num workflows-last">Last run</th><th scope="col" class="workflows-more"><span class="sr-only">Actions</span></th>
                 </tr></thead>
                 <tbody><For each={rowIds()}>{workflowRow}</For></tbody>
               </Table>
@@ -1338,6 +1356,7 @@ export function Workflows(props: {
       <Pane id="workflow-pane-title" title={paneTitle()} record={editing()?.id} onBack={close} onClose={() => leave(reset)} actions={
         <Show when={current()}>{(w) => (
           <>
+            <Show when={w().id} keyed>{(_opened) => <WorkflowSwitch store={props.store} workflow={w()} aiOff={!props.enabled} saved={changed} />}</Show>
             <Show when={running(w())} fallback={<Button size="sm" variant="outline" onClick={() => void run(w())} {...needsSave(w())}>Run now</Button>}>
               <Button size="sm" variant="outline" onClick={() => void stop(w())}>Stop</Button>
             </Show>
@@ -1357,15 +1376,17 @@ export function Workflows(props: {
           <Show when={editing()?.id ?? "new"} keyed>{(_edited) => (
             <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={news() ? "news" : allTools() ? "tool" : keyLive() ? "key" : null} invalid={invalid()} />
           )}</Show>
+          <Show when={reviewing() || editing()?.level !== "off"}>
           <div class="field">
             <span class="label" id="workflow-changes">Changes</span>
-            <Segmented labelledBy="workflow-changes" options={reviewing() ? LEVELS.slice(1) : LEVELS} value={level()}
+            <Segmented labelledBy="workflow-changes" options={editing() ? LEVELS.slice(1) : LEVELS} value={level()}
               onChange={(next) => batch(() => { setLevel(next); if (next !== "auto") setSaveAfter(false); })} />
             <div class="hint">{levelHint(level())}<Show when={level() === "auto" && editing() && autoSinceText(editing()!, store().timezone)}>{(since) => <> {since()}.</>}</Show></div>
             <Show when={reviewing() && editing()!.proposed_saves}><div class="hint">{editing()!.proposed_by} asked for Auto</div></Show>
             <Show when={saves()}><div class="hint">{allTools() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div></Show>
             <Show when={!owned() && risky()}><div class="hint">On Auto, a fetched page could make it leak data.</div></Show>
           </div>
+          </Show>
           <Show when={!owned()}>
           <div class="workflow-step" role="group" aria-labelledby="workflow-step-1">
           <div class="workflow-step-head"><span class="label" id="workflow-step-1">{more().length ? "Step 1" : "Step"}</span></div>
