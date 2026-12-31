@@ -1779,8 +1779,7 @@ async fn calendar(
     .await?;
     let due = sqlx::query(&format!(
         "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-         AND status NOT IN ('done', 'wont_do') AND scheduled_at IS NULL \
-         AND due_on BETWEEN $2 AND $3 \
+         AND status NOT IN ('done', 'wont_do') AND due_on BETWEEN $2 AND $3 \
          ORDER BY position, created_at",
         tasks::COLUMNS
     ))
@@ -1815,7 +1814,14 @@ async fn calendar(
         let day_due: Vec<_> = due
             .iter()
             .zip(&due_json)
-            .filter(|(t, _)| t.f.due_on == Some(date))
+            .filter(|(t, _)| {
+                // One with a time on its due day is among `scheduled`.
+                t.f.due_on == Some(date)
+                    && !t
+                        .f
+                        .scheduled_at
+                        .is_some_and(|at| (start..=end).contains(&at))
+            })
             .map(|(_, json)| json)
             .collect();
         days.push(json!({
