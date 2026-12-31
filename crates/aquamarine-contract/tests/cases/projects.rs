@@ -3,6 +3,7 @@ use aquamarine_contract::{Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::agents::run_change;
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -15,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("projects/archive-and-restore", archive),
     case("projects/reorder", reorder),
     case("projects/show-and-destroy", show_and_destroy),
+    case("projects/needs-name-no-other-workspaces", needs_names),
 ];
 
 /// A project written straight to the database, so the list can be checked
@@ -326,6 +328,65 @@ fn show_and_destroy(env: &Env) -> Outcome {
         .collect();
     if logged != vec![(json!("updated"), Value::Null)] {
         return Err(format!("task changes after the delete: {logged:?}"));
+    }
+    Ok(())
+}
+
+/// `GET /needs` names a set's project by the ids that a model wrote in its
+/// arguments, so an id of another workspace's project or task answers no name.
+fn needs_names(env: &Env) -> Outcome {
+    let (ws, other) = (env.workspace()?, env.workspace()?);
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    let workflow = json!({ "name": "Tidy", "instructions": "Work." });
+    let workflow = ws.create("/workflows", workflow)?;
+    let workflow = Uuid::parse_str(&workflow).map_err(|e| e.to_string())?;
+    let task = |ws: &Workspace, project: &str| {
+        ws.create("/tasks", json!({ "title": "Dig", "project_id": project }))
+    };
+    let secret = other.create("/projects", json!({ "name": "Secret" }))?;
+    let theirs = task(&other, &secret)?;
+    let garden = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let shed = ws.create("/projects", json!({ "name": "Shed" }))?;
+    let own = task(&ws, &garden)?;
+    let named = json!({ "id": garden, "name": "Garden" });
+    for (tool, arguments, project) in [
+        (
+            "tasks_create",
+            json!({ "title": "Rake", "project_id": garden }),
+            &named,
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Rake", "parent_id": own }),
+            &named,
+        ),
+        ("tasks_complete", json!({ "id": own }), &named),
+        (
+            "tasks_update",
+            json!({ "id": own, "project_id": shed }),
+            &Value::Null,
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Rake", "project_id": secret }),
+            &Value::Null,
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Rake", "parent_id": theirs }),
+            &Value::Null,
+        ),
+        ("tasks_complete", json!({ "id": theirs }), &Value::Null),
+        ("projects_archive", json!({ "id": secret }), &Value::Null),
+    ] {
+        let change = run_change(&ws, workflow, json!({}), tool, arguments.clone())?;
+        let needs = ws.get("/needs")?;
+        needs.same("/count", json!(1))?;
+        needs
+            .same("/items/0/project", project.clone())
+            .map_err(|e| format!("{tool} {arguments}: {e}"))?;
+        ws.post(&format!("/ai/actions/{change}/reject"), json!({}))?
+            .ok()?;
     }
     Ok(())
 }
