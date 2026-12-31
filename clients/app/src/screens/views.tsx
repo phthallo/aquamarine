@@ -21,7 +21,7 @@ import { savedView, savedViews } from "../views/generic/saved";
 import { OpenView, openFromTab, stayHere, viewPanel, ViewTabs, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { DraftNotice } from "./tasks";
 import { BOX_VIEWS, VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
 import { Archive, CalendarClock, ChevronDown, Download, FolderPlus, LayoutGrid, List, ListFilter, MessageSquare, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
@@ -114,12 +114,12 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   // A pane's settings menu picks the view from outside.
   const view = () => (isViewId(props.view) ? props.view : picked());
   const [anchor, setAnchor] = createSignal<string | null>(null);
-  const [local, setLocal] = createSignal(normalizeFilter(props.filter));
+  const [local, setLocal] = createSignal(props.filter);
   // The global filter as edited here until the preference catches up.
   const [unsaved, setUnsaved] = createSignal<TaskFilter | null>(null);
   const [text, setText] = createSignal(typedText(props.store));
   const saved = () => ({ ...normalizeFilter(unsaved() ?? store().preferences.task_filter), text: "" });
-  const filter = createMemo(() => (scope() === "global" ? { ...saved(), text: text() } : local()));
+  const filter = createMemo(() => (scope() === "global" ? { ...saved(), text: text() } : normalizeFilter(local())));
   // The filter bar stays collapsed until asked for, unless text is applied;
   // the toggle shows when another filter is.
   const [filterToggled, setShowFilter] = createSignal(!!filter().text);
@@ -157,13 +157,14 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     if (scope() === "global") {
       setText(next.text);
       keepTypedText(props.store, next.text);
-      const kept = { ...next, text: "" };
-      if (JSON.stringify(kept) === JSON.stringify(saved())) return;
+      if (JSON.stringify({ ...next, text: "" }) === JSON.stringify(saved())) return;
+      const kept = { ...withUnread(unsaved() ?? store().preferences.task_filter, next), text: "" };
       setUnsaved(kept);
       saveGlobal(kept);
     } else {
-      setLocal(next);
-      props.onFilter?.(next);
+      const kept = withUnread(local(), next);
+      setLocal(kept);
+      props.onFilter?.(kept);
     }
   }
 
@@ -194,7 +195,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     }
     // Leaving the tab's address drops its filter, so the history entry keeps
     // it for Back (shell.tsx navigate). Typed words are never stored.
-    if (scope() === "local" && !savedId()) history.replaceState({ ...history.state, tabFilter: { ...filter(), text: "" } }, "");
+    if (scope() === "local" && !savedId()) history.replaceState({ ...history.state, tabFilter: { ...withUnread(local(), filter()), text: "" } }, "");
     openFromTab(props.nav, id ? `tasks/view/${id}` : `tasks/${view()}`, how);
   };
   const projectRow = projectTabs({

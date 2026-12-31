@@ -23,7 +23,7 @@ import { attempt, notice } from "../../notify";
 import { fmtRelative } from "../../format";
 import { todayOf } from "../../needs";
 import { hostFor } from "../../extensions/hosts";
-import { FilterBar, filterCount, normalizeFilter } from "../task_filters";
+import { FilterBar, filterCount, normalizeFilter, withUnread } from "../task_filters";
 import { FilterButton } from "~/ui/filter-button";
 import type { Panel } from "~/ui/view-picker";
 import { fieldsOf } from "./model.js";
@@ -171,7 +171,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
       </Show>
       <Show when={filterOpen()}>
         <Show when={isTasks()} fallback={<PickBar picks={picks()} source={source()} lockedTag={props.tag} onChange={pickFilter} />}>
-          <FilterBar filter={filter()} projects={s().projectList} tags={source().tags()} lockedTag={props.tag} onChange={(next) => editFilter({ ...next })} />
+          <FilterBar filter={filter()} projects={s().projectList} tags={source().tags()} lockedTag={props.tag} onChange={(next) => editFilter({ ...withUnread(view().filter, next) })} />
         </Show>
       </Show>
       <RecordView filtered={count() > 0} view={view()} source={source()} size={size()} widget={props.compact} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}

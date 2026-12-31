@@ -50,6 +50,22 @@ export function normalizeFilter(filter: unknown): TaskFilter {
   return out;
 }
 
+// `next`, an edit of `filter` as read here, with what this version can't read
+// of `filter`, so a value a newer app saved is there again in that app. An
+// unread day goes once the days are changed here.
+export function withUnread(filter: unknown, next: TaskFilter): TaskFilter {
+  const given = (filter && typeof filter === "object" ? filter : {}) as Record<string, unknown>;
+  const read = normalizeFilter(filter);
+  const days = DAY_KEYS.some((key) => next[key] !== read[key]);
+  const unread = Object.entries(given).filter(([name, value]) => {
+    if (!Object.hasOwn(read, name)) return !Object.hasOwn(next, name);
+    const key = name as keyof TaskFilter;
+    if (value == null || String(value) === read[key] || next[key] !== read[key]) return false;
+    return !DAY_KEYS.includes(key) || !(days || read.when);
+  });
+  return { ...next, ...Object.fromEntries(unread) };
+}
+
 // The text typed in the bar of the main Lists tab, kept for this visit to the
 // workspace and never saved. A store's `generation` changes with the
 // workspace and at sign-out.

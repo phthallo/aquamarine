@@ -71,6 +71,15 @@ describe("views screen filters", () => {
     expect([reloaded.filter.tag, reloaded.filter.text, bar(reloaded.el)]).toEqual(["home", "", null]);
   });
 
+  it("saves the parts of the global filter that a newer app wrote with a change to another", async () => {
+    const { store } = await setup();
+    await store.updatePreferences({ task_filter: { status: "waiting", when: "next_year" } });
+    const main = viewsScreen(store, nav, "list");
+    pickTag(main.el, "home");
+    main.dispose!();
+    expect(store.preferences.task_filter).toMatchObject({ status: "waiting", when: "next_year", tag: "home" });
+  });
+
   it("moves the days of an open screen on at the workspace's midnight, by its week start", async () => {
     const at = (zoned: string) => vi.setSystemTime(new Date(zoned));
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date("2026-12-26T23:59:30+11:00") });
