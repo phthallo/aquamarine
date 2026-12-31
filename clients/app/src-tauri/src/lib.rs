@@ -157,7 +157,8 @@ pub fn run() {
             keys::init(app.handle());
             #[cfg(desktop)]
             {
-                tray::init(app.handle())?;
+                // Without a tray icon, a second start shows the window.
+                let _ = tray::init(app.handle());
                 activity::init(app.handle());
                 launcher::init(app.handle());
                 #[cfg(not(debug_assertions))]
