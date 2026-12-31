@@ -65,7 +65,7 @@ pub(super) fn definition() -> Value {
     });
     json!({
         "name": DRAW,
-        "description": "Show a diagram, a graph or a quiz under your reply. Use it when the user asks for one, or for help to understand or revise a topic; then call it once for each kind that helps. Look the topic up in the user's notes first. Where a note says something else than you know, draw what the note says. Give content only: the app draws it. To change an earlier drawing, send the whole new one. Keep your reply to one or two sentences that don't repeat it.",
+        "description": "Show a diagram, a graph or a quiz under your reply, when the user asks for one or for help to understand or revise a topic. Call it once for each kind that helps. Look the topic up in the user's notes first, and draw what they say even where you know otherwise. To change a drawing, send the whole new one. Keep your reply to one or two sentences that don't repeat it.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -73,8 +73,8 @@ pub(super) fn definition() -> Value {
                 "title": { "type": "string", "maxLength": TITLE_LIMIT },
                 "say": { "type": "string", "description": "One sentence on what it shows" },
                 "notes": { "type": "array", "items": { "type": "string" }, "description": "Ids of the user's notes it is made from" },
-                "added": { "type": "string", "description": "What in it is not from those notes, in a few words" },
-                "differs": { "type": "string", "description": "Where the notes differ from what you know, in one sentence" },
+                "added": { "type": "string", "description": "What in it is not from those notes, such as a curve or its numbers" },
+                "differs": { "type": "string", "description": "Where they differ from what you know" },
                 "items": {
                     "type": "array",
                     "description": "diagram: its parts, each name once",
@@ -119,11 +119,11 @@ pub(super) fn definition() -> Value {
                 "sliders": {
                     "type": "array",
                     "maxItems": SLIDERS_LIMIT,
-                    "description": "graph: variables of the formulas the user can move. One named x reads the curves at x.",
+                    "description": "graph: variables of the formulas. One named x reads the curves at x",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "name": { "type": "string", "description": "As in the formula" },
+                            "name": { "type": "string" },
                             "label": { "type": "string" },
                             "unit": { "type": "string" },
                             "min": { "type": "number" },
@@ -141,9 +141,9 @@ pub(super) fn definition() -> Value {
                         "type": "object",
                         "properties": {
                             "question": { "type": "string" },
-                            "answers": { "type": "array", "maxItems": ANSWERS_LIMIT, "items": { "type": "string" }, "description": "2 to 4 to choose from. Leave out for an answer the user types" },
-                            "right": { "type": "string", "description": "The right answer, word for word. For a typed one, other forms after |" },
-                            "why": { "type": "string", "description": "One line on why" },
+                            "answers": { "type": "array", "items": { "type": "string" }, "description": "2 to 4 to choose from. None for an answer the user types" },
+                            "right": { "type": "string", "description": "Word for word. For a typed one, short, with other forms after |" },
+                            "why": { "type": "string" },
                         },
                         "required": ["question", "right", "why"],
                     },
