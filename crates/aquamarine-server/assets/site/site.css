@@ -132,6 +132,10 @@ a.site-foot-version:hover { color: var(--ink); background: var(--key-pressed); t
 .connect-tabs [role="tab"] { min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--radius); background: none; font: inherit; font-size: 14px; font-weight: 500; color: var(--ink-2); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .connect-tabs [role="tab"]:hover { background: var(--state-hover); color: var(--ink); } }
 .connect-tabs [aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* Before public.js runs, the tabs keep their room and the open panel is the
+   only one, so nothing moves when it does. */
+:root.js .connect-tabs[hidden] { display: flex; visibility: hidden; }
+:root.js .connect:not(.is-tabbed) :is(.connect-panel:not([data-open]), .connect-name) { display: none; }
 .connect-panel { display: grid; gap: 8px; min-width: 0; }
 .connect-name { font-weight: 600; }
 .connect.is-tabbed .connect-name { display: none; }
@@ -258,7 +262,7 @@ ol.docs-list { list-style: decimal; }
   .site-bar .site-wordmark, .dropdown-trigger { min-height: 44px; }
   .site-menu-btn { width: 44px; height: 44px; }
   .site-nav a { display: inline-flex; align-items: center; min-height: 44px; }
-  .site-foot nav a { display: inline-flex; align-items: center; min-height: 36px; }
+  .site-foot :is(nav a, .site-wordmark) { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
   .gallery-actions a { display: inline-flex; align-items: center; min-height: 44px; }
   .dropdown-list li { min-height: 44px; }
 }

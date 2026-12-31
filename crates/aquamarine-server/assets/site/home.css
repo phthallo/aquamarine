@@ -54,24 +54,40 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-hero-top { display: grid; justify-items: center; gap: 24px; margin-bottom: clamp(48px, 6vw, 72px); text-align: center; }
 .home-hero h1 { max-width: 10em; font-size: clamp(46px, 6.2vw, 88px); line-height: 0.98; letter-spacing: -0.05em; }
 .home-lead { max-width: 32em; font-size: clamp(18px, 1.5vw, 20px); color: var(--dusk-ink-2); }
-.home-hero-app { display: flex; justify-content: center; padding-inline: var(--site-gut); }
-.home-tilt { width: min(100%, 1100px); transform: perspective(2400px) rotateX(4deg); transform-origin: 50% 100%; }
+/* The app window with the agent that works in it beside it. */
+.home-hero-app { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; width: min(100% - 2 * var(--site-gut), 1360px); margin-inline: auto; }
+/* Buttons that each run one sample agent: outlines on the band, the pressed
+   one filled. */
+.home-try { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 var(--site-gut) 20px; }
+.home-try button { min-height: 44px; padding: 8px 16px; border: 1px solid color-mix(in srgb, var(--dusk-ink) 55%, transparent); border-radius: var(--radius-key); background: none; color: var(--dusk-ink); font: 500 16px/1.3 var(--app-font); }
+@supports not (color: color-mix(in srgb, red, red)) { .home-try button { border-color: var(--dusk-ink-2); } }
+.home-try button[aria-pressed="true"] { border-color: var(--dusk-ink); background: var(--dusk-ink); color: #14202c; }
+@media (hover: hover) and (pointer: fine) { .home-try button[aria-pressed="false"]:hover { border-color: var(--dusk-ink); } }
+.home-dusk .home-try button:focus-visible { outline-color: var(--dusk-ink); }
+/* The case around one module, as the app's own window has. */
+.home-case { display: flex; min-width: 0; padding: var(--gutter); border-radius: calc(var(--radius-module) + var(--gutter)); background: var(--case); color: var(--ink); box-shadow: var(--shadow); text-align: left; }
+.home-case > * { flex: 1; min-width: 0; border-radius: var(--radius-module); background: var(--bg); overflow: hidden; }
+/* An agent's session. The agent is not Aquamarine, so this is plain text in
+   the app's tokens. */
+.home-agent-log { padding: 14px 16px; overflow-y: auto; font: var(--text-md)/1.5 var(--app-font); }
+.home-agent-log > div { display: grid; gap: 10px; }
+.home-agent-log > [hidden] { display: none; }
+.home-agent-head { display: flex; justify-content: space-between; gap: 8px; }
+.home-agent-head span { color: var(--ink-2); }
+.home-agent-me { justify-self: end; max-width: 92%; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--key); }
+.home-agent-tool { color: var(--ink-2); font: 13px/1.5 var(--font-mono); }
+.home-agent-log button { justify-self: start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.home-agent-log [data-after]:not(:empty) { margin-top: 10px; }
+.home-slot { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.home-slot[hidden] { display: none; }
+.home-doc > [data-edit] { flex: none; height: auto; }
+.home-app-h1:focus { outline: none; }
 .home-waves { display: block; margin-top: 40px; }
 /* On the dusk the heading is light, so its marked phrase gets a drawn
    underline instead of a tint behind it. */
 .mark-under { position: relative; white-space: nowrap; }
 .mark-under svg { position: absolute; left: -2%; bottom: 0.02em; width: 104%; height: 0.18em; overflow: visible; pointer-events: none; fill: none; stroke: var(--dusk-3); stroke-width: 5; stroke-linecap: round; }
 .mark-under path { vector-effect: non-scaling-stroke; }
-/* Notes above the hero's app window, on the navy part of the dusk: beside
-   the window the dusk's steel band leaves peach and navy text under 4.5:1.
-   The window narrows to the page width under 1100px, so the notes keep
-   to its edges, and narrower still the window has no room above it. */
-.home-hero-app { position: relative; }
-.home-hero .note { --note-ink: var(--dusk-3); --note-stroke: var(--dusk-3); top: -84px; }
-.home-hero .note.is-start { left: max(8px, calc(50% - min(550px, 50% - var(--site-gut)) - 96px)); }
-.home-hero .note.is-start svg { left: 130px; top: 14px; width: 66px; height: 60px; }
-.home-hero .note.is-end { right: max(8px, calc(50% - min(550px, 50% - var(--site-gut)) - 136px)); }
-.home-hero .note.is-end svg { left: -50px; top: 44px; width: 46px; height: 44px; }
 .home-kb .note { left: 4px; top: -84px; }
 .home-kb .note svg { left: 176px; top: 4px; width: 60px; height: 70px; }
 .home-waves path { fill: none; stroke: var(--dusk-ink); stroke-width: 2.5; stroke-linecap: round; }
@@ -130,6 +146,55 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-words { display: inline-grid; text-align: left; color: var(--accent-text); }
 .home-words > span { grid-area: 1 / 1; opacity: 0; transform: translateY(0.25em); transition: opacity 400ms ease, transform 400ms ease; }
 .home-words > .is-on { opacity: 1; transform: none; }
+
+/* A day with agents: the times on the left, what each agent left on the
+   right. The frame is as high as the tallest, so changing it moves nothing. */
+.home-day { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 40px; align-items: start; margin-top: 40px; }
+.home-day-tabs { display: grid; gap: 4px; }
+.home-day-tabs button { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; width: 100%; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: none; color: var(--ink); font: 400 16px/1.45 var(--app-font); text-align: left; }
+.home-day-tabs [aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+@media (hover: hover) and (pointer: fine) { .home-day-tabs [aria-selected="false"]:hover { background: var(--state-hover); } }
+.home-day-tabs :is(time, span) { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.home-day-tabs [aria-selected="true"] :is(time, span) { color: inherit; }
+.home-day-tabs span { grid-column: 2; }
+.home-day > .home-case { height: 380px; }
+.home-day-panel { display: flex; }
+.home-day-panel[hidden] { display: none; }
+.home-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 40px; margin: 40px 0 0; }
+.home-facts dt { font-weight: 600; }
+.home-facts dd { margin: 4px 0 0; color: var(--ink-2); }
+.home-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 64px; align-items: center; }
+.home-two h2 { text-align: left; }
+.home-two .home-sub { margin-top: 20px; }
+.home-two .home-facts { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 28px; }
+.home-two > .home-case { height: 420px; }
+.home-setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; margin-top: 48px; }
+.home-setup h3 { margin-bottom: 16px; }
+.home-setup .copy-box code { padding: 0; background: none; overflow-wrap: anywhere; }
+.home-setup .connect a { color: var(--link); }
+.home-setup .connect a.connect-open { color: var(--accent-ink); text-decoration: none; }
+.home-faq { width: min(100%, 760px); margin: 40px auto 0; }
+.home-faq details { border-bottom: 1px solid var(--line); }
+.home-faq summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; font-size: 18px; font-weight: 500; list-style: none; cursor: pointer; }
+.home-faq summary::-webkit-details-marker { display: none; }
+.home-faq details > summary::before, .home-faq details[open] > summary::before { content: none; }
+.home-faq summary::after { content: "+"; flex: none; color: var(--ink-2); font-size: 22px; }
+.home-faq details[open] summary::after { content: "−"; }
+.home-faq summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.home-faq p { margin: 0 0 20px; color: var(--ink-2); }
+
+/* Without JavaScript nothing can be pressed or drawn: every part that a tab
+   hides shows, the window shows Lists, and the empty frames go. */
+:root:not(.js) .home :is(.home-try, .segment, .home-replica, .home-agent button, .home-day > .home-case, .home-two > .home-case, #devices, #home-v-today, .home-tab) { display: none; }
+:root:not(.js) .home :is(.home-fig[hidden], #home-v-lists[hidden]) { display: flex !important; }
+:root:not(.js) .home .home-panes { display: none; }
+:root:not(.js) .home .home-fig > figcaption { min-height: 0; }
+:root:not(.js) .home .home-tile { display: block; }
+:root:not(.js) .home .home-tile > h3 { margin-bottom: 4px; }
+:root:not(.js) .home #home-t-today { background: none; color: inherit; }
+:root:not(.js) .home #home-t-lists { background: var(--case-fill); color: var(--case-ink); }
+:root:not(.js) .home :is(.home-day, .home-two) { grid-template-columns: minmax(0, 1fr); }
+:root:not(.js) .home .home-day-tabs button { background: none; box-shadow: none; color: var(--ink); }
 
 /* The copies of the app. The site script draws the app's own screen in
    each slot: the slot is the case, and the screen a module on it
@@ -252,8 +317,8 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 /* The tab strip sits on the module (app/shell.css .workspace .tabs). */
 .home-tabs { display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: var(--bar); padding: 0 6px; font-size: var(--text-sm); color: var(--ink-3); }
 .home-tabs > [data-label] { display: inline-grid; place-items: center; width: 24px; height: 24px; }
-.home-tabs > .home-tab { display: inline-flex; align-items: center; gap: 12px; height: 30px; box-sizing: border-box; padding: 0 8px 0 12px; border-radius: var(--radius); background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--key-pressed-ink); }
-.home-tabs b { font-weight: 500; }
+.home-tabs > .home-tab { display: inline-flex; align-items: center; gap: 12px; height: 30px; box-sizing: border-box; padding: 0 8px 0 12px; color: var(--ink); }
+.home-tabs b { font-weight: 600; line-height: 24px; box-shadow: inset 0 -2px 0 var(--ink); }
 .home-tabs svg { width: 14px; height: 14px; }
 .home-tabs .home-tab svg { color: var(--ink-3); }
 .home-tabs .home-icons { margin: 0 4px 0 auto; color: var(--ink-3); }
@@ -325,12 +390,12 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-trow div { display: grid; gap: 2px; min-width: 0; }
 .home-trow small { display: flex; gap: 8px; font-size: var(--text-xs); color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .home-trow em { font-style: normal; }
-/* The week on the module: the head row a tint, today's date the accent
+/* Three days, as the app shows them in a pane this wide, on the module: the head row a tint, today's date the accent
    circle, 1px hour lines and no outer border. */
-.home-cal { flex: 1; display: grid; grid-template-columns: 30px repeat(7, minmax(0, 1fr)); grid-template-rows: auto repeat(8, 44px); margin-right: 20px; font-size: var(--text-xs); overflow: hidden; }
+.home-cal { flex: 1; display: grid; grid-template-columns: 40px repeat(3, minmax(0, 1fr)); grid-template-rows: auto repeat(8, 44px); margin-right: 20px; font-size: var(--text-xs); overflow: hidden; }
 .home-cal-d { grid-row: 1; display: grid; justify-items: center; align-content: center; gap: 2px; padding: 5px 4px; line-height: 1.35; color: var(--ink); background: var(--surface); font-weight: 500; }
 .home-cal-d:nth-child(2) { border-top-left-radius: var(--radius-lg); }
-.home-cal-d:nth-child(8) { border-top-right-radius: var(--radius-lg); }
+.home-cal-d:nth-child(4) { border-top-right-radius: var(--radius-lg); }
 .home-cal-d small { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: 11px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .home-cal-d.is-today small { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
 .home-cal .home-ev { position: relative; }
@@ -387,7 +452,6 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-ext dd { margin: 0; overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
-  .home-tilt { transform: none; }
   .home-words > span { transition: none; }
 }
 
@@ -402,14 +466,19 @@ body.site:has(> .home) svg.logo { display: inline-block; }
   .home-side-nav { flex-direction: row; padding: 0; overflow-x: auto; scrollbar-width: none; }
   .home-win .home-side-nav button { display: flex; align-items: center; gap: 8px; width: auto; height: 36px; flex: none; padding: 0 12px; border-radius: var(--radius); font-size: var(--text-base); }
   .home-win .home-side-nav .home-narrow { display: flex; }
-  .home-hero .note { display: none; }
   .home-side-nav .home-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
   .home-keep { grid-template-columns: minmax(0, 1fr); }
+  .home-hero-app { grid-template-columns: minmax(0, 1fr); }
+  .home-agent { min-height: 290px; }
 }
 @media (max-width: 900px) {
+  .home-day, .home-facts, .home-two, .home-setup { grid-template-columns: minmax(0, 1fr); }
+  .home-day, .home-facts { gap: 20px; }
+  .home-day > .home-case { height: 380px; }
+  .home-two > .home-case { height: 480px; }
+  .home-two { gap: 32px; }
   .home-app { grid-template-columns: minmax(0, 1fr); }
-  .home-cal { grid-template-columns: 40px repeat(3, minmax(0, 1fr)); }
-  .home-cal .is-wide, .home-pane-h .is-wide, .home-chips .is-wide, .home-bar-row .home-gbtn, .home-bar-row .home-vsep { display: none; }
+  .home-pane-h .is-wide, .home-chips .is-wide, .home-bar-row .home-gbtn, .home-bar-row .home-vsep { display: none; }
   .home-pane-h .home-split { margin-left: auto; }
   .home-kb { grid-template-columns: minmax(0, 1fr); }
   .home-kb .is-wide { grid-column: auto; }
@@ -426,5 +495,9 @@ body.site:has(> .home) svg.logo { display: inline-block; }
   .notify-row .big { width: 100%; justify-content: center; }
   .home .segment button { min-height: var(--btn-h); padding: 0 8px; font-size: var(--text-md); }
   .home-tile { padding: 20px; }
+  .home-try button { flex: 1 1 100%; }
 }
-@media (pointer: coarse) { .home .segment button { min-height: 44px; } }
+@media (pointer: coarse) {
+  .home .segment button, .home-win .home-side-nav button { min-height: 44px; }
+  :is(.home-cta-row, .home-cta-links, .home-cta-meta) > a:not(.btn, .btn-primary) { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }
+}
