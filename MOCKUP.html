@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Same person card</title>
+<style>
+:root{color-scheme:light dark;
+--case:light-dark(#c7c7c3,#0e0e10);--bg:light-dark(#f7f7f5,#1c1e21);--fill:light-dark(#e8e8e5,#2a2c31);--sel:light-dark(#d3d3ce,#40434b);
+--ink:light-dark(#1c1d20,#ececea);--ink2:light-dark(#4a4d53,#c1c3c8);--line:light-dark(#cfcfca,#40434a);--edge:light-dark(#75787e,#8b8f97);--acc:#c4520f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--case);color:var(--ink);font:16px/1.5 system-ui,sans-serif;overflow-x:clip}
+main{max-width:1160px;margin:0 auto;padding:28px 16px 64px}
+h1{font-size:30px;line-height:1.15;margin:0;font-weight:600}
+h2{font-size:21px;line-height:1.25;margin:0 0 4px;font-weight:600}
+section{margin-top:44px}section>p{margin:0 0 14px;max-width:70ch}
+.set{display:flex;flex-wrap:wrap;gap:28px 20px;align-items:flex-start}
+figure{margin:0;flex:1 1 560px;max-width:100%}figure.ph{flex:0 1 360px}
+figcaption{margin-bottom:8px;font-weight:600}
+button,input{font:inherit;color:inherit}button{border:0;background:none;padding:0;cursor:pointer;text-align:start}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.pane{background:var(--bg);border-radius:16px;padding:18px 16px;container-type:inline-size;font-size:15px;line-height:1.4}
+.pane>h3{font-size:14px;font-weight:600;color:var(--ink2);margin:0 0 8px}
+.card{background:var(--fill);border-radius:12px;padding:14px}
+.q{font-size:17px;font-weight:600;margin:0}.why{margin:2px 0 12px;color:var(--ink2);font-size:14px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:0;padding:0;margin:0}
+.lg{padding:0;margin-bottom:4px;color:var(--ink2);font-size:14px}
+.who{display:flex;gap:10px;align-items:center;min-height:56px;padding:8px 10px;border-radius:10px;cursor:pointer}
+.who:hover{background:var(--sel)}.who:has(:checked){background:var(--sel)}
+.who b{display:block;font-weight:600;overflow-wrap:anywhere}.who small{font-size:13px;color:var(--ink2);display:block}
+input[type=radio]{width:18px;height:18px;margin:0;flex:none;accent-color:var(--acc)}
+dl{margin:10px 0 0}dl>div{display:grid;grid-template-columns:108px 1fr;gap:4px 12px;padding:9px 0;border-top:1px solid var(--line)}
+dt{color:var(--ink2);font-size:14px}dd{margin:0;overflow-wrap:anywhere}dd p{margin:0}
+.pick{display:flex;gap:10px;align-items:center;min-height:32px;cursor:pointer}
+.pick:has(:not(:checked)){color:var(--ink2)}.pick:has(:checked){color:var(--ink)}
+.more{min-height:44px;color:var(--ink2);font-size:14px;padding:0 2px}.more:hover{color:var(--ink)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.b{min-height:34px;padding:0 14px;border-radius:9px;font-weight:500;font-size:14px;border:1px solid var(--edge)}
+.b:hover{background:var(--sel)}.b.go{background:var(--acc);border-color:var(--acc);color:#fff}
+.done{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;color:var(--ink2);font-size:14px}.done span{flex:1}
+.ph .b,.ph .pick{min-height:44px}
+@container (max-width:460px){.two{grid-template-columns:1fr;gap:4px}dl>div{grid-template-columns:1fr}dt{font-size:13px}.btns .b{flex:1;text-align:center}}
+@media(max-width:480px){.set:has(.ph) figure:not(.ph),figcaption{display:none}.pick,.b{min-height:44px}}
+</style></head><body><main>
+<h1>Is this the same person?</h1>
+<section id="a"><h2>A. One merged record (approved)</h2><p>Shows what you end up with. You only choose where the two disagree.</p>
+<div class="set"><figure><figcaption>Desktop</figcaption><div class="pane"><h3>Needs you</h3><div data-c="a"></div></div></figure><figure class="ph"><figcaption>Phone</figcaption><div class="pane"><h3>Needs you</h3><div data-c="a"></div></div></figure></div></section>
+<section id="project"><h2>A project, in layout A</h2><p>Merging moves the tasks, in Todoist as well when the project is linked.</p>
+<div class="set"><figure><div class="pane"><h3>Needs you</h3><div data-c="p"></div></div></figure></div></section>
+</main><script>{
+let n=0;
+const esc=(s)=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+const person={ask:"Same person?",why:"Both have orpheus@hackclub.com",keep:[["Orpheus Hart","Added in March, 14 notes"],["Orpheus H","Added last week, 2 notes"]],
+ pick:[["Company",["Harbour Print","Harbour Print Studio"]],["Birthday",["9 May","5 September"]]],
+ both:[["Emails",["orpheus@hackclub.com","hello@harbourprint.com"]],["Phone",["0491 570 156"]]],
+ more:[["How you met",["At the spring craft fair"]],["Tags",["#craft, #printing"]],["Notes",["Prefers a call to a message."]]]};
+const project={ask:"Same project?",why:"Suggested by Planning helper",keep:[["Craft fair","Added in March, 9 open tasks"],["Craft fair stall","Added last week, 3 open tasks"]],
+ pick:[["Colour",["Green","Blue"]]],both:[["Tasks",["12 open tasks, also moved in Todoist"]]],more:[]};
+const radio=(name,i,html,cls)=>`<label class="${cls}"><input type="radio" id="${name}-${i}" name="${name}" value="${i}"${i?"":" checked"}><span>${html}</span></label>`;
+const row=([k,v])=>`<div><dt>${k}</dt><dd>${v.map((x)=>`<p>${esc(x)}</p>`).join("")}</dd></div>`;
+const btns=`<div class="btns"><button class="b go" data-go>Merge</button><button class="b" data-no>Not the same</button></div>`;
+const draw=(el)=>{
+  const d=el.dataset.c==="p"?project:person,id="c"+(++n),two=d.keep.map(([a,b],i)=>radio(id+"k",i,`<b>${a}</b><small>${b}</small>`,"who"));
+  el.innerHTML=`<div class="card"><p class="q">${d.ask}</p><p class="why">${d.why}</p><fieldset class="two"><legend class="lg">Name to keep</legend>${two.join("")}</fieldset><dl>${d.pick.map(([k,v],i)=>`<div><dt>${k}</dt><dd role="radiogroup" aria-label="${k}">${v.map((x,j)=>radio(id+"p"+i,j,esc(x),"pick")).join("")}</dd></div>`).join("")}${d.both.map(row).join("")}</dl>${d.more.length?`<dl hidden style="margin:0" id="${id}m">${d.more.map(row).join("")}</dl><button class="more" aria-expanded="false" aria-controls="${id}m">Show ${d.more.length} more</button>`:""}${btns}</div>`;
+  const keep=()=>+el.querySelector(`[name="${id}k"]:checked`).value;
+  // Choosing a record chooses its values too.
+  el.querySelectorAll(`[name="${id}k"]`).forEach((r)=>r.onchange=()=>el.querySelectorAll(`.pick input[value="${keep()}"]`).forEach((x)=>{x.checked=true}));
+  const m=el.querySelector(".more");if(m)m.onclick=()=>{const o=m.getAttribute("aria-expanded")!=="true";m.setAttribute("aria-expanded",o);document.getElementById(id+"m").hidden=!o;m.textContent=o?"Show less":`Show ${d.more.length} more`};
+  const end=(t)=>{el.innerHTML=`<div class="card done"><span role="status">${t}</span><button class="b">Undo</button></div>`;const u=el.querySelector("button");u.onclick=()=>{draw(el);el.querySelector("[data-go]").focus()};u.focus()};
+  el.querySelector("[data-go]").onclick=()=>{const k=keep();end(`Merged ${d.keep[1-k][0]} into ${d.keep[k][0]}`)};
+  el.querySelector("[data-no]").onclick=()=>end("Kept separate");
+};
+document.querySelectorAll("[data-c]").forEach(draw);
+}</script></body></html>
