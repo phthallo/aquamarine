@@ -4,6 +4,7 @@
 // after leaving the screen.
 import { batch, createSignal, onCleanup, untrack, type Signal } from "solid-js";
 import { ApiError } from "./api";
+import type { ChannelAccess } from "./access_words";
 import { underLock } from "./capture";
 import { change, refreshNeeds } from "./needs";
 import { errorText } from "./notify";
@@ -275,6 +276,8 @@ export class Channels {
   // The questions that wait, for whomever.
   readonly asked = createSignal<string[]>([]);
   readonly finished = createSignal<Finished[]>([]);
+  // What agents ask more access for in a project, by its channel, once it shows.
+  private access = new Map<string, Signal<ChannelAccess>>();
   private cards = 0;
   private questionsAt = "1970-01-01T00:00:00Z";
   private watchers = 0;
@@ -334,6 +337,23 @@ export class Channels {
     if (this.questions.size || this.cards) void Promise.all(caught).then(() => this.askQuestions());
     if (this.cards) void this.askFinished();
     for (const key of this.people.keys()) if (on(key)) void this.askPeople(key);
+    for (const key of this.access.keys()) if (hear(key)) void this.askAccess(key);
+  }
+
+  accessIn(channel: string) {
+    let access = this.access.get(channel);
+    if (!access) {
+      this.access.set(channel, access = createSignal<ChannelAccess>({ waiting: [], answered: [] }));
+      void this.askAccess(channel);
+    }
+    return access[0];
+  }
+
+  // General has none, as events have no project. An older server has no such route.
+  private async askAccess(channel: string) {
+    if (channel === GENERAL) return;
+    const found = await this.store.api.get<ChannelAccess>("/agent_access", { project: channel }).catch(() => null);
+    if (found && !this.store.stale(this.generation)) this.access.get(channel)![1](found);
   }
 
   refresh(): Promise<void> {

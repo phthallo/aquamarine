@@ -29,7 +29,7 @@ import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
 import { acceptedLast } from "../notification_rows";
-import { asksToAnswer, browserNeeds, cardKey, cardToShow, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
+import { accessNeeds, asksToAnswer, browserNeeds, cardKey, cardToShow, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AccessNeed, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
 import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
 import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, projectOfSet, projectOfTask, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
 import { changeLine, isTalk, setTitle, tuning } from "../needs_titles";
@@ -99,6 +99,7 @@ const NeedsContext = createContext<Needs>();
 const useNeeds = () => useContext(NeedsContext)!;
 
 const ReplyCard = lazy(() => import("./reply_card"));
+const AccessCard = lazy(() => import("./access_card"));
 const BrowserResults = lazy(() => import("./browser_task").then((m) => ({ default: m.Results })));
 // A browser task's results, which are added or discarded as under its answer.
 const isResults = (actions: AiAction[]) => actions.length === 1 && actions[0]!.tool === "notes_add_results";
@@ -730,6 +731,7 @@ function Waiting(props: NeedsProps) {
       case "follow_up": { const item = followUps(props.store).find((f) => cardKey.followUp(f) === key)!; return <FollowUp store={props.store} nav={props.nav} item={item} />; }
       case "question": return questionCard(id);
       case "plans": case "check": return <OfChannel store={props.store} nav={props.nav} id={key} />;
+      case "access": return <OfAgent store={props.store} nav={props.nav} id={key} />;
       case "browser": return <BrowserAsk store={props.store} nav={props.nav} id={id} />;
       case "offer": return <Offer store={props.store} id={key} />;
       case "start": return small(key, () => workflowsToStart(props.store).find((w) => laterKey.start(w) === key), "Workflow to run", {
@@ -1306,6 +1308,25 @@ function OfChannel(props: { store: Store; nav: Nav; id: string }) {
       get primary() { return !needs.compact(); },
       done: ({ text, undo, undoes }) => needs.decided(props.id)(text, undo, undoes)
     }} />
+  );
+}
+
+// What an outside agent asks more access for, in one card.
+function OfAgent(props: { store: Store; nav: Nav; id: string }) {
+  const needs = useNeeds();
+  const store = useStore(props.store);
+  const find = () => (store(), accessNeeds(props.store).find((n) => cardKey.access(n) === props.id));
+  const need = createMemo((was: AccessNeed) => find() ?? was, untrack(find)!);
+  const settings = () => { void import("./access_card").then((m) => m.openAccessSettings(props.nav, need().access.session_id)); };
+  return (
+    <Suspense fallback={<section class="needs-card" data-need tabindex="-1" ref={keyed(props.id)} />}>
+      <AccessCard store={props.store} card={need().access} need={{
+        nav: props.nav,
+        ref: keyed(props.id),
+        show: () => setCardToShow(props.id),
+        done: (text, undo) => needs.say({ of: props.id, text, undo, ...(!need().access.requests[0]?.items && { link: { label: "Access settings", go: settings } }) })
+      }} />
+    </Suspense>
   );
 }
 

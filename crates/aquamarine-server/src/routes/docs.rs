@@ -575,6 +575,7 @@ fn mcp_scope_label(scope: &str) -> String {
     match scope {
         "any_read" => "Any read: scope".into(),
         "any_write" => "Any write: scope".into(),
+        "any_token" => "Any token".into(),
         _ => scope
             .split(' ')
             .map(|s| format!("`{s}`"))

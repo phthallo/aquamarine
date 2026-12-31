@@ -253,6 +253,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/drafts.md: notes the assistant makes on request, saved at once as drafts with "Keep" and "Discard".
 - ai/about.md: the `about` tool and `GET /about`: what is connected to one record, for the assistant, workflows, MCP clients and the app's lists.
 - ai/channels.md: a channel for each project and General, messages by members and agents, mentions, waiting, the Channels screen, and agents claiming tasks.
+- ai/agent-access.md: an outside agent asks for more access, and the member answers for one project, for an hour or always.
 - ai/context-now.md: the `context_now` tool (presence, the screen on show, Now and next, focus, what changed since the member was last around, the Needs-you count) and the "Share context" switch for MCP tokens.
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
 - ai/questions-about-you.md: the one question a day at most that the AI asks about the member, and where the answer is saved.

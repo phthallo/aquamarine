@@ -12,6 +12,7 @@ use super::{Caller, waits};
 use crate::ApiError;
 use crate::auth::{self, Account, Grant, Session};
 use crate::changes::Changes;
+use crate::routes::agent_access;
 use crate::routes::ai::workspace::{self, Reply, Tool};
 use crate::routes::channels::briefs::{self, Give};
 use crate::routes::channels::checks::{self, Verdict};
@@ -703,12 +704,15 @@ async fn wait(
         let mut tasks = claims::news(&mut tx, account, who, None).await?;
         tasks.extend(checks::news(&mut tx, account, who, false).await?);
         let messages = channels::concerning(&mut tx, account, who, caller.zone).await?;
-        if !messages.is_empty() || !tasks.is_empty() {
+        // What the member answered about access goes after this call's answer.
+        let answered = agent_access::untold(&mut tx, account, caller.session.id).await?;
+        let something = answered || !messages.is_empty() || !tasks.is_empty();
+        if something {
             channels::waits(&mut tx, account, who, None).await?;
         }
         tx.commit().await?;
         let answer = json!({ "messages": messages, "your_tasks": tasks, "note": NOTE });
-        if !messages.is_empty() || !tasks.is_empty() || !wait.again(&mut gone).await {
+        if something || !wait.again(&mut gone).await {
             return Ok(answer);
         }
     }
