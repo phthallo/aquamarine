@@ -5,7 +5,8 @@
 //! outside agents asked in a channel and that wait, their plans with a step to
 //! approve and their finished work, one item for each channel, what those agents ask
 //! more access for, one for each agent and one for each deletion, the workflows
-//! paused after 3 failures, the workflows the member's AI limits stopped, the workflows a
+//! paused after 3 failures, the workflows the member's AI limits stopped, the cards
+//! that the app asks by itself (`moment`, [`asks`]), the workflows a
 //! journal entry asked for that wait for the member's Run, and the browser
 //! tasks that wait for an answer, which only their Task tab takes. An item has
 //! the `project` it belongs to, `{id, name}`, if any ([`projects`]). The first
@@ -38,7 +39,7 @@ use super::ai::moved_dates::SHOWN;
 use super::ai::reviewer::HELD_SQL;
 use super::ai::{actions, browser, catalog, left_off, line_changes, member_questions};
 use super::channels::{checks, questions};
-use super::{live, workflow_notices, workflows};
+use super::{asks, live, workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
@@ -204,6 +205,7 @@ pub(crate) async fn count(
     sqlx::query_scalar(&format!(
         "SELECT (SELECT count(DISTINCT {card}) FROM ai_actions a WHERE {} AND {}) \
          + (SELECT count(*) FROM ai_runs r WHERE {} AND {}) \
+         + (SELECT count(*) FROM asks k WHERE {} AND {}) \
          + (SELECT count(*) FROM {} AND {}) \
          + (SELECT count(DISTINCT m.channel_id) FROM {} AND {}) \
          + (SELECT count(DISTINCT b.channel_id) FROM {} AND {}) \
@@ -217,6 +219,8 @@ pub(crate) async fn count(
         awake("changes", &card),
         question_sql(),
         awake("question", "r.id"),
+        asks::waiting_sql(today),
+        awake("question", "k.id"),
         questions::needs_sql(),
         awake("question", "q.message_id"),
         questions::plans_sql(),
@@ -254,6 +258,8 @@ async fn tidy(
              AND split_part(z.key, ':', 2) IN (a.ai_run_id::text, a.burst_id::text, a.id::text, h.merged_into::text)) \
            WHEN 'question' THEN EXISTS (SELECT 1 FROM ai_runs r \
              WHERE r.id::text = split_part(z.key, ':', 2) AND {}) \
+             OR EXISTS (SELECT 1 FROM asks k WHERE k.account_id = $1 AND k.user_id = $2 \
+               AND k.outcome IS NULL AND k.id::text = split_part(z.key, ':', 2)) \
              OR EXISTS (SELECT 1 FROM channel_questions q WHERE q.account_id = $1 AND q.for_id = $2 \
                AND q.answer_id IS NULL AND q.ended_at IS NULL \
                AND q.message_id::text = split_part(z.key, ':', 2)) \
@@ -441,6 +447,8 @@ async fn index(
     let today = time::today(ctx.zone);
     let changes_awake = awake_sql("changes", &card, today);
     let question_awake = awake_sql("question", "r.id", today);
+    let moment = asks::waiting_sql(today);
+    let moment_awake = awake_sql("question", "k.id", today);
     let asked = questions::needs_sql();
     let asked_awake = awake_sql("question", "q.message_id", today);
     let plans = questions::plans_sql();
@@ -467,6 +475,10 @@ async fn index(
              r.question || jsonb_build_object('capture', \
                COALESCE(r.context -> 'capture' = 'true'::jsonb, false)), r.conversation_id, NULL \
            FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} AND {question_awake} \
+           UNION ALL \
+           SELECT 'moment', k.id, k.created_at, 1, NULL, NULL, \
+             k.card || jsonb_build_object('kind', k.kind, 'until', k.until), NULL, NULL \
+           FROM asks k WHERE {moment} AND {moment_awake} \
            UNION ALL \
            SELECT 'channel_question', q.message_id, q.asked_at, 1, NULL, m.client, NULL, NULL, NULL \
            FROM {asked} AND {asked_awake} \
@@ -606,6 +618,9 @@ async fn index(
                 continue;
             };
             item["access"] = card;
+        } else if kind == "moment" {
+            // `id` is the `asks` row's.
+            item["card"] = json!(row.try_get::<Option<Value>, _>("question")?);
         } else if kind == "browser" {
             // `id` is the run's.
             item["browser"] = json!(browser::infos(&mut conn, &[id]).await?.remove(&id));

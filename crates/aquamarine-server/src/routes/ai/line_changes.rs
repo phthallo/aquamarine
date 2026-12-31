@@ -36,7 +36,7 @@ use crate::auth::hex;
 use crate::queue::{self, Failure, Job};
 use crate::routes::pages::text::without_frontmatter;
 use crate::routes::web_read::marked_untrusted;
-use crate::routes::{facts, workflows};
+use crate::routes::{asks, facts, workflows};
 use crate::{ApiError, preferences, time};
 
 /// The argument of a `notes_replace_line` that takes its line out. It is in no
@@ -195,6 +195,9 @@ pub(super) async fn room(
     member: &Member,
 ) -> Result<usize, ApiError> {
     drop_stale(conn, member.account, member.user).await?;
+    if !asks::room_for_other(conn, member.account, member.user).await? {
+        return Ok(0);
+    }
     let waiting = waiting(conn, pass, member.account, member.user).await?;
     Ok(pass.most.saturating_sub(waiting))
 }
@@ -1018,8 +1021,8 @@ pub(super) async fn finish(
     .bind(left_out)
     .execute(&mut *tx)
     .await?;
-    ask_about(&mut tx, pass, member, questions).await?;
-    if error.is_none() && still {
+    let asked = ask_about(&mut tx, pass, member, questions).await?;
+    if error.is_none() && still && asked {
         mark_read(&mut tx, pass, member, started).await?;
     }
     tx.commit().await?;
@@ -1027,15 +1030,16 @@ pub(super) async fn finish(
 }
 
 /// Asks about the first instruction of `questions`, unless one waits already.
-/// Needs you has one card for each run, so it gets its own.
+/// Needs you has one card for each run, so it gets its own. `false` when there
+/// is no place for it now, so that a later look finds it again.
 async fn ask_about(
     conn: &mut PgConnection,
     pass: &Pass,
     member: &Member,
     questions: Vec<Proposal>,
-) -> Result<(), ApiError> {
+) -> Result<bool, ApiError> {
     let Some(question) = questions.into_iter().next() else {
-        return Ok(());
+        return Ok(true);
     };
     old_instructions::lock(conn, member.user).await?;
     if old_instructions::waits(conn, member.user).await?
@@ -1048,9 +1052,13 @@ async fn ask_about(
         )
         .await?
     {
-        return Ok(());
+        return Ok(true);
     }
-    ask_alone(conn, pass, member, question, old_instructions::FOUND).await
+    if !asks::room_for_other(conn, member.account, member.user).await? {
+        return Ok(false);
+    }
+    ask_alone(conn, pass, member, question, old_instructions::FOUND).await?;
+    Ok(true)
 }
 
 /// Puts `question` in a run of its own, whose reply is `found`.
@@ -1163,6 +1171,10 @@ async fn propose(
         return Ok(());
     }
     let (account, user) = (member.account, member.user);
+    // One card for each run. The next look finds them again.
+    if !asks::take_other(conn, (account, user), &format!("look:{run}")).await? {
+        return Ok(());
+    }
     let now = time::now();
     for (n, proposal) in (0..).zip(kept) {
         let tool = match old_instructions::is_one(&proposal.memory) {

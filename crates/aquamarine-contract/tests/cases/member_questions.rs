@@ -139,7 +139,7 @@ impl<'e> Member<'e> {
                 .env
                 .exec(sqlx::query(sql).bind(self.ws.user_id).bind(days))?;
         }
-        Ok(())
+        super::asks::age(&self.ws, days)
     }
 
     fn questions(&self) -> Result<Vec<Value>, String> {

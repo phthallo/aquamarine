@@ -14,7 +14,7 @@ export const TASK_REMINDER = "task_reminder";
 // `workflow_review`: a workflow run's changes wait in Needs you.
 // `workflow_notice`: what a "Notify me" step says. `workflow_paused`: a
 // workflow was paused because its runs kept failing.
-const ALERTED = [TASK_REMINDER, "event_reminder", "digest", "workflow_review", "workflow_notice", "workflow_paused"];
+const ALERTED = [TASK_REMINDER, "event_reminder", "birthday", "digest", "workflow_review", "workflow_notice", "workflow_paused"];
 const FRESH_MS = 10 * 60 * 1000;
 const KEPT = 200;
 const shownKey = (account: string) => `reminders_shown:${account}`;
