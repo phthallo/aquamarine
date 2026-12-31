@@ -410,6 +410,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .today-timeline[data-low] > .today-tray { max-height: max(100cqh - var(--today-head, 128px), 200px); justify-content: flex-end; }
 .today-timeline[data-low] .tray-log > .tray-entry:not(:last-child, .failed, .waiting) { display: none; }
 .tray-said { margin: 0; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+.tray-line { cursor: pointer; }
 .tray-box { display: block; padding-inline-start: 22px; }
 .tray-box > input { width: 14px; height: 14px; margin: 0 8px 0 -22px; vertical-align: -2px; }
 .tray-box:has(> :enabled) { cursor: pointer; }
