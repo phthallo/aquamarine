@@ -353,7 +353,7 @@ describe("rich editor Markdown", () => {
   const published = (html: string[]) => html.flatMap((h) => [...h.matchAll(/id="fnref-([^"-]+)" data-footnote-ref>(\d+)</g)].map((m): [string, string] => [m[1], m[2]]));
 
   it.each([
-    ["footnotes numbered in document order", "See"],
+    ["footnotes in footnotes numbered after the text's", "See"],
     ["footnote without definition", "Nothing"],
     ["footnote definitions in a quote and a list", "item"],
     ["heading after a footnote definition", "Heading"]

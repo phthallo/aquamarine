@@ -5,10 +5,10 @@ import { schema } from "./markdown_doc";
 
 // Footnotes numbered as read mode and published pages number them: a label
 // takes the next number the first time a reference to it appears, in
-// document order, references in a definition counting where the definition
-// stands. Labels match without case. A reference to a label with no
-// definition shows as the text it was written as, and a definition nothing
-// refers to shows its label.
+// document order, references in a definition counting after the text's, in
+// the order of the definitions' numbers. Labels match without case. A
+// reference to a label with no definition shows as the text it was written
+// as, and a definition nothing refers to shows its label.
 
 const key = (label: string) => label.toLowerCase();
 // Tables and callout titles keep their Markdown as text; their references
@@ -18,19 +18,24 @@ const writtenRefs = (markdown: string) =>
   /^ {0,3}</.test(markdown) ? [] : [...markdown.replace(/(`+)[\s\S]*?\1/g, "").matchAll(WRITTEN_REF)].map((m) => m[1]);
 
 function numbers(doc: Node): Map<string, number> {
-  const defined = new Set<string>();
-  doc.descendants((node) => { if (node.type === schema.nodes.footnote_def) defined.add(key(node.attrs.label)); });
+  const defs = new Map<string, Node>();
+  doc.descendants((node) => { if (node.type === schema.nodes.footnote_def && !defs.has(key(node.attrs.label))) defs.set(key(node.attrs.label), node); });
   const found = new Map<string, number>();
   const use = (label: string) => {
     const k = key(label);
-    if (defined.has(k) && !found.has(k)) found.set(k, found.size + 1);
+    if (defs.has(k) && !found.has(k)) found.set(k, found.size + 1);
   };
-  if (!defined.size) return found;
-  doc.descendants((node) => {
+  if (!defs.size) return found;
+  const read = (from: Node) => from.descendants((node) => {
+    if (node.type === schema.nodes.footnote_def) return false;
     if (node.type === schema.nodes.footnote_ref) use(node.attrs.label);
     else if (node.type === schema.nodes.raw) writtenRefs(node.attrs.source).forEach(use);
     else if (node.type === schema.nodes.callout) writtenRefs(node.attrs.title).forEach(use);
+    return true;
   });
+  read(doc);
+  // Goes on over the labels it adds.
+  for (const label of found.keys()) read(defs.get(label)!);
   return found;
 }
 

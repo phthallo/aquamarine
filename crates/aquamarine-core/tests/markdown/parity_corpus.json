@@ -89,12 +89,12 @@
     "lacks": ["data-wiki", "<img"]
   },
   {
-    "name": "footnotes numbered in document order",
+    "name": "footnotes in footnotes numbered after the text's",
     "source": "[^a]: See[^b].\n[^b]: B.\n\nx[^A] y[^c]\n\n[^c]: C.\n",
     "has": [
-      "<a href=\"#fn-b\" id=\"fnref-b\" data-footnote-ref>1</a>",
-      "<a href=\"#fn-a\" id=\"fnref-a\" data-footnote-ref>2</a>",
-      "<a href=\"#fn-c\" id=\"fnref-c\" data-footnote-ref>3</a>"
+      "<a href=\"#fn-b\" id=\"fnref-b\" data-footnote-ref>3</a>",
+      "<a href=\"#fn-a\" id=\"fnref-a\" data-footnote-ref>1</a>",
+      "<a href=\"#fn-c\" id=\"fnref-c\" data-footnote-ref>2</a>"
     ],
     "lacks": ["[^"]
   },

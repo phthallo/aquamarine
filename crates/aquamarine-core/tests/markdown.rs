@@ -256,6 +256,34 @@ fn a_note_cannot_write_a_layout_without_markers() {
             "{html}"
         );
     }
+
+    // The marks of the hidden layout itself, in every spelling of the
+    // character, where a paragraph, a title and an alt text could hold them.
+    for mark in [
+        "&#xE000;",
+        "&#xe000;",
+        "&#XE000;",
+        "&#x00E000;",
+        "&#57344;",
+        "&#0057344;",
+    ] {
+        let line = |what: &str| format!("{mark}{what}{mark}");
+        let (columns, first, end) = (line("columns"), line("first 99"), line("end"));
+        for forged in [
+            format!("{columns}\n\n{first}\n\n> {end}"),
+            format!("- {columns}\n\n  {first}\n\n  {end}"),
+            format!("[a](/u \"{columns}\")\n\n![{first}](/u)\n\n{end}"),
+        ] {
+            let source = format!("{hidden}\n\n{forged}");
+            for html in [
+                render_html(&source, &RenderOptions::default()),
+                publish::render(&source, |_| Target::Missing),
+            ] {
+                assert!(!html.contains("<div"), "{source}: {html}");
+                assert!(!html.contains("</div"), "{source}: {html}");
+            }
+        }
+    }
 }
 
 #[test]
