@@ -183,9 +183,9 @@ export function hostsAgreed(store: Store, endpoints: AiEndpoint[]) {
 // hosts the person agreed to send journal text to.
 const CAPTURE_KEY = "aquamarine.capture-ai";
 // The wording the hosts were agreed under. Version 2 added folder and note
-// titles, version 3 workflow names; a host agreed under an older one is
+// titles, version 3 workflow names, version 4 pictures; a host agreed under an older one is
 // asked again. The server accepts only the current one (runs.rs `ENTRY_TERMS`).
-export const CAPTURE_TERMS = 3;
+export const CAPTURE_TERMS = 4;
 
 // The opt-in for the question about the people in an answer, apart from
 // capture's, which covers more.
@@ -221,7 +221,7 @@ export function saveAgreedHost(store: Store, use: AgreedUse, host: string, agree
 // What allowing entries sends, as the end of a sentence.
 export function entriesSent(name: string, host: string) {
   const to = name === host ? host : `${name} (${host})`;
-  return `what you write, your folder and note titles, the names of your workflows, and the names of records you ask about are sent without encryption to the server and to ${to}. The server opens links you write, and the page text goes to ${name} too.`;
+  return `what you write, the pictures you ask about, your folder and note titles, the names of your workflows, and the names of records you ask about are sent without encryption to the server and to ${to}. The server opens links you write, and the page text goes to ${name} too.`;
 }
 
 export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {

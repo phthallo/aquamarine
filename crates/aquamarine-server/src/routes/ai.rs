@@ -61,6 +61,7 @@ mod origins;
 pub(crate) mod own_collections;
 mod own_style;
 pub mod people;
+mod pictures;
 pub mod providers;
 mod record_changes;
 mod references;
@@ -119,6 +120,7 @@ pub fn router() -> Router<AppState> {
         .merge(servers::router())
         .merge(web_search::router())
         .merge(runs::router())
+        .merge(pictures::router())
         .merge(actions::router())
         .merge(device_passes::router())
         .merge(device_asks::router())

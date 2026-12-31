@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::untrusted;
+use crate::{pictures, untrusted};
 
 /// The longest reason shown from the provider's own message.
 const REASON_CHARS: usize = 200;
@@ -29,6 +29,8 @@ pub enum Cause {
     Server,
     /// It refused the thinking blocks it was sent back.
     Thinking,
+    /// The model takes no pictures.
+    Pictures,
     /// It refused the request for another reason.
     Refused,
     /// No request got an answer.
@@ -113,6 +115,7 @@ pub fn read(
     request_id: Option<&str>,
 ) -> ProviderError {
     let name = to.name;
+    let blind = sent.is_some_and(pictures::held) && pictures::refused(status, body);
     let body: Value = serde_json::from_str(body).unwrap_or_default();
     let error = &body["error"];
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
@@ -125,7 +128,11 @@ pub fn read(
         .into_iter()
         .find(|kind| !kind.is_empty())
         .unwrap_or_default();
-    let cause = cause(status, &kind, &code, said);
+    let cause = if blind {
+        Cause::Pictures
+    } else {
+        cause(status, &kind, &code, said)
+    };
     let message = told(to, status, cause).unwrap_or_else(|| {
         match one_line(said).filter(|line| sent.is_some_and(|sent| !repeats(line, sent))) {
             Some(reason) if reason.ends_with(['.', '!', '?', '…']) => {
@@ -203,6 +210,7 @@ fn told(to: &Endpoint, status: u16, cause: Cause) -> Option<String> {
         Cause::TooLong => {
             format!("{name} returned an error ({status}): the request is too long for this model.")
         }
+        Cause::Pictures => pictures::unseen(model),
         Cause::Thinking => {
             format!("{name} returned an error ({status}): it refused the model's earlier steps.")
         }
@@ -246,6 +254,8 @@ fn collect(value: &Value, texts: &mut Vec<String>) {
     match value {
         Value::String(text) => texts.push(words(&untrusted::clean(text))),
         Value::Array(items) => items.iter().for_each(|item| collect(item, texts)),
+        // Not a picture's bytes.
+        Value::Object(fields) if matches!(value["type"].as_str(), Some("image" | "image_url")) => {}
         Value::Object(fields) => fields.values().for_each(|field| collect(field, texts)),
         _ => {}
     }

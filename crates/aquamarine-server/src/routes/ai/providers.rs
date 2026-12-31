@@ -752,6 +752,15 @@ pub(super) fn anthropic_messages(provider: &Stored, body: &Value) -> Result<Valu
         .map_err(|error| error.message)
 }
 
+/// One request that isn't streamed, in the format of the provider's kind.
+pub(super) fn whole(provider: &Stored, body: &Value) -> Result<Value, Failed> {
+    let ask = match provider.kind() {
+        "anthropic" => anthropic_messages_streamed,
+        _ => openai_chat_streamed,
+    };
+    ask(provider, body, &mut |_| {}, &AtomicBool::new(false))
+}
+
 /// `anthropic_messages`, read as events when the body asks for a stream.
 /// `on_text` gets each new piece of reply text; setting `stop` ends the
 /// read. The retry happens only before any of the answer is read.

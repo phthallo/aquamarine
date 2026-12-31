@@ -6,6 +6,8 @@ The "History" tab of Settings, in the "AI" group (route `settings/history`), lis
 
 A row "A question about you" is a time the AI looked for [a question about the member](questions-about-you.md). A row "Memory tidy-up" is a look over the "Memory" note that asked a model or suggested something ([memory tidy-ups](memory-tidy-ups.md)), and a row "Contradicting notes" is one over the other notes that asked a model, or a question whether an old instruction or a fact is still true ([contradicting notes](contradicting-notes.md)). A row "Facts in my notes" is a night on which lines of notes were sent to find [facts](facts.md#with-a-model).
 
+An opened message that had [pictures](ai-bar.md#pictures) shows their file names, each a link to the file. A file that was deleted since, or that this device can't open, is left out.
+
 Runs of a workflow are not listed here; they are in the workflow's own runs list ([workflows](../workflows.md)).
 
 ## The simple case

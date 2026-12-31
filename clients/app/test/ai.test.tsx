@@ -301,7 +301,7 @@ describe("AI", () => {
     fireEvent.click([...bar.querySelectorAll(".ai-question button")].find((b) => b.textContent === "21 Nov 2031")!);
     await wait();
     // The answer goes back as the model wrote it.
-    expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "2031-11-21", conversation_id: "r1", context: { screen: "ext", extension_id: "people" } });
+    expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "2031-11-21", conversation_id: "r1", opens_pictures: true, context: { screen: "ext", extension_id: "people" } });
     store.stop();
   });
 

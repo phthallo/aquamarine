@@ -22,6 +22,12 @@ export abstract class StoreSearch extends StoreNotifications {
     const memory = await this.memoryFor(prompt, context).catch(() => undefined);
     return this.api.aiRun(prompt, { ...context, ...memory }, conversationId, again);
   }
+  // A run as it is now. One that waits for its message's pictures gets them.
+  async aiRunStatus(id: string) {
+    const run = await this.api.aiRunStatus(id);
+    if (run.pictures_wanted) void import("../pictures").then((m) => m.sendPictures(this, run)).catch(() => {});
+    return run;
+  }
   get shared() { return this.members.length > 1; }
   // Whether a task is for the signed-in member: theirs, or nobody's. Without
   // a member list the workspace counts as one member's, so every task is.

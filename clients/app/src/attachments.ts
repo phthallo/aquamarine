@@ -1080,7 +1080,7 @@ export class Attachments {
   }
 
   // Only for this try, so that the files still waiting don't fill the memory.
-  private async reopened(upload: Upload): Promise<File> {
+  async reopened(upload: Upload): Promise<File> {
     // `restart` can come before the copy it needs has been read.
     await upload.saving;
     if (upload.file) return upload.file;
