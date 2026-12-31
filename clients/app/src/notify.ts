@@ -673,7 +673,7 @@ function noticeUndo(n: Notice) {
 
 // A delete the store holds back until its Undo window ends (Store.holdDelete).
 export function deleteNote(text: string, held: { undo: () => void; settled: Promise<void> }) {
-  undoNote(text, held.undo, undefined, held.settled, "It was already deleted, so it can't be brought back.");
+  undoNote(text, held.undo, undefined, held.settled, "It was already deleted.");
 }
 
 // A delete held back until the Undo window ends: `hide` runs now, `commit`
