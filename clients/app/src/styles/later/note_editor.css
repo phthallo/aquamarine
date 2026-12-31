@@ -298,11 +298,13 @@ button.sg-chip { cursor: pointer; }
 .sg-preview > div { display: grid; gap: 4px; min-width: 0; max-width: 100%; max-height: 163px; overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius); background: var(--popover); box-shadow: var(--shadow); color: var(--ink-2); font-size: var(--text-xs); line-height: 18px; }
 .sg-preview span { overflow-wrap: anywhere; }
 :root[data-eink="on"] .sg-preview > div { border-color: var(--ink); }
-/* Rich editor: the handle that drags a block, the line that shows where it
-   will land and the boundary that resizes two columns. */
+/* Rich editor: the handle that drags a block, "+" on an empty line, the line
+   that shows where a block will land and the boundary that resizes two columns. */
 .doc .rich-host { position: relative; }
 .block-handle { position: absolute; z-index: calc(var(--z-raised) + 1); width: 22px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); cursor: grab; touch-action: none; }
 .block-handle::before { content: ""; display: block; width: 16px; height: 16px; margin: 0 auto; background: currentColor; -webkit-mask: var(--grip-icon) center / contain no-repeat; mask: var(--grip-icon) center / contain no-repeat; --grip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='12' r='1'/%3E%3Ccircle cx='9' cy='5' r='1'/%3E%3Ccircle cx='9' cy='19' r='1'/%3E%3Ccircle cx='15' cy='12' r='1'/%3E%3Ccircle cx='15' cy='5' r='1'/%3E%3Ccircle cx='15' cy='19' r='1'/%3E%3C/svg%3E"); }
+.block-insert { cursor: pointer; }
+.block-insert::before { --grip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M12 5v14'/%3E%3C/svg%3E"); }
 .block-handle.drag-source { background: var(--state-hover); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .block-handle:hover { background: var(--state-hover); color: var(--ink); } }
 .block-handle[hidden], .block-drop[hidden], .column-grip[hidden] { display: none; }
