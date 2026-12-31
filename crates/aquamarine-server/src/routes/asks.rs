@@ -250,11 +250,13 @@ pub(crate) fn pause_end(mut decided: Vec<(NaiveDateTime, bool)>) -> Option<Naive
     Some(*last + TimeDelta::days(days))
 }
 
-/// The kinds that are paused at `now`, each until when.
+/// The kinds that are paused at `now`, each until when. Over on the day that
+/// "Paused until" names, as the one look of that day comes in the morning.
 pub(crate) async fn pauses(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
+    zone: Tz,
     now: NaiveDateTime,
 ) -> Result<HashMap<String, NaiveDateTime>, sqlx::Error> {
     let rows: Vec<(String, NaiveDateTime, bool)> = sqlx::query_as(
@@ -278,7 +280,8 @@ pub(crate) async fn pauses(
     if let Some(until) = member_questions::paused_until(conn, user).await? {
         paused.insert(YOU.into(), until);
     }
-    paused.retain(|_, until| *until > now);
+    let today = time::date_in(now, zone);
+    paused.retain(|_, until| time::date_in(*until, zone) > today);
     Ok(paused)
 }
 
@@ -370,7 +373,14 @@ async fn index(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let paused = pauses(&mut conn, ctx.account.id, ctx.user.id, time::now()).await?;
+    let paused = pauses(
+        &mut conn,
+        ctx.account.id,
+        ctx.user.id,
+        ctx.zone,
+        time::now(),
+    )
+    .await?;
     let paused: HashMap<String, String> = paused
         .into_iter()
         .map(|(kind, until)| (kind, time::date_in(until, ctx.zone).to_string()))
@@ -433,7 +443,7 @@ async fn claim(
     let now = time::now();
     let (account, user) = (ctx.account.id, ctx.user.id);
     let mut conn = state.pool.acquire().await?;
-    let paused = pauses(&mut conn, account, user, now).await?;
+    let paused = pauses(&mut conn, account, user, ctx.zone, now).await?;
     let device = sealed(&mut conn, account).await?;
     let asleep = preferences::get(&ctx.account.preferences, "background_paused") == json!(true);
     let mut taken = Vec::new();
@@ -490,7 +500,14 @@ async fn dismiss(
 ) -> Result<Json<Value>, ApiError> {
     let kind = decide(&ctx, &state, &id, "dismissed").await?;
     let mut conn = state.pool.acquire().await?;
-    let paused = pauses(&mut conn, ctx.account.id, ctx.user.id, time::now()).await?;
+    let paused = pauses(
+        &mut conn,
+        ctx.account.id,
+        ctx.user.id,
+        ctx.zone,
+        time::now(),
+    )
+    .await?;
     let until = paused.get(&kind).map(|at| time::date_in(*at, ctx.zone));
     Ok(Json(json!({ "paused": until })))
 }
