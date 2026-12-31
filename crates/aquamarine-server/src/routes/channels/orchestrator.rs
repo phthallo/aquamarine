@@ -266,7 +266,7 @@ async fn changed(conn: &mut PgConnection, channels: &[Uuid]) -> Result<(), sqlx:
     .await?;
     for channel in channels {
         if let Some(agent) = choice(conn, *channel).await?.own() {
-            own::arrives(conn, *channel, agent).await?;
+            own::arrives(conn, *channel, agent, true).await?;
         }
     }
     questions::hand_over(conn, &first, None).await

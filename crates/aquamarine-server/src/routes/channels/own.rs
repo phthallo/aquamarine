@@ -192,21 +192,24 @@ pub(super) async fn left(
     Ok(had && !runs(conn, agent).await?)
 }
 
-/// `agent` leads `channel` from now on: what was said before starts nothing.
+/// `agent` `leads` `channel` from now on, or was given its first task there: what was
+/// said before starts nothing.
 pub(super) async fn arrives(
     conn: &mut PgConnection,
     channel: Uuid,
     agent: Uuid,
+    leads: bool,
 ) -> Result<(), sqlx::Error> {
     // It hasn't used the channel, so the panel doesn't say that it was here.
     sqlx::query(
         "INSERT INTO channel_places (channel_id, reader_id, client, session, read_to, heard_to, \
          used_at) SELECT id, $2, '', '', GREATEST(last_number - 50, 0), last_number, '1970-01-01' \
          FROM channels WHERE id = $1 ON CONFLICT (channel_id, reader_id, client, session) \
-         DO UPDATE SET heard_to = EXCLUDED.heard_to",
+         DO UPDATE SET heard_to = EXCLUDED.heard_to WHERE $3",
     )
     .bind(channel)
     .bind(agent)
+    .bind(leads)
     .execute(conn)
     .await?;
     Ok(())
@@ -226,7 +229,7 @@ pub(super) async fn arrives_in(
     .fetch_one(&mut *conn)
     .await?;
     match orchestrator::choice(conn, channel).await?.own() {
-        Some(agent) => arrives(conn, channel, agent).await,
+        Some(agent) => arrives(conn, channel, agent, true).await,
         None => Ok(()),
     }
 }

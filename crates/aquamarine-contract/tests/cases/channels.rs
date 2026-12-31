@@ -2445,14 +2445,16 @@ fn own_leaves(env: &Env) -> Outcome {
     if given["to"] != json!("Scout") || given["listens"] != json!(true) {
         return Err(format!("the brief answered {}", excerpt(&given)));
     }
+    // It never used the channel before.
+    ws.create(
+        &format!("/channels/{}/messages", led.garden),
+        json!({ "text": "@Scout and the path", "thread": led.task }),
+    )?;
     let run = minute(&ws, workflow, 1)?;
     led.is(&ws, "working", "inbox")?;
-    if !run["prompt"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("No weeds")
-    {
-        return Err(format!("the run's prompt: {}", run["prompt"]));
+    let prompt = run["prompt"].as_str().unwrap_or_default();
+    if !prompt.contains("No weeds") || !prompt.contains("and the path") {
+        return Err(format!("the run's prompt: {prompt}"));
     }
     minute(&ws, workflow, 1)?;
     led.is(&ws, "working", "inbox")?;

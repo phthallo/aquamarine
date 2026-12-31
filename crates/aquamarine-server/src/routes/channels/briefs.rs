@@ -542,6 +542,9 @@ pub(crate) async fn give(
     .bind(checker.as_ref().and_then(|checker| checker.agent))
     .fetch_one(&mut *conn)
     .await?;
+    if let Some(agent) = doer.agent {
+        own::arrives(conn, channel.id, agent, false).await?;
+    }
     gave(conn, &channel, &made, false).await
 }
 
