@@ -36,7 +36,7 @@ The note is saved while the run goes on, with `draft: true`. The card appears un
 
 The draft's change is left out of the run's list of changes and out of Today's tray ([needs you](../today/needs-you.md)), so the note shows once.
 
-A new note that has to wait is not saved as a draft but proposed like any other change. This happens when the note names a change that is still waiting (through `new:<id>`), when the run read a web page in capture, when the note is a published note, and in the other cases [proposed actions](proposed-actions.md) lists.
+A new note that has to wait is not saved as a draft but proposed like any other change. This happens when the note names a change that is still waiting (through `new:<id>`), when the conversation read a web page, when the note is a published note, and in the other cases [proposed actions](proposed-actions.md) lists.
 
 Opening the draft note shows "Draft" with "Keep" and "Discard" above its text. After a reload, the draft still shows on its note.
 

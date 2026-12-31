@@ -251,7 +251,7 @@ async function readIntoNotes(fetchFn: ProviderFetch, key: ProviderKey, result: D
   if (!quarantine) return result;
   await wasmReady;
   const source = asText(quarantine.source);
-  const body = JSON.parse(reader_body(key.kind, key.model, source, asText(quarantine.text)));
+  const body = JSON.parse(reader_body(key.kind, key.model, source, asText(quarantine.text), quarantine.asked));
   let answer = "";
   try {
     answer = (await providerTurn(fetchFn, key, body)).text;
