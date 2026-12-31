@@ -421,6 +421,17 @@ fn calendar_range(env: &Env) -> Outcome {
         "/tasks",
         json!({ "title": "Pay rent", "due_on": "2026-11-05" }),
     )?;
+    // Its time on another day leaves it on the day it is due; one on that day
+    // shows it once.
+    for (title, at) in [
+        ("Essay", "2026-11-03T14:00:00Z"),
+        ("Slides", "2026-11-06T14:00:00Z"),
+    ] {
+        ws.create(
+            "/tasks",
+            json!({ "title": title, "due_on": "2026-11-06", "scheduled_at": at }),
+        )?;
+    }
     let week = ws.get("/calendar?from=2026-11-02&to=2026-11-08")?;
     env.expect_unsealed(&week, "calendar_show")?;
     week.same("/to", json!("2026-11-08"))?;
@@ -428,6 +439,9 @@ fn calendar_range(env: &Env) -> Outcome {
     week.same("/days/1/events/0/title", json!("Standup"))?;
     week.same("/days/2/scheduled/0/title", json!("Write report"))?;
     week.same("/days/3/due/0/title", json!("Pay rent"))?;
+    if week.pluck("/days/4/due", "title") != vec![json!("Essay")] {
+        return Err(format!("due: {}", week.at("/days/4/due")));
+    }
     week.same("/days/0/events", json!([]))?;
     if week.at("/days").as_array().map(Vec::len) != Some(7) {
         return Err(format!("days: {}", week.at("/days")));
