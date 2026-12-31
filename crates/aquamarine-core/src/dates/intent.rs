@@ -3650,6 +3650,13 @@ mod tests {
             "sat down with a coffee",
             "I sat with mum at 5pm",
             "finished the report, sent it at 5pm",
+            "Rang the plumber, he comes Friday at 9.",
+            "Tom rang at 6pm about the car.",
+            "plantd bulbs with joan on saturday",
+            "On Saturday we planted bulbs",
+            "Dad and I painted the fence on Saturday",
+            "lunch with joan on saturday was lovely",
+            "Left the house at 7am",
         ];
         let plans = [
             "finish my report at 5pm",
@@ -3668,6 +3675,16 @@ mod tests {
             "forgot milk, buy tomorrow",
             "did sam reply? chase friday",
             "had to cancel dentist, rebook monday 9am",
+            "Ring the plumber Friday at 9",
+            "read chapter 3 by monday",
+            "put bins out tuesday",
+            "finished the draft, she needs it by friday",
+            "check the plumber came friday",
+            "ask Tom what was wrong with the car friday",
+            "review submitted work friday",
+            "standup was moved to monday 10am",
+            "Tom said lunch friday 1pm",
+            "baked beans friday",
         ];
         for text in told {
             assert!(!is_picked(text), "{text}");

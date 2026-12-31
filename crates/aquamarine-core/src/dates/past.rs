@@ -381,7 +381,201 @@ pub(crate) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool 
     };
     let done = tells(verb) || verb == "sat" && was_seated(&words, time);
     let planned = arranges(verb) && (day || time) || SAID.contains(&verb) && day && time;
-    done && !planned && past_days(text, &words, today).is_empty()
+    (done && !planned || happened(text, &words, day, time))
+        && past_days(text, &words, today).is_empty()
+}
+
+/// Past forms, besides those `tells` knows, that no plan starts with and that
+/// never describe a thing, as "finished" does in "finished report".
+const HAPPENED: &[&str] = &[
+    "arrived",
+    "began",
+    "broke",
+    "brought",
+    "came",
+    "chose",
+    "dreamt",
+    "drew",
+    "drove",
+    "dug",
+    "fell",
+    "flew",
+    "forgave",
+    "forgot",
+    "fought",
+    "gave",
+    "grew",
+    "helped",
+    "kept",
+    "knew",
+    "laughed",
+    "overslept",
+    "phoned",
+    "ran",
+    "rang",
+    "sang",
+    "saw",
+    "shook",
+    "slept",
+    "spoke",
+    "stole",
+    "stood",
+    "stopped",
+    "swam",
+    "swept",
+    "taught",
+    "threw",
+    "took",
+    "visited",
+    "went",
+    "woke",
+    "won",
+    "wore",
+    "wrote",
+];
+
+/// Past forms that start what was done, but that can describe a thing after
+/// another word: "review posted letters friday". Left out are those that also
+/// start the name of a thing: "baked beans", "painted ladies".
+const DID: &[&str] = &[
+    "babysat", "danced", "gardened", "hoovered", "hosted", "mowed", "napped", "planted", "popped",
+    "posted", "pruned", "raked", "tidied", "vacuumed", "wandered", "weeded",
+];
+
+/// Words that start what a verb is about, so that the word before them is what
+/// someone did: "left the house", "fixed our gate".
+const WHAT: &[&str] = &[
+    "the", "teh", "a", "an", "my", "our", "his", "her", "their", "him", "them", "me", "us", "it",
+];
+
+/// Whether `word` before `next` is what someone did. A word such as "finished"
+/// or "weed" needs more after it than a name: "finished slides to sam friday".
+fn did(word: &str, next: &str) -> bool {
+    const LONG: &[&str] = &["arrived", "phoned", "planted"];
+    // "Need the car", "shred the papers".
+    const PLAIN: &[&str] = &["bed", "embed", "shed", "shred", "ted", "wed"];
+    // "Brought forward the meeting" arranges it.
+    HAPPENED.contains(&word) && next != "forward"
+        || !arranges(word)
+            && (word.ends_with('d') && LONG.iter().any(|long| near(word, long))
+                || WHAT.contains(&next)
+                    && (matches!(
+                        word,
+                        "left" | "lost" | "made" | "had" | "ate" | "paid" | "sent"
+                    ) || tells(word)
+                        || word.len() > 4
+                            && word.ends_with("ed")
+                            && !word.ends_with("eed")
+                            && !PLAIN.contains(&word)))
+}
+
+/// Whether the first statement of a line tells what happened in a way that
+/// `tells` doesn't read: "rang the plumber", "tom rang at 6pm", "on saturday we
+/// planted bulbs", "lunch with joan was lovely".
+fn happened(text: &str, words: &[(Range<usize>, String)], day: bool, time: bool) -> bool {
+    const DAYS: &[&str] = &[
+        "monday",
+        "mon",
+        "tuesday",
+        "tue",
+        "tues",
+        "wednesday",
+        "wed",
+        "thursday",
+        "thu",
+        "thur",
+        "thurs",
+        "friday",
+        "fri",
+        "saturday",
+        "sunday",
+        "sun",
+    ];
+    // With a day they give a plan as often: "sam said lunch friday".
+    const SAID: &[&str] = &[
+        "asked", "emailed", "messaged", "said", "texted", "told", "wrote",
+    ];
+    // What stands before "was" in a line about something else.
+    const OTHER: &[&str] = &[
+        "as", "because", "how", "if", "since", "than", "that", "what", "when", "where", "whether",
+        "which", "while", "who", "why", "there",
+    ];
+    static DAY: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)^\s*(?:on\s+)?(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*:"));
+    let from = DAY.find(text).map_or(0, |day| day.end());
+    let end = text
+        .char_indices()
+        .find(|(at, c)| {
+            *at >= from
+                && matches!(c, ',' | ';' | '.' | '!' | '?' | '–' | '—' | ':' | '\n')
+                && !text[at + c.len_utf8()..].starts_with(|c: char| c.is_ascii_digit())
+        })
+        .map_or(text.len(), |(at, _)| at);
+    let mut said: Vec<(&Range<usize>, &str)> = words
+        .iter()
+        .filter(|(at, _)| at.end <= end)
+        .map(|(at, word)| (at, word.as_str()))
+        .collect();
+    // "Kept the receipts for sam by friday".
+    static DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"(?i)\b(?:by|due|before|until|till)\s+(?:the\s+|next\s+|this\s+)?(?:(?:mon|tue|wed|thu|fri|sat|sun|tom|tmr|end|eod)|[0-9])",
+        )
+    });
+    // A plan can follow: "joan came up with a plan: dinner friday".
+    if (day || time) && text[end..].starts_with(':')
+        || day && (text.contains(" - ") || DEADLINE.is_match(text))
+        || said.iter().any(|(_, word)| arranges(word)) && (day || time)
+    {
+        return false;
+    }
+    let lead = usize::from(said.first().is_some_and(|(_, word)| *word == "on"));
+    let on_a_day = said.get(lead).is_some_and(|(_, word)| DAYS.contains(word));
+    if on_a_day {
+        said.drain(..=lead);
+    }
+    while said
+        .first()
+        .is_some_and(|(_, word)| LEADS.contains(word) && !matches!(*word, "i" | "we"))
+    {
+        said.remove(0);
+    }
+    let word = |i: usize| said.get(i).map_or("", |(_, word)| *word);
+    let me = matches!(word(0), "i" | "we");
+    let first = (usize::from(me)..said.len())
+        .find(|i| !LEADS.contains(&word(*i)))
+        .unwrap_or(0);
+    // "Rang the plumber", "I left the house".
+    if (did(word(first), word(first + 1)) || DID.contains(&word(first)))
+        && !(SAID.contains(&word(first)) && day)
+    {
+        return true;
+    }
+    if to_do(text) || me {
+        return false;
+    }
+    // "Tom rang", "the plumber came", "Dad and I painted the fence".
+    let capital = |i: usize| {
+        said.get(i)
+            .is_some_and(|(at, _)| text[at.start..].starts_with(char::is_uppercase))
+    };
+    let after = match word(0) {
+        "he" | "she" | "they" | "it" | "someone" | "everyone" => vec![1],
+        "the" | "my" | "our" | "a" | "an" | "his" | "her" | "their" => vec![2, 3],
+        _ if word(1) == "and" => vec![3, 4],
+        _ if capital(0) && capital(1) => vec![1, 2],
+        _ => vec![1],
+    };
+    if after.into_iter().any(|i| {
+        did(word(i), word(i + 1)) && !(SAID.contains(&word(i)) && day) && !arranges(word(i))
+    }) {
+        return true;
+    }
+    // "Lunch with Joan was lovely", not "email what was left".
+    said.iter()
+        .take(8)
+        .position(|(_, word)| matches!(*word, "was" | "were"))
+        .is_some_and(|at| at > 0 && !said[..at].iter().any(|(_, word)| OTHER.contains(word)))
 }
 
 /// Whether "sat" is what someone did ("I sat", "sat through a talk") and
@@ -404,20 +598,35 @@ fn was_seated(words: &[(Range<usize>, String)], time: bool) -> bool {
 /// the like: "forgot milk, buy tomorrow", "had to cancel dentist, rebook
 /// monday 9am". The line is then a plan too. `found` is the line's dates.
 pub(super) fn then_plans(text: &str, today: NaiveDate, found: &[DatePhrase]) -> bool {
-    let Some(second) = text.find([',', ';', '.', '!', '?', '–', '—']) else {
+    const PARTS: [char; 7] = [',', ';', '.', '!', '?', '–', '—'];
+    // "Rang the plumber, he comes friday" says what someone else will do, but
+    // "finished the draft, she needs it by friday" has a deadline.
+    static OTHERS: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^\s*(?:(?:and|but|so)\s+)?(?:he|she|they|it)(?:['’]?(?:s|ll|re|d))?\s")
+    });
+    static DEADLINE: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)\b(?:by|due|before|until|till)\b"));
+    let Some(second) = text.find(PARTS) else {
         return false;
     };
-    found
-        .iter()
-        .any(|phrase| phrase.from > second && phrase.date.is_some_and(|date| date > today))
+    found.iter().any(|phrase| {
+        phrase.from > second && phrase.date.is_some_and(|date| date > today) && {
+            let before = &text[..phrase.from];
+            let part = &before[before.rfind(PARTS).map_or(0, |at| at + 1)..];
+            let part = part.trim_start_matches(|c: char| !c.is_alphanumeric());
+            !OTHERS.is_match(part) || DEADLINE.is_match(&text[phrase.from - part.len()..phrase.to])
+        }
+    })
 }
 
-/// The first word that is not a lead-in such as "I finally".
+/// Lead-ins, such as "I finally".
+const LEADS: &[&str] = &[
+    "i", "we", "ive", "weve", "ve", "have", "just", "finally", "already", "also", "so", "and",
+    "ok", "okay", "yay", "actually", "only",
+];
+
+/// The first word that is not a lead-in.
 fn first_verb(words: &[(Range<usize>, String)]) -> Option<&str> {
-    const LEADS: &[&str] = &[
-        "i", "we", "ive", "weve", "ve", "have", "just", "finally", "already", "also", "so", "and",
-        "ok", "okay", "yay", "actually", "only",
-    ];
     words
         .iter()
         .map(|(_, word)| word.as_str())
