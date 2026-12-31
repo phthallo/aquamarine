@@ -367,11 +367,11 @@ export function DayTray(props: {
   // window's box always has a thread, so it gets a new one.
   const leaveAsk = () => {
     const thread = answerShown() ? boxThread() : undefined;
+    // Closed before it's hidden: an effect below shows a conversation that is still open.
+    if (thread && anchoredAsk()) props.store.ai.close(thread.id);
     hideAnswer();
     setAskMode(false);
-    if (!thread) return;
-    if (anchoredAsk()) props.store.ai.close(thread.id);
-    else props.store.ai.branch();
+    if (thread && !anchoredAsk()) props.store.ai.branch();
   };
   createEffect(() => props.store.ai.cardIn(me, anchoredAsk() ? null : cardShown()));
   onCleanup(() => props.store.ai.cardIn(me, false));
