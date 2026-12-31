@@ -130,6 +130,11 @@ impl Kind {
     }
 }
 
+/// A time as a declaration keeps it. Texts of this form sort by time.
+pub fn stamp(at: chrono::NaiveDateTime) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+}
+
 /// What a person is called, by the reference a field holds.
 pub type Names<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -279,6 +284,15 @@ impl Step {
     /// ones.
     pub fn writes(&self) -> bool {
         !matches!(self, Self::Hide { .. })
+    }
+
+    /// The field that the values go into; `None` where none move.
+    pub fn into(&self) -> Option<&str> {
+        match self {
+            Self::Hide { .. } => None,
+            Self::Convert { to, .. } => Some(&to.0),
+            Self::Return { path, .. } => path.first().map(|field| field.0.as_str()),
+        }
     }
 
     /// Changes `data`, a record's, last saved at `saved`, and answers whether
