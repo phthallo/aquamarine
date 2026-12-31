@@ -285,7 +285,7 @@ describe("project form", () => {
     let refuse = true;
     const { store, server } = await storeWith({}, (server) => (async (url: string, init?: RequestInit) => {
       if (refuse && init?.method === "POST" && new URL(url).pathname.endsWith("/projects")) {
-        return new Response(JSON.stringify({ error: "Keyword has already been taken" }), { status: 422, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ error: "Name is too long" }), { status: 422, headers: { "Content-Type": "application/json" } });
       }
       return server.fetch(url, init);
     }) as typeof server.fetch);
@@ -295,12 +295,8 @@ describe("project form", () => {
     const name = dialog.querySelector<HTMLInputElement>("#project-name")!;
     name.value = "Office";
     name.dispatchEvent(new Event("input", { bubbles: true }));
-    const keyword = dialog.querySelector<HTMLInputElement>("#project-keyword")!;
-    keyword.value = "office";
-    keyword.dispatchEvent(new Event("input", { bubbles: true }));
-    keyword.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
-    await vi.waitFor(() => expect(dialog.querySelector(".form-error")?.textContent).toBe("Another project already uses #office. Pick a different keyword."));
+    await vi.waitFor(() => expect(dialog.querySelector(".form-error")?.textContent).toBe("Name is too long"));
     expect(dialog.isConnected).toBe(true);
     expect(name.value).toBe("Office");
     expect(store.projects.size).toBe(0);

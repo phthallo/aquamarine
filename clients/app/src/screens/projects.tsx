@@ -113,8 +113,9 @@ export function projectTabs(props: { store: Store; nav: Nav; filter: () => TaskF
 const ALL = "all";
 const UNSCHEDULED = "unscheduled";
 
-// Edits one project's name, colour, capture keyword and page, and archives
-// or deletes it; without an id, makes a new one. Resolves with the project's
+// Edits one project's name, other names, colour, capture keyword and page,
+// and archives or deletes it; without an id, makes a new one, which has no
+// fields for the other names and the keyword. Resolves with the project's
 // id once saved, or null.
 export function projectEditor(store: Store, id?: string): Promise<string | null> {
   return openDialog<string | null>((close) => {
@@ -154,9 +155,8 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
     if (!title) return null;
     setError("");
     const word = keyword().trim().toLowerCase();
-    const taken = `Another project already uses #${word}. Pick a different keyword.`;
     if (word && [...props.store.projects.values()].some((p) => p.id !== props.project?.id && p.keyword?.toLowerCase() === word)) {
-      setError(taken);
+      setError(`Another project already uses #${word}. Pick a different keyword.`);
       return null;
     }
     const names = otherNames().map((n) => n.trim().replace(/\s+/g, " ")).filter((n, i, all) => n && ![title, ...all.slice(0, i)].some((m) => m.toLowerCase() === n.toLowerCase()));
@@ -174,7 +174,7 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
     if (!props.project) {
       const refused = await props.store.refusalOf(saved.id);
       if (refused) {
-        setError(word && /keyword.*taken/i.test(refused) ? taken : refused);
+        setError(refused);
         return null;
       }
     }
@@ -207,14 +207,18 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
         <Field id="project-name" label="Name">
           <input type="text" id="project-name" maxlength={NAME_LENGTH} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
         </Field>
-        <TextRows id="project-other-names" label="Other names" itemLabel="Other name" removeLabel="Remove this name" addLabel="Add a name" values={otherNames()} max={MAX_OTHER_NAMES} maxLength={NAME_LENGTH} onChange={setOtherNames} />
+        <Show when={props.project}>
+          <TextRows id="project-other-names" label="Other names" itemLabel="Other name" removeLabel="Remove this name" addLabel="Add a name" values={otherNames()} max={MAX_OTHER_NAMES} maxLength={NAME_LENGTH} onChange={setOtherNames} />
+        </Show>
         <div class="field">
           <span class="label" id="project-color">Colour</span>
           <ColorSwatches colors={PROJECT_COLORS} value={color()} labelledBy="project-color" onChange={setColor} />
         </div>
-        <Field id="project-keyword" label="Keyword" after={<span class="hint">Captured text with #keyword goes to this project.</span>}>
-          <ChipCombobox id="project-keyword" hash options={knownTags(props.store)} value={keyword() ? [keyword()] : []} onChange={(values) => setKeyword(values[0] || "")} />
-        </Field>
+        <Show when={props.project}>
+          <Field id="project-keyword" label="Keyword" after={<span class="hint">Captured text with #keyword goes to this project.</span>}>
+            <ChipCombobox id="project-keyword" hash options={knownTags(props.store)} value={keyword() ? [keyword()] : []} onChange={(values) => setKeyword(values[0] || "")} />
+          </Field>
+        </Show>
         <Show when={error()}><p class="form-error" role="alert">{error()}</p></Show>
         <Field id="project-page_id" label="Note">
           <PageLinkField store={props.store} id="project-page_id" value={pageId()} newTitle={name} onChange={setPageId} onOpen={openPage} />

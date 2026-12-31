@@ -30,7 +30,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **New.** "New project" in the "+" menu, or the palette entry "New project". The dialog is titled "New project".
+- **New.** "New project" in the "+" menu, or the palette entry "New project". The dialog is titled "New project". It has no fields for the other names and the keyword, which are set later with "Edit project".
 - **Edit.** Double-click a project's tab, or choose "Edit project" in its right-click menu or in the ⋯ menu ("<name> actions") at the end of the row while the project is chosen. The dialog is titled "Project". If the project is gone, it reads "This project was deleted."
 - **Archived list.** "Archived projects" in the header's ⋯ menu appears only when some project is archived. It opens a dialog, "Archived projects", which lists each with a "Restore" button, or "Nothing archived.". This is the only place to restore a project; there is no "This project is archived" banner.
 - **Reorder.** Drag a project's tab left or right ([actions and input](../foundations/actions-and-input.md)). Projects under "More" keep their order.
@@ -50,8 +50,8 @@ The dialog has these fields:
 |---|---|---|
 | Name | Text | Up to 80 characters. Required. |
 | Colour | Swatches | gray, blue, teal, green, amber, rose, violet. A new project starts with one that no other active project has, or blue when all are taken. |
-| Other names | A row each, with a remove button | At most 20, each of at most 80 characters. "Add a name" adds a row and is gone at 20. Empty ones, repeats and the project's own name are dropped on save, whatever their case. The keyboard goes to a new row's field, and after a remove to the next row's button or to "Add a name". |
-| Keyword | Tag picker with "#" | One keyword. The hint reads "Captured text with #keyword goes to this project." Saved in lower case. |
+| Other names | A row each, with a remove button | Only for an existing project. At most 20, each of at most 80 characters. "Add a name" adds a row and is gone at 20. Empty ones, repeats and the project's own name are dropped on save, whatever their case. The keyboard goes to a new row's field, and after a remove to the next row's button or to "Add a name". |
+| Keyword | Tag picker with "#" | Only for an existing project. One keyword. The hint reads "Captured text with #keyword goes to this project." Saved in lower case. |
 | Note | Note picker | Links a note; "New" makes a note named after the project when saved. |
 
 For an existing project there are also "Archive" and "Delete" buttons.
@@ -80,7 +80,7 @@ If the server refuses a write, the project returns to the server's version and a
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| New project | A colour that no other active project has, no keyword, no page. | The user can change each field. |
+| New project | A colour that no other active project has, no keyword, no page. | The user can change the name, the colour and the page. |
 | Existing project | The saved values. | Same. |
 | Chosen project | The ⋯ menu with its actions shows at the end of the row. | No effect. |
 | Narrow window | The row stays one line. Tabs that don't fit are under "More", with the same clicks, menu and drops. | No effect. |
