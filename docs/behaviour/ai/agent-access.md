@@ -46,7 +46,8 @@ The card lists the events with their times, all ticked, with "Keep both" and "De
 ## The card
 
 - One card for each agent, however much it asks for. With several requests it says "Codex asks for 4 things" and has a row with a tick for each, none ticked. "Don't allow any" is a no to all of them.
-- With one request it says what the agent could do and what it still can't. Both come from the server. The reason stands under "Claude Code wrote", in quotation marks, as plain text.
+- With one request it says what the agent could do and what it still can't. Both come from the server. The reason stands under "Claude Code wrote", in quotation marks, as plain text. Quotation marks in it show as simple ones.
+- Names of projects and events show without line breaks and without characters that can't be seen or that turn the text around.
 - An answer holds only for what the card showed. If a request or its project's name changed since, it is refused and the card shows it as it is now. Two answers at once: the first stands.
 - "Tomorrow" puts it off. Asking again doesn't bring it back. There is no notification, as for every card.
 - Undo takes the access back, and the request waits again.

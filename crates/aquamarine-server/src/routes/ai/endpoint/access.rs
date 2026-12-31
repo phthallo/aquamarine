@@ -132,7 +132,8 @@ pub(super) async fn request(caller: &Caller, args: &Map<String, Value>) -> Resul
     };
     let deletes = text("level") == "delete";
     let level = Level::parse(&text("level")).unwrap_or(Level::Change);
-    let reason = line(&text("reason"));
+    // The card puts it in quotation marks, which it can't end.
+    let reason = line(&text("reason")).replace(['“', '”', '"'], "'");
     if reason.is_empty() || reason.chars().count() > MAX_REASON {
         return Ok(no(format!(
             "Send `reason`: what you need it for, in at most {MAX_REASON} characters."
@@ -1093,7 +1094,7 @@ async fn named(
             let at = |at: Option<chrono::NaiveDateTime>| at.map(|at| time::json(at, Tz::UTC));
             json!({
                 "id": event.id,
-                "title": event.title,
+                "title": event.title.as_deref().map(agent_access::plain),
                 "starts_at": at(event.starts_at),
                 "ends_at": at(event.ends_at),
                 "all_day": event.all_day,

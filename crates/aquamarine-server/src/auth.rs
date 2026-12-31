@@ -249,7 +249,7 @@ pub(crate) fn new_token_name(raw: &str) -> Result<String, &'static str> {
 }
 
 /// The characters [`token_name`] takes out of a name.
-fn stripped(c: char) -> bool {
+pub(crate) fn stripped(c: char) -> bool {
     c.is_control()
         || matches!(
             c,

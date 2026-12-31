@@ -163,6 +163,17 @@ fn select(rest: &str) -> String {
     )
 }
 
+/// A name as a card shows it, without what would hide or turn around the words beside
+/// it: an agent can have written it.
+pub(crate) fn plain(name: &str) -> String {
+    let shown: String = name.chars().filter(|c| !auth::stripped(*c)).collect();
+    if shown.trim().is_empty() {
+        "Untitled".into()
+    } else {
+        shown
+    }
+}
+
 fn level(text: Option<&str>) -> Level {
     text.and_then(Level::parse).unwrap_or(Level::None)
 }
@@ -184,7 +195,7 @@ impl Row {
     fn project_json(&self) -> Value {
         self.project_id.map_or(
             Value::Null,
-            |id| json!({ "id": id, "name": self.project.as_ref().unwrap_or(&self.said) }),
+            |id| json!({ "id": id, "name": plain(self.project.as_ref().unwrap_or(&self.said)) }),
         )
     }
 
@@ -836,7 +847,8 @@ async fn answer(
     for row in &rows {
         let shown = sent.rows.iter().find(|one| one.id == row.id);
         let as_shown = shown.is_some_and(|one| {
-            one.version == row.version && (row.project.is_none() || one.said == row.project)
+            let named = row.project.as_deref().map(plain);
+            one.version == row.version && (named.is_none() || one.said == named)
         });
         if !row.waiting || row.items.is_some() != deletes {
             return Err(changed("This request no longer waits."));
