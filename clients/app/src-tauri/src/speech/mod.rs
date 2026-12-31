@@ -25,6 +25,7 @@ use tauri::webview::PageLoadEvent;
 use tauri::{
     plugin::TauriPlugin, AppHandle, Manager, RunEvent, Runtime, State, WebviewWindow, WindowEvent,
 };
+use webkit2gtk::WebViewExt;
 use whisper::Whisper;
 
 // The model leaves the memory after this long without use.
@@ -111,6 +112,15 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
         .setup(|app, _| {
             app.manage(Arc::new(Speech::default()));
             Ok(())
+        })
+        .on_webview_ready(|webview| {
+            let (app, label) = (webview.app_handle().clone(), webview.label().to_string());
+            let _ = webview.with_webview(move |platform| {
+                // The window keeps the focus when its page crashes.
+                platform
+                    .inner()
+                    .connect_web_process_terminated(move |_, _| leave(&app, &label));
+            });
         })
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Started {
