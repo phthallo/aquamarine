@@ -16,7 +16,7 @@ export interface ListLine { raw: string; words: string | null }
 export interface ListText { heading: string; source: string; lines: ListLine[] }
 
 const BULLET = /^[-*+][ \t]+(?=\S)/;
-const SOURCE = /^(?:Tasks|Notes|\[.*\]\(#\/collections\/[^\s()/]+\/[^\s()/]+\))$/;
+const SOURCE = /^(?:Tasks|Notes|\[.*\]\(#\/collections\/[\w-]+\/[\w-]+\))$/;
 
 // Characters that would format the words, or, for a "#", "[[" or "%%", tag
 // the note, link it or hide the rest. The server takes a "#" after a "\" as
@@ -66,11 +66,13 @@ export function withLines(block: string, source: string, bullets: string[], unre
 const STARTS_BLOCK = /^ {0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d+[.)]\s|`{3}|~{3}|([-*_])[ \t]*(?:\1[ \t]*){2,}\s*$|<)/;
 
 // `body` with each of its live lists as a callout that holds its heading only
-// and whose type is `name` of its place.
-export function listsAs(body: string, name: (at: number) => string) {
+// and whose type is LIST_MARK with its place, for a renderer. No note can
+// hold that type.
+export const LIST_MARK = `live-list-${Math.random().toString(36).slice(2)}`;
+export function markedLists(body: string) {
   const lines = body.split("\n");
   listBlocks(lines).reverse().forEach(({ from, to, text }, i, all) => {
-    lines.splice(from, to - from, `> [!${name(all.length - 1 - i)}] ${text.split("\n")[0].replace(/^> ?\[![^\]]*\][+-]?/, "").trim()}`);
+    lines.splice(from, to - from, `> [!${LIST_MARK}-${all.length - 1 - i}] ${text.split("\n")[0].replace(/^> ?\[![^\]]*\][+-]?/, "").trim()}`);
   });
   return lines.join("\n");
 }

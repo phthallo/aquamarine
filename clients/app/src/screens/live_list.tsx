@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { createMemo, createSignal, ErrorBoundary, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { FileText, LayoutGrid } from "lucide-solid";
 import type { Store } from "../store";
@@ -8,7 +8,7 @@ import type { Source } from "../views/generic/sources";
 import type { SavedView, ViewItem, ViewSource } from "../views/generic/types";
 import { signalPer } from "../signal_per";
 import { useStore } from "../solid";
-import { attempt, finishTask } from "../notify";
+import { attempt, errorText, finishTask } from "../notify";
 import { fmtDate } from "../format";
 import { isClosed } from "../task_status";
 import { openBlockers } from "../views/task_meta";
@@ -53,20 +53,27 @@ export function useList(host: ListHost, source: ViewSource, read: (from: Source)
   return { source: drawn, lines };
 }
 
+// The items in the order of the rows: tasks by day, as their source has them,
+// notes by their last edit and records by title.
+export function rowsOf(host: ListHost, kind: ViewSource["kind"], source: Source, lines: ReadLines): ViewItem[] {
+  if (lines.unread.length) return [];
+  const all = source.items();
+  if (kind === "tasks") return all;
+  if (kind === "records") return [...all].sort((a, b) => a.title.localeCompare(b.title));
+  const own = host.store.serverId(host.pageId() ?? "");
+  const edited = (item: ViewItem) => String(item.values.edited ?? "");
+  return all.filter((item) => item.id !== own).sort((a, b) => edited(b).localeCompare(edited(a)));
+}
+
+export const unreadText = (l: UnreadLine) => (l.gone ? `${l.gone} was deleted` : l.words.startsWith("Tag: ") ? `Nothing has the tag ${l.words.slice(5)}` : `“${l.words}” is not a filter`);
+export const missingText = (name: string) => `Turn on the extension that keeps ${name} to see this list.`;
+
 // The rows of a filter, with what to say in their place.
 export function ListRows(props: { host: ListHost; kind: ViewSource["kind"]; source: Source; lines: ReadLines; leave?: (() => void) | undefined }) {
   const store = useStore(props.host.store);
   let root!: HTMLDivElement;
   const [limit, setLimit] = signalPer(() => props.lines, ROWS);
-  const items = createMemo((): ViewItem[] => {
-    if (props.lines.unread.length) return [];
-    const all = props.source.items();
-    if (props.kind === "tasks") return all;
-    if (props.kind === "records") return [...all].sort((a, b) => a.title.localeCompare(b.title));
-    const own = store().serverId(props.host.pageId() ?? "");
-    const edited = (item: ViewItem) => String(item.values.edited ?? "");
-    return all.filter((item) => item.id !== own).sort((a, b) => edited(b).localeCompare(edited(a)));
-  });
+  const items = createMemo(() => rowsOf(props.host, props.kind, props.source, props.lines));
 
   // A task just ticked keeps its place, struck through, for SETTLE_MS.
   const [held, setHeld] = createSignal(new Map<string, number>());
@@ -115,14 +122,13 @@ export function ListRows(props: { host: ListHost; kind: ViewSource["kind"]; sour
   const open = (item: ViewItem) => props.source.open(item);
 
   const Line = (p: { children: JSX.Element }) => <div class="empty empty-line" role="status">{p.children}</div>;
-  const unreadLine = (l: UnreadLine) => (l.gone ? `${l.gone} was deleted` : l.words.startsWith("Tag: ") ? `Nothing has the tag ${l.words.slice(5)}` : `“${l.words}” is not a filter`);
   return (
     <div ref={(el) => { root = el; el.addEventListener("click", (e) => { byKey = e.detail === 0; }, true); }} class="live-rows">
       <Show when={store().syncedAt || store().tasks.size || store().pages.size}>
-        <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={`Turn on the extension that keeps ${props.source.missing()} to see this list.`} />}>
+        <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={missingText(props.source.missing()!)} />}>
         <Show when={!props.source.failed?.error()} fallback={<LoadState error={props.source.failed!.error()} retry={props.source.failed!.retry} />}>
         <Show when={!props.source.loading() || items().length} fallback={<LoadState retry={() => {}} />}>
-        <Show when={!props.lines.unread.length} fallback={<Line>{unreadLine(props.lines.unread[0])}</Line>}>
+        <Show when={!props.lines.unread.length} fallback={<Line>{unreadText(props.lines.unread[0])}</Line>}>
         <Show when={items().length || tasks().length} fallback={<NothingMatches />}>
           <Show when={props.kind === "tasks"} fallback={
             <div role="list">
@@ -223,5 +229,9 @@ export function LiveList(props: ListProps) {
 // Draws the list of `text` into `el`, in place of what is there.
 export function drawList(el: HTMLElement, host: ListHost, list: { text: Accessor<string>; leave?: () => void; set?: (text: string) => void }) {
   el.replaceChildren();
-  return render(() => <LiveList host={host} text={list.text()} leave={list.leave} set={list.set} />, el);
+  return render(() => (
+    <ErrorBoundary fallback={(e, again) => <LoadState error={errorText(e)} retry={again} />}>
+      <LiveList host={host} text={list.text()} leave={list.leave} set={list.set} />
+    </ErrorBoundary>
+  ), el);
 }
