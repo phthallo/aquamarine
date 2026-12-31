@@ -27,7 +27,7 @@ A client sends `{"url": "https://example.com/tides", "as": "metadata"}`. The ser
 | `json` | `data`: the document | a JSON page |
 | `save` | What `metadata` answers, with `doi`, `schema_type`, `schema` and `markdown` | HTML or a text page |
 
-- **`save`** is what the app needs to save a link, in one read. `schema` is the JSON-LD item the page is about: its recipe, else its article or post, else the first item that does not describe the page, its site or its publisher. It is without `articleBody`. `schema_type` is that item's type and `doi` the page's DOI from its citation tags. `markdown` is the article as a [clip](#save-page) writes it, and is empty when the page has no text a reader sees, or says only that it wants JavaScript, a sign-in or proof that one isn't a robot. A text page has only `markdown`. Only `markdown` is safe to put into a note as it is; every other string is the page's own words and must be escaped first. The AI's `web_fetch` and an extension's `web.read` don't offer it. With `"picture": true` it also answers `picture`: the page's `image` as a `data:` URL of a JPEG at most 400 pixels wide or high, drawn again by the server, which keeps no copy. The picture's address goes through the same checks as the page's, on every redirect. `picture` is null, and the rest is answered, when the picture has a refused address, is over 5 MB or 16 million pixels, takes over 5 seconds, or is not a PNG, JPEG or WebP.
+- **`save`** is what the app needs to save a link, in one read. `schema` is the JSON-LD item the page is about: its recipe, else its article or post, else the first item that does not describe the page, its site or its publisher. It is without `articleBody`. `schema_type` is that item's type and `doi` the page's DOI from its citation tags. `markdown` is the article as a [clip](#save-page) writes it, and is empty when the page has no text a reader sees. A text page has only `markdown`. Only `markdown` is safe to put into a note as it is; every other string is the page's own words and must be escaped first. The AI's `web_fetch` and an extension's `web.read` don't offer it. With `"picture": true` it also answers `picture`: the page's `image` as a `data:` URL of a JPEG at most 400 pixels wide or high, drawn again by the server, which keeps no copy. The picture's address goes through the same checks as the page's, on every redirect. `picture` is null, and the rest is answered, when the picture has a refused address, is over 5 MB or 16 million pixels, takes over 5 seconds, or is not a PNG, JPEG or WebP.
 - **Article text** is what a reader sees in the page's first `<article>`, else its first `<main>`, else its `<body>` without the site header. Navigation, asides, footers, forms, buttons, dialogs and SVG are left out, and so is anything hidden: `hidden`, `aria-hidden="true"`, a style that does not display it or puts it off screen, comments, scripts and styles. Each block of text is a paragraph, separated by a blank line. Text over 200,000 characters is cut, ending with "[The page is longer. This is the first part.]".
 - **Title** prefers `og:title`, then `twitter:title`, then `<title>`. `excerpt` is the page's description, else its first paragraph cut to 300 characters.
 - **Addresses** in `image` and `canonical` are made absolute against the page and kept only when they are http or https.
@@ -44,10 +44,10 @@ The pages of some sites say nothing without scripts. For these the server asks t
 | A video on `youtube.com` or `youtu.be` | `www.youtube.com/oembed` | title and channel | the AI |
 | A document on `docs.google.com` that anyone with the link can read | its own `/export?format=txt` | its text | the AI |
 
-- **What the site learns:** that the server asks for this post, video or document. What else the link held, such as `?s=20`, `/photo/1` or a tracking part, is not sent. The site sees the server's address, not the member's.
+- **What the site learns:** that the server asks for this post, video or document. What else the link held, such as `?s=20`, `/photo/1` or a tracking part, is not sent there. When the page itself is read, the link is requested as it was written. The site sees the server's address, not the member's.
 - **Every reader** means the AI, Saved, "Save page" without the browser's copy of the page, and the cards for links. A saved post is titled "<author> on X" and its note has the author, the date and the text. For a video, Saved and the cards read the page itself, whose tags hold the picture and the length.
 - **What is missing** is told to the AI: the rest of a thread, replies, a quoted post's words, the end of a long post, and what a picture or a video shows.
-- The same checks hold as for a page, on redirects too: https, no private address, 10 seconds, 1 MB. A short link that leads to a post on X is read as that post.
+- The same checks hold as for a page, on redirects too: https, no private address, 1 MB, and 10 seconds for each address asked, or 5 where the page itself is read after a failure. A short link that leads to a post on X is read as that post.
 - When X gives nothing, the reading is refused with the reason: "The page answered an error (404). X has no such post: it was deleted, or its address is wrong.", and in the same way for a post that isn't public (401, 403) and for too many requests (429). An answer that isn't one says "X gave no text of this post.". For the other sites the page itself is read then.
 - Mastodon's embed address gives a frame without the post's text, so it isn't asked. Neither is Reddit's.
 
@@ -66,13 +66,13 @@ Each is a 422 with the sentence as `error`, unless noted.
 | An error status | "The page answered an error (404)." |
 | Not a text type | "This is not a text page." |
 | A PDF | "This is a PDF, and only web pages and text files can be read." |
-| `web_fetch` of a page whose only text asks for JavaScript | "The page shows its text only to a browser that runs JavaScript, so it can't be read here." |
-| `web_fetch` of a page whose only text asks for a sign-in | "The page asks for a sign-in, so it can't be read here." |
-| `web_fetch` of a page whose only text asks to prove that one isn't a robot | "The page asks to prove that a person opens it, so it can't be read here." |
+| `web_fetch` of a page that has only a title, and asks a browser without scripts for JavaScript | "The page shows no text without a browser that runs JavaScript, so it can't be read here." In the same way, "a sign-in" or "proof that a person opens it". |
 | `web_fetch` of a page with no text | "The page has no text." |
 | `json` on a page that does not parse | "This page is not JSON." |
 | `metadata` or `jsonld` on a page that is not HTML | "This is not an HTML page." |
 | More than 30 pages in 10 minutes for the workspace, counted across read and clip | 429, "Too many pages read. Try again in a few minutes." |
+
+A page with little text that mentions JavaScript, a sign-in or a robot check is not refused, as it can be a short page about that. `web_fetch` gives its text, and the AI is told "The page has little text and mentions a sign-in, so the rest of it may be missing here." Little is at most 10 lines, with under 250 characters in long lines that don't mention it. Saved, the cards and "Save page" keep the text of such a page like any other.
 
 The fetch takes at most 10 seconds and reads at most 1 MB, redirects included ([`web_fetch`](../workflows.md)). `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not open private addresses here.
 
