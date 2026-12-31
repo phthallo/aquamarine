@@ -695,8 +695,8 @@ describe("page", () => {
     server.state.pages = [theirs];
     server.change("Page", theirs);
     await store.sync();
-    // The unsaved text stays as typed.
-    expect(source(el).state.doc.toString()).toBe(typed);
+    // What is typed stays, with the lines from elsewhere put in or not yet.
+    expect(source(el).state.doc.toString()).toContain(typed.trimEnd());
 
     screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
     await vi.waitFor(() => expect(saveState(el)).toBe("Saved"));

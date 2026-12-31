@@ -18,6 +18,7 @@ import { pulses } from "./pulse";
 import { DESCRIBE_EVENT, type Described } from "./marks";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { keptPosition } from "./kept_position";
+import { roomKept } from "./take_rich";
 import { fillPill } from "../ui/record_card";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
@@ -894,6 +895,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
       ...(options.plugins ?? []),
       urlLabels(options.exists),
       describedBlocks(),
+      roomKept(),
       dateWords(),
       footnotes(),
       columnWidths(),

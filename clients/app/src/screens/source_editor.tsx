@@ -2,7 +2,7 @@ import { createEffect, on, onCleanup, onMount } from "solid-js";
 import { EditorView, type EditorView as SourceView } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
-import { createSource, keepSource, syncSource } from "../editor/source";
+import { changesParagraph, createSource, keepSource, syncSource } from "../editor/source";
 import { refreshSourceSuggestions, sourceSuggestions } from "../editor/suggest_source";
 import { watchPastes, type PasteHost } from "../editor/paste";
 import { pasteOffersExtension } from "../editor/paste_source";
@@ -13,12 +13,12 @@ import type { NoteEdit } from "../attachments";
 import { referenceMarkdown } from "../references";
 import { MENTION, referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { noteLinkMarkdown } from "../note_links";
-import { firstLine, type AttachmentSource, type KeptEditors } from "./page_editor_common";
+import { firstLine, type AttachmentSource, type KeptEditors, type TakesText } from "./page_editor_common";
 import { sourceTextBefore, sourceTriggerHint } from "../editor/source_trigger";
 import { COARSE, useMedia } from "../ui/responsive";
 
 // Source mode: the whole body, frontmatter included, as Markdown text.
-export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
+export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors; takeRef?: ((takes: TakesText | null) => void) | undefined }) {
   let host!: HTMLDivElement;
   let view: SourceView | undefined;
   // Auto makes no records from lines that a replacement changed.
@@ -174,6 +174,17 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
         EditorView.inputHandler.of((v, from, to, text) => text === MENTION && from !== to
           && picker.askOn({ text: v.state.sliceDoc(from, to), coords: () => v.coordsAtPos(from), context: v.dom }))]
     });
+    let pressed = false;
+    const press = () => { pressed = true; };
+    const letGo = () => { pressed = false; };
+    view.contentDOM.addEventListener("pointerdown", press);
+    for (const type of ["pointerup", "pointercancel", "dragend", "drop"]) window.addEventListener(type, letGo, true);
+    onCleanup(() => { for (const type of ["pointerup", "pointercancel", "dragend", "drop"]) window.removeEventListener(type, letGo, true); });
+    props.takeRef?.({
+      ready: () => !view || !(view.composing || pressed),
+      touches: (body) => !!view?.hasFocus && changesParagraph(view.state, body.replace(/\r\n?/g, "\n"))
+    });
+    onCleanup(() => props.takeRef?.(null));
     // Text changed since the kept state was stored.
     suggestions.outside(() => syncSource(view!, props.body));
     view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });

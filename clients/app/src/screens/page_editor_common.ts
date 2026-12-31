@@ -28,3 +28,13 @@ export interface AttachmentSource {
   watch(fn: () => void): () => void;
   lookup: AttachmentLookup;
 }
+
+// Asked before text from outside the editor goes in as its new `body`.
+export interface TakesText {
+  // Whether it can go in now: not while an input method is open or something
+  // is dragged or selected with the pointer, and first when typing pauses.
+  ready(body: string): boolean;
+  // Whether it changes the paragraph that the member's caret is in, where
+  // `line` of the text becomes another one.
+  touches(body: string, line: string): boolean;
+}

@@ -79,7 +79,7 @@ The first change to the text or the title makes the editor dirty. The save state
 - Typing in the title or the text does not move the tree row or change other tabs until the save.
 - A note in another tab or pane that shows the same page updates after the save.
 - Properties are edited in the same body. A change to a property field is a change to the text and is saved with it.
-- While the user is typing, a body that arrives from the server for this note is not applied to the editor, and the text typed here stays ([records and sync](../foundations/records-and-sync.md)). A title renamed elsewhere does show, unless the title field has an unsaved edit of its own.
+- While the user is typing, lines that arrive changed from the server for this note are put in beside the text typed here, at the next pause in typing or after 2 s, and not while an input method is open. When both changed the same line, the text typed here stays, and the save settles it ([records and sync](../foundations/records-and-sync.md)). A title renamed elsewhere does show, unless the title field has an unsaved edit of its own.
 - Typing `[[` opens a list of note titles and typing a reference prefix opens the matching record list ([links and backlinks](links-and-backlinks.md), [references and mentions](references-and-mentions.md)). Escape closes a list and leaves the typed text.
 - Ending the title edit (leaving the field, or Enter) saves the title, then rewrites `[[Old title]]` to `[[New title]]` in the notes that linked to the old one, as the tree rename does ([rename a page](rename-a-page.md)). The links are not rewritten on each autosave, so a half-typed title never breaks them. A cleared title is saved as "Untitled" and rewrites nothing. In the open note's own text the links change in the editor and are saved with it.
 
@@ -123,7 +123,7 @@ The first change to the text or the title makes the editor dirty. The save state
 | Server unreachable | No effect. | The save works on this device, the state reads "Saved", and the write waits in the outbox. |
 | Signed out | The editor is gone. | A queued save is kept on this device and sent when the same person signs in to the same workspace again. |
 | Key unavailable | Edit and source mode are not offered. | A save the server refuses reverts the page and shows an error note. A missing key on this device is caught before the save: the text stays in the editor with an "Open settings" link. |
-| Changed elsewhere | The editor shows the new text and title. The cursor or selection stays beside the same words, or goes to the nearest text that is left. | The text typed here stays and is merged with the other device's on save. When both changed the same text, the text typed here wins and the other device's body is kept as a conflict copy ([conflict copies](conflict-copies.md)). |
+| Changed elsewhere | The editor shows the new text and title. The cursor or selection stays beside the same words, or goes to the nearest text that is left. Undo takes back what was typed here, never what came from elsewhere. | The text typed here stays and is merged with the other device's, line by line at once and otherwise on save. When both changed the same text, the text typed here wins and the other device's body is kept as a conflict copy ([conflict copies](conflict-copies.md)). |
 | Deleted elsewhere | The editor shows "This page was deleted." | The typed text is lost. Not confirmed whether the save is attempted. |
 | Input changes | No effect. | No effect. |
 

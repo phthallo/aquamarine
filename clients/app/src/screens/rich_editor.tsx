@@ -5,6 +5,8 @@ import type { EditorState } from "prosemirror-state";
 import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, insertBlock, markRange, reopenState, replaceState, runFormat, setLink, STEPS, type DrawList, type Format, type TableAction } from "../editor/rich";
+import { dispatchStill, takeMarkdown, touchesSelection, type Taken } from "../editor/take_rich";
+import { plain } from "../editor/marks";
 import { markPulse } from "../editor/pulse";
 import { watchPastes, type PasteHost } from "../editor/paste";
 import { pasteOffersPlugin } from "../editor/paste_rich";
@@ -19,7 +21,7 @@ import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { afterFrontmatter, splitFrontmatter } from "../markdown";
 import { render } from "../markdown_render";
 import type { NoteEdit } from "../attachments";
-import { firstLine, type AttachmentSource, type KeptEditors, type Open } from "./page_editor_common";
+import { firstLine, type AttachmentSource, type KeptEditors, type Open, type TakesText } from "./page_editor_common";
 import { NodeSelection, Plugin, Selection, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
 import { closeHistory } from "prosemirror-history";
@@ -107,6 +109,11 @@ function linkTriggers(source: ReferenceSource, open: (v: RichView) => void): Ins
   }));
 }
 
+// Text from outside goes in once typing pauses for this long, or after this wait.
+const PAUSE_MS = 300;
+const PAUSE_WAIT_MS = 2000;
+const REFUSED_MS = 5000;
+
 function scrollParent(el: HTMLElement): HTMLElement | null {
   for (let at = el.parentElement; at; at = at.parentElement) {
     if (/auto|scroll/.test(getComputedStyle(at).overflowY) && at.scrollHeight > at.clientHeight) return at;
@@ -116,7 +123,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; liveList?: DrawList; listComposer?: DrawComposer; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; liveList?: DrawList; listComposer?: DrawComposer; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors; takeRef?: ((takes: TakesText | null) => void) | undefined }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -295,6 +302,50 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     view.dispatch(markPulse(tr.insertText(" ", tr.mapping.map(to))).scrollIntoView());
     view.focus();
   });
+
+  // The change that text from outside would make, kept for when it goes in.
+  let tried: { doc: EditorState["doc"]; rest: string; taken: Taken | null } | null = null;
+  const taking = (next: string) => {
+    const { doc } = view!.state;
+    if (tried?.doc !== doc || tried.rest !== next) tried = { doc, rest: next, taken: takeMarkdown(view!.state, next) };
+    return tried.taken;
+  };
+  // Set while text from outside goes in, which the member didn't type.
+  let outside = false;
+  let pressed = false;
+  // When the member last typed, and when something first waited for a pause.
+  let typedAt = 0;
+  let waitedAt = 0;
+  // Since when text waits that can't go in as a change of some blocks.
+  let refusedAt = 0;
+  const takes: TakesText = {
+    ready(body) {
+      if (!view) return true;
+      if (view.composing || view.dragging || pressed) return false;
+      const now = performance.now();
+      if (now - typedAt < PAUSE_MS) {
+        waitedAt ||= now;
+        if (now - waitedAt < PAUSE_WAIT_MS) return false;
+      }
+      waitedAt = 0;
+      const next = splitFrontmatter(body)[1];
+      if (next === rest || !view.hasFocus() || !view.state.doc.textContent || !next.trim() || taking(next)) { refusedAt = 0; return true; }
+      // Then the editor starts again with it, which drops the undo list.
+      refusedAt ||= now;
+      return now - refusedAt > REFUSED_MS;
+    },
+    touches(body, line) {
+      const next = splitFrontmatter(body)[1];
+      if (!view?.hasFocus() || next === rest) return false;
+      // Reading the whole note is slow in a long one, so not for a line whose
+      // words are not where the caret is.
+      const here = new Set(view.state.selection.$from.parent.textContent.split(/[^\p{L}\p{N}]+/u));
+      const words = plain(line).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+      if (words.length && words.filter((word) => here.has(word)).length * 3 < words.length) return false;
+      const taken = taking(next);
+      return !taken || touchesSelection(view.state, taken);
+    }
+  };
 
   // The text of the block up to the cursor, outside code and links.
   function typed(v: RichView) {
@@ -701,6 +752,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onDraftDiscard: (hash) => props.onDraftDiscard?.(hash),
       liveList: props.liveList,
       onChange(doc) {
+        if (outside) return;
+        typedAt = performance.now();
         rest = afterFrontmatter(front, toMarkdown(doc, parsed));
         props.onBody(front + rest);
       },
@@ -760,6 +813,13 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       document.removeEventListener("keyup", up, true);
       window.removeEventListener("blur", up);
     });
+    const press = () => { pressed = true; };
+    const letGo = () => { pressed = false; };
+    view.dom.addEventListener("pointerdown", press);
+    for (const type of ["pointerup", "pointercancel", "dragend", "drop"]) window.addEventListener(type, letGo, true);
+    onCleanup(() => { for (const type of ["pointerup", "pointercancel", "dragend", "drop"]) window.removeEventListener(type, letGo, true); });
+    props.takeRef?.(takes);
+    onCleanup(() => props.takeRef?.(null));
     const stopEditing = props.attachments?.editing(noteEdit);
     if (stopEditing) onCleanup(stopEditing);
     props.ref?.((start) => {
@@ -777,6 +837,13 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     front = f;
     if (r === rest || !view) return;
     rest = r;
+    const taken = view.composing ? null : taking(r);
+    if (taken) {
+      parsed = taken.parsed;
+      outside = true;
+      try { suggestions.outside(() => dispatchStill(view!, taken, props.scroller?.() ?? scrollParent(view!.dom))); } finally { outside = false; }
+      return;
+    }
     parsed = fromMarkdown(r);
     const { doc } = parsed;
     suggestions.outside(() => view!.updateState(replaceState(view!.state, doc, options)));
