@@ -8,7 +8,8 @@ import { isLocal, type Store } from "./store";
 import type { CalendarEvent, MomentCard, Task } from "./types";
 import { keysFor } from "./collection_keys";
 import { hostFor } from "./extensions/hosts";
-import { asMoment, change, todayOf } from "./needs";
+import type { Change } from "./asks_here";
+import { asMoment, todayOf } from "./needs_keys";
 import { nextTask } from "./next_task";
 import { parseRule, seriesStart, shiftDay } from "./recurrence";
 import { isClosed } from "./task_status";
@@ -121,7 +122,7 @@ async function sad(store: Store, names: string[]) {
 
 // False while it is too early: with what is known so far a place would go to
 // something of less use, or to something that is planned.
-export async function lookHere(store: Store): Promise<boolean> {
+export async function lookHere(store: Store, change: Change): Promise<boolean> {
   const running = hostFor(store)?.running;
   const starting = Object.keys(READ).some((id) => turnedOn(store, id) && !running?.has(id));
   if (!store.syncedAt || (starting && Date.now() - began < STARTS_MS)) return false;

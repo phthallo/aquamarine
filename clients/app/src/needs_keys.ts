@@ -1,8 +1,8 @@
 // What the cards in Needs you go by. Apart from `needs.ts`, which imports
-// `task_agents.ts`, as that needs the keys too.
+// `task_agents.ts` and loads `asks_here.ts`, as those need it too.
 import type { Store } from "./store";
-import type { ChannelNeed } from "./needs";
-import type { AiAction, FollowUp, StuckTask } from "./types";
+import type { ChannelNeed, RemoteQuestion } from "./needs";
+import type { AiAction, FollowUp, MomentCard, StuckTask } from "./types";
 import { shiftDay } from "./recurrence";
 import { dayOf } from "./zone";
 import { askKey } from "./ask_later";
@@ -49,6 +49,12 @@ function snoozeKey(key: string) {
 export function todayOf(store: Store) {
   return store.today?.date || dayOf(new Date(), store.timezone);
 }
+
+// Personal asks about the member by itself. A tracker asks as its member set it to.
+export const asksItself = (o: { extensionId: string }) => o.extensionId === "personal";
+
+export const asMoment = (id: string, at: string, moment: MomentCard): RemoteQuestion =>
+  ({ id, at, workflow_name: "Aquamarine", question: { text: moment.title, options: [] }, conversation_id: "", moment });
 
 // Whether the card has not been put off to a later day.
 export const awake = (store: Store, key: string) => !((store.snoozed[snoozeKey(key)] ?? "") > todayOf(store));
