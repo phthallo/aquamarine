@@ -89,6 +89,12 @@ export function filterActive(filter: unknown) {
   return filterCount(filter) > 0;
 }
 
+// A project's own list, narrowed by nothing else: empty, it has no open tasks.
+export function onlyProject(filter: unknown) {
+  const f = normalizeFilter(filter);
+  return !!f.project_id && !filterActive({ ...f, project_id: "" });
+}
+
 // When a filter is read: `now` in ms, the workspace's zone and the member's
 // week start.
 export interface FilterClock { now?: number; tz?: string | undefined; weekStart?: string }
