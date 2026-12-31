@@ -117,6 +117,9 @@ pub(crate) struct Stored {
     /// address may be one only that device reaches, such as localhost.
     pub(crate) local: bool,
     created_at: NaiveDateTime,
+    /// The connection of its last streamed request, for the next step of the
+    /// run that loaded it.
+    kept: outbound::Kept,
 }
 
 impl Stored {
@@ -131,6 +134,7 @@ impl Stored {
             selected: row.try_get("selected")?,
             local: row.try_get("local")?,
             created_at: row.try_get("created_at")?,
+            kept: outbound::Kept::default(),
         })
     }
 
@@ -427,6 +431,7 @@ async fn create(
         selected: false,
         local: false,
         created_at: now,
+        kept: outbound::Kept::default(),
     };
     provider.assign(&params)?;
     let mut tx = state.pool.begin().await?;
@@ -639,15 +644,30 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// The time after which `runs::show` fails a run that is still going.
 const STREAM_LIMIT: Duration = Duration::from_secs(15 * 60);
 
+/// The agent for one request to `url`. Only streamed ones, the steps of a run,
+/// use the connection in `kept`. The provider can close that one just as the
+/// request arrives, so pass it only where a lost request is sent again.
+///
 /// A streamed reply can run to `agent::MAX_TOKENS`, so it fails when the
 /// provider sends nothing for a while, not after a fixed time. Each read
 /// may wait as long as the first; `stream::read` holds later ones shorter.
-fn config_for(body: &Value) -> ureq::config::Config {
-    if body.get("stream") == Some(&Value::Bool(true)) {
-        stream_http_config(stream::FIRST_PIECE, STREAM_LIMIT, OPEN_TIMEOUT)
-    } else {
-        http_config(TIMEOUT, OPEN_TIMEOUT)
+fn agent_for(
+    kept: Option<&outbound::Kept>,
+    url: &str,
+    streams: bool,
+) -> Result<ureq::Agent, String> {
+    if !streams {
+        return outbound::agent(url, http_config(TIMEOUT, OPEN_TIMEOUT));
     }
+    let config = stream_http_config(stream::FIRST_PIECE, STREAM_LIMIT, OPEN_TIMEOUT);
+    match kept {
+        Some(kept) => kept.agent(url, config),
+        None => outbound::agent(url, config),
+    }
+}
+
+fn streams(body: &Value) -> bool {
+    body.get("stream") == Some(&Value::Bool(true))
 }
 
 /// The reply text, or an `Ai::ProviderError` message.
@@ -743,11 +763,11 @@ pub(super) fn anthropic_messages_streamed(
 ) -> Result<Value, Failed> {
     let name = provider.name();
     let url = format!("{}/v1/messages", provider.endpoint());
-    let config = config_for(body);
+    let streams = streams(body);
     let body = body.to_string();
     let mut attempt = 0;
     let reply = loop {
-        let agent = outbound::agent(&url, config.clone())?;
+        let agent = agent_for(Some(&provider.kept), &url, streams)?;
         let mut request = agent
             .post(&url)
             .header("Content-Type", "application/json")
@@ -852,7 +872,7 @@ pub(super) fn openai_chat_streamed(
 ) -> Result<Value, Failed> {
     let name = provider.name();
     let url = format!("{}/chat/completions", provider.endpoint());
-    let agent = outbound::agent(&url, config_for(body))?;
+    let agent = agent_for(None, &url, streams(body))?;
     let body = body.to_string();
     let mut request = agent.post(&url).header("Content-Type", "application/json");
     if let Some(key) = provider.api_key.as_deref().filter(|k| !params::blank(k)) {
@@ -887,6 +907,7 @@ mod tests {
             selected: true,
             local: false,
             created_at: NaiveDateTime::default(),
+            kept: outbound::Kept::default(),
         }
     }
 
