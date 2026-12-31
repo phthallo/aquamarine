@@ -6,7 +6,7 @@
 // one-time public key's SPKI bytes), then AES-GCM. Signatures are ECDSA
 // P-256 SHA-256 in DER.
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
+use aes_gcm::Aes256Gcm;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use hkdf::Hkdf;
@@ -49,7 +49,7 @@ pub fn encrypt(key: &[u8], plaintext: &[u8], aad: &str) -> Result<String> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| "a key must be 32 bytes")?;
     let iv = random::<IV_BYTES>();
     let body = cipher
-        .encrypt(Nonce::from_slice(iv.as_ref()), Payload { msg: plaintext, aad: aad.as_bytes() })
+        .encrypt((&*iv).into(), Payload { msg: plaintext, aad: aad.as_bytes() })
         .map_err(|_| "could not encrypt")?;
     Ok(format!("v1.{}.{}", encode(iv.as_ref()), encode(&body)))
 }
@@ -67,7 +67,7 @@ pub fn decrypt(key: &[u8], value: &str, aad: &str) -> Result<Zeroizing<Vec<u8>>>
     }
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| "a key must be 32 bytes")?;
     cipher
-        .decrypt(Nonce::from_slice(&iv), Payload { msg: &body, aad: aad.as_bytes() })
+        .decrypt(iv.as_slice().try_into().map_err(|_| "malformed ciphertext")?, Payload { msg: &body, aad: aad.as_bytes() })
         .map(Zeroizing::new)
         .map_err(|_| "could not decrypt".into())
 }

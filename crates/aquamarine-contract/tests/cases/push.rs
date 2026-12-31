@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aes_gcm::aead::Aead;
-use aes_gcm::{Aes128Gcm, KeyInit, Nonce};
+use aes_gcm::{Aes128Gcm, KeyInit};
 use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -172,7 +172,13 @@ impl Device {
         let nonce = expand(salt, &input, b"Content-Encoding: nonce\0", 12)?;
         let mut clear = Aes128Gcm::new_from_slice(&key)
             .map_err(|e| e.to_string())?
-            .decrypt(Nonce::from_slice(&nonce), sealed)
+            .decrypt(
+                nonce
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "a nonce is 12 bytes")?,
+                sealed,
+            )
             .map_err(|_| "the push does not open with the device's keys")?;
         if clear.pop() != Some(2) {
             return Err("the last record has no delimiter".into());

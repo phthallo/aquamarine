@@ -5,8 +5,8 @@
 // its P-256 public key: ECDH with a one-time key, HKDF-SHA256 (salt: the
 // one-time public key's SPKI bytes), then AES-GCM. Signatures are ECDSA
 // P-256 SHA-256 in DER.
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hkdf::Hkdf;
@@ -54,7 +54,7 @@ pub fn encrypt(key: &[u8], plaintext: &[u8], aad: &str) -> Result<String> {
         aad: aad.as_bytes(),
     };
     let body = cipher(key)?
-        .encrypt(Nonce::from_slice(iv.as_ref()), payload)
+        .encrypt((&*iv).into(), payload)
         .map_err(|_| Error::Encrypt)?;
     Ok(format!(
         "{VERSION}.{}.{}",
@@ -85,7 +85,10 @@ pub fn decrypt(key: &[u8], value: &str, aad: &str) -> Result<Zeroizing<Vec<u8>>>
         aad: aad.as_bytes(),
     };
     cipher(key)?
-        .decrypt(Nonce::from_slice(&iv), payload)
+        .decrypt(
+            iv.as_slice().try_into().map_err(|_| Error::Malformed)?,
+            payload,
+        )
         .map(Zeroizing::new)
         .map_err(|_| Error::Decrypt)
 }

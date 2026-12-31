@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use aes_gcm::aead::Aead;
-use aes_gcm::{Aes128Gcm, KeyInit, Nonce};
+use aes_gcm::{Aes128Gcm, KeyInit};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hkdf::Hkdf;
@@ -190,7 +190,7 @@ fn encrypt(
     let padded = [plaintext, &[2]].concat();
     let sealed = Aes128Gcm::new_from_slice(&key)
         .ok()?
-        .encrypt(Nonce::from_slice(&nonce), padded.as_slice())
+        .encrypt((&nonce).into(), padded.as_slice())
         .ok()?;
     let mut body = salt.to_vec();
     body.extend(RECORD_SIZE.to_be_bytes());
