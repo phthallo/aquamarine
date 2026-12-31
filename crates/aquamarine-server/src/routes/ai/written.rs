@@ -10,6 +10,19 @@ use super::blocks;
 
 pub(super) struct Written(Vec<String>);
 
+/// Which of a conversation's daily note entries count as the person's words.
+/// Another app can share text into one.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Entries {
+    None,
+    /// Those of runs that no outside text is marked on.
+    Unmarked,
+    All,
+}
+
+/// Characters of the person's messages that [`Written::latest`] gives.
+const LATEST_CHARS: usize = 2_000;
+
 impl Written {
     /// A workflow's instructions and those of its AI steps. What started the
     /// run is left out: a change, a call's input or another agent's plan.
@@ -30,27 +43,27 @@ impl Written {
     }
 
     /// The person's messages in a conversation, up to the one sent at
-    /// `until`. A daily note entry is left out, as it can be shared from
-    /// another app, and so are the prompts of runs nobody watches.
-    /// `entries`: takes the entries of runs that no outside text is marked on.
+    /// `until`, with its daily note `entries`. The prompts of runs nobody
+    /// watches are left out.
     pub(super) async fn by_person(
         conn: &mut PgConnection,
         user: Uuid,
         conversation: Uuid,
         until: NaiveDateTime,
-        entries: bool,
+        entries: Entries,
     ) -> Result<Self, sqlx::Error> {
         let runs: Vec<(String, Value, Option<Value>, bool)> = sqlx::query_as(
             "SELECT prompt, blocks, question, \
              workflow_id IS NULL AND NOT context ? 'unattended' \
-             AND (NOT context ? 'capture' OR ($4 AND NOT context ? 'untrusted_read')) \
+             AND (NOT context ? 'capture' OR $4 OR ($5 AND NOT context ? 'untrusted_read')) \
              FROM ai_runs WHERE conversation_id = $1 AND user_id = $2 AND created_at <= $3 \
              ORDER BY created_at, id",
         )
         .bind(conversation)
         .bind(user)
         .bind(until)
-        .bind(entries)
+        .bind(entries == Entries::All)
+        .bind(entries == Entries::Unmarked)
         .fetch_all(conn)
         .await?;
         let mut offered = Vec::new();
@@ -77,7 +90,7 @@ impl Written {
         ask: Option<&str>,
     ) -> Result<Self, sqlx::Error> {
         let Some(workflow) = workflow else {
-            return Self::by_person(conn, user, conversation, until, true).await;
+            return Self::by_person(conn, user, conversation, until, Entries::Unmarked).await;
         };
         let theirs: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM workflows WHERE id = $1 AND extension_id IS NULL)",
@@ -97,20 +110,38 @@ impl Written {
         self.0.iter().any(|text| holds(text))
     }
 
+    /// The end of what the text says, for the reader of a page.
+    pub(super) fn latest(&self) -> String {
+        let text = self.0.join("\n");
+        let from = text.chars().count().saturating_sub(LATEST_CHARS);
+        text.chars().skip(from).collect()
+    }
+
+    /// Whether the text holds a link: one in full, or a site and a path
+    /// without the scheme, such as `rail.example/times`.
+    pub(super) fn has_link(&self) -> bool {
+        let page = |link: String| {
+            url::Url::parse(&link).is_ok_and(|url| {
+                let end = url.domain().and_then(|d| d.rsplit('.').next());
+                url.path() != "/" && end.is_some_and(|end| end.chars().all(char::is_alphabetic))
+            })
+        };
+        self.0.iter().any(|text| {
+            !blocks::links_in(text).is_empty()
+                || bracketed(text).next().is_some()
+                || bare(text).any(page)
+        })
+    }
+
     /// The link in the text, in full or without its scheme, that leads where
     /// `url` does. Only this one may be requested: `url` can hold more than
     /// it, in a `..` part that parsing removes or after `#`.
     pub(super) fn address(&self, url: &str) -> Option<String> {
         let asked = address(url.trim())?;
         self.0.iter().find_map(|text| {
-            let bare = text
-                .split(|c: char| c.is_whitespace() || "()<>[]\"'`,;".contains(c))
-                .map(|word| word.trim_end_matches(['.', ':', '!', '?']))
-                .filter(|word| word.contains('.') && !word.contains("://"))
-                .map(|word| format!("https://{word}"));
             blocks::links_in(text)
                 .into_iter()
-                .chain(bare)
+                .chain(bare(text))
                 .chain(bracketed(text))
                 .find(|link| address(link).as_ref() == Some(&asked))
         })
@@ -132,6 +163,14 @@ impl Written {
         }
         (!asked.is_empty()).then(|| asked.join(" "))
     }
+}
+
+/// The words of `text` that can be an address without its scheme, with it.
+fn bare(text: &str) -> impl Iterator<Item = String> {
+    text.split(|c: char| c.is_whitespace() || "()<>[]\"'`,;".contains(c))
+        .map(|word| word.trim_end_matches(['.', ':', '!', '?']))
+        .filter(|word| word.contains('.') && !word.contains("://"))
+        .map(|word| format!("https://{word}"))
 }
 
 /// The addresses in brackets or quotes, as in `![Logo](https://…)`. One that

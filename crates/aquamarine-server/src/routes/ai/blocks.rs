@@ -1092,13 +1092,26 @@ pub(super) fn links_in(text: &str) -> Vec<String> {
     let mut links: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         let word = word.trim_start_matches(['(', '<', '[', '"', '\'']);
-        let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']', '"', '\'']);
+        let word = without_ending(word);
         let link = word.starts_with("https://") || word.starts_with("http://");
         if link && url::Url::parse(word).is_ok() && !links.iter().any(|l| l == word) {
             links.push(word.to_string());
         }
     }
     links
+}
+
+/// `word` without the punctuation after a link. A `)` that closes a bracket of
+/// the link itself, as in `/Tent_(shelter)`, stays.
+fn without_ending(mut word: &str) -> &str {
+    while let Some(last) = word.chars().next_back() {
+        let own = last == ')' && word.matches(')').count() <= word.matches('(').count();
+        if own || !".,;:!?)>]\"'".contains(last) {
+            break;
+        }
+        word = &word[..word.len() - last.len_utf8()];
+    }
+    word
 }
 
 /// A capture run's card for a page it read: the address, the page's first
