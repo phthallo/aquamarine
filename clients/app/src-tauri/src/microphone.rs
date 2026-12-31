@@ -3,18 +3,18 @@
 // webview never leaves the app (lib.rs), and extensions run in frames that may
 // not use the microphone.
 
-use gtk::glib;
-use gtk::prelude::*;
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{plugin::TauriPlugin, Runtime, Webview};
+use webkit2gtk::{SettingsExt, WebViewExt};
 
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::new("microphone")
         .on_webview_ready(|webview| {
             let _ = webview.with_webview(|platform| {
-                let view: gtk::Widget = platform.inner().upcast();
-                view.property::<glib::Object>("settings")
-                    .set_property("enable-media-stream", true);
+                // Not the view's "settings" property, which can't be read.
+                if let Some(settings) = WebViewExt::settings(&platform.inner()) {
+                    settings.set_enable_media_stream(true);
+                }
             });
         })
         .build()
