@@ -738,6 +738,25 @@ pub(crate) async fn count(
     Ok(run(conn, account, install, vec![step], false).await?.values)
 }
 
+/// Whether a record of the collection was saved after `at`.
+pub(crate) async fn saved_since(
+    conn: &mut PgConnection,
+    account: Uuid,
+    install: &Install,
+    at: Option<NaiveDateTime>,
+) -> Result<bool, ApiError> {
+    let saved = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM extension_records WHERE account_id = $1 \
+         AND extension_id = $2 AND ($3::timestamp IS NULL OR updated_at > $3))",
+    )
+    .bind(account)
+    .bind(&install.extension_id)
+    .bind(at)
+    .fetch_one(conn)
+    .await?;
+    Ok(saved)
+}
+
 /// Saves the fields that an Undo leaves, with the values that `steps` move.
 /// The caller holds the collection's row.
 pub(crate) async fn put_back(

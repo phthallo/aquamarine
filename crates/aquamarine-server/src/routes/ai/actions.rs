@@ -133,7 +133,7 @@ pub(super) struct Action {
     pub(super) result: Option<Value>,
     pub(super) undo: Option<Value>,
     pub(super) error: Option<String>,
-    applied_at: Option<NaiveDateTime>,
+    pub(super) applied_at: Option<NaiveDateTime>,
     client: Option<String>,
     created_at: NaiveDateTime,
     page_updated_at: Option<NaiveDateTime>,

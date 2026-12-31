@@ -45,6 +45,10 @@ pub const CASES: &[Case] = &[
         "collections/agent-where-notes-are-sealed",
         agent_where_notes_are_sealed,
     ),
+    case(
+        "collections/agent-undo-keeps-values",
+        agent_undo_keeps_values,
+    ),
 ];
 
 /// "Lent books" with Book, Who has it and Back by, and the records `rows`.
@@ -1088,5 +1092,63 @@ fn agent_where_notes_are_sealed(env: &Env) -> Outcome {
     let token = ws.scoped(&["read:extensions", "write:extensions"])?;
     let args = json!({ "collection": id, "remove": ["back_by"] });
     suggest(&ws, &token, "collections_change", args)?;
+    Ok(())
+}
+
+/// Undo of an agent's change keeps a new field that somebody wrote in since.
+fn agent_undo_keeps_values(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = books(&ws, json!([["Dune", "Bob", "2027-01-31"]]))?;
+    let list = records(&id);
+    let path = ws
+        .get(&list)?
+        .at("/0/id")
+        .as_str()
+        .map(|record| format!("{list}/{record}"));
+    let path = path.ok_or("no record")?;
+    let change = |args: Value| -> Result<String, String> {
+        let done = structured(&call_tool(&ws, "collections_change", args)?)?;
+        let waits = done["suggestion_id"].as_str();
+        let made = done["receipt_id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix("a:"));
+        let id = waits.or(made).map(str::to_string);
+        id.ok_or_else(|| format!("the change answered {done}"))
+    };
+    let undo = |action: &str| ws.post(&format!("/ai/actions/{action}/undo"), json!({}));
+    let order = |order: Value| ws.get("/collections")?.same("/0/order", order);
+    let shelf = json!([{ "name": "Shelf", "type": "text" }]);
+    let added =
+        change(json!({ "collection": id, "add": shelf, "records": [["Emma", null, null, "A"]] }))?;
+    let data =
+        json!({ "title": "Dune", "who_has_it": "Bob", "back_by": "2027-01-31", "shelf": "B" });
+    ws.patch(&path, json!({ "data": data }))?.ok()?;
+    undo(&added)?.same("/left", json!(["shelf field"]))?;
+    order(json!(["title", "who_has_it", "back_by", "shelf"]))?;
+    let rows = ws.get(&list)?;
+    rows.same("/0/data/shelf", json!("B"))?;
+    rows.same("/1", Value::Null)?;
+
+    // The server can't read an encrypted record, only that it was saved.
+    later(env, &ws)?;
+    keys::encrypt(env, &ws, &id, "records")?;
+    let place = json!([{ "name": "Place", "type": "text" }]);
+    let added = change(json!({ "collection": id, "add": place }))?;
+    let at = ws.get(&list)?.at("/0/updated_at").clone();
+    let sealed = json!({ "ciphertext": blob()?, "key_version": 1, "base_updated_at": at });
+    ws.patch(&path, sealed)?.ok()?;
+    undo(&added)?.status(409)?;
+    order(json!(["title", "who_has_it", "back_by", "shelf", "place"]))
+}
+
+/// Makes the changes in `ws` older than a device takes to read a collection
+/// that it encrypts.
+fn later(env: &Env, ws: &Workspace) -> Outcome {
+    env.exec(
+        sqlx::query(
+            "UPDATE changes SET created_at = created_at - interval '1 hour' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
     Ok(())
 }

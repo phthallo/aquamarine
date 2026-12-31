@@ -670,7 +670,7 @@ fn gone() -> Failure {
 pub(super) async fn revert(
     conn: &mut PgConnection,
     account: Uuid,
-    user: Uuid,
+    (user, applied): (Uuid, Option<NaiveDateTime>),
     changes: &mut Changes,
     undo: &Value,
 ) -> Result<Vec<String>, Failure> {
@@ -696,8 +696,23 @@ pub(super) async fn revert(
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    // The fields whose earlier type can't come back: a value edited since
-    // doesn't fit it, or only a device can convert the encrypted records.
+    // First, as their own values are none that somebody wrote since.
+    let mut kept = Vec::new();
+    let mut destroyed = false;
+    let added = undo["records"].as_object().cloned().unwrap_or_default();
+    let ids: Vec<Uuid> = added.keys().filter_map(|id| id.parse().ok()).collect();
+    for (id, at) in stamps(conn, &ids).await.map_err(ApiError::from)? {
+        match id.parse::<Uuid>() {
+            Ok(record) if added.get(&id) == Some(&at) => {
+                extension_records::destroy(conn, changes, record).await?;
+                destroyed = true;
+            }
+            _ => kept.push(format!("{id} record")),
+        }
+    }
+    // The fields that stay as the change left them: one whose earlier type a
+    // value edited since doesn't fit, or that only a device can convert in
+    // encrypted records, and a new one that somebody wrote a value in.
     let mut stay: Vec<String> = Vec::new();
     let (next, mut left, steps) = loop {
         let mut back = Back {
@@ -712,32 +727,28 @@ pub(super) async fn revert(
         let Back { next, left, .. } = back;
         let mut more = Vec::new();
         for (field, step) in &came {
-            if install.encrypted(COLLECTION)
-                || collections::count(conn, account, &install, step.clone()).await? > 0
-            {
+            let loses = if !install.encrypted(COLLECTION) {
+                collections::count(conn, account, &install, step.clone()).await? > 0
+            } else if step.writes() {
+                true
+            } else {
+                // The server can't read whether it has a value.
+                collections::saved_since(conn, account, &install, applied).await?
+            };
+            if loses {
                 more.push(field.clone());
             }
         }
         if more.is_empty() {
-            let steps: Vec<Step> = came.into_iter().map(|(_, step)| step).collect();
+            let steps = came.into_iter().map(|(_, step)| step);
+            let steps: Vec<Step> = steps.filter(Step::writes).collect();
             break (next, left, steps);
         }
         stay.extend(more);
     };
-    let mut records = Vec::new();
-    let added = undo["records"].as_object().cloned().unwrap_or_default();
-    let ids: Vec<Uuid> = added.keys().filter_map(|id| id.parse().ok()).collect();
-    for (id, at) in stamps(conn, &ids).await.map_err(ApiError::from)? {
-        match id.parse::<Uuid>() {
-            Ok(record) if added.get(&id) == Some(&at) => records.push(record),
-            _ => left.push(format!("{id} record")),
-        }
-    }
-    if next == now && records.is_empty() && !left.is_empty() {
+    left.extend(kept);
+    if next == now && !destroyed && !left.is_empty() {
         return Err(Failure::Refused(tasks::EDITED_SINCE.into()));
-    }
-    for record in records {
-        extension_records::destroy(conn, changes, record).await?;
     }
     if next != now {
         collections::put_back(conn, changes, install, (&now, &next), steps).await?;
@@ -750,7 +761,7 @@ struct Back<'a> {
     before: &'a Shape,
     after: &'a Shape,
     now: &'a Shape,
-    /// The fields that keep the type which the change gave them.
+    /// The fields that stay as the change left them.
     stay: &'a [String],
     next: Shape,
     left: Vec<String>,
@@ -776,8 +787,8 @@ impl Back<'_> {
     }
 
     /// Takes back each part of the change that nobody changed since. Answers
-    /// the fields that got their earlier type, with what that does to the
-    /// records.
+    /// the fields that go or got their earlier type, with what that does to
+    /// the records.
     fn fields(&mut self, moved: &[&str]) -> Vec<(String, Step)> {
         let at = stamp(time::now());
         let (before, after, now) = (self.before, self.after, self.now);
@@ -816,9 +827,12 @@ impl Back<'_> {
                 if now.now(id) != id {
                     self.leaves(id, "field");
                 }
-            } else if property(now, id) != property(after, id) || self.next.remove(id, &at).is_err()
-            {
-                self.leaves(id, "field");
+                continue;
+            }
+            let same = property(now, id) == property(after, id) && !self.stay.contains(id);
+            match same.then(|| self.next.remove(id, &at)) {
+                Some(Ok(step)) => came.extend(step.map(|step| (id.clone(), step))),
+                _ => self.leaves(id, "field"),
             }
         }
         for id in before.order() {

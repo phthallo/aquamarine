@@ -2071,11 +2071,11 @@ pub(super) async fn undo(
     let reverted = match reverts {
         true if of_collection => {
             let account = ws.account_id;
-            let user = action.user_id;
+            let by = (action.user_id, action.applied_at);
             Box::pin(own_collections::revert(
                 conn,
                 account,
-                user,
+                by,
                 &mut changes,
                 &undo,
             ))
