@@ -47,7 +47,8 @@
           "workflow_id": null
         }
       ],
-      "offers_jobs": false
+      "offers_jobs": false,
+      "was_read": false
     }
   ]
 }

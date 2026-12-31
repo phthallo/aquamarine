@@ -330,6 +330,27 @@ impl Own {
     }
 }
 
+/// Those of the member's connections `servers` that a run read from: a page
+/// that still asks may not say then that nothing was read.
+pub(super) async fn read_of(
+    conn: &mut PgConnection,
+    user: Uuid,
+    servers: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    if servers.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar(
+        "SELECT s.id FROM remote_mcp_servers s WHERE s.id = ANY($2) AND EXISTS \
+         (SELECT 1 FROM ai_runs r WHERE r.user_id = $1 \
+          AND r.context -> 'untrusted_from' ?| ARRAY[s.id::text, 'server:' || s.id])",
+    )
+    .bind(user)
+    .bind(servers)
+    .fetch_all(conn)
+    .await
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Sent {
