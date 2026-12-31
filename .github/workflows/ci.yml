@@ -401,7 +401,7 @@ jobs:
         with:
           cache-key: desktop-start
           workspace: clients/app/src-tauri
-          packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb x11-utils dbus
+          packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libasound2-dev cmake g++ xvfb x11-utils dbus
 
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -438,10 +438,12 @@ jobs:
         run: pnpm build:wasm
 
       # custom-protocol has the app load its own files, not the dev server.
+      # cargo runs in src-tauri to read its .cargo/config.toml.
       - name: Build the client and the desktop shell
         run: |
           pnpm --dir clients/app exec vite build
-          cargo build --locked --features tauri/custom-protocol --manifest-path clients/app/src-tauri/Cargo.toml
+          cd clients/app/src-tauri
+          cargo build --locked --features tauri/custom-protocol
 
       - name: Check that the app starts
         run: script/desktop-start-check clients/app/src-tauri/target/debug/aquamarine

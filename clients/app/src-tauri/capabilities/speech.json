@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "speech",
+  "description": "On Linux, only the main window and the launcher, both loading the app's own files, may turn speech into text in the write box: download, cancel and remove the speech model, start and stop listening, and get the words. The sound stays in the app's own process.",
+  "windows": ["main", "launcher"],
+  "local": true,
+  "platforms": ["linux"],
+  "permissions": [
+    "allow-speech-status",
+    "allow-speech-start",
+    "allow-speech-stop",
+    "allow-speech-download",
+    "allow-speech-cancel",
+    "allow-speech-remove"
+  ]
+}

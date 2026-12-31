@@ -126,13 +126,14 @@ export function Voice(props: Box & { ref: (speech: Speech) => void }) {
       <Show when={speech.line()}>
         <div class="voice-line">
           <span class="voice-icon">{icon()}</span>
-          <span class="voice-state" aria-hidden="true">{speech.line()}</span>
+          <span class="voice-state" aria-hidden="true">{speech.line()}{speech.progress()}</span>
           <Show when={speech.state() === "consent"}>
             <span class="voice-choices">{choice("Not now", speech.dismiss, true)}{choice("Use voice", speech.agree)}</span>
           </Show>
           <Show when={["missing", "not-downloaded"].includes(speech.state())}>
             <span class="voice-choices">{choice("Not now", speech.dismiss, true)}{choice("Download", () => void speech.download())}</span>
           </Show>
+          <Show when={speech.state() === "downloading" && speech.cancel}>{(cancel) => <span class="voice-choices">{choice("Cancel", cancel(), true)}</span>}</Show>
           <Show when={speech.state() === "refused"}>{choice("Try again", speech.toggle)}</Show>
         </div>
       </Show>

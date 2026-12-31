@@ -198,6 +198,8 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, tab: Option<&'static str>) {
 }
 
 pub fn hide<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "linux")]
+    crate::speech::leave(app, LABEL);
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
     }

@@ -76,11 +76,12 @@ jobs:
 
       # https://v2.tauri.app/start/prerequisites/ and
       # https://v2.tauri.app/distribute/pipelines/github/
+      # libasound2-dev, cmake and g++ are for speech to text (src-tauri/src/speech).
       - name: Set up Rust
         uses: ./.github/actions/rust
         with:
           cache-key: release-app
-          packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2 file xdg-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav xvfb x11-utils dbus
+          packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libasound2-dev cmake g++ patchelf libfuse2 file xdg-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav xvfb x11-utils dbus
 
       - name: Set up wasm-bindgen
         uses: ./.github/actions/wasm-bindgen
