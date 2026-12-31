@@ -4,6 +4,7 @@ import { TimezonePicker } from "./timezone_picker";
 import { Segmented } from "~/ui/segmented";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
+import "../styles/later/settings_screen.css";
 
 // The control for one workspace preference, as `preference_fields.js`
 // describes it. Settings and onboarding both build their forms from it.

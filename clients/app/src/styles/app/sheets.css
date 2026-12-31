@@ -39,13 +39,6 @@
 .publish-slug { gap: 0; font-family: var(--font-mono); font-size: var(--text-xs); }
 .publish-slug span { align-self: stretch; display: flex; align-items: center; padding: 0 6px; color: var(--ink-3); background: var(--surface); border: 1px solid var(--line-strong); border-right: 0; border-radius: var(--radius) 0 0 var(--radius); }
 .publish-panel .publish-slug input { font-family: var(--font-mono); font-size: var(--text-xs); border-top-left-radius: 0; border-bottom-left-radius: 0; }
-
-/* Custom domains (settings) */
-.dns-records { width: 100%; border-collapse: collapse; font-size: var(--text-xs); table-layout: fixed; }
-.dns-records th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 4px 8px 4px 0; }
-.dns-records th:first-child { width: 56px; }
-.dns-records td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; }
-.dns-records code { overflow-wrap: anywhere; user-select: all; }
 .publish-check { padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); }
 .publish-check p { margin: 0 0 6px; }
 .publish-check .publish-check-note { margin: 6px 0 0; color: var(--ink-2); }
