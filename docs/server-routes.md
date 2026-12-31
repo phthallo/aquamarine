@@ -3027,22 +3027,23 @@ Cases: `identity/*`, `service-sync/todoist-projects-merged`,
 person, organisation, place or project (`record_merges` and `record_pairs`,
 migration `20261226210000`; `src/routes/identity.rs`). `record_type` is
 `Project` or `ExtensionRecord`, the latter for People's `people` and
-`entities`' `entities` only. All four take the app's own session only; any
+`entities`' `entities` only. All five take the app's own session only; any
 other token, and a request with `X-Aquamarine-Extension`, answers 403 before
 anything is looked up. A record that is missing or of another workspace is 404.
 What can't be merged is 422, and a record that is merged into another is 409
 with `merged_into`, the last of a chain, as is any write to it on its own
-routes. Where People, `entities` or the notes are end-to-end encrypted, the
-writes answer 422.
+routes. Where People or `entities` are end-to-end encrypted, the writes
+take what the device sealed; migration `20270122000000`.
 
 Locks: the tasks, then the projects or the extension records, each by id, then
 the change log, as `ai/actions.rs` (`lock_records`) does; the extension's
 install, which a re-key locks first, comes before the records. A deadlock is
 tried again twice and then answers 409, also in `POST` and `PATCH /tasks`.
 
-- [x] GET /api/v1/merges (`merges` that stand and `pairs` that are not the same, of projects and of installed extensions)
-- [x] POST /api/v1/merges (`record_type`, `from`, `into`; 201, or 200 with the merge when the two are merged already, in either direction; 422 with `field` when a list would be over its limit)
-- [x] POST /api/v1/merges/:id/undo (`left` names the fields that were edited since and stay, and `tasks` when some are no longer in the kept project; a repeat answers the same)
+- [x] GET /api/v1/merges (`merges` that stand and `pairs` that are not the same, of projects and of installed extensions; `todoist`, the projects with a task that is in Todoist too)
+- [x] GET /api/v1/merges/:id (a merge that stands, and `later`, those made after it into the same record, each with the `ciphertext` and `key_version` of its Undo data)
+- [x] POST /api/v1/merges (`record_type`, `from`, `into`; 201, or 200 with the merge when the two are merged already, in either direction; 422 with `field` when a list would be over its limit. Optional: `take`, the fields that get the hidden record's value, where `other_names` adds the name that doesn't stay; `read_at`, each record's `updated_at` by its id, 409 when one changed. For a sealed collection `read_at` must name both, with `record` and one item in `undo`, whose `id` the merge gets, each a `ciphertext` and `key_version`)
+- [x] POST /api/v1/merges/:id/undo (`left` names the fields that were edited since and stay, and `tasks` when some are no longer in the kept project; a repeat answers the same. For a sealed collection: `read_at` of the kept record, `record`, and `undo` with an item for each of `later`)
 - [x] PUT /api/v1/merges/pairs (`record_type`, `ids`, `distinct`)
 
 `GET /projects`, `/search`, `/about` by name and an extension's records leave

@@ -2190,6 +2190,19 @@ export class ExtensionHost extends EventTarget {
     this.changed();
   }
 
+  // The same with its links as they are stored, to merge it with another.
+  async storedRecord(extensionId: string, collection: string, recordId: string): Promise<StoredRecord> {
+    const ext = this.running.get(extensionId);
+    if (!ext) throw new Error("Turn the extension on to change its records.");
+    return this.stored(ext, collection, recordId);
+  }
+
+  // How many items each list of a record may have.
+  limits(extensionId: string, collection: string): Record<string, number> {
+    const { properties = {} } = (this.running.get(extensionId)?.manifest.collections[collection]?.schema ?? {}) as { properties?: Record<string, { maxItems?: number }> };
+    return Object.fromEntries(Object.entries(properties).flatMap(([name, field]) => (field.maxItems ? [[name, field.maxItems]] : [])));
+  }
+
   // The collections running extensions declare, for saved views
   // (views/generic/sources.ts): each with its schema and the field its
   // reference claim titles records by, when it has one. `listing` is null
@@ -2556,6 +2569,32 @@ export class ExtensionHost extends EventTarget {
       if (ours()) done(!(e instanceof ApiError && e.unreachable), !(e instanceof ApiError && e.unreachable));
     });
     return whole;
+  }
+
+  // One record with its links as they are stored where it is encrypted.
+  private async stored(ext: Running, name: unknown, recordId: string): Promise<StoredRecord> {
+    const extId = ext.manifest.id;
+    const collection = String(name);
+    const wanted = id(recordId);
+    const path = `${recordsPath(ext, name)}/${wanted}`;
+    let row: StoredRecord | null;
+    if (this.recordsWaiting(extId, collection).has(wanted)) row = await this.records.row(extId, collection, wanted);
+    else {
+      try {
+        row = await ext.api.get<StoredRecord>(path);
+        if (row) await this.records.put(extId, collection, row);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          await this.records.remove(extId, collection, wanted);
+          throw new ApiError(404, "not found");
+        }
+        row = e instanceof ApiError && e.unreachable ? await this.records.row(extId, collection, wanted) : null;
+        if (!row) throw e;
+      }
+    }
+    if (!row) throw new Error("not found");
+    const keys = await this.collectionKeys(ext, name) ?? (row.ciphertext != null ? await this.sealedKeys(ext, name) : null);
+    return keys ? keys.open(row) : row;
   }
 
   // Sends a record write at once when none of the extension's is queued
@@ -3293,30 +3332,7 @@ const HANDLERS: Record<string, Handler> = {
       return fromCopy();
     }
   },
-  async "records.get"(ext, [name, recordId]) {
-    const extId = ext.manifest.id;
-    const collection = String(name);
-    const wanted = id(recordId);
-    const path = `${recordsPath(ext, name)}/${wanted}`;
-    let row: StoredRecord | null;
-    if (this.recordsWaiting(extId, collection).has(wanted)) row = await this.records.row(extId, collection, wanted);
-    else {
-      try {
-        row = await ext.api.get<StoredRecord>(path);
-        if (row) await this.records.put(extId, collection, row);
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 404) {
-          await this.records.remove(extId, collection, wanted);
-          throw new ApiError(404, "not found");
-        }
-        row = e instanceof ApiError && e.unreachable ? await this.records.row(extId, collection, wanted) : null;
-        if (!row) throw e;
-      }
-    }
-    if (!row) throw new Error("not found");
-    const keys = await this.collectionKeys(ext, name) ?? (row.ciphertext != null ? await this.sealedKeys(ext, name) : null);
-    return keys ? keys.open(row) : row;
-  },
+  async "records.get"(ext, [name, recordId]) { return this.stored(ext, name, id(recordId)); },
   async "records.create"(ext, [name, data, options]) {
     recordsPath(ext, name);
     const tags = tagOption(options);

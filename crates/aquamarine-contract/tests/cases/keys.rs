@@ -729,6 +729,26 @@ pub(super) fn rekey_pages(env: &Env, ws: &Workspace, held: &PagesKey) -> Outcome
     .same("/encrypted_collections/pages", json!(2))
 }
 
+/// Moves an extension's collection from key version 1 to 2 as the desktop that
+/// encrypted it does, with the records that a merge hides.
+pub(super) fn rekey(
+    env: &Env,
+    ws: &Workspace,
+    held: &PagesKey,
+    (extension, collection): (&str, &str),
+) -> Outcome {
+    let path = format!("/extensions/{extension}/encryption/{collection}");
+    let records = format!("/extensions/{extension}/records/{collection}?merged=1");
+    let records = sealed(&ws.get(&records)?)?;
+    let attached = sealed(&ws.get(&format!("{path}/attached"))?)?;
+    let of = (extension, collection);
+    let grant = extension_key_grant(ws.account_id, &held.kim.key, &held.kim, of, 2)?;
+    let body =
+        json!({ "key_version": 2, "records": records, "attached": attached, "grants": [grant] });
+    call(env, ws, &held.desktop.token, "PUT", &path, body)?
+        .same(&format!("/encrypted_collections/{collection}"), json!(2))
+}
+
 /// What `DELETE /profile` is sent: the code mailed to `email`, asked for from
 /// the address `ip`, as codes are limited by it.
 fn profile_code(env: &Env, email: &str, ip: &str) -> Result<Value, String> {
