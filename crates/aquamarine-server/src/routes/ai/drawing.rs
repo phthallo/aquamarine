@@ -11,6 +11,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::blocks::{cut_at_word, squished};
+use super::reply_check::sentences;
 use super::workspace::array;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, params};
@@ -291,7 +292,10 @@ pub(super) fn keep(stored: &mut Vec<Value>, part: Value) -> (String, bool) {
         ""
     };
     (
-        format!("The {kind} \"{title}\" is shown under your reply. Don't repeat it there.{label}"),
+        format!(
+            "The {kind} \"{title}\" is shown under your reply. Don't repeat it there.{label} \
+             The app says where it is from under its title, so leave that out of your reply too."
+        ),
         false,
     )
 }
@@ -308,6 +312,25 @@ pub(super) fn text_of(block: &Value) -> String {
     let parts = block["parts"].as_array().into_iter().flatten();
     let texts: Vec<&str> = parts.filter_map(|part| part["text"].as_str()).collect();
     texts.join("\n\n")
+}
+
+/// `reply` without a sentence that only says "Not from your notes", which a
+/// part of `block` has under its title.
+pub(super) fn without_label(reply: &str, block: &Value) -> String {
+    let labelled = |part: &Value| part["notes"] == json!([]) || part.get("added").is_some();
+    if !(block["parts"].as_array().into_iter().flatten()).any(labelled) {
+        return reply.into();
+    }
+    let label = |sentence: &str| {
+        let said = sentence.trim().trim_end_matches('.').to_lowercase();
+        let said = said.replace("isn't", "is not").replace("isn’t", "is not");
+        matches!(
+            said.strip_suffix("not from your notes").map(str::trim),
+            Some("" | "this is" | "it is" | "that is")
+        )
+    };
+    let kept = sentences(reply).into_iter().filter(|s| !label(s));
+    kept.collect::<String>().trim_end().into()
 }
 
 /// The ids of the notes that the drawings of `blocks` are made from.

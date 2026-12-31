@@ -1027,6 +1027,10 @@ pub(super) fn answer(
         (Some(reply), Some(asked)) => Some(reply.strip_suffix(asked).unwrap_or(reply).trim_end()),
         (reply, _) => reply,
     };
+    let unlabelled = of(drawing::BLOCK)
+        .next()
+        .and_then(|block| reply.map(|reply| drawing::without_label(reply, &block)));
+    let reply = unlabelled.as_deref().or(reply);
     let mut out = Vec::new();
     let replied = reply.filter(|r| !params::blank(r));
     if let Some(reply) = replied {
