@@ -30,6 +30,7 @@ import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
 import { acceptedLast } from "../notification_rows";
 import { accessNeeds, asksToAnswer, browserNeeds, cardKey, cardToShow, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AccessNeed, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
+import { overdueWords } from "../views/slipped";
 import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
 import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, projectOfSet, projectOfTask, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
 import { changeLine, isTalk, setTitle, tuning } from "../needs_titles";
@@ -815,7 +816,7 @@ function Waiting(props: NeedsProps) {
           <div class="needs-list" hidden={!wide() && cardShown()}>
             <Show when={cardKeys().length} fallback={<>
               <Show when={!open()}>{lastLine()}</Show>
-              <EmptyState title="Nothing needs you">{putOffCount(store()) ? `${putOffCount(store())} back tomorrow` : undefined}</EmptyState>
+              <EmptyState title={overdueWords(store()) ?? "Nothing needs you"}>{putOffCount(store()) ? `${putOffCount(store())} back tomorrow` : undefined}</EmptyState>
             </>}>
               <NeedsBar clock={clock} count={cardKeys().length} />
               <ul class="needs-rows">

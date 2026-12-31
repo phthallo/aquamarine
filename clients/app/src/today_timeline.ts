@@ -44,7 +44,8 @@ export interface TimelineInput {
   // Open top-level tasks with no time, overdue ones left out.
   unscheduled: Task[];
   // Open top-level tasks due or planned on an earlier day, with no time today
-  // or later. One leads the day only when nothing else can.
+  // or later. One that had a time leads before a task with no day, any other
+  // only when nothing else can.
   late?: Task[];
   // Tasks the user moved out of the Now row this session; they can still
   // be suggested for free time.
@@ -155,13 +156,14 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const pool = [...input.unscheduled].sort(byUrgency);
 
   // The Now row: a task the user picked, else the scheduled task running
-  // now, else the earliest one whose time has passed, else an unscheduled
-  // task that fits before the next fixed thing, else the first of those, cut
-  // there, else a late one.
+  // now, else the newest one whose time has passed, else a task due from
+  // today on that fits before the next fixed thing, else the newest one missed
+  // on an earlier day, else a task with no day that fits, else the first
+  // unscheduled one, cut there, else a late one.
   const live = open.filter((t) => !input.skipped.has(t.id));
   let current: Task | undefined = (input.picked ? pool.find((t) => t.id === input.picked) : undefined)
     || live.find((t) => startOf(t) <= now && startOf(t) + minutesOf(t, defaultMinutes) * MINUTE > now)
-    || live.filter((t) => startOf(t) <= now).sort((a, b) => startOf(a) - startOf(b))[0];
+    || live.filter((t) => startOf(t) <= now).sort((a, b) => startOf(b) - startOf(a))[0];
 
   const fixed = [
     ...input.events.filter((e) => !e.all_day && e.starts_at).map((e) => ({ start: Date.parse(e.starts_at!), end: Date.parse(e.ends_at || e.starts_at!), row: { kind: "event", at: Date.parse(e.starts_at!), event: e } as Row })),
@@ -194,7 +196,12 @@ export function buildTimeline(input: TimelineInput): Timeline {
     const free = takes ? first.minutes : (until - now) / MINUTE;
     const [ready, late] = [pool, (input.late || []).sort(byLateness)].map((tasks) => tasks.filter((t) => !input.skipped.has(t.id)));
     const fits = (t: Task) => minutesOf(t, defaultMinutes) <= free;
-    if (!inFocus || free >= MIN_GAP) current = ready.find(fits) || (takes || inFocus ? ready[0] || late[0] : late.find(fits));
+    const missed = late.filter((t) => t.scheduled_at).sort((a, b) => startOf(b) - startOf(a));
+    const room = takes || inFocus;
+    if (!inFocus || free >= MIN_GAP) {
+      current = ready.find((t) => t.due_on && fits(t)) || (room ? missed[0] : missed.find(fits))
+        || ready.find(fits) || (room ? ready[0] || late[0] : late.find(fits));
+    }
     // Its old time says nothing of now.
     if (current) span = { at: now, minutes: Math.min(minutesOf(current, defaultMinutes), (until - now) / MINUTE) };
   }
