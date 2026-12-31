@@ -962,6 +962,16 @@ export function reopenState(before: EditorState, options: Parameters<typeof crea
 // What in a note has a right-click menu of its own (`onObjectMenu`).
 const OBJECTS = "[data-wiki], [data-ref], a[href], .image-frame, li.todo > input";
 
+// A caret that Home or End has just moved to the edge of its text, before the
+// browser told ProseMirror of it. Backspace or Delete would be left to the
+// browser then, which deletes every block without text beside it at once.
+function caretAtEdge(view: EditorView) {
+  const drawn = document.getSelection(), { selection, doc } = view.state;
+  if (!drawn?.isCollapsed || !drawn.anchorNode || !selection.empty || !view.dom.contains(drawn.anchorNode)) return;
+  const at = view.posAtDOM(drawn.anchorNode, drawn.anchorOffset);
+  if (at !== selection.from && (at === selection.$from.start() || at === selection.$from.end())) view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, at)));
+}
+
 export function createView(parent: HTMLElement, state: EditorState, options: RichOptions) {
   // Shift+Ctrl+V pastes plain text. A paste event doesn't say whether Shift
   // was held, so the last key press decides, as ProseMirror's own paste does.
@@ -1043,6 +1053,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       keydown(v, event) {
         shift = event.shiftKey;
         modified = event.ctrlKey || event.metaKey;
+        if (!v.composing && (event.key === "Backspace" || event.key === "Delete")) caretAtEdge(v);
         // ProseMirror cancels Escape and every Enter, also those that no
         // plugin takes, so the app would never act on them.
         if (v.composing || (event.key !== "Escape" && !noteShortcut(event))) return false;
