@@ -46,12 +46,12 @@ const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default
 type DrawingBlock = Extract<AiBlock, { type: "drawing" }>;
 
 // Its code loads with the first drawing. When it can't, Try again loads it anew.
-function Drawn(props: { store?: Store | undefined; nav?: Pick<Nav, "page">; block: DrawingBlock }) {
+function Drawn(props: { store?: Store | undefined; nav?: Pick<Nav, "page">; route?: () => string; block: DrawingBlock }) {
   return (
     <ErrorBoundary fallback={(_, again) => <p class="muted">This drawing stopped working. <Button variant="link" size="sm" onClick={again}>Try again</Button></p>}>
       {(() => {
         const Drawing = lazy(() => import("./drawing").then((m) => ({ default: m.Drawing })));
-        return <Suspense><Drawing store={props.store} nav={props.nav} block={props.block} /></Suspense>;
+        return <Suspense><Drawing store={props.store} nav={props.nav} route={props.route} block={props.block} /></Suspense>;
       })()}
     </ErrorBoundary>
   );
@@ -564,7 +564,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
             <ToCanvas store={props.store} route={props.route} run={props.run} block={blockIndex(props.run, block())} text={text()} />
           </>
         )}</Match>
-        <Match when={block().type === "drawing" && (block() as DrawingBlock)}>{(b) => <Drawn store={props.store} nav={props.nav} block={b()} />}</Match>
+        <Match when={block().type === "drawing" && (block() as DrawingBlock)}>{(b) => <Drawn store={props.store} nav={props.nav} route={props.route} block={b()} />}</Match>
         <Match when={block().type === "sources" && (block() as SourcesBlock)}>{(b) => <Sources store={props.store} nav={props.nav} block={b()} />}</Match>
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => (
           <Show when={b().items.length || b().empty || blocks().length === 1}><Records store={props.store} nav={props.nav} block={b()} /></Show>

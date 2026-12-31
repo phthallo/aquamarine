@@ -27,6 +27,7 @@ import { NARROW, useMedia, useTileSize } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, notice, undoNote } from "../notify";
 import { fitTables } from "../table_fit";
+import { showDrawings } from "../drawing/show";
 import { parseCanvas, type FileNode } from "../canvas/model";
 import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
@@ -1534,11 +1535,11 @@ function Editor(props: { store: Store; nav: PageNav; title: string; pageId: stri
         {/* Until the editor's chunk arrives (a tab restored on reload), the
             text is drawn as the editor will show it. */}
         <Suspense fallback={<Show when={!props.source}>
-          <div class="rich-host"><div class="rich prose" innerHTML={render(markedLists(props.body), { exists: (t: string) => linkTarget()(t) != null, attachment: store().attachments.lookup })} ref={(el) => fitTables(el)} /></div>
+          <div class="rich-host"><div class="rich prose" innerHTML={render(markedLists(props.body), { exists: (t: string) => linkTarget()(t) != null, attachment: store().attachments.lookup, drawings: true })} ref={(el) => { fitTables(el); showDrawings(el, props.store); }} /></div>
         </Show>}>
           <Show
             when={props.source}
-            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} onDraftDiscard={discardDraft} liveList={liveList} listComposer={newList} />}
+            fallback={<RichEditor store={props.store} body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} onDraftDiscard={discardDraft} liveList={liveList} listComposer={newList} />}
           >
             <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} />
           </Show>
@@ -1615,10 +1616,10 @@ function Reader(props: { store: Store; nav: PageNav; pageId: string | null; body
   const props_ = () => Object.entries(properties(props.body)).filter(([k, v]) => v.trim() && k !== "untrusted");
   // A memo, so that a change elsewhere doesn't draw the note again and stop a
   // video that plays in it.
-  const html = createMemo(() => { const target = store().linkResolver(); return render(withSums(markedLists(props.body)), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); });
+  const html = createMemo(() => { const target = store().linkResolver(); return render(withSums(markedLists(props.body)), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup, drawings: true }); });
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
-  const drawn = (el: HTMLDivElement) => { prose = el; fitTables(el); props.proseRef(el); };
+  const drawn = (el: HTMLDivElement) => { prose = el; fitTables(el); showDrawings(el, props.store); props.proseRef(el); };
   onCleanup(() => props.proseRef(null));
 
   function click(e: MouseEvent) {

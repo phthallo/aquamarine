@@ -56,7 +56,7 @@ export function onWidth(el: HTMLElement, run: () => void) {
 
 // Keeps the tables of rendered Markdown fitted, as a `ref` on its element.
 export function fitTables(el: HTMLElement) {
-  const fit = () => el.querySelectorAll("table").forEach(fitTable);
+  const fit = () => el.querySelectorAll<HTMLTableElement>("table:not(.comparison)").forEach(fitTable);
   const changes = new MutationObserver(fit);
   changes.observe(el, { childList: true, subtree: true });
   const stop = onWidth(el, fit);

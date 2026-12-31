@@ -136,6 +136,11 @@ export interface NoteEdit {
   // Told of a link changed in the note `page`, for whoever keeps a copy of
   // the words around it.
   relinked?(markdown: string, next: string): void;
+  // Puts in a block of its own: after the block that has the cursor, or at the
+  // end when the editor never had one. As one step of the editor's Undo.
+  insertBlock?(markdown: string): void;
+  // Takes it out again. False when it isn't there as it was.
+  removeBlock?(markdown: string): boolean;
 }
 
 // How long after a failed try `retryUnsent` waits: syncs run every few seconds.
@@ -324,6 +329,12 @@ export class Attachments {
     return () => {
       for (const [id, open] of this.editors) if (open === edit) this.editors.delete(id);
     };
+  }
+
+  // The editor open on note `page`, or the only one open and its note.
+  editorOf(page?: string): [string, NoteEdit] | undefined {
+    const open = [...this.editors].map(([id, edit]): [string, NoteEdit] => [this.host.noteId(id), edit]);
+    return page ? open.find(([id]) => id === this.host.noteId(page)) : open.length === 1 ? open[0] : undefined;
   }
 
   // Replaces a link in the note the upload went into: in its open editor,

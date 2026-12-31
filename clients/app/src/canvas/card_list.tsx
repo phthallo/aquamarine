@@ -11,7 +11,7 @@ import { CanvasCard, cardLabel, cardSlot, tapEdits, type CardNav } from "./cards
 import { colourStyle } from "./colour";
 import { cardPage, soleRecord } from "./cards/resolve";
 import { parseCanvas, serializeCanvas, type CanvasNode } from "./model";
-import { cardTitle } from "./surface";
+import { cardTitle, LIVE } from "./surface";
 import { readingOrder } from "./viewport";
 import "../styles/canvas.css";
 
@@ -74,7 +74,7 @@ function Row(props: {
   const edits = () => !props.readOnly && n().type === "text" && !props.editing();
   const act = (target: EventTarget | null) => {
     const p = page();
-    if (p && !(target instanceof Element && target.closest("a, [data-canvas-live]"))) props.nav.page(p.id);
+    if (p && !(target instanceof Element && target.closest(`a, ${LIVE}`))) props.nav.page(p.id);
     else if (edits() && tapEdits(n(), target)) props.edit();
   };
   // Named as the surface names a card, a record card by its record's name.
