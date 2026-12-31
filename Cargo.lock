@@ -161,7 +161,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "aquamarine-cli"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "aquamarine-contract",
  "aquamarine-core",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-contract"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "aes-gcm 0.10.3",
  "aquamarine-core",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-core"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.23.1",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-meaning"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "axum",
  "serde",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-runner"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "aquamarine-core",
  "base64 0.23.1",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-server"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "aes-gcm 0.10.3",
  "aquamarine-core",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-wasm"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "aquamarine-core",
  "chrono",
@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-wasm-runs"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "aquamarine-core",
  "chrono",
