@@ -27,6 +27,7 @@ use super::agent;
 use super::fixed_step;
 use super::toolbox::{self, Tool};
 use crate::queue::{self, Failure, Job};
+use crate::routes::asks;
 use crate::routes::notifications::{self, ForMember};
 use crate::routes::tasks::Ws;
 use crate::routes::workflow_levels::{self, Level};
@@ -413,6 +414,10 @@ pub(super) async fn propose(
     now: NaiveDateTime,
 ) -> Result<(), sqlx::Error> {
     let run = Uuid::new_v4();
+    // Without a place now, a later accepted change offers it.
+    if !asks::take_other(conn, (account, owner), &format!("offer_made:{run}")).await? {
+        return Ok(());
+    }
     // It reached no model, so the member may take it with AI off.
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, \

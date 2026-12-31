@@ -45,7 +45,7 @@ fn forget_looks(ana: &Member) -> Outcome {
         )
         .bind(ana.ws.user_id),
     )?;
-    Ok(())
+    super::asks::age(&ana.ws, 1)
 }
 
 fn says(model: &Model, quote: &str, text: &str) {

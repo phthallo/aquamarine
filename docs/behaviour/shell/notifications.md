@@ -152,12 +152,13 @@ Server stats lists the jobs under "Recurring jobs", those that stopped first, ea
 
 ### Which events alert
 
-Six kinds show as system notifications. Every other kind is in the list only.
+Seven kinds show as system notifications. Every other kind is in the list only.
 
 | Kind | Title and line under it | Opens |
 |---|---|---|
 | Task reminder (`task_reminder`) | The task's title. "Starts at HH:MM", or "Due <day>" for a task without a time. | The task. |
 | Event reminder (`event_reminder`) | The event's title. "Starts at HH:MM". | Today. |
+| A birthday, on the day (`birthday`), while "Upcoming dates" is on ([asks by itself](../today/asks-by-itself.md)) | "Maya’s birthday is today". | Today. |
 | Digest (`digest`) | "Digest, N notifications". Their titles, joined by ", ". | No link. |
 | Changes to review (`workflow_review`), when a workflow run ends with changes waiting | "<workflow> has 2 changes to review", counting all its runs, with up to three of the changes under it, each in the words [needs you](../today/needs-you.md) has for one change. | The workflow. |
 | Notify me (`workflow_notice`), when a workflow's "Notify me" step runs | The step's title, and its line when it has one. | Activity. |

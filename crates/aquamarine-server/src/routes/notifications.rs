@@ -44,18 +44,21 @@ pub fn router() -> Router<AppState> {
 pub(crate) const TASK_REMINDER: &str = "task_reminder";
 /// An event's reminder (`crate::reminders`).
 pub(crate) const EVENT_REMINDER: &str = "event_reminder";
+/// Somebody's birthday, on the day (`asks::look`).
+pub(crate) const BIRTHDAY: &str = "birthday";
 /// The notifications a member's digest bundled ([`release_due`]).
 pub(crate) const DIGEST: &str = "digest";
 /// A hold's reason (`notification_holds.reason`) when quiet hours hold it.
 /// [`DIGEST`] names a hold for the digest.
 const QUIET: &str = "quiet";
 /// Kinds tied to a time, which a digest never waits for.
-const URGENT: &[&str] = &[TASK_REMINDER, EVENT_REMINDER];
+const URGENT: &[&str] = &[TASK_REMINDER, EVENT_REMINDER, BIRTHDAY];
 /// Kinds that devices show as a system notification: here by web push, and
 /// by the client's own list in `reminder_alerts.ts`, which must match.
 pub(crate) const ALERTED: &[&str] = &[
     TASK_REMINDER,
     EVENT_REMINDER,
+    BIRTHDAY,
     DIGEST,
     "workflow_review",
     WORKFLOW_NOTICE,

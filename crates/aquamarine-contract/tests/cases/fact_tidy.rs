@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
 
 /// Runs the pass as if none had been made today.
 fn night(kim: &Member) -> Outcome {
+    super::asks::age(&kim.ws, 1)?;
     kim.ws.env.exec(
         sqlx::query("UPDATE memberships SET memory_checked_on = NULL WHERE user_id = $1")
             .bind(kim.ws.user_id),

@@ -88,6 +88,9 @@ const MEMBER_KEYS: &[&str] = &[
     "trust_after",
     "focus_floor_hours",
     "ask_task_actuals",
+    "asks_dates",
+    "asks_people",
+    "asks_periods",
     "questions_about_me",
     "memory_tidy",
     "note_conflicts",
@@ -141,6 +144,9 @@ const BOOLEANS: &[&str] = &[
     "digest",
     "background_paused",
     "ask_task_actuals",
+    "asks_dates",
+    "asks_people",
+    "asks_periods",
     "questions_about_me",
     "memory_tidy",
     "note_conflicts",
@@ -217,7 +223,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 67] {
+fn defaults() -> [(&'static str, Value); 70] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -333,6 +339,11 @@ fn defaults() -> [(&'static str, Value); 67] {
         // Today asks how long a finished task took when focus time does not
         // say.
         ("ask_task_actuals", json!(true)),
+        // Whether Needs you asks by itself about dates that come up, about people,
+        // goals and projects gone quiet, and about a new month or year.
+        ("asks_dates", json!(true)),
+        ("asks_people", json!(true)),
+        ("asks_periods", json!(true)),
         // Whether the AI asks about the member, at most once a day.
         ("questions_about_me", json!(true)),
         // Whether the AI proposes tidy-ups of the member's "Memory" note.
@@ -756,7 +767,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 67);
+        assert_eq!(prefs.len(), 70);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");
