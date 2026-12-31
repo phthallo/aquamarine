@@ -61,6 +61,10 @@ export interface Task {
   scheduled_at?: string | null;
   // When the block ends: the start plus the duration, or the default block.
   scheduled_end?: string | null;
+  // The id of the time in `scheduled_at`, when it isn't the task's own, and
+  // the task's other times (task_times.ts).
+  time_id?: string | null;
+  other_times?: TaskTime[];
   duration_minutes?: number | null;
   // The last length the person set; Autoplan and focus never change it.
   estimated_minutes?: number | null;
@@ -82,6 +86,15 @@ export interface Task {
   paused_at?: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+// One of a task's times beside the one in `scheduled_at`.
+export interface TaskTime {
+  id: string;
+  starts_at: string;
+  ends_at: string;
+  minutes: number | null;
+  done: boolean;
 }
 
 // `POST /tasks/autoplan`: the tasks given a time (or that would be, in a

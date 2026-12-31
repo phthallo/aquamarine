@@ -260,6 +260,11 @@ impl Changes {
         self.client = Some(provider.to_string());
     }
 
+    /// Whether a provider sent what these changes are made from.
+    pub(crate) fn by_a_provider(&self) -> bool {
+        self.origin == Some("sync")
+    }
+
     /// Marks these changes as made by the app's own AI: an assistant,
     /// capture or workflow run, or the undo of one of its changes.
     pub fn by_agent(&mut self) {

@@ -369,7 +369,7 @@ describe("task editor", () => {
     type(q(dialog, "#task-scheduled-time"), "11:30");
     submit(dialog);
     await wait(10);
-    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ scheduled_at: "2026-11-20T05:45:00.000Z" });
+    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ scheduled_at: "2026-11-20T05:45:00.000Z", time_id: "t1" });
   });
 
   it("schedules a task at 09:00 on a picked day and clears Scheduled and Due with their buttons", async () => {
@@ -389,7 +389,7 @@ describe("task editor", () => {
     expect(again.dialog.querySelector("#task-scheduled-time")).toBeNull();
     submit(again.dialog);
     await wait(10);
-    expect(request(again.server, "PATCH", "/tasks/t1").body).toEqual({ scheduled_at: null });
+    expect(request(again.server, "PATCH", "/tasks/t1").body).toEqual({ scheduled_at: null, time_id: "t1" });
   });
 
   it("shows why a refused task was not saved, sends it again on Save, and discards it", async () => {

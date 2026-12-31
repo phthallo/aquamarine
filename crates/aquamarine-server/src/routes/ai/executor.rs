@@ -1479,6 +1479,8 @@ pub(super) async fn task_attrs(
         "priority": f.priority,
         "due_on": f.due_on.map(|d| d.format("%Y-%m-%d").to_string()),
         "scheduled_at": f.scheduled_at.map(at_text),
+        "time_id": f.time_id,
+        "other_times": Some(&f.other_times).filter(|times| !times.is_empty()),
         "duration_minutes": f.duration_minutes,
         "reminder_minutes": f.reminder_minutes,
         "assignee_id": f.assignee_id.map(|a| a.to_string()),
@@ -2529,6 +2531,11 @@ fn put_task_attrs(f: &mut tasks::Fields, attrs: &Map<String, Value>) {
     f.due_on = text("due_on").and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok());
     f.scheduled_at = at("scheduled_at");
     f.duration_minutes = int("duration_minutes");
+    // An undo saved before a task could have several times leaves them.
+    if let Some(times) = attrs.get("other_times") {
+        f.other_times = serde_json::from_value(times.clone()).unwrap_or_default();
+        f.time_id = id("time_id");
+    }
     // An undo saved before reminders existed leaves the reminder as it is.
     if attrs.contains_key("reminder_minutes") {
         f.reminder_minutes = int("reminder_minutes");

@@ -96,6 +96,15 @@
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .task-editor form.te { flex: 1 1 auto; min-height: 0; max-height: none; }
 }
+/* The times of a task that has several: a tick, the day, the clock time, the length and remove. */
+.te-times { display: grid; grid-template-columns: auto auto auto minmax(76px, 1fr) auto; flex: 1 1 100%; min-width: 0; list-style: none; margin: 0; padding: 0; }
+.te-times li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 36px; font-variant-numeric: tabular-nums; }
+.te-times input[type="checkbox"] { margin: 0 0 0 11px; }
+.erow .te-times .when-time { width: calc(8ch + 16px); padding-inline: 8px; }
+.erow .te-times[data-clock="24h"] .when-time { width: calc(5ch + 16px); }
+.te-times .done :is(.when-date > span, .when-time, select) { color: var(--ink-3); text-decoration: line-through; }
+.te-add-time { color: var(--ink-3); }
+@media (pointer: coarse) { .te-times li { min-height: 44px; } }
 .erow .field.repeat-every { flex-direction: row; align-items: center; gap: 4px; }
 .erow .field.repeat-every input { width: calc(48px * var(--text-scale)); padding-right: 2px; }
 .erow .field.repeat-every .muted { font-size: var(--text-sm); }

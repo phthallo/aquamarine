@@ -17,6 +17,8 @@ import type { RecordRequest } from "./extension_records";
 import type { StoredRecord } from "../collection_keys";
 import { CLIENT_VERSION } from "../diagnostics";
 import { isClosed } from "../task_status";
+import { withTime } from "../task_time_edits";
+import { timesOf } from "../task_times";
 import { withApprovals } from "../store/shared";
 
 const STATE_KEY = "demo_state";
@@ -264,7 +266,7 @@ export class DemoBackend extends EventTarget {
 
   private today(date = ymd(new Date())) {
     const open = this.state.tasks.filter((t) => !t.parent_id);
-    const scheduled = open.filter((t) => sameDay(t.scheduled_at, date)).sort((a, b) => String(a.scheduled_at).localeCompare(String(b.scheduled_at)));
+    const scheduled = open.flatMap((t) => timesOf(t)).filter((t) => sameDay(t.scheduled_at, date)).sort((a, b) => String(a.scheduled_at).localeCompare(String(b.scheduled_at)));
     const upcoming = scheduled.find((t) => !isClosed(t) && new Date(t.scheduled_at!) >= new Date());
     return {
       date,
@@ -286,7 +288,7 @@ export class DemoBackend extends EventTarget {
       days.push({
         date,
         events: this.state.events.filter((e) => overlaps(e, date)),
-        scheduled: this.state.tasks.filter((t) => sameDay(t.scheduled_at, date)),
+        scheduled: this.state.tasks.flatMap((t) => timesOf(t)).filter((t) => sameDay(t.scheduled_at, date)),
         due: this.state.tasks.filter((t) => t.due_on === date && (!t.scheduled_at || (!isClosed(t) && !sameDay(t.scheduled_at, date))))
       });
     }
@@ -709,6 +711,13 @@ export class DemoBackend extends EventTarget {
       };
       return json(this.changeTask(task, attrs[taskAction[2]]));
     }
+    const time = path.match(/^\/tasks\/([^/]+)\/times(?:\/([^/]+))?$/);
+    if (time) {
+      const task = s.tasks.find((t) => t.id === time[1]);
+      if (!task) return refuse(404, "Not found");
+      const { id: added, ...set } = body ?? {};
+      return json(this.changeTask(task, withTime(task, time[2] ?? added ?? id(), method === "DELETE" ? null : set, !time[2])));
+    }
     const task = path.match(/^\/tasks\/([^/]+)$/);
     if (task) {
       const found = s.tasks.find((t) => t.id === task[1]);
@@ -720,7 +729,7 @@ export class DemoBackend extends EventTarget {
         this.write("Task", found, "deleted");
         return json(null, 204);
       }
-      const { base_updated_at: _b, tag_names: _t, ...attrs } = body;
+      const { base_updated_at: _b, tag_names: _t, time_id: _i, ...attrs } = body;
       return json(this.changeTask(found, attrs));
     }
     if (path === "/projects" && method === "POST") {

@@ -105,6 +105,17 @@ pub struct TaskSource {
     pub record_id: Option<String>,
 }
 
+/// One of a task's times beside the one in `scheduled_at`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TaskTime {
+    pub id: String,
+    pub starts_at: String,
+    /// `starts_at` plus `minutes`, or the default duration.
+    pub ends_at: String,
+    pub minutes: Option<i64>,
+    pub done: bool,
+}
+
 /// A task as the server sends it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Task {
@@ -121,7 +132,15 @@ pub struct Task {
     #[serde(default)]
     pub actual_minutes: Option<i64>,
     pub due_on: Option<String>,
+    /// The next open time of a task that has several; the rest are in
+    /// `other_times`.
     pub scheduled_at: Option<String>,
+    /// The id of the time in `scheduled_at`. Left out while it is the task's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_id: Option<String>,
+    /// By start. Left out while there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_times: Vec<TaskTime>,
     pub recurrence: Option<String>,
     /// The next occurrence counts from the completion day, not the due date.
     #[serde(default)]

@@ -8,6 +8,7 @@ import { writtenEvent } from "../recurrence";
 import { CALENDARS_KEPT, isLocal, localId, placeEvent, withSkip } from "./shared";
 import { StoreHolds } from "./holds";
 import { isClosed } from "../task_status";
+import { timesOf } from "../task_times";
 
 export abstract class StoreCalendar extends StoreHolds {
   // Calendar ---------------------------------------------------------------
@@ -194,11 +195,12 @@ export abstract class StoreCalendar extends StoreHolds {
       const events = this.today?.date === date
         ? this.today.events
         : cached.flatMap((c) => c.days).find((d) => d.date === date)?.events || [];
+      const scheduled = roots.flatMap((t) => timesOf(t)).filter((t) => t.scheduled_at && isoDate(new Date(t.scheduled_at)) === date).sort((a, b) => time(a) - time(b));
       days.push({
         date,
         events,
-        scheduled: roots.filter((t) => t.scheduled_at && isoDate(new Date(t.scheduled_at)) === date).sort((a, b) => time(a) - time(b)),
-        due: roots.filter((t) => !isClosed(t) && t.due_on === date && !(t.scheduled_at && isoDate(new Date(t.scheduled_at)) === date))
+        scheduled,
+        due: roots.filter((t) => !isClosed(t) && t.due_on === date && !scheduled.some((s) => s.id === t.id))
       });
     }
     return { from, to, today: this.today?.date || isoDate(new Date()), hours: cached[0]?.hours || [], days };

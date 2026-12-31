@@ -13,7 +13,7 @@ export const FIELD_LABELS: Record<string, string> = {
 // Labels that need more words inside a sentence.
 const IN_WORDS: Record<string, string> = {
   __proto__: null as never,
-  due_on: "due date", scheduled_on: "scheduled date", scheduled_at: "scheduled time", actual_minutes: "time taken", encrypted_text: "text",
+  due_on: "due date", scheduled_on: "scheduled date", scheduled_at: "scheduled time", other_times: "times", actual_minutes: "time taken", encrypted_text: "text",
   source_anchor: "journal entry", series_id: "repeating event", timezone: "time zone"
 };
 

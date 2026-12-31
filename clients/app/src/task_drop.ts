@@ -20,14 +20,14 @@ export function routeDestination(route: string, store: Store): TaskDestination |
   return null;
 }
 
-export async function moveTask(store: Store, id: string, to: TaskDestination) {
-  const task = store.tasks.get(id);
+// `task`: with the time that was dragged, when it has several.
+export async function moveTask(store: Store, id: string, to: TaskDestination, task = store.tasks.get(id)) {
   if (!task || isClosed(task)) return;
   const patch = dropPatch(task, to, store.timezone);
   if (!patch) return;
   await saveWithUndo(store, task, patch, (fields) => {
     const now = store.serverId(id);
-    return fields.scheduled_at === null ? store.unscheduleTask(now) : store.updateTask(now, fields);
+    return fields.scheduled_at === null && !fields.time_id ? store.unscheduleTask(now) : store.updateTask(now, fields);
   }, dropText(store, task, to));
 }
 

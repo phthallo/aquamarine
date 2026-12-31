@@ -122,6 +122,7 @@ After an interrupt the user is left on the same range, or on the screen they wen
 ## Edge cases
 
 - A block outside the workday widens the visible hours, so the axis can start before and end after the workday.
+- A task with [several times](../tasks/task-editor.md#several-times) has a block for each, which reads "14:00, 2 of 3". Dragging or ticking a block changes that time only.
 - Every block is drawn at least 18 px tall. Blocks sit side by side when their drawn heights overlap, so two back-to-back 5-minute blocks share the width. On a touch screen a block is drawn 44 px tall where there is room, but no lower than the start of the next one or the end of the day, and blocks sit side by side only when their times overlap; one under 15 minutes counts as 15. A task cut short by the next one has no tick to press: a tap opens it. A block shorter than two lines or narrower than about 90 px shows only its title; its time stays in the hover title and the label read by screen readers. The time shown is always the real one.
 - A range longer than 31 days returns only the first 31 days. The screen never asks for more.
 - The mode is a module variable: it survives closing and reopening the screen but not reloading the app. Not confirmed on the desktop app across restarts.

@@ -7,6 +7,7 @@ import { withEntriesOf } from "../journal";
 import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry, ORIGINAL_GONE, withSkip } from "./shared";
 import { StoreSync } from "./sync";
 import type { Store } from "../store";
+import { timeEdits } from "../task_times";
 
 type QueuedNotes = Extract<Entry, { kind: "task.update" | "ext_record" }> & { base_notes: string };
 const editsNotes = (e: Entry): e is QueuedNotes => (e.kind === "task.update" || e.kind === "ext_record") && e.base_notes != null;
@@ -800,12 +801,17 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
       case "task.pause":
-      case "task.resume":
-      case "task.unschedule": {
-        const task = await (entry.kind === "task.pause" ? api.pauseTask(entry.id) : entry.kind === "task.resume" ? api.resumeTask(entry.id) : api.unscheduleTask(entry.id));
+      case "task.resume": {
+        const task = await (entry.kind === "task.pause" ? api.pauseTask(entry.id) : api.resumeTask(entry.id));
         this.acceptTask(task);
         break;
       }
+      case "task.unschedule":
+        this.acceptTask(await api.unscheduleTask(entry.id, entry.time && this.serverId(entry.time)));
+        break;
+      case "task.time":
+        this.acceptTask(await (await timeEdits()).sendTime(api, entry.id, this.serverId(entry.time), entry.set, entry.add));
+        break;
       case "task.delete":
         await api.deleteTask(entry.id, entry.only);
         break;

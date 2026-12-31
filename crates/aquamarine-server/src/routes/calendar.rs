@@ -1769,8 +1769,9 @@ async fn calendar(
     let event_json = answer_all(&mut conn, ws.account_id, &range_events, zone).await?;
     let scheduled = sqlx::query(&format!(
         "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-         AND scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",
-        tasks::COLUMNS
+         AND (scheduled_at BETWEEN $2 AND $3 {})",
+        tasks::COLUMNS,
+        tasks::times::OR_OTHER_IN_RANGE
     ))
     .bind(ws.account_id)
     .bind(range_start)
@@ -1788,7 +1789,7 @@ async fn calendar(
     .bind(to)
     .fetch_all(&mut *conn)
     .await?;
-    let scheduled = tasks::rows(&scheduled)?;
+    let scheduled = tasks::times::in_range(tasks::rows(&scheduled)?, &ws, (range_start, range_end));
     let due = tasks::rows(&due)?;
     let scheduled_json = tasks::serialize(&mut conn, &ws, &scheduled).await?;
     let due_json = tasks::serialize(&mut conn, &ws, &due).await?;
@@ -1817,10 +1818,12 @@ async fn calendar(
             .filter(|(t, _)| {
                 // One with a time on its due day is among `scheduled`.
                 t.f.due_on == Some(date)
-                    && !t
-                        .f
-                        .scheduled_at
-                        .is_some_and(|at| (start..=end).contains(&at))
+                    && !scheduled.iter().any(|s| {
+                        s.id == t.id
+                            && s.f
+                                .scheduled_at
+                                .is_some_and(|at| (start..=end).contains(&at))
+                    })
             })
             .map(|(_, json)| json)
             .collect();

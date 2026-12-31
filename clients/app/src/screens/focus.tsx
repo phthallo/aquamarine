@@ -18,6 +18,8 @@ import {
 } from "~/ui/dropdown-menu";
 import { attempt } from "../notify";
 import { isClosed, isWontDo } from "../task_status";
+import { doneLabel, laterTime, timesOf } from "../task_times";
+import { finishTime } from "../task_time_edits";
 import { fmtClock, fmtMinutes, fmtRelative, fmtTime } from "../format";
 import { screenKey } from "../keys";
 import { Section } from "./today";
@@ -142,7 +144,16 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
   };
   const finish = (then?: FocusThen) => {
     const s = running();
-    if (s) act(() => props.store.finishFocus(s.id, then === "pause" || !then ? "stopped" : "finished", then));
+    const t = then && then !== "pause" ? task() : null;
+    // Only the time it was planned for is done while a later one remains.
+    if (s && t && laterTime(t)) {
+      act(async () => {
+        const from = Date.parse(t.scheduled_at || "");
+        const minutes = Math.ceil((Date.now() - from) / 60000);
+        await props.store.finishFocus(s.id, "finished");
+        await finishTime(props.store, t, then === "done_now" && minutes > 0 && minutes <= 1440 ? minutes : undefined);
+      });
+    } else if (s) act(() => props.store.finishFocus(s.id, then === "pause" || !then ? "stopped" : "finished", then));
   };
   const stretch = (minutes: number) => {
     const s = running();
@@ -169,13 +180,14 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
   const suggestions = createMemo(() => {
     const current = session()?.task_id;
     const t = now();
-    const open = store().openTasks.filter((x) => x.id !== current && !x.parent_id);
+    const open = store().openTasks.filter((x) => x.id !== current && !x.parent_id).flatMap((x) => timesOf(x)).filter((x) => !isClosed(x));
     const blocks = open
       .map((x) => ({ task: x, block: taskBlock(x) }))
       .filter((x): x is { task: Task; block: { start: number; end: number } } => !!x.block && x.block.end > t && new Date(x.block.start).toDateString() === new Date(t).toDateString())
       .sort((a, b) => a.block.start - b.block.start)
-      .map((x) => x.task);
-    const rest = open.filter((x) => !blocks.includes(x) && !x.scheduled_at);
+      .map((x) => x.task)
+      .filter((x, i, all) => all.findIndex((o) => o.id === x.id) === i);
+    const rest = open.filter((x) => !blocks.some((b) => b.id === x.id) && !x.scheduled_at);
     return [...blocks, ...rest].slice(0, 4);
   });
   const nowTask = () => {
@@ -384,7 +396,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                 </Show>
                 <div class="footer">
                   <Show when={s().task_id} fallback={<Button size="sm" onClick={() => finish()} disabled={busy()}>Stop <kbd>E</kbd></Button>}>
-                    <Button size="sm" onClick={() => finish("done")} disabled={busy()}>Done <kbd>E</kbd></Button>
+                    <Button size="sm" onClick={() => finish("done")} disabled={busy()}>{task() ? doneLabel(task()!, tz()) : "Done"} <kbd>E</kbd></Button>
                   </Show>
                   <DropdownMenu open={extendOpen()} onOpenChange={setExtendOpen}>
                     <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })} disabled={busy() || s().planned_minutes >= MAX_MINUTES}>Extend <kbd>+</kbd></DropdownMenuTrigger>
@@ -400,7 +412,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                     <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}>Actions <kbd>/</kbd></DropdownMenuTrigger>
                     <DropdownMenuContent class="focus-actions">
                       <Show when={s().task_id}>
-                        <DropdownMenuItem onSelect={() => finish("done")}>Done<DropdownMenuShortcut>E</DropdownMenuShortcut></DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => finish("done")}>{task() ? doneLabel(task()!, tz()) : "Done"}<DropdownMenuShortcut>E</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => finish("done_now")}>Done now<DropdownMenuShortcut>{MOD}E</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => finish("pause")}>Pause<DropdownMenuShortcut>Space</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuSeparator />

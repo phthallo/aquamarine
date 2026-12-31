@@ -26,6 +26,9 @@ pub const CASES: &[Case] = &[
     ),
     case("tasks/index-by-assignee", index_assignee),
     case("tasks/unschedule", unschedule),
+    case("tasks/several-times", several_times),
+    case("tasks/several-times-old-clients", times_old_clients),
+    case("tasks/several-times-move-on", times_move_on),
     case("tasks/reorder", reorder),
     case("tasks/autoplan", autoplan),
     case("tasks/autoplan-preview", autoplan_preview),
@@ -954,6 +957,212 @@ fn unschedule(env: &Env) -> Outcome {
     resp.same("/status", json!("done"))?;
     resp.same("/scheduled_at", Value::Null)?;
     resp.same("/completed_at", completed.at("/completed_at").clone())
+}
+
+fn on_day(after: i64) -> chrono::NaiveDate {
+    today() + chrono::TimeDelta::days(after)
+}
+
+/// A task with a time at 9 on each of `days` from today, the first its own.
+fn timed(ws: &Workspace, days: &[i64]) -> Result<(String, Vec<String>), String> {
+    let at = |day: &i64| format!("{}T09:00:00.000Z", on_day(*day));
+    let id = ws.create(
+        "/tasks",
+        json!({ "title": "History essay", "scheduled_at": at(&days[0]), "duration_minutes": 120 }),
+    )?;
+    let mut ids = vec![id.clone()];
+    for day in &days[1..] {
+        let time = uuid::Uuid::new_v4().to_string();
+        let body = json!({ "id": time, "starts_at": at(day), "minutes": 60 });
+        ws.post(&format!("/tasks/{id}/times"), body.clone())?.ok()?;
+        // Sent again after a lost answer, it adds nothing.
+        ws.post(&format!("/tasks/{id}/times"), body)?.ok()?;
+        ids.push(time);
+    }
+    Ok((id, ids))
+}
+
+/// Every time of the task by start, as `day` or `day done`, the next one marked.
+fn times_of(ws: &Workspace, id: &str) -> Result<Vec<String>, String> {
+    let task = ws.get(&format!("/tasks/{id}"))?;
+    let day = |at: &Value| at.as_str().unwrap_or_default()[..10].to_string();
+    let mut all: Vec<String> = task
+        .at("/other_times")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            let done = if t["done"] == json!(true) {
+                " done"
+            } else {
+                ""
+            };
+            format!("{}{done}", day(&t["starts_at"]))
+        })
+        .collect();
+    if !task.at("/scheduled_at").is_null() {
+        all.push(format!("{} next", day(task.at("/scheduled_at"))));
+    }
+    all.sort();
+    Ok(all)
+}
+
+fn has(ws: &Workspace, id: &str, expected: &[(i64, &str)]) -> Outcome {
+    let expected: Vec<String> = expected
+        .iter()
+        .map(|(day, mark)| format!("{}{mark}", on_day(*day)))
+        .collect();
+    let found = times_of(ws, id)?;
+    if found == expected {
+        Ok(())
+    } else {
+        Err(format!("times: {found:?}, expected {expected:?}"))
+    }
+}
+
+fn several_times(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (id, ids) = timed(&ws, &[1, 3, 5])?;
+    let time = |n: usize| format!("/tasks/{id}/times/{}", ids[n]);
+    has(&ws, &id, &[(1, " next"), (3, ""), (5, "")])?;
+    // The calendar has the task on each of its days, at that day's time.
+    let days = ws.get(&format!("/calendar?from={}&to={}", on_day(1), on_day(5)))?;
+    for (n, time) in [(0, &ids[0]), (2, &ids[1]), (4, &ids[2])] {
+        let task = days.at(&format!("/days/{n}/scheduled/0"));
+        let shown = task["time_id"].as_str().unwrap_or(&id);
+        if task["id"] != json!(id) || shown != time {
+            return Err(format!("day {n}: {task}"));
+        }
+    }
+    // A tick is of one time, and a retry of it ticks no other.
+    for _ in 0..2 {
+        ws.patch(&time(0), json!({ "done": true }))?
+            .same("/status", json!("planned"))?;
+        has(&ws, &id, &[(1, " done"), (3, " next"), (5, "")])?;
+    }
+    // A device that was offline moves the time it knew, not the next one.
+    ws.patch(
+        &format!("/tasks/{id}"),
+        json!({ "scheduled_at": format!("{}T09:00:00Z", on_day(2)), "time_id": id }),
+    )?
+    .ok()?;
+    has(&ws, &id, &[(2, " done"), (3, " next"), (5, "")])?;
+    // Removed twice, one goes. Undo adds it again.
+    for _ in 0..2 {
+        ws.delete(&time(1))?.ok()?;
+        has(&ws, &id, &[(2, " done"), (5, " next")])?;
+    }
+    ws.post(
+        &format!("/tasks/{id}/times"),
+        json!({ "id": ids[1], "starts_at": format!("{}T09:00:00Z", on_day(3)), "minutes": 60 }),
+    )?
+    .ok()?;
+    has(&ws, &id, &[(2, " done"), (3, " next"), (5, "")])?;
+    // Finished early, its later times leave the calendar; reopened, all are back.
+    let on = |day: i64| -> Result<Value, String> {
+        let day = on_day(day);
+        let days = ws.get(&format!("/calendar?from={day}&to={day}"))?;
+        Ok(days.at("/days/0/scheduled").clone())
+    };
+    ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+    if on(5)? != json!([]) {
+        return Err("a finished task keeps a later time".into());
+    }
+    ws.post(&format!("/tasks/{id}/reopen"), json!({}))?.ok()?;
+    has(&ws, &id, &[(2, " done"), (3, " next"), (5, "")])?;
+    // The last unticked time finishes the task.
+    ws.patch(&time(2), json!({ "done": true }))?.ok()?;
+    ws.patch(&time(1), json!({ "done": true }))?
+        .same("/status", json!("done"))?;
+    // One time for a task that repeats.
+    let daily = ws.create("/tasks", json!({ "title": "Water", "recurrence": "daily", "scheduled_at": format!("{}T09:00:00Z", today()) }))?;
+    ws.post(
+        &format!("/tasks/{daily}/times"),
+        json!({ "starts_at": format!("{}T09:00:00Z", on_day(2)) }),
+    )?
+    .refused(422, "A task that repeats has one time")?;
+    let (many, _) = timed(&ws, &(1..=50).collect::<Vec<_>>())?;
+    ws.patch(&format!("/tasks/{many}"), json!({ "recurrence": "daily" }))?
+        .refused(422, "A task that repeats has one time")?;
+    ws.post(
+        &format!("/tasks/{many}/times"),
+        json!({ "starts_at": format!("{}T09:00:00Z", on_day(51)) }),
+    )?
+    .refused(422, "A task can have at most 50 times")?;
+    // Another workspace's task, and a token that only reads.
+    let other = env.workspace()?;
+    other
+        .patch(&time(0), json!({ "done": false }))?
+        .status(404)?;
+    other
+        .post(
+            &format!("/tasks/{id}/times"),
+            json!({ "starts_at": "2030-01-01T09:00:00Z" }),
+        )?
+        .status(404)?;
+    other.delete(&time(0))?.status(404)?;
+    let token = ws.scoped(&["read:tasks"])?;
+    env.call(
+        "DELETE",
+        &time(0),
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(403)
+}
+
+/// A client that knows only `scheduled_at` neither drops nor doubles a time.
+fn times_old_clients(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (id, ids) = timed(&ws, &[1, 3])?;
+    let at = |day: i64| format!("{}T09:00:00.000Z", on_day(day));
+    let path = format!("/tasks/{id}");
+    // A save of the whole task it read before the first time was ticked.
+    ws.patch(&format!("{path}/times/{}", ids[0]), json!({ "done": true }))?
+        .ok()?;
+    ws.patch(
+        &path,
+        json!({ "title": "Essay", "scheduled_at": at(1), "duration_minutes": 120 }),
+    )?
+    .same("/duration_minutes", json!(60))?;
+    has(&ws, &id, &[(1, " done"), (3, " next")])?;
+    // A move past another time, twice as after a lost answer.
+    let (id, _) = timed(&ws, &[1, 3])?;
+    let path = format!("/tasks/{id}");
+    for _ in 0..2 {
+        ws.patch(&path, json!({ "scheduled_at": at(6) }))?.ok()?;
+        has(&ws, &id, &[(3, " next"), (6, "")])?;
+    }
+    // No time, twice, both ways that clients say it. A new one adds to the rest.
+    for way in 0..2 {
+        for _ in 0..2 {
+            if way == 0 {
+                ws.patch(&path, json!({ "scheduled_at": null }))?.ok()?;
+            } else {
+                ws.post(&format!("{path}/unschedule"), json!({}))?.ok()?;
+            }
+            has(&ws, &id, &[(6, "")])?;
+        }
+        ws.patch(&path, json!({ "scheduled_at": at(4) }))?.ok()?;
+        has(&ws, &id, &[(4, " next"), (6, "")])?;
+    }
+    Ok(())
+}
+
+/// Once a time ends, the next one takes its place, and the missed one stays.
+fn times_move_on(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (id, _) = timed(&ws, &[1, 3])?;
+    env.exec(
+        sqlx::query(
+            "UPDATE tasks SET scheduled_at = scheduled_at - interval '3 days' WHERE id = $1::uuid",
+        )
+        .bind(&id),
+    )?;
+    has(&ws, &id, &[(-2, " next"), (3, "")])?;
+    super::run_job(env, "RemindersDueJob", json!({}))?;
+    has(&ws, &id, &[(-2, ""), (3, " next")])
 }
 
 fn reorder(env: &Env) -> Outcome {

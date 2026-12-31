@@ -102,6 +102,7 @@ pub(crate) async fn send_due(pool: &PgPool) -> Result<(), Failure> {
     // Released first, so a failure in either kind of reminder never keeps
     // held notifications waiting.
     notifications::release_due(pool).await?;
+    crate::routes::tasks::times::settle_due(pool).await?;
     send_tasks(pool).await?;
     withdraw_moved(pool).await?;
     send_events(pool).await?;
@@ -116,6 +117,7 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
     // Due dates are read a day ahead: the zone decides the exact time.
     let rows = sqlx::query(&format!(
         "SELECT t.id, t.account_id, t.title, t.scheduled_at, t.due_on, t.reminder_minutes, \
+           t.other_times <> '[]' AS several, \
            COALESCE(t.assignee_id, t.reminder_user_id) AS reminded_user, a.preferences \
          FROM tasks t JOIN accounts a ON a.id = t.account_id \
          WHERE t.reminder_minutes IS NOT NULL AND t.reminded_at IS NULL \
@@ -146,7 +148,10 @@ async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
             continue;
         }
         let mut sent = false;
-        if now - at <= LATE {
+        // A time that waited behind an earlier one of its task can be due
+        // since long before it became the next.
+        let waited = row.try_get("several")? && scheduled_at.is_some_and(|start| start > now);
+        if now - at <= LATE || waited {
             let title: String = row.try_get("title")?;
             let body = when(scheduled_at, due_on, now, zone, &stored);
             let path = task_path(account, id);

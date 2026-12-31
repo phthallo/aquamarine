@@ -94,6 +94,7 @@ function read(from: Original, ctx: ConvertContext, out: Notes): Fields {
     const t = from.task;
     const checklist = from.subtasks.map((s) => checkboxLine(s.title, isClosed(s))).join("\n");
     const start = t.scheduled_at ? new Date(t.scheduled_at) : null;
+    if (t.other_times?.length) out.dropped.push("Only the next time was kept");
     // Only tasks send reminders.
     if (t.reminder_minutes != null) out.dropped.push("The reminder wasn't kept");
     if (t.blocked_by?.length) out.dropped.push("What it was blocked by wasn't kept");

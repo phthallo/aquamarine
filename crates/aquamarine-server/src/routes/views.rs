@@ -315,7 +315,8 @@ async fn tasks_where(
 
 /// What `GET /today` lists for a date, besides its events.
 pub(crate) struct Day {
-    /// Scheduled within the day, done or not, by time.
+    /// Scheduled within the day, done or not, by time. A task with several
+    /// times is here once for each of them.
     pub(crate) scheduled: Vec<Stored>,
     /// Not done, due on the day with no time.
     pub(crate) due: Vec<Stored>,
@@ -339,11 +340,15 @@ pub(crate) async fn day(
         conn,
         ws,
         user,
-        "scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",
+        &format!(
+            "(scheduled_at BETWEEN $2 AND $3 {})",
+            tasks::times::OR_OTHER_IN_RANGE
+        ),
         None,
         Some((from, to)),
     )
     .await?;
+    let scheduled = tasks::times::in_range(scheduled, ws, (from, to));
     let due = tasks_where(
         conn,
         ws,
