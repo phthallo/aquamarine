@@ -277,7 +277,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### General
 - **Route:** `go settings/general`
-- **Contains:** start page, task view, time zone, time and date formats, week start, double-click behaviour, start on login, quick search key, quick capture key, use of the browser's service for voice (web app, once agreed); subpage Keyboard shortcuts.
+- **Contains:** start page, task view, time zone, time and date formats, week start, double-click behaviour, start on login, quick search key, quick capture key, use of the browser's service for voice (web app, once agreed), the speech model's size and Remove (desktop app on Linux, once downloaded); subpage Keyboard shortcuts.
 - **Proof:** `settings.test.tsx`, `launcher.test.tsx`, `shortcuts.test.tsx`; `node script/drive.mjs go settings/general screenshot /tmp/x.png`
 
 ### Appearance
