@@ -107,7 +107,7 @@ If the server refuses a write, the project returns to the server's version and a
 
 **Encryption.** No interaction. Projects are not encrypted.
 
-**Offline and sync.** Each action is a queued write. A project made offline has a local id; tasks put into it before it is sent are held until it is accepted ([records and sync](../foundations/records-and-sync.md)).
+**Offline and sync.** Each action is a queued write. A project made offline has a local id; tasks put into it before it is sent are held until it is accepted, and its tab stays chosen then ([records and sync](../foundations/records-and-sync.md)).
 
 **Other devices and members.** They see the change within 30 seconds.
 
