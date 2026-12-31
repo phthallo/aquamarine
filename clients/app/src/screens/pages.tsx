@@ -38,6 +38,8 @@ import { WidgetMenu } from "./widgets";
 import { einkOn, onDisplayChange } from "../eink";
 import { properties, setProperties, outline, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
 import { render } from "../markdown_render";
+import { listBlocks, listsAs, listText } from "../live_list";
+import type { ListHost } from "./live_list";
 import { aiNoteKind, namedIn, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
 import { aiSuggestionsOn, noteSuggestMode, saveNoteSuggestMode, suggestionSaves, suggestionsOn } from "../suggest_setting";
@@ -254,7 +256,7 @@ export function pagesScreen(store: Store, nav: Nav, folderId?: string, pane?: No
   };
 }
 
-type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine" | "task" | "ai"> & Partial<Pick<Nav, "openTab" | "widget">>;
+type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine" | "task" | "ai"> & Partial<Pick<Nav, "open" | "openTab" | "widget">>;
 
 const MODES = ["read", "edit", "source"] as const;
 type Mode = (typeof MODES)[number];
@@ -1167,7 +1169,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={!proposed() && !merging()}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
-          <Reader store={props.store} body={body()} proseRef={setProse} onEdit={edit} openLink={openLink} openFile={openFile} ink={inkTarget() ? { target: inkTarget()!, tool: inkTool, setTool: setInkTool } : null} />
+          <Reader store={props.store} nav={props.nav} pageId={serverId()} body={body()} proseRef={setProse} onEdit={edit} openLink={openLink} openFile={openFile} ink={inkTarget() ? { target: inkTarget()!, tool: inkTool, setTool: setInkTool } : null} />
         }
       >
         <Editor
@@ -1394,12 +1396,30 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
   );
 }
 
+// Draws a live list where it stands in a note; its code loads with the first.
+function listDrawer(host: ListHost) {
+  return (el: HTMLElement, list: { text: () => string; leave?: () => void }) => {
+    let remove = () => {};
+    let gone = false;
+    const head = document.createElement("div");
+    head.className = "live-head";
+    head.textContent = listText(list.text())?.heading ?? "";
+    el.replaceChildren(head);
+    void import("./live_list").then((m) => { if (!gone) remove = m.drawList(el, host, list.text, list.leave); }).catch(() => {});
+    return () => { gone = true; remove(); };
+  };
+}
+
+// The type that marks a live list in drawn text. No note can hold it.
+const LIST_MARK = `live-list-${crypto.randomUUID()}`;
+const markedLists = (body: string) => listsAs(body, (at) => `${LIST_MARK}-${at}`);
+
 const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismissed: "Dismissed", auto: "Added automatically", kept: "Kept", undone: "Undone", confirmed: "Value confirmed", typed: "Value changed" };
 
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; account: string; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; kept: KeptEditors; onTop: () => void; ref: (focus: (start?: boolean) => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
+function Editor(props: { store: Store; nav: PageNav; title: string; pageId: string | null; noteId: string | null; account: string; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; kept: KeptEditors; onTop: () => void; ref: (focus: (start?: boolean) => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = () => hostFor(props.store);
@@ -1483,6 +1503,7 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     setDate(next.date || "");
     props.onBody(text);
   }
+  const liveList = listDrawer({ store: props.store, nav: props.nav, pageId: () => props.pageId });
   // So the question queue does not answer the question again.
   const discardDraft = (hash: string) => {
     const id = props.pageId;
@@ -1505,11 +1526,11 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
         {/* Until the editor's chunk arrives (a tab restored on reload), the
             text is drawn as the editor will show it. */}
         <Suspense fallback={<Show when={!props.source}>
-          <div class="rich-host"><div class="rich prose" innerHTML={render(props.body, { exists: (t: string) => linkTarget()(t) != null, attachment: store().attachments.lookup })} ref={(el) => fitTables(el)} /></div>
+          <div class="rich-host"><div class="rich prose" innerHTML={render(markedLists(props.body), { exists: (t: string) => linkTarget()(t) != null, attachment: store().attachments.lookup })} ref={(el) => fitTables(el)} /></div>
         </Show>}>
           <Show
             when={props.source}
-            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} onDraftDiscard={discardDraft} />}
+            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} onDraftDiscard={discardDraft} liveList={liveList} />}
           >
             <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} kept={props.kept} />
           </Show>
@@ -1581,12 +1602,12 @@ function propDate(value: string) {
   return d.getFullYear() === new Date().getFullYear() ? fmtDate(d) : fmtFullDate(d);
 }
 
-function Reader(props: { store: Store; body: string; proseRef: (el: HTMLElement | null) => void; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; openFile: (name: string) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
+function Reader(props: { store: Store; nav: PageNav; pageId: string | null; body: string; proseRef: (el: HTMLElement | null) => void; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; openFile: (name: string) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body)).filter(([k, v]) => v.trim() && k !== "untrusted");
   // A memo, so that a change elsewhere doesn't draw the note again and stop a
   // video that plays in it.
-  const html = createMemo(() => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); });
+  const html = createMemo(() => { const target = store().linkResolver(); return render(withSums(markedLists(props.body)), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); });
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
   const drawn = (el: HTMLDivElement) => { prose = el; fitTables(el); props.proseRef(el); };
@@ -1607,6 +1628,16 @@ function Reader(props: { store: Store; body: string; proseRef: (el: HTMLElement 
     else if (link.dataset.ref != null) props.openLink({ href: `aquamarine:${link.dataset.ref}`, text: link.dataset.label ?? link.textContent ?? "" });
     else if (/^(https?|mailto):/.test(link.getAttribute("href") || "")) openExternal(link.href);
   }
+  const lists = createMemo(() => listBlocks(props.body.split("\n")).map((list) => list.text));
+  const drawer = listDrawer({ store: props.store, nav: props.nav, pageId: () => props.pageId });
+  createEffect(on(html, () => {
+    for (const el of prose?.querySelectorAll<HTMLElement>(`[data-callout^="${LIST_MARK}"]`) ?? []) {
+      const at = Number(el.dataset.callout!.slice(LIST_MARK.length + 1));
+      const text = createMemo((before: string) => lists()[at] ?? before, lists()[at] ?? "");
+      el.className = "live-list";
+      onCleanup(drawer(el, { text }));
+    }
+  }));
   // The label saved in the note is what other apps show; here a reference
   // shows its record's current name, or that the record cannot be read.
   createEffect(on(() => (store(), html()), () => {

@@ -1,3 +1,4 @@
+import { createSignal, type Accessor } from "solid-js";
 import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { Slice, type MarkType, type Node, type NodeType, type ResolvedPos } from "prosemirror-model";
@@ -379,6 +380,10 @@ function selectWhole(dir: -1 | 1): Command {
   };
 }
 
+// Draws a live list into `el` and answers how to take it away. `text` is its
+// Markdown now and `leave` puts the focus back in the note's text.
+export type DrawList = (el: HTMLElement, list: { text: Accessor<string>; leave: () => void }) => () => void;
+
 export interface RichOptions {
   placeholder: string;
   renderRaw: (source: string) => string;
@@ -403,6 +408,8 @@ export interface RichOptions {
   onDraftDiscard?: ((hash: string) => void) | undefined;
   // Files pasted or dropped in; `at` is where a drop landed.
   onFiles?: ((files: File[], at: number | null) => void) | undefined;
+  // Without it a live list shows as the callout it is written as.
+  liveList?: DrawList | undefined;
   // Where an embedded image's bytes are, or null when there is no such file.
   imageUrl?: ((name: string) => Promise<string | null>) | undefined;
   // Calls `fn` when the files change, so an embed that found none asks
@@ -747,6 +754,46 @@ class RawView implements NodeView {
   ignoreMutation() { return true; }
 }
 
+// A live list. Its rows and controls are the app's, not text of the note, so
+// the editor leaves their events alone.
+class LiveListView implements NodeView {
+  dom: HTMLDivElement;
+  private text: Accessor<string>;
+  private setText: (text: string) => void;
+  private remove: () => void;
+  constructor(node: Node, view: EditorView, getPos: () => number | undefined, draw: DrawList) {
+    this.dom = document.createElement("div");
+    this.dom.className = "live-list";
+    this.dom.contentEditable = "false";
+    [this.text, this.setText] = createSignal(String(node.attrs.source));
+    this.remove = draw(this.dom, {
+      text: this.text,
+      leave: () => {
+        const pos = getPos();
+        if (pos != null) view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
+        view.focus();
+      }
+    });
+  }
+  update(node: Node) {
+    if (node.type !== n.live_list) return false;
+    this.setText(node.attrs.source);
+    return true;
+  }
+  // A press beside the rows and controls selects the list.
+  stopEvent(event: Event) { return !/^(mouse|pointer|touch|click|drag|drop)/.test(event.type) || !!(event.target as Element).closest("[data-row], button, input, [role=menu]"); }
+  ignoreMutation() { return true; }
+  destroy() { this.remove(); }
+}
+
+// Enter on a selected live list goes to its first row or button.
+const enterList: Command = (state, _dispatch, view) => {
+  const { selection } = state;
+  if (!(selection instanceof NodeSelection) || selection.node.type !== n.live_list) return false;
+  (view?.nodeDOM(selection.from) as HTMLElement | null)?.querySelector<HTMLElement>(".check-btn, .page-row, button, input")?.focus();
+  return true;
+};
+
 // The label shown for a link in place of its text: a readable one for a link
 // labelled with its own address, and the day for a Markdown link to a daily
 // note named by its title, as a wikilink shows it.
@@ -853,7 +900,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
         "Mod-Shift-z": redo,
         Backspace: chainCommands(undoInputRule, selectWhole(-1)),
         Delete: selectWhole(1),
-        Enter: chainCommands(enterInCell, enterAfterSelectedNode, enterAfterFence, enterTypedTable, splitListItem(n.list_item)),
+        Enter: chainCommands(enterList, enterInCell, enterAfterSelectedNode, enterAfterFence, enterTypedTable, splitListItem(n.list_item)),
         "Shift-Enter": chainCommands(exitCode, (state, dispatch) => {
           if (dispatch) dispatch(state.tr.replaceSelectionWith(n.hard_break.create()).scrollIntoView());
           return true;
@@ -912,7 +959,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     nodeViews: {
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
       raw: (node) => new RawView(node, options.renderRaw),
-      live_list: (node) => new RawView(node, options.renderRaw),
+      live_list: (node, v, getPos) => (options.liveList ? new LiveListView(node, v, getPos, options.liveList) : new RawView(node, options.renderRaw)),
       table: (_node, v, getPos) => new TableView(v, getPos),
       table_cell: (node) => new CellView(node),
       callout: (node, v, getPos) => (isDraft(node) ? new DraftCalloutView(node, v, getPos, options.onDraftDiscard) : new CalloutView(node, v, getPos)),

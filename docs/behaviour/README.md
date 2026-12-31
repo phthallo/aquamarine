@@ -238,6 +238,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - notes/publishing.md: publishing, settings, unpublishing, the "Changes not published" state.
 - notes/custom-domains.md: adding and checking a publishing domain.
 - notes/import-and-export.md: importing an Obsidian vault or zip; exporting the workspace.
+- notes/live-lists.md: lists of tasks, notes or records in a note that follow the workspace.
 - notes/sums.md: the calculator in note lines, the answer after "=", and totals per section.
 - notes/handwriting.md: writing with a pen on a note in read mode and on a task's notes; how the ink follows the words.
 - notes/files.md: opening a PDF or an image from a note or a canvas; PDF highlights; new versions of a file and its history; annotating an image on a canvas.
