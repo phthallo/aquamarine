@@ -37,7 +37,7 @@
 .ext-entry { justify-content: space-between; }
 .ext-view-body { container: ext-view / inline-size; }
 .tab-more > .ext-more-items > button { display: flex; }
-.tab-more > .ext-more-items > button:disabled { background: none; color: var(--ink-3); cursor: default; }
+.ext-more > .ext-more-items > button:disabled { background: none; color: var(--ink-3); cursor: default; }
 :root[data-eink="on"] .tab-more > .ext-more-items { width: max-content; max-width: 320px; }
 /* Extension tabs. Extensions bring no CSS of their own, so these classes are the vocabulary they build with. */
 .ext-view-body[aria-busy="true"] { cursor: progress; }

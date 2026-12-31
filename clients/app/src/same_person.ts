@@ -102,39 +102,13 @@ async function find(store: Store, list: List) {
   list.seen = stamp(store);
   const { generation } = store;
   try {
-    await loadMerges(store);
-    const [{ same_pairs }, ...read] = await Promise.all([wasmRuns(), records(store, "people"), records(store, "entities")]);
-    if (store.stale(generation)) return;
-    // An organisation's address may be on two people, so both are needed.
-    const [people, entities] = read[0] && read[1] ? read as [Row[], Row[]] : [[], []];
-    const host = hostFor(store);
-    const projects = store.projectList.map((p): Row => ({ id: p.id, updated_at: p.updated_at ?? "", data: detailsOf(p), added: projectAdded(store, p.id), tags: [] }));
-    const said = (type: string) => JSON.stringify((apart(store) ?? []).filter((p) => p.record_type === type).map((p) => p.ids.map(kept)));
-    const elsewhere = runsJson(entities.map((e) => e.data));
-    const names = new Map([...people, ...entities].map((r) => [r.id, nameOf(r.data)]));
-    for (const p of store.pages.values()) names.set(p.id, p.title);
-    const pairs = ([["people", people, elsewhere], ["entities", entities, "[]"], [null, projects, "[]"]] as const).flatMap(([of, rows, others]): Asked[] => {
-      const byId = new Map(rows.map((r) => [r.id, r]));
-      const found = JSON.parse(same_pairs(runsJson(rows.map((r) => [r.id, r.data])), others, said(of ? RECORD : "Project"))) as { from: string; into: string; why: string; network: string; name: string }[];
-      return found.map((pair) => {
-        const two = [pair.into, pair.from].map((id) => {
-          const row = byId.get(id)!, { open, done } = of ? { open: [], done: [] } : projectTasks(store, id);
-          return { ...row, open: open.length, done: done.length, todoist: !of && movesInTodoist(store, id) };
-        });
-        if (two[1]!.open + two[1]!.done > two[0]!.open + two[0]!.done) two.reverse();
-        const declared = of ? Object.keys(host!.collections().find((c) => c.extensionId === of && c.collection === of)?.schema.properties ?? {}) : ["name", "color", "other_names", "keyword", "page_id"];
-        // Organisations and places can hold others too.
-        const order = [...new Set([...declared, ...two.flatMap(({ data }) => Object.keys(data))])];
-        const reason = whyOf(pair, two);
-        const told = tellApart(store, two, order, names, reason);
-        const halves = two.map((half, i) => ({ ...half, ...told.halves[i]! })) as [Half, Half];
-        const kind = of === "people" ? "person" : of ? String(halves[0].data.kind) : "project";
-        return {
-          key: `same:${halves[0].id}:${halves[1].id}`, title: `Same ${kind}? ${told.title}`, why: told.why, reason, mark: of === "people" ? "people" : of ? "place" : "project",
-          of, halves, names, order
-        };
-      });
-    });
+    const all = await read(store);
+    if (!all) return;
+    const pairs = (["people", "entities", null] as const).flatMap((of) => matches(store, all, of, all.rows(of)).map((pair) => {
+      const two = [pair.into, pair.from].map((id) => all.rows(of).find((r) => r.id === id)!) as [Row, Row];
+      if (tasksOf(store, of, two[1]) > tasksOf(store, of, two[0])) two.reverse();
+      return ask(store, all, of, two, pair);
+    }));
     setSame({ generation, pairs });
     store.changed();
   } finally {
@@ -144,6 +118,116 @@ async function find(store: Store, list: List) {
       look(store, true);
     }
   }
+}
+
+export type Of = Asked["of"];
+interface Match { from: string; into: string; why: string; network: string; name: string }
+// Every record that can be merged, as of now.
+interface All {
+  rows: (of: Of) => Row[];
+  // False on a device without the key of people or of organisations and places,
+  // which then can't say what matches.
+  opened: boolean;
+  names: Map<string, string>;
+  same: (records: string, elsewhere: string, apart: string) => string;
+}
+
+// Null once another workspace is open.
+async function read(store: Store): Promise<All | null> {
+  const { generation } = store;
+  await loadMerges(store);
+  const [{ same_pairs }, ...found] = await Promise.all([wasmRuns(), records(store, "people"), records(store, "entities")]);
+  if (store.stale(generation)) return null;
+  const [people, entities] = found.map((rows) => rows ?? []) as [Row[], Row[]];
+  const projects = store.projectList.map((p): Row => ({ id: p.id, updated_at: p.updated_at ?? "", data: detailsOf(p), added: projectAdded(store, p.id), tags: [] }));
+  const names = new Map([...people, ...entities].map((r) => [r.id, nameOf(r.data)]));
+  for (const p of store.pages.values()) names.set(p.id, p.title);
+  return { rows: (of) => (of === "people" ? people : of ? entities : projects), opened: !found.includes(null), names, same: same_pairs };
+}
+
+// The pairs among `rows` that may be the same. `rest`: records whose addresses
+// tell none of them apart.
+function matches(store: Store, all: All, of: Of, rows: Row[], rest: Row[] = []): Match[] {
+  // An organisation's address may be on two people, so both are needed.
+  if (of && !all.opened) return [];
+  const said = (apart(store) ?? []).filter((p) => p.record_type === (of ? RECORD : "Project")).map((p) => p.ids.map(kept));
+  const elsewhere = [...(of === "people" ? all.rows("entities") : []), ...rest].map((r) => r.data);
+  return JSON.parse(all.same(runsJson(rows.map((r) => [r.id, r.data])), runsJson(elsewhere), JSON.stringify(said)));
+}
+
+const tasksOf = (store: Store, of: Of, { id }: Row) => (of ? 0 : Object.values(projectTasks(store, id)).flat().length);
+
+// The question about `two`, of which the first is the one to keep unless the
+// member chooses the other. `match`: why they may be the same.
+function ask(store: Store, all: All, of: Of, two: [Row, Row], match?: Match): Asked {
+  const { names } = all;
+  const full = two.map((row) => {
+    const { open, done } = of ? { open: [], done: [] } : projectTasks(store, row.id);
+    return { ...row, open: open.length, done: done.length, todoist: !of && movesInTodoist(store, row.id) };
+  });
+  const declared = of ? Object.keys(hostFor(store)!.collections().find((c) => c.extensionId === of && c.collection === of)?.schema.properties ?? {}) : ["name", "color", "other_names", "keyword", "page_id"];
+  // Organisations and places can hold others too.
+  const order = [...new Set([...declared, ...two.flatMap(({ data }) => Object.keys(data))])];
+  const reason = match ? whyOf(match, two) : "";
+  const told = tellApart(store, two, order, names, reason);
+  const halves = full.map((half, i) => ({ ...half, ...told.halves[i]! })) as [Half, Half];
+  return {
+    key: `same:${halves[0].id}:${halves[1].id}`, title: `Same ${kindOf(of, halves[0])}? ${told.title}`, why: told.why, reason, mark: of === "people" ? "people" : of ? "place" : "project",
+    of, halves, names, order
+  };
+}
+
+const kindOf = (of: Of, { data }: Side) => (of === "people" ? "person" : of ? String(data.kind) : "project");
+
+// What "Merge with…" on one record offers.
+export interface Choices {
+  name: string;
+  // "person", "organisation", "place" or "project".
+  kind: string;
+  // Those that match by the rules first, each with why, then the others by name.
+  others: { id: string; name: string; hint: string; text: string }[];
+  // The question about the record and one of the others. `first`: the one to
+  // show first, as before.
+  ask: (id: string, first?: string) => Asked;
+}
+
+// Reads the records again. A string says why the record can't be merged.
+export async function choices(store: Store, of: Of, id: string): Promise<Choices | string> {
+  const all = await read(store);
+  const me = all?.rows(of).find((r) => r.id === id);
+  if (me?.data.archived || (!of && store.projects.get(id)?.archived_at)) return "An archived record can't be merged. Restore it first.";
+  if (!all || !me) return "It was deleted or merged meanwhile.";
+  const rows = all.rows(of).filter((r) => !r.data.archived && r.data.kind === me.data.kind);
+  // The pairs join all that match with no more of them than that takes, so
+  // each one that is joined is looked at beside this record alone.
+  const joined = new Set([id]);
+  for (let size = 0, pairs = matches(store, all, of, all.rows(of)); size < joined.size;) {
+    size = joined.size;
+    for (const { from, into } of pairs) if (joined.has(from) || joined.has(into)) joined.add(from).add(into);
+  }
+  const match = new Map(rows.flatMap((row) => {
+    const pair = row !== me && joined.has(row.id) && matches(store, all, of, [me, row], all.rows(of).filter((r) => r !== me && r !== row))[0];
+    return pair ? [[row.id, pair]] : [];
+  }));
+  const named = new Map<string, number>();
+  for (const { data } of rows) named.set(nameKey(nameOf(data)), (named.get(nameKey(nameOf(data))) ?? 0) + 1);
+  const others = rows.filter((row) => row !== me).map((row) => {
+    const name = nameOf(row.data), pair = match.get(row.id), added = when(store, row.added);
+    // Two of one name are told apart by when they were made and a detail.
+    const detail = () => Object.entries(row.data).map(([field, value]) => (["name", "kind", "photo", "color"].includes(field) ? "" : cutLabel(wordsOf(field, value, all.names), NAME))).find(Boolean);
+    const told = named.get(nameKey(name))! > 1 ? [added && `Added ${added}`, detail()].filter(Boolean).join(", ") : "";
+    return { id: row.id, name, hint: told || (pair ? whyOf(pair, [me, row]) : ""), text: [name, ...otherNamesOf(row.data)].join(" ") };
+  });
+  return {
+    name: nameOf(me.data),
+    kind: kindOf(of, me),
+    others: others.sort((a, b) => Number(match.has(b.id)) - Number(match.has(a.id)) || a.name.localeCompare(b.name)),
+    ask: (other, first) => {
+      const pair = match.get(other), row = rows.find((r) => r.id === other)!;
+      const more = (r: Row) => tasksOf(store, of, r) || Object.values(r.data).reduce<number>((n, value) => n + (Array.isArray(value) ? value.length : Number(filled(value))), 0);
+      return ask(store, all, of, (first ? first === id : pair ? pair.into === id : more(me) >= more(row)) ? [me, row] : [row, me], pair);
+    }
+  };
 }
 
 const nameKey = (name: string) => name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
@@ -227,46 +311,53 @@ export function differing({ halves: [one, two], order }: Asked): string[] {
 }
 
 // The merges, the kept record and the next pair, before anything is shown.
-// `back`: the two are asked about again.
-async function moved(store: Store, asked: Asked, back = false) {
+// `again`: the two that are asked about again.
+async function moved(store: Store, ids: string[], again?: Asked) {
   await loadMerges(store).catch(() => {});
-  const ids = asked.halves.map((half) => half.id);
   // A pair with either of them has to be looked at again.
-  setSame((all) => ({ ...all, pairs: [...(back ? [asked] : []), ...(all.pairs as Asked[]).filter((p) => !p.halves.some((half) => ids.includes(half.id)))] }));
+  setSame((all) => ({ ...all, pairs: [...(again ? [again] : []), ...(all.pairs as Asked[]).filter((p) => !p.halves.some((half) => ids.includes(half.id)))] }));
   void store.sync();
   look(store, true);
 }
 
-const typeOf = (asked: Asked) => (asked.of ? RECORD : "Project");
+const idsOf = (asked: Asked) => asked.halves.map((half) => half.id);
+const typeOf = (of: Of) => (of ? RECORD : "Project");
 
 // Merges the two as they were shown, into the half `keep` with the values of
 // `picked` from the other.
 export async function merge(store: Store, asked: Asked, keep: number, picked: string[]): Promise<Merge> {
   try {
     const made = await mergeRecords(store, asked.of, asked.halves[1 - keep]!, asked.halves[keep]!, [...picked, OLD_NAME]);
-    await moved(store, asked);
+    await moved(store, idsOf(asked));
     return made;
   } catch (e) {
-    if (!(e instanceof ApiError && e.status === 409)) throw e;
+    if (!(e instanceof ApiError && (e.status === 409 || e.status === 404))) throw e;
     look(store, true);
-    throw new Error("One of the two changed meanwhile. Look at them again.");
+    throw new Error(`One of the two ${e.status === 404 ? "was deleted" : "changed"} meanwhile. Look at them again.`);
   }
 }
 
-// Takes the merge back. What was edited since stays, and is named.
+// Takes the merge back. What was edited since stays, and is named. Answers
+// whether anything did.
 export async function undoMerge(store: Store, asked: Asked, id: string) {
-  const left = await undoRecords(store, asked.of, id);
-  // The server then counts them as not the same, which nobody said.
-  await sayApart(store, asked, false).catch(() => {});
-  await moved(store, asked, true);
-  // After Ctrl+Z's own notice, which says only that it is undone.
-  if (left.length) nextTask(() => notice({ kind: "warning", text: `Undone. What was edited since stays: ${left.map(fieldWord).join(", ")}.` }));
+  // Two that the member put together are asked about by no card.
+  return takeBack(store, asked.of, idsOf(asked), id, asked.reason ? asked : undefined);
 }
 
-const sayApart = (store: Store, asked: Asked, distinct: boolean) => store.api.put("/merges/pairs", { record_type: typeOf(asked), ids: asked.halves.map((half) => half.id), distinct });
+export async function takeBack(store: Store, of: Of, ids: string[], id: string, again?: Asked) {
+  const left = await undoRecords(store, of, id);
+  // The server then counts them as not the same, which nobody said.
+  await sayApart(store, of, ids, false).catch(() => {});
+  await moved(store, ids, again);
+  // After Ctrl+Z's own notice, which says only that it is undone.
+  if (left.length) nextTask(() => notice({ kind: "warning", text: `Undone. What was edited since stays: ${left.map(fieldWord).join(", ")}.` }));
+  return !!left.length;
+}
+
+const sayApart = (store: Store, of: Of, ids: string[], distinct: boolean) => store.api.put("/merges/pairs", { record_type: typeOf(of), ids, distinct });
 
 // Whether the two are not the same, for everyone in the workspace.
 export async function setApart(store: Store, asked: Asked, distinct: boolean) {
-  await sayApart(store, asked, distinct);
-  await moved(store, asked, !distinct);
+  await sayApart(store, asked.of, idsOf(asked), distinct);
+  await moved(store, idsOf(asked), distinct ? undefined : asked);
 }

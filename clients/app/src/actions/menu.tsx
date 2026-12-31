@@ -1,6 +1,6 @@
 import { Index, Match, Show, Switch, type Accessor } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "~/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "~/ui/dropdown-menu";
 import { SEPARATOR, isGroup, type Action, type ActionGroup, type MenuEntry } from "./action";
 
 function Glyph(props: { of: Action["glyph"]; slot: boolean }) {
@@ -15,6 +15,7 @@ function Item(props: { action: Action; slot: boolean }) {
   return (
     <DropdownMenuItem danger={!!props.action.danger} disabled={!!props.action.disabled} onSelect={() => props.action.run()}>
       <Glyph of={props.action.glyph} slot={props.slot} />{props.action.label}
+      <Show when={props.action.why}>{(why) => <DropdownMenuShortcut class="tracking-normal opacity-100">{why()}</DropdownMenuShortcut>}</Show>
     </DropdownMenuItem>
   );
 }
