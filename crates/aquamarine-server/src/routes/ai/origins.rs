@@ -420,6 +420,18 @@ fn of_slack(args: &Map<String, Value>, text: &str, host: Option<&str>) -> Vec<Or
     found
 }
 
+/// Who wrote the message `id` of a channel or thread that was read, and its
+/// words. `None` when the answer doesn't have it, or can't tell whose it is.
+pub(super) fn said(channel: &str, id: &str, text: &str) -> Option<(String, String)> {
+    let read = reply::chat(text, channel);
+    if forged(&read.text) {
+        return None;
+    }
+    let mut of = read.messages.into_iter().filter(|m| m.id == id);
+    let message = of.next()?;
+    of.next().is_none().then_some((message.name, message.text))
+}
+
 /// When the Slack message with this timestamp was sent.
 fn sent_at(timestamp: &str) -> Option<NaiveDateTime> {
     let seconds = timestamp.split('.').next()?.parse().ok()?;

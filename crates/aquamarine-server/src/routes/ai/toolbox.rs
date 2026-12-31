@@ -1,6 +1,6 @@
 //! `Ai::Toolbox` and `Ai::Summary`: the tools one user's assistant can call
 //! in one workspace, and the line a proposed change shows the user.
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -2220,23 +2220,8 @@ impl Toolbox {
     /// told of, for the task's source. Only with the member's own Slack, where
     /// reading threads needs no answer from them.
     pub(super) async fn read_named(&self, by: sources::By, input: &Value) -> Result<(), ApiError> {
-        let reads = |tool: &&Tool| {
-            tool.remote_name.as_deref() == Some("slack_read_thread")
-                && tool
-                    .server
-                    .as_ref()
-                    .and_then(|s| s.reached())
-                    .map(|s| s.key)
-                    == Some("slack")
-                && !tool.write
-                && self.verdict(tool, false).rule == Rule::Allow
-        };
-        let mut tools = self.tools.iter().chain(&self.remote);
-        let (Some(tool), Some(args), None) = (tools.find(reads), input.as_object(), self.reads)
+        let (Some((tool, server, remote)), Some(args)) = (self.reads_threads(), input.as_object())
         else {
-            return Ok(());
-        };
-        let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) else {
             return Ok(());
         };
         let mut conn = self.author.pool.acquire().await?;
@@ -2255,6 +2240,78 @@ impl Toolbox {
             }
         }
         Ok(())
+    }
+
+    /// What a run of the job that adds messages to an event may say: the
+    /// messages that `input` links, each with its author and its words as
+    /// Slack gives them now. The model only chooses them, so a message can't
+    /// make it write words that nobody wrote. One that Slack doesn't give is
+    /// left out.
+    pub(super) async fn quoted(&self, by: sources::By, input: &Value) -> Result<Value, ApiError> {
+        let links = input["links"].as_array().into_iter().flatten();
+        let mut answers: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
+        let mut messages: Vec<Value> = Vec::new();
+        for link in links.take(service_jobs::MESSAGES).map(params::to_s) {
+            let Some(place) = service_jobs::Place::of(&link, self.slack_host().as_deref()) else {
+                continue;
+            };
+            let thread = (place.channel.clone(), place.thread.clone());
+            if !answers.contains_key(&thread) {
+                let answer = self.thread(by, &place).await?;
+                answers.insert(thread.clone(), answer);
+            }
+            let answer = answers[&thread].as_deref();
+            let said = answer.and_then(|text| origins::said(&place.channel, &place.message, text));
+            if let Some((from, text)) = said {
+                let (from, text) = (untrusted::clean(&from), untrusted::clean(&text));
+                messages.push(json!({ "from": from, "text": text, "link": place.link }));
+            }
+        }
+        Ok(json!({ "id": input["id"], "messages": messages }))
+    }
+
+    /// What Slack answers for the thread of `place`.
+    async fn thread(
+        &self,
+        by: sources::By,
+        place: &service_jobs::Place,
+    ) -> Result<Option<String>, ApiError> {
+        let Some((tool, server, remote)) = self.reads_threads() else {
+            return Ok(None);
+        };
+        let args = Map::from_iter([
+            ("channel_id".to_string(), json!(place.channel)),
+            ("message_ts".to_string(), json!(place.thread)),
+        ]);
+        let sent = Value::Object(args.clone());
+        let called = servers::call_tool(&self.author.pool, server, remote, sent);
+        let Ok(Ok(called)) = tokio::time::timeout(NAMED_WAIT, called).await else {
+            return Ok(None);
+        };
+        self.remember(by, tool, &args, &called).await?;
+        Ok(called
+            .ok()
+            .filter(|(_, error)| !error)
+            .map(|(text, _)| text))
+    }
+
+    /// The member's own Slack's tool that reads a thread, where that needs no
+    /// answer from them.
+    fn reads_threads(&self) -> Option<(&Tool, &servers::Stored, &str)> {
+        let reads = |tool: &&Tool| {
+            tool.remote_name.as_deref() == Some("slack_read_thread")
+                && tool
+                    .server
+                    .as_ref()
+                    .and_then(|s| s.reached())
+                    .map(|s| s.key)
+                    == Some("slack")
+                && !tool.write
+                && self.verdict(tool, false).rule == Rule::Allow
+        };
+        let mut tools = self.tools.iter().chain(&self.remote);
+        let tool = tools.find(reads).filter(|_| self.reads.is_none())?;
+        Some((tool, tool.server.as_ref()?, tool.remote_name.as_deref()?))
     }
 
     /// The listed read `remote` of the connection `server`, when the run may

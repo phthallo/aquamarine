@@ -656,6 +656,7 @@ pub(in crate::routes::ai) struct ChatMessage {
     pub(in crate::routes::ai) id: String,
     pub(in crate::routes::ai) user: Option<String>,
     pub(in crate::routes::ai) name: String,
+    pub(in crate::routes::ai) text: String,
 }
 
 /// What an answer says about the conversation `id`.
@@ -673,6 +674,7 @@ pub(in crate::routes::ai) fn chat(text: &str, id: &str) -> ChatAnswer {
             id: m.id?,
             user: m.user,
             name: m.name,
+            text: m.text,
         })
     };
     ChatAnswer {
