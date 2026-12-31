@@ -25,10 +25,15 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-retry-job-failed", retry_job_failed),
     case("ai/workflows-late-change", late_change),
     case("ai/workflows-goes-on", goes_on),
+    case("ai/workflows-continues", continues),
+    case("ai/workflows-continues-given-up", continues_not),
     case("ai/held-draft-of-a-dead-server", held_draft),
 ];
 
 const SERVER_ERROR: &str = "The run stopped because of a server error.";
+/// The error of a run that called [`connect`]'s service.
+const NOT_CERTAIN: &str = "The run stopped because of a server error. It wasn't tried again, \
+    because it isn't certain what it changed in Local tools.";
 
 /// A model, and an MCP server, that answers what `answer` gives and leaves
 /// every other request without an answer until it is dropped.
@@ -241,7 +246,7 @@ fn shows(ws: &Workspace, workflow: &str, run: &str, error: &str, counts: bool) -
     runs.same("/0/error", json!(error))?;
     let queued: i64 = ws.env.scalar(
         sqlx::query_scalar(
-            "SELECT count(*) FROM queue_jobs WHERE kind = 'WorkflowRetryJob' \
+            "SELECT count(*) FROM queue_jobs WHERE kind IN ('WorkflowRetryJob', 'WorkflowGoOnJob') \
              AND args ->> 'run_id' = $1 AND run_at > now() AT TIME ZONE 'UTC' + interval '4 minutes'",
         )
         .bind(run.to_string()),
@@ -327,8 +332,8 @@ fn finds(body: &str) -> Option<String> {
 }
 
 /// A run cut off by a graceful stop is retried once, and counts only when
-/// its retry is cut off too: there is no third run. One that proposed a
-/// change counts at once, and one the member stopped stays stopped. A run
+/// its retry is cut off too: there is no third run. So is one that proposed a
+/// change, and one the member stopped stays stopped. A run
 /// failed while its server still runs it calls no service after that.
 fn server_stopped(env: &Env) -> Outcome {
     let service = Holding::new(|body| (!body.contains("tools/call")).then(|| TOOLS.into()))?;
@@ -377,7 +382,7 @@ fn server_stopped(env: &Env) -> Outcome {
     finished(&ws, &news_run)?;
     finished(&ws, &milk_run)?;
     shows(&ws, &news, &news_run, SERVER_ERROR, false)?;
-    shows(&ws, &milk, &milk_run, SERVER_ERROR, true)?;
+    shows(&ws, &milk, &milk_run, SERVER_ERROR, false)?;
     let runs = ws.get(&format!("/workflows/{stopped}/runs"))?;
     runs.same("/0/status", json!("cancelled"))?;
     runs.same("/0/retrying", json!(false))?;
@@ -447,10 +452,15 @@ fn server_crashed(env: &Env) -> Outcome {
     age_beats(env, &[&news_run, &post_run, &chat])?;
     let server = another_server()?;
     for run in [&news_run, &post_run, &chat] {
-        finished(&ws, run)?.same("/error", json!(SERVER_ERROR))?;
+        let error = if *run == post_run {
+            NOT_CERTAIN
+        } else {
+            SERVER_ERROR
+        };
+        finished(&ws, run)?.same("/error", json!(error))?;
     }
     shows(&ws, &news, &news_run, SERVER_ERROR, false)?;
-    shows(&ws, &post, &post_run, SERVER_ERROR, true)?;
+    shows(&ws, &post, &post_run, NOT_CERTAIN, true)?;
     let retries: i64 = env.scalar(
         sqlx::query_scalar(
             "SELECT count(*) FROM queue_jobs WHERE kind = 'WorkflowRetryJob' \
@@ -830,6 +840,250 @@ fn goes_on(env: &Env) -> Outcome {
             "[tasks, runs with stored steps] is {left:?}, and step 1 was asked {asked} times"
         )),
     }
+}
+
+/// Makes the milk's task, and holds what comes after it. The run that is told
+/// of the milk asks for it again beside the bread, and is `finish`ed or held.
+fn shops(finish: impl Fn() -> bool) -> impl Fn(&str) -> Option<String> {
+    let add = |id: &str, title: &str| {
+        json!({ "id": id, "type": "function", "function": { "name": "tasks_create",
+            "arguments": json!({ "title": title }).to_string() } })
+    };
+    move |body| {
+        let told = body.contains("<done_before>");
+        let turned = |id: &str| body.contains(id);
+        match told {
+            _ if !body.contains("Buy what is missing.") => None,
+            false if !turned("call_milk") => Some(turn(json!([add("call_milk", "Buy milk")]))),
+            true if !turned("call_again") => Some(turn(json!([
+                add("call_again", "Buy milk"),
+                add("call_bread", "Buy bread")
+            ]))),
+            true if finish() => Some(DONE.into()),
+            _ => None,
+        }
+    }
+}
+
+fn shopping(ws: &Workspace, level: &str) -> Result<String, String> {
+    ws.create(
+        "/workflows",
+        json!({ "name": "Shop", "level": level, "instructions": "Buy what is missing." }),
+    )
+}
+
+/// Kills `server` while the model holds the run's next request, and lets
+/// another one find the run.
+fn killed(env: &Env, ws: &Workspace, server: Process, run: &str) -> Result<Process, String> {
+    drop(server);
+    age_beats(env, &[run])?;
+    let other = another_server()?;
+    finished(ws, run)?.same("/error", json!(SERVER_ERROR))?;
+    Ok(other)
+}
+
+fn titles(env: &Env, ws: &Workspace) -> Result<Vec<String>, String> {
+    env.scalar(
+        sqlx::query_scalar(
+            "SELECT COALESCE(array_agg(title ORDER BY title), '{}') FROM tasks WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )
+}
+
+/// A run whose server died after it saved a change is continued once, also
+/// with two servers and two jobs for it: the new run is told of the change,
+/// can't make it again, and stands for both in the list, where Undo takes back
+/// the changes of both. One that is cut off too counts, and there is no third.
+/// A change that the member skipped meanwhile stays skipped.
+fn continues(env: &Env) -> Outcome {
+    let done = Arc::new(AtomicBool::new(true));
+    let finish = done.clone();
+    let summed = Arc::new(AtomicUsize::new(0));
+    let sums = summed.clone();
+    let shops = shops(move || finish.load(Ordering::Relaxed));
+    let model = Holding::new(move |body| {
+        let first = body.contains("Sum up the news.");
+        sums.fetch_add(usize::from(first), Ordering::Relaxed);
+        if first {
+            Some(DONE.into())
+        } else {
+            shops(body)
+        }
+    })?;
+    for skipped in [false, true] {
+        done.store(!skipped, Ordering::Relaxed);
+        let ws = enabled(env)?;
+        provider(&ws, model.port)?;
+        let shop = if skipped {
+            shopping(&ws, "ask")?
+        } else {
+            let step = |text: &str| json!({ "kind": "ai", "instructions": text });
+            let steps = [step("Sum up the news."), step("Buy what is missing.")];
+            ws.create(
+                "/workflows",
+                json!({ "name": "Shop", "level": "auto", "steps": steps }),
+            )?
+        };
+        let _busy = Busy::new(env)?;
+        let server = another_server()?;
+        let first = start(&ws, &shop)?;
+        model.holds("call_milk", 1 + usize::from(skipped))?;
+        let server = killed(env, &ws, server, &first)?;
+        shows(&ws, &shop, &first, SERVER_ERROR, false)?;
+        if skipped {
+            let runs = ws.get(&format!("/workflows/{shop}/runs"))?;
+            let milk = runs.at("/0/actions/0/id").as_str().ok_or("no change")?;
+            ws.post(&format!("/ai/actions/{milk}/reject"), json!({}))?
+                .ok()?;
+        }
+        let other = another_server()?;
+        env.exec(
+            sqlx::query(
+                "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+                 SELECT kind, args, now() AT TIME ZONE 'UTC', max_attempts, created_at \
+                 FROM queue_jobs WHERE args ->> 'run_id' = $1 AND kind = 'WorkflowGoOnJob'",
+            )
+            .bind(first.clone()),
+        )?;
+        env.exec(
+            sqlx::query(
+                "UPDATE queue_jobs SET run_at = now() AT TIME ZONE 'UTC' \
+                 WHERE args ->> 'run_id' = $1 AND kind = 'WorkflowGoOnJob'",
+            )
+            .bind(first.clone()),
+        )?;
+        let second = wait_for("the run that continues", || {
+            let runs = ws.get(&format!("/workflows/{shop}/runs"))?;
+            runs.same("/1", Value::Null)?;
+            let id = runs.at("/0/id").as_str().map(str::to_string);
+            Ok(id.filter(|id| *id != first))
+        })?;
+        if skipped {
+            model.holds("call_bread", 1)?;
+            // Whichever has it.
+            drop(server);
+            drop(other);
+            age_beats(env, &[&second])?;
+            let _server = another_server()?;
+            finished(&ws, &second)?;
+            shows(&ws, &shop, &second, SERVER_ERROR, true)?;
+        } else {
+            finished(&ws, &second)?.same("/status", json!("done"))?;
+        }
+        let runs = ws.get(&format!("/workflows/{shop}/runs"))?;
+        runs.same("/1", Value::Null)?;
+        runs.same("/0/retry_of", Value::Null)?;
+        let (milk, bread) = if skipped {
+            ("rejected", "proposed")
+        } else {
+            ("applied", "applied")
+        };
+        runs.same("/0/actions/0/status", json!(milk))?;
+        runs.same("/0/actions/1/status", json!(bread))?;
+        runs.same("/0/actions/2", Value::Null)?;
+        let wanted: &[&str] = if skipped {
+            &[]
+        } else {
+            &["Buy bread", "Buy milk"]
+        };
+        let left = titles(env, &ws)?;
+        if left != wanted {
+            return Err(format!("the tasks are {left:?}, not {wanted:?}"));
+        }
+        for at in ["/0/actions/0/id", "/0/actions/1/id"]
+            .iter()
+            .filter(|_| !skipped)
+        {
+            let change = runs.at(at).as_str().ok_or("no change")?;
+            ws.post(&format!("/ai/actions/{change}/undo"), json!({}))?
+                .ok()?;
+        }
+        if !titles(env, &ws)?.is_empty() {
+            return Err("Undo left a task".into());
+        }
+        let started: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM ai_runs WHERE workflow_id = $1")
+                .bind(uuid(&shop)?),
+        )?;
+        if started != 2 {
+            return Err(format!("{started} runs"));
+        }
+    }
+    match summed.load(Ordering::Relaxed) {
+        1 => Ok(()),
+        asked => Err(format!("step 1 was asked {asked} times")),
+    }
+}
+
+/// A run that made a change isn't continued when its workflow was changed, the
+/// day is over, or an Undo took Auto from the workflow: it counts, and keeps
+/// its change. A tool's step whose
+/// service didn't confirm its call says so and never calls it again.
+fn continues_not(env: &Env) -> Outcome {
+    let service = Holding::new(|body| (!body.contains("tools/call")).then(|| TOOLS.into()))?;
+    let model = Holding::new(shops(|| true))?;
+    let ws = enabled(env)?;
+    let (mcp, tool) = connect(&ws, service.port)?;
+    provider(&ws, model.port)?;
+    let post = ws.create(
+        "/workflows",
+        json!({ "name": "Post", "level": "auto", "tool": tool, "tool_arguments": {},
+            "remote_server_ids": [mcp] }),
+    )?;
+    let _busy = Busy::new(env)?;
+    let mut server = another_server()?;
+    let sent = start(&ws, &post)?;
+    service.holds("tools/call", 1)?;
+    drop(server);
+    age_beats(env, &[&sent])?;
+    server = another_server()?;
+    finished(&ws, &sent)?.same("/error", json!(NOT_CERTAIN))?;
+    shows(&ws, &post, &sent, NOT_CERTAIN, true)?;
+
+    for (nth, why) in ["changed", "next day", "undone"].into_iter().enumerate() {
+        let ws = enabled(env)?;
+        provider(&ws, model.port)?;
+        let shop = shopping(&ws, "auto")?;
+        let run = start(&ws, &shop)?;
+        model.holds("call_milk", nth + 1)?;
+        server = killed(env, &ws, server, &run)?;
+        if why == "changed" {
+            let new = json!({ "instructions": "Buy what is missing. Not the milk." });
+            ws.patch(&format!("/workflows/{shop}"), new)?.ok()?;
+        } else if why == "undone" {
+            let runs = ws.get(&format!("/workflows/{shop}/runs"))?;
+            let milk = runs.at("/0/actions/0/id").as_str().ok_or("no change")?;
+            ws.post(&format!("/ai/actions/{milk}/undo"), json!({}))?
+                .ok()?;
+        } else {
+            env.exec(
+                sqlx::query(
+                    "UPDATE ai_runs SET created_at = created_at - interval '1 day' WHERE id = $1",
+                )
+                .bind(uuid(&run)?),
+            )?;
+        }
+        run_job(env, "WorkflowGoOnJob", json!({ "run_id": run }))?;
+        let runs = ws.get(&format!("/workflows/{shop}/runs"))?;
+        runs.same("/0/id", json!(run))
+            .map_err(|e| format!("{why}: {e}"))?;
+        runs.same("/0/retrying", json!(false))?;
+        let error = format!(
+            "{SERVER_ERROR} It wasn't tried again, because it may already have changed something."
+        );
+        runs.same("/0/error", json!(error))?;
+        let undone = why == "undone";
+        let status = if undone { "undone" } else { "applied" };
+        runs.same("/0/actions/0/status", json!(status))?;
+        runs.same("/1", Value::Null)?;
+        let wanted: &[&str] = if undone { &[] } else { &["Buy milk"] };
+        if titles(env, &ws)? != wanted {
+            return Err(format!("{why}: the task is gone or doubled"));
+        }
+    }
+    drop(server);
+    service.holds("tools/call", 1)
 }
 
 /// A reply that the model was asked to write again is proposed as it was when

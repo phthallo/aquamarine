@@ -297,6 +297,11 @@ pub(super) async fn answer(conn: &mut PgConnection, id: Uuid, zone: Tz) -> Resul
         .unwrap_or_default())
 }
 
+/// SQL: whether a new run continues the run that the server's stop cut off
+/// (`workflows::retry_later`). The runs lists show the two as one, the new one,
+/// which has the changes of both.
+const CONTINUED: &str = "context ?& array['retried', 'resumed_step']";
+
 /// Runs of a workflow per page.
 pub(crate) const RUNS_PAGE: i64 = 10;
 /// Runs of all of a member's workflows per page.
@@ -335,7 +340,7 @@ pub(crate) async fn of_workflow(
 ) -> Result<Vec<Value>, ApiError> {
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS}, started_by, usage, ({}) AS asks FROM ai_runs r \
-         WHERE workflow_id = $3 \
+         WHERE workflow_id = $3 AND NOT {CONTINUED} \
          AND NOT context ? 'replay' AND ($4::uuid IS NULL OR (created_at, id) < \
            (SELECT created_at, id FROM ai_runs WHERE id = $4 AND workflow_id = $3)) \
          ORDER BY created_at DESC, id DESC LIMIT {RUNS_PAGE}",
@@ -389,6 +394,7 @@ pub(crate) async fn of_member(
          w.name AS workflow_name, ({}) AS asks \
          FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
          WHERE w.account_id = $1 AND w.user_id = $2 AND NOT r.context ? 'replay' \
+         AND NOT r.{CONTINUED} \
          AND ($3::uuid IS NULL OR (r.created_at, r.id) < \
            (SELECT b.created_at, b.id FROM ai_runs b WHERE b.id = $3 AND b.user_id = $2)) \
          AND ($4::uuid IS NULL OR w.id = $4) \
@@ -453,13 +459,19 @@ async fn of_rows(
         json["ran_on"] = run.context.get("ran_on").cloned().unwrap_or(Value::Null);
         // The tokens its model calls reported (`usage::add`); null for a run
         // that reached no model.
-        json["usage"] = row
-            .try_get::<Option<Value>, _>("usage")?
-            .unwrap_or(Value::Null);
+        let resumed = run.context.get(agent::RESUMED).is_some();
+        let first = run.context.get("retry_of").filter(|_| resumed);
+        json["usage"] = match first {
+            Some(first) => super::usage::of_both(conn, run.id, first).await?,
+            None => row.try_get::<Option<Value>, _>("usage")?,
+        }
+        .unwrap_or(Value::Null);
         json["asks"] = json!(row.try_get::<bool, _>("asks")?);
         // `retry_of` names the first run that failed, on each retry of it.
         // `retrying` is set on a failed run while its automatic retry waits.
-        json["retry_of"] = run.context.get("retry_of").cloned().unwrap_or(Value::Null);
+        // Not on one that continues a run: the lists leave that one out.
+        let retry_of = run.context.get("retry_of").filter(|_| !resumed);
+        json["retry_of"] = retry_of.cloned().unwrap_or(Value::Null);
         json["nothing_new"] =
             json!(run.status == RunStatus::Done && whats_new::found_nothing(&run.context));
         // On both runs of a retry that went on after the finished steps: the
@@ -553,7 +565,8 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
         .fetch_one(&mut *conn)
         .await?;
         if interrupted {
-            workflows::retry_later(conn, *run).await?;
+            workflows::retry_later(conn, *run, true).await?;
+            workflows::tell_no_retry(conn, *run).await?;
         }
         workflows::ended(conn, *run).await?;
     }
