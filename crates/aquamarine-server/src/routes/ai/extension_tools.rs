@@ -748,10 +748,16 @@ pub(super) async fn revert(
                 text("collection"),
             )
             .await?;
+            // A field that was put back since is no longer hidden.
             let mut data = undo["hidden"].as_object().cloned().unwrap_or_default();
-            data.extend(payload);
-            let data = known(&records, data);
-            let record = extension_records::create(conn, &records, changes, data, Some(id)).await?;
+            if let Some(shape) = records.install.shape() {
+                data.retain(|field, _| shape.kind(field).is_ok());
+            }
+            data.extend(known(&records, payload));
+            let hidden = &undo["hidden"];
+            let id = Some(id);
+            let record =
+                extension_records::create_over(conn, &records, changes, hidden, data, id).await?;
             extension_records::retag(conn, &records, changes, record, names).await?;
         }
         _ => return Ok(false),

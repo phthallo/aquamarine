@@ -13,6 +13,7 @@ pub const CASES: &[Case] = &[
     case("collections/deleted-with-workspace", deleted_with_workspace),
     case("collections/type-of-5000-records", type_of_5000_records),
     case("collections/gone-after-30-days", gone_after_30_days),
+    case("collections/undo-loses-no-value", undo_loses_no_value),
 ];
 
 /// "Lent books" with Book, Who has it and Back by, and the records `rows`.
@@ -258,6 +259,35 @@ fn deleted_with_workspace(env: &Env) -> Outcome {
         0 => Ok(()),
         _ => Err(format!("{left} rows are left")),
     }
+}
+
+/// Undo of an AI change puts back what the change did, and no field that got
+/// another type or was put back meanwhile loses its value.
+fn undo_loses_no_value(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = books(&ws, json!([["Dune", "Bob", "2027-01-31"]]))?;
+    let path = format!("/collections/{id}");
+    let record = ws.get(&records(&id))?.at("/0/id").clone();
+    let at = format!("{}/{}", records(&id), record.as_str().unwrap_or_default());
+    let undo = || -> Outcome {
+        let actions = ws.get("/ai/actions")?;
+        let action = actions.at("/0/id").as_str().unwrap_or_default();
+        ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+            .ok()
+    };
+    // The date is edited as text, which no longer fits the first type.
+    ws.patch(
+        &path,
+        json!({ "change": [{ "field": "back_by", "type": "text" }] }),
+    )?
+    .ok()?;
+    ws.patch(&at, json!({ "data": { "back_by_2": "in spring" } }))?
+        .ok()?;
+    let delete = json!({ "id": record });
+    structured(&call_tool(&ws, &tool(&id, "delete"), delete)?)?;
+    undo()?;
+    ws.get(&at)?.same("/data/back_by_2", json!("in spring"))?;
+    Ok(())
 }
 
 /// A new type for a field of 5,000 records in one call, while another device

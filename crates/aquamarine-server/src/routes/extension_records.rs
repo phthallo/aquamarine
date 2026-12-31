@@ -975,8 +975,21 @@ pub(crate) async fn create(
     payload: Map<String, Value>,
     id: Option<Uuid>,
 ) -> Result<Record, ApiError> {
+    create_over(conn, records, changes, &Value::Null, payload, id).await
+}
+
+/// [`create`] of a deleted record of an own collection, which held `hidden`
+/// of removed fields.
+pub(crate) async fn create_over(
+    conn: &mut PgConnection,
+    records: &Records,
+    changes: &mut Changes,
+    hidden: &Value,
+    payload: Map<String, Value>,
+    id: Option<Uuid>,
+) -> Result<Record, ApiError> {
     let sealing = sealing(records)?;
-    let payload = settled(conn, records, &Value::Null, payload).await?;
+    let payload = settled(conn, records, hidden, payload).await?;
     let mut errors = data_problems(records, &payload);
     errors.extend(room_problem(conn, records).await?);
     if !errors.is_empty() {
