@@ -2,7 +2,8 @@
 //! nothing: another agent of the same member looks at the work first, and the
 //! member closes it. A first failed check gives the task back to its agent; after a
 //! passed or a second failed one, and where nobody checked, the work waits for the
-//! member, and the check's `end_reason` says which.
+//! member, and the check's `end_reason` says which. Work that a member's own agent
+//! left unfinished waits for the member too.
 //!
 //! While a brief is 'checking' or 'yours', only the member in the app moves,
 //! assigns, closes or deletes its task: `tasks::save` and `tasks::destroy_task` ask
@@ -24,7 +25,7 @@ use super::briefs::{self, Brief, shown_name, wider};
 use super::orchestrator::{self, works};
 use super::questions::{self, changed_names, line, task_now};
 use super::{Channel, ChannelsCtx, Draft, Who, app_only, claims, hold, id_in, key, lock, open};
-use super::{post, project_of, refused, shown, tell, waiters};
+use super::{own, post, project_of, refused, shown, tell, waiters};
 use crate::auth::{self, Session};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -85,7 +86,10 @@ struct Check {
     checker_user: Option<Uuid>,
     checker_client: Option<String>,
     checker_session: Option<String>,
+    /// The member's own agent, whose name `checker_client` is then.
+    checker_agent: Option<Uuid>,
     leads: bool,
+    told: bool,
     passed: Option<bool>,
     wrong: Option<String>,
     recommend: Option<String>,
@@ -95,16 +99,19 @@ struct Check {
     member_request: Option<String>,
     done_at: Option<NaiveDateTime>,
     sent_back: Option<Uuid>,
-    /// Who did the work.
+    /// Who did the work, as its claim has it, and the name to show.
     doer_user: Uuid,
     doer_client: String,
     doer_session: String,
+    doer_name: String,
 }
 
 const CHECK: &str = "SELECT c.id, c.brief_id, c.round, c.task, c.checker_user, c.checker_client, \
-     c.checker_session, c.leads, c.passed, c.wrong, c.recommend, c.ended_at, c.end_reason, \
+     c.checker_session, c.checker_agent, c.leads, c.told, c.passed, c.wrong, \
+     c.recommend, c.ended_at, c.end_reason, \
      c.request_id, c.member_request, c.done_at, c.sent_back, t.holder_id AS doer_user, \
-     t.client AS doer_client, t.session AS doer_session FROM task_checks c \
+     t.client AS doer_client, t.session AS doer_session, \
+     COALESCE(NULLIF(t.client, ''), t.holder_name) AS doer_name FROM task_checks c \
      JOIN task_claims t ON t.id = c.claim_id JOIN task_briefs b ON b.id = c.brief_id";
 
 impl Check {
@@ -115,8 +122,9 @@ impl Check {
 
     /// Whether `who` checks it, or did.
     fn is_for(&self, who: &Who) -> bool {
-        self.checker_user == Some(who.user)
-            && self.checker_client.as_ref() == Some(&who.client)
+        let client = self.checker_client.as_deref().unwrap_or_default();
+        self.checker_user == Some(who.member)
+            && who.is(who.member, client, self.checker_agent)
             && self
                 .checker_session
                 .as_ref()
@@ -149,20 +157,27 @@ async fn last(
 struct Checker {
     client: String,
     session: Option<String>,
+    agent: Option<Uuid>,
     leads: bool,
 }
 
-/// Why the app `client` of `brief`'s member can't check it now, if it can't: it is
-/// signed out, or may do more than the agent that gave the task.
+/// Why the app `client` of `brief`'s member, or their own agent `agent`, can't check
+/// it now, if it can't: it is signed out or not on Auto, or may do more than the
+/// agent that gave the task.
 async fn unfit(
     conn: &mut PgConnection,
     account: Uuid,
     brief: &Brief,
-    client: &str,
+    (client, agent): (&str, Option<Uuid>),
 ) -> Result<Option<&'static str>, sqlx::Error> {
     let givers = brief.givers(conn, account).await?;
-    let mut agents = auth::agents_of(conn, account, brief.by_user).await?;
-    agents.retain(|s| s.client() == client && works(s));
+    let agents = if let Some(agent) = agent {
+        Vec::from_iter(own::fit(conn, account, agent).await?)
+    } else {
+        let mut agents = auth::agents_of(conn, account, brief.by_user).await?;
+        agents.retain(|s| s.client() == client && works(s));
+        agents
+    };
     if givers.is_empty() || agents.is_empty() {
         return Ok(Some("signed_out"));
     }
@@ -185,36 +200,43 @@ async fn checker(
     brief: &Brief,
     doer: &Who,
 ) -> Result<Result<Checker, &'static str>, sqlx::Error> {
-    let own = |client: &str, session: Option<&String>| {
-        client == doer.client && session == Some(&doer.session)
+    let own = |client: &str, session: Option<&String>, agent: Option<Uuid>| match agent {
+        Some(_) => doer.agent() == agent,
+        None => doer.agent().is_none() && client == doer.client && session == Some(&doer.session),
     };
     let named = brief
         .checker_client
         .clone()
-        .filter(|client| !own(client, brief.checker_session.as_ref()));
+        .filter(|client| !own(client, brief.checker_session.as_ref(), brief.checker_agent));
     let found = if let Some(client) = named {
         Checker {
             client,
             session: brief.checker_session.clone(),
+            agent: brief.checker_agent,
             leads: false,
         }
     } else {
         let client = brief.by_client.clone();
         let choice = orchestrator::choice(conn, channel.id).await?;
-        if !choice.is(brief.by_user, &client) {
+        if !brief.led_by(&choice) {
             return Ok(Err("nobody"));
         }
-        let session = orchestrator::seated(conn, channel, brief.by_user, &client).await?;
-        if own(&client, session.as_ref().or(Some(&brief.by_session))) {
+        let session = match brief.by_agent {
+            Some(_) => None,
+            None => orchestrator::seated(conn, channel, brief.by_user, &client).await?,
+        };
+        let seat = session.as_ref().or(Some(&brief.by_session));
+        if own(&client, seat, brief.by_agent) {
             return Ok(Err("nobody"));
         }
         Checker {
             client,
             session,
+            agent: brief.by_agent,
             leads: true,
         }
     };
-    if found.session.is_none() && found.client == doer.client {
+    if found.session.is_none() && found.agent.is_none() && found.client == doer.client {
         let other: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM channel_places p JOIN channels c ON c.id = p.channel_id \
              WHERE c.account_id = $1 AND p.reader_id = $2 AND p.client = $3 AND p.session <> $4 \
@@ -231,7 +253,8 @@ async fn checker(
             return Ok(Err("nobody"));
         }
     }
-    Ok(match unfit(conn, account, brief, &found.client).await? {
+    let who = (&*found.client, found.agent);
+    Ok(match unfit(conn, account, brief, who).await? {
         Some(why) => Err(why),
         None => Ok(found),
     })
@@ -287,24 +310,59 @@ pub(super) async fn finish(
     let now = time::now();
     sqlx::query(
         "INSERT INTO task_checks (brief_id, round, task, claim_id, checker_user, checker_client, \
-         checker_session, leads, asked_at, told, ended_at, end_reason) \
+         checker_session, leads, asked_at, told, ended_at, end_reason, checker_agent) \
          SELECT $1, COALESCE(max(round), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9, \
-           CASE WHEN $9 THEN $8 END, $10 FROM task_checks WHERE brief_id = $1",
+           CASE WHEN $9 THEN $8 END, $10, $11 FROM task_checks WHERE brief_id = $1",
     )
     .bind(brief.id)
     .bind(task)
     .bind(claim)
-    .bind(checker.is_some().then_some(who.user))
+    .bind(checker.is_some().then_some(who.member))
     .bind(checker.as_ref().map(|c| &c.client))
     .bind(checker.as_ref().and_then(|c| c.session.as_ref()))
     .bind(checker.as_ref().is_some_and(|c| c.leads))
     .bind(now)
     .bind(checker.is_none())
     .bind(why)
+    .bind(checker.as_ref().and_then(|c| c.agent))
     .execute(&mut *conn)
     .await?;
     briefs::to_state(conn, brief.id, state).await?;
     finished(conn, claim).await
+}
+
+/// Gives the work of `claim` on `brief`, whose locks the caller has, to the member as
+/// it is: the own agent that had it stopped before it finished, and nobody checks it.
+pub(super) async fn stopped(
+    conn: &mut PgConnection,
+    account: Uuid,
+    brief: &Brief,
+    claim: Uuid,
+) -> Result<(), sqlx::Error> {
+    let task = task_now(conn, account, brief.task_id).await?;
+    let now = time::now();
+    sqlx::query(
+        "INSERT INTO task_checks (brief_id, round, task, claim_id, asked_at, told, ended_at, \
+         end_reason) SELECT $1, COALESCE(max(round), 0) + 1, $2, $3, $4, true, $4, 'stopped' \
+         FROM task_checks WHERE brief_id = $1",
+    )
+    .bind(brief.id)
+    .bind(task)
+    .bind(claim)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE task_claims SET ended_at = COALESCE(ended_at, $2), \
+         end_reason = COALESCE(end_reason, 'stopped'), told = true WHERE id = $1",
+    )
+    .bind(claim)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    briefs::to_state(conn, brief.id, "yours").await?;
+    questions::drop_of(conn, account, claim).await?;
+    tell_of(conn, account, brief).await
 }
 
 /// What `finish` answers of the check that `claim` led to, also when it is sent
@@ -403,7 +461,7 @@ impl Verdict {
 fn judged(task: Uuid, check: &Check) -> Value {
     let mut answer = json!({ "task_id": task, "round": check.round });
     if check.passed == Some(false) && check.round < ROUNDS {
-        answer["back_to"] = json!(shown_name(&check.doer_client, Some(&check.doer_session)));
+        answer["back_to"] = json!(shown_name(&check.doer_name, Some(&check.doer_session)));
     } else {
         answer["to_member"] = json!(true);
     }
@@ -428,12 +486,11 @@ pub(crate) async fn check(
     let brief = briefs::open_brief(conn, account, task.id, "FOR UPDATE").await?;
     let before: Vec<Check> = sqlx::query_as(&format!(
         "{CHECK} WHERE b.account_id = $1 AND b.task_id = $2 AND c.checker_user = $3 \
-         AND c.checker_client = $4 AND c.passed IS NOT NULL ORDER BY c.ended_at DESC"
+         AND c.passed IS NOT NULL ORDER BY c.ended_at DESC"
     ))
     .bind(account)
     .bind(task.id)
-    .bind(who.user)
-    .bind(&who.client)
+    .bind(who.member)
     .fetch_all(&mut *conn)
     .await?;
     let mut before = before.iter().filter(|check| check.is_for(who));
@@ -544,7 +601,7 @@ async fn barred(
         hold(conn, &channel).await?;
         orchestrator::hold_default(conn, &channel).await?;
         let choice = orchestrator::choice(conn, channel.id).await?;
-        if !choice.is(who.user, &who.client) {
+        if !choice.is(who.member, &who.client, who.agent()) {
             let says = "You are not this channel's orchestrator any more.";
             return Ok(Some(("changed", says.into())));
         }
@@ -627,13 +684,7 @@ pub(crate) async fn hand_over_due(pool: &PgPool) -> Result<(), sqlx::Error> {
             continue;
         };
         if brief.state == "given" {
-            // Its agent isn't told to go on any more.
-            sqlx::query("UPDATE task_checks SET doer_told = true WHERE id = $1")
-                .bind(check.id)
-                .execute(&mut *tx)
-                .await?;
-            briefs::to_state(&mut tx, brief.id, "yours").await?;
-            tell_of(&mut tx, account, &brief).await?;
+            back_to_member(&mut tx, account, &brief).await?;
         } else if let Some(why) = due(&mut tx, account, &brief, &check).await? {
             hand_over(&mut tx, account, &brief, &check, why).await?;
         }
@@ -642,8 +693,32 @@ pub(crate) async fn hand_over_due(pool: &PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// Gives work that a check gave back, and that its agent doesn't take again, to the
+/// member. `brief` is locked. False for a task that nobody finished yet.
+pub(super) async fn back_to_member(
+    conn: &mut PgConnection,
+    account: Uuid,
+    brief: &Brief,
+) -> Result<bool, sqlx::Error> {
+    // Its agent isn't told to go on any more.
+    let checks = sqlx::query("UPDATE task_checks SET doer_told = true WHERE brief_id = $1")
+        .bind(brief.id)
+        .execute(&mut *conn)
+        .await?;
+    if checks.rows_affected() == 0 {
+        return Ok(false);
+    }
+    briefs::to_state(conn, brief.id, "yours").await?;
+    tell_of(conn, account, brief).await?;
+    Ok(true)
+}
+
 /// Locks the workspace and the project of `brief`, unless somebody has them.
-async fn held(conn: &mut PgConnection, account: Uuid, brief: Uuid) -> Result<bool, sqlx::Error> {
+pub(super) async fn held(
+    conn: &mut PgConnection,
+    account: Uuid,
+    brief: Uuid,
+) -> Result<bool, sqlx::Error> {
     let workspace = sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE SKIP LOCKED")
         .bind(account)
         .execute(&mut *conn)
@@ -675,18 +750,27 @@ async fn due(
     let client = check.checker_client.as_deref().unwrap_or_default();
     if check.leads {
         let choice = orchestrator::choice(conn, brief.channel_id).await?;
-        if !choice.is(brief.by_user, client) {
+        if !choice.is(brief.by_user, client, check.checker_agent) {
             return Ok(Some("changed"));
         }
     }
-    if let Some(why) = unfit(conn, account, brief, client).await? {
+    let who = (client, check.checker_agent);
+    if let Some(why) = unfit(conn, account, brief, who).await? {
         return Ok(Some(why));
+    }
+    // The run that had the work to check is over.
+    if let Some(agent) = check.checker_agent
+        && check.told
+        && !own::runs(conn, agent).await?
+    {
+        return Ok(Some("silent"));
     }
     let heard: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM task_checks c WHERE c.id = $1 AND (c.asked_at > $2 \
            OR EXISTS (SELECT 1 FROM channel_messages m WHERE m.channel_id = $3 \
              AND m.thread_id = $4 AND m.author_id = $5 AND m.client = $6 \
-             AND COALESCE($7, m.session) = m.session AND (m.client, m.session) <> ($8, $9) \
+             AND m.author_kind = 'client' AND COALESCE($7, m.session) = m.session \
+             AND (m.client, m.session) <> ($8, $9) \
              AND m.created_at > GREATEST(c.asked_at, $2))))",
     )
     .bind(check.id)
@@ -776,14 +860,17 @@ pub(super) async fn changed(
     let found: Vec<News> = sqlx::query_as(&format!(
         "WITH mine AS (SELECT c.id, true AS checks FROM task_checks c \
              JOIN task_claims d ON d.id = c.claim_id \
-             WHERE c.checker_user = $2 AND c.checker_client = $3 \
-             AND COALESCE(c.checker_session, $4) = $4 AND (d.client, d.session) <> ($3, $4) \
+             WHERE c.checker_user = $6 AND c.checker_agent IS NOT DISTINCT FROM $7 \
+             AND ($7 IS NOT NULL OR c.checker_client = $3) \
+             AND COALESCE(c.checker_session, $4) = $4 \
+             AND (d.holder_id, d.client, d.session) <> ($2, $3, $4) \
              AND (NOT c.told OR ($5 AND c.ended_at IS NULL)) \
            UNION ALL SELECT c.id, false FROM task_claims d JOIN task_checks c ON c.claim_id = d.id \
              WHERE d.account_id = $1 AND d.holder_id = $2 AND d.client = $3 AND d.session = $4 \
              AND NOT c.doer_told) \
          SELECT c.id, mine.checks, c.round, c.wrong, c.checker_client, c.checker_session, \
-           d.client AS doer_client, d.session AS doer_session, c.ended_at IS NOT NULL AS over, \
+           COALESCE(NULLIF(d.client, ''), d.holder_name) AS doer_client, \
+           d.session AS doer_session, c.ended_at IS NOT NULL AS over, \
            b.task_id, t.title, b.state, b.end_reason, b.goal, b.settled, b.check_how \
          FROM mine JOIN task_checks c ON c.id = mine.id JOIN task_claims d ON d.id = c.claim_id \
          JOIN task_briefs b ON b.id = c.brief_id AND b.account_id = $1 \
@@ -795,6 +882,8 @@ pub(super) async fn changed(
     .bind(&who.client)
     .bind(&who.session)
     .bind(all)
+    .bind(who.member)
+    .bind(who.agent())
     .fetch_all(conn)
     .await?;
     let marks = found.iter().map(|one| Told {
@@ -1021,7 +1110,7 @@ fn of(brief: &Brief, check: &Check) -> Value {
         "task_id": brief.task_id,
         "state": brief.state,
         "version": brief.version,
-        "agent": check.doer_client,
+        "agent": check.doer_name,
         "session": check.doer_session,
         "checked_by": by,
         "checker": check.checker_client,
@@ -1094,6 +1183,12 @@ async fn settle(
     let mut changes = Changes::new(account);
     let mut sent_back = None;
     if let Some(mut draft) = text {
+        if let Some(agent) = brief.to_agent
+            && own::fit(&mut tx, account, agent).await?.is_none()
+        {
+            let name = &brief.to_client;
+            return Err(refused(format!("{name} isn't on Auto, so it can't go on.")));
+        }
         let channel = open(&mut tx, account, &key(task.f.project_id), true).await?;
         draft.thread = Some(task.id);
         let (message, new) = post(&mut tx, account, &channel, &who, draft, ctx.zone).await?;
@@ -1108,10 +1203,10 @@ async fn settle(
                AND COALESCE(session, $4) = $4)",
         )
         .bind(message)
-        .bind(who.user)
+        .bind(check.doer_user)
         .bind(&check.doer_client)
         .bind(&check.doer_session)
-        .bind(shown_name(&check.doer_client, Some(&check.doer_session)))
+        .bind(shown_name(&check.doer_name, Some(&check.doer_session)))
         .execute(&mut *tx)
         .await?;
         briefs::end(&mut tx, brief.id, "sent_back").await?;

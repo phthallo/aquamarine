@@ -363,6 +363,7 @@ async fn begin(
     let who = Who {
         kind: "client",
         user: row.user_id,
+        member: row.user_id,
         name: row.name.clone(),
         client: session.client().to_string(),
         session: row.session.clone(),

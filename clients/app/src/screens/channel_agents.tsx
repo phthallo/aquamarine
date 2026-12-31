@@ -13,25 +13,30 @@ import { allClaims, timeOf } from "../claims";
 import { attempt } from "../notify";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
-import { agentKey, OrchestratorPicker, signedOut } from "./orchestrator_picker";
+import { agentKey, goneText, heldText, OrchestratorPicker, ownerOf } from "./orchestrator_picker";
 
 interface Props { store: Store; channels: Channels; channel: Channel; people: People; onConnect: () => void }
-// `member`: whom an outside agent works for. One of the workspace has none.
-interface Row { key: string; name: string; user_id: string | null; member: string | undefined; at: string | undefined }
+// `member`: whose agent it is, unless it is this member's. `why`: what keeps an own
+// agent from starting.
+interface Row { key: string; name: string; user_id: string | null; member: string | undefined; at: string | undefined; why: string | null }
 
 // Those that used the channel, the last one first, and an orchestrator that hasn't yet.
-function rowsOf(people: People): Row[] {
-  const rows = people.recent.filter((r) => r.kind === "agent").map((r): Row => ({ key: agentKey(r.user_id ?? "", r.name), name: r.name, user_id: r.user_id, member: r.member, at: r.at }));
+function rowsOf(people: People, me: string | undefined): Row[] {
+  const rows = people.recent.filter((r) => r.kind === "agent").map((r): Row => ({ key: agentKey(r.user_id ?? "", r.name), name: r.name, user_id: r.user_id, member: r.user_id === me ? undefined : r.member, at: r.at, why: heldText(r.why) }));
   const lead = people.orchestrator?.agent;
   const key = lead && agentKey(lead.user_id, lead.client);
-  if (lead && key && !rows.some((r) => r.key === key)) rows.push({ key, name: lead.name, user_id: lead.user_id, member: lead.member, at: undefined });
+  // The one that was deleted is only in the last row.
+  if (lead && key && lead.why !== "deleted" && !rows.some((r) => r.key === key)) {
+    rows.push({ key, name: lead.name, user_id: lead.user_id, member: ownerOf(lead) === me ? undefined : lead.member, at: undefined, why: heldText(lead.why) });
+  }
   return rows;
 }
 
 export function AgentsButton(props: Props) {
   const [open, setOpen] = createSignal(false);
   const narrow = useMedia(NARROW);
-  const rows = createMemo(() => rowsOf(props.people));
+  const store = useStore(props.store);
+  const rows = createMemo(() => rowsOf(props.people, store().me?.user.id));
   const pictures = () => (
     <Show when={rows().length} fallback={<Bot size={16} aria-hidden="true" />}>
       <WhoStack max={narrow() ? 1 : 4} people={rows().map((r) => ({ name: r.name, agent: true }))} />
@@ -71,6 +76,7 @@ function Agents(props: Props & { rows: Row[] }) {
   // Only the member's own agents can be chosen, and none in an archived project.
   const [own] = createResource(() => !!lead() && !props.channel.read_only, () => props.store.api.get<OwnOrchestrators>("/channels/orchestrator").then((found) => found.agents, () => []));
   const line = (row: Row) => {
+    if (row.why) return row.why;
     const same = (agent: { name: string; user_id: string }) => agent.name === row.name && agent.user_id === row.user_id;
     const task = allClaims().filter((c) => same({ name: c.agent, user_id: c.user_id }) && Date.parse(c.until) > now())
       .sort((a, b) => Date.parse(b.reported_at) - Date.parse(a.reported_at))
@@ -97,7 +103,7 @@ function Agents(props: Props & { rows: Row[] }) {
                   <div class="channel-agent-name">
                     <b>{row().name}</b>
                     <Show when={leadKey() === key}><span class="channel-agent-leads">Orchestrator</span></Show>
-                    <Show when={row().member && row().user_id !== store().me?.user.id}><span>for {row().member}</span></Show>
+                    <Show when={row().member}><span>for {row().member}</span></Show>
                   </div>
                   <Show when={line(row())}>{(text) => <div class="channel-agent-line">{text()}</div>}</Show>
                 </div>
@@ -112,7 +118,7 @@ function Agents(props: Props & { rows: Row[] }) {
           <Show when={!props.channel.read_only} fallback={<span class="channel-agent-chosen">{lead().agent?.name ?? "None"}</span>}>
             <OrchestratorPicker id="channel-orchestrator" label="Orchestrator" agents={own() ?? []} agent={lead().agent} me={store().me?.user.id} onChoose={(agent) => void attempt(() => props.channels.choose(props.channel.id, agent))} />
           </Show>
-          <Show when={signedOut(lead().agent)}>{(text) => <div class="channel-agent-line">{text()}</div>}</Show>
+          <Show when={goneText(lead().agent)}>{(text) => <div class="channel-agent-line">{text()}</div>}</Show>
         </fieldset>
       )}</Show>
     </div>

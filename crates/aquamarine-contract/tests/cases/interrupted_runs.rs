@@ -75,6 +75,15 @@ impl Holding {
         })
     }
 
+    /// The body of a request that holds `text` and was left unanswered.
+    pub(super) fn held_body(&self, text: &str) -> Result<String, String> {
+        let held = self.held.lock().unwrap();
+        let found = held.iter().find(|(_, body)| body.contains(text));
+        found
+            .map(|(_, body)| body.clone())
+            .ok_or_else(|| format!("no request holds {text:?}"))
+    }
+
     /// Answers the requests left unanswered that hold `text`.
     pub(super) fn release(&self, text: &str, json: &str) {
         let mut held = self.held.lock().unwrap();

@@ -3,11 +3,14 @@
 //! and what a claim does to its task is an ordinary change by this client.
 use aquamarine_core::untrusted::invisible;
 use axum::http::StatusCode;
+use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
 
 use super::{Caller, waits};
 use crate::ApiError;
-use crate::auth::{self, Grant};
+use crate::auth::{self, Account, Grant, Session};
 use crate::changes::Changes;
 use crate::routes::ai::workspace::{self, Reply, Tool};
 use crate::routes::channels::briefs::{self, Give};
@@ -17,6 +20,7 @@ use crate::routes::channels::orchestrator;
 use crate::routes::channels::questions::{self, Ask, Plan};
 use crate::routes::channels::waiters::{self, MAX_WAIT, Wait};
 use crate::routes::channels::{self, Draft, Who, refused};
+use crate::routes::tasks::Ws;
 use crate::routes::workflows;
 use crate::{params, time};
 
@@ -49,6 +53,7 @@ const COMMAND: &str = "Run this command in the background within 10 minutes. It 
 const SEND_SESSION: &str = "Nothing was done. Send `session`, the same in every call.";
 const READS_NONE: &str = "Nothing was done. You may not read tasks. Ask your member to let you.";
 const ACTION: &str = "Nothing was done. Send `action`: give, answer or pass_on.";
+const HAS_ITS_TASK: &str = "Nothing was changed. You work only on the task that you were given.";
 const BURST: &str = "Nothing was changed. You made many changes in a short time. Try again in \
      ten minutes.";
 
@@ -160,7 +165,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
                 "action": { "type": "string", "enum": ["give", "answer", "pass_on"] },
                 "channel": { "type": "string" },
                 "task": { "type": "string", "description": "The id of an open task of this channel's project" },
-                "agent": { "type": "string", "description": "App, or App/session. Without it, who had the task last" },
+                "agent": { "type": "string", "description": "App, App/session or, for an agent of Aquamarine's, its name. Without it, who had the task last" },
                 "from": { "type": "string", "description": "The id of your member's message that asks for this" },
                 "goal": { "type": "string", "maxLength": 1000 },
                 "settled": { "type": "string", "maxLength": 1000, "description": "What is decided already" },
@@ -178,7 +183,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
     ]
 }
 
-pub(super) fn has(name: &str) -> bool {
+pub(in crate::routes::ai) fn has(name: &str) -> bool {
     TOOLS.contains(&name)
 }
 
@@ -205,12 +210,87 @@ fn who(caller: &Caller, args: &Map<String, Value>) -> Result<(Who, bool), ApiErr
     let who = Who {
         kind: "client",
         user: caller.user.id,
+        member: caller.user.id,
         name: caller.user.name.clone(),
         client: caller.session.client().to_string(),
         session,
         reads_tasks: caller.session.allows("read:tasks"),
     };
     Ok((who, made))
+}
+
+/// Who calls a tool: an outside client, or a run of the member's own agent.
+struct By<'a> {
+    pool: &'a PgPool,
+    account: &'a Account,
+    zone: Tz,
+    session: &'a Session,
+    client: Option<&'a Caller>,
+    run: Option<Uuid>,
+}
+
+impl By<'_> {
+    fn ws(&self) -> Ws {
+        Ws::new(self.account, self.zone)
+    }
+
+    fn allowed(&self, scope: &str) -> bool {
+        self.session.grant(scope) != Grant::Denied
+    }
+}
+
+/// The tools of a run of the member's own agent. It has one session, and takes the
+/// tasks that it was given when it starts, so it neither names one, waits nor claims.
+pub(in crate::routes::ai) fn for_runs() -> Vec<Tool> {
+    let mut tools = tools();
+    tools.retain(|tool| tool.name != WAIT);
+    for tool in &mut tools {
+        if let Some(properties) = tool.input_schema["properties"].as_object_mut() {
+            for name in ["session", "request_id", "after"] {
+                properties.remove(name);
+            }
+        }
+        if tool.name == CLAIM {
+            tool.input_schema["properties"]["action"]["enum"] =
+                json!(["report", "plan", "finish", "give_back", "check"]);
+        }
+    }
+    tools
+}
+
+/// Runs the tool `name` of [`for_runs`] for `who`, the member's own agent, in its run
+/// `run`: what it answers and whether it refused. All of it can hold what others wrote.
+pub(in crate::routes::ai) async fn in_run(
+    pool: &PgPool,
+    (account, zone): (&Account, Tz),
+    who: &Who,
+    run: Uuid,
+    name: &str,
+    input: &Value,
+) -> Result<(String, bool), ApiError> {
+    let mut args = input.as_object().cloned().unwrap_or_default();
+    for name in ["session", "request_id", "after"] {
+        args.remove(name);
+    }
+    let session = Session::own_agent(who.user, &who.name, account.id);
+    let by = By {
+        pool,
+        account,
+        zone,
+        session: &session,
+        client: None,
+        run: Some(run),
+    };
+    let claims = name == CLAIM && args.get("action").map(params::to_s).as_deref() == Some("claim");
+    let answer = match name {
+        READ => read(&by, who, &args).await,
+        POST => post(&by, who, &args).await,
+        ASK => ask(&by, who, &args).await,
+        ORCHESTRATE => orchestrate(&by, who, &args).await,
+        CLAIM if !claims => claim(&by, who, &args).await.map(|(answer, _)| answer),
+        _ => Err(refused(HAS_ITS_TASK)),
+    };
+    Ok(workspace::for_model(workspace::reply(answer)?))
 }
 
 /// Runs one of [`TOOLS`]. `gone` ends when the client drops the request.
@@ -223,18 +303,26 @@ pub(super) async fn call(
     let mut starts = Vec::new();
     let answer = async {
         let (who, made) = who(caller, args)?;
+        let by = By {
+            pool: &caller.state.pool,
+            account: &caller.account,
+            zone: caller.zone,
+            session: &caller.session,
+            client: Some(caller),
+            run: None,
+        };
         let mut answer = match name {
-            READ => read(caller, &who, args).await?,
+            READ => read(&by, &who, args).await?,
             POST | ASK if made && args.get("request_id").is_some_and(params::present) => {
                 return Err(refused(NO_SESSION));
             }
-            POST => post(caller, &who, args).await?,
-            ASK => ask(caller, &who, args).await?,
+            POST => post(&by, &who, args).await?,
+            ASK => ask(&by, &who, args).await?,
             WAIT => wait(caller, &who, args, gone).await?,
             ORCHESTRATE if made => return Err(refused(SEND_SESSION)),
-            ORCHESTRATE => orchestrate(caller, &who, args).await?,
+            ORCHESTRATE => orchestrate(&by, &who, args).await?,
             _ => {
-                let (answer, started) = claim(caller, &who, args).await?;
+                let (answer, started) = claim(&by, &who, args).await?;
                 starts = started;
                 answer
             }
@@ -249,9 +337,9 @@ pub(super) async fn call(
     Ok((workspace::reply(answer)?, starts))
 }
 
-async fn read(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
-    let account = caller.account.id;
-    let mut tx = caller.state.pool.begin().await?;
+async fn read(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
+    let account = by.account.id;
+    let mut tx = by.pool.begin().await?;
     let channel = args.get("channel").map(params::to_s).unwrap_or_default();
     let channel = channel.trim();
     channels::refuse_encrypted(&mut tx, account).await?;
@@ -261,18 +349,17 @@ async fn read(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<V
     let (mut answer, news) = if channel.is_empty() {
         let mut news = claims::news(&mut tx, account, who, again).await?;
         news.extend(checks::news(&mut tx, account, who, true).await?);
-        let names = caller.allowed("read:projects");
+        let names = by.allowed("read:projects");
         (channels::on(&mut tx, account, who, names).await?, news)
     } else {
         let channel = channels::open(&mut tx, account, channel, false).await?;
         // Before the place, as a report locks them.
         let mut news = claims::news(&mut tx, account, who, again).await?;
         news.extend(checks::news(&mut tx, account, who, true).await?);
-        let mut answer = channels::read(&mut tx, account, &channel, who, args, caller.zone).await?;
+        let mut answer = channels::read(&mut tx, account, &channel, who, args, by.zone).await?;
         // Another sign-in of the same app may only read.
-        if orchestrator::works(&caller.session)
-            && let Some(leads) =
-                briefs::overview(&mut tx, account, &channel, who, caller.zone).await?
+        if orchestrator::works(by.session)
+            && let Some(leads) = briefs::overview(&mut tx, account, &channel, who, by.zone).await?
         {
             answer["orchestrator"] = leads;
         }
@@ -284,17 +371,17 @@ async fn read(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<V
     Ok(answer)
 }
 
-fn may_write(caller: &Caller) -> Result<(), ApiError> {
-    if caller.grant("write:tasks") == Grant::Allowed {
+fn may_write(by: &By<'_>) -> Result<(), ApiError> {
+    if by.session.grant("write:tasks") == Grant::Allowed {
         Ok(())
     } else {
         Err(refused(SUGGEST_ONLY))
     }
 }
 
-async fn post(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
-    may_write(caller)?;
-    let account = caller.account.id;
+async fn post(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
+    may_write(by)?;
+    let account = by.account.id;
     let draft = Draft::new(
         &args.get("text").map(params::to_s).unwrap_or_default(),
         args.get("thread"),
@@ -302,12 +389,12 @@ async fn post(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<V
         args.get("request_id"),
     )?;
     let channel = args.get("channel").map(params::to_s).unwrap_or_default();
-    let mut tx = caller.state.pool.begin().await?;
+    let mut tx = by.pool.begin().await?;
     channels::lock(&mut tx, account, who).await?;
     let channel = channels::open(&mut tx, account, channel.trim(), true).await?;
     let (mut message, new) =
-        channels::post(&mut tx, account, &channel, who, draft, caller.zone).await?;
-    let answers = questions::went_on(&mut tx, account, who, None, caller.zone).await?;
+        channels::post(&mut tx, account, &channel, who, draft, by.zone).await?;
+    let answers = questions::went_on(&mut tx, account, who, None, by.zone).await?;
     tx.commit().await?;
     with_answers(&mut message, answers);
     if !new {
@@ -352,14 +439,14 @@ fn no_channel(on: Value, sent: &str) -> ApiError {
     })
 }
 
-async fn ask(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
-    may_write(caller)?;
-    let account = caller.account.id;
-    let zone = caller.zone;
+async fn ask(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
+    may_write(by)?;
+    let account = by.account.id;
+    let zone = by.zone;
     if args.get("action").map(params::to_s).as_deref() == Some("withdraw") {
         let id = channels::id_in(args.get("id"), "id")?;
         let id = id.ok_or_else(|| refused("Give `id`: the question's id."))?;
-        let mut tx = caller.state.pool.begin().await?;
+        let mut tx = by.pool.begin().await?;
         channels::lock(&mut tx, account, who).await?;
         let withdrawn = questions::withdraw(&mut tx, account, who, id, zone).await?;
         tx.commit().await?;
@@ -367,9 +454,9 @@ async fn ask(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Va
     }
     let question = Ask::new(args)?;
     let channel = args.get("channel").map(params::to_s).unwrap_or_default();
-    let mut tx = caller.state.pool.begin().await?;
+    let mut tx = by.pool.begin().await?;
     channels::lock(&mut tx, account, who).await?;
-    let sign_in = caller.session.id;
+    let sign_in = by.session.id;
     let asked = questions::ask(
         &mut tx,
         account,
@@ -381,7 +468,7 @@ async fn ask(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Va
     );
     let mut answer = match asked.await {
         Err(error) if error.status() == StatusCode::NOT_FOUND => {
-            let names = caller.allowed("read:projects");
+            let names = by.allowed("read:projects");
             return Err(no_channel(
                 channels::on(&mut tx, account, who, names).await?,
                 channel.trim(),
@@ -410,17 +497,13 @@ fn said(nothing: &str, error: ApiError) -> ApiError {
     ApiError::new(status, format!("{nothing} {why}"))
 }
 
-async fn orchestrate(
-    caller: &Caller,
-    who: &Who,
-    args: &Map<String, Value>,
-) -> Result<Value, ApiError> {
-    may_write(caller)?;
-    if !orchestrator::works(&caller.session) {
+async fn orchestrate(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
+    may_write(by)?;
+    if !orchestrator::works(by.session) {
         return Err(refused(READS_NONE));
     }
-    let account = caller.account.id;
-    let (zone, ws) = (caller.zone, caller.ws());
+    let account = by.account.id;
+    let (zone, ws) = (by.zone, by.ws());
     let channel = args.get("channel").map(params::to_s).unwrap_or_default();
     let channel = channel.trim();
     let action = args.get("action").map(params::to_s).unwrap_or_default();
@@ -430,11 +513,11 @@ async fn orchestrate(
         _ => return Err(refused(ACTION)),
     };
     let done = async {
-        let mut tx = caller.state.pool.begin().await?;
+        let mut tx = by.pool.begin().await?;
         let answer = if gives {
             let give = Give::new(args)?;
             channels::lock(&mut tx, account, who).await?;
-            Ok(briefs::give(&mut tx, &ws, who, &caller.session, channel, give).await?)
+            Ok(briefs::give(&mut tx, &ws, who, by.session, channel, give).await?)
         } else {
             let reply = briefs::Reply::new(args, action == "pass_on")?;
             channels::lock(&mut tx, account, who).await?;
@@ -452,21 +535,21 @@ async fn orchestrate(
 }
 
 async fn claim(
-    caller: &Caller,
+    by: &By<'_>,
     who: &Who,
     args: &Map<String, Value>,
 ) -> Result<(Value, Vec<String>), ApiError> {
-    may_write(caller)?;
-    let ws = caller.ws();
+    may_write(by)?;
+    let ws = by.ws();
     let account = ws.account_id;
     let action = args.get("action").map(params::to_s);
     if action.as_deref() == Some("plan") {
-        let planned = plan(caller, who, args).await;
+        let planned = plan(by, who, args).await;
         let answer = planned.map_err(|error| said("Nothing was changed.", error))?;
         return Ok((answer, Vec::new()));
     }
     if action.as_deref() == Some("check") {
-        return Ok((check(caller, who, args).await?, Vec::new()));
+        return Ok((check(by, who, args).await?, Vec::new()));
     }
     let step = match action.as_deref() {
         Some("report") => Some(Step::Report),
@@ -481,15 +564,22 @@ async fn claim(
         }
         None => None,
     };
-    let mut tx = caller.state.pool.begin().await?;
+    let mut tx = by.pool.begin().await?;
     // The limit of the task tools holds for a claim, which allows its steps.
     // Asked before the workspace's row is locked: see `waits`.
-    if step.is_none() && waits(caller, &mut tx, "write:tasks").await?.is_some() {
+    if step.is_none()
+        && let Some(caller) = by.client
+        && waits(caller, &mut tx, "write:tasks").await?.is_some()
+    {
         return Err(refused(BURST));
     }
     channels::lock(&mut tx, account, who).await?;
     let mut changes = Changes::new(account);
-    changes.by_mcp_client(caller.session.client_name());
+    match by.client {
+        Some(_) => changes.by_mcp_client(by.session.client_name()),
+        None => changes.by_agent(),
+    }
+    changes.made_by_run(by.run);
     if step.is_some() {
         changes.uncounted();
     }
@@ -508,57 +598,57 @@ async fn claim(
         None => {
             let task = id("task")?;
             let named = task.to_string();
-            let sign_in = &caller.session;
+            let sign_in = by.session;
             let made = claims::claim(&mut tx, &mut changes, &ws, who, sign_in, &named);
             let mut answer = made.await?;
             answer["task"] = workspace::one(&mut tx, &ws, "Task", task).await?;
             answer
         }
     };
-    let answers = questions::went_on(&mut tx, account, who, None, caller.zone).await?;
+    let answers = questions::went_on(&mut tx, account, who, None, by.zone).await?;
     with_answers(&mut answer, answers);
     let events = changes.save(&mut tx).await?;
-    let starts = workflows::started_by_write(
-        &mut tx,
-        account,
-        caller.user.id,
-        caller.session.client_name(),
-        events.changed(),
-    )
-    .await?;
+    let starts = match by.client {
+        Some(caller) => {
+            let client = by.session.client_name();
+            let user = caller.user.id;
+            workflows::started_by_write(&mut tx, account, user, client, events.changed()).await?
+        }
+        None => Vec::new(),
+    };
     tx.commit().await?;
-    events.send(&caller.state.pool);
+    events.send(by.pool);
     Ok((answer, starts))
 }
 
-async fn plan(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
-    let account = caller.account.id;
+async fn plan(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
+    let account = by.account.id;
     let claim = channels::id_in(args.get("claim"), "claim")?;
     let claim = claim.ok_or_else(|| refused("Give `claim`."))?;
     let plan = Plan::new(args)?;
-    let mut tx = caller.state.pool.begin().await?;
+    let mut tx = by.pool.begin().await?;
     channels::lock(&mut tx, account, who).await?;
-    let sign_in = caller.session.id;
-    let mut answer = claims::plan(&mut tx, &caller.ws(), who, sign_in, claim, plan).await?;
-    let answers = questions::went_on(&mut tx, account, who, None, caller.zone).await?;
+    let sign_in = by.session.id;
+    let mut answer = claims::plan(&mut tx, &by.ws(), who, sign_in, claim, plan).await?;
+    let answers = questions::went_on(&mut tx, account, who, None, by.zone).await?;
     tx.commit().await?;
     with_answers(&mut answer, answers);
     Ok(answer)
 }
 
-async fn check(caller: &Caller, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
-    if !orchestrator::works(&caller.session) {
+async fn check(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
+    if !orchestrator::works(by.session) {
         return Err(refused(READS_NONE));
     }
-    let account = caller.account.id;
+    let account = by.account.id;
     let done = async {
         let verdict = Verdict::new(args)?;
-        let mut tx = caller.state.pool.begin().await?;
+        let mut tx = by.pool.begin().await?;
         channels::lock(&mut tx, account, who).await?;
-        let own = &caller.session;
-        let mut answer = checks::check(&mut tx, &caller.ws(), who, own, verdict).await?;
+        let own = by.session;
+        let mut answer = checks::check(&mut tx, &by.ws(), who, own, verdict).await?;
         if let Ok(answer) = &mut answer {
-            let answers = questions::went_on(&mut tx, account, who, None, caller.zone).await?;
+            let answers = questions::went_on(&mut tx, account, who, None, by.zone).await?;
             with_answers(answer, answers);
         }
         tx.commit().await?;

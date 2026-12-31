@@ -4,7 +4,7 @@ import type { KeptEdits } from "../../kept_edits";
 import type { Agent, AiProvider, Members } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt, errorText, holdDelete } from "../../notify";
-import { OrchestratorPicker, signedOut } from "../orchestrator_picker";
+import { goneText, heldText, OrchestratorPicker } from "../orchestrator_picker";
 import type { OutsideAgent, OwnOrchestrators } from "../../channels";
 import { useStore } from "../../solid";
 import { AddForm, Field, FormActions, MoreMenu, Row } from "./row";
@@ -143,7 +143,7 @@ export default function Agents(props: { store: Store; agents: Agent[]; manager: 
           </Row>
         )}</For>
         <Show when={choosable()}>{(lead) => (
-          <Row label="Default orchestrator" for="default-orchestrator" hint={signedOut(lead().agent)}>
+          <Row label="Default orchestrator" for="default-orchestrator" hint={goneText(lead().agent) ?? heldText(lead().agent?.why)}>
             <OrchestratorPicker id="default-orchestrator" label="Default orchestrator" agents={lead().agents} agent={lead().agent} me={live().me?.user.id} onChoose={choose} />
           </Row>
         )}</Show>

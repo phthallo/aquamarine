@@ -36,6 +36,7 @@ use super::blocks::{
 };
 use super::browser::suggest;
 use super::clock_words;
+use super::endpoint::channel_tools;
 use super::existing_records::Waiting;
 use super::moved_dates;
 use super::near_tasks::Near;
@@ -65,6 +66,7 @@ use crate::meaning::Asked;
 use crate::params;
 use crate::preferences;
 use crate::queue::{self, Failure, GaveUp, Job, boxed};
+use crate::routes::channels::own;
 use crate::routes::identity::{PROJECT_SHOWN, kept_id, standing};
 use crate::routes::tasks::Ws;
 use crate::routes::web_read::marked_untrusted;
@@ -273,6 +275,10 @@ pub(crate) const CALLED_SERVICE: &str = "called_service";
 /// an older server may have performed the run. A keyed run, which is never
 /// retried, gets none: it may hold only what `workflow_keys` lists.
 pub(crate) const MARKS_CALLS: &str = "marks_calls";
+
+/// The context key of a run that something in a channel started
+/// (`channels/own.rs`): `{ agent }`.
+const IN_CHANNEL: &str = "channel";
 
 /// The context key of a retry that goes on after the finished steps of the
 /// run that failed, and of that run: the number of the retry's first step.
@@ -1926,13 +1932,17 @@ async fn prepare(
                 .await?;
         tools.read_on_device(save.unwrap_or(false));
     }
+    // What a run in channels leaves is told there, or goes to the member.
+    let in_channel = run.context.contains_key(IN_CHANNEL);
     if unattended
+        && !in_channel
         && run.workflow_id.is_some()
         && crate::routes::workflow_sessions::refusal(&run.context, read_on_device).is_none()
     {
         tools.continuing();
     }
     if unattended
+        && !in_channel
         && super::workspace::handoff::run_agent(conn, run.id)
             .await?
             .is_some()
@@ -2018,11 +2028,12 @@ async fn prepare(
         tools.numbering_lines();
     }
     let repeats = unattended && run.workflow_id.is_some() && !run.context.contains_key("replay");
-    if repeats && !from_meeting && !for_goals {
+    if repeats && !from_meeting && !for_goals && !in_channel {
         tools.reading_changes();
     }
     if !from_meeting
         && !for_goals
+        && !in_channel
         && tools.find("tasks_create").is_some()
         && left_off::offered(conn, run.account_id, &run.context).await?
     {
@@ -2044,9 +2055,13 @@ async fn prepare(
         && reads.is_none()
         && !from_meeting
         && !for_goals
+        && !in_channel
         && !tools.for_extension()
     {
         tools.sending_fewer(&run.prompt);
+    }
+    if in_channel {
+        tools.in_channels();
     }
     Ok((tools, reads))
 }
@@ -2207,6 +2222,11 @@ impl Calls<'_> {
                 let (told, error) =
                     left_off::report(pool, by, tool, &self.seen.made, &call.input).await;
                 results.push(result(&call.id, told, error));
+            } else if run.context.contains_key(IN_CHANNEL)
+                && let Some(tool) = self.tools.find(&call.name)
+                && channel_tools::has(&tool.name)
+            {
+                results.push(in_channel(pool, ws, run, tool, call).await?);
             } else if call.name == SHOW_RECORDS {
                 let mut conn = pool.acquire().await?;
                 let saved = relied::saved(&mut conn, run.user_id, run.conversation_id).await?;
@@ -2423,6 +2443,51 @@ impl Calls<'_> {
         answered.sort_by_key(|(at, _)| *at);
         Ok(answered.into_iter().map(|(_, result)| result).collect())
     }
+}
+
+/// Answers a call of one of the channels' tools. Like a call of another service, one
+/// that can change something is marked first: no change of the run says so, and a run
+/// that is tried again would do it twice.
+async fn in_channel(
+    pool: &PgPool,
+    ws: &Ws,
+    run: &Run,
+    tool: &toolbox::Tool,
+    call: &Call,
+) -> Result<Value, Stop> {
+    let mut conn = pool.acquire().await?;
+    if tool.write {
+        let marked = sqlx::query(&format!(
+            "UPDATE ai_runs SET context = context || '{{\"{CALLED_SERVICE}\": true}}' \
+             WHERE id = $1 AND status = 'running'"
+        ))
+        .bind(run.id)
+        .execute(&mut *conn)
+        .await?;
+        if marked.rows_affected() == 0 {
+            return Err(Stop::Cancelled);
+        }
+    }
+    let agent = run.context[IN_CHANNEL]["agent"].as_str();
+    let agent = agent.and_then(|id| Uuid::parse_str(id).ok());
+    let who = match agent {
+        Some(agent) => own::acting(&mut conn, run.account_id, agent).await?,
+        None => None,
+    };
+    // It was deleted or taken off Auto, or its owner left, since.
+    let Some(who) = who else {
+        return Ok(result(
+            &call.id,
+            "Not done. You don't work in channels any more. Stop here.",
+            true,
+        ));
+    };
+    let account = account(&mut conn, run.account_id).await?;
+    drop(conn);
+    let by = (&account, ws.zone);
+    let (text, error) =
+        channel_tools::in_run(pool, by, &who, run.id, &tool.name, &call.input).await?;
+    Ok(result(&call.id, untrusted::wrap(&tool.name, &text), error))
 }
 
 /// Tool calls a device may send in one request of a run it drives.
@@ -7263,6 +7328,11 @@ pub(crate) async fn handed_on(
         .unwrap_or_default();
     outside.add(Outside::synced(conn, account, &[task]).await?);
     Ok(outside.any().then(|| outside.to_context()))
+}
+
+/// The context keys of a run that starts with text from outside, of no one service.
+pub(crate) fn read_elsewhere() -> Value {
+    Outside::elsewhere().to_context()
 }
 
 /// The context of a run whose prompt quotes `tasks`, when one of them, or
