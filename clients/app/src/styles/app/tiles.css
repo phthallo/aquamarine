@@ -67,13 +67,6 @@
 :root[data-phone="on"] .widget-body.screen > .page.calendar-page, :root[data-phone="on"] .main > .page.wide.calendar-page { padding-inline: 0; }
 :root[data-phone="on"] .calendar-page > :not(.week-wrap) { margin-inline: 16px; }
 :root[data-phone="on"] .calendar-page .week-wrap { border: 0; border-radius: 0; }
-/* Focus on phones: the offer and the running task sit on the page, not in a card. */
-:root[data-phone="on"] .focus-card { border: 0; border-radius: 0; background: none; }
-:root[data-phone="on"] .focus-offer { padding-inline: 0; }
-:root[data-phone="on"] .focus-offer .footer { margin-inline: 0; }
-:root[data-phone="on"] .focus-card :is(.chips, .title-row, .meta, .subtasks) { padding-inline: 0; }
-:root[data-phone="on"] .focus-card .meter { margin-inline: 0; }
-:root[data-phone="on"] .focus-card .footer { padding-inline: 0; border-top: 0; }
 /* The focus screen centres in its pane rather than in the window. */
 .page:has(> .focus) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
 .page > .focus { flex: 1; min-height: 0; justify-content: safe center; }
