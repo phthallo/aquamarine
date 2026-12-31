@@ -61,8 +61,10 @@ async fn asked(
     at: NaiveDateTime,
 ) -> Result<Vec<Line>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "SELECT 'asked' AS kind, m.client AS agent, q.for_id AS user_id, \
-           m.author_name AS member, COALESCE(m.thread_id, m.id) AS thread, q.question AS text, \
+        "SELECT 'asked' AS kind, \
+           CASE WHEN m.author_kind = 'agent' THEN m.author_name ELSE m.client END AS agent, \
+           m.author_id AS user_id, \
+           CASE WHEN m.author_kind = 'client' THEN m.author_name END AS member, COALESCE(m.thread_id, m.id) AS thread, q.question AS text, \
            m.number, NULL::timestamp AS waits_since, count(*) OVER () AS of \
          FROM {} WHERE q.account_id = $1 AND q.changed_at > $3 AND m.channel_id = $2 \
          AND q.kind = 'question' AND q.asked_at > $3 AND {} = 'waiting' AND (q.for_client = '' \

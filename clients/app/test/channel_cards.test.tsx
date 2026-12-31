@@ -56,6 +56,14 @@ describe("a card in the chat", () => {
     expect(card.sent.map((one) => one.id)).toEqual(["1"]);
   });
 
+  it("says once that an agent stopped, under the title, and has Reply as the filled button", async () => {
+    const card = await open("check", [work("1", "stopped")]);
+    const text = card.el.textContent!;
+    expect(text.startsWith("Task 1")).toBe(true);
+    expect(text.match(/stopped/g)).toHaveLength(1);
+    expect([...card.el.querySelectorAll(".needs-actions button")].map((b) => [b.textContent, b.getAttribute("data-variant")])).toEqual([["Reply", "default"], ["Move to Done", "ghost"]]);
+  });
+
   it("sends a task that changed only for a press after the change could be read", async () => {
     const card = await open("check", [work("1")], true);
     card.button(/^Move to Done$/).click();

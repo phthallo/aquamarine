@@ -21,8 +21,9 @@ const WAITS_MS = 45_000;
 
 // `id`: the project's, or "general".
 export interface Channel { id: string; project_id: string | null; name: string; on: boolean; read_only: boolean; last_number: number; unread: number }
-// `at`: when an agent last used the channel, in `recent`.
-export interface Author { kind: "member" | "agent"; name: string; user_id: string | null; member?: string; at?: string }
+// `at`: when an agent last used the channel, in `recent`, and `why`: what keeps an
+// own agent from starting now.
+export interface Author { kind: "member" | "agent"; name: string; user_id: string | null; member?: string; at?: string; why?: string | null }
 // `title` is null once the task is deleted.
 export type MessageTask = { id: string; title: string | null } & Partial<Pick<Task, "status" | "board_column">>;
 // `thread`: its thread's first message, or a task. The last three are only in
@@ -62,8 +63,10 @@ export interface Mentionable { name: string; user_id: string; member: string | n
 // An agent that waits now, and the kinds of the subagents it runs. Several can be
 // of one kind, and a kind can be empty.
 export interface WaitingAgent { name: string; member: string; user_id: string; subagents: string[] }
-// An outside agent: the app `client`, signed in for the member `user_id`.
-export interface OutsideAgent { user_id: string; client: string; name: string; member: string }
+// An outside agent: the app `client`, signed in for the member `user_id`. For an own
+// agent `user_id` is its own, and `member_id` its owner's. `why`: what keeps that one
+// from being chosen or from starting.
+export interface OutsideAgent { user_id: string; client: string; name: string; member: string; member_id?: string; why?: string | null }
 // `version`: what a change of the choice was made on.
 export interface Orchestrator { agent: OutsideAgent & { signed_in: boolean } | null; picked: boolean; version: number }
 // The member's default, and those of their agents that they can choose.

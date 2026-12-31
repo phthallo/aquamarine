@@ -6,7 +6,7 @@ import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { MAX_CHARS, type Channels, type Question } from "../channels";
 import { clean, deckOf, planItem, type Done, type Item, type Kind, type NotSent } from "../channel_sets";
-import { agentNames } from "../needs_rows";
+import { agentNames, workBy, workCount } from "../needs_rows";
 import { attempt } from "../notify";
 import { createPlace, LAST, PAST, questionKey } from "../one_place";
 import { WorkLead } from "../one_place_links";
@@ -104,16 +104,30 @@ export function WaitingCard(props: Props) {
     const n = live().length;
     if (!many()) return plans ? "Approve a plan" : rows()[0]?.item.title;
     if (!n) return plans ? "Plans" : "Finished work";
-    return plans ? (n === 1 ? "Approve 1 plan" : `Approve ${n} plans`) : n === 1 ? "1 finished task" : `${n} finished tasks`;
+    return plans ? (n === 1 ? "Approve 1 plan" : `Approve ${n} plans`) : workCount(works(live()));
   };
-  const from = () => `${agentNames(live().length ? live() : rows().map((r) => r.item))}${plans ? "" : " finished"}${need ? ` in ${need.where}` : ""}`;
-  const lead = () => (plans ? (live().length > 1 ? `${live().length} plans` : "Plan") : live().length > 1 ? `${live().length} finished tasks` : "Finished task");
+  const works = (items: Item[]) => items.map((i) => i.work!);
+  const about = () => (live().length ? live() : rows().map((r) => r.item));
+  const from = () => `${plans ? agentNames(about()) : workBy(works(about()))}${need ? ` in ${need.where}` : ""}`;
+  const lead = () => (plans ? (live().length > 1 ? `${live().length} plans` : "Plan") : live().length > 1 ? workCount(works(live())) : live()[0]?.work!.why === "stopped" ? "Task" : "Finished task");
+  // Not done, so the filled button is Reply, and the title comes first.
+  const stopped = () => !plans && about().every((i) => i.work!.why === "stopped");
+  // The rows say that it stopped, where they show.
+  const under = () => (need ? need.where : elsewhere() && !props.inThread ? workBy(works(about())) : null);
   const open = (item: Item) => (props.onThread ? () => props.onThread!(item.thread) : undefined);
+  const filled = () => (need && !need.primary ? "outline" : "default");
+  const reply = (variant: "default" | "ghost") => (
+    <Show when={!plans && !many() && live()[0]}>{(item) => {
+      const [replying, setReplying] = deck.mark(item()).replying;
+      return <Button variant={variant === "default" ? filled() : variant} size="sm" data-key="e" {...off()} aria-expanded={replying()} onClick={() => setReplying(!replying())}>Reply</Button>;
+    }}</Show>
+  );
   return (
     <section class={need ? "needs-card" : "channel-card"} data-kind={props.kind} data-state="waiting" data-need={need && ""} aria-busy={deck.busy[0]()} tabindex={-1} role={need ? undefined : "group"} aria-labelledby={titleId} onFocusIn={focus} onFocusOut={focus}
       ref={(el) => { card = el; setDrawn(el); need?.ref(el); }}>
-      <Show when={!props.inThread || !plans}><p class="needs-from">{from()}</p></Show>
+      <Show when={!stopped() && (!props.inThread || !plans)}><p class="needs-from">{from()}</p></Show>
       <p class="needs-question" id={titleId}><Show when={!plans && !many() && props.onThread && rows()[0]} fallback={title()}>{(row) => <Button variant="link" tone="quiet" onClick={() => props.onThread!(row().item.thread)}>{title()}</Button>}</Show></p>
+      <Show when={stopped() && under()}>{(text) => <p class="needs-from">{text()}</p>}</Show>
       {/* A thread has what its agent wrote, also where the buttons are elsewhere. */}
       <Show when={!elsewhere() || props.inThread}>
         <ul class="card-rows">
@@ -129,11 +143,9 @@ export function WaitingCard(props: Props) {
         <Show when={deck.failed[0]()}>{(why) => <p class="card-refused" role="alert">Not sent. {why()}</p>}</Show>
         <Show when={live().length}>
           <div class="needs-actions">
-            <Button variant={need && !need.primary ? "outline" : "default"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => press(ticked(), !!changed())}>{label()}</Button>
-            <Show when={!plans && !many() && live()[0]}>{(item) => {
-              const [replying, setReplying] = deck.mark(item()).replying;
-              return <Button variant="ghost" size="sm" data-key="e" {...off()} aria-expanded={replying()} onClick={() => setReplying(!replying())}>Reply</Button>;
-            }}</Show>
+            <Show when={stopped()}>{reply("default")}</Show>
+            <Button variant={!stopped() ? filled() : many() ? "outline" : "ghost"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => press(ticked(), !!changed())}>{label()}</Button>
+            <Show when={!stopped()}>{reply("ghost")}</Show>
           </div>
         </Show>
       </Show>
@@ -144,6 +156,7 @@ export function WaitingCard(props: Props) {
 // "Checked by Gemini CLI", or why nobody did.
 function checkLine({ work }: Item) {
   const { checker, why, agent } = work!;
+  if (why === "stopped") return `${agent} stopped before it was done`;
   if (!checker) return "Nobody checked it";
   if (why !== "passed" && why !== "failed") return `${checker} didn’t check it`;
   return checker === agent ? `Checked by ${checker}, another session` : `Checked by ${checker}`;
@@ -182,7 +195,7 @@ function CardRow(props: {
         </>}>{(work) => <>
           <p class="card-main" id={id} hidden={!props.many}>{title()}</p>
           <Show when={work().said}><Said text={work().said} /></Show>
-          <p class="card-check"><Show when={props.many}><span>{props.item.agent} finished</span></Show><span>{checkLine(props.item)}</span><Show when={work().by_member}><span>Waits for your check</span></Show></p>
+          <p class="card-check"><Show when={props.many && work().why !== "stopped"}><span>{props.item.agent} finished</span></Show><span>{checkLine(props.item)}</span><Show when={work().by_member}><span>Waits for your check</span></Show></p>
           <Show when={work().wrong}><p><Show when={work().why === "failed"}><b>Still wrong</b></Show>{work().wrong}</p></Show>
           <Show when={work().recommend}><p><b>{work().checker} recommends</b>{work().recommend}</p></Show>
         </>}</Show>

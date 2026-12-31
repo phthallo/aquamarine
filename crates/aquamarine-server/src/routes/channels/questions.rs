@@ -148,11 +148,16 @@ pub(super) struct Question {
     /// first.
     pub(super) for_client: String,
     pub(super) first_user: Option<Uuid>,
+    pub(super) first_agent: Option<Uuid>,
     pub(super) passed_on: bool,
     pub(super) recommended: Option<String>,
     thread_id: Option<Uuid>,
     pub(super) task_id: Option<Uuid>,
     title: Option<String>,
+    /// Who asked: the member that an outside agent is signed in for, or an own
+    /// agent, whose name `agent` is then.
+    asker: Option<Uuid>,
+    agent: String,
     member: String,
     client: String,
     session: String,
@@ -184,14 +189,20 @@ pub(super) struct Question {
 fn rows(rest: &str) -> String {
     format!(
         "SELECT m.id, m.channel_id, c.project_id, m.thread_id, m.task_id, t.title, \
-         m.author_name AS member, m.client, m.session, q.for_id, q.claim_id, q.question, \
+         m.author_id AS asker, \
+         CASE WHEN m.author_kind = 'agent' THEN m.author_name ELSE m.client END AS agent, \
+         CASE WHEN m.author_kind = 'agent' THEN COALESCE((SELECT u.name FROM users u \
+           WHERE u.id = q.for_id), '') ELSE m.author_name END AS member, \
+         m.client, m.session, q.for_id, q.claim_id, q.question, \
          q.reason, q.choices, q.suggested, q.standing, q.task, q.version, q.asked_at, \
-         q.blocked AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id) AS blocked, \
+         q.blocked AND (EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id) \
+           OR EXISTS (SELECT 1 FROM users o WHERE o.id = q.sign_in_id AND o.is_agent)) AS blocked, \
          {} AS state, q.answer_id, a.body AS answer, a.number AS answer_number, \
          CASE WHEN a.author_kind = 'member' THEN a.author_id END AS answered_by, \
-         CASE WHEN a.author_kind = 'member' THEN a.author_name ELSE a.client END AS answered_name, \
-         a.client AS answered_client, q.answered_at, q.picked, q.kind, q.for_client, \
-         q.first_user, q.passed_on_at IS NOT NULL AS passed_on, q.recommended, \
+         CASE WHEN a.author_kind = 'client' THEN a.client ELSE a.author_name END AS answered_name, \
+         CASE WHEN a.author_kind <> 'member' THEN a.client END AS answered_client, \
+         q.answered_at, q.picked, q.kind, q.for_client, \
+         q.first_user, q.first_agent, q.passed_on_at IS NOT NULL AS passed_on, q.recommended, \
          q.given_at IS NOT NULL AS given FROM {FROM} {rest}",
         state()
     )
@@ -229,7 +240,7 @@ impl Question {
             "channel": key(self.project_id),
             "thread": self.thread_id,
             "task": task,
-            "agent": self.client,
+            "agent": self.agent,
             "member": self.member,
             "user_id": self.for_id,
             "text": self.question,
@@ -282,13 +293,15 @@ pub(super) async fn first_of(
 ) -> Result<Vec<Value>, sqlx::Error> {
     let found: Vec<Question> = sqlx::query_as(&rows(&format!(
         "WHERE q.account_id = $1 AND m.channel_id = $2 AND q.first_user = $3 \
-         AND q.for_client = $4 AND {} = 'waiting' ORDER BY q.asked_at",
+         AND q.first_agent IS NOT DISTINCT FROM $5 AND q.for_client <> '' \
+         AND ($5 IS NOT NULL OR q.for_client = $4) AND {} = 'waiting' ORDER BY q.asked_at",
         state()
     )))
     .bind(account)
     .bind(channel)
-    .bind(who.user)
+    .bind(who.member)
     .bind(&who.client)
+    .bind(who.agent())
     .fetch_all(conn)
     .await?;
     Ok(found
@@ -297,7 +310,7 @@ pub(super) async fn first_of(
             json!({
                 "question": q.id,
                 "task_id": q.task_id,
-                "agent": q.client,
+                "agent": q.agent,
                 "session": q.session,
                 "text": q.question,
                 "reason": q.reason,
@@ -434,7 +447,8 @@ pub(super) async fn standing(
     zone: Tz,
 ) -> Result<Value, sqlx::Error> {
     let found: Option<(Value, String, NaiveDateTime)> = sqlx::query_as(
-        "SELECT q.standing, m.client, q.asked_at FROM channel_questions q \
+        "SELECT q.standing, CASE WHEN m.author_kind = 'agent' THEN m.author_name \
+           ELSE m.client END, q.asked_at FROM channel_questions q \
          JOIN channel_messages m ON m.id = q.message_id WHERE m.channel_id = $1 \
          AND (m.id = $2 OR m.thread_id = $2) AND q.standing IS NOT NULL \
          ORDER BY m.number DESC LIMIT 1",
@@ -946,17 +960,21 @@ pub(crate) async fn ask(
         Some(task) => briefs::first_for(conn, account, &channel, who, task).await?,
         None => None,
     };
-    let (first_client, first_session) = first.unzip();
+    let (first_client, first_session, first_agent) = match first {
+        Some((client, session, agent)) => (Some(client), Some(session), agent),
+        None => (None, None, None),
+    };
     let now = time::now();
     sqlx::query(
         "INSERT INTO channel_questions (message_id, account_id, for_id, sign_in_id, claim_id, \
          question, reason, choices, suggested, standing, task, blocked, asked_at, changed_at, \
-         for_client, first_user, first_session) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
-         $11, $12, $13, $13, COALESCE($14, ''), CASE WHEN $14 IS NOT NULL THEN $3 END, $15)",
+         for_client, first_user, first_session, first_agent) VALUES ($1, $2, $3, $4, $5, $6, $7, \
+         $8, $9, $10, $11, $12, $13, $13, COALESCE($14, ''), CASE WHEN $14 IS NOT NULL THEN $3 END, \
+         $15, $16)",
     )
     .bind(id)
     .bind(account)
-    .bind(who.user)
+    .bind(who.member)
     .bind(sign_in)
     .bind(claim)
     .bind(ask.question)
@@ -969,6 +987,7 @@ pub(crate) async fn ask(
     .bind(now)
     .bind(first_client)
     .bind(first_session)
+    .bind(first_agent)
     .execute(&mut *conn)
     .await?;
     asked(conn, account, id, zone).await
@@ -1097,7 +1116,7 @@ pub(super) async fn plan(
         )
         .bind(id)
         .bind(account)
-        .bind(who.user)
+        .bind(who.member)
         .bind(sign_in)
         .bind(claim)
         .bind(text)
@@ -1121,8 +1140,9 @@ pub(crate) async fn withdraw(
     id: Uuid,
     zone: Tz,
 ) -> Result<Result<Value, ApiError>, ApiError> {
-    let own =
-        |q: &Question| q.for_id == who.user && q.client == who.client && q.session == who.session;
+    let own = |q: &Question| {
+        q.asker == Some(who.user) && q.client == who.client && q.session == who.session
+    };
     let found = one(conn, account, id).await?.filter(own);
     let channel = found.ok_or_else(|| refused(NOT_YOURS))?.project_id;
     open(conn, account, &key(channel), true).await?;
@@ -1188,6 +1208,15 @@ async fn end(
     tell_of(conn, account, &ids).await
 }
 
+/// Ends what `claim` still asks, as nobody goes on with its work.
+pub(super) async fn drop_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    claim: Uuid,
+) -> Result<(), sqlx::Error> {
+    end(conn, account, "q.claim_id = $2", claim, "withdrawn").await
+}
+
 /// The agent finished or gave back the task of `claim`, so nothing waits for its
 /// questions. After the message of that step.
 pub(super) async fn claim_ended(
@@ -1197,7 +1226,7 @@ pub(super) async fn claim_ended(
     claim: Uuid,
 ) -> Result<(), sqlx::Error> {
     lock_own(conn, account, who).await?;
-    end(conn, account, "q.claim_id = $2", claim, "withdrawn").await
+    drop_of(conn, account, claim).await
 }
 
 /// A question or a plan's step of `claim` that still waits, in its words.
@@ -1407,10 +1436,7 @@ async fn answer(
         let changes = changes(before, now);
         let seen = auth::token_digest(&now.to_string());
         if !changes.is_empty() && params.text("task_version") != seen {
-            let error = format!(
-                "Not sent. The task changed since {} asked.",
-                question.client
-            );
+            let error = format!("Not sent. The task changed since {} asked.", question.agent);
             let mut body = conflict("task_changed", error);
             body["changes"] = json!(changes);
             body["task_version"] = json!(seen);
@@ -1459,14 +1485,14 @@ async fn undo(
          AND client = $3 AND session = $4 AND GREATEST(read_to, heard_to) >= $5)",
     )
     .bind(channel.id)
-    .bind(question.for_id)
+    .bind(question.asker)
     .bind(&question.client)
     .bind(&question.session)
     .bind(question.answer_number)
     .fetch_one(&mut *tx)
     .await?;
     if question.given || passed {
-        let error = format!("{} has read this answer.", question.client);
+        let error = format!("{} has read this answer.", question.agent);
         return Err(ApiError::new(StatusCode::CONFLICT, error));
     }
     sqlx::query("DELETE FROM channel_messages WHERE id = $1")
