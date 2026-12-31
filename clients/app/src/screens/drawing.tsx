@@ -5,6 +5,8 @@ import { IconButton } from "~/ui/icon-button";
 import { Tabs } from "~/ui/tabs";
 import { TextField, TextFieldInput, TextFieldLabel } from "~/ui/text-field";
 import { curvesAt, heightOf, pathOf, sayNumber } from "../drawing/lines";
+import { drawingBlock } from "../drawing/block";
+import { readNoteText, writeNoteText } from "../drawing/note_text";
 import { pictureLines, readPart, type Readable } from "../drawing/read";
 import { routed } from "../drawing/route";
 import { type Cell, rowsOf } from "../drawing/rows";
@@ -14,6 +16,7 @@ import { noteTitle } from "../format";
 import { attempt, notice } from "../notify";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import { addToNote } from "./add_to_note";
 import type { AiBlock, ComparisonPart, DiagramPart, DrawingPart, EntriesPart, GraphPart, GraphSlider, QuizPart, QuizQuestion } from "../types";
 import type { Nav } from "./shell";
 import "../styles/drawing.css";
@@ -24,7 +27,7 @@ const KINDS = new Map([["diagram", "Diagram"], ["graph", "Graph"], ["quiz", "Qui
 
 // What the AI drew, one part at a time. All words in it are the model's, which
 // may have read outside text, so they are only ever text nodes.
-export function Drawing(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | undefined; block: DrawingBlock }) {
+export function Drawing(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | undefined; route?: (() => string) | undefined; block: DrawingBlock }) {
   const id = createUniqueId();
   const parts = createMemo(() => (Array.isArray(props.block.parts) ? props.block.parts : []));
   const [at, setAt] = createSignal("0");
@@ -42,6 +45,7 @@ export function Drawing(props: { store?: Store | undefined; nav?: Pick<Nav, "pag
         <Show when={seen().has(String(n))}>
           <div class="drawing-part" hidden={at() !== String(n)} {...(parts().length > 1 ? { role: "tabpanel", id: `${id}-panel-${n}`, "aria-labelledby": `${id}-${n}` } : {})}>
             <Part store={props.store} nav={props.nav} part={part()} />
+            <Show when={props.store}>{(store) => <Keep store={store()} route={props.route} part={part()} />}</Show>
           </div>
         </Show>
       )}</Index>
@@ -49,18 +53,52 @@ export function Drawing(props: { store?: Store | undefined; nav?: Pick<Nav, "pag
   );
 }
 
+// A drawing in a note: `text` is what stands between its fences. Text that
+// isn't a drawing this app can read is shown as it is.
+export function NoteDrawing(props: { store?: Store | undefined; text: string }) {
+  return (
+    <Show when={readNoteText(props.text)} keyed fallback={<pre>{props.text}</pre>}>{(read) => (
+      <div class="ai-drawing"><Part store={props.store} part={read.part} kept unsaid={!read.sourced} /></div>
+    )}</Show>
+  );
+}
+
+// Puts the part in a note, where it goes on working.
+function Keep(props: { store: Store; route?: (() => string) | undefined; part: DrawingPart }) {
+  const text = createMemo(() => writeNoteText(props.part));
+  const [state, setState] = createSignal<"" | "adding" | "added">("");
+  let button!: HTMLButtonElement;
+  const add = async () => {
+    if (state()) return;
+    setState("adding");
+    let added = false;
+    await attempt(async () => { added = await addToNote(props.store, props.route?.() ?? "", drawingBlock(text()!), (now) => {
+      setState(now ? "added" : "");
+      // The notice's Undo goes with the notice.
+      if (!document.activeElement || document.activeElement.matches("body, #note *")) button.focus();
+    }); });
+    if (!added) setState("");
+    button.focus();
+  };
+  return (
+    <Show when={text()}>
+      <div class="drawing-keep"><Button ref={(el: HTMLButtonElement) => { button = el; }} variant="outline" size="sm" aria-disabled={!!state()} onClick={() => void add()}>{state() === "added" ? "Added" : "Add to note"}</Button></div>
+    </Show>
+  );
+}
+
 const Stopped = (props: { again: () => void }) => (
   <div class="drawing-stopped"><p>This drawing stopped working.</p><Button variant="outline" size="sm" onClick={() => props.again()}>Try again</Button></div>
 );
 
-function Part(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | undefined; part: DrawingPart }) {
+function Part(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | undefined; part: DrawingPart; unsaid?: boolean; kept?: boolean }) {
   // A run that goes on sends its parts again. An equal one stays as it is,
   // with the member's answers in it.
   const part = createMemo(() => props.part, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return (
     <>
       <p class="drawing-title" dir="auto">{part().title}</p>
-      <From store={props.store} nav={props.nav} part={part()} />
+      <Show when={!props.unsaid || part().differs}><From store={props.store} nav={props.nav} part={part()} unsaid={props.unsaid} kept={props.kept} /></Show>
       <ErrorBoundary fallback={(_, reset) => <Stopped again={reset} />}>
         <Show when={readPart(part())} keyed fallback={<p class="drawing-text" dir="auto">{part().text}</p>}>{(read) => (
           <>
@@ -87,8 +125,9 @@ function Picture(props: { store?: Store | undefined; read: Readable }): JSX.Elem
 }
 
 // Where a part is from. The labels are the app's and the words after them the
-// model's.
-function From(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | undefined; part: DrawingPart }) {
+// model's. `kept` in a note, one can name a note that isn't in this workspace,
+// or say nothing of where it is from (`unsaid`).
+function From(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | undefined; part: DrawingPart; unsaid?: boolean | undefined; kept?: boolean | undefined }) {
   const store = props.store && useStore(props.store);
   const notes = () => (Array.isArray(props.part.notes) ? props.part.notes : []);
   const titleOf = (id: string) => noteTitle({ title: store?.().pages.get(id)?.title || "" });
@@ -101,10 +140,10 @@ function From(props: { store?: Store | undefined; nav?: Pick<Nav, "page"> | unde
       <Show when={notes().length}>
         <p class="related-strip">
           <span class="related-label">From your notes</span>
-          <For each={notes()}>{(note) => <button type="button" class="link related-link" data-tone="quiet" title={titleOf(note.id)} onClick={() => open(note.id)}>{titleOf(note.id)}</button>}</For>
+          <For each={notes().filter((note) => !props.kept || store?.().pages.has(note.id))}>{(note) => <button type="button" class="link related-link" data-tone="quiet" title={titleOf(note.id)} onClick={() => open(note.id)}>{titleOf(note.id)}</button>}</For>
         </p>
       </Show>
-      <Show when={!notes().length || props.part.added}>
+      <Show when={!props.unsaid && (!notes().length || props.part.added)}>
         <p class="related-strip"><span class="related-label">Not from your notes</span><Show when={props.part.added}><span class="related-site" dir="auto">{props.part.added}</span></Show></p>
       </Show>
     </div>

@@ -21,7 +21,8 @@ import { parseCoreRef } from "../../references";
 import { linkInfo } from "../link_info";
 import { isLoading } from "../links";
 import { fileNoteTitle, type CanvasNode, type FileNode, type GroupNode, type LinkNode, type TextNode } from "../model";
-import { textTitle, type CardSlot } from "../surface";
+import { LIVE, textTitle, type CardSlot } from "../surface";
+import { showDrawings } from "../../drawing/show";
 import { ProjectBody } from "./project";
 import { baseName, cardPage, isAttachmentPath, isImagePath, soleRecord } from "./resolve";
 import "../../styles/canvas_cards.css";
@@ -114,7 +115,7 @@ export function cardSlot(o: { node: () => CanvasNode; editing: () => boolean; ch
 // Whether a tap on a card outside the surface starts editing it: a text card,
 // tapped anywhere but on its checkbox, link or record.
 export function tapEdits(node: CanvasNode, target: EventTarget | null): boolean {
-  return node.type === "text" && !(target instanceof Element && target.closest("[data-canvas-live], a"));
+  return node.type === "text" && !(target instanceof Element && target.closest(`${LIVE}, a`));
 }
 
 // A card's accessible name where its title alone would mislead: a file card
@@ -178,6 +179,7 @@ function useMarkdown(store: Store, text: () => string, breaks = false) {
     const seen = new Set<string>();
     const html = render(text(), {
       breaks,
+      drawings: true,
       exists: (t) => { seen.add(`e:${t}`); return store.linkResolver()(t) != null; },
       attachment: (name) => { seen.add(`a:${name}`); return store.attachments.lookup(name); }
     });
@@ -199,7 +201,7 @@ function NoteBody(props: { store: Store; page: Page }) {
       <Show when={!page().locked} fallback={<div class="card-title card-locked">Encrypted note</div>}>
         <div class="card-title">{noteTitle(page())}</div>
         <Show when={body()}>
-          <div class="prose card-prose" innerHTML={html()} />
+          <div class="prose card-prose" innerHTML={html()} ref={(el) => showDrawings(el, props.store)} />
         </Show>
       </Show>
     </div>
@@ -236,7 +238,7 @@ function Prose(props: { store: Store; text: string }) {
   const html = useMarkdown(props.store, () => props.text, true);
   return (
     <Show when={props.text.trim()} fallback={<div class="card-placeholder">{coarse() ? "Tap to write" : "Double-click to write"}</div>}>
-      <div class="prose card-prose" innerHTML={html()} />
+      <div class="prose card-prose" innerHTML={html()} ref={(el) => showDrawings(el, props.store)} />
     </Show>
   );
 }
@@ -286,7 +288,7 @@ function TextEditor(props: Ctx & { node: () => TextNode }) {
     <div class="card-editor" data-canvas-live ref={box}
       onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) commit(); }}>
       <Suspense fallback={<div class="card-placeholder">Loading</div>}>
-        <RichEditor body={start} onBody={(b) => { text = b; }} exists={(t) => resolve()(t) != null}
+        <RichEditor store={props.store} body={start} onBody={(b) => { text = b; }} exists={(t) => resolve()(t) != null}
           onOpen={() => {}} ref={(focus) => queueMicrotask(focus)} scroller={() => (box.closest(".canvas-list-item") ? null : box)} />
       </Suspense>
     </div>

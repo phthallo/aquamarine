@@ -19,6 +19,8 @@ import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { afterFrontmatter, splitFrontmatter } from "../markdown";
 import { render } from "../markdown_render";
 import type { NoteEdit } from "../attachments";
+import type { Store } from "../store";
+import type { Node } from "prosemirror-model";
 import { firstLine, type AttachmentSource, type KeptEditors, type Open } from "./page_editor_common";
 import { NodeSelection, Plugin, Selection, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
@@ -116,7 +118,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; liveList?: DrawList; listComposer?: DrawComposer; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
+export function RichEditor(props: { store?: Store | undefined; body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; liveList?: DrawList; listComposer?: DrawComposer; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -321,7 +323,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     const node = v.state.doc.nodeAt(sel.from);
     // A selected image has no text to format; it has its own menu.
     const embed = sel instanceof NodeSelection && (node?.type === schema.nodes.image || (node?.type === schema.nodes.wikilink && String(node.attrs.raw).startsWith("!")));
-    const idle = sel.empty || !v.hasFocus() || node?.type === schema.nodes.raw || embed;
+    const idle = sel.empty || !v.hasFocus() || node?.type === schema.nodes.raw || node?.type === schema.nodes.drawing || embed;
     if (linking() == null && asking() == null && idle) {
       setMenu(null);
       if (inserting()?.kept) setInserting(null);
@@ -497,6 +499,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     view.focus();
   }
 
+  // The block that "Add to note" put in last.
+  let added: Node | null = null;
   // How an upload edits this editor's note.
   const removed = () => view == null || view.isDestroyed;
   const noteEdit: NoteEdit = {
@@ -515,6 +519,40 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       if (at == null) return;
       const tr = next ? view!.state.tr.replaceWith(at, at + 1, schema.nodes.wikilink.create({ raw: next })) : view!.state.tr.delete(at, at + 1);
       view!.dispatch(tr);
+    },
+    insertBlock(markdown) {
+      if (removed()) return;
+      const { doc, selection: { $to } } = view!.state;
+      let from = doc.content.size, to = from, line = doc.lastChild;
+      if (props.kept?.cursor) {
+        // Not in a list, quote or table, but between the blocks of the note
+        // or of a column.
+        let depth = $to.depth;
+        while (depth && $to.node(depth).type !== schema.nodes.column) depth--;
+        line = $to.depth > depth ? $to.node(depth + 1) : null;
+        from = to = line ? $to.after(depth + 1) : $to.pos;
+        // After those added there before.
+        for (let next = doc.resolve(to).nodeAfter; next?.type === schema.nodes.drawing; next = doc.resolve(to).nodeAfter) from = to += next.nodeSize;
+      }
+      // It takes the place of an empty line.
+      if (line?.type === schema.nodes.paragraph && !line.content.size && doc.resolve(to).nodeBefore === line) from -= line.nodeSize;
+      added = fromMarkdown(markdown).doc.firstChild!;
+      view!.dispatch(closeHistory(view!.state.tr.replaceWith(from, to, added)));
+      view!.dispatch(closeHistory(view!.state.tr));
+      const el = view!.nodeDOM(from);
+      if (el instanceof HTMLElement) el.scrollIntoView({ block: "nearest" });
+    },
+    removeBlock(markdown) {
+      if (removed()) return false;
+      const [block] = fromMarkdown(markdown).doc.children;
+      let at: number | null = null, own = false;
+      view!.state.doc.descendants((node, pos) => {
+        if (!own && node.eq(block!)) { at = pos; own = node === added; }
+        return !node.isTextblock;
+      });
+      if (at == null) return false;
+      view!.dispatch(closeHistory(view!.state.tr.delete(at, at + block!.nodeSize)));
+      return true;
     }
   };
 
@@ -691,6 +729,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     const state = same ? reopenState(kept!.state, options) : kept ? replaceState(kept.state, parsed.doc, options) : createState(parsed.doc, options);
     view = createView(host, state, {
       ...options,
+      store: props.store,
       renderRaw: (source) => render(source, { exists: props.exists, attachment: props.attachments?.lookup }),
       onFiles: props.attachments ? addFiles : undefined,
       imageUrl: props.attachments ? (name) => props.attachments!.imageUrl(name) : undefined,
@@ -730,7 +769,10 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     // The formatting toolbar has nothing to do in a live list.
     const inList = (n: EventTarget | null) => n instanceof Element && !!n.closest(".live-list, .live-composer");
     const within = (n: EventTarget | null) => n instanceof globalThis.Node && !inList(n) && (view!.dom.contains(n) || !!menuEl?.contains(n));
-    const focusIn = (e: FocusEvent) => setFocused(within(e.target));
+    const focusIn = (e: FocusEvent) => {
+      setFocused(within(e.target));
+      if (props.kept && e.target === view!.dom) props.kept.cursor = true;
+    };
     const focusOut = (e: FocusEvent) => { if (within(e.target) && !within(e.relatedTarget)) setFocused(false); };
     document.addEventListener("focusin", focusIn);
     document.addEventListener("focusout", focusOut);

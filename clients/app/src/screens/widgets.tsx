@@ -46,9 +46,9 @@ export function preloadSavedPanes(store: Store) {
 }
 
 // Asks which page, task or routine a widget shows. Resolves with the
-// config fields to save, or null.
-export async function pickRecord(store: Store, needs: "page" | "task" | "routine"): Promise<Partial<Widget> | null> {
-  return (await paneWidgets()).pickRecord(store, needs);
+// config fields to save, or null. `title` stands for "Pin a note".
+export async function pickRecord(store: Store, needs: "page" | "task" | "routine", title?: string): Promise<Partial<Widget> | null> {
+  return (await paneWidgets()).pickRecord(store, needs, title);
 }
 
 // What the active tab shows, for widgets that follow the open note.

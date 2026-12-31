@@ -11,8 +11,8 @@
 //! `<?` or `<!` at a line start) no code is kept.
 
 use super::{
-    Kept, LinkView, RenderOptions, Settle, Token, WikiLink, live_list, render_html, replace_tokens,
-    scan, settle,
+    Kept, LinkView, RenderOptions, Settle, Token, WikiLink, drawing, live_list, render_html,
+    replace_tokens, scan, settle,
 };
 
 /// The note a wikilink resolves to, as the caller found it.
@@ -32,7 +32,8 @@ pub enum Target {
 /// code (`Publication.strip_comments`). Unlike [`super::parse`], a `%%` in
 /// the frontmatter opens a comment too, which ends with the frontmatter. A column layout keeps its marker
 /// lines and loses the lines before its first column, which are not shown.
-/// Live lists are left out whole, with their headings.
+/// Live lists are left out whole, with their headings, and drawings lose the
+/// ids of the notes they are made from.
 pub fn snapshot(source: &str) -> String {
     let mut text = source.to_string();
     // Taking either out can leave the other behind it.
@@ -40,7 +41,10 @@ pub fn snapshot(source: &str) -> String {
         let (settled, _, code) = settle(text, true, Settle::Comments, Kept::Published);
         match live_list::without(&settled, &code) {
             Some(kept) => text = kept,
-            None => return super::columns::without_heads(&settled),
+            None => {
+                let shown = drawing::without_notes(&settled).unwrap_or(settled);
+                return super::columns::without_heads(&shown);
+            }
         }
     }
 }
