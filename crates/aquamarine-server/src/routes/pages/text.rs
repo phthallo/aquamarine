@@ -11,6 +11,7 @@ use regex::Regex;
 use super::yaml::{self, Yaml};
 use crate::params::{blank, strip as ruby_strip};
 use crate::tags;
+use aquamarine_core::markdown::live_list;
 
 /// `Page::WIKILINK`.
 static WIKILINK: LazyLock<Regex> =
@@ -205,7 +206,8 @@ pub fn retag_inline(text: &str, old: &str, new: Option<&str>) -> Option<String> 
 }
 
 /// A page body with tag `old` renamed to `new`, or removed when `new` is
-/// `None`, in the frontmatter's `tags`/`tag` list and inline after it.
+/// `None`, in the frontmatter's `tags`/`tag` list and inline after it. The
+/// "Tag:" lines of live lists are renamed too.
 /// `None` when nothing matched.
 pub fn retag_body(body: &str, old: &str, new: Option<&str>) -> Option<String> {
     let caps = FRONTMATTER.captures(body);
@@ -222,13 +224,17 @@ pub fn retag_body(body: &str, old: &str, new: Option<&str>) -> Option<String> {
         ))
     });
     let inline = retag_inline(&body[end..], old, new);
-    if head.is_none() && inline.is_none() {
+    let text = inline.as_deref().unwrap_or(&body[end..]);
+    // A live list of a tag that is gone keeps its line, and says so.
+    let listed =
+        new.and_then(|new| live_list::retagged(text, |name| tags::normalize(name) == old, new));
+    if head.is_none() && inline.is_none() && listed.is_none() {
         return None;
     }
     Some(format!(
         "{}{}",
         head.as_deref().unwrap_or(&body[..end]),
-        inline.as_deref().unwrap_or(&body[end..])
+        listed.as_deref().unwrap_or(text)
     ))
 }
 

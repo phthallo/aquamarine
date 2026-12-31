@@ -297,7 +297,7 @@ export interface PublicationOptions { minutes?: number; days?: number; extension
 // One link the pre-publish check found. `blocking` ones go grey for
 // visitors; the rest are information.
 export interface PublicationCheckItem {
-  kind: "link" | "embed" | "properties";
+  kind: "link" | "embed" | "properties" | "live_list";
   title: string;
   reason: string;
   blocking: boolean;

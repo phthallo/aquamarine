@@ -146,6 +146,16 @@ pub(crate) struct Publication {
     password: Option<String>,
 }
 
+/// The stored snapshot of a page of `kind` without live lists, which older
+/// versions published as callouts.
+pub(super) fn without_live_lists(body: String, kind: &str) -> String {
+    if kind == canvas::KIND {
+        canvas::without_live_lists(body)
+    } else {
+        publish::without_live_lists(body)
+    }
+}
+
 impl Publication {
     fn new(account: Uuid, page: Uuid, user: Uuid, name: &str) -> Self {
         let now = time::now();
@@ -184,7 +194,8 @@ impl Publication {
         }
     }
 
-    fn loaded(row: Stored) -> Self {
+    fn loaded(mut row: Stored) -> Self {
+        row.body = without_live_lists(row.body, &row.kind);
         Self {
             saved: Some(row.clone()),
             row,
@@ -1539,6 +1550,22 @@ async fn check_items(
     } else {
         text::without_frontmatter(&source)
     };
+    let texts = if is_canvas {
+        canvas::card_texts(&page.body)
+    } else {
+        vec![page.body.clone()]
+    };
+    let lists = (texts.iter()).flat_map(|text| publish::live_list_headings(text));
+    let mut items: Vec<Value> = lists
+        .map(|heading| {
+            json!({
+                "kind": "live_list",
+                "title": heading,
+                "reason": "left_out",
+                "blocking": false,
+            })
+        })
+        .collect();
     let mut seen: Vec<(bool, &str, Option<&str>)> = Vec::new();
     let links = publish::checked_links(shown);
     let files: Vec<String> = links
@@ -1547,7 +1574,6 @@ async fn check_items(
         .map(|l| publish::file_name(&l.title).to_string())
         .collect();
     let images = attachments::public_images(conn, account, &files).await?;
-    let mut items = Vec::new();
     for link in &links {
         // Duplicates are dropped as written, before the title is stripped.
         let raw = &shown[link.range.clone()];
