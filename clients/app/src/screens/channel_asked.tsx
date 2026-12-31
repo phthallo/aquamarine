@@ -1,6 +1,6 @@
 // The questions that wait for this member in the open channel, one at a time
 // above its writing box. Their messages in the chat have a link to here.
-import { createEffect, createMemo, createSignal, on, Show, untrack } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, on, Show, untrack } from "solid-js";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { askedIn, forYou, type Channels, type Question, type Reply } from "../channels";
@@ -35,9 +35,16 @@ export function AskedAbove(props: { store: Store; channels: Channels; channel: s
     card()!.focus({ preventScroll: true });
     flash(card()!);
   }, () => questionKey(id()!));
-  // A press meant for what was here before must not answer this one.
+  // A press meant for what was here before must not answer this one. And when that
+  // one ended, here or on another device, the focus that it had stays in the card,
+  // or in the chat after the last one.
   let changed = 0;
-  createEffect(on(id, () => { changed = Date.now(); }));
+  let had: Element | null | undefined;
+  createComputed(on(id, () => { had = card()?.contains(document.activeElement) ? card()!.closest(".channel-body") : null; }));
+  createEffect(on(id, (now, was) => {
+    changed = Date.now();
+    if (had && was && props.channels.question(was)?.state !== "waiting") (now ? card()! : had.querySelector<HTMLElement>(".channel-log"))?.focus({ preventScroll: true });
+  }));
   const step = (by: -1 | 1) => {
     show(all()[at() + by]!.id);
     // The arrow is off at the end and would lose the keyboard.
@@ -46,8 +53,6 @@ export function AskedAbove(props: { store: Store; channels: Channels; channel: s
   const answer = async (q: Question, reply: Reply, seen?: string) => {
     if (Math.abs(Date.now() - changed) < MOVED_MS) return false;
     const { channels, store } = props;
-    const el = card()!;
-    const had = el.contains(document.activeElement);
     const sent = await channels.answer(q, reply, seen);
     if (store.stale(channels.generation)) return sent;
     const now = untrack(() => channels.question(q.id)) ?? q;
@@ -56,7 +61,6 @@ export function AskedAbove(props: { store: Store; channels: Channels; channel: s
       if (sent) undoNote(`${"dismiss" in reply ? "Dismissed" : "Answered"} ${quoteTitle(q.text)}`, () => channels.undoAnswer(now));
       else if (now.state !== "waiting") notice({ kind: "failed", text: refusedWords(store, now, untrack(channels.notSent(q.id)[0])!) });
     }
-    if (had && now.state !== "waiting") (el.isConnected ? el : document.querySelector<HTMLElement>(".channel-body .channel-log"))?.focus({ preventScroll: true });
     return sent;
   };
   return (
