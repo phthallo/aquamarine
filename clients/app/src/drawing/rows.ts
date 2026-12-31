@@ -1,8 +1,8 @@
 import type { DiagramPart } from "../types";
 
 // What stands in a row of a diagram, or of an item with others inside it: an
-// item, the label of an arrow, or the place where a long arrow passes a row.
-export type Cell = { item: number } | { label: number } | { pass: number };
+// item or the label of an arrow.
+export type Cell = { item: number } | { label: number };
 
 // The rows of each item that has others inside it, and of the diagram itself
 // under -1. An arrow goes down from its row to the next, and its label has a
@@ -61,19 +61,17 @@ export function rowsOf({ items, arrows }: DiagramPart): Map<number, Cell[][]> {
     for (const n of held) if (linked.has(n)) cells[2 * row.get(n)! + 1]!.push({ item: n });
     for (const { arrow, from, to } of own) {
       const a = from === null ? -1 : row.get(from)!, b = to === null ? -1 : row.get(to)!;
-      const first = Math.min(a, b);
-      if (arrows[arrow]!.label) cells[2 * first + 2]!.push({ label: arrow });
-      for (let between = first + 1; between < Math.max(a, b); between++) cells[2 * between + 1]!.push({ pass: arrow });
+      if (arrows[arrow]!.label) cells[2 * Math.min(a, b) + 2]!.push({ label: arrow });
     }
     if (alone.length) cells.push(alone.map((item) => ({ item })));
 
     // Each cell near what leads to it, so that fewer lines cross.
     const placed = new Map<string, number>();
-    const key = (c: Cell) => ("item" in c ? `i${c.item}` : "label" in c ? `l${c.label}` : `p${c.pass}`);
+    const key = (c: Cell) => ("item" in c ? `i${c.item}` : `l${c.label}`);
     for (const line of cells) {
       const wants = new Map(line.map((c, n) => {
-        const from = "item" in c ? own.filter((e) => e.to === c.item) : own.filter((e) => e.arrow === ("label" in c ? c.label : c.pass));
-        const at = from.flatMap((e) => [`p${e.arrow}`, `l${e.arrow}`, `i${e.from}`].map((k) => placed.get(k)).find((p) => p !== undefined) ?? []);
+        const from = "item" in c ? own.filter((e) => e.to === c.item) : own.filter((e) => e.arrow === c.label);
+        const at = from.flatMap((e) => [`l${e.arrow}`, `i${e.from}`].map((k) => placed.get(k)).find((p) => p !== undefined) ?? []);
         return [c, at.length ? at.reduce((sum, p) => sum + p, 0) / at.length : (n + 0.5) / line.length];
       }));
       line.sort((p, q) => wants.get(p)! - wants.get(q)!);
