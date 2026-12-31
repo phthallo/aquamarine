@@ -307,6 +307,26 @@ function tookAsked(store: Store, today: () => string) {
   };
 }
 
+// After Done the next task takes its place under the pointer; its Done waits
+// until the pointer leaves or SETTLE_MS pass.
+function createFinish(store: Store) {
+  const [settling, setSettling] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+  const settled = () => { clearTimeout(timer); setSettling(false); };
+  // A keyboard Done has no pointer to guard, and a disabled Done could not
+  // take the focus the finished row had.
+  const finishNow = (id: string, byPointer: boolean) => {
+    if (byPointer) {
+      setSettling(true);
+      clearTimeout(timer);
+      timer = setTimeout(settled, SETTLE_MS);
+    }
+    void finishTask(store, id);
+  };
+  return { settling, settled, finishNow };
+}
+
 // The questions as a link beside the date: overdue tasks, finished tasks
 // to ask the time taken of, then one task with no date that has waited too
 // long, paged one at a time.
@@ -342,6 +362,7 @@ function QuestionLink(props: { store: Store; dismissed: ReadonlySet<string>; dis
   createEffect(on(list, () => show(Math.max(at(), 0))));
   createEffect(() => { if (!list().length && !replan()) setOpen(false); });
   const tomorrow = () => addDays(today(), 1);
+  const { settling, settled, finishNow } = createFinish(props.store);
 
   // The answered question leaves the list, so the next one takes its place. It
   // comes back when the change fails or is undone.
@@ -408,7 +429,7 @@ function QuestionLink(props: { store: Store; dismissed: ReadonlySet<string>; dis
           <Show when={!onlyTook() || late()}><span class="presence-dot" aria-hidden="true" /></Show>
           {late() ? "Overdue" : onlyTook() ? "How long?" : "To decide"}
         </PopoverTrigger>
-        <PopoverContent class="q-pop w-[340px]" trapFocus>
+        <PopoverContent class="q-pop w-[340px]" trapFocus onPointerLeave={settled}>
           <Show when={replan()}>
             <div class="q-replan">
               <span>Overdue tasks</span>
@@ -428,11 +449,13 @@ function QuestionLink(props: { store: Store; dismissed: ReadonlySet<string>; dis
                 <Show when={q().kind === "overdue"} fallback={<>
                   <Button variant="outline" size="sm" onClick={() => due(endOfWeek(today()), "Due this week")}>This week</Button>
                   <Button variant="outline" size="sm" onClick={() => void answer("Moved to Someday", someday)}>Someday</Button>
+                  <Button variant="danger-quiet" size="sm" onClick={remove}>Delete</Button>
                 </>}>
+                  <Button variant="outline" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(q().task.id, e.detail > 0)}>Done</Button>
                   <Button variant="outline" size="sm" onClick={() => due(today(), "Due today")}>Do today</Button>
                   <Button variant="outline" size="sm" onClick={() => due(tomorrow(), "Due tomorrow")}>Tomorrow</Button>
+                  <OverflowMenu actions={[{ label: "Delete", collapse: "full", run: remove }]} />
                 </Show>
-                <Button variant="danger-quiet" size="sm" onClick={remove}>Delete</Button>
               </span>}>{(t) => (
                 <span class="tl-actions">
                   <For each={TOOK_FACTORS}>{([label, factor]) => {
@@ -485,21 +508,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   // before Now are open.
   const [picked, setPicked] = createSignal<string | null>(null);
   const [earlierOpen, setEarlierOpen] = createSignal(false);
-  // After Done the next task takes the Now card under the pointer; its Done
-  // waits until the pointer leaves the timeline or SETTLE_MS pass.
-  const [settling, setSettling] = createSignal(false);
-  let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(settleTimer));
-  // A keyboard Done has no pointer to guard, and a disabled Done could not
-  // take the focus the finished row had.
-  const finishNow = (id: string, byPointer: boolean) => {
-    if (byPointer) {
-      setSettling(true);
-      clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => setSettling(false), SETTLE_MS);
-    }
-    void finishTask(props.store, id);
-  };
+  const { settling, settled, finishNow } = createFinish(props.store);
 
   const day = () => store().today!;
   const tz = () => store().pref("timezone") || undefined;
@@ -643,7 +652,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           <span>{progress().done} of {progress().total}<span class="tl-done-word"> done</span></span>
         </div>
       </Show>
-      <ol class="tl" data-clock={tf()} ref={free.settle} onPointerLeave={() => { clearTimeout(settleTimer); setSettling(false); }}>
+      <ol class="tl" data-clock={tf()} ref={free.settle} onPointerLeave={settled}>
         <Show when={desktopKeys()}>
           <Suspense><TodayActivity store={props.store} from={instant(today(), 0, 0, tz()).getTime()} to={now()} clock={(ms) => clock(ms, tf(), tz())} /></Suspense>
         </Show>
