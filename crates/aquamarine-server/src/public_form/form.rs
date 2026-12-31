@@ -834,7 +834,7 @@ pub(crate) async fn save(
     let Ok(install) = collection(conn, account, options).await? else {
         return Ok(Answered::Closed);
     };
-    let records = Records {
+    let mut records = Records {
         account_id: account,
         zone: chrono_tz::UTC,
         install,
@@ -843,6 +843,12 @@ pub(crate) async fn save(
         at_rest: state.at_rest.clone(),
         merges: Arc::default(),
     };
+    match extension_records::hold(conn, &mut records).await {
+        Err(error) if error.status() == axum::http::StatusCode::NOT_FOUND => {
+            return Ok(Answered::Closed);
+        }
+        held => held?,
+    }
     let mut changes = Changes::new(account);
     let record = match extension_records::create(conn, &records, &mut changes, data, None).await {
         Ok(record) => record,

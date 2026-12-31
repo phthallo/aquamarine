@@ -451,6 +451,20 @@ pub(crate) async fn by_ids(
                 .into_iter()
                 .unzip()
         }
+        // Which collection it is. `GET /collections` has the rest.
+        crate::changes::COLLECTION => {
+            let rows = fetch!(
+                "SELECT id, extension_id FROM extension_installs \
+                 WHERE id = ANY($1) AND account_id = $2"
+            )
+            .fetch_all(&mut *conn)
+            .await?;
+            let values = rows
+                .iter()
+                .map(|row| Ok(json!({ "id": row.try_get::<String, _>("extension_id")? })))
+                .collect::<Result<Vec<_>, sqlx::Error>>()?;
+            (ids_of(&rows)?, values)
+        }
         // `data` is Active Record encrypted; until that is ported (with the
         // extension records routes) a plain record answers it as null.
         crate::changes::EXTENSION_RECORD => {

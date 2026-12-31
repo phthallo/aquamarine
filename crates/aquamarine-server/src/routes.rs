@@ -33,6 +33,7 @@ pub mod captures;
 pub mod changelog;
 pub mod channels;
 pub(crate) mod client_ids;
+pub mod collections;
 pub mod community;
 pub mod connections;
 pub mod diagnostics;
