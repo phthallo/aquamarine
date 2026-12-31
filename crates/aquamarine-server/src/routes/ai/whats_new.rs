@@ -899,8 +899,11 @@ fn mail_page(text: &str, service: &'static Service, feed: &Feed, index: usize) -
             if sent.arrived.is_some_and(|at| at < feed.start) {
                 continue;
             }
+            // Its own key is the last one, which `Entry::token` gives.
+            let own = sources::message(&sent.id);
             let mut keys = about.keys().to_vec();
-            keys.push(Key::new(service.key, format!("message:{}", sent.id)));
+            keys.retain(|key| *key != own);
+            keys.push(own);
             entries.push(Entry {
                 feed: index,
                 answer: None,

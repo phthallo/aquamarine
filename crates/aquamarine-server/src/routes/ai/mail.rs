@@ -345,6 +345,8 @@ pub(super) struct Message {
 /// What `sources` needs of a thread to tell what it is about.
 pub(super) struct Newest {
     pub(super) thread: String,
+    /// The message's own id.
+    pub(super) message: Option<String>,
     pub(super) address: String,
     /// Both as they were sent: the body with what it quotes and the sender's
     /// footer.
@@ -366,6 +368,7 @@ pub(super) fn newest(thread: &Value) -> Option<Newest> {
         .max_by_key(|(m, _)| (!m.mine, m.at))?;
     Some(Newest {
         thread: id(thread, "id")?,
+        message: message.id,
         address: message.address.unwrap_or_default(),
         subject: text(sent, "subject"),
         body: text(sent, "plaintextBody"),
