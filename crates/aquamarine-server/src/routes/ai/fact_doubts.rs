@@ -346,8 +346,11 @@ pub(super) async fn ask_next(pool: &PgPool, member: &Member) -> Result<(), ApiEr
             "at": now.and_utc().timestamp_micros(),
         }),
     };
-    line_changes::ask_alone(&mut tx, &PASS, member, question, FOUND).await?;
-    Ok(tx.commit().await?)
+    // Without a place the fact is not marked as asked about either.
+    if line_changes::ask_alone(&mut tx, &PASS, member, question, FOUND).await? {
+        tx.commit().await?;
+    }
+    Ok(())
 }
 
 /// The fact that a question is about, while the question still fits: the notes
