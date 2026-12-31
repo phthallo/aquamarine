@@ -65,7 +65,6 @@ export type Target =
   | { leaf: LeafNode; at?: number | null | undefined; node?: undefined; side?: undefined }
   | { node: LayoutNode; side: Side; leaf?: undefined; at?: undefined };
 
-const MIN_SHARE = 0.08;
 // A leaf docked on the edge of a whole row of panes takes this much of it
 // at most; dropped on a single pane it takes half of that pane.
 const DOCK_SHARE = 0.3;
@@ -325,12 +324,30 @@ export function keep(node: LayoutNode): () => LayoutNode {
   };
 }
 
-// Moves the divider after child `a` of a split by a share of the split's size.
-export function resizeSplit(layout: Layout, split: SplitNode, a: number, delta: number) {
-  const d = Math.max(MIN_SHARE - split.sizes[a], Math.min(split.sizes[a + 1] - MIN_SHARE, delta));
-  split.sizes[a] += d;
-  split.sizes[a + 1] -= d;
-  return split;
+// The least width and height of a pane, in pixels.
+const LEAST = { main: [320, 180], leaf: [180, 120] } as const;
+// The least room `node` takes, across (0) or down (1), with `gap` between panes.
+export function least(node: LayoutNode, axis: 0 | 1, gap: number): number {
+  if (node.type !== "split") return LEAST[node.type][axis];
+  const each = node.children.map((c) => least(c, axis, gap));
+  return (node.dir === "row") === !axis ? each.reduce((a, b) => a + b, gap * (each.length - 1)) : Math.max(...each);
+}
+
+// The shares a split is drawn with in `room` pixels, gaps left out. A child
+// under its least takes from the others; `sizes` stays, so the panes are as
+// they were once there is room. With too little for all, each gets a part of it.
+export function fitted(split: SplitNode, room: number, gap: number): number[] {
+  const need = split.children.map((c) => least(c, split.dir === "row" ? 0 : 1, gap));
+  const sum = need.reduce((a, b) => a + b, 0);
+  if (sum >= room) return need.map((n) => n / sum);
+  // Each time round more of them are held at their least, until none is under it.
+  let scale = room;
+  for (let times = need.length; times--;) {
+    let left = room, shares = 0;
+    split.sizes.forEach((s, i) => { if (need[i] > s * scale) left -= need[i]; else shares += s; });
+    scale = left / shares;
+  }
+  return split.sizes.map((s, i) => Math.max(need[i], s * scale) / room);
 }
 
 export function moveTab(layout: Layout, from: number, to: number) {

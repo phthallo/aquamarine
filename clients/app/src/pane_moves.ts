@@ -1,22 +1,34 @@
-// Moving the workspace's panes with a drag that shows the result first.
+// Moving the workspace's panes with a drag that shows the result first, and
+// moving the dividers between them.
 // Loaded once a wide window has a second pane (screens/workspace.tsx).
 import { dragging, dropTarget, end, markAt, type DropHandlers, type Payload } from "./dnd";
-import { keep, leaves, moveWidget, type Layout, type LayoutNode, type LeafNode, type MainNode, type Side, type Target, type Widget } from "./layout";
+import { keep, leaves, least, moveWidget, type Layout, type LayoutNode, type LeafNode, type MainNode, type Side, type SplitNode, type Target, type Widget } from "./layout";
 import "./pane_moves.css";
 
 // A length along the workspace: a share of it plus a number of gaps.
 export type Length = [share: number, gaps: number];
 export interface Rect { x: Length; y: Length; w: Length; h: Length }
 interface Px { x: number; y: number; w: number; h: number }
+// The divider after child `a` of a split.
+interface Divider { split: SplitNode; a: number }
 type WidgetDrag = Extract<Payload, { type: "widget" }>;
 type Pane = LeafNode | MainNode;
 
 export interface Workspace {
   // The box that holds the panes and the dividers.
   tiles: HTMLElement;
+  // Its size and the gap between panes, in pixels.
+  room: () => { width: number; height: number; gap: number };
+  // In the order of their elements.
+  dividers: () => Divider[];
+  // Draws the panes again after a split's sizes changed.
+  resized: () => void;
   layout: () => Layout;
-  // A pane is shown full screen, or one at a time.
-  covered: () => boolean;
+  save: () => void;
+  // The pane shown full screen.
+  full: () => LayoutNode | null;
+  // One pane at a time.
+  narrow: () => boolean;
   rects: () => Map<LayoutNode, Rect>;
   style: (r: Rect | undefined) => Record<string, string>;
   paneEl: (node: LayoutNode) => HTMLElement | undefined;
@@ -34,6 +46,11 @@ const MOVED = 16;
 // Past the edge by this much the drag points nowhere.
 const OUTSIDE = 24;
 const SLIDE_MS = 200;
+// A divider takes a stop this near, and one in line is this near.
+const SNAP = 8;
+const IN_LINE = 2;
+const THRESHOLD = 3;
+const STOPS: [number, string][] = [[1 / 2, "1/2"], [1 / 3, "1/3"], [2 / 3, "2/3"]];
 
 // Where a drag points: a side of a pane or of the whole workspace, a place in
 // a pane's tab row, or the main view's tab strip.
@@ -53,7 +70,6 @@ interface Drag {
   // The pointer has been away from the edges, so one is meant when reached.
   armed: boolean;
   to: Place | null;
-  spots?: Map<string, Place>;
 }
 
 export function paneMoves(ws: Workspace) {
@@ -63,11 +79,12 @@ export function paneMoves(ws: Workspace) {
   const gap = document.createElement("div");
   gap.className = "pane-gap";
 
-  // Without a size (hidden, or a test) the panes' own drop targets decide.
-  const on = () => tiles.clientWidth > 0 && !ws.covered() && !dragging()?.keys;
+  // Without a size (hidden, or a test), and for the keyboard, the panes' own
+  // drop targets decide.
+  const on = () => tiles.clientWidth > 0 && !ws.full() && !ws.narrow() && !dragging()?.keys;
 
   function metrics() {
-    const g = parseFloat(getComputedStyle(tiles).getPropertyValue("--split-gap")) || 0;
+    const { gap: g } = ws.room();
     const across = ([share, gaps]: Length) => share * tiles.clientWidth + gaps * g;
     const down = ([share, gaps]: Length) => share * tiles.clientHeight + gaps * g;
     return (r: Rect): Px => ({ x: across(r.x), y: down(r.y), w: across(r.w), h: down(r.h) });
@@ -107,22 +124,34 @@ export function paneMoves(ws: Workspace) {
     ws.hold(true);
     tiles.classList.add("pane-drag");
     window.addEventListener("resize", end);
+    window.addEventListener("keydown", quiet, true);
     slide();
     return { leaf: p.leaf, only: p.leaf.widgets.length === 1, panes, left: box.left, top: box.top, w: box.width, h: box.height, x: -MOVED, y: -MOVED, armed: false, to: null };
+  }
+
+  // While a pointer holds a pane no key does anything but Escape (dnd.ts).
+  function quiet(e: KeyboardEvent) {
+    if (e.key === "Escape") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
   }
 
   const target = (to: Exclude<Place, "strip">): Target => ("side" in to ? to : { leaf: to.leaf, at: to.at });
 
   // The layout with the dragged widget at `to`: where every pane goes, or null
-  // when that changes nothing.
+  // when that changes nothing or there is no room for it.
   function tried(p: WidgetDrag, to: Exclude<Place, "strip">) {
     const layout = ws.layout(), widget = p.leaf.widgets[p.index];
-    const back = keep(layout.root), was = shape(layout.root);
+    const need = (axis: 0 | 1, gap: number) => least(layout.root, axis, gap);
+    const back = keep(layout.root), was = shape(layout.root), before = [need(0, ws.room().gap), need(1, ws.room().gap)];
     moveWidget(layout, p.leaf, p.index, target(to));
     const now = shape(layout.root), rects = ws.rects();
+    // A move may not leave less room than the panes have now.
+    const { width, height, gap } = ws.room();
+    const fits = need(0, gap) <= Math.max(width, before[0]) && need(1, gap) <= Math.max(height, before[1]);
     const at = leaves(layout).find((n) => n.type === "leaf" && n.widgets.includes(widget));
     layout.root = back();
-    return now === was || !at ? null : { shape: now, rects, at };
+    return now === was || !at || !fits ? null : { shape: now, rects, at };
   }
 
   // Which widgets are where, without the sizes.
@@ -201,6 +230,7 @@ export function paneMoves(ws: Workspace) {
     drag = null;
     tiles.classList.remove("pane-drag");
     window.removeEventListener("resize", end);
+    window.removeEventListener("keydown", quiet, true);
     then?.();
     settle();
     ws.hold(false);
@@ -232,10 +262,172 @@ export function paneMoves(ws: Workspace) {
     }
   });
 
+  // The dividers as they are drawn: where each is along its split, and how far
+  // the panes beside it let it go.
+  interface Line extends Divider { el: HTMLElement; row: boolean; px: number[]; from: number; length: number; at: number; low: number; high: number }
+  function lines(): Line[] {
+    const rects = ws.rects(), px = metrics(), { gap: g } = ws.room();
+    const els = tiles.querySelectorAll<HTMLElement>(":scope > .divider");
+    return ws.dividers().map(({ split, a }, i) => {
+      const row = split.dir === "row", axis = row ? 0 : 1;
+      const box = px(rects.get(split)!), boxes = split.children.map((c) => px(rects.get(c)!));
+      const each = boxes.map((b) => (row ? b.w : b.h));
+      const at = (row ? boxes[a].x : boxes[a].y) + each[a] + g / 2;
+      return {
+        split, a, el: els[i], row, px: each, from: row ? box.x : box.y, length: row ? box.w : box.h, at,
+        low: at - each[a] + least(split.children[a], axis, g), high: at + each[a + 1] - least(split.children[a + 1], axis, g)
+      };
+    });
+  }
+  const inLine = (all: Line[], one: Line) => all.filter((l) => l.row === one.row && Math.abs(l.at - one.at) < IN_LINE);
+  const lineOf = (all: Line[], d: Divider) => all.find((l) => l.split === d.split && l.a === d.a);
+
+  // Moves the lines of `set`, all at one place, to `at` as far as they go.
+  function shift(set: Line[], at: number) {
+    const low = Math.max(...set.map((l) => l.low)), high = Math.min(...set.map((l) => l.high));
+    if (low > high) return;
+    const to = Math.max(low, Math.min(high, at));
+    for (const { split, a, px, at: was } of set) {
+      if (split.children.length !== px.length) continue;
+      const next = [...px];
+      next[a] += to - was;
+      next[a + 1] -= to - was;
+      const total = next.reduce((x, y) => x + y, 0);
+      split.sizes = next.map((n) => n / total);
+    }
+  }
+  const reach = (set: Line[], at: number) => set.every((l) => at >= l.low && at <= l.high);
+
+  // Marks the dividers that move together, and names the stop one is at.
+  function light(set: Line[], stop = "") {
+    tiles.querySelectorAll(":scope > .divider").forEach((el) => {
+      const i = set.findIndex((l) => l.el === el);
+      el.classList.toggle("dragging", i >= 0);
+      el.classList.toggle("snap", i >= 0 && !!stop);
+      el.replaceChildren(...(i === 0 && stop ? [Object.assign(document.createElement("span"), { textContent: stop })] : []));
+    });
+  }
+
+  // Where the panes' shares are, to tell whether a drag changed any.
+  const shares = (node: LayoutNode): string => (node.type === "split" ? `${node.sizes.map((s) => s.toFixed(5)).join()}(${node.children.map(shares).join()})` : "");
+
+  // The end of a drag of a divider, while there is one.
+  let release: ((keepIt: boolean) => void) | undefined;
+  function press(e: PointerEvent, divider: Divider) {
+    if (e.button || e.isPrimary === false || release || drag) return;
+    const layout = ws.layout(), all = lines(), line = lineOf(all, divider);
+    if (!line) return;
+    const was = shares(layout.root);
+    // Only the sizes go back: a pane can be added or closed meanwhile, such as
+    // by a command, and stays so.
+    const sizes = all.map(({ split }) => ({ split, was: [...split.sizes] }));
+    const back = () => { for (const { split, was } of sizes) if (split.children.length === was.length) split.sizes = [...was]; };
+    const start = line.row ? e.clientX : e.clientY;
+    let pointer = start, alone = e.shiftKey, going = false;
+    const together = inLine(all, line);
+    ws.hold(true);
+    tiles.classList.add(line.row ? "resize-v" : "resize-h");
+    line.el.setPointerCapture?.(e.pointerId);
+    light(alone ? [line] : together);
+
+    const draw = () => {
+      if (!going) return;
+      const set = alone ? [line] : together;
+      let at = line.at + pointer - start, name = "";
+      const near = STOPS.map(([part, text]) => ({ text, at: line.from + line.length * part })).filter((s) => Math.abs(s.at - at) <= SNAP && reach(set, s.at));
+      if (!alone && near.length) ({ at, text: name } = near.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a)));
+      back();
+      shift(set, at);
+      ws.resized();
+      light(set, name);
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      pointer = line.row ? ev.clientX : ev.clientY;
+      alone = ev.shiftKey;
+      going ||= Math.abs(pointer - start) >= THRESHOLD;
+      draw();
+    };
+    // No key but these does anything while the divider is held.
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key === "Shift") {
+        alone = ev.type === "keydown";
+        draw();
+      } else if (ev.type === "keydown") {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        if (ev.key === "Escape") release?.(false);
+      }
+    };
+    const up = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) release?.(ev.type === "pointerup"); };
+    const cancel = () => release?.(false);
+    // On the window, so the drag still ends if the divider leaves the page and
+    // takes its pointer capture with it.
+    const on: [string, (e: never) => void][] = [["pointermove", move], ["pointerup", up], ["pointercancel", up], ["keydown", key], ["keyup", key], ["blur", cancel], ["resize", cancel]];
+    for (const [type, f] of on) window.addEventListener(type, f as EventListener, true);
+    release = (keepIt) => {
+      release = undefined;
+      for (const [type, f] of on) window.removeEventListener(type, f as EventListener, true);
+      tiles.classList.remove("resize-v", "resize-h");
+      light([]);
+      if (!keepIt || !going) back();
+      ws.resized();
+      // Another workspace may have opened meanwhile.
+      if (ws.layout() === layout && shares(layout.root) !== was) ws.save();
+      ws.hold(false);
+    };
+  }
+
+  // The divider an event is on.
+  function lineAt(e: Event) {
+    const el = (e.target as Element).closest(".tiles > .divider");
+    const all = el ? lines() : [], line = all.find((l) => l.el === el);
+    return line && { line, together: inLine(all, line) };
+  }
+  let lit = false;
+  function over(e: Event) {
+    if (release || drag) return;
+    const on = e.type === "pointerover" ? lineAt(e)?.together : undefined;
+    if (on || lit) light(on ?? []);
+    lit = !!on;
+  }
+  // Both sides of the divider the same size.
+  function even(e: MouseEvent) {
+    const at = lineAt(e);
+    if (!at) return;
+    const was = shares(ws.layout().root);
+    for (const { split, a, px } of e.shiftKey ? [at.line] : at.together) {
+      const next = [...px], total = px.reduce((x, y) => x + y, 0);
+      next[a] = next[a + 1] = (px[a] + px[a + 1]) / 2;
+      split.sizes = next.map((n) => n / total);
+    }
+    if (shares(ws.layout().root) === was) return;
+    ws.resized();
+    ws.save();
+  }
+  function keys(e: KeyboardEvent) {
+    const at = lineAt(e);
+    if (!at || release) return;
+    const { line, together } = at;
+    const by = ({ [line.row ? "ArrowLeft" : "ArrowUp"]: -0.05, [line.row ? "ArrowRight" : "ArrowDown"]: 0.05 } as Record<string, number>)[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const was = shares(ws.layout().root);
+    shift(together, line.at + by * line.length);
+    if (shares(ws.layout().root) === was) return;
+    ws.resized();
+    ws.save();
+  }
+  const heard: [string, (e: never) => void][] = [["pointerover", over], ["pointerleave", over], ["dblclick", even], ["keydown", keys]];
+  for (const [type, f] of heard) tiles.addEventListener(type, f as EventListener);
+
   return {
     on,
+    press,
     dispose() {
       if (drag) end();
+      release?.(false);
+      for (const [type, f] of heard) tiles.removeEventListener(type, f as EventListener);
       clearTimeout(sliding);
       stop();
     }

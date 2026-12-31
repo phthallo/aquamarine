@@ -50,7 +50,7 @@ stateDiagram-v2
 - **Drag from elsewhere.** A page, task, routine, project, route (such as a sidebar entry or its filter) or a tab can be dragged onto the window. A page becomes a note widget, a task a task widget, a routine a routine widget, a project a task list filtered to it, and a route a task list or a whole-screen widget. Dragging a tab turns it into a widget and closes the tab.
 - **The pane's title bar.** With a mouse, a pane with one widget shows no title bar, and the widget has the pane's full height. While the pointer is on the pane, a small down chevron shows in the middle of its top edge. Resting on the chevron for 120 ms opens the title bar over the widget: the title, the widget's own buttons, "Full screen" and "Close pane". The widget under it does not move. The rest of the top edge opens nothing, so the pointer can reach the buttons in the widget's top row from above. The bar closes 150 ms after the pointer leaves it, or on Escape. It stays open while its keyboard focus is visible, while a menu opened from it is open, and while its title is being dragged. While a pane is dragged, only its own bar and the bar it would be dropped on show. The bars of all panes show while a tab, a tray tile, a note or another item from the sidebar is dragged. Dragging a task opens a pane's bar only on the chevron. The bar always shows, and takes its own row, in a pane with several widgets, in a pane shown full screen, on touch screens and with the e-ink look. On a narrow screen only its button that opens the full screen shows. The bar is 28 px tall with a mouse, 44 px on touch screens and 56 px with the e-ink look.
 - **Drag a widget** by the pane's title bar, anywhere up to its buttons, or by the widget's own title where a pane has several. The drag can start on the chevron before the bar has opened (title "Drag to move. Shift+arrows dock it to an edge of the screen. Delete closes it.").
-- **Resize** by pressing on a divider (labelled "Resize panes") or by focusing it and using the arrow keys.
+- **Resize** by pressing on a divider (labelled "Resize panes") or by focusing it and using the arrow keys. On a touch screen the place to press reaches 18 px into the pane on each side.
 - **Close a pane** with the "x" at the right of its title bar (labelled "Close pane"). Where the bar always shows and there is a mouse, its buttons appear while the pointer is over the pane or the pane has the keyboard focus. Close tab in the palette, or Ctrl+W, closes the shown widget of the pane last clicked or focused, and the pane with its last widget.
 - **Close one widget** of a pane holding several with the "x" on its tab (labelled "Close <widget name>"), or Delete on a focused widget tab.
 
@@ -73,7 +73,9 @@ A press that moves past the drag threshold ([actions and input](../foundations/a
 - A drag of a pane that would change nothing, or leave the panes less room than their least sizes, shows no gap, and a drop there puts it back. The dragged pane is then dimmed in its place.
 - The panes slide for 150 ms. With reduced motion, motion off or the e-ink look they move at once.
 - While a pane is dragged with a pointer, no key but Escape does anything.
-- A divider drag moves the line live; no pane goes below 8% of its split.
+- A divider drag moves the line live. Dividers in one line (within 2 px) are highlighted and move together.
+- A divider within 8 px of a half or a third of its split stops there and shows "1/2", "1/3" or "2/3". With Shift held, only the divider under the pointer moves, and it stops nowhere. Shift can be pressed and let go during the drag.
+- The least size is 320 × 180 px for the main view and 180 × 120 px for a pane. A divider stops there. A saved layout with less, or a window made smaller, is drawn with the least sizes, the room coming from the other panes, and the saved sizes stay, so the panes are as before once there is room. When the least sizes do not fit either, the room is shared in their proportion.
 - A sync that changes the layout does not apply while a pane or a divider is being dragged ([navigation](../foundations/navigation.md#finishing)). It applies when the drag ends with nothing changed; a drop is saved over it.
 
 ### Finishing
@@ -82,7 +84,7 @@ A press that moves past the drag threshold ([actions and input](../foundations/a
 - **Stack.** The widget is added to the pane's row at the drop place and becomes the shown one.
 - **Move.** A pane that moves keeps its text, scroll place and open frames. Moving a widget out of a pane takes it from there. A pane left with no widgets goes; a split left with one child is replaced by the child, and the remaining panes share the space.
 - **Close.** The widget goes. If it was the last in its pane, the pane goes. In a narrow window the main view is then shown.
-- **Resize.** Releasing the divider (or each arrow press, 5% of the split) saves the layout.
+- **Resize.** Releasing the divider (or each arrow press, 5% of the split) saves the layout. Escape during the drag, a pointer cancel or a change of the window's size puts the sizes back. A double-click on a divider makes the panes on both sides equal, and those of the dividers in line with it; with Shift only its own.
 - **Keys on a focused widget tab.** Arrow keys move between widget tabs. Shift+arrow docks the widget to that edge of the whole window as a pane of its own; focus stays on it.
 
 Dropping a dragged tab on a pane closes the tab and shows its screen in the pane. Whether the main view is unaffected by a widget showing the same screen is not confirmed.
@@ -95,6 +97,7 @@ Widgets that follow what is open: a table of contents, links and tags widget sho
 |---|---|---|
 | Click on a tray tile | Adds on the right edge of the window. | No effect. |
 | Drag from the tray | Drops anywhere. | No effect. |
+| Shift while a divider is dragged | Only that divider moves, and it stops nowhere. | Same, from when it is pressed until it is let go. |
 | Shift with an arrow on a widget tab | Docks to that window edge. | No effect. |
 | Widget that needs a record (Note, Task, Routine) | A picker asks which one first. | Closing it adds nothing. |
 | Narrow window | One pane at a time. | Not applicable. |
