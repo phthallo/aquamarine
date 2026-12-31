@@ -14,6 +14,7 @@ import { properties } from "../markdown";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
 import { publishedLinkers, shortList } from "./takedown";
+import "../styles/later/publish.css";
 // Kept out of the startup bundle.
 const PublishKind = lazy(() => import("./publish_kind").then((m) => ({ default: m.PublishKind })));
 
