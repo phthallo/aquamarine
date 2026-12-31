@@ -6,13 +6,14 @@ use serde_json::{Value, json};
 use super::about::read_facts;
 use super::meetings::{Model, expect};
 use super::member_questions::{Member, zone_at};
-use super::memory_tidy::look;
+use super::memory_tidy::{age, look};
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("fact-tidy/only-proposes", only_proposes),
     case("fact-tidy/keeps-every-line-and-day", keeps),
     case("fact-tidy/a-failed-pass-is-tried-three-times", failed),
+    case("fact-tidy/a-find-without-a-place-comes-later", no_place),
 ];
 
 /// Runs the pass as if none had been made today.
@@ -203,4 +204,29 @@ fn keeps(env: &Env) -> Outcome {
     night(&kim)?;
     expect("one with a day", cards(&kim)?, cards(&kim)?.is_empty())?;
     expect("the calls", model.times_asked(), model.times_asked() == 2)
+}
+
+/// The look at the "Memory" note takes the one place of the night, so what the
+/// look at the facts found is found again the next night.
+fn no_place(env: &Env) -> Outcome {
+    let model = Model::start()?;
+    let kim = Member::of(env.workspace()?, &model)?;
+    kim.set("timezone", json!(zone_at(2..8)?))?;
+    kim.set("memory_tidy", json!(true))?;
+    let memory = kim.note("Memory", "- Plays chess\n- Rides a bike\n- plays chess")?;
+    age(&kim, &memory, 10)?;
+    write(&kim, "First", "I work at Globex", 20)?;
+    write(&kim, "Second", "I work at Globex Ltd", 0)?;
+    for cards_then in [1, 2] {
+        model.will_call(vec![change("same", 1, 2)]);
+        night(&kim)?;
+        expect(
+            "the calls",
+            model.times_asked(),
+            model.times_asked() == cards_then,
+        )?;
+        let waiting = cards(&kim)?;
+        expect("the cards", &waiting, waiting.len() == cards_then)?;
+    }
+    Ok(())
 }

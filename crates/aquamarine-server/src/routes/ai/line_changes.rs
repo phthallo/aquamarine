@@ -923,8 +923,9 @@ pub(super) async fn newer(
 /// Starts what a pass at `now` saves: its `repeats`, and with `provider` the
 /// run of the call to it, so that a call counts also when the server stops
 /// during it. `read`: no line is left to hold against newer notes. None when
-/// there is nothing to save, or when it was switched off, notes were encrypted
-/// or another member joined since the pass began.
+/// there is nothing to save, when it was switched off, notes were encrypted or
+/// another member joined since the pass began, or when the repeats have no place
+/// (`asks.rs`), so that a later pass finds them again.
 pub(super) async fn start(
     pool: &PgPool,
     pass: &Pass,
@@ -943,6 +944,9 @@ pub(super) async fn start(
     let mut run = None;
     if provider.is_some() || !kept.is_empty() {
         let id = Uuid::new_v4();
+        if !take(&mut tx, member, id, &kept).await? {
+            return Ok(None);
+        }
         sqlx::query(
             "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
                conversation_id, status, reply, transcript, created_at, updated_at) \
@@ -978,8 +982,8 @@ pub(super) async fn start(
 }
 
 /// Saves what the call of a pass that started at `started` found, and that
-/// notes up to then are read. A failed one saves neither, so a later pass
-/// reads them again.
+/// notes up to then are read. A failed one, or one with a find that has no
+/// place, saves neither, so a later pass reads them again.
 pub(super) async fn finish(
     pool: &PgPool,
     pass: &Pass,
@@ -1000,11 +1004,14 @@ pub(super) async fn finish(
         .into_iter()
         .partition(|proposal| old_instructions::is_one(&proposal.memory));
     let (kept, left_out) = fitting(&mut tx, pass, member, found).await?;
-    propose(&mut tx, member, run, &kept).await?;
+    let placed = take(&mut tx, member, run, &kept).await?;
+    if placed {
+        propose(&mut tx, member, run, &kept).await?;
+    }
     let reply = match (&error, kept.is_empty()) {
-        (Some(_), _) => None,
         (None, true) => Some(pass.nothing),
-        (None, false) => Some(pass.found),
+        (None, false) if placed => Some(pass.found),
+        _ => None,
     };
     let left_out = corrections::left_out(left_out);
     // The reply is there already when the run has repeats.
@@ -1022,7 +1029,7 @@ pub(super) async fn finish(
     .execute(&mut *tx)
     .await?;
     let asked = ask_about(&mut tx, pass, member, questions).await?;
-    if error.is_none() && still && asked {
+    if error.is_none() && still && placed && asked {
         mark_read(&mut tx, pass, member, started).await?;
     }
     tx.commit().await?;
@@ -1054,22 +1061,23 @@ async fn ask_about(
     {
         return Ok(true);
     }
-    if !asks::room_for_other(conn, member.account, member.user).await? {
-        return Ok(false);
-    }
-    ask_alone(conn, pass, member, question, old_instructions::FOUND).await?;
-    Ok(true)
+    ask_alone(conn, pass, member, question, old_instructions::FOUND).await
 }
 
-/// Puts `question` in a run of its own, whose reply is `found`.
+/// Puts `question` in a run of its own, whose reply is `found`. `false` when
+/// there is no place for it, and nothing was saved.
 pub(super) async fn ask_alone(
     conn: &mut PgConnection,
     pass: &Pass,
     member: &Member,
     question: Proposal,
     found: &str,
-) -> Result<(), ApiError> {
+) -> Result<bool, ApiError> {
     let id = Uuid::new_v4();
+    let question = [question];
+    if !take(conn, member, id, &question).await? {
+        return Ok(false);
+    }
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, status, \
            reply, transcript, created_at, updated_at) \
@@ -1084,7 +1092,19 @@ pub(super) async fn ask_alone(
     .bind(time::now())
     .execute(&mut *conn)
     .await?;
-    propose(conn, member, id, &[question]).await
+    propose(conn, member, id, &question).await?;
+    Ok(true)
+}
+
+/// Takes the place of the card of `run`, which has all that it `found`.
+async fn take(
+    conn: &mut PgConnection,
+    member: &Member,
+    run: Uuid,
+    found: &[Proposal],
+) -> Result<bool, sqlx::Error> {
+    let whose = (member.account, member.user);
+    Ok(found.is_empty() || asks::take_other(conn, whose, &format!("look:{run}")).await?)
 }
 
 pub(super) async fn still_on(
@@ -1171,10 +1191,6 @@ async fn propose(
         return Ok(());
     }
     let (account, user) = (member.account, member.user);
-    // One card for each run. The next look finds them again.
-    if !asks::take_other(conn, (account, user), &format!("look:{run}")).await? {
-        return Ok(());
-    }
     let now = time::now();
     for (n, proposal) in (0..).zip(kept) {
         let tool = match old_instructions::is_one(&proposal.memory) {
