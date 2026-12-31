@@ -1,3 +1,6 @@
+/* Styles the first screen needs. A screen or part that loads later brings its
+   own from later/ with an import in the module that draws it. A rule in later/
+   comes after these and the utilities of ui.css in the cascade. */
 @import "./app/base.css";
 @import "./app/gate.css";
 @import "./app/shell.css";

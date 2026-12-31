@@ -10,6 +10,7 @@ import { WorkLead } from "../one_place_links";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
+import "../styles/later/extension.css";
 import "../styles/change-set.css";
 import "../styles/channel_cards.css";
 
