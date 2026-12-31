@@ -20,7 +20,7 @@ import "../styles/drawing.css";
 
 type DrawingBlock = Extract<AiBlock, { type: "drawing" }>;
 
-const KINDS: Record<string, string> = { diagram: "Diagram", graph: "Graph", quiz: "Quiz" };
+const KINDS = new Map([["diagram", "Diagram"], ["graph", "Graph"], ["quiz", "Quiz"]]);
 
 // What the AI drew, one part at a time. All words in it are the model's, which
 // may have read outside text, so they are only ever text nodes.
@@ -32,7 +32,7 @@ export function Drawing(props: { store?: Store | undefined; nav?: Pick<Nav, "pag
   const [seen, setSeen] = createSignal<ReadonlySet<string>>(new Set(["0"]));
   const show = (tab: string) => { setSeen(new Set([...seen(), tab])); setAt(tab); };
   const tabs = createMemo(() => {
-    const names = parts().map((p) => KINDS[p.kind] ?? "Text");
+    const names = parts().map((p) => KINDS.get(p.kind) ?? "Text");
     return names.map((name, n) => ({ id: String(n), label: names.filter((other) => other === name).length > 1 ? `${name} ${names.slice(0, n + 1).filter((other) => other === name).length}` : name }));
   });
   return (
