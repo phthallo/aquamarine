@@ -1,7 +1,7 @@
 /* Nothing in a note is wider than a phone. */
 .doc .prose { overflow-wrap: break-word; }
 :root[data-phone="on"] .doc .prose pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-:root[data-phone="on"] .doc .prose table:not([data-stacked]) :is(th, td) { padding: 6px 8px; }
+:root[data-phone="on"] .doc .prose table:not([data-stacked], .comparison) :is(th, td) { padding: 6px 8px; }
 :root[data-phone="on"] .doc .rich .table-block { padding-right: 0; }
 
 /* The width of the names' column, set on a cell in its own text's size. */
