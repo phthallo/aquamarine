@@ -18,7 +18,7 @@ pub mod ask;
 pub(crate) mod auto_offer;
 pub(crate) mod blocks;
 pub mod browser;
-mod catalog;
+pub(super) mod catalog;
 pub(crate) mod change_titles;
 mod changes_since;
 mod checks;

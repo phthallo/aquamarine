@@ -717,7 +717,7 @@ pub(super) fn with_tool(tool: &str) -> Option<&'static Service> {
 }
 
 /// The tools that message people, as a list for SQL.
-pub(super) fn send_tools_sql() -> String {
+pub(in crate::routes) fn send_tools_sql() -> String {
     let tools: Vec<String> = SERVICES
         .iter()
         .filter_map(|s| s.sends)
