@@ -1691,6 +1691,17 @@ impl Toolbox {
         ];
     }
 
+    /// For a run on the server, after every other mode: the model finds the
+    /// tools of the collections made here. In a chat also those of one that
+    /// the prompt names, as its tools stay the same during a conversation.
+    pub(super) fn finding_collections(&mut self) {
+        let own = self.tools.iter().filter(|t| {
+            let declared = t.extension.as_ref();
+            declared.is_some_and(|declared| declared.install.own())
+        });
+        self.unsent = own.map(|t| t.name.clone()).collect();
+    }
+
     /// For a workflow's run, after every other mode: the model is sent only
     /// the tools that most runs use, those `prompt` names and those of the
     /// extensions it names. The run may still call every other one.
