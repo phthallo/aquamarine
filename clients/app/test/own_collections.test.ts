@@ -161,6 +161,19 @@ describe("collections made without an extension", () => {
     expect(await kept(dune!)).toEqual({ title: "Dune", pages: "500", pages_2: 500 });
   });
 
+  it("doesn't change a person field to text while a name can't be asked for", async () => {
+    const { at, host, kept, rows } = await sealed();
+    const link = "people/7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    at.own = { ...at.own, schema: { ...BOOKS.schema, properties: { title: field("string", "Book"), pages: { ...field("string", "Who"), "x-ref": "people/people" } } } } as never;
+    await host.readOwn();
+    await host.updateRecord(ID, "records", rows[0].id, { pages: link });
+    at.sent.length = 0;
+    vi.spyOn(host, "record").mockRejectedValue(new ApiError(503, "Unavailable"));
+    await expect(host.changeOwn(ID, { change: [{ field: "pages", type: "text" }] })).rejects.toThrow("Unavailable");
+    expect(at.sent).toEqual([]);
+    expect(await kept(rows[0].id)).toMatchObject({ pages: link });
+  });
+
   it("takes no record for a collection that waits for its key, says why, and sends nothing", async () => {
     const { store, host, asked } = await started((path) => (path === "/collections" ? json([{ ...BOOKS, key_version: 0 }]) : undefined));
     await expect(host.createRecord(ID, "records", { title: "Dune" })).rejects.toThrow("Lent books takes no records yet: it waits for its encryption key.");

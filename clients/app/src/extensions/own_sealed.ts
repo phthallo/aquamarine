@@ -2,7 +2,7 @@
 // where the server can't: gives a new one its key, and brings each record up
 // to date with a change of the fields, by the server's own rules
 // (aquamarine_core::own_collections) as WebAssembly.
-import { ApiError } from "../api";
+import { ApiError, staysQueued } from "../api";
 import { keysFor, type StoredRecord } from "../collection_keys";
 import type { Store } from "../store";
 import { wasmRuns } from "../wasm_runs";
@@ -68,7 +68,11 @@ async function names(host: ExtensionHost, own: OwnCollection, records: Data[]): 
   const wanted = new Set(records.flatMap((data) => fields.flatMap((id) => (typeof data[id] === "string" && (data[id] as string).startsWith(`${PEOPLE}/`) ? [data[id] as string] : []))));
   const found: Record<string, [string, string]> = {};
   for (const reference of wanted) {
-    const person = await host.record(PEOPLE, PEOPLE, reference.slice(PEOPLE.length + 1)).catch(() => null);
+    const person = await host.record(PEOPLE, PEOPLE, reference.slice(PEOPLE.length + 1)).catch((e) => {
+      // Converted without the name, the value would go out of sight unsaid.
+      if (e instanceof ApiError && staysQueued(e)) throw e;
+      return null;
+    });
     const name = person?.data?.name;
     if (typeof name === "string") found[reference] = [name, person!.updated_at];
   }
