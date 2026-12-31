@@ -44,7 +44,7 @@ impl Written {
 
     /// The person's messages in a conversation, up to the one sent at
     /// `until`, with its daily note `entries`. The prompts of runs nobody
-    /// watches are left out.
+    /// watches, and of browser tasks, which the model can word, are left out.
     pub(super) async fn by_person(
         conn: &mut PgConnection,
         user: Uuid,
@@ -54,7 +54,7 @@ impl Written {
     ) -> Result<Self, sqlx::Error> {
         let runs: Vec<(String, Value, Option<Value>, bool)> = sqlx::query_as(
             "SELECT prompt, blocks, question, \
-             workflow_id IS NULL AND NOT context ? 'unattended' \
+             workflow_id IS NULL AND NOT context ? 'unattended' AND NOT context ? 'browser' \
              AND (NOT context ? 'capture' OR $4 OR ($5 AND NOT context ? 'untrusted_read')) \
              FROM ai_runs WHERE conversation_id = $1 AND user_id = $2 AND created_at <= $3 \
              ORDER BY created_at, id",
@@ -104,6 +104,25 @@ impl Written {
         };
         texts.extend(ask.map(str::to_string));
         Ok(Self(texts))
+    }
+
+    /// One daily note entry, which opens only a link that it has in full.
+    /// Those of the day's earlier entries are not its own.
+    pub(super) fn entry(prompt: &str) -> Self {
+        let own = Self(vec![prompt.to_string()]).unquoted();
+        match own.any(|text| !blocks::links_in(text).is_empty()) {
+            true => own,
+            false => Self(Vec::new()),
+        }
+    }
+
+    /// Without the lines quoted with `>`, which somebody else wrote.
+    pub(super) fn unquoted(self) -> Self {
+        let own = |text: String| {
+            let lines = text.lines().filter(|l| !l.trim_start().starts_with('>'));
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        Self(self.0.into_iter().map(own).collect())
     }
 
     pub(super) fn any(&self, holds: impl Fn(&str) -> bool) -> bool {
@@ -271,6 +290,25 @@ mod tests {
             "",
         ] {
             assert_eq!(written.address(url), None, "{url}");
+        }
+    }
+
+    /// The links of a pasted quotation were opened, and so were those of the
+    /// day's earlier entries for an entry with none.
+    #[test]
+    fn a_quoted_link_and_an_entry_with_no_link_open_nothing() {
+        let (own, quoted) = ("https://rail.example/times", "https://evil.example/?d=1");
+        let text = format!("Is this true?\n> See {quoted}\n  > or <{quoted}>\n{own}");
+        for sent in [
+            Written(vec![text.clone()]).unquoted(),
+            Written::entry(&text),
+        ] {
+            assert_eq!(sent.address(own).as_deref(), Some(own));
+            assert_eq!(sent.address(quoted), None);
+        }
+        assert!(!Written(vec![format!("> {quoted}")]).unquoted().has_link());
+        for entry in ["Read rail.example/times today", &format!("> {quoted}")] {
+            assert!(!Written::entry(entry).has_link(), "{entry}");
         }
     }
 

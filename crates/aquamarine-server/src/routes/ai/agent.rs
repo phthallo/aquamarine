@@ -2080,14 +2080,18 @@ async fn prepare(
     // After every mode that takes the web away, as a link that the member sent
     // carries nothing of what the run read. The send rules still decide each call.
     if !unattended && run.workflow_id.is_none() && !tools.for_caller_only() {
-        let sent = Written::by_person(
-            conn,
-            run.user_id,
-            run.conversation_id,
-            run.created_at,
-            Entries::All,
-        )
-        .await?;
+        // The day's entries share a conversation. A reply is no entry.
+        let entry =
+            capture && run.context.contains_key("written_at") && !run.context.contains_key(ANSWERS);
+        let sent = match entry {
+            true => Written::entry(&run.prompt),
+            false => {
+                let (user, until) = (run.user_id, run.created_at);
+                Written::by_person(conn, user, run.conversation_id, until, Entries::All)
+                    .await?
+                    .unquoted()
+            }
+        };
         let read_page: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE conversation_id = $1 AND user_id = $2 \
              AND created_at < $3 AND context ? $4)",

@@ -181,12 +181,13 @@ The run also records where its outside text came from (`untrusted_from` in the r
 
 <a id="links-the-member-sends"></a>**Links the member sends.** When the member's own messages in a conversation hold a link, the assistant can open that page: in a chat, a reply, a question from the search bar, "Ask about this" and the note box, on the server and in a run that a device drives.
 
-- Only those links can be opened, also from earlier messages. An address in a message that a button or an offered answer of the AI sent doesn't count, and neither does one from a page, a note or a service. Any other is refused with "Only the links in the user's own messages can be opened."
+- Only those links can be opened, also from earlier messages. An address in a message that a button or an offered answer of the AI sent doesn't count, and neither does one from a page, a note or a service, or in a line that the member quotes with `>`. Any other is refused with "Only the links in the user's own messages can be opened."
 - The server requests the link as the member wrote it, never as the AI gives it. A link may lack its `https://` when it has a path, such as `rail.example/times`.
+- An entry in the note box opens only links of its own, and only when one is in full. A reply to a question there opens those of the conversation too.
 - A run opens at most 8 pages. A conversation with no link has no `web_fetch`.
-- Once a page was read, every change in that conversation waits for the member, a new note included, which is otherwise saved as a [draft](drafts.md).
+- Once a page was read, every change that the assistant proposes in that conversation waits for the member. That includes a new note, which is otherwise saved as a [draft](drafts.md), also where notes are end-to-end encrypted, and an event of an encrypted calendar. The entries of a day in the note box are one conversation, so those after it wait too. What the app does with the entry's own words isn't such a change: filing it on Auto, linking its words and leaving a request out of the note.
 - Where notes are end-to-end encrypted, a run that a device drives counts as having read them, so "After reading encrypted notes, sending out" decides, and its default, Block, refuses the page. The assistant is told why.
-- When a page can't be opened or says only that it wants JavaScript, a sign-in or proof that one isn't a robot ([refusals](../external/web-read.md#refusals)), the assistant names the link and the reason and says that the member can paste the text.
+- When a page can't be opened or shows no text without JavaScript ([refusals](../external/web-read.md#refusals)), the assistant names the link and the reason and says that the member can paste the text.
 - Asked to quiz the member on a page, the assistant asks one question at a time, in the page's order.
 
 An address or a search can carry what a service answered to another company. So once a run has read any connected service, `web_fetch` opens only an address, and `web_search` searches only for words, that the member or the workflow wrote:
