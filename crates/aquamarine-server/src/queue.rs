@@ -166,6 +166,11 @@ pub(crate) async fn enqueue(conn: &mut PgConnection, job: Job) -> Result<(), sql
     Ok(())
 }
 
+/// Trial fix: wakes a worker at once, for a job that has committed.
+pub(crate) fn wake_now() {
+    wake().notify_one();
+}
+
 /// [`enqueue`] outside a transaction.
 pub(crate) async fn enqueue_now(pool: &PgPool, job: Job) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
@@ -302,6 +307,9 @@ async fn work(pool: PgPool, me: Uuid, slots: Arc<Semaphore>, mut stopped: watch:
         }
         match claim(&pool, me).await {
             Ok(Some(job)) => {
+                if job.kind == jobs::AI_RUN {
+                    crate::measure::mark("claimed");
+                }
                 wait = POLL;
                 let pool = pool.clone();
                 tokio::spawn(async move {

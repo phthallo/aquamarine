@@ -37,6 +37,7 @@ mod launch_signups;
 mod link_preview;
 mod mailer;
 pub mod meaning;
+pub mod measure;
 pub mod migrate;
 mod outbound;
 mod params;

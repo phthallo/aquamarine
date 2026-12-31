@@ -128,6 +128,9 @@ impl Drop for Counted {
 }
 
 async fn count(request: Request, next: Next) -> Response {
+    if request.method() == "POST" && request.uri().path().ends_with("/ai/runs") {
+        aquamarine_server::measure::mark("http");
+    }
     IN_FLIGHT.fetch_add(1, Ordering::Relaxed);
     let _counted = Counted;
     next.run(request).await

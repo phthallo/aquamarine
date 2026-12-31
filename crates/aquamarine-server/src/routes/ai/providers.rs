@@ -756,6 +756,7 @@ pub(super) fn anthropic_messages_streamed(
         if let Some(key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
             request = request.header("Authorization", &format!("Bearer {key}"));
         }
+        crate::measure::mark("send");
         let got = stream::reply(request.send(body.as_str()));
         let retry = match &got {
             None => true,

@@ -762,6 +762,7 @@ const HELD_AFTER_READ: &str = "\n\nWaits for you: this run read encrypted data."
 /// of them: without one, none is saved ([`save_steps`]).
 async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
+    crate::measure::mark("perform");
     let row = sqlx::query(&format!(
         "UPDATE ai_runs SET context = CASE WHEN context ? 'keyed' THEN context \
          ELSE context || '{{\"{MARKS_CALLS}\": true}}' END, \
@@ -1337,17 +1338,25 @@ struct Ready {
 }
 
 async fn ready(pool: &PgPool, run: &Run) -> Result<Ready, Stop> {
+    crate::measure::mark("ready");
     let mut conn = pool.acquire().await?;
     let (setting, author) = setting(&mut conn, pool, run).await?;
+    crate::measure::mark("settings");
     let ws = &setting.ws;
     let provider = provider_of(&mut conn, run).await?;
+    crate::measure::mark("provider");
     let previous = previous_run(&mut conn, run).await?;
+    crate::measure::mark("previous");
     let (tools, reads) = prepare(&mut conn, run, author, ws.zone, previous.as_ref()).await?;
+    crate::measure::mark("prepared");
     drop(conn);
     let connected = connected(ws, run, &tools).await;
+    crate::measure::mark("connected");
     let mut conn = pool.acquire().await?;
     let transcript = opening(&mut conn, ws, run, &tools, &provider, previous, connected).await?;
+    crate::measure::mark("opening");
     let system = system(&mut conn, run, &setting, &tools).await?;
+    crate::measure::mark("system");
     Ok(Ready {
         setting,
         provider,
@@ -1441,6 +1450,7 @@ async fn rounds(
             before: stored.as_deref(),
             live,
         };
+        crate::measure::mark("turn");
         let turn = turn_showing(
             pool,
             run.id,
@@ -1875,6 +1885,7 @@ async fn prepare(
     } = mode(&run.context);
     let pool = author.pool.clone();
     let mut tools = Toolbox::load(conn, author, run.account_id).await?;
+    crate::measure::mark("tools");
     if light {
         tools.read_only();
     }
@@ -1973,6 +1984,7 @@ async fn prepare(
     }
     // What the earlier requests of a device's run read.
     tools.relied().add_stored(run.context.get(relied::KEY));
+    crate::measure::mark("sealed");
     // The transcript a reply carries on holds what the earlier run read.
     let marked = Outside::of_context(&run.context);
     tools.read_outside(marked.clone());
@@ -1982,12 +1994,14 @@ async fn prepare(
         tools.read_outside(Outside::of_context(&earlier));
         conversations::carry_quotes(conn, run.account_id, run.id, &earlier).await?;
     }
+    crate::measure::mark("quotes");
     // Kept on this run too, so a reply to it that makes no tool call still
     // passes the label on.
     let outside = tools.outside();
     if outside != marked {
         store_outside(conn, run.id, &outside).await?;
     }
+    crate::measure::mark("outside");
     if let Some(workflow) = run.workflow_id {
         let rules: Option<Value> =
             sqlx::query_scalar("SELECT send_rules FROM workflows WHERE id = $1")
@@ -3223,6 +3237,7 @@ async fn request(
     let mut body = request_body(provider.kind(), provider.model(), system, transcript, tools);
     let chat = chat_of(pool, run).await?;
     stream_through(&mut body, provider.kind(), &provider.endpoint(), chat);
+    crate::measure::mark("body");
     let asked = provider;
     let provider = provider.clone();
     let (sender, receiver) = watch::channel(String::new());
@@ -3238,7 +3253,11 @@ async fn request(
     let watcher = tokio::spawn(watch_cancel(pool.clone(), run, stop.clone()));
     let stopped = stop.clone();
     let answer = tokio::task::spawn_blocking(move || {
-        let mut on_text = |piece: &str| sender.send_modify(|text| text.push_str(piece));
+        crate::measure::mark("blocking");
+        let mut on_text = |piece: &str| {
+            crate::measure::mark("text");
+            sender.send_modify(|text| text.push_str(piece));
+        };
         if anthropic {
             anthropic_messages_streamed(&provider, &body, &mut on_text, &stop).map(|answer| {
                 let used = Tokens::of(&answer);
@@ -3402,6 +3421,7 @@ async fn write_partial(
             .bind(time::now())
             .execute(&mut *conn)
             .await;
+            crate::measure::mark("saved");
             if !live && written.is_ok() {
                 return;
             }

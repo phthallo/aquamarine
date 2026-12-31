@@ -377,6 +377,9 @@ async fn pass_on(pool: &PgPool, payloads: &[String]) {
     for id in runs {
         match run_text(pool, id).await {
             Ok(Some(run)) => {
+                if !run.reply.is_empty() {
+                    crate::measure::mark("live_read");
+                }
                 let _ = HUB.sender.send(Notice::Run(Arc::new(run)));
             }
             Ok(None) => {}

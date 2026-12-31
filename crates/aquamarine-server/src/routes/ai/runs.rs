@@ -1379,6 +1379,7 @@ async fn create(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
+    crate::measure::mark("handler");
     require_ai_enabled(&ctx.user)?;
     rate_limited(&state, ctx.user.id)?;
     let mut tx = state.pool.begin().await?;
@@ -1540,7 +1541,12 @@ async fn create(
     if !local {
         agent::enqueue(&mut tx, run.id).await?;
     }
+    crate::measure::mark("queued");
     tx.commit().await?;
+    crate::measure::mark("committed");
+    if !local && crate::measure::tries("wake") {
+        crate::queue::wake_now();
+    }
     let mut out = run.json(ctx.zone, false);
     out.insert("actions".into(), json!([]));
     if local {

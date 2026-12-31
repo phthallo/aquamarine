@@ -596,6 +596,7 @@ pub(super) async fn own_tools(
             tools.push(tool);
         }
     }
+    crate::measure::mark("tools_sealed");
     // The in-app assistant has no key ring.
     tools.extend(extension_tools(conn, account, false, true).await?);
     Ok(tools)
@@ -1057,7 +1058,9 @@ impl Toolbox {
     ) -> Result<Self, ApiError> {
         let user = author.id;
         let mut tools = own_tools(conn, account).await?;
+        crate::measure::mark("tools_own");
         let others = server_tools(conn, user, &tools).await?;
+        crate::measure::mark("tools_servers");
         let rules = send_rules(&author.preferences, &Value::Null);
         let search = web_search::find(conn, user).await?;
         if search.is_some() {
