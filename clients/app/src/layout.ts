@@ -185,9 +185,8 @@ export function findWidget(layout: Layout, widget: Widget): { leaf: LeafNode; in
 
 // Splits `node` on `side`, giving half of its space to a new leaf holding
 // `widget`. A split in the same direction gains a sibling of DOCK_SHARE
-// instead of a nested split. Returns the new leaf.
-export function dockWidget(layout: Layout, widget: Widget, node: LayoutNode, side: Side): LeafNode {
-  const leaf: LeafNode = { type: "leaf", widgets: [widget], active: 0 };
+// instead of a nested split. Returns the new leaf, or `leaf` when given.
+export function dockWidget(layout: Layout, widget: Widget, node: LayoutNode, side: Side, leaf: LeafNode = { type: "leaf", widgets: [widget], active: 0 }): LeafNode {
   const dir = side === "left" || side === "right" ? "row" : "col";
   const before = side === "left" || side === "top";
   const parent = parentOf(layout, node);
@@ -248,6 +247,7 @@ function removeNode(layout: Layout, node: LayoutNode) {
   if (!parent) return;
   const i = parent.children.indexOf(node);
   const dock = node.type === "main" ? undefined : node.dock;
+  if (dock) delete (node as LeafNode).dock;
   const donor = dock && dock.from !== 0 ? parent.children[i + dock.from] : undefined;
   if (dock && sameSizes(parent.sizes, dock.after)) {
     parent.children.splice(i, 1);
@@ -285,12 +285,44 @@ export function moveWidget(layout: Layout, from: LeafNode, index: number, target
     return addWidget(layout, from, widget, at);
   }
   // Splitting the widget's own leaf when it is the only widget changes nothing.
-  if (target.side && target.node === from && from.widgets.length === 1) return widget;
+  const only = from.widgets.length === 1;
+  if (target.side && target.node === from && only) return widget;
   // Taking the widget out can collapse the root into its other child.
   const whole = target.node === layout.root;
-  removeWidget(layout, from, index);
+  // A pane that moves whole stays the same node, so its element stays too.
+  if (target.side && only) removeNode(layout, from);
+  else removeWidget(layout, from, index);
   if (target.leaf) return addWidget(layout, target.leaf, widget, target.at);
-  return dockWidget(layout, widget, whole ? layout.root : target.node, target.side).widgets[0];
+  dockWidget(layout, widget, whole ? layout.root : target.node, target.side, only ? from : undefined);
+  return widget;
+}
+
+// The tree under `node` as it is now: the function answered puts it back,
+// with the same nodes and widgets.
+export function keep(node: LayoutNode): () => LayoutNode {
+  if (node.type === "main") return () => node;
+  const { dock } = node;
+  let put: () => void;
+  if (node.type === "leaf") {
+    const { active } = node, widgets = [...node.widgets];
+    put = () => {
+      // The tab shown since stays shown where the tabs are the same ones.
+      if (widgets.some((w, i) => w !== node.widgets[i]) || widgets.length !== node.widgets.length) node.active = active;
+      node.widgets = [...widgets];
+    };
+  } else {
+    const sizes = [...node.sizes], children = node.children.map(keep);
+    put = () => {
+      node.sizes = [...sizes];
+      node.children = children.map((back) => back());
+    };
+  }
+  return () => {
+    put();
+    if (dock) node.dock = dock;
+    else delete node.dock;
+    return node;
+  };
 }
 
 // Moves the divider after child `a` of a split by a share of the split's size.

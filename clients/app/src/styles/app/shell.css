@@ -259,7 +259,7 @@
   /* With 1px between panes the divider's hit area reaches 2px into each, so
      it goes above the bars. */
   .tiles > .divider { z-index: calc(var(--z-sticky) + 2); }
-  :root:not([data-eink="on"]) .leaf-head.over:is(:hover:not([data-shut]), .drop-active, :has(:focus-visible, [aria-expanded="true"], .drag-source), :is(.drag-widget, .drag-tab, .drag-kind, .drag-route, .drag-page, .drag-project, .drag-routine) *) {
+  :root:not([data-eink="on"]) .leaf-head.over:is(:hover:not([data-shut]), .drop-active, :has(:focus-visible, [aria-expanded="true"], .drag-source), :is(.drag-tab, .drag-kind, .drag-route, .drag-page, .drag-project, .drag-routine) *) {
     --shown: 1; --shield: hidden; --wait: 0s;
     background: var(--bar-bg, var(--surface)); clip-path: inset(0 -100vmax -100vmax);
     transition: clip-path 0s var(--wait), background-color var(--t-state) var(--ease-out) var(--wait);

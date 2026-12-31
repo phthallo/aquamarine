@@ -10,7 +10,7 @@ Widgets on the Today dashboard are a different arrangement and are described in 
 
 ## The simple case
 
-The user opens the tray and clicks "Links". A pane with the links widget appears on the right of the window and takes about 30% of the width. They drag its header to the left edge of the main view. A line shows the left edge; they release; the pane now sits on the left. They click the pane's "x" (labelled "Close pane"): the pane goes and the main view takes the space back.
+The user opens the tray and clicks "Links". A pane with the links widget appears on the right of the window and takes about 30% of the width. They drag its header to the left edge of the main view. The other panes move aside and a tinted gap shows where it will go; they release; the pane now sits on the left. They click the pane's "x" (labelled "Close pane"): the pane goes and the main view takes the space back.
 
 ## The interaction, event by event
 
@@ -48,7 +48,7 @@ stateDiagram-v2
 - **One frame.** Every widget has the same padding, text size, section headings and empty line. A widget with nothing to show says so in one grey line, followed by the one action that fills it when there is one ("No projects yet" with "New project"; "No steps yet" with "Add a step"). That line is centred in the room left under anything else the widget shows, so a tall tile is not a line at the top and empty space below. In a widget with headed sections (Links in a narrow tile: "Linked from 0", then "None") the line stays under its heading. Only a list of rows scrolls; a board, a grid or a month fits its tile at every size. A list keeps its rows at the top. A widget with a fixed set of rows (This week, Counts) lets the rows grow with a tall tile. In the Task list, Matrix, Kanban, Stream, Skyline, Workload, Planner and Grid share the tile between their boxes, and so does a saved view's Board: as rows and columns that leave no gap, by the tile's width and height, with every heading and add button in view and the cards scrolling inside each box. Skyline, Workload and Grid show List below 420 px wide, and Planner below 640 px. A month of cards (Calendar in the Task list or a saved view) needs about 560 × 330 px and shows a list of days in a smaller tile. A saved view's Table shows only the title column below 260 px wide. A short tile shows each card as one line, and a very small one shows the headings and their counts only. The frame is `clients/app/src/ui/widget.tsx`; a new widget is built from it, and `clients/app/script/widget-sweep.mjs` measures every widget's empty space and clipping across tile sizes and themes. Its `fill --worst` adds records at the limits (titles with no spaces, Arabic, Hebrew, CJK and emoji, 40 tasks and 15 overlapping events today), and `screens` checks Today, Lists, Calendar, Search and notes at 1440x900 and 390x844 for text out of its box, cut-off controls and Arabic or Hebrew cut at its start.
 - **Open the full screen.** A widget that summarises a screen has an arrow button in its pane header: "Open note", "Open task", "Open routine", "Open calendar" (Calendar and This week), "Open list" (Task list, with its filter) and "Open notes" (Recent notes). On a narrow screen the header shows only these buttons, beside the pane picker.
 - **Drag from elsewhere.** A page, task, routine, project, route (such as a sidebar entry or its filter) or a tab can be dragged onto the window. A page becomes a note widget, a task a task widget, a routine a routine widget, a project a task list filtered to it, and a route a task list or a whole-screen widget. Dragging a tab turns it into a widget and closes the tab.
-- **The pane's title bar.** With a mouse, a pane with one widget shows no title bar, and the widget has the pane's full height. While the pointer is on the pane, a small down chevron shows in the middle of its top edge. Resting on the chevron for 120 ms opens the title bar over the widget: the title, the widget's own buttons, "Full screen" and "Close pane". The widget under it does not move. The rest of the top edge opens nothing, so the pointer can reach the buttons in the widget's top row from above. The bar closes 150 ms after the pointer leaves it, or on Escape. It stays open while its keyboard focus is visible, while a menu opened from it is open, and while its title is being dragged. The bars of all panes show while a widget, a tab, a tray tile, a note or another item from the sidebar is dragged. Dragging a task opens a pane's bar only on the chevron. The bar always shows, and takes its own row, in a pane with several widgets, in a pane shown full screen, on touch screens and with the e-ink look. On a narrow screen only its button that opens the full screen shows. The bar is 28 px tall with a mouse, 44 px on touch screens and 56 px with the e-ink look.
+- **The pane's title bar.** With a mouse, a pane with one widget shows no title bar, and the widget has the pane's full height. While the pointer is on the pane, a small down chevron shows in the middle of its top edge. Resting on the chevron for 120 ms opens the title bar over the widget: the title, the widget's own buttons, "Full screen" and "Close pane". The widget under it does not move. The rest of the top edge opens nothing, so the pointer can reach the buttons in the widget's top row from above. The bar closes 150 ms after the pointer leaves it, or on Escape. It stays open while its keyboard focus is visible, while a menu opened from it is open, and while its title is being dragged. While a pane is dragged, only its own bar and the bar it would be dropped on show. The bars of all panes show while a tab, a tray tile, a note or another item from the sidebar is dragged. Dragging a task opens a pane's bar only on the chevron. The bar always shows, and takes its own row, in a pane with several widgets, in a pane shown full screen, on touch screens and with the e-ink look. On a narrow screen only its button that opens the full screen shows. The bar is 28 px tall with a mouse, 44 px on touch screens and 56 px with the e-ink look.
 - **Drag a widget** by the pane's title bar, anywhere up to its buttons, or by the widget's own title where a pane has several. The drag can start on the chevron before the bar has opened (title "Drag to move. Shift+arrows dock it to an edge of the screen. Delete closes it.").
 - **Resize** by pressing on a divider (labelled "Resize panes") or by focusing it and using the arrow keys.
 - **Close a pane** with the "x" at the right of its title bar (labelled "Close pane"). Where the bar always shows and there is a mouse, its buttons appear while the pointer is over the pane or the pane has the keyboard focus. Close tab in the palette, or Ctrl+W, closes the shown widget of the pane last clicked or focused, and the pane with its last widget.
@@ -62,21 +62,25 @@ stateDiagram-v2
 
 ### Becoming extended
 
-A press that moves past the drag threshold ([actions and input](../foundations/actions-and-input.md)) starts a drag. The panes show where a drop would go: a pane's edge shows a line on that side and its middle or tab row shows a stack target.
+A press that moves past the drag threshold ([actions and input](../foundations/actions-and-input.md)) starts a drag. While a pane, or one tab of a pane, is dragged, the other panes move to the places that a drop would give them, and the room it would take is a tinted gap. With anything else dragged in (a page, a task, a tray tile, a tab of the main view), the half of the pane it would take is tinted, and a pane's tab row shows a line where it would go.
 
 ### While extended
 
-- Over the **edge** of a pane or of the main view (the edge nearest the pointer by proportion of its size), a drop splits there.
-- Over a pane's **tab row or middle**, a drop adds the widget as a tab of that pane, at the pointer's place in the row.
-- A drag of a widget that would change nothing is not accepted: dropping a pane's only widget on its own edge, or on its own middle.
+- Over a pane or the main view, a drop splits it on the edge nearest the pointer, by proportion of its size.
+- A dragged pane that comes within 16 px of the window's panes' outer edge, or up to 24 px past it, takes that whole edge.
+- Over a pane's **title bar**, a drop adds the widget as a tab of that pane, at the pointer's place in the row. Over the main view's tab strip, a widget with a screen becomes a tab there.
+- The places are those of the panes as they were at the press, so a pane that moves aside does not change what the pointer is on. The panes move again only once the pointer has gone 16 px.
+- A drag of a pane that would change nothing, or leave the panes less room than their least sizes, shows no gap, and a drop there puts it back. The dragged pane is then dimmed in its place.
+- The panes slide for 150 ms. With reduced motion, motion off or the e-ink look they move at once.
+- While a pane is dragged with a pointer, no key but Escape does anything.
 - A divider drag moves the line live; no pane goes below 8% of its split.
-- A sync that changes the layout during a drag does not apply while a divider is being dragged ([navigation](../foundations/navigation.md#finishing)). If a widget drag's pane no longer exists after a sync, nothing is accepted.
+- A sync that changes the layout does not apply while a pane or a divider is being dragged ([navigation](../foundations/navigation.md#finishing)). It applies when the drag ends with nothing changed; a drop is saved over it.
 
 ### Finishing
 
 - **Split.** The dropped widget becomes a new pane on that side. In a split already running in that direction it takes up to 30% of the split (a smaller share when there are many panes). Otherwise it takes half of the pane it was dropped next to. A split in the other direction is made if needed.
 - **Stack.** The widget is added to the pane's row at the drop place and becomes the shown one.
-- **Move.** Moving a widget out of a pane takes it from there. A pane left with no widgets goes; a split left with one child is replaced by the child, and the remaining panes share the space.
+- **Move.** A pane that moves keeps its text, scroll place and open frames. Moving a widget out of a pane takes it from there. A pane left with no widgets goes; a split left with one child is replaced by the child, and the remaining panes share the space.
 - **Close.** The widget goes. If it was the last in its pane, the pane goes. In a narrow window the main view is then shown.
 - **Resize.** Releasing the divider (or each arrow press, 5% of the split) saves the layout.
 - **Keys on a focused widget tab.** Arrow keys move between widget tabs. Shift+arrow docks the widget to that edge of the whole window as a pane of its own; focus stays on it.
@@ -101,7 +105,7 @@ Widgets that follow what is open: a table of contents, links and tags widget sho
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | No effect, except closing a picker. | Cancels the drag; nothing moves. |
+| Escape | No effect, except closing a picker. | Cancels the drag; every pane goes back. |
 | Click outside | Closes the tray. | Not applicable. |
 | Navigate away | Panes stay; a widget following the open note shows the new one. | A drag is cancelled. |
 | Switch workspace | The other workspace's panes open once it loads. Nothing is saved into it from the old layout. | Same. |
@@ -109,9 +113,9 @@ Widgets that follow what is open: a table of contents, links and tags widget sho
 | Server unreachable | Works; the layout write is queued. | Same. |
 | Signed out | The panes are gone. | Same. |
 | Key unavailable | A note widget on a locked note says it cannot be read on this device. | Same. |
-| Changed elsewhere | A layout from another device replaces this one only if this device has no unsaved change and no divider drag. | An in-progress divider drag keeps its result. |
+| Changed elsewhere | A layout from another device replaces this one only if this device has no unsaved change and no drag of a pane or a divider. | A drag that changes something keeps its result; one put back takes the other layout. |
 | Deleted elsewhere | A note, task or routine widget for a deleted record shows "Note deleted", "Task deleted" or "Routine deleted". | Same. |
-| Input changes | No effect. | A pointer cancel ends the drag with nothing moved. |
+| Input changes | No effect. | A pointer cancel, a second finger or a change of the window's size ends the drag with nothing moved. |
 
 ## Interactions with other systems
 
