@@ -9,8 +9,8 @@ use std::net::IpAddr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -140,7 +140,7 @@ fn open_encrypted(value: &str, name: &str) -> Option<Value> {
     sealed.extend_from_slice(&tag);
     let clear = session_cipher()
         .decrypt(
-            Nonce::from_slice(&iv),
+            iv.as_slice().try_into().ok()?,
             Payload {
                 msg: &sealed,
                 aad: b"",
@@ -178,7 +178,7 @@ fn seal_encrypted(data: &Value, name: &str, expires: Option<chrono::DateTime<Utc
     getrandom::getrandom(&mut iv).expect("the system random source failed");
     let mut sealed = session_cipher()
         .encrypt(
-            Nonce::from_slice(&iv),
+            (&iv).into(),
             Payload {
                 msg: message.to_string().as_bytes(),
                 aad: b"",

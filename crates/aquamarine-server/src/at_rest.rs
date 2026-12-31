@@ -6,8 +6,8 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use flate2::Compression;
@@ -89,7 +89,7 @@ impl Key {
         let mut sealed = self
             .cipher()
             .encrypt(
-                Nonce::from_slice(&iv),
+                (&iv).into(),
                 Payload {
                     msg: &bytes,
                     aad: b"",
@@ -121,7 +121,7 @@ impl Key {
         let opened = self
             .cipher()
             .decrypt(
-                Nonce::from_slice(&iv),
+                iv.as_slice().try_into().map_err(|_| Undecryptable)?,
                 Payload {
                     msg: &sealed,
                     aad: b"",
