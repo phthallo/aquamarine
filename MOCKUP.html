@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Walkthrough: five layout changes</title>
+<meta name="claude:search" content="Aquamarine mockup of five layout changes from the walkthroughs">
+<style>
+:root{color-scheme:light;
+--bg:#f7f7f5;--surface:#eeeeeb;--surface-2:#e2e2de;--line:#d9d9d5;--line-strong:#75787e;--ink:#1c1d20;--ink-2:#4a4d53;--ink-3:#5d6067;
+--case:#c7c7c3;--case-ink:#1c1d20;--case-ink-3:#535354;
+--now-bg:#fff;--accent:#c4520f;--accent-text:#a3450e;--event:#cfd9ec;--danger:#a8242a;
+--shadow:0 1px 2px rgba(10,22,51,.08),0 4px 16px rgba(10,22,51,.1)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;
+--case:#0e0e10;--case-ink:#ececea;--case-ink-3:#a3a6ad;
+--now-bg:#26292d;--accent-text:#ef9f6a;--event:#2d3a52;--danger:#f0898c;
+--shadow:0 1px 2px rgba(4,6,10,.45),0 6px 20px rgba(4,6,10,.4)}}
+:root[data-theme="dark"]{color-scheme:dark;
+--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;
+--case:#0e0e10;--case-ink:#ececea;--case-ink-3:#a3a6ad;
+--now-bg:#26292d;--accent-text:#ef9f6a;--event:#2d3a52;--danger:#f0898c;
+--shadow:0 1px 2px rgba(4,6,10,.45),0 6px 20px rgba(4,6,10,.4)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/20px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-text-size-adjust:100%}
+h1,h2,h3,h4,h5,p,ul,ol,figure{margin:0;padding:0}ul,ol{list-style:none}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;display:block}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;text-align:left}
+:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* the page around the drawings */
+.wrap{max-width:1432px;margin:0 auto;padding:36px 32px 72px}
+h1{font-size:28px;line-height:34px;letter-spacing:-.01em}
+h2{font-size:22px;line-height:28px}
+h3{font-size:16px;line-height:22px;margin-top:28px}
+section{margin-top:64px}h1+section{margin-top:40px}
+section>p{font-size:16px;line-height:24px;color:var(--ink-2);max-width:72ch;margin-top:4px}
+.g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 24px;align-items:start;margin-top:12px}
+h2+.g,section>p+.g{margin-top:20px}
+figcaption{margin-bottom:8px;color:var(--ink-2)}
+figcaption b{color:var(--ink);font-weight:600}
+
+.g.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:1100px){.g{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.wrap{padding:28px 16px 56px}.g,.g.two{grid-template-columns:minmax(0,1fr)}section{margin-top:52px}}
+
+/* the app */
+.f{position:relative;background:var(--case);border-radius:16px;padding:10px;color:var(--ink)}
+.pane{position:relative;background:var(--bg);border-radius:12px;padding:18px 20px 20px;overflow:hidden}
+.pane.open{overflow:visible}
+.ph{max-width:390px;padding:0;overflow:hidden;box-shadow:0 0 0 1px var(--case)}
+.ph .pane{border-radius:0;padding:14px 16px 20px}
+.top{display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;color:var(--case-ink);font-size:16px;font-weight:600}
+.top svg:last-child{margin-left:auto}
+.hd{display:flex;align-items:baseline;gap:10px;min-height:28px}
+.hd h4{font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.hd span{color:var(--ink-2)}
+.hd .ib{margin-left:auto;align-self:center}
+.ph .hd{align-items:center}.ph .ck li{min-height:44px}
+.ph .hd h4{font-size:16px;line-height:22px;letter-spacing:0}
+.ib{display:grid;place-items:center;width:32px;height:32px;border-radius:8px;color:var(--ink-2);flex:none}
+button.ib:hover,.ghost:hover{background:var(--surface-2)}
+.ph .ib{width:44px;height:44px}
+.fill,.out,.ghost{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 13px;border-radius:9px;font-weight:500;white-space:nowrap}
+.fill{background:var(--accent);color:#fff}
+.out{box-shadow:inset 0 0 0 1px var(--line-strong)}
+.ghost{color:var(--ink-2);padding:0 8px}
+.ph :is(.fill,.out,.ghost){min-height:44px}
+.fill:disabled{background:var(--surface-2);color:var(--ink-2);cursor:default}
+.tick,.round{appearance:none;width:18px;height:18px;margin:1px 0;flex:none;border:1.5px solid var(--line-strong);border-radius:5px;cursor:pointer;display:grid;place-items:center}
+.round{border-radius:50%}
+:is(.tick,.round):checked{background:var(--ink-2);border-color:var(--ink-2)}
+:is(.tick,.round):checked::after{content:"";width:9px;height:5px;margin-top:-3px;border:solid var(--bg);border-width:0 0 2px 2px;transform:rotate(-45deg)}
+
+/* editor rows */
+.ed{padding-bottom:16px}
+.ed h4{font-size:22px;line-height:28px;font-weight:400;display:flex;gap:12px;align-items:center;margin-bottom:12px}
+.er{display:grid;grid-template-columns:16px minmax(0,1fr);gap:0 16px;padding:3px 0}
+.er>svg{margin-top:8px;color:var(--ink-2)}
+.v{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:32px}
+.v .q{color:var(--ink-3)}
+.when{display:grid;grid-template-columns:18px 82px 44px minmax(0,1fr) 32px;gap:0 10px;align-items:center;min-height:36px;font-variant-numeric:tabular-nums}
+.when.one{grid-template-columns:82px 44px minmax(0,1fr) 32px}
+.when span{white-space:nowrap}
+@media(max-width:1100px){.when{grid-template-columns:18px 74px 40px minmax(0,1fr) 32px;gap:0 8px}.ed{padding-inline:14px}.er{column-gap:12px}}
+.when.off span{color:var(--ink-3);text-decoration:line-through}
+.er .ghost{margin-left:-8px}
+.sub{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:36px}
+.sub span:last-child{color:var(--ink-3);font-variant-numeric:tabular-nums}
+.ft{display:flex;align-items:center;gap:4px;margin-top:14px}.ft .fill{margin-left:auto}
+.add{display:flex;flex-wrap:wrap;gap:2px 4px;margin:8px 0 0 24px}
+.del{color:var(--danger)}
+select{max-width:100%;min-height:32px;border:0;background:transparent;border-radius:8px;padding:0 4px;margin-left:-4px;cursor:pointer}
+select:hover{background:var(--surface-2)}
+select option{background:var(--bg);color:var(--ink)}
+.v label{display:flex;gap:8px;align-items:center;cursor:pointer;margin-left:auto}
+
+/* calendar */
+.cal{display:grid;grid-template-columns:28px repeat(3,minmax(0,1fr));overflow:hidden}
+.cal>b{font-weight:500;text-align:center;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.hrs{font-size:12px;line-height:16px;color:var(--ink-3)}.hrs i{display:block;height:28px;font-style:normal}
+.col{position:relative;height:252px;border-left:1px solid var(--line);background:repeating-linear-gradient(var(--line) 0 1px,transparent 1px 28px)}
+.ev{position:absolute;left:3px;right:3px;border-radius:6px;padding:4px 7px;font-size:12px;line-height:16px;background:var(--event);overflow:hidden}
+.ev.t{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.ev.short{padding-block:5px;white-space:nowrap;text-overflow:ellipsis}
+.ev.off b{text-decoration:line-through}
+.ev b{font-weight:500;display:block}.ev.t b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Today */
+.tabs{display:flex;gap:22px;margin:10px 0 4px;color:var(--ink-2);font-size:13px}
+.tabs b{color:var(--ink);font-weight:600;padding-bottom:6px;border-bottom:2px solid var(--ink)}
+.tl{margin-top:12px}
+.tl li{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:0 10px;align-items:center;min-height:36px}
+.ph .tl li{min-height:44px}
+.tl time{color:var(--ink-3);font-size:13px;font-variant-numeric:tabular-nums}
+.tl small{font-size:13px;color:var(--ink-3)}
+.tl .e span{background:var(--surface);border-radius:8px;padding:5px 10px;margin-left:-10px;grid-column:2/4;display:flex;justify-content:space-between;gap:12px}
+.tl .off span{text-decoration:line-through;color:var(--ink-3)}
+.tl .off span::before{content:"";display:inline-block;width:9px;height:5px;margin:0 9px 4px 1px;border:solid var(--ink-3);border-width:0 0 1.5px 1.5px;transform:rotate(-45deg)}
+.tl .card{display:block;padding:6px 0}
+.now{background:var(--now-bg);border-radius:14px;box-shadow:var(--shadow);padding:14px 16px}
+.now h5{font-size:16px;line-height:22px;font-weight:600}
+.now p{color:var(--ink-2);font-size:13px}
+.now p svg{display:inline-block;width:13px;height:13px;vertical-align:-2px;margin-right:5px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+.note{position:absolute;z-index:6;left:50%;bottom:22px;transform:translateX(-50%);display:flex;align-items:center;gap:2px;background:var(--ink);color:var(--bg);border-radius:10px;padding:4px 4px 4px 14px;box-shadow:var(--shadow);white-space:nowrap}
+.note button{font-weight:600;min-height:32px;min-width:32px;padding:0 10px;border-radius:8px;display:grid;place-items:center}
+.note :focus-visible{outline-color:var(--bg);outline-offset:-2px}
+.ph .note{left:0;right:0;top:0;bottom:auto;transform:none;border-radius:0;padding:4px 4px 4px 16px;height:52px}.ph .note button{min-height:44px;min-width:44px}
+
+/* recipe, picker, menus */
+.facts{display:flex;gap:16px;margin:4px 0 14px}.facts i{font-style:normal;color:var(--ink-3)}
+.ih{display:flex;align-items:center;justify-content:space-between;min-height:32px}
+.ih h5{font-size:14px;font-weight:600}
+.ck li+li{border-top:1px solid var(--line)}
+.ck li{display:flex;gap:12px;align-items:center;min-height:38px}
+.pop{position:absolute;z-index:4;background:var(--bg);border-radius:14px;box-shadow:0 0 0 1px var(--line),var(--shadow);padding:10px 14px 14px}
+.recipe.open{min-height:478px}
+.fri{min-height:352px}
+.recipe .pop{right:20px;top:122px;width:264px}
+.pop label,.sheet label{display:flex;gap:12px;align-items:center;min-height:32px;cursor:pointer}
+.pop .to,.sheet .to{gap:6px;font-weight:600;margin-bottom:4px}
+.to select{font-weight:600;flex:1;min-width:0;margin:0}
+.pop .fill,.sheet .fill{width:100%;margin-top:10px}
+.menu{padding:6px;width:200px}
+.menu button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:32px;padding:0 10px;border-radius:8px}
+.menu button:is(:hover,:focus-visible){background:var(--surface-2);outline-offset:-2px}
+.menu kbd{font:inherit;color:var(--ink-3)}
+.menu p{font-size:12px;color:var(--ink-3);padding:8px 10px 2px}
+.phr{height:560px;display:flex;flex-direction:column}.phr .pane{flex:1}
+.shade{position:absolute;inset:0;background:rgba(10,12,16,.45);z-index:3}
+.sheet{position:absolute;z-index:4;left:0;right:0;bottom:0;background:var(--bg);border-radius:18px 18px 0 0;padding:8px 16px 16px}
+.sheet label{min-height:44px}.sheet select{min-height:44px}
+.li>li{border-top:1px solid var(--line);padding:9px 0}.li>li:first-child{border-top:0}
+.li label{display:flex;gap:12px;cursor:pointer;min-height:20px}
+.li small{margin-left:auto;font-size:13px;color:var(--ink-3)}
+.li ul{padding:6px 0 0 30px}.li ul label{min-height:32px;align-items:center}
+.li :checked+span{text-decoration:line-through;color:var(--ink-3)}
+
+/* the note */
+.doc{min-height:220px;padding-left:44px}
+.doc h4{font-size:22px;line-height:28px;margin-bottom:10px}
+.text{outline:0;font-size:16px;line-height:26px;position:relative}
+.text>p{min-height:26px;margin-bottom:4px;position:relative}
+.text>p.is-caret::before{content:"";position:absolute;left:0;top:4px;width:1px;height:18px;background:var(--ink)}
+.text:focus>p.is-caret::before{display:none}
+.text table{border-collapse:collapse;width:100%;margin:4px 0 8px}.text td{border:1px solid var(--line);height:28px;padding:0 8px}
+.text hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+.text pre{background:var(--surface);border-radius:8px;padding:8px 12px;margin:4px 0 8px;min-height:42px;font:14px/26px ui-monospace,monospace}
+.text .call{background:var(--surface);border-radius:8px;padding:8px 12px;margin:4px 0 8px;min-height:42px}
+.text .todo{display:flex;gap:10px;align-items:center;min-height:26px;margin-bottom:4px}.text .todo span{flex:1;outline:0}
+.pic{height:90px;border-radius:8px;background:var(--surface-2);display:grid;place-items:center;font-size:14px;color:var(--ink-2);margin:4px 0 8px}
+.plus,.grip{position:absolute;left:14px;width:24px;height:24px;display:grid;place-items:center;border-radius:6px;color:var(--ink-3)}
+.plus:is(:hover,[aria-expanded=true]){background:var(--surface-2);color:var(--ink)}
+.grip svg{stroke-width:2.6}
+.doc .menu{left:14px}.doc[data-doc=open]{min-height:520px}
+@media(pointer:coarse){.ib,.note button{min-width:44px;min-height:44px}.fill,.out,.ghost,select,.menu button{min-height:44px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style></head><body>
+<svg class="sr" aria-hidden="true"><symbol id="cal" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01"/></symbol><symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3 2"/></symbol><symbol id="flag" viewBox="0 0 24 24"><path d="M6 21V4M6 5c5-3 7 3 12 0v9c-5 3-7-3-12 0"/></symbol><symbol id="repeat" viewBox="0 0 24 24"><path d="m17 3 3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4"/></symbol><symbol id="pin" viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.500"/></symbol><symbol id="link" viewBox="0 0 24 24"><path d="M9 8H7a4 4 0 0 0 0 8h2M15 8h2a4 4 0 0 1 0 8h-2M8.500 12h7"/></symbol><symbol id="tag" viewBox="0 0 24 24"><path d="M4 4h8l8 8-8 8-8-8zM8.500 8.500h.01"/></symbol><symbol id="trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol><symbol id="bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7zM10 20.500h4"/></symbol><symbol id="dots" viewBox="0 0 24 24"><path d="M5.500 12h.01M12 12h.01M18.500 12h.01" stroke-width="2.600"/></symbol><symbol id="grip" viewBox="0 0 24 24"><path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/></symbol><symbol id="burger" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol></svg>
+
+<div class="wrap">
+<h1>Walkthrough: five layout changes</h1>
+
+<section id="s1" aria-labelledby="h1a"><h2 id="h1a">A task worked on over several days</h2>
+<p>My pick is A, because an essay often has no parts to name when its hours are planned.</p>
+
+<h3>On the task</h3>
+<div class="g">
+<figure><figcaption><b>Now</b></figcaption><div class="f" inert><div class="pane ed">
+ <h4><input type="checkbox" class="round" aria-label="Finish the task">History essay</h4>
+ <div class="er"><svg><use href="#clock"/></svg><div class="when one"><span>Fri 15 Jan</span><span>16:00</span><span>2 hours</span><span class="ib"><svg><use href="#x"/></svg></span></div></div>
+ <div class="er"><svg><use href="#cal"/></svg><div class="v"><span class="q">Due</span>Mon 18 Jan</div></div>
+</div></div></figure>
+<figure><figcaption><b>A, my pick:</b> several times on one task</figcaption><div class="f"><div class="pane ed">
+ <h4><input type="checkbox" class="round" id="essay" aria-label="Finish History essay">History essay</h4>
+ <div class="er"><svg><use href="#clock"/></svg><div><div id="times"></div><button class="ghost" id="addtime"><svg><use href="#plus"/></svg>Add a time</button></div></div>
+ <div class="er"><svg><use href="#cal"/></svg><div class="v"><span class="q">Due</span>Mon 18 Jan</div></div>
+</div></div></figure>
+<figure><figcaption><b>B:</b> a time on each subtask</figcaption><div class="f" inert><div class="pane ed">
+ <h4><input type="checkbox" class="round" aria-label="Finish the task">History essay</h4>
+ <div class="sub"><input type="checkbox" class="tick" aria-label="Find four sources"><span>Find four sources</span><span>Fri 16:00, 2 h</span></div>
+ <div class="sub"><input type="checkbox" class="tick" aria-label="First draft"><span>First draft</span><span>Sun 14:00, 2 h</span></div>
+ <div class="er"><svg><use href="#cal"/></svg><div class="v"><span class="q">Due</span>Mon 18 Jan</div></div>
+</div></div></figure>
+</div>
+
+<h3>On the calendar</h3>
+<div class="g two">
+<figure><figcaption><b>Now</b></figcaption><div class="f" inert><div class="pane"><div class="cal" id="cal0"></div></div></div></figure>
+<figure><figcaption><b>A</b></figcaption><div class="f"><div class="pane"><div class="cal" id="cal1"></div></div></div></figure>
+</div>
+
+<h3>On Today, Friday</h3>
+<div class="g two">
+<figure><figcaption><b>Now</b></figcaption><div class="f" inert><div class="pane"><div class="hd"><h4>Today</h4><span>Fri 15 Jan</span></div>
+ <ol class="tl"><li class="e"><time>14:00</time><span>Chemistry lecture<small>1 h</small></span></li>
+ <li class="card"><div class="now"><h5>History essay</h5><p>Until 18:00</p><p><svg><use href="#flag"/></svg>Due Mon 18 Jan</p><div class="btns"><button class="fill">Start focus</button><button class="out">Done</button><button class="ghost">Later today</button></div></div></li>
+ <li><time>19:00</time><span>Call Theo about the stall</span><small>15 min</small></li></ol></div></div></figure>
+<figure><figcaption><b>A</b></figcaption><div class="f"><div class="pane fri"><div class="hd"><h4>Today</h4><span>Fri 15 Jan</span></div>
+ <ol class="tl" id="friday"></ol>
+ <div class="note" id="n1" role="status" hidden><span></span><button data-undo>Undo</button><button data-shut aria-label="Close"><svg><use href="#x"/></svg></button></div></div></div></figure>
+</div></section>
+
+<section id="s2" aria-labelledby="h2a"><h2 id="h2a">All-day events on Today</h2>
+<p>My pick is A, because the header has no space for two names on a phone.</p>
+<h3>On a laptop</h3>
+<div class="g">
+<figure><figcaption><b>Now</b></figcaption><div class="f"><div class="pane"><div class="hd"><h4>Today</h4><span>Wed 20 Jan</span></div><ol class="tl" data-wed></ol></div></div></figure>
+<figure><figcaption><b>A, my pick:</b> first in the timeline</figcaption><div class="f"><div class="pane"><div class="hd"><h4>Today</h4><span>Wed 20 Jan</span></div><ol class="tl" data-wed="a"></ol></div></div></figure>
+<figure><figcaption><b>B:</b> beside the date</figcaption><div class="f"><div class="pane"><div class="hd" style="flex-wrap:wrap"><h4>Today</h4><span>Wed 20 Jan</span><span style="color:var(--ink)">Priya’s birthday, school holiday</span></div><ol class="tl" data-wed></ol></div></div></figure>
+</div>
+<h3>On a phone</h3>
+<div class="g">
+<figure><figcaption><b>Now</b></figcaption><div class="f ph"><div class="top"><svg><use href="#burger"/></svg>Today<svg><use href="#dots"/></svg></div><div class="pane"><div class="hd"><h4>Wed 20 Jan</h4></div><div class="tabs"><b>Timeline</b><span>Needs you 2</span></div><ol class="tl" data-wed></ol></div></div></figure>
+<figure><figcaption><b>A</b></figcaption><div class="f ph"><div class="top"><svg><use href="#burger"/></svg>Today<svg><use href="#dots"/></svg></div><div class="pane"><div class="hd"><h4>Wed 20 Jan</h4></div><div class="tabs"><b>Timeline</b><span>Needs you 2</span></div><ol class="tl" data-wed="a"></ol></div></div></figure>
+</div></section>
+
+<section id="s3" aria-labelledby="h3a"><h2 id="h3a">A reminder on an event</h2>
+<p>A new event starts with the time from the member’s “Event reminders” setting, which is 10 minutes unless they change it.</p>
+<div class="g two">
+<figure><figcaption><b>Now</b></figcaption><div class="f" inert><div class="pane ed"><h4>Dentist, Theo</h4>
+ <div class="er"><svg><use href="#clock"/></svg><div class="v"><span>Tue 19 Jan</span><span>15:00</span><span>16:00</span><label><input type="checkbox" class="tick">All day</label></div></div>
+ <div class="er"><svg><use href="#repeat"/></svg><div class="v">Does not repeat</div></div>
+ <div class="add"><button class="ghost"><svg><use href="#pin"/></svg>Location</button><button class="ghost"><svg><use href="#link"/></svg>Links</button><button class="ghost"><svg><use href="#tag"/></svg>Tags</button></div>
+ <div class="ft"><button class="ghost del"><svg><use href="#trash"/></svg>Delete</button><button class="fill">Save</button></div></div></div></figure>
+<figure><figcaption><b>Proposed</b></figcaption><div class="f"><div class="pane ed"><h4>Dentist, Theo</h4>
+ <div class="er"><svg><use href="#clock"/></svg><div class="v"><span>Tue 19 Jan</span><span data-timed>15:00</span><span data-timed>16:00</span><label><input type="checkbox" class="tick" id="allday">All day</label></div></div>
+ <div class="er"><svg><use href="#repeat"/></svg><div class="v">Does not repeat</div></div>
+ <div class="er" data-timed><svg><use href="#bell"/></svg><div class="v"><select id="event-reminder" aria-label="Reminder"></select></div></div>
+ <div class="add"><button class="ghost" tabindex="-1"><svg><use href="#pin"/></svg>Location</button><button class="ghost" tabindex="-1"><svg><use href="#link"/></svg>Links</button><button class="ghost" tabindex="-1"><svg><use href="#tag"/></svg>Tags</button></div>
+ <div class="ft"><button class="ghost del" tabindex="-1"><svg><use href="#trash"/></svg>Delete</button><button class="fill" tabindex="-1">Save</button></div></div></div></figure>
+</div></section>
+
+<section id="s4" aria-labelledby="h4a"><h2 id="h4a">Ingredients on a shopping list</h2>
+<p>My pick is A, because the button is beside the ingredients it adds.</p>
+<div class="g">
+<figure><figcaption><b>Now</b></figcaption><div class="f" inert><div class="pane recipe" data-recipe></div></div></figure>
+<figure><figcaption><b>A, my pick:</b> beside the ingredients</figcaption><div class="f"><div class="pane open recipe" data-recipe="a"></div></div></figure>
+<figure><figcaption><b>In Lists,</b> after “Add” is pressed</figcaption><div class="f"><div class="pane lists"><div class="hd"><h4 id="listname">Shopping</h4></div><ul class="li" id="list" style="margin-top:8px"></ul></div></div></figure>
+</div>
+<div class="g" style="margin-top:28px">
+<figure><figcaption><b>A on a phone</b></figcaption><div class="f ph phr" data-phone><div class="top"><svg><use href="#burger"/></svg>Recipes<svg><use href="#dots"/></svg></div><div class="pane" data-recipe="p"></div></div></figure>
+<figure><figcaption><b>B:</b> in the recipe’s menu</figcaption><div class="f" inert><div class="pane" style="height:190px"><div class="hd"><h4>Lemon traybake</h4><span class="ib" style="background:var(--surface-2)"><svg><use href="#dots"/></svg></span></div><div class="facts"><span><i>Prep</i> 15 min</span><span><i>Cook</i> 30 min</span></div>
+ <div class="pop menu" style="right:20px;top:54px"><button>Add to a list</button><button class="del">Delete recipe</button></div></div></div></figure>
+</div></section>
+
+<section id="s5" aria-labelledby="h5a"><h2 id="h5a">Inserting on an empty line</h2>
+<p>The “+” takes the place of the drag handle, which stays on lines that have text.</p>
+<div class="g">
+<figure><figcaption><b>Now</b></figcaption><div class="f" inert><div class="pane doc"><h4>Bake sale at the library</h4><div class="text"><p>Priya has the key to the side door.</p><p class="is-caret"></p></div></div></div></figure>
+<figure><figcaption><b>Proposed</b></figcaption><div class="f"><div class="pane open doc" data-doc></div></div></figure>
+<figure><figcaption><b>Proposed,</b> after “+” is pressed</figcaption><div class="f"><div class="pane open doc" data-doc="open"></div></div></figure>
+</div></section>
+</div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const ic=n=>`<svg aria-hidden="true"><use href="#${n}"/></svg>`;
+const hh=n=>String(Math.floor(n)).padStart(2,'0')+':'+String(Math.round(n%1*60)).padStart(2,'0');
+
+/* 1: one task with several times */
+const DAYS=['Fri 15 Jan','Sat 16 Jan','Sun 17 Jan'];
+let times=[{d:0,t:16,h:2},{d:2,t:14,h:2}];
+const spare=[{d:1,t:10,h:1},{d:2,t:17,h:1}];
+const EV=[{d:0,t:14,h:1,n:'Chemistry lecture'},{d:1,t:13,h:3,n:'Bake sale at the library'}];
+const hours=n=>n===1?'1 hour':n+' hours';
+function calendar(el,list){
+ const col=d=>EV.filter(e=>e.d===d).map(e=>block(e,e.n,hh(e.t),'')).join('')+list.map((s,i)=>s.d===d?block(s,'History essay',hh(s.t)+(list.length>1?`, ${i+1} of ${list.length}`:''),' t'+(s.done?' off':'')):'').join('');
+ const block=(e,n,s,c)=>`<div class="ev${c}${e.h===1?' short':''}" style="top:${(e.t-10)*28+1}px;height:${e.h*28-2}px"><b${e.h===1?' style="display:inline"':''}>${n}</b> ${s}</div>`;
+ el.innerHTML='<b></b>'+DAYS.map(d=>`<b>${d.slice(0,6)}</b>`).join('')+'<div class="hrs">'+Array.from({length:9},(_,i)=>`<i>${i+10}</i>`).join('')+'</div>'+[0,1,2].map(d=>`<div class="col">${col(d)}</div>`).join('');
+}
+function drawTimes(){
+ times.sort((a,b)=>a.d-b.d||a.t-b.t);
+ const many=times.length>1;
+ $('#times').innerHTML=times.map((s,i)=>`<div class="when${many?'':' one'}${s.done?' off':''}">${many?`<input type="checkbox" class="tick" id="time${i}" data-t="${i}" aria-label="${DAYS[s.d]} ${hh(s.t)} done"${s.done?' checked':''}>`:''}<span>${DAYS[s.d]}</span><span>${hh(s.t)}</span><span>${hours(s.h)}</span><button class="ib" data-rm="${i}" aria-label="Remove ${DAYS[s.d]} ${hh(s.t)}">${ic('x')}</button></div>`).join('')||'<div class="v q">No time</div>';
+ $('#addtime').hidden=!spare.length;
+ calendar($('#cal1'),times);
+ const fri=times.find(s=>s.d===0),next=times.find(s=>s.d>0&&!s.done),fin=$('#essay').checked;
+ const n=next&&`${DAYS[next.d].slice(0,3)} ${hh(next.t)}`;
+ $('#friday').innerHTML=`<li class="e"><time>14:00</time><span>Chemistry lecture<small>1 h</small></span></li>`+
+  (!fri?'':fri.done||fin?`<li class="off"><time>16:00</time><span>History essay</span>${n&&!fin?`<small>next ${n}</small>`:''}</li>`:
+  `<li class="card"><div class="now"><h5>History essay</h5><p>Until 18:00${n?`, then ${n}`:''}</p><p>${ic('flag')}Due Mon 18 Jan</p><div class="btns"><button class="fill" tabindex="-1">Start focus</button><button class="out" id="donetoday">${n?'Done for today':'Done'}</button><button class="ghost" tabindex="-1">Later today</button></div></div></li>`)+
+  `<li><time>19:00</time><span>Call Theo about the stall</span><small>15 min</small></li>`;
+}
+function notice(el,text,undo){el.hidden=false;$('span',el).textContent=text;$('[data-undo]',el).onclick=()=>{undo();el.hidden=true};$('[data-shut]',el).onclick=()=>el.hidden=true}
+$('#times').onclick=e=>{const b=e.target.closest('[data-rm]');if(!b)return;const [s]=times.splice(+b.dataset.rm,1);delete s.done;spare.unshift(s);$('#n1').hidden=true;drawTimes();$('#addtime').focus()};
+$('#times').onchange=e=>{const i=+e.target.dataset.t;times[i].done=e.target.checked;$('#n1').hidden=true;drawTimes();$('#time'+i)?.focus()};
+$('#essay').onchange=()=>{$('#n1').hidden=true;drawTimes()};
+$('#addtime').onclick=()=>{times.push(spare.shift());drawTimes()};
+$('#friday').onclick=e=>{if(!e.target.closest('#donetoday'))return;
+ const s=times.find(x=>x.d===0),last=!times.some(x=>x.d>0&&!x.done);
+ s.done=true;if(last)$('#essay').checked=true;drawTimes();
+ notice($('#n1'),last?'Task done':'Done for today',()=>{s.done=false;if(last)$('#essay').checked=false;drawTimes();$('#donetoday')?.focus()});$('#n1 [data-undo]').focus({preventScroll:true})};
+calendar($('#cal0'),[{d:0,t:16,h:2}]);drawTimes();
+
+/* 2: all-day events */
+$$('[data-wed]').forEach(el=>{el.innerHTML=(el.dataset.wed?`<li class="e"><time>All day</time><span>Priya’s birthday</span></li><li class="e"><time></time><span>School holiday<small>to Fri 22 Jan</small></span></li>`:'')+
+ `<li class="card"><div class="now"><h5>Print the bake sale posters</h5><p>Until 10:30</p><div class="btns"><button class="fill" tabindex="-1">Start focus</button><button class="out" tabindex="-1">Done</button><button class="ghost" tabindex="-1">Later today</button></div></div></li><li class="e"><time>11:00</time><span>Swimming lesson<small>45 min</small></span></li><li><time>14:00</time><span>Borrow two tables</span><small>30 min</small></li>`;el.closest('.f').inert=true});
+
+/* 3: a reminder on an event */
+const before={0:'',5:'5 min before',10:'10 min before',15:'15 min before',30:'30 min before',60:'1 h before',120:'2 h before',1440:'1 day before',2880:'2 days before'};
+$('#event-reminder').innerHTML='<option value="">No reminder</option>'+Object.entries(before).map(([m,b])=>{const at=new Date(2027,0,19,15,0-m);
+ return `<option value="${m}"${m==='10'?' selected':''}>At ${hh(at.getHours()+at.getMinutes()/60)} on ${['Sun','Mon','Tue'][at.getDay()]} ${at.getDate()} Jan${b?', '+b:''}</option>`}).join('');
+$('#allday').onchange=e=>$$('#s3 [data-timed]').forEach(x=>x.hidden=e.target.checked);
+
+/* 4: ingredients to a list */
+const ING=['225 g soft butter','225 g sugar','4 eggs','275 g self-raising flour','2 lemons, zested','100 g icing sugar','4 tbsp lemon juice'];
+const LISTS={Shopping:['Washing powder','Stamps'],'Bake sale at the library':['Borrow two tables','Print the posters']};
+/* The list shows the result until the first real Add. */
+const added=[{to:'Shopping',items:ING,preview:true}];let shown='Shopping';
+function drawList(){
+ $('#listname').textContent=shown;
+ $('#list').innerHTML=added.map((a,k)=>[a,k]).filter(([a])=>a.to===shown).map(([a,k])=>`<li><label><input type="checkbox" class="round" id="a${k}"><span>Lemon traybake</span><small>0 of ${a.items.length}</small></label><ul>${a.items.map((t,i)=>`<li><label><input type="checkbox" class="tick" id="a${k}-${i}"><span>${t}</span></label></li>`).join('')}</ul></li>`).join('')+LISTS[shown].map((t,i)=>`<li><label><input type="checkbox" class="round" id="l${i}"><span>${t}</span></label></li>`).join('');
+}
+$('#list').onchange=e=>{const ul=e.target.closest('ul:not(#list)');if(ul)$('small',ul.parentElement).textContent=`${$$(':checked',ul).length} of ${$$('input',ul).length}`};
+$$('[data-recipe]').forEach(el=>{const k=el.dataset.recipe,host=k==='p'?el.closest('.ph'):el;
+ el.innerHTML=`<div class="hd"><h4>Lemon traybake</h4><span class="ib">${ic('dots')}</span></div><div class="facts"><span><i>Prep</i> 15 min</span><span><i>Cook</i> 30 min</span></div><div class="ih"><h5>Ingredients</h5>${k?`<button class="ghost" data-open aria-expanded="true">Add to a list</button>`:''}</div><ul class="ck">${ING.map((t,i)=>`<li><input type="checkbox" class="tick" id="r${k}${i}" aria-label="${t}"><label for="r${k}${i}">${t}</label></li>`).join('')}</ul>`;
+ if(!k)return;
+ host.insertAdjacentHTML('beforeend',`${k==='p'?'<div class="shade"></div>':''}<div class="${k==='p'?'sheet':'pop'}" role="dialog" aria-label="Add to a list"><label class="to" for="to${k}">Add to<select id="to${k}">${Object.keys(LISTS).map(l=>`<option>${l}</option>`).join('')}</select></label>${ING.map((t,i)=>`<label><input type="checkbox" class="tick" id="p${k}${i}" checked>${t}</label>`).join('')}<button class="fill">Add 7</button></div><div class="note" role="status" hidden><span></span><button data-undo>Undo</button><button data-shut aria-label="Close">${ic('x')}</button></div>`);
+ const pop=$('.pop,.sheet',host),shade=$('.shade',host),open=$('[data-open]',host),add=$('.fill',pop),note=$('.note',host),boxes=$$('input',pop);
+ const show=(on,focus)=>{pop.hidden=!on;if(shade)shade.hidden=!on;el.inert=!!shade&&on;open.setAttribute('aria-expanded',on);if(on)note.hidden=true;if(focus)(on?$('select',pop):open).focus({preventScroll:true})};
+ const count=()=>{const n=boxes.filter(b=>b.checked).length;add.textContent=n?`Add ${n}`:'Add';add.disabled=!n};
+ pop.onchange=count;
+ open.onclick=()=>{if(pop.hidden){boxes.forEach(b=>b.checked=true);count()}show(pop.hidden,true)};
+ if(shade)shade.onclick=()=>show(false,true);
+ else document.addEventListener('pointerdown',e=>{if(!pop.hidden&&host.contains(e.target)&&!pop.contains(e.target)&&!open.contains(e.target))show(false)});
+ pop.onkeydown=e=>{if(e.key==='Escape')show(false,true)};
+ add.onclick=()=>{const a={to:$('select',pop).value,items:ING.filter((_,i)=>boxes[i].checked)},was=shown;if(added[0]?.preview)added.length=0;added.unshift(a);shown=a.to;drawList();show(false);
+  notice(note,`${a.items.length} added to ${a.to==='Shopping'?a.to:'Bake sale'}`,()=>{added.splice(added.indexOf(a),1);shown=was;drawList();open.focus({preventScroll:true})});$('[data-undo]',note).focus({preventScroll:true})};
+ show(true);
+});
+drawList();
+
+/* 5: "+" on an empty line */
+const cell='<td></td>',INS={Table:`<table>${`<tr>${cell.repeat(3)}</tr>`.repeat(2)}</table>`,Image:'<div class="pic" contenteditable="false">posters.jpg</div>',Divider:'<hr>','Code block':'<pre></pre>','Live list':'<div class="call" contenteditable="false">Tasks due this week: 2</div>',Callout:'<div class="call"></div>','Task list':'<div class="todo"><input type="checkbox" class="tick" aria-label="Done" contenteditable="false"><span><br></span></div>'},LINK={Note:'[[',Mention:'@',Project:'#'};
+$$('[data-doc]').forEach(el=>{
+ el.innerHTML=`<h4>Bake sale at the library</h4><div class="text" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Note" spellcheck="false"><p>Priya has the key to the side door.</p><p class="is-caret"><br></p></div><button class="plus" aria-label="Insert" aria-haspopup="menu" aria-expanded="false">${ic('plus')}</button><span class="grip" hidden>${ic('grip')}</span><div class="pop menu" role="menu" aria-label="Insert" hidden>${Object.keys(INS).map(n=>`<button role="menuitem" data-i="${n}">${n}</button>`).join('')}<p>Link to</p>${Object.entries(LINK).map(([n,t])=>`<button role="menuitem" data-l="${t}">${n}<kbd>${t}</kbd></button>`).join('')}</div>`;
+ const text=$('.text',el),plus=$('.plus',el),menu=$('.menu',el),grip=$('.grip',el);let line=$('.is-caret',el);
+ const y=p=>text.offsetTop+p.offsetTop,empty=p=>p&&p.tagName==='P'&&!p.textContent;
+ const place=()=>{plus.hidden=!empty(line);if(!plus.hidden)plus.style.top=y(line)+1+'px';$$('p',text).forEach(p=>p.classList.toggle('is-caret',p===line&&empty(p)))};
+ const show=(on,focus)=>{if(on)menu.style.top=y(line)+30+'px';menu.hidden=!on;plus.setAttribute('aria-expanded',on);if(focus)on?$('button',menu).focus({preventScroll:true}):caret(line)};
+ const caret=p=>{text.focus({preventScroll:true});const r=document.createRange();r.selectNodeContents(p);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r)};
+ document.addEventListener('selectionchange',()=>{const s=getSelection();if(document.activeElement!==text||!text.contains(s.anchorNode))return;let p=s.anchorNode;while(p!==text&&p.parentNode!==text)p=p.parentNode;if(p!==text)line=p;show(false);place()});
+ text.addEventListener('input',()=>{show(false);place()});
+ text.addEventListener('mousemove',e=>{const p=e.target.closest('.text>*');grip.hidden=!p||empty(p);if(!grip.hidden)grip.style.top=y(p)+1+'px'});
+ el.addEventListener('mouseleave',()=>grip.hidden=true);
+ plus.onmousedown=e=>e.preventDefault();
+ plus.onclick=()=>show(menu.hidden,true);
+ menu.onkeydown=e=>{const b=$$('button',menu),i=b.indexOf(document.activeElement);
+  if(e.key==='Escape')show(false,true);else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();b[(i+(e.key==='ArrowDown'?1:-1)+b.length)%b.length].focus()}};
+ menu.onclick=e=>{const b=e.target.closest('button');if(!b)return;show(false);
+  if(b.dataset.l){line.textContent=b.dataset.l;caret(line);place();return}
+  line.insertAdjacentHTML('beforebegin',INS[b.dataset.i]);const made=line.previousElementSibling;
+  caret(b.dataset.i==='Task list'?$('span',made):/Code|Callout/.test(b.dataset.i)?made:b.dataset.i==='Table'?$('td',made):line);place()};
+ document.addEventListener('pointerdown',e=>{if(!menu.hidden&&!menu.contains(e.target)&&!plus.contains(e.target)&&el.contains(e.target))show(false)});
+ place();if(el.dataset.doc)show(true);addEventListener('resize',()=>{place();if(!menu.hidden)show(true)});
+});
+</script></body></html>
