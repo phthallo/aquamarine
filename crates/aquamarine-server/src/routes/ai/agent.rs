@@ -8418,6 +8418,9 @@ async fn context_records(
                         .unwrap_or_default();
                     json!(around(&body, &quote))
                 } else {
+                    // The model reads it here to answer, and with notes_get to
+                    // change it.
+                    let body = aquamarine_core::markdown::drawing::shortened(&body);
                     json!(body.chars().take(SELECTION_LIMIT).collect::<String>())
                 };
             }
@@ -8440,6 +8443,9 @@ async fn context_records(
         let mut values = workspace::of_workspace(conn, ws, source, &ids).await?;
         for value in &mut values {
             workspace::canvas_as_cards(value);
+            if let Some(Value::String(body)) = value.get_mut("body") {
+                *body = aquamarine_core::markdown::drawing::shortened(body);
+            }
         }
         if !values.is_empty() {
             records.insert(name.into(), Value::Array(values));

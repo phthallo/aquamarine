@@ -61,8 +61,9 @@ function findIn(doc: Node, find: RegExp, reference: (node: Node) => string): Mat
         found.push({ from: pos + from / TITLE, start: pos, end: pos + node.nodeSize, title: { from, to }, ...(fixed && { fixed: "link" as const }), ...(whole && { whole }) });
       }
     }
-    if (node.type === n.raw) {
-      if (has(String(node.attrs.source).replace(/<[^>]*>/g, " "))) found.push({ from: pos, start: pos, end: pos + node.nodeSize, fixed: "other" });
+    if (node.type === n.raw || node.type === n.drawing) {
+      const { source } = node.attrs;
+      if (has(node.type === n.raw ? String(source).replace(/<[^>]*>/g, " ") : source)) found.push({ from: pos, start: pos, end: pos + node.nodeSize, fixed: "other" });
       return false;
     }
     if (!node.isTextblock) return true;
@@ -355,7 +356,7 @@ export function richFinder(reference: (node: Node) => string, edit = (change: ()
       const m = s?.matches[s.at];
       if (!m) return null;
       openDraftAt(view!, m.start);
-      const drawn = [...view!.dom.querySelectorAll<HTMLElement>(".find-now, .raw-block[data-find='now'], [data-find='now'] > .callout-title")]
+      const drawn = [...view!.dom.querySelectorAll<HTMLElement>(".find-now, :is(.raw-block, .note-drawing)[data-find='now'], [data-find='now'] > .callout-title")]
         // An address shown by its readable label is hidden behind it.
         .map((el) => (el.matches(".url-raw") ? el.previousElementSibling ?? el : el));
       const seen = drawn.find((el) => el.getClientRects().length) ?? view!.domAtPos(m.start).node.parentElement;

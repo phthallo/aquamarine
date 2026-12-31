@@ -13,6 +13,11 @@
 .drawing-title { font-weight: 600; }
 .ai-drawing .drawing-say { margin-top: 8px; }
 .drawing-text { white-space: pre-line; }
+/* In a note: its text's own look stays off the drawing. */
+.note-drawing { margin: 0 0 12px; border-radius: var(--radius); }
+.note-drawing > .ai-drawing { margin: 0; }
+.note-drawing > pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.drawing-keep { display: flex; justify-content: flex-end; margin-top: 8px; }
 .drawing-from { margin: 2px 0 8px; }
 .drawing-stopped { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 6px 0; }
 .drawing-stopped p { margin: 0; color: var(--ink-2); }

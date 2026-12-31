@@ -270,8 +270,10 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 // `dates`: show bare ISO days in the text in the workspace's date format,
 // for prose the AI wrote. `breaks`: a single line break shows as one, as
 // Obsidian draws a canvas text card. `cited`: the sources that Ask's model names
-// as [Title]; those names show without the brackets.
-export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false, cited = [] }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean; cited?: { title: string | null }[] } = {}) {
+// as [Title]; those names show without the brackets. `drawings`: the drawings
+// kept in a note are marked for showDrawings (drawing/show.tsx), which has to
+// be on the element. Without it their words show, but not the ids of notes.
+export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false, cited = [], drawings = false }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean; cited?: { title: string | null }[]; drawings?: boolean } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
   const layout = markColumns(lines);
   const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text, { breaks }) as string, links: s.links }; };
@@ -289,6 +291,13 @@ export function render(source: string, { exists = () => true, remoteImages = "li
   for (const a of fragment.querySelectorAll<HTMLElement>("a.attachment-link[data-embed]")) {
     const card = mediaCard(attachment?.(a.dataset.attachment ?? "") ?? null);
     if (card) a.replaceWith(card);
+  }
+  for (const code of fragment.querySelectorAll("pre > code.language-drawing")) {
+    if (!drawings) { code.textContent = code.textContent!.replace(/^from your notes:.*\n?/m, ""); continue; }
+    const place = document.createElement("div");
+    place.className = "note-drawing";
+    code.parentElement!.replaceWith(place);
+    place.append(code.parentElement!);
   }
   highlightCode(fragment);
   // The task list checkbox is the only input a note has.

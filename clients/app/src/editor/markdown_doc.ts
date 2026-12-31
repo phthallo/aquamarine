@@ -9,6 +9,7 @@ import { linkText, noteLinkParts } from "../note_links";
 import { BREAK, END, FENCE, START, marker, regions, skipFence, type Marker } from "../columns";
 import { calloutHeader, calloutType, isCalloutKind } from "../callout";
 import { imageSize, sizeText } from "../image_size";
+import { DRAWING, drawingBlock, isDrawing } from "../drawing/block";
 
 // Markdown to and from the rich editor's document. A page body is cut into
 // its blocks and each block remembers the text it came from; a block the
@@ -136,6 +137,18 @@ const nodes = base.spec.nodes
     group: "block", atom: true, selectable: true, defining: true,
     attrs: { source: {} },
     toDOM: () => ["div", { class: "raw-block" }]
+  })
+  // A drawing (drawing/note_text.ts), by the text between its fences, which
+  // stays as it is when it can't be read.
+  .addToEnd("drawing", {
+    group: "block", atom: true, selectable: true, defining: true,
+    attrs: { source: {} },
+    leafText: (node: Node) => drawingBlock(node.attrs.source),
+    toDOM: (node) => ["pre", { "data-params": DRAWING }, ["code", node.attrs.source]],
+    parseDOM: [{ tag: `pre[data-params="${DRAWING}"]`, priority: 60, getAttrs: (dom) => {
+      const source = (dom as HTMLElement).textContent ?? "";
+      return isDrawing(DRAWING, source) && { source };
+    } }]
   })
   // A GFM table. The first row is the header row; `align` is a column's
   // alignment, read from its header cell.
@@ -352,7 +365,13 @@ function footnotes(md: MarkdownIt) {
   });
 }
 
-const tokenizer = MarkdownIt("commonmark", { html: false }).enable(["strikethrough", "table"]).use(wikilinks).use(references).use(highlights).use(footnotes);
+function drawings(md: MarkdownIt) {
+  md.core.ruler.after("block", "drawing", (state) => {
+    for (const tok of state.tokens) if (tok.type === "fence" && isDrawing(tok.info, tok.content)) tok.type = "drawing";
+  });
+}
+
+const tokenizer = MarkdownIt("commonmark", { html: false }).enable(["strikethrough", "table"]).use(wikilinks).use(references).use(highlights).use(footnotes).use(drawings);
 
 const parser = new MarkdownParser(schema, tokenizer, {
   ...defaultMarkdownParser.tokens,
@@ -369,6 +388,7 @@ const parser = new MarkdownParser(schema, tokenizer, {
   reference: { node: "reference", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content, ...tok.meta }) },
   footnote_ref: { node: "footnote_ref", noCloseToken: true, getAttrs: (tok: Token) => ({ label: tok.meta.label }) },
   footnote_def: { block: "footnote_def", getAttrs: (tok: Token) => ({ label: tok.meta.label }) },
+  drawing: { node: "drawing", getAttrs: (tok: Token) => ({ source: tok.content.replace(/\n$/, "") }) },
   table: { block: "table" },
   thead: { ignore: true },
   tbody: { ignore: true },
@@ -586,6 +606,10 @@ const serializer = new MarkdownSerializer({
   },
   raw(state, node) {
     writeLines(state, node.attrs.source);
+    state.closeBlock(node);
+  },
+  drawing(state, node) {
+    writeLines(state, drawingBlock(node.attrs.source));
     state.closeBlock(node);
   },
   table(state, node) {
@@ -982,7 +1006,7 @@ export function fromMarkdown(source: string): Parsed {
 // Blocks a following paragraph may touch without a blank line between.
 // An aligned heading ends in `</div>`, which would take a line after it into
 // its HTML block.
-const TIGHT_TYPES = new Set(["heading", "horizontal_rule", "code_block"]);
+const TIGHT_TYPES = new Set(["heading", "horizontal_rule", "code_block", "drawing"]);
 const TIGHT = { has: (node: Node) => TIGHT_TYPES.has(node.type.name) && !node.attrs.align };
 
 // The page being written, for the serializer of a column layout, which
