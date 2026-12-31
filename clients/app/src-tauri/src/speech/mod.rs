@@ -354,8 +354,9 @@ impl Listening {
     }
 
     fn record(&self, heard: Sender<Vec<f32>>) -> Result<(), Failure> {
-        let mut mic = mic::Mic::open()?;
+        // First, because the system bus may be slow to answer.
         let mut away = away::Away::watch();
+        let mut mic = mic::Mic::open()?;
         let mut sentences = Sentences::default();
         let mut listening = false;
         let hear = |sentence: Vec<f32>| {
