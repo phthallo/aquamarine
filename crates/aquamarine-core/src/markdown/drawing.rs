@@ -86,7 +86,7 @@ fn contents(text: &str) -> Vec<Range<usize>> {
             let NodeValue::CodeBlock(block) = &data.value else {
                 return None;
             };
-            if !block.fenced || block.info.trim() != WORD {
+            if !block.fenced || block.info.split_whitespace().next() != Some(WORD) {
                 return None;
             }
             let from = data.sourcepos.start.line + 1;
