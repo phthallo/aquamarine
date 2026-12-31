@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { lanes, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes, weekStart, weekTitle, addDays, addCycle } from "../src/calendar";
+import { lanes, fitLanes, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes, weekStart, weekTitle, addDays, addCycle } from "../src/calendar";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 4, h, m);
 const timed = (item: string, start: Date, end: Date) => ({ item, start, end });
@@ -16,11 +16,19 @@ describe("calendar placement", () => {
     expect(by).toEqual({ a: [0, 2], b: [1, 2], c: [0, 2], d: [1, 2] });
   });
 
+  // On a touch screen the second of these was behind "+1", as if they overlapped.
+  it("keeps short blocks that follow each other in one lane, each drawn no lower than the next", () => {
+    const { placed, more } = fitLanes([timed("a", at(10), at(10, 20)), timed("b", at(10, 20), at(10, 40)), timed("c", at(11), at(12))], 1, 40, 44, at(19));
+    expect(more).toEqual([]);
+    expect(placed.map((p) => [p.item, p.lanes, blockStyle(p, 8, 40, undefined, 44).height])).toEqual([["a", 1, "13px"], ["b", 1, "27px"], ["c", 1, "44px"]]);
+  });
+
   it("widens the visible hours to cover blocks outside the workday", () => {
     const hours = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
     expect(visibleHours(hours, [])).toEqual(hours);
     expect(visibleHours(hours, [timed("x", at(6, 30), at(7)), timed("y", at(20), at(21, 15))])).toEqual([6, 7, ...hours, 19, 20, 21]);
     expect(visibleHours(hours, [timed("x", at(22), at(23, 59))])).toEqual([...hours, 19, 20, 21, 22, 23]);
+    expect(visibleHours(hours, [timed("x", at(23), at(24))])).toEqual([...hours, 19, 20, 21, 22, 23]);
   });
 
   it.each([
