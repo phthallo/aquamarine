@@ -96,7 +96,8 @@ function widgetDay(date: string, lists: Pick<Today, "events" | "scheduled" | "du
   const taskRow = (t: Task, at: string): WidgetRow => ({ at, text: cut(t.title), kind: "task", open: taskRoute(t.id, date) })
   const timed = [
     ...lists.events.filter((e) => !e.all_day).map((e) => eventRow(e, date, read)),
-    ...lists.scheduled.filter((t) => t.scheduled_at && once(t)).map((t) => ({ ...taskRow(t, read.clock(t.scheduled_at!)), starts: Date.parse(t.scheduled_at!) }))
+    // A task with two times on the day is here twice.
+    ...lists.scheduled.filter((t) => t.scheduled_at && !isClosed(t) && seen.add(t.id)).map((t) => ({ ...taskRow(t, read.clock(t.scheduled_at!)), starts: Date.parse(t.scheduled_at!) }))
   ].sort((a, b) => a.starts! - b.starts!)
   const all = [
     ...lists.events.filter((e) => e.all_day).map((e) => eventRow(e, date, read)),

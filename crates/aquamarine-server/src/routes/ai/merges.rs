@@ -705,7 +705,12 @@ async fn merge_tasks(
         .await?;
     }
     task.f.blocked_by.retain(|b| *b != from.id);
-    let not_kept = fill_task(conn, ws, (into.id, &mut task.f), &from.f).await?;
+    let mut not_kept = fill_task(conn, ws, (into.id, &mut task.f), &from.f).await?;
+    let left = task.merge_times(&from);
+    if !left.is_empty() {
+        let left: Vec<String> = left.iter().map(|at| time::json(*at, ws.zone)).collect();
+        not_kept.insert("other_times".into(), json!(left));
+    }
     let names = tags::split(&union(
         steps[0]["attrs"]["tag_names"].as_str().unwrap_or_default(),
         from_attrs["tag_names"].as_str().unwrap_or_default(),
@@ -953,11 +958,11 @@ async fn recreate_task(
         Err(_) => None,
     };
     row["reply_action_id"] = json!(reply);
-    // A row stored before `tasks` had `reminded_for` lacks it, and the column
-    // takes no NULL.
+    // A row stored before `tasks` had `reminded_for` or `other_times` lacks
+    // it, and the columns take no NULL.
     sqlx::query(
         "INSERT INTO tasks SELECT * FROM \
-           jsonb_populate_record(NULL::tasks, '{\"reminded_for\": []}'::jsonb || $1) \
+           jsonb_populate_record(NULL::tasks, '{\"reminded_for\": [], \"other_times\": []}'::jsonb || $1) \
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(row)

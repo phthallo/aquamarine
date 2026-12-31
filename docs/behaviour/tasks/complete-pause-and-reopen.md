@@ -32,7 +32,7 @@ stateDiagram-v2
 - **Complete or reopen.** Click the round check button on a row or card. A task row has the label "Done" for an open task and "Reopen" for a done one. On a row focused with the arrow keys or J and K, Space or X presses it ([actions and input](../foundations/actions-and-input.md#starting)). Rows are in Today, task lists, search results, the tag screen and task widgets. In a task view (Lists, a project, a task widget) a row just completed with the pointer stays where it was, ticked and struck through, until the pointer leaves the view or 1.5 seconds pass, and only then moves to "Done"; so the next row does not slide under the pointer and take a quick second click. Clicking its check button again in that time reopens it. The arrow keys, J, K and F skip a row held this way. A row completed with Space or X moves to "Done" at once, and Down or J goes on to the next open row.
 - **The task editor.** "Done" completes and "Reopen" reopens. "Pause" and "Resume" pause and resume. "Delete" starts a delete. Each closes the dialog when it works.
 - **Won't do.** "Won't do" is in the task editor's "More actions" menu, a task row's context menu, the bar shown while several tasks are selected ([multi-select](multi-select.md)), and the command palette as "Mark as won't do" for the task row that had focus before the palette opened. It is offered only for an open task.
-- **Focus.** Finishing a focus session as done completes its task. Checking the last subtask in Focus completes the task too ([focus sessions](../focus/focus-sessions.md)).
+- **Focus.** Finishing a focus session as done completes its task. Checking the last subtask in Focus completes the task too, unless another of its times is ahead ([focus sessions](../focus/focus-sessions.md)).
 
 ### Ending at once
 
@@ -55,6 +55,8 @@ In the confirmation, the "Delete" button has the keyboard. The text reads "Delet
 - the task is done, its completed time is set, any pause is cleared, and in Kanban it is in the "Done" column;
 - if the task repeats, a new task for the next date exists; it reaches this device with the next sync ([recurrence](recurrence.md));
 - any waiting integration is told.
+
+**One of several times.** On a task with [several times](task-editor.md#several-times), the tick of a calendar block or of a row on Today, and "Done" on the Now card and in Focus, tick that time only while another is still ahead. The button reads "Done for today", or "Done for now" when the next one is later the same day, and so does the note, which has "Undo"; for a time on another day the note reads "Done for Sun 17". With no other time ahead they finish the task. The task's check in Lists and in its editor finishes all of it: its times after that day leave the calendar, and reopening brings them back.
 
 **Reopen.** The task is marked open on this device at once. When the server accepts it, a task with a scheduled time becomes planned and one without becomes unscheduled ([unscheduled tasks](inbox.md)). Its completed time is cleared. In Kanban a task from "Done" returns to "Doing". This device makes the same planned-or-unscheduled choice at once, before the answer arrives. Reopening a repeating task also deletes the occurrence its completion made, unless that occurrence was changed since ([recurrence](recurrence.md)).
 

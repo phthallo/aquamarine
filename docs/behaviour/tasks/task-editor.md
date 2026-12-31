@@ -106,7 +106,7 @@ The controls for an existing task act at once and close the dialog. "Done" or "R
 | "Won't do" | Task is open | Saves changed fields, then closes the task as won't do ([complete, pause and reopen](complete-pause-and-reopen.md)) |
 | "Focus" | Task is open and the server has it | Starts a focus session on the task and opens Focus ([focus sessions](../focus/focus-sessions.md)) |
 | "Pause" or "Resume" | Task is open | [Complete, pause and reopen](complete-pause-and-reopen.md) |
-| "Unschedule" | Task is open and has a scheduled time | Clears the scheduled time and makes the task unscheduled; the due date stays |
+| "Unschedule" | Task is open and has one scheduled time | Clears the scheduled time and makes the task unscheduled; the due date stays |
 | "History" | The server has the task | Opens the task's History in [Activity](../shell/activity.md) |
 | "Delete" | Always | Asks "Delete “<title>”?" with "Its subtasks are deleted too.", then deletes ([complete, pause and reopen](complete-pause-and-reopen.md)) |
 
@@ -195,7 +195,21 @@ Blocked by names the tasks that must be done first.
 - Autoplan leaves out a task with open blockers.
 - A repeat made when the task is done does not carry the blockers over.
 
-### Estimates
+### Several times
+
+A task can have up to 50 times, each with its own day, start, length and tick, as an essay written over three days does. "Add a time" is under Scheduled and Duration once a time is set. It adds the day after the last time, at the same clock time and for the same length.
+
+- With two times or more, each is a row: a tick, the date, the time, the length and "Remove". With one, the editor looks and works as if the task never had more.
+- The rows are saved with the sheet's other fields. A ticked row is struck through. Removing one shows "Removed Fri 15 Jan 16:00" with "Undo", which also works after the sheet was saved.
+- Ticking every row finishes the task on Save. The task's own check finishes it at once, whatever is left.
+- A repeating task has one time. "Add a time" is hidden while the task repeats, and "Repeat" while it has several times. The server refuses both.
+- A time can be in the past, after the due date, on the same day as another, or overlap one.
+
+**The next time.** The scheduled time that lists, reminders, Google, feeds, `aq`, the widgets and other apps read is the earliest time that isn't ticked and hasn't ended. When it ends and another is ahead, that one takes its place within a minute; the missed one stays in the task, not ticked, and doesn't keep the task open. A new date typed or picked in Lists, a drop on a day, a bulk "Set date" and Autoplan change the next time and leave the others. While a focus session on the task runs, its time stays the next one, also after it ends. Each time gets the task's reminder, once: a time that is ticked and unticked again isn't reminded of twice.
+
+> Technical note: the next time is `scheduled_at` with `duration_minutes`, and the others are in `other_times` of the same task, so a time is in one place only. Every time has an id, and this app names the one it changes. An app that knows only `scheduled_at` changes the next time. A time it sends that the task already has changes nothing. When it clears the time, the others stay, and five minutes later the next one ahead takes its place; until then its request sent again clears no second one. A tick of a time never finishes the task on the server.
+
+## Estimates
 
 When a task has no duration, Aquamarine estimates one from done tasks with similar titles.
 
@@ -228,6 +242,6 @@ When a task has a duration set, the editor compares how long tasks took with the
 ## Open questions and verification
 
 - **Switching workspace with the dialog open** is not confirmed.
-- Kept tests: `clients/app/test/task_editor.test.tsx` "makes the page picked with New only when the task saves"; "edits an existing task with its subtasks" (including Done saving the edit first); "renaming an existing task with a date in the title keeps its due date and offers the new one"; "shows and saves Scheduled on the workspace's clock, not the device's"; "fills fields from the parsed title and saves the cleaned title with the placement". `clients/app/test/when_field.test.tsx` "keeps the date when a new one is left half typed", "reads a year of two digits as one of this century when the field is left", "clears an optional date deleted with the keyboard, before Enter saves, before Escape closes, or on leaving" and "puts a required date back when it is deleted with the keyboard". `clients/app/test/store.test.js` "creates, edits and deletes tasks, keeping subtasks out of the list". Contract cases `tasks/create`, `tasks/update` and `tasks/change-feed`. No kept test covers Ctrl+Enter, the blank-title case, "Unschedule" or the "Focus" button.
+- Kept tests: `clients/app/test/task_times.test.ts` "names the time an edit is of, so that one made offline can't take another's place"; "undoes a move of the time that was moved, after a sync made another the next one"; "brings a removed time back beside the others, and a tick leaves them open"; "gives a new start to a new time, not to a ticked one that has the task's own id"; "makes a deleted task again with all its times"; `clients/app/test/task_editor.test.tsx` "makes the page picked with New only when the task saves"; "edits an existing task with its subtasks" (including Done saving the edit first); "renaming an existing task with a date in the title keeps its due date and offers the new one"; "shows and saves Scheduled on the workspace's clock, not the device's"; "fills fields from the parsed title and saves the cleaned title with the placement". `clients/app/test/when_field.test.tsx` "keeps the date when a new one is left half typed", "reads a year of two digits as one of this century when the field is left", "clears an optional date deleted with the keyboard, before Enter saves, before Escape closes, or on leaving" and "puts a required date back when it is deleted with the keyboard". `clients/app/test/store.test.js` "creates, edits and deletes tasks, keeping subtasks out of the list". Contract cases `tasks/create`, `tasks/update` and `tasks/change-feed`. No kept test covers Ctrl+Enter, the blank-title case, "Unschedule" or the "Focus" button.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

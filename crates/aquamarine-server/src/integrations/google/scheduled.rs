@@ -97,7 +97,10 @@ pub(super) async fn cancelled(
     changes.by_provider(&connection.provider);
     if open {
         let mut after = before.clone();
-        after.f.scheduled_at = None;
+        // The event was the next time. Any other is still planned, and gets an
+        // event once `tasks::times::settle_due` makes it the next one: what a
+        // provider changed isn't sent back to it.
+        after.take_next();
         tasks::save(conn, &mut changes, ws, &before, after, None).await?;
     }
     Ok(changes.save(conn).await?)

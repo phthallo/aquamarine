@@ -21,6 +21,7 @@ const TOGETHER: &[&[&str]] = &[
     &["status", "completed_at", "paused_at", "board_column"],
     &["page_id", "source_anchor"],
     &["parent_id", "position"],
+    &["scheduled_at", "time_id", "other_times"],
     &[
         "starts_at",
         "ends_at",

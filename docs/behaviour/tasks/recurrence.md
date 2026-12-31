@@ -112,6 +112,8 @@ The new task reaches the device with the next sync ([records and sync](../founda
 
 ## Edge cases
 
+- A repeating task has one time. A task with [several times](task-editor.md#several-times) can't be made to repeat.
+
 - **Month ends.** A task repeating monthly from 31 January is due 28 February (29 in a leap year), then 31 March. It keeps the 31st.
 - **A weekly task due on a day it cannot be done** is not skipped; the date moves strictly by the rule.
 - **Completing twice.** Completing a task that is already done changes nothing and makes no second occurrence: the server locks the row and returns the task as it is ([complete, pause and reopen](complete-pause-and-reopen.md)).

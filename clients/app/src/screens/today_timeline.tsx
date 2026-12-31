@@ -3,6 +3,7 @@ import { Dynamic } from "solid-js/web";
 import { MOVED_MS, moveToDay, SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
+import { dayAt, doneLabel, laterTime, timeEdits, timeId, timesOf } from "../task_times";
 import { ArrowLeft, ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -12,7 +13,7 @@ import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
 import { eventTimes, workspaceTime } from "../event_times";
 import { marks } from "./ai_marks";
 import { Decide, TimePassed } from "../ui/proposal-row";
-import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, isoDate, localDay } from "../format";
+import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, fmtWeekday, isoDate, localDay } from "../format";
 import { addDays } from "../calendar";
 import { allDayDays, dayOf, instant, validTimezone, wallClock } from "../zone";
 import { draggable } from "../dnd";
@@ -309,20 +310,20 @@ function tookAsked(store: Store, today: () => string) {
 
 // After Done the next task takes its place under the pointer; its Done waits
 // until the pointer leaves or SETTLE_MS pass.
-function createFinish(store: Store) {
+function createFinish(finish: (task: Task) => void) {
   const [settling, setSettling] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
   const settled = () => { clearTimeout(timer); setSettling(false); };
   // A keyboard Done has no pointer to guard, and a disabled Done could not
   // take the focus the finished row had.
-  const finishNow = (id: string, byPointer: boolean) => {
+  const finishNow = (task: Task, byPointer: boolean) => {
     if (byPointer) {
       setSettling(true);
       clearTimeout(timer);
       timer = setTimeout(settled, SETTLE_MS);
     }
-    void finishTask(store, id);
+    finish(task);
   };
   return { settling, settled, finishNow };
 }
@@ -362,7 +363,7 @@ function QuestionLink(props: { store: Store; dismissed: ReadonlySet<string>; dis
   createEffect(on(list, () => show(Math.max(at(), 0))));
   createEffect(() => { if (!list().length && !replan()) setOpen(false); });
   const tomorrow = () => addDays(today(), 1);
-  const { settling, settled, finishNow } = createFinish(props.store);
+  const { settling, settled, finishNow } = createFinish((task) => void finishTask(props.store, task.id));
 
   // The answered question leaves the list, so the next one takes its place. It
   // comes back when the change fails or is undone.
@@ -451,7 +452,7 @@ function QuestionLink(props: { store: Store; dismissed: ReadonlySet<string>; dis
                   <Button variant="outline" size="sm" onClick={() => void answer("Moved to Someday", someday)}>Someday</Button>
                   <Button variant="danger-quiet" size="sm" onClick={remove}>Delete</Button>
                 </>}>
-                  <Button variant="outline" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(q().task.id, e.detail > 0)}>Done</Button>
+                  <Button variant="outline" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(q().task, e.detail > 0)}>Done</Button>
                   <Button variant="outline" size="sm" onClick={() => due(today(), "Due today")}>Do today</Button>
                   <Button variant="outline" size="sm" onClick={() => due(tomorrow(), "Due tomorrow")}>Tomorrow</Button>
                   <OverflowMenu actions={[{ label: "Delete", collapse: "full", run: remove }]} />
@@ -508,7 +509,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   // before Now are open.
   const [picked, setPicked] = createSignal<string | null>(null);
   const [earlierOpen, setEarlierOpen] = createSignal(false);
-  const { settling, settled, finishNow } = createFinish(props.store);
+  const { settling, settled, finishNow } = createFinish((task) => done(props.store, task));
 
   const day = () => store().today!;
   const tz = () => store().pref("timezone") || undefined;
@@ -521,9 +522,10 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     // Read every minute, so a snoozed task comes back when it wakes.
     const at = now();
     for (const t of dayTasks(s, at)) {
-      if (onToday(t.scheduled_at)) scheduled.push(t);
+      const on = timesOf(t, tz()).filter((time) => onToday(time.scheduled_at));
+      if (on.length) scheduled.push(...on);
       else if (t.status === "done" && onToday(t.completed_at)) doneToday.push(t);
-      else if (!isClosed(t) && !t.paused_at && (t.scheduled_at ? Date.parse(t.scheduled_at) < at : t.due_on && t.due_on < today())) late.push(t);
+      else if (!isClosed(t) && !t.paused_at && !laterTime(t, at) && (t.scheduled_at ? Date.parse(t.scheduled_at) < at : t.due_on && t.due_on < today())) late.push(t);
     }
     return { scheduled, doneToday, late, unscheduled: unscheduledTasks(s, today(), true, DUE_AHEAD_DAYS, at) };
   });
@@ -630,10 +632,10 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   });
 
   const skip = (id: string) => { props.later.skip(id); if (picked() === id) setPicked(null); };
-  // To the Now row's end. A missed task's is over, so startFocus takes its length.
+  // To the Now row's end. A missed task's is over, so it runs for the row's length.
   async function focus(row: { task: Task; at: number; minutes: number }) {
     const left = Math.ceil((row.at - Date.now()) / 60_000 + row.minutes);
-    if (await attempt(() => props.store.startFocus(row.task.id, left > 0 ? left : undefined))) props.nav.go("focus");
+    if (await attempt(() => props.store.startFocus(row.task.id, left > 0 ? left : row.minutes))) props.nav.go("focus");
   }
   const tf = () => store().timeFormat;
   const left = () => timeline().left;
@@ -690,6 +692,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               const missed = () => end() <= now();
               const span = () => `${clock(r().at, tf(), tz())} to ${clock(end(), tf(), tz())}`;
               const label = () => missed() ? `Missed, ${span()}` : `Now, until ${clock(end(), tf(), tz())}`;
+              const then = () => { const at = whenLater(store(), r().task); return at && `, then ${at}`; };
               const [moving, setMoving] = createSignal(false);
               const about = () => <>
                 <div class="tl-meta">
@@ -711,11 +714,11 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               return (
               <li class="tl-row now" data-band={bandOf().get(row)} data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}<small>to {clock(end(), tf(), tz())}</small></time><i />
                 <div class="tl-now" role="group" aria-label={label()}>
-                  <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
+                  <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id, time_id: timeId(r().task) }), () => r().task.title)}>{r().task.title}</button>
                   <Show when={r().task.project_id ? store().project(r().task.project_id) : null}>{(p) => <span class="tl-project">{p().name}</span>}</Show>
-                  <span class="tl-ends" data-missed={missed() ? "" : undefined}>{missed() ? label() : `Until ${clock(end(), tf(), tz())}`}</span>
+                  <span class="tl-ends" data-wide={missed() || then() ? "" : undefined}>{missed() ? label() : `Until ${clock(end(), tf(), tz())}`}{then()}</span>
                   <WithReply store={props.store} task={props.hidden || props.at != null ? undefined : r().task} before={about()} typing={(on) => { typing = on; if (!on) setNow(Date.now()); }} after={<>
-                    <Button variant="ghost" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task.id, e.detail > 0)}>Done</Button>
+                    <Button variant="ghost" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task, e.detail > 0)}>{doneLabel(r().task, tz())}</Button>
                     <Show when={missed()}>{reschedule()}</Show>
                     <OverflowMenu actions={[{ label: "Start focus", run: () => void focus(r()) }, ...(missed() || tooLateForLater(now(), dayEnd()) ? [] : [{ label: "Later today", run: () => skip(r().task.id) }])].map((a) => ({ ...a, collapse: "full" }))} />
                   </>}>
@@ -723,7 +726,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                     {about()}
                     <div class="tl-actions">
                       <Button size="sm" onClick={() => focus(r())}>Start focus</Button>
-                      <Button variant="outline" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task.id, e.detail > 0)}>Done</Button>
+                      <Button variant="outline" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task, e.detail > 0)}>{doneLabel(r().task, tz())}</Button>
                       {/* Missed, "Later today" leads the Reschedule menu so the actions keep one row. */}
                       <Show when={missed()} fallback={
                         <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
@@ -745,6 +748,17 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
       </ol>
     </>
   );
+}
+
+const done = (store: Store, task: Task) => void timeEdits().then((m) => m.finishTime(store, task));
+
+// The first of a task's other times still ahead: "Sun 14:00", or "19:00" on
+// `today`.
+function whenLater(store: Store, task: Task) {
+  const at = laterTime(task)?.starts_at;
+  if (!at) return "";
+  const today = store.today!.date, day = dayAt(at, store.timezone);
+  return `${day === today ? "" : day < addDays(today, 7) ? fmtWeekday(localDay(day)) : fmtDay(day, today)} ${store.clock(at)}`.trim();
 }
 
 export const defaultMinutes = (s: Store) => Number(s.pref("default_task_minutes")) || 30;
@@ -793,12 +807,13 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: strin
         <li class="tl-row done" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button>
           <span class="sr-only">done</span>
+          <Show when={whenLater(store(), r().task)}>{(at) => <small>next {at()}</small>}</Show>
           <SourceLine store={props.store} source={r().task.source} open /></li>
       )}</Match>
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
         <li class="tl-row planned" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time>
-          <Show when={props.check} fallback={<i />}><CheckButton done={false} label={r().task.title} onCheck={() => void finishTask(props.store, r().task.id)} /></Show>
-          <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
+          <Show when={props.check} fallback={<i />}><CheckButton done={false} label={r().task.title} onCheck={() => done(props.store, r().task)} /></Show>
+          <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id, time_id: timeId(r().task) }), () => r().task.title)}>{r().task.title}</button>
           <small>{lengthAndBlockers(store(), r().task, r().minutes)}</small>
           <SourceLine store={props.store} source={r().task.source} open />
           <DraftNotice store={props.store} id={r().task.id} /></li>

@@ -404,7 +404,28 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Removes a task's scheduled time."
+          "description": "Removes a task's scheduled time. Of a task with several times, that is the next one, or the one that `time_id` names; the others stay. Without `time_id`, the next of them takes its place after 5 minutes."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/tasks/:id/times",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Gives a task another time: `starts_at`, and optionally `minutes` (1 to 1440) and `done`. Answers the task. Its `scheduled_at` and `duration_minutes` are always the next time, the earliest that is not done and has not ended. The rest are in `other_times` (`id`, `starts_at`, `ends_at`, `minutes`, `done`), left out while there are none. `time_id` is the id of the time in `scheduled_at`, left out while that is the task's own id. An optional `id` (a UUID the client picks) makes retries safe. At most 50 times, and one for a task that repeats."
+        },
+        {
+          "verbs": [
+            "PATCH",
+            "DELETE"
+          ],
+          "path": "/tasks/:id/times/:time_id",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Changes `starts_at`, `minutes` or `done` of one time, or removes it. `done` never completes the task, also on its last time: `POST /tasks/:id/complete` does. A `PATCH` of the task changes the next time, or the one that `time_id` in its body names."
         },
         {
           "verbs": [

@@ -853,6 +853,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20270130000000_add_service_jobs.sql"),
     ),
     (
+        "20270204000000",
+        include_str!("../migrations/20270204000000_add_other_times_to_tasks.sql"),
+    ),
+    (
         "20270205000000",
         include_str!("../migrations/20270205000000_create_event_reminder_choices.sql"),
     ),
