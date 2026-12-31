@@ -12,7 +12,7 @@ import { appShortcut, keysOf, withKeys } from "../shortcuts";
 import { NARROW } from "~/ui/responsive";
 import { arrowKeys } from "~/ui/arrow_keys";
 import { setBarFree, titleMenu } from "~/ui/bar_title";
-import { normalizeLayout, withoutText, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, fitted, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
+import { normalizeLayout, withoutText, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, keep, fitted, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, preloadWidgets, type View, type WidgetDef } from "./widgets";
 import { draggable, dragging, dropTarget, markAt, type DropHandlers, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
@@ -51,7 +51,6 @@ function stable(value: unknown): string {
 const SMALL = 100;
 const SAVE_DELAY = 400;
 const CLOSED_KEPT = 10;
-
 type Zone = Side | "center";
 
 // A drag that started inside a pane's body (a task from its list) splits
@@ -171,7 +170,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // A drag of a pane or a divider holds the layout: neither the save timer
   // nor a store change may swap it out from under the pointer.
   let resizing = false;
-  let disposed = false;
   // Before the first sync the layout is a placeholder and must not be saved
   // over the real one. After a workspace switch `me` still describes the old
   // workspace until the new one loads.
@@ -293,6 +291,20 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     setTick((n) => n + 1);
   }
 
+  // Undo for a change of the panes (pane_undo.ts): `before` it, and `record`
+  // after it. `quiet` has Ctrl+Z but no notice. A phone, with one pane at a
+  // time, has nothing to undo.
+  const before = () => ({ back: keep(layout.root), tabs: [...layout.tabs], tab: layout.tabs[layout.active] });
+  function record(text: string, was: ReturnType<typeof before>, quiet = false) {
+    if (!narrow()) void ready?.then(() => moves?.record(text, was, { quiet }));
+  }
+  function change(text: string, run: () => void, quiet?: boolean) {
+    const was = before();
+    run();
+    changed({ structure: true });
+    record(text, was, quiet);
+  }
+
   // What the active tab shows, for widgets that follow the open note.
   const view = (): View => {
     const [head, id] = route().split("/");
@@ -330,13 +342,16 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function loadMoves() {
     if (narrow() || panes().length < 2) return;
     ready ??= import("../pane_moves").then((m) => {
-      if (disposed) return;
+      // Closed meanwhile.
+      if (!ready) return;
       moves = m.paneMoves({
         tiles: box.parentElement!,
         room,
         dividers,
         resized: () => setResized((n) => n + 1),
         save,
+        before,
+        changed: (tab) => { changed({ structure: true }); if (tab) onTabChange(); },
         layout: () => layout,
         full,
         narrow,
@@ -401,9 +416,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       const widget = widgetOf(p);
       const route = routeFor(widget);
       if (!widget || !route) return;
-      removeWidget(layout, p.leaf, p.index);
-      openTabIn(layout, route, widget.kind === "tasks" && widget.filter ? { filter: widget.filter as Record<string, unknown> } : {});
-      changed({ structure: true });
+      change(`${widgetTitle(store, widget)} moved`, () => {
+        removeWidget(layout, p.leaf, p.index);
+        openTabIn(layout, route, widget.kind === "tasks" && widget.filter ? { filter: widget.filter as Record<string, unknown> } : {});
+      });
       onTabChange();
     }
   }
@@ -467,11 +483,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   }
   async function place(p: Payload, target: Target) {
     if (p.type === "kind") setTrayOpen(false);
+    const widget = widgetFor(p);
+    if (!widget) return;
+    let was = before(), moved = p.type === "widget" || p.type === "tab";
     if (p.type === "widget") {
       moveWidget(layout, p.leaf, p.index, target);
     } else {
-      const widget = widgetFor(p);
-      if (!widget) return;
       if (p.type === "task" && !p.task_id) return;
       if (p.type === "kind") {
         const needs = widgetByKind(p.kind)?.needs;
@@ -479,17 +496,20 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           const picked = await pickRecord(store, needs);
           if (!picked) return;
           Object.assign(widget, picked);
+          was = before();
         }
       }
       const tab = tabOpenAs(p, widget);
       if (tab >= 0) closeTabIn(layout, tab);
       const open = findWidget(layout, widget);
+      moved ||= !!open;
       if (open) moveWidget(layout, open.leaf, open.index, target);
       else if (target.leaf) addWidget(layout, target.leaf, widget, target.at);
       else dockWidget(layout, widget, target.node, target.side);
       if (tab >= 0) onTabChange();
     }
     changed({ structure: true });
+    record(`${widgetTitle(store, widget)} ${moved ? "moved" : "added"}`, was, !moved);
   }
   const mainNode = () => leaves(layout).find((n) => n.type === "main");
   // Where a widget added with a click goes: beside `from`, or else the
@@ -537,10 +557,15 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     queueMicrotask(() => el.querySelector<HTMLElement>('.main-leaf .tab[aria-selected="true"]')?.focus());
   }
   function closePane(leaf: LeafNode) {
-    closeLeaf(layout, leaf);
-    if (narrow()) showMain();
-    changed({ structure: true });
+    change(`${leaf.widgets.length > 1 ? "Pane" : widgetTitle(store, leaf.widgets[0])} closed`, () => {
+      closeLeaf(layout, leaf);
+      if (narrow()) showMain();
+    });
     focusMain();
+  }
+  // Closes one widget, and with the last one its pane.
+  function closeWidget(leaf: LeafNode, i: number) {
+    change(`${widgetTitle(store, leaf.widgets[i])} closed`, () => { removeWidget(layout, leaf, i); });
   }
   // The widget pane in use, or null for the main view.
   function activePane(): LeafNode | null {
@@ -553,8 +578,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const node = activePane();
     if (!node) return closeTab(layout.active);
     if (node.widgets.length <= 1) return closePane(node);
-    removeWidget(layout, node, node.active);
-    changed({ structure: true });
+    closeWidget(node, node.active);
   }
   function reopenTab() {
     const tab = closed.pop();
@@ -757,9 +781,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const title = () => (shownLeaf() ? entries().find((e) => e.key === current())?.label || "" : mainName());
     const remove = (leaf: LeafNode) => {
       const last = leaf.widgets.length === 1;
-      removeWidget(layout, leaf, leaf.active);
+      closeWidget(leaf, leaf.active);
       if (last) showMain();
-      changed({ structure: true });
     };
     return (
       <Show when={narrow()}>
@@ -785,7 +808,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // A node's body as a drop target: a drop splits it on the edge nearest
   // the pointer, and an overlay previews the half the new leaf would take.
   // Adding a tab is the header's job.
-  function dropBody(node: LayoutNode, body: HTMLElement) {
+  function dropBody(nodeOf: () => LayoutNode, body: HTMLElement) {
     const overlay = body.querySelector<HTMLElement>(":scope > .drop-overlay")!;
     let zone: Side | null = null;
     onCleanup(dropTarget(body, {
@@ -793,12 +816,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       over: (p, e) => {
         const rect = body.getBoundingClientRect();
         zone = zoneAt(rect, e.clientX, e.clientY);
-        if (!accepts(node, zone, p) || (fromInside(body) && !nearEdge(rect, e, zone))) { zone = null; overlay.hidden = true; return; }
+        if (!accepts(nodeOf(), zone, p) || (fromInside(body) && !nearEdge(rect, e, zone))) { zone = null; overlay.hidden = true; return; }
         overlay.hidden = false;
         overlay.className = `drop-overlay ${zone}${Math.min(rect.width, rect.height) < SMALL ? " line" : ""}`;
       },
       leave: () => { zone = null; overlay.hidden = true; },
-      drop: (p) => { if (zone) drop(node, zone, p); },
+      drop: (p) => { if (zone) drop(nodeOf(), zone, p); },
       // The keyboard's places: near each edge the drop may split.
       spots: (p) => {
         const r = body.getBoundingClientRect();
@@ -807,7 +830,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           ["left", 0.1, 0.5, `Left of ${name}`], ["right", 0.9, 0.5, `Right of ${name}`],
           ["top", 0.5, 0.1, `Above ${name}`], ["bottom", 0.5, 0.9, `Below ${name}`]
         ];
-        return at.filter(([side]) => accepts(node, side, p)).map(([, x, y, label]) => ({ x: r.left + r.width * x, y: r.top + r.height * y, label, el: body }));
+        return at.filter(([side]) => accepts(nodeOf(), side, p)).map(([, x, y, label]) => ({ x: r.left + r.width * x, y: r.top + r.height * y, label, el: body }));
       }
     }));
   }
@@ -840,7 +863,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       const [share, gaps0] = row ? r.w : r.h;
       let at = row ? r.x : r.y;
       const starts: Length[] = [];
-      const length = row ? share * width + gaps0 * gap : share * height + gaps0 * gap;
+      const length = share * (row ? width : height) + gaps0 * gap;
       const sizes = length > 0 ? fitted(node, length - gap * (n - 1), gap) : node.sizes.map((s) => s / total);
       node.children.forEach((child, i) => {
         const part = sizes[i];
@@ -854,17 +877,15 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     lay(layout.root, { x: [0, 0], y: [0, 0], w: [1, 0], h: [1, 0] });
     return { rects, gaps };
   };
-  let drawnDividers: Divider[] = [];
   const dividers = () => {
     structure();
     const out: Divider[] = [];
     const walk = (node: LayoutNode) => {
       if (node.type !== "split") return;
-      // The same object for the same divider, so one with the focus stays.
-      node.children.forEach((child, i) => { if (i) out.push(drawnDividers.find((d) => d.split === node && d.a === i - 1) ?? { split: node, a: i - 1 }); walk(child); });
+      node.children.forEach((child, i) => { if (i) out.push({ split: node, a: i - 1 }); walk(child); });
     };
     walk(layout.root);
-    return (drawnDividers = out);
+    return out;
   };
   // The panes in the order they first appeared: a new pane is appended and a
   // gone one removed, so rendering never takes an element that stays out of
@@ -944,7 +965,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         onFocusIn={() => { lastPane = node; }} onPointerDown={() => { lastPane = node; }}
         role="region" aria-label={(tick(), s(), tabName(layout.tabs[layout.active]))}>
         <Tabs node={node} />
-        <div class="leaf-body" ref={(body) => { dropBody(node, body); onCleanup(observeTile(body)); }}><div class="drop-overlay" hidden />{main}</div>
+        <div class="leaf-body" ref={(body) => { dropBody(() => node, body); onCleanup(observeTile(body)); }}><div class="drop-overlay" hidden />{main}</div>
       </div>
     );
   }
@@ -968,7 +989,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         }}>
           <div class="wtabs" role="tablist">
             <For each={widgets()}>{(w, index) => {
-              const remove = () => { removeWidget(layout, leaf, index()); changed({ structure: true }); };
+              const remove = () => closeWidget(leaf, index());
               return (
                 <ExtensionMenu extensionId={extensionOf(w.kind === SCREEN_WIDGET.kind ? w.route : w.kind)} go={nav.go}>
                 <div class="wtab-item" role="presentation">
@@ -1000,7 +1021,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             <IconButton class="leaf-close" label="Close pane" onClick={() => closePane(leaf)}><X size={16} /></IconButton>
           </LeafActions>
         </header>
-        <div class="leaf-body" ref={(body) => { dropBody(leaf, body); onCleanup(observeTile(body, setSize)); }}>
+        <div class="leaf-body" ref={(body) => { dropBody(() => leaf, body); onCleanup(observeTile(body, setSize)); }}>
           {/* Part of the JSX: Solid replaces the body's first child when the
               widget changes, so a node appended by hand would be swapped out
               in place of the old widget. */}
@@ -1015,8 +1036,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               <Show when={extensionOf(w.kind)} fallback={<WidgetBody><WidgetEmpty text="Unknown widget" /></WidgetBody>}>{(id) =>
                 <MissingWidget store={store} extensionId={id()} go={nav.go} close={() => {
                   if (leaf.widgets.length === 1) return closePane(leaf);
-                  removeWidget(layout, leaf, leaf.widgets.indexOf(w));
-                  changed({ structure: true });
+                  closeWidget(leaf, leaf.widgets.indexOf(w));
                 }} />}</Show>
             }>{(c) =>
               <ErrorBoundary fallback={(error, reset) => {
@@ -1043,9 +1063,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       tabs[(tabs.indexOf(e.currentTarget as HTMLElement) + step + tabs.length) % tabs.length]?.focus();
       return;
     }
-    const widget = moveWidget(layout, leaf, index, { node: layout.root, side });
-    changed({ structure: true });
-    if (widget) tabEls.get(widget)?.focus();
+    const widget = leaf.widgets[index];
+    change(`${widgetTitle(store, widget)} moved`, () => { moveWidget(layout, leaf, index, { node: layout.root, side }); });
+    tabEls.get(widget)?.focus();
   }
 
   function share(split: SplitNode, a: number) {
@@ -1123,8 +1143,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       if (at < 0) {
         if (!config) return this.addWidget(kind);
         const { node, side } = beside(mainNode());
-        dockWidget(layout, { kind, ...config }, node, side);
-        changed({ structure: true });
+        const widget = { kind, ...config };
+        change(`${widgetTitle(store, widget)} added`, () => { dockWidget(layout, widget, node, side); }, true);
         at = find();
       }
       const leaf = leaves(layout)[at] as LeafNode;
@@ -1227,8 +1247,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         keepScreen(fromServer);
         // Both sides normalized: the saved copy has its split sizes rescaled,
         // and that float difference alone must not rebuild every pane.
-        if (stable(normalizeLayout(fromServer)) !== stable(normalizeLayout(layout))) {
-          layout = fromServer;
+        const theirs = normalizeLayout(fromServer), ours = normalizeLayout(layout);
+        if (stable(theirs) !== stable(ours)) {
+          // With only tabs changed the panes stay as they are.
+          if (stable(theirs.root) === stable(ours.root)) Object.assign(layout, { tabs: fromServer.tabs, active: fromServer.active });
+          else layout = fromServer;
           setStructure((n) => n + 1);
         }
       }
@@ -1272,7 +1295,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       return false;
     },
     dispose() {
-      disposed = true;
+      ready = undefined;
       moves?.dispose();
       clearTimeout(saveTimer);
       document.removeEventListener("click", onDocumentClick);

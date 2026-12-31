@@ -130,7 +130,7 @@ Widgets that follow what is open: a table of contents, links and tags widget sho
 
 **Other devices and members.** The arrangement follows the user across devices.
 
-**History and undo.** No undo. A removed widget is added again from the tray.
+**History and undo.** Moving, closing and resizing a pane shows a notice with "Undo": "Calendar moved", "Calendar closed" ("Pane closed" for one with several tabs), "Panes resized". Ctrl/Cmd+Z undoes these and the adding of a pane, which shows no notice, and Ctrl/Cmd+Shift+Z does them again, on every screen ([actions and input](../foundations/actions-and-input.md)). It takes a change of the panes only as the newest change, with the focus outside text, and only while nothing was typed, pasted or cut after it; the notice's own button has no such limit. Resizes with the arrow keys within 2 seconds of each other are one change. Undo puts back the panes, and a tab of the main view that the change opened or closed; other tabs stay as they are. Once a layout from another device has replaced the panes, the earlier changes can no longer be undone. A closed pane's widget comes back with the words typed in its fields. A narrow window has no undo of the panes.
 
 **Containers.** Each workspace has its own panes.
 
