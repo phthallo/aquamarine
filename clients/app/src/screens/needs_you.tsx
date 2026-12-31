@@ -475,7 +475,19 @@ function Waiting(props: NeedsProps) {
   const watchSize = (el: Element) => { if (!watched.has(el)) { watched.add(el); sizes?.observe(el); } };
   const fit = () => {
     place();
+    keepFoot();
     placesMoved();
+  };
+  // In a narrow page the open card's buttons stay in view over its text, above
+  // the box, unless they would take more than half of the height.
+  const keepFoot = () => {
+    const foot = compact() ? null : pane?.querySelector<HTMLElement>(".uc-foot, .needs-actions, .reply-foot");
+    if (!foot) return;
+    watchSize(foot);
+    const under = tray()?.offsetHeight ?? 0, height = (list.closest(".main, .widget-body")?.clientHeight ?? 0) - under;
+    pane!.toggleAttribute("data-foot", foot.offsetHeight <= height / 2);
+    pane!.style.setProperty("--foot-under", `${under}px`);
+    pane!.style.setProperty("--foot", `${under + foot.offsetHeight}px`);
   };
   const place = () => {
     const columns = list.closest<HTMLElement>(".today-timeline");

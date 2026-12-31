@@ -54,6 +54,10 @@
   .today-timeline:not([data-low]) .needs:not([data-compact]) > * { min-height: 0; overflow: hidden auto; }
 }
 @container not (min-width: 720px) {
+  /* The same height in both cases, as keepFoot in needs_you.tsx goes by it. */
+  .needs-open :is(.uc-foot, .needs-actions, .reply-foot) { margin-block: -8px; padding-block: 8px; }
+  .needs-open[data-foot] :is(.uc-foot, .needs-actions, .reply-foot) { position: sticky; bottom: var(--foot-under); z-index: 1; background: var(--pane-bg, var(--bg)); }
+  .needs-open[data-foot] .needs-box :is(a, button, input, textarea) { scroll-margin-bottom: var(--foot); }
   .needs-rows > li + li { border-top: 1px solid var(--line); }
   .needs-row { padding-inline: 4px; border-radius: 0; }
 }
