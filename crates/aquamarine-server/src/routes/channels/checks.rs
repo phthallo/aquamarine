@@ -1187,7 +1187,9 @@ async fn settle(
             && own::fit(&mut tx, account, agent).await?.is_none()
         {
             let name = &brief.to_client;
-            return Err(refused(format!("{name} isn't on Auto, so it can't go on.")));
+            return Err(refused(format!(
+                "{name} was deleted or isn't on Auto, so it can't go on."
+            )));
         }
         let channel = open(&mut tx, account, &key(task.f.project_id), true).await?;
         draft.thread = Some(task.id);
