@@ -11,7 +11,7 @@ import type { SavedView, ViewField, ViewSource } from "./types";
 // What the assistant is told so that it can make or change a saved view: the
 // sources with their fields, and the settings of the view asked about. The
 // server checks what it proposes against the same list (saved_views.rs). No
-// record, and no name of a project, folder or tag, is in it.
+// record is in it, and of a project, folder or tag no name but the view's tag.
 
 // The fields of at most this many sources go to the model.
 const TOLD = 6;
