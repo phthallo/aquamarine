@@ -96,7 +96,7 @@ pub(crate) async fn keep(
     sqlx::query(&format!(
         "INSERT INTO deleted_items (id, account_id, record_type, record_ids, extension_id, data, \
          deleted_at) SELECT id, account_id, $2, $3, extension_id, $4, $5 FROM {table} WHERE id = $1 \
-         ON CONFLICT (id) DO UPDATE SET record_ids = excluded.record_ids, \
+         ON CONFLICT (account_id, id) DO UPDATE SET record_ids = excluded.record_ids, \
          extension_id = excluded.extension_id, data = excluded.data, \
          deleted_at = excluded.deleted_at"
     ))
@@ -215,15 +215,18 @@ fn clear_gone(rows: &mut [Value], field: &str, there: &HashSet<Uuid>) {
 }
 
 /// Inserts `rows` into `table` and answers the ids of those that weren't there.
-/// A column that the table got since has its default.
+/// A column that the table got since has its default. Refused when another
+/// workspace has one of the ids by now, so that nothing kept is lost.
 async fn insert(
     conn: &mut PgConnection,
+    account: Uuid,
     table: &'static str,
     rows: Vec<Value>,
-) -> Result<Vec<Uuid>, sqlx::Error> {
+) -> Result<Vec<Uuid>, ApiError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    let sent = ids(&rows, "id");
     let rows = Value::Array(rows);
     let columns: String = sqlx::query_scalar(
         "SELECT string_agg(quote_ident(attname), ', ') FROM pg_attribute \
@@ -234,13 +237,29 @@ async fn insert(
     .bind(&rows)
     .fetch_one(&mut *conn)
     .await?;
-    sqlx::query_scalar(&format!(
+    let made: Vec<Uuid> = sqlx::query_scalar(&format!(
         "INSERT INTO {table} ({columns}) SELECT {columns} \
          FROM jsonb_populate_recordset(NULL::{table}, $1) ON CONFLICT DO NOTHING RETURNING id"
     ))
     .bind(&rows)
     .fetch_all(&mut *conn)
-    .await
+    .await?;
+    if made.len() < sent.len() {
+        let taken: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ANY($1) AND account_id <> $2)"
+        ))
+        .bind(&sent)
+        .bind(account)
+        .fetch_one(&mut *conn)
+        .await?;
+        if taken {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "a record with that id already exists",
+            ));
+        }
+    }
+    Ok(made)
 }
 
 /// Keeps the mark of a service's text that a row had from the series or the
@@ -318,7 +337,7 @@ async fn restore_tasks(
             blockers.retain(|id| uuid(id).is_some_and(|id| there.contains(&id)));
         }
     }
-    let made = insert(conn, "tasks", tasks).await?;
+    let made = insert(conn, account, "tasks", tasks).await?;
     settle(conn, "tasks", &made).await?;
     for task in &made {
         changes.created(TASK, *task);
@@ -398,7 +417,7 @@ async fn restore_events(
             event["original_date"] = Value::Null;
         }
     }
-    let made = insert(conn, "calendar_events", events).await?;
+    let made = insert(conn, account, "calendar_events", events).await?;
     settle(conn, "calendar_events", &made).await?;
     for event in made {
         changes.created(EVENT, event);
@@ -416,7 +435,7 @@ async fn restore_attached(
     let tags = "SELECT id FROM tags WHERE account_id = $1 AND id = ANY($2)";
     let tags = found(conn, account, tags, ids(&taggings, "tag_id")).await?;
     taggings.retain(|g| uuid(&g["tag_id"]).is_some_and(|tag| tags.contains(&tag)));
-    insert(conn, "taggings", taggings).await?;
+    insert(conn, account, "taggings", taggings).await?;
     let mut ink = rows(kept, "ink");
     let people = format!("{ASSIGNABLE} AND u.id = ANY($2)");
     let people = found(conn, account, &people, ids(&ink, "user_id")).await?;
@@ -424,7 +443,7 @@ async fn restore_attached(
     let (tasks, events): (Vec<Value>, Vec<Value>) =
         ink.into_iter().partition(|i| i["target_kind"] == "task");
     for (record_type, ink) in [("TaskInk", tasks), ("EventInk", events)] {
-        for id in insert(conn, "ink", ink).await? {
+        for id in insert(conn, account, "ink", ink).await? {
             changes.created(record_type, id);
         }
     }
@@ -530,7 +549,8 @@ pub(crate) async fn forget_collection(
         {
             taggings.retain(|g| g["taggable_type"] != EVENT);
         }
-        sqlx::query("UPDATE deleted_items SET data = $2 WHERE id = $1")
+        sqlx::query("UPDATE deleted_items SET data = $3 WHERE account_id = $1 AND id = $2")
+            .bind(account)
             .bind(id)
             .bind(encryption::encrypt(&kept.to_string())?)
             .execute(&mut *conn)

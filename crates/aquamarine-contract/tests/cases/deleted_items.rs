@@ -14,6 +14,7 @@ pub const CASES: &[Case] = &[
     case("deleted/only-who-can-delete-restores", rights),
     case("deleted/what-is-gone-is-left-out", gone_meanwhile),
     case("deleted/comes-back-once", once),
+    case("deleted/kept-while-its-id-is-taken", id_taken),
     case("deleted/encryption-drops-what-was-kept", encrypted),
     case("deleted/erased-after-30-days", erased),
 ];
@@ -302,6 +303,29 @@ fn once(env: &Env) -> Outcome {
     ws.delete(&format!("/tasks/{id}"))?.status(204)?;
     ws.create("/tasks", json!({ "title": "Move", "made_from": [id] }))?;
     restore(&ws, "tasks", &id)?.status(204)
+}
+
+/// Another workspace's new record can have the id by then.
+fn id_taken(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let id = ws.create("/tasks", json!({ "title": "Call" }))?;
+    ws.delete(&format!("/tasks/{id}"))?.status(204)?;
+    other.create("/tasks", json!({ "id": id, "title": "Theirs" }))?;
+    restore(&ws, "tasks", &id)?.status(409)?;
+    if kept(&ws)? != 1 {
+        return Err("no longer kept".into());
+    }
+    other.delete(&format!("/tasks/{id}"))?.status(204)?;
+    restore(&ws, "tasks", &id)?.status(204)?;
+    ws.get(&format!("/tasks/{id}"))?
+        .same("/title", json!("Call"))?;
+    // Each has what it deleted itself.
+    ws.delete(&format!("/tasks/{id}"))?.status(204)?;
+    restore(&other, "tasks", &id)?.status(204)?;
+    other
+        .get(&format!("/tasks/{id}"))?
+        .same("/title", json!("Theirs"))
 }
 
 fn encrypted(env: &Env) -> Outcome {
