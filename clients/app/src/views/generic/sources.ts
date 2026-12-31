@@ -6,6 +6,7 @@ import { useStore } from "../../solid";
 import { attempt, errorText, finishTask, saveWithUndo, skipTask, undoNote } from "../../notify";
 import { isClosed } from "../../task_status";
 import { ARRIVING_MS, hostFor } from "../../extensions/hosts";
+import { isOwn } from "../../extensions/kept_views";
 import { openEvent, openRecord } from "../../screens/open_reference";
 import { filterClock, filterTasks, ownedTasks, tagNames } from "../task_filters";
 import { taskDay } from "../task_day";
@@ -14,7 +15,7 @@ import { isoDate, noteTitle } from "../../format";
 import { fieldsOf } from "./model.js";
 import { filterItems } from "./view_items";
 import { OWN_FIELDS } from "./fields";
-import type { SavedView, ViewField, ViewItem, ViewSource } from "./types";
+import type { Part, SavedView, ViewField, ViewItem, ViewSource } from "./types";
 
 // What a view draws from: the source's fields, its items as the view reads
 // them, how to open one, and, for fields a drag between board columns may
@@ -27,7 +28,7 @@ export interface Source {
   tags: Accessor<string[]>;
   loading: Accessor<boolean>;
   failed?: { error: Accessor<string>; retry: () => void };
-  // Null when the extension that owns the collection isn't running.
+  // What to do or what happened, when the collection isn't here.
   missing: Accessor<string | null>;
   open(item: ViewItem): void;
   // Field ids a board may move items between.
@@ -43,7 +44,31 @@ export function sourceName(store: Store, source: ViewSource) {
   if (source.kind === "notes") return "Notes";
   if (source.kind === "events") return "Events";
   const found = hostFor(store)?.collections().find((c) => c.extensionId === source.extension && c.collection === source.collection);
+  if (isOwn(source.extension)) return found?.extensionName ?? "Collection";
   return found ? `${found.extensionName}: ${humanize(found.collection)}` : humanize(source.collection);
+}
+
+const goneText = (store: Store, extensionId: string, name: string) =>
+  (isOwn(extensionId) && hostFor(store)?.ownMissing()) || `Turn on the extension that keeps ${name} to see this view.`;
+
+// `view` by the fields its collection has now: a field whose type changed is
+// a new one in its place, and a filter by the old one, or by one that was
+// removed, would leave nothing. The saved view stays as it is, so it is right
+// again once the field is back.
+export function followed(store: Store, view: SavedView): SavedView {
+  const { source } = view;
+  if (source.kind !== "records" || !isOwn(source.extension)) return view;
+  const moved = hostFor(store)?.collections().find((c) => c.extensionId === source.extension)?.moved;
+  if (!moved || !Object.keys(moved).length) return view;
+  const now = (id: string) => (Object.hasOwn(moved, id) ? moved[id] ?? id : id);
+  const part = (p: Part): Part => (p.part === "row" ? { ...p, parts: p.parts.map(part) } : p.part === "title" ? p : { ...p, field: now(p.field) });
+  const out = { ...view };
+  for (const key of ["group", "date", "end", "image", "subtitle", "measure"] as const) if (out[key]) out[key] = now(out[key]);
+  if (out.columns) out.columns = out.columns.map(now);
+  if (out.sort) out.sort = { ...out.sort, field: now(out.sort.field) };
+  if (out.layout) out.layout = { ...out.layout, parts: out.layout.parts.map(part) };
+  if (out.filter) out.filter = Object.fromEntries(Object.entries(out.filter).filter(([id]) => !Object.hasOwn(moved, id)));
+  return out;
 }
 
 export function humanize(key: string) {
@@ -238,7 +263,7 @@ function recordSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor
     tags: () => tagsOf(all()),
     loading: () => rows.loading || starting(),
     failed: { error, retry: () => void refetch() },
-    missing: () => (entry() || starting() ? null : sourceName(store, { kind: "records", extension: extensionId, collection })),
+    missing: () => (entry() || starting() ? null : goneText(store, extensionId, sourceName(store, { kind: "records", extension: extensionId, collection }))),
     open: (item) => openRecord(store, nav, extensionId, item.id),
     get movable() { return new Set(fields().filter((f) => f.type === "choice" || f.type === "boolean").map((f) => f.id)); },
     move(item, field, key) {

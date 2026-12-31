@@ -84,7 +84,7 @@ export function RecordView(props: RecordViewProps) {
     }
   };
   return (
-    <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={`Turn on the extension that keeps ${props.source.missing()} to see this view.`} />}>
+    <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={props.source.missing()!} />}>
       <Show when={props.source.failed?.error()}>{(error) => <LoadState error={error()} retry={props.source.failed!.retry} />}</Show>
       <Show when={items().length || props.source.loading() || props.source.failed?.error() || ["calendar", "timeline"].includes(props.view.kind) || daysOfEvents(props.view)} fallback={<EmptyState size="line" title={props.filtered ? "Nothing matches these filters" : `No ${props.source.name.toLowerCase()}`} />}>
         <div class="view gview" data-kind={props.view.kind} data-size={props.size}>{body()}</div>

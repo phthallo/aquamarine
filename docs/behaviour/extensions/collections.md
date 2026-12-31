@@ -86,6 +86,17 @@ What was asked for is kept in memory only, for the workspace that is open: it is
 | Narrow window | The search field has a row of its own over the filters, which wrap onto more lines. | Same. |
 | E-ink display | Rows and tabs are at least 48 px high. The loading mark stands still. | Same. |
 
+## Collections made without an extension
+
+A member or an agent can also make a collection with no extension behind it (`own-…`, [server routes](../../server-routes.md)). There is no screen that makes one yet. It belongs to the workspace, so nobody installs it or turns it on. It is in this menu after the extensions' collections, on All, in the sidebar, in the picker for links, as a source of saved views and widgets, and under Settings, Encryption; never under Settings, Extensions or in the gallery, and its "⋯" menu has no "Extension settings".
+
+- **Its own page** has the heading and the tabs, and the list under "All" is still empty. Its records show in saved views and on All, and it has no "New" yet.
+- **Its name or fields change** on another device or through an agent: the app reads the collections again as soon as the change arrives. A field whose type changed is a new field in the same place. A removed field isn't shown, searched or grouped by. This device's copy of the records is dropped with a change of the fields and read again, so for a moment a field can be empty, never wrong.
+- **An edit made offline** that names a field whose type changed meanwhile goes into the field as it is now, if the value fits. One that names a removed field is kept unseen with it.
+- **It is deleted** while its page is open: All opens in its place. A link, a tab or a saved view of it says "This collection was deleted.", and works again once it is put back. An edit still waiting to be sent is refused, and the app says so.
+- **Offline** the collections this device last heard of are there with their records. Signing out or leaving the workspace removes them from the device.
+- **An older server** without such collections is asked once after each start.
+
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |

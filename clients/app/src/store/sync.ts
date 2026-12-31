@@ -231,6 +231,7 @@ export abstract class StoreSync extends StoreSession {
       if (me.cursor > this._cursor || this.tagsBehind) this.recordsChanged();
       if (me.cursor > this._cursor) {
         inkChanged(null);
+        this.collectionsVersion++;
         // On a first fetch the screens ask for Needs you themselves.
         if (this._cursor) void this.needsSince(this._cursor, generation);
       }
@@ -499,6 +500,10 @@ export abstract class StoreSync extends StoreSession {
     if (type === "Task" || type === "CalendarEvent") this.calendarVersion++;
     if (type === "ExtensionRecord") {
       this.recordsChanged();
+      return false;
+    }
+    if (type === "Collection") {
+      this.collectionsVersion++;
       return false;
     }
     if (type === "LeftOffItem") {
