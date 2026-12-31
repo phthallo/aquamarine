@@ -279,7 +279,7 @@ fn proposes(body: &str) -> Option<String> {
     })
 }
 
-const DONE: &str = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"All done."}}]}"#;
+pub(super) const DONE: &str = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"All done."}}]}"#;
 
 fn turn(calls: Value) -> String {
     json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls",
@@ -287,7 +287,7 @@ fn turn(calls: Value) -> String {
     .to_string()
 }
 
-fn call(id: &str, name: &str, arguments: Value) -> String {
+pub(super) fn call(id: &str, name: &str, arguments: Value) -> String {
     turn(json!([{ "id": id, "type": "function",
         "function": { "name": name, "arguments": arguments.to_string() } }]))
 }

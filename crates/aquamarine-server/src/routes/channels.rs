@@ -375,7 +375,7 @@ impl Message {
         if self.answers.is_some() {
             // An orchestrator can answer too, signed in for the same member.
             let member = self.author_kind == "member";
-            message["by_your_member"] = json!(member && self.author_id == Some(who.user));
+            message["by_your_member"] = json!(member && self.author_id == Some(who.member));
         }
         message
     }

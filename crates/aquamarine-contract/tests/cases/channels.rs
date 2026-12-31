@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::agent_access::call;
 use super::agents::{add_agent, agent_workflow};
 use super::ai::workflows_job;
-use super::interrupted_runs::Holding;
+use super::interrupted_runs::{self, Holding};
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -74,6 +74,10 @@ pub const CASES: &[Case] = &[
     case("channels/an-own-agent-leads-for-its-owner", own_leads),
     case("channels/an-own-agent-starts-once", own_starts_once),
     case("channels/an-own-agent-leaves-its-task", own_leaves),
+    case(
+        "channels/an-own-agent-knows-its-owners-answer",
+        own_answered,
+    ),
     case("channels/an-own-agent-waits-at-a-limit", own_waits),
 ];
 
@@ -2531,6 +2535,58 @@ fn own_waits(env: &Env) -> Outcome {
         if !run["prompt"].as_str().unwrap_or_default().contains(text) {
             return Err(format!("the run's prompt: {}", run["prompt"]));
         }
+    }
+    Ok(())
+}
+
+/// The answer to its question starts an own agent, which is told whether its owner or
+/// another member wrote it.
+fn own_answered(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = project(&ws)?;
+    let channel = garden.clone();
+    let model = Holding::new(move |body| {
+        let ask = json!({ "action": "ask", "channel": channel, "question": "Cut it?",
+            "reason": "It is old", "choices": ["Yes", "No"] });
+        Some(
+            match body.contains("cut the tree") && !body.contains("call_ask") {
+                true => interrupted_runs::call("call_ask", "channel_ask", ask),
+                false => interrupted_runs::DONE.into(),
+            },
+        )
+    })?;
+    let (agent, workflow) = scout(&ws, model.port)?;
+    choose_own(&ws, &garden, &agent)?.ok()?;
+    let (_, lee, _, theirs) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let account = ws.account();
+    let path = format!("/channels/{garden}/messages");
+    let mut count = 0;
+    for (token, owner) in [(&ws.token, true), (&theirs, false)] {
+        ws.create(&path, json!({ "text": "@Scout cut the tree" }))?;
+        count += 1;
+        let run = minute(&ws, workflow, count)?;
+        super::ai::finished(&ws, run["id"].as_str().unwrap_or_default())?;
+        let asked: Uuid = env.scalar(
+            sqlx::query_scalar(
+                "SELECT message_id FROM channel_questions WHERE account_id = $1 AND answer_id IS NULL",
+            )
+            .bind(ws.account_id),
+        )?;
+        let yes = json!({ "choice": 0, "version": 1, "request_id": "a" });
+        let body = aquamarine_contract::Body::Json(&yes);
+        let answer = format!("/channels/questions/{asked}/answer");
+        env.call("POST", &answer, Some(token), Some(&account), body)?
+            .ok()?;
+        over(&ws, workflow)?;
+        count += 1;
+        let run = minute(&ws, workflow, count)?;
+        let prompt = run["prompt"].as_str().unwrap_or_default();
+        if !prompt.contains(&format!("\"by_your_member\":{owner}")) {
+            return Err(format!("the run's prompt: {prompt}"));
+        }
+        super::ai::finished(&ws, run["id"].as_str().unwrap_or_default())?;
+        over(&ws, workflow)?;
     }
     Ok(())
 }
