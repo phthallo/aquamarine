@@ -7294,12 +7294,17 @@ async fn store_relied(conn: &mut PgConnection, run: &Run, tools: &Toolbox) -> sq
         return Ok(());
     }
     let read = tools.relied().to_context(device && tools.quotes());
-    // A device's request can end after its run, which has let go of the list.
+    // A device's request can end after its run, which has let go of the list,
+    // or after a collection was encrypted, which took the text only
+    // (`blocks::forget_collection`).
     sqlx::query(
-        "UPDATE ai_runs SET context = context || $2::jsonb WHERE id = $1 AND status = 'running'",
+        "UPDATE ai_runs SET context = context || CASE WHEN context ? $3 AND NOT context ? $4 \
+         THEN $2::jsonb - $4 ELSE $2::jsonb END WHERE id = $1 AND status = 'running'",
     )
     .bind(run.id)
     .bind(read)
+    .bind(relied::KEY)
+    .bind(relied::TEXT_KEY)
     .execute(&mut *conn)
     .await?;
     Ok(())

@@ -475,6 +475,40 @@ fn device_run_forgets(env: &Env) -> Outcome {
         }
     }
 
+    // A device that never asks for its run again.
+    let run = start()?;
+    env.exec(
+        sqlx::query(
+            "UPDATE ai_runs SET updated_at = updated_at - interval '1 hour' WHERE id::text = $1",
+        )
+        .bind(run.clone()),
+    )?;
+    env.exec(sqlx::query(
+        "INSERT INTO queue_jobs (kind, run_at, max_attempts, created_at) VALUES \
+         ('WorkflowsDueJob', now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC')",
+    ))?;
+    let by = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !kept(&run)?.is_null() {
+        if std::time::Instant::now() > by {
+            left.push("a lost device");
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    // Encrypting a collection takes the text of a run that is going, and a
+    // request that was going then doesn't write it back.
+    let run = start()?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET context = context - 'records_text' WHERE id::text = $1")
+            .bind(run.clone()),
+    )?;
+    call(&run, "tasks_list", json!({}))?.same("/results/0/is_error", json!(false))?;
+    if kept(&run)?.to_string().contains("Water beds") {
+        left.push("encryption");
+    }
+    finish(&run)?;
+
     // A request that waits for another change of its run until the run ended.
     let run = start()?;
     let plan = |title: &str| {

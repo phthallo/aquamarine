@@ -5504,8 +5504,9 @@ async fn begin(
     }
 }
 
-/// The `WORKFLOWS_DUE` job, once a minute: fails the workflow runs left
-/// running too long, which nothing else would end because nobody polls them,
+/// The `WORKFLOWS_DUE` job, once a minute: fails the workflow runs, and the
+/// runs of lost devices, left running too long, which nothing else would end
+/// because nobody polls them,
 /// and counts those whose retry was lost. Then it starts each enabled
 /// workflow one of whose time starts has come, and each one with a change
 /// start that has new changes to read. A workflow that missed several starts
@@ -5515,7 +5516,7 @@ pub(crate) async fn run_due(pool: &PgPool, args: &Value) -> Result<(), Failure> 
         tracing::error!(%error, "the tasks that lost devices left could not be made");
     }
     let mut tx = pool.begin().await?;
-    runs::fail_stale(&mut tx, runs::Stale::Workflows).await?;
+    runs::fail_stale(&mut tx, runs::Stale::Unwatched).await?;
     savepoint(&mut tx).await?;
     let done = actions::forget_expired_undo(&mut tx).await;
     settle(

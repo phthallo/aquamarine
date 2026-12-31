@@ -494,8 +494,9 @@ pub(crate) enum Stale {
     Run(Uuid),
     /// Every run of this workflow.
     Workflow(Uuid),
-    /// Every run of every workflow.
-    Workflows,
+    /// Every run of every workflow, and every run whose device may be gone
+    /// while its row holds the text it read (`relied::TEXT_KEY`).
+    Unwatched,
 }
 
 /// Fails the runs left `running` for longer than a run's job may take, and
@@ -512,7 +513,10 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
     let (scope, id) = match which {
         Stale::Run(id) => ("id = $5", Some(id)),
         Stale::Workflow(id) => ("workflow_id = $5", Some(id)),
-        Stale::Workflows => ("workflow_id IS NOT NULL", None),
+        Stale::Unwatched => (
+            "(workflow_id IS NOT NULL OR context ? 'records_text')",
+            None,
+        ),
     };
     let now = time::now();
     let job_limit = TimeDelta::from_std(crate::jobs::timeout(crate::jobs::AI_RUN))

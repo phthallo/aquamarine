@@ -1219,12 +1219,12 @@ impl Toolbox {
     }
 
     pub(super) fn quotes(&self) -> bool {
-        self.quotes
+        self.quotes && !self.has_read()
     }
 
     /// What the answer keeps of the quote `asked` from the record `id`.
     pub(super) fn quote(&self, id: &Uuid, asked: &str) -> Option<String> {
-        self.quotes.then(|| self.relied().quote(id, asked))?
+        self.quotes().then(|| self.relied().quote(id, asked))?
     }
 
     /// The system prompt's list of the extensions the member turned on that
