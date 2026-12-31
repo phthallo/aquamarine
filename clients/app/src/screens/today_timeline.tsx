@@ -14,7 +14,7 @@ import { marks } from "./ai_marks";
 import { Decide, TimePassed } from "../ui/proposal-row";
 import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, isoDate, localDay } from "../format";
 import { addDays } from "../calendar";
-import { dayOf, instant, validTimezone, wallClock } from "../zone";
+import { allDayDays, dayOf, instant, validTimezone, wallClock } from "../zone";
 import { draggable } from "../dnd";
 import { desktopKeys } from "../platform";
 import { attempt, deleteNote, finishTask, type Step, undoable, undoNote, updateWithUndo } from "../notify";
@@ -39,7 +39,7 @@ import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
 import { Tabs } from "../ui/tabs";
 import { RelatedStrip } from "./related_strip";
-import { buildTimeline, endOfWeek, minutesOf as lengthOf, questions, roomIn, startIn, tookTasks, tooLateForLater, type Gap, type Question, type Row } from "../today_timeline";
+import { allDayRows, buildTimeline, endOfWeek, minutesOf as lengthOf, questions, roomIn, startIn, tookTasks, tooLateForLater, type Gap, type Question, type Row } from "../today_timeline";
 import { nearestDuration } from "../task_choices";
 import { isTyping, overlayOpen } from "../keys";
 import { fetchBestHours, type BestHours } from "../best_hours";
@@ -656,7 +656,8 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         <Show when={desktopKeys()}>
           <Suspense><TodayActivity store={props.store} from={instant(today(), 0, 0, tz()).getTime()} to={now()} clock={(ms) => clock(ms, tf(), tz())} /></Suspense>
         </Show>
-        <For each={rest()} fallback={<Show when={!left().length && !routinesIn().length}><li class="tl-empty">
+        <AllDayRows store={props.store} nav={props.nav} date={today()} events={day().events || []} />
+        <For each={rest()} fallback={<Show when={!left().length && !routinesIn().length && !day().events?.some((e) => e.all_day)}><li class="tl-empty">
           <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>} />
         </li></Show>}>{(row) => row.kind === "earlier" ? (
           <>
@@ -804,9 +805,7 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: strin
       )}</Match>
       <Match when={props.row.kind === "event" && props.row}>{(r) => {
         const title = () => <button type="button" class={props.running ? "tl-now-title" : "tl-title"} onClick={() => openEvent(props.store, props.nav, r().event)}>{r().event.title || "Untitled"}</button>;
-        const note = () => <Show when={store().eventNotSent(r().event.id)} fallback={<small>{r().event.feed?.name ?? eventLength(r().event)}</small>}>
-          {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}
-        </Show>;
+        const note = () => <EventNote store={props.store} event={r().event} note={r().event.feed?.name ?? eventLength(r().event)} />;
         const related = () => <Show when={!r().event.feed}>
           <RelatedStrip store={props.store} kind="event" id={r().event.id} open={(id) => props.nav.page(id)}
             starts={Date.parse(r().event.starts_at)} ends={Date.parse(r().event.ends_at)} />
@@ -825,6 +824,47 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: strin
         );
       }}</Match>
     </Switch>
+  );
+}
+
+// The day's all-day events, before its other rows. They hold no time: free
+// time and the Now row don't know of them.
+export function AllDayRows(props: { store: Store; nav: Nav; date: string; events: CalendarEvent[] }) {
+  const store = useStore(props.store);
+  const [open, setOpen] = createSignal(false);
+  createEffect(on(() => props.date, () => setOpen(false), { defer: true }));
+  const split = createMemo(() => allDayRows(props.events));
+  // The same row for an event that didn't change, so a refresh keeps the focus.
+  const rows = (events: () => CalendarEvent[]) => keepRows(() => events().map((event) => ({ kind: "event" as const, at: 0, event })));
+  const shown = rows(() => split().shown), more = rows(() => split().more);
+  const note = (e: CalendarEvent) => {
+    const { last } = allDayDays(e.starts_at, e.ends_at, validTimezone(e.timezone) ?? store().timezone);
+    return last > props.date ? `to ${fmtDate(localDay(last))}` : e.feed?.name ?? null;
+  };
+  const row = (event: CalendarEvent, first: () => boolean) => (
+    <li class={`tl-row tl-event tl-all-day${event.feed ? ` from-feed c-${event.feed.colour}` : ""}`} data-ref={`event:${event.id}`}><time><span classList={{ "sr-only": !first() }}>All day</span></time><i />
+      <button type="button" class="tl-title" onClick={() => openEvent(props.store, props.nav, event)}>{event.title || "Untitled"}</button>
+      <EventNote store={props.store} event={event} note={note(event)} /></li>
+  );
+  return (
+    <>
+      <For each={shown()}>{(r, i) => row((r as { event: CalendarEvent }).event, () => i() === 0)}</For>
+      <Show when={more().length}>
+        <li class="tl-row tl-earlier"><time /><i />
+          <button type="button" class="tl-fold" aria-expanded={open()} onClick={() => setOpen(!open())}>{more().length} more all day</button></li>
+        <Show when={open()}><For each={more()}>{(r) => row((r as { event: CalendarEvent }).event, () => false)}</For></Show>
+      </Show>
+    </>
+  );
+}
+
+// What an event's row says after its title, or that it isn't saved yet.
+function EventNote(props: { store: Store; event: CalendarEvent; note: string | null }) {
+  const store = useStore(props.store);
+  return (
+    <Show when={store().eventNotSent(props.event.id)} fallback={<small>{props.note}</small>}>
+      {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}
+    </Show>
   );
 }
 
