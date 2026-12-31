@@ -10,7 +10,7 @@ import { draggable } from "../dnd";
 import { fmtMonth, fmtWeekday } from "../format";
 import { todayOf } from "../needs";
 import { byDue, DraftNotice } from "./tasks";
-import { FilterBar, filterActive, filterClock, filterCount, filterTasks, normalizeFilter, ownedTasks, tagNames, taskOwner, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { FilterBar, filterActive, filterClock, filterCount, filterTasks, normalizeFilter, ownedTasks, tagNames, taskOwner, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { taskDay } from "../views/task_day";
 import { isViewId } from "../views/task_views";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
@@ -58,7 +58,7 @@ export function TasksWidget(props: WidgetProps) {
     else { config.detailed = true; config.view = next; }
     props.tools.save();
   };
-  const changeFilter = (next: TaskFilter) => { setFilter(next); config.filter = next; props.tools.save(); };
+  const changeFilter = (next: TaskFilter) => { config.filter = withUnread(config.filter, next); setFilter(config.filter); props.tools.save(); };
   const text = () => normalizeFilter(filter()).text.trim();
   const pickOwner = (next: TaskOwner) => { setOwner(next); config.owner = next; props.tools.save(); };
   return (

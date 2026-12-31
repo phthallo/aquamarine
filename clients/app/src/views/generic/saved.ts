@@ -51,6 +51,10 @@ function stored(view: SavedView) {
   return rest;
 }
 
+// The view as the map holds it, with what `read` replaces, such as a kind
+// from a newer app.
+const held = (map: Record<string, unknown>, id: string) => map[id] as Partial<SavedView>;
+
 // The tag a view is narrowed to, "" for none.
 export const viewTag = (view: Pick<SavedView, "source" | "tag" | "filter">) => (view.source.kind === "events" ? view.tag : view.filter?.tag) || "";
 export const tagPatch = (source: ViewSource, tag: string): ViewPatch => (source.kind === "events" ? { tag } : { filter: { ...(source.kind === "tasks" && { status: "open" }), tag } });
@@ -60,7 +64,7 @@ export async function retagViews(store: Store, from: string, to: string) {
   const views = savedViews(store).filter((v) => viewTag(v) === from);
   if (!views.length) return;
   await write(store, (map) => {
-    for (const v of views) map[v.id] = stored(v.source.kind === "events" ? { ...v, tag: to } : { ...v, filter: { ...v.filter, tag: to } });
+    for (const v of views) map[v.id] = { ...held(map, v.id), ...(v.source.kind === "events" ? { tag: to } : { filter: { ...v.filter, tag: to } }) };
   });
 }
 
@@ -116,10 +120,10 @@ export type ViewPatch = { [K in Exclude<keyof SavedView, "id" | "created_at">]?:
 export function updateView(store: Store, id: string, patch: ViewPatch, text?: string) {
   const before = savedView(store, id);
   if (!before) return;
-  const old = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof ViewPatch]])) as ViewPatch;
+  const was = held(savedViewMap(store), id);
+  const old = Object.fromEntries(Object.keys(patch).map((k) => [k, was[k as keyof ViewPatch]])) as ViewPatch;
   const set = (p: ViewPatch) => async () => {
-    const now = savedView(store, id);
-    if (now) await write(store, (map) => { map[id] = stored(defined({ ...now, ...p, name: p.name ?? now.name, source: p.source ?? now.source, kind: p.kind ?? now.kind })); });
+    if (savedView(store, id)) await write(store, (map) => { map[id] = defined({ ...held(map, id), ...p }); });
   };
   void attempt(set(patch));
   if (text) undoNote(text, set(old), set(patch));
@@ -127,20 +131,21 @@ export function updateView(store: Store, id: string, patch: ViewPatch, text?: st
 }
 
 // A view without the keys a patch cleared.
-function defined(view: ViewPatch & Pick<SavedView, "id" | "created_at" | "name" | "source" | "kind">): SavedView {
-  return Object.fromEntries(Object.entries(view).filter(([, v]) => v !== undefined)) as unknown as SavedView;
+function defined<T extends object>(view: T) {
+  return Object.fromEntries(Object.entries(view).filter(([, v]) => v !== undefined)) as { [K in keyof T]: Exclude<T[K], undefined> };
 }
 
 // Deletes a view and stops its calendar feed; Undo puts both back.
 export async function deleteView(store: Store, id: string, hasFeed: boolean) {
   const view = savedView(store, id);
   if (!view) return;
+  const kept = held(savedViewMap(store), id);
   const take = async () => {
     await write(store, (map) => { delete map[id]; });
     if (hasFeed) await stopFeed(store, id).catch(() => {});
   };
   const put = async () => {
-    await write(store, (map) => { map[id] = stored(view); });
+    await write(store, (map) => { map[id] = kept; });
     if (hasFeed) await resumeFeed(store, id);
   };
   await attempt(take);
