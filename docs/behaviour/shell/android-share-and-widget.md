@@ -48,7 +48,7 @@ Shared text goes below the text in the box, after an empty line. Files, shared o
 - **A sound** is its name and length. The box can't play it.
 - **Any other file**, or a photo or video that can't be shown, is its name and size.
 
-Each file is first copied into the app's private storage, and says "Adding" meanwhile. The box takes 10 files, each up to 25 MB and together up to 100 MB. When more files are shared or picked than fit, the box takes the first ones and says "10 files at most". Attach says the same when the box is full.
+Each file is first copied into the app's private storage, and says "Adding" meanwhile. The box takes 10 files, each up to 25 MB and together up to 100 MB. When more files are shared or picked than fit, the box takes the first ones and says "10 files at most". Attach says the same when the box is full. Shared text that takes the box over 20,000 characters is cut there, and the box says "Text cut at 20,000 characters".
 
 A file that can't be added stays in the row with the reason, the row scrolls to it, and the box says "1 file not added":
 

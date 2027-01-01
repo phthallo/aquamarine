@@ -168,6 +168,9 @@ class CaptureBox(
   // The last share had more files than the box takes.
   var tooMany = false
     private set
+  // The last share's text was longer than the box takes.
+  var cut = false
+    private set
   // How many files could not be added, until the person does something else.
   var notAdded = 0
     private set
@@ -262,6 +265,7 @@ class CaptureBox(
     offer = Offer.NONE
     failed = false
     tooMany = false
+    cut = false
     notAdded = 0
     noApp = false
     saved = null
@@ -291,6 +295,7 @@ class CaptureBox(
       outside = outside || draft.shared
       // A draft that took in a share can be more than the box takes.
       val stored = draft.text.take(TEXT_MAX)
+      cut = cut || draft.text.length > TEXT_MAX
       if (text.isEmpty() && files.isEmpty()) {
         text = stored
         offer = if (heard != null) Offer.NONE else if (!draft.isEmpty) Offer.CLEAR else if (before != null) Offer.UNDO_CLEAR else Offer.NONE
@@ -338,6 +343,7 @@ class CaptureBox(
     offer = Offer.NONE
     failed = false
     tooMany = false
+    cut = false
     notAdded = 0
     noApp = false
   }
@@ -404,7 +410,9 @@ class CaptureBox(
     val next = incoming.removeFirstOrNull() ?: return
     letGo()
     offer = Offer.NONE
-    put(Draft(text).with(Draft(next.text)).text.take(TEXT_MAX))
+    val both = Draft(text).with(Draft(next.text)).text
+    put(both.take(TEXT_MAX))
+    cut = cut || both.length > TEXT_MAX
     if (next.text.isNotBlank()) outside = true
     val fit = next.files.take(maxOf(0, FILES_MAX - files.size))
     tooMany = tooMany || next.tooMany || fit.size < next.files.size

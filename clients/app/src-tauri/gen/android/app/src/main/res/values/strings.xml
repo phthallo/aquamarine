@@ -77,6 +77,7 @@
     <string name="capture_add_file">Add file</string>
     <string name="capture_no_app">No app for this</string>
     <string name="capture_too_many">%1$d files at most</string>
+    <string name="capture_cut">Text cut at %1$,d characters</string>
     <plurals name="capture_not_added">
         <item quantity="one">%1$d file not added</item>
         <item quantity="other">%1$d files not added</item>

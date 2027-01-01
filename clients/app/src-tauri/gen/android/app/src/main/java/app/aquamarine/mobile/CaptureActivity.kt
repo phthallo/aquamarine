@@ -397,6 +397,7 @@ class CaptureActivity : AppCompatActivity() {
   }
 
   private fun notAdded(): String? = when {
+    box.cut -> getString(R.string.capture_cut, CaptureBox.TEXT_MAX)
     box.tooMany -> getString(R.string.capture_too_many, CaptureBox.FILES_MAX)
     box.notAdded > 0 -> resources.getQuantityString(R.plurals.capture_not_added, box.notAdded, box.notAdded)
     else -> null
@@ -445,6 +446,7 @@ class CaptureActivity : AppCompatActivity() {
   private fun status(): Int? = when {
     box.failed -> R.string.capture_failed
     slow -> R.string.capture_saving
+    box.cut -> R.string.capture_cut
     box.tooMany -> R.string.capture_too_many
     box.notAdded > 0 && !speech.active -> R.plurals.capture_not_added
     box.noApp -> R.string.capture_no_app
@@ -527,7 +529,8 @@ class CaptureActivity : AppCompatActivity() {
     val told = text != null
     state.isVisible = told
     if (text != null) say(R.id.capture_status,
-      if (text == R.plurals.capture_not_added) resources.getQuantityString(text, box.notAdded, box.notAdded) else getString(text, CaptureBox.FILES_MAX))
+      if (text == R.plurals.capture_not_added) resources.getQuantityString(text, box.notAdded, box.notAdded)
+      else getString(text, if (text == R.string.capture_cut) CaptureBox.TEXT_MAX else CaptureBox.FILES_MAX))
     // TalkBack kept quiet while the words came, so it reads them now.
     val read = if (text == R.string.capture_paused && speech.state == Speech.State.PAUSED) getString(R.string.capture_paused_with, box.text) else null
     if (status.contentDescription != read) status.contentDescription = read
