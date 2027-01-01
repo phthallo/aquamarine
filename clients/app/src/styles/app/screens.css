@@ -161,6 +161,7 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 @media (hover: hover) and (pointer: fine) { .sg-item:hover { background: var(--state-hover); } }
 /* Beside the text, room for a dot's 24px touch area. */
 @media (pointer: coarse) { :root :is([data-tile="compact"], [data-tile="medium"]) .doc { padding-inline: 24px; } }
+:root[data-phone="on"] .leaf .doc { padding-inline: 16px; }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
 .doc .rich .callout-name { display: block; width: 100%; min-height: 0; border: 0; border-radius: 0; padding: 0; background: none; color: inherit; font: inherit; font-weight: 600; outline: none; }
 .doc .rich .callout-name::placeholder { color: inherit; opacity: 1; }
