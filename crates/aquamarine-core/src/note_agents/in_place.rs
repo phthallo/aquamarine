@@ -15,6 +15,9 @@ pub const SELECTION_CHARS: usize = 8_000;
 /// The most characters of the text a change adds.
 pub const TEXT_CHARS: usize = 4_000;
 
+const KEEP: &str = "A line you rewrite keeps its files, pictures and links, such as \
+                    ![[photo.png]], exactly as written, unless they ask you to remove them.";
+
 /// What follows the workflow's instructions in the run's prompt: the note's
 /// `title` and `id`, the member's `ask` and the selected `lines`.
 pub fn prompt(title: &str, id: &str, ask: Option<&str>, lines: &str) -> String {
@@ -28,8 +31,8 @@ pub fn prompt(title: &str, id: &str, ask: Option<&str>, lines: &str) -> String {
         "\n\nThe person selected these lines of the note \"{}\" (id {id}) and asked you about \
          them. {ask}<selection>\n{}\n</selection>\nAnswer only with changes to these lines: \
          {REPLACE_LINE} to rewrite one of them (give `line` exactly as above), or \
-         {INSERT_AFTER} to add new text below one of them. Each change waits for the person \
-         beside the line. Change nothing else.",
+         {INSERT_AFTER} to add new text below one of them. {KEEP} Each change waits for the \
+         person beside the line. Change nothing else.",
         title.replace('"', "'"),
         lines.replace("</selection>", "< /selection>")
     )
@@ -47,7 +50,7 @@ pub fn edit_prompt(title: &str, id: &str, ask: &str, body: &str) -> String {
          for you. Answer only with changes to its lines, from the top down: {REPLACE_LINE} to \
          rewrite one of them (give `line` exactly as above), or {INSERT_AFTER} to add new text \
          below one of them. Change each line at most once and leave out lines that need no change. \
-         The person keeps writing in the note, and each change goes in as soon as you make it. \
+         {KEEP} The person keeps writing in the note, and each change goes in as soon as you make it. \
          Change nothing else.",
         title.replace('"', "'"),
         ask.replace("</", "< /"),
