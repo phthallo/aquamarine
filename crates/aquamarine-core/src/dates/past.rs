@@ -101,7 +101,7 @@ pub(crate) fn literal(text: &str) -> Vec<Range<usize>> {
 
 /// The words of `text` outside quotes: a quoted day is a name ("watch
 /// "Yesterday" 7pm").
-fn words(text: &str) -> Vec<(Range<usize>, String)> {
+pub(super) fn words(text: &str) -> Vec<(Range<usize>, String)> {
     static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[\p{L}\p{N}]+"));
     let quoted = quoted(text);
     WORD.find_iter(text)
@@ -845,7 +845,7 @@ pub(super) fn then_plans(text: &str, today: NaiveDate, found: &[DatePhrase]) -> 
     found.iter().any(|phrase| {
         phrase.from > second && phrase.date.is_some_and(|date| date > today) && {
             let before = &text[..phrase.from];
-            let part = &before[before.rfind(PARTS).map_or(0, |at| at + 1)..];
+            let part = before.rsplit(PARTS).next().unwrap_or(before);
             let part = part.trim_start_matches(|c: char| !c.is_alphanumeric());
             !OTHERS.is_match(part) || DEADLINE.is_match(&text[phrase.from - part.len()..phrase.to])
         }

@@ -167,7 +167,9 @@ function readLine(store: Store, line: string, box: boolean, day: string | null):
 // one, or several when each part names its own day; a line that only
 // asks to start one of the member's workflows starts it; a question, or a
 // line the core reads as a search, a bulk move, a routine or a workflow,
-// goes to the AI; the rest, and any text of several
+// goes to the AI, and so does one that says something existing changed; an
+// event with something else after it is journal while the AI is on, which reads
+// it there; the rest, and any text of several
 // lines that are not all task boxes, is journal. So is a line that names no
 // day on the page of a day already gone. Task boxes ("- [ ] ") are
 // read without the box, and a member's "@name" on one line assigns the task
@@ -205,7 +207,10 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
     // An event has nobody to do it, so a line the core is sure is a task stays one.
     const given = assignees.some(Boolean) && !!task && task.score >= SURE;
     const best = [task, given ? null : event, workflow].filter((r): r is TaskReading | EventReading | WorkflowReading => !!r && r.score >= SURE).sort((a, b) => b.score - a.score)[0];
-    if (best) fallback = best.kind === "events" ? "event" : best.kind;
+    // What only the AI can act on: a change to something that exists, or more than an event.
+    const forAi = opts.ai && core.find((r) => (r.kind === "ask" || r.kind === "journal") && r.score > (best?.score ?? 0));
+    if (forAi) fallback = forAi.kind as "ask" | "journal";
+    else if (best) fallback = best.kind === "events" ? "event" : best.kind;
     else if (opts.ai && (trimmed.replace(/(\s+https?:\/\/\S+)+$/i, "").endsWith("?") || other >= 80)) fallback = "ask";
   }
 
