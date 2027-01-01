@@ -2,6 +2,7 @@ import { createEffect, createResource, createSignal, For, onCleanup, onMount, Sh
 import { Pencil } from "lucide-solid";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
 import type { Page, PageVersion } from "../types";
@@ -183,7 +184,7 @@ export function openNoteHistory(store: Store, pageId: string) {
                   <li>
                     <button type="button" aria-current={chosen() === CURRENT ? "true" : undefined} onClick={() => pick(CURRENT)}>Current</button>
                   </li>
-                  <For each={list()} fallback={<li class="muted">No earlier versions yet</li>}>{(v) => (
+                  <For each={list()} fallback={<li><EmptyState size="line" title="No earlier versions yet" /></li>}>{(v) => (
                     <li>
                       <button type="button" aria-current={chosen() === v.id ? "true" : undefined} onClick={() => pick(v.id)}>
                         <Show when={v.name}><b>{v.name}</b></Show>{when(store, v)}

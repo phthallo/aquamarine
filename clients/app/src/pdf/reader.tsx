@@ -6,6 +6,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { Trash2 } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import type { PdfDocument, PdfPage } from "./load";
 import { anchorOf, findAnchor } from "./anchor";
@@ -208,7 +209,7 @@ export function PdfReader(props: PdfReaderProps) {
       <p class="pdf-page-count" aria-live="polite">{current()} / {count}</p>
       <Show when={props.listOpen}>
         <aside class="pdf-highlights" aria-label="Highlights">
-          <Show when={sorted().length} fallback={<p class="pdf-highlights-empty">No highlights</p>}>
+          <Show when={sorted().length} fallback={<EmptyState size="line" title="No highlights" />}>
             <ul>
               <For each={sorted()}>{(h) => {
                 const at = () => placed().get(h.id);

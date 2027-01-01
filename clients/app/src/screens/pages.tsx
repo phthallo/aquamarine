@@ -306,7 +306,7 @@ export function PageView(props: PageViewProps) {
   return (
     <Show when={ready()} fallback={store().syncedAt
       ? <EmptyState title="This note was archived or deleted." action={<Button size="sm" onClick={() => props.nav.go("pages")}>Back to notes</Button>} />
-      : <div class="empty">Loading</div>}>
+      : <LoadState retry={() => {}} />}>
       <PageEditor {...props} />
     </Show>
   );

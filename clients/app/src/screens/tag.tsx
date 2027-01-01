@@ -7,6 +7,7 @@ import { attempt, deleteNote } from "../notify";
 import { CalendarDays, FileText, Tag } from "lucide-solid";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { RecordRow } from "~/ui/record-row";
 import { LoadState } from "./load_state";
 import { ColorSwatches } from "~/ui/color-swatches";
@@ -124,7 +125,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string; onRena
           <Button size="sm" variant="danger-quiet" class="ml-auto" onClick={() => remove(t())}>Delete tag</Button>
         </div>
       )}</Show>
-      <Show when={total() === 0 && !events.loading && !records.loading}><div class="empty">Nothing is tagged #{props.name}</div></Show>
+      <Show when={total() === 0 && !events.loading && !records.loading}><EmptyState size="line" title={`Nothing is tagged #${props.name}`} /></Show>
       <Show when={tasks().length}>
         <section class="section">
           <h2>Tasks <span class="count">{tasks().length}</span></h2>

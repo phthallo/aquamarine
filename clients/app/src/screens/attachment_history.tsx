@@ -80,7 +80,7 @@ function AttachmentHistory(props: { store: Store; id: string; close: () => void 
         <DialogTitle>History of {file()?.name}</DialogTitle>
         <Show when={!versions.error} fallback={<p class="error">{problem(versions.error)}</p>}>
           <Show when={versions()}>{(list) => (
-            <Show when={list().length} fallback={<EmptyState title="No earlier versions yet">Add a new version of this file to keep the one it replaces here.</EmptyState>}>
+            <Show when={list().length} fallback={<EmptyState size="line" title="No earlier versions yet" />}>
               <div class="file-history-panes">
                 <ul class="note-history-list" aria-label="Versions">
                   <For each={list()}>{(v: AttachmentVersion) => (

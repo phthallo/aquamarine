@@ -17,6 +17,7 @@ import { holds, Snippet, snippetOf } from "../ui/snippet";
 import { inSaved } from "../saved_folder";
 import { oneForSaved } from "../saved_search";
 import { keyLabel, keysOf } from "../shortcuts";
+import { NothingMatches } from "~/ui/empty-state";
 import { Facts } from "~/ui/facts";
 
 export type { Icon };
@@ -445,7 +446,7 @@ export function PaletteList(props: { search: PaletteState; class?: string }) {
     // `on:click`, because iOS sends no click for a tap on a heading, where a
     // row may just have been, when only the document listens.
     <ul id="palette-list" class={props.class} role="listbox" aria-label="Search and commands" onPointerDown={search.press} on:click={search.click}>
-      <For each={search.sections()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(section, g) => (
+      <For each={search.sections()} fallback={<li class="none [&>.empty]:p-0!" role="presentation"><NothingMatches words={search.query()} /></li>}>{(section, g) => (
         <li class="palette-group" role="group" aria-labelledby={`palette-group-${g()}`}>
           <div class="palette-head" id={`palette-group-${g()}`}>{section.title}</div>
           <ul role="none">

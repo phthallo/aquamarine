@@ -23,6 +23,7 @@ import { tagRoute } from "./routes";
 import { tagChipClass, taskDay } from "../views/task_day";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
@@ -83,7 +84,7 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine", tit
               ref={(el) => queueMicrotask(() => el.focus())}
             />
             <ul id="record-picker-list" role="listbox" aria-label="Results">
-              <For each={shown()} fallback={<li class="none" role="presentation">{items.length ? "Nothing matches" : `No ${noun}s yet`}</li>}>{(i, at) => (
+              <For each={shown()} fallback={<li class="none [&>.empty]:p-0!" role="presentation">{items.length ? <NothingMatches words={query()} /> : <EmptyState size="line" title={`No ${noun}s yet`} />}</li>}>{(i, at) => (
                 <li id={`record-picker-opt-${at()}`} role="option" aria-selected={at() === selected()} onClick={() => pick(at())} onMouseMove={() => setSelected(at())}>{i.label}</li>
               )}</For>
             </ul>
@@ -629,7 +630,7 @@ export function ProjectsWidget(props: WidgetProps) {
   return (
     <WidgetBody ref={setRoot}>
       <Show when={store().projectList.length} fallback={
-        <WidgetEmpty text="No projects yet" action={<Button size="sm" variant="outline" onClick={add}>New project</Button>} />
+        <WidgetEmpty text="No projects yet" action={<Button size="sm" variant="link" onClick={add}>New project</Button>} />
       }>
         <ul class="project-list">
           <For each={store().projectList}>{(p, i) => {
