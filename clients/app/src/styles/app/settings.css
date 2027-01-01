@@ -107,7 +107,7 @@
 .settings .secret .token { flex: 1; min-width: 0; }
 .settings .row.block textarea { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
 .settings .row.block textarea.instructions { font-family: inherit; font-size: var(--text-sm); line-height: 1.5; field-sizing: content; min-height: 4lh; resize: vertical; }
-.settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .settings .checks { justify-content: flex-end; }
 .settings .checks label, .onboarding .checks label { display: flex; align-items: center; gap: 4px; font-size: var(--text-sm); }
 .checks.letters { flex-wrap: nowrap; gap: 4px; }
@@ -139,8 +139,8 @@
 .settings label.check:has(input:disabled) { color: var(--ink-3); cursor: default; }
 .settings .row .hint { max-width: 60ch; }
 .settings .row .hint.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.settings .steps { display: flex; flex-direction: column; gap: 10px; margin: 0; padding-left: 20px; list-style: decimal; font-size: var(--text-sm); color: var(--ink-2); }
-.settings .steps a { text-decoration: underline; text-underline-offset: 2px; }
+.settings .steps { display: flex; flex-direction: column; gap: 12px; margin: 0; padding-left: 20px; list-style: decimal; font-size: var(--text-sm); color: var(--ink-2); }
+.settings .steps a { color: var(--ink); text-decoration: underline var(--line-strong); text-underline-offset: 2px; }
 .settings .steps .secret { margin-top: 6px; }
 .settings .steps .token { max-height: 200px; overflow: auto; font-size: var(--text-xs); color: var(--ink); white-space: pre-wrap; }
 
