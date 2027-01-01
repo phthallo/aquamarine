@@ -989,21 +989,30 @@ fn items_of<'a>(blocks: &'a mut Value, kind: &'a str) -> impl Iterator<Item = &'
         })
 }
 
-/// Saves the blocks in `left` that differ from those in `stored`.
+/// Saves the blocks in `left` that differ from those in `stored`, at once: the
+/// caller holds locks.
 async fn store(
     conn: &mut PgConnection,
     stored: &[(Uuid, Value)],
     left: &[(Uuid, Value)],
 ) -> Result<(), sqlx::Error> {
-    for ((id, before), (_, blocks)) in stored.iter().zip(left) {
-        if before != blocks {
-            sqlx::query("UPDATE ai_runs SET blocks = $2 WHERE id = $1")
-                .bind(id)
-                .bind(blocks)
-                .execute(&mut *conn)
-                .await?;
-        }
+    let (ids, blocks): (Vec<Uuid>, Vec<&Value>) = stored
+        .iter()
+        .zip(left)
+        .filter(|((_, before), (_, blocks))| before != blocks)
+        .map(|(_, (id, blocks))| (*id, blocks))
+        .unzip();
+    if ids.is_empty() {
+        return Ok(());
     }
+    sqlx::query(
+        "UPDATE ai_runs r SET blocks = n.blocks \
+         FROM unnest($1::uuid[], $2::jsonb[]) AS n (id, blocks) WHERE r.id = n.id",
+    )
+    .bind(ids)
+    .bind(blocks)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
