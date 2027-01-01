@@ -1,6 +1,6 @@
 import { batch, createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { Portal } from "solid-js/web";
-import { ArrowDown, ChevronDown, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plug, Plus, PowerOff, Reply, X } from "lucide-solid";
+import { Dynamic, Portal } from "solid-js/web";
+import { ArrowDown, ChevronDown, Circle, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plug, Plus, PowerOff, Reply, X } from "lucide-solid";
 import { BackButton } from "~/ui/back-button";
 import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
@@ -25,7 +25,7 @@ import { flash } from "../one_place";
 import { signalPer } from "../signal_per";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
-import { columnOf } from "../task_status";
+import { columnOf, isClosed } from "../task_status";
 import type { Task } from "../types";
 import { COLUMNS } from "../views/task_views";
 import { dayOf } from "../zone";
@@ -720,6 +720,7 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
   const question = () => props.message.question && props.channels.question(props.message.id);
   const plan = () => { const q = question(); return q && q.kind === "plan" ? q : undefined; };
   const known = () => (props.message.task ? store().knownTask(props.message.task.id) : undefined);
+  const closed = () => { const status = (known() ?? props.message.task)?.status; return !!status && isClosed({ status }); };
   const column = () => {
     const task = known() ?? props.message.task;
     return task?.status ? COLUMNS[columnOf({ status: task.status, ...(task.board_column != null && { board_column: task.board_column }) })] : null;
@@ -759,7 +760,7 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
         <Show when={props.message.subagent?.ended && props.message.subagent}>{(to) => <p class="message-to">{to().name} ended before {to().agent} got this</p>}</Show>
         <Show when={props.onThread && props.message.task}>{(task) => (
           <Chip size="md" class="message-task" onClick={() => props.onThread!(task().id)}>
-            <CircleCheck size={16} aria-hidden="true" /><span class="name">{known()?.title ?? task().title ?? "Deleted task"}</span><Show when={column()}><span class="message-column">{column()}</span></Show>
+            <Dynamic component={closed() ? CircleCheck : Circle} size={16} aria-hidden="true" /><span class="name" data-closed={closed() ? "" : undefined}>{known()?.title ?? task().title ?? "Deleted task"}</span><Show when={column()}><span class="message-column">{column()}</span></Show>
           </Chip>
         )}</Show>
         <Show when={props.onThread && props.message.replies}>{(n) => (

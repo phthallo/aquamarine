@@ -101,7 +101,8 @@
 .message-brief dd:last-child { margin-bottom: 0; }
 .message-text .mention { font-weight: 600; }
 .chip.message-task { display: flex; width: fit-content; min-height: 28px; margin-top: 8px; gap: 8px; border-radius: var(--radius); font-size: var(--text-base); }
-.message-column { flex: none; color: var(--ink-3); }
+.message-task > .name[data-closed] { color: var(--ink-3); text-decoration: line-through; }
+.message-column { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
 .message-replies { display: flex; align-items: baseline; gap: 8px; min-height: 28px; margin-top: 4px; padding: 4px 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-xs); cursor: pointer; }
 .message-replies > b { font-size: var(--text-base); font-weight: 600; color: var(--ink); }
 @media (hover: hover) { .message-replies:hover > b, .thread-task .open-task:hover { text-decoration: underline; } }
@@ -143,7 +144,7 @@
 .thread-task .open-task { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .thread-fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .thread-fields > .member-picker { max-width: 100%; }
-.thread-task > .claim { margin-top: 8px; font-size: var(--text-sm); }
+.thread-task > .claim { margin-top: 8px; }
 
 /* With no room for both, the thread covers the chat. */
 @media (max-width: 999.98px) {
