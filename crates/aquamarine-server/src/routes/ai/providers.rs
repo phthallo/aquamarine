@@ -2,8 +2,8 @@
 //! endpoints a user set up: Anthropic, or anything that speaks the OpenAI
 //! chat completions API. The key leaves the server only to the member's own
 //! signed-in device, for a workflow run that device drives (`key`).
-use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use aquamarine_core::api::ai::{Provider, TestResult};
 use aquamarine_core::failure::Failure;
@@ -644,6 +644,25 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// The time after which `runs::show` fails a run that is still going.
 const STREAM_LIMIT: Duration = Duration::from_secs(15 * 60);
 
+/// The longest wait that a provider can ask for before the retry. Someone may be
+/// watching, so after a longer one they get the error at once.
+const ASKED_WAIT: Duration = Duration::from_secs(10);
+
+/// Waits on this thread, which is one for blocking work. Fails once `stop` is set.
+fn pause(wait: Duration, stop: &AtomicBool) -> Result<(), String> {
+    let until = Instant::now() + wait;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(stream::STOPPED.into());
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(250)));
+    }
+}
+
 /// The agent for one request to `url`. Only streamed ones, the steps of a run,
 /// use the connection in `kept`. The provider can close that one just as the
 /// request arrives, so pass it only where a lost request is sent again.
@@ -763,7 +782,8 @@ pub(super) fn whole(provider: &Stored, body: &Value) -> Result<Value, Failed> {
 
 /// `anthropic_messages`, read as events when the body asks for a stream.
 /// `on_text` gets each new piece of reply text; setting `stop` ends the
-/// read. The retry happens only before any of the answer is read.
+/// read. The retry happens only before any of the answer is read, after the time
+/// that the provider asked for, if that is at most [`ASKED_WAIT`].
 pub(super) fn anthropic_messages_streamed(
     provider: &Stored,
     body: &Value,
@@ -790,9 +810,11 @@ pub(super) fn anthropic_messages_streamed(
             None => true,
             Some(reply) => matches!(reply.status(), 408 | 409 | 429 | 500..),
         };
-        if retry && attempt == 0 {
+        let asked = got.as_ref().and_then(stream::Reply::wait);
+        let wait = asked.unwrap_or(Duration::from_millis(500));
+        if retry && attempt == 0 && wait <= ASKED_WAIT {
             attempt += 1;
-            std::thread::sleep(Duration::from_millis(500));
+            pause(wait, stop)?;
             continue;
         }
         break got.ok_or_else(|| format!("Could not reach {name}."))?;
@@ -836,6 +858,7 @@ fn refused(to: &Endpoint, reply: &stream::Reply, body: &str) -> Failed {
         failure: Box::new(Failure::of(&error, status)),
         message: error.message,
         cut_short: false,
+        wait: reply.wait(),
     }
 }
 
@@ -939,6 +962,7 @@ mod tests {
                 status,
                 text: json!({ "error": { "message": said } }).to_string(),
                 request_id: None,
+                wait: None,
             };
             let error = refused(&to, &reply, "{}");
             assert!(error.message.contains(said), "{}", error.message);

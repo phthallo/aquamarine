@@ -16,6 +16,7 @@ use super::slack::http;
 use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
+    case("service-sync/todoist-asks-to-wait", asks_to_wait),
     case("service-sync/todoist-task-added-once", task_added_once),
     case(
         "service-sync/todoist-lost-task-not-imported",
@@ -243,6 +244,9 @@ struct Held {
     messages: Vec<String>,
     todoist_loses: usize,
     todoist_down: bool,
+    /// Todoist answers 429 with this `Retry-After`.
+    todoist_waits: Option<u32>,
+    todoist_requests: usize,
     /// Todoist answers any token with everything, as if it had expired.
     todoist_forgets: bool,
     /// Todoist refuses the tokens before this one.
@@ -371,8 +375,13 @@ impl Held {
     /// Todoist's sync. A command whose uuid it has done before isn't done
     /// again, and the answer doesn't name the task that it added.
     fn todoist(&mut self, body: &str) -> String {
+        self.todoist_requests += 1;
         if self.todoist_down {
             return String::new();
+        }
+        if let Some(seconds) = self.todoist_waits {
+            let asked = format!("429 Too Many Requests\r\nRetry-After: {seconds}");
+            return http(&json!({ "error": "Too many requests" })).replacen("200 OK", &asked, 1);
         }
         let token = field(body, "sync_token").parse::<usize>().ok();
         if token.is_some_and(|token| token < self.todoist_expired) {
@@ -814,6 +823,94 @@ fn pull(env: &Env, connection: Uuid) -> Outcome {
         "Integrations::SyncJob",
         json!({ "connection_id": connection.to_string() }),
     )
+}
+
+/// Todoist asks for some time. Nothing is sent before that is over, the change made
+/// meanwhile isn't lost, and no error shows for a short wait.
+fn asks_to_wait(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = env.workspace()?;
+    let connection = connect(env, &ws, "todoist", json!({}))?;
+    pull(env, connection)?;
+    let state = || -> Result<(String, i64), String> {
+        Ok((
+            env.scalar(
+                sqlx::query_scalar(
+                    "SELECT concat_ws(' ', status, last_error) FROM connections WHERE id = $1",
+                )
+                .bind(connection),
+            )?,
+            env.scalar(
+                sqlx::query_scalar(
+                    "SELECT count(*) FROM notifications WHERE account_id = $1 \
+                     AND kind = 'sync_error'",
+                )
+                .bind(ws.account_id),
+            )?,
+        ))
+    };
+    services.set(|held| held.todoist_waits = Some(120));
+    sync_once(env, connection)?;
+    if state()? != ("connected".into(), 0) {
+        return Err(format!("after a short wait: {:?}", state()?));
+    }
+    ws.post("/settings/connections/todoist/sync", json!({}))?
+        .refused(422, "Todoist asked to wait. Try again in 2 minutes.")?;
+    let asked = services.held.lock().unwrap().todoist_requests;
+    let task = ws.create("/tasks", json!({ "title": "Buy paint" }))?;
+    let put_off = || {
+        until("the change to wait", || {
+            let waits: i64 = env.scalar(
+                sqlx::query_scalar(
+                    "SELECT count(*) FROM queue_jobs WHERE kind = 'Integrations::PushJob' \
+                     AND args ->> 'record_id' = $1 AND attempts = 0 AND claimed_by IS NULL \
+                     AND last_error IS NOT NULL \
+                     AND run_at > now() AT TIME ZONE 'UTC' + interval '1 minute'",
+                )
+                .bind(task.clone()),
+            )?;
+            Ok(waits == 1)
+        })
+    };
+    put_off()?;
+    if services.held.lock().unwrap().todoist_requests != asked {
+        return Err("Todoist was asked again too early".into());
+    }
+
+    let over = || {
+        env.exec(
+            sqlx::query("UPDATE connections SET settings = settings - 'wait_until' WHERE id = $1")
+                .bind(connection),
+        )
+        .map(|_| ())
+    };
+    services.set(|held| held.todoist_waits = Some(7200));
+    over()?;
+    sync_once(env, connection)?;
+    if state()?
+        != (
+            "error Todoist: Too many requests (retry after 7200s)".into(),
+            1,
+        )
+    {
+        return Err(format!("after a long wait: {:?}", state()?));
+    }
+    services.set(|held| held.todoist_waits = None);
+    over()?;
+    retry(env, &task)?;
+    services.titles(&["Buy paint"])
+}
+
+/// A sync that is put off leaves a job for later, which [`pull`] would run.
+fn sync_once(env: &Env, connection: Uuid) -> Outcome {
+    env.exec(
+        sqlx::query(
+            "DELETE FROM queue_jobs WHERE kind = 'Integrations::SyncJob' \
+             AND args ->> 'connection_id' = $1",
+        )
+        .bind(connection.to_string()),
+    )?;
+    pull(env, connection)
 }
 
 /// Todoist added the task and its answer was lost. An edit is sent before the

@@ -64,7 +64,11 @@ async fn call(
         .filter(|v| !v.is_null())
         .map(params::to_s)
         .unwrap_or_else(|| format!("{ANSWERED} {}", answer.status));
-    Err(Error::Provider(error))
+    // With this status, Slack did nothing.
+    Err(match answer.wait.filter(|_| answer.status == 429) {
+        Some(wait) => Error::Wait(error, wait),
+        None => Error::Provider(error),
+    })
 }
 
 /// Whether Slack refused a call without doing anything: not when its answer
@@ -152,6 +156,7 @@ async fn permalink(
             .map(params::to_s)),
         // A refusal is rescued; a transport error is not.
         Err(Error::Provider(message)) if message != UNREACHABLE => Ok(None),
+        Err(Error::Wait(..)) => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -267,9 +272,12 @@ async fn push(
         ts.as_deref(),
     )
     .await;
-    if let Err(Error::Provider(message)) = &sent
-        && refused(message)
-    {
+    let refused = match &sent {
+        Err(Error::Provider(message)) => refused(message),
+        Err(Error::Wait(..)) => true,
+        _ => false,
+    };
+    if refused {
         // Unless a later change was kept meanwhile.
         sqlx::query(
             "UPDATE sync_links SET external_version = $2 WHERE id = $1 AND external_version = $3",
