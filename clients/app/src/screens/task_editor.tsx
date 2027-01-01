@@ -24,9 +24,8 @@ import { Chip } from "~/ui/chip";
 import { AlarmClock, Bell, CalendarDays, Hourglass, CalendarX2, Clock, Flag, Folder, History, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
 import { CheckButton } from "~/ui/check-button";
 import { IconButton } from "~/ui/icon-button";
-import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
+import { LinkedFrom, RecordLinksField, saveThenOpen } from "./record_links_field";
 import { coreRef } from "../link_search";
-import { openRecord } from "./open_reference";
 import { dayOf, fromInput, instant, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
 import { timeId } from "../task_times";
@@ -424,10 +423,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   async function openPage() {
     if (await save()) window.location.hash = `#/page/${pageId()}`;
   }
-  async function openRef(ref: string) {
-    const parts = refParts(ref);
-    if (parts && await save()) openRecord(props.store, hashNav, parts[0], parts[1]);
-  }
+  const openRef = (ref: string) => saveThenOpen(props.store, ref, save);
 
   // The task's own note and its other links share one row. The first note picked
   // is the task's own.
