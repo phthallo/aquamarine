@@ -65,6 +65,9 @@ export interface Task {
   // the task's other times (task_times.ts).
   time_id?: string | null;
   other_times?: TaskTime[];
+  // Only sent, beside `scheduled_at`: the change is of this occurrence of a
+  // repeating task, and the next keeps the clock time.
+  this_one_only?: boolean;
   duration_minutes?: number | null;
   // The last length the person set; Autoplan and focus never change it.
   estimated_minutes?: number | null;

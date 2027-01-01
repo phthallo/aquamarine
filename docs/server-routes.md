@@ -297,7 +297,7 @@ and enqueue `Integrations::PushJob` when a provider is connected.
 - [x] GET /api/v1/tasks
 - [x] GET /api/v1/tasks/:id
 - [x] POST /api/v1/tasks (Rust only: `subtasks`, a list of up to 200 `{ id?, title }`, makes them with the task in one transaction, all or none, and the answer then has `subtasks`; refused with `parent_id`; case `tasks/create-with-subtasks`)
-- [x] PATCH /api/v1/tasks/:id (Rust only: `notes` sent with a `base_updated_at` that is no longer the task's answers 409 with the current `task`; case `tasks/notes-stale-base`)
+- [x] PATCH /api/v1/tasks/:id (Rust only: `notes` sent with a `base_updated_at` that is no longer the task's answers 409 with the current `task`; case `tasks/notes-stale-base`; `this_one_only` with a `scheduled_at` keeps the clock time of a repeating task's next occurrence; case `tasks/repeat-moved-once`)
 - [x] DELETE /api/v1/tasks/:id (Rust only: with `only_subtasks`, a list of ids, a task that has any other subtask answers 409 and stays, and so does a subtask of a task in the list; case `tasks/show-and-destroy`)
 - [x] POST /api/v1/tasks/:id/complete
 - [x] POST /api/v1/tasks/:id/wont_do (Rust only; also `PATCH` with `status: "wont_do"`; case `tasks/wont-do`)
