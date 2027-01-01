@@ -67,6 +67,16 @@ static NAMED: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// "Gym is booked.": the one word that a short reply is about.
+static SUBJECT: LazyLock<Regex> = LazyLock::new(|| regex(&format!(r"^(\S+) {BE} ")));
+
+/// A word that can stand for the waiting change.
+static STANDS_FOR: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"^(?:it|that|this|these|they|both|all|everything|you|(?:{THINGS})s?)$"
+    ))
+});
+
 static KIND: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(task|event|note)s?\b"));
 
 /// The same words where they don't call a change of this run done.
@@ -89,6 +99,8 @@ static NOT_DONE: LazyLock<Regex> = LazyLock::new(|| {
         format!(
             r"\b(?:(?:i|we) {ADVERBS}(?:{VERBS}|made)|(?:was|were|has been|have been)) .*\b{PAST}"
         ),
+        // "Completed yesterday."
+        format!(r"^{ADVERBS}(?:{VERBS}) {PAST}"),
         // "Completed tasks this week" and "Planned for Friday: gym".
         format!(r"^(?:{STATES}) (?:{THINGS})s\b"),
         format!(r"^(?:{STATES})\b[^:]*:(?:\W|$)"),
@@ -322,11 +334,19 @@ pub(super) fn wrong(asked: &str, reply: &str, did: &Did) -> Option<Wrong> {
 }
 
 /// Whether all that `reply` says is that a waiting change is done, in a few
-/// words.
+/// words. "Gym is booked." for a task to call Sam is about something else.
 pub(super) fn only_done(reply: &str, did: &Did) -> bool {
     !did.waiting.is_empty()
         && reply.split_whitespace().count() <= SHORT
         && claims_waiting(reply, did)
+        && !about_another(reply, did)
+}
+
+/// Whether a short `reply` names something that no waiting change is about.
+fn about_another(reply: &str, did: &Did) -> bool {
+    SUBJECT.captures(&claim(reply)).is_some_and(|found| {
+        !STANDS_FOR.is_match(&found[1]) && !names(&words(&found[1]), &did.waiting)
+    })
 }
 
 /// Whether a reply to an entry only tells what was saved, which the app shows
@@ -343,14 +363,19 @@ fn plain(text: &str) -> String {
     text.trim().replace('’', "'").to_lowercase()
 }
 
+/// `sentence` in lower case, from its first word after an "Okay,".
+fn claim(sentence: &str) -> String {
+    let sentence = plain(sentence);
+    let sentence = sentence.trim_start_matches(|c: char| !c.is_alphanumeric());
+    LEAD.replace(sentence, "").into_owned()
+}
+
 /// Whether `sentence` calls a waiting change done. When the run saved some
 /// changes, "Added it" can be about those, so only a sentence that names a
 /// waiting change by its title or kind, or that is about all of them or
 /// another number of them, counts.
 fn claims_waiting(sentence: &str, did: &Did) -> bool {
-    let sentence = plain(sentence);
-    let sentence = sentence.trim_start_matches(|c: char| !c.is_alphanumeric());
-    let sentence = LEAD.replace(sentence, "");
+    let sentence = claim(sentence);
     if NOT_DONE.is_match(&sentence) {
         return false;
     }
@@ -510,10 +535,34 @@ mod tests {
             "I added the notes you asked about last week",
             "I've put together a plan",
             "I've made two suggestions",
+            "Completed yesterday.",
             "Here are three tasks due Friday",
             "One task has a guessed day, so review it",
         ] {
             assert_eq!(wrong("add it", reply, &did), None, "{reply}");
+        }
+    }
+
+    /// A true answer of a few words must not be lost beside a waiting change.
+    #[test]
+    fn only_a_short_claim_about_a_waiting_change_is_dropped() {
+        let did = did(&["tasks_create Call Sam"], &[]);
+        for reply in [
+            "Done.",
+            "Okay, added it.",
+            "It's booked.",
+            "Sam is added.",
+            "Tasks are saved.",
+        ] {
+            assert!(only_done(reply, &did), "{reply}");
+        }
+        for reply in [
+            "Gym is booked.",
+            "Nobody was added.",
+            "Archived last week.",
+            "Erledigt.",
+        ] {
+            assert!(!only_done(reply, &did), "{reply}");
         }
     }
 
