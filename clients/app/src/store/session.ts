@@ -9,7 +9,7 @@ import { inTauri } from "../platform";
 import { forgetOfflinePages } from "../offline_shell";
 import { PUSH_ACCOUNT } from "../push_state";
 import { clearNote, clearUndo } from "../notify";
-import { dropFiles, keptWhere, uploadLock } from "../upload_queue";
+import { dropFiles, keptDrafts, keptWhere, uploadLock } from "../upload_queue";
 import { SYNC_EVERY, FOCUSED_SYNC_EVERY, REFRESH_EVERY, RECENT_WORKSPACES, COPY, COPY_FORGOTTEN, type CopyForgotten, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, keptEntries, type Leave, HOLD_WAIT, SEND_WAIT, KEYCHAIN_TRIES, KEYCHAIN_LOCKED, within, keychain } from "./shared";
 import { notAdded } from "../box_entries";
 import { sameWindow, windowNames, type SilentWindow } from "../silent_windows";
@@ -17,7 +17,7 @@ import { StoreSaved, unsentIn, type Unsendable } from "./saved";
 
 const BROWSER_SIGN_IN = "browser_sign_in";
 const refuseFiles = (n = 0) => { if (n) throw new Error(`${n === 1 ? "1 file hasn't" : `${n} files haven't`} uploaded yet. Try again once ${n === 1 ? "it has, or discard it" : "they have, or discard them"}.`); };
-const NOTHING: Unsendable = { files: [], entries: [], changes: [], unchecked: [], windows: [] };
+const NOTHING: Unsendable = { drafts: [], files: [], entries: [], changes: [], unchecked: [], windows: [] };
 // The `server|person` whose files a sign-out, or whose changes an account
 // deletion, has yet to delete, as JSON.
 const FILES_TO_DROP = "files_to_drop";
@@ -137,8 +137,9 @@ export abstract class StoreSession extends StoreSaved {
       const left = (s: string, account: string, person: string, id: string) => s === server && person === user && !mine.has(account) && !open.has(uploadLock(id));
       try {
         const files = await keptWhere(left);
-        if (files.length) await dropFiles(left);
-        for (const { account } of files) lost.set(account, (lost.get(account) ?? 0) + 1);
+        const { words, files: inBoxes, accounts } = await keptDrafts(left);
+        if (files.length + words.length + inBoxes.length) await dropFiles(left);
+        for (const account of [...files.map((f) => f.account), ...accounts]) lost.set(account, (lost.get(account) ?? 0) + 1);
       } catch (e) {
         console.warn("Files not uploaded yet for a workspace you left could not be cleared", e);
       }
@@ -238,6 +239,7 @@ export abstract class StoreSession extends StoreSaved {
         if (chat.keepsPending) await within(chat.keeping, HOLD_WAIT);
       }
       if (chat.keepingReplies) await within(chat.keeping, HOLD_WAIT);
+      if (keep) await within(this.keepDrafts(), HOLD_WAIT);
       // Read in first, so the save covers what was kept before. Without `me`
       // that needs the server, and there is nothing to keep yet.
       if (keep && (this.me || this.outbox.length)) await within(this.loadOutbox(), HOLD_WAIT);
@@ -267,7 +269,8 @@ export abstract class StoreSession extends StoreSaved {
     // A workspace that is gone: the holds end without sending anything.
     if (!keep) this.commitHolds();
     this.clearRecords();
-    if (reason === "signout") this.trayDrafts.clear();
+    // Also when another window signed out, which deleted what is kept of them.
+    if (reason === "signout" || this.signedOut) this.trayDrafts.clear();
     await within(Promise.all([saved, online ? sent : null]), HOLD_WAIT);
     if (keep && reason !== "switch" && key != null) await this.holdWrites(baseOf(key), key, unsent - (this._unkept.get(key)?.length ?? 0));
     return unsent;
@@ -598,6 +601,7 @@ export abstract class StoreSession extends StoreSaved {
     const changes = await this.changesWaiting(all, silent, unsent);
     // Last: an entry that leaves the box before this is a change by then.
     const box = await this.boxWaiting(all);
+    const drafts = await this.draftsKept(all).catch(() => null);
     const refused = this.phone?.refused;
     for (const [id, ids] of box.entries) {
       const n = ids.filter((entry) => !refused?.has(entry)).length;
@@ -618,6 +622,7 @@ export abstract class StoreSession extends StoreSaved {
     const stuck = this.boxEntries(box.entries).filter(({ id }) => !told.entries.some((entry) => entry.id === id));
     if (stuck.length) throw new Error(`${notAdded(stuck).map(({ text }) => `${text}.`).join(" ")} Try again to delete ${stuck.length === 1 ? "it" : "them"} too.`);
     if (changes.damaged.some((key) => !told.changes.includes(key))) throw new Error("This device can't open some changes that haven't synced yet. Try again to delete them too.");
+    if (drafts && [...drafts.files, ...drafts.words].some((id) => !told.drafts.includes(id))) throw new Error("You have files or texts that you haven't sent. Try again to delete them too.");
     if (unread && !told.unchecked.includes("files")) throw unchecked("files that haven't uploaded");
     if (changes.unread && !told.unchecked.includes("changes")) throw unchecked("changes that haven't synced");
     // Without another wait: what was added here during those above.
@@ -974,6 +979,7 @@ export abstract class StoreSession extends StoreSaved {
       return s === server && account === id && (user === person || (unknown && user === UNKNOWN_PERSON));
     };
     this.phone?.forget(server, id, person);
+    for (const key of this.trayDrafts.keys()) if (theirs(key)) this.trayDrafts.delete(key);
     dropFiles((s, account, user) => s === server && account === id && user === person).catch((e) => console.warn("Files not uploaded yet for a removed workspace could not be cleared", e));
     this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(theirs)).catch((e) => {
       console.warn("Unsent changes for a removed workspace could not be cleared", e);

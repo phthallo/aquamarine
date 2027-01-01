@@ -67,6 +67,8 @@ export abstract class StoreState extends EventTarget {
   captureChat = new CaptureChat(this.store);
   // What is typed in Today's write box and not sent, by person and workspace.
   trayDrafts = new Map<string, TrayDraft>();
+  // Writes them to this device now (kept_drafts.ts).
+  keepDrafts: () => Promise<unknown> = async () => {};
   // Set in the Android app, whose capture box keeps text for each workspace.
   phone: PhoneCaptures | null = null;
   attachments = new Attachments({

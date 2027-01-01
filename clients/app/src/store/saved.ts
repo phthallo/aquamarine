@@ -8,7 +8,7 @@ import { KEPT, KEPT_ID, TO_RUN } from "../capture";
 import { inTauri } from "../platform";
 import { type OutboxDb, storageOutbox } from "../outbox_db";
 import { nextTask } from "../next_task";
-import { keptWhere, uploadLock } from "../upload_queue";
+import { keptDrafts, keptWhere, uploadLock } from "../upload_queue";
 import { takeMerges } from "../kept";
 import { COPY, type CopyPart, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, byAge, relink, keptEntries, type SavedSeal, type Sealable, HOLD_WAIT, RECORDS_DELAY, RECORDS_IDLE_WAIT, SAVE_PASSES, WINDOWS, WINDOW_LOCK, type HeldAnswer, type HeldAsk, type Unkept, WITHHELD, KEY_WAIT, type Entry, isLocal, isCreate, LOCAL_IDS, madeIds, within, pick, withoutText, splitEntry, joinEntry } from "./shared";
 import { StoreViews } from "./views";
@@ -21,7 +21,8 @@ const CHANGES_UNCHECKED = "This device couldn't check for changes that haven't s
 // lists of changes that this device can't open. The person has no other way to
 // delete them. `unchecked`: what this device can't read, so there may be some.
 // `windows`: the open windows that didn't answer, which may have some too.
-export interface Unsendable { files: string[]; entries: BoxEntry[]; changes: string[]; unchecked: ("files" | "changes")[]; windows: SilentWindow[] }
+// `drafts`: what waits in write boxes, as StoreSaved.draftsKept gives it.
+export interface Unsendable { drafts: string[]; files: string[]; entries: BoxEntry[]; changes: string[]; unchecked: ("files" | "changes")[]; windows: SilentWindow[] }
 
 // How many changes that haven't synced a kept list holds: an outbox, or the
 // captures that aren't in a note. 0 for any other list, null for a damaged one.
@@ -36,8 +37,8 @@ export function unsentIn(text: string | null): number | null {
   }
 }
 
-// The files in a write box, and the sounds being recorded for it.
-const waitingIn = (draft: TrayDraft) => [...draft.pieces[0]().map((piece) => piece.id), ...draft.recordings];
+// The files that only a write box has, and the sounds being recorded for it.
+const waitingIn = ({ pieces, recordings, kept }: TrayDraft) => [...pieces[0]().map((piece) => piece.id).filter((id) => !kept.files.has(id)), ...recordings];
 
 export abstract class StoreSaved extends StoreViews {
   // Holds this tab's lock for as long as the page lives. A duplicated tab
@@ -62,13 +63,30 @@ export abstract class StoreSaved extends StoreViews {
     return this._tabHeld;
   }
 
+  // For kept_drafts.ts: this tab's id in the keys of what it keeps, and those
+  // of `tabs` whose records it may take, its own and closed ones'.
+  get tab() { return this._tab; }
+  async freeTabs(tabs: string[]) {
+    await this.holdTab();
+    const open = webLocks() && !this._secondCopy && (await this.heldLocks()).map(({ name }) => name);
+    return tabs.filter((tab) => tab === this._tab || (open && !open.includes(TAB_LOCK + tab)));
+  }
+  get keepsDrafts() { return !!this._outboxDb.indexed; }
+  // The ids of this person's files in write boxes, and the keys of the drafts
+  // with words, in the open workspace or in `all`.
+  protected async draftsKept(all: boolean) {
+    const { server, person, accountId } = this;
+    const read = this.keepDrafts().then(() => keptDrafts((s, account, user) => s === server && user === person && (all || account === accountId)));
+    return Promise.race([read, new Promise<never>((_, reject) => setTimeout(reject, HOLD_WAIT, new Error(UNCHECKED)))]);
+  }
+
   private _unlabel?: () => void;
   // After every change of the open workspace, also to none.
   protected relabelWindow() { void this._tabHeld?.then(() => this.labelWindow()); }
   private labelWindow() {
     this._unlabel?.();
     const open = new Promise<void>((resolve) => { this._unlabel = resolve; });
-    const drafts = [...this.trayDrafts].filter(([, draft]) => draft.pieces[0]().length + draft.recordings.size).map(([key]) => key);
+    const drafts = [...this.trayDrafts].filter(([, draft]) => waitingIn(draft).length).map(([key]) => key);
     const holds = [...this._unkept.keys(), ...drafts].map((key) => key.split("|")).filter(([server]) => server === this.server).map(([, account]) => account);
     const workspaces = new Set([this.accountId ?? "", ...holds]);
     webLocks()?.request(`${WINDOW_LOCK}${this._tab}|${[...workspaces].join("|")}`, {}, () => open).catch(() => {});
@@ -717,7 +735,8 @@ export abstract class StoreSaved extends StoreViews {
     // As they are now: one may have closed or opened another workspace since.
     const windows = this._silent.length ? (await this.otherWindows(all)).filter(({ tab }) => this._silent.some((w) => w.tab === tab)) : [];
     const { damaged, unread } = await this.changesWaiting(all, windows).catch(() => ({ damaged: [], unread: false }));
-    return { files, entries, changes: damaged, windows, unchecked: [...(kept === "unread" ? ["files" as const] : []), ...(unread ? ["changes" as const] : [])] };
+    const drafts = await this.draftsKept(all).catch(() => ({ files: [], words: [] }));
+    return { drafts: [...drafts.files, ...drafts.words], files, entries, changes: damaged, windows, unchecked: [...(kept === "unread" ? ["files" as const] : []), ...(unread ? ["changes" as const] : [])] };
   }
   // The person's changes that wait on this device for the open workspace, or
   // for `all` they are in, but not those `pending` counts: another window's,
@@ -853,26 +872,27 @@ export abstract class StoreSaved extends StoreViews {
     const theirs = await this.heldElsewhere(true).catch(() => null);
     const { server, person } = this;
     const timeout = new Promise<null>((resolve) => setTimeout(resolve, HOLD_WAIT, null));
-    const [kept, unkept] = await Promise.all([
+    const [kept, unkept, drafts] = await Promise.all([
       person ? this.keptFiles() : [],
-      server && person ? Promise.race([this.unkeptHere(server, person).catch(() => null), timeout]) : []
+      server && person ? Promise.race([this.unkeptHere(server, person).catch(() => null), timeout]) : [],
+      this.draftsKept(true).catch(() => null)
     ]);
-    if (!Array.isArray(kept) || !unkept || !theirs || theirs.silent.length) return null;
+    if (!Array.isArray(kept) || !unkept || !drafts || !theirs || theirs.silent.length) return null;
     // Not the open workspace's while they have no key: leaving gives them one (runLeave).
     const open = this._outboxKey ?? `${server}|${this.accountId}|${person}|tab-${this._tab}`;
     const mine = this._outboxKey == null ? unkept.filter(([key]) => key !== open) : unkept;
     const own = mine.find(([key]) => key === open)?.[1].length ?? 0;
     return {
-      files: [...new Set([...kept.map(({ id }) => id), ...this.heldIds(true), ...theirs.files])],
-      changes: [...mine, ...theirs.unsent].flatMap(([key, items]) => items.map((item) => `${key}|${item}`)),
+      files: [...new Set([...kept.map(({ id }) => id), ...this.heldIds(true), ...theirs.files, ...drafts.files])],
+      changes: [...[...mine, ...theirs.unsent].flatMap(([key, items]) => items.map((item) => `${key}|${item}`)), ...drafts.words],
       later: Math.max(0, this.outbox.length - own)
     };
   }
   // Closing now would lose something.
   get losesOnClose() { return this.unsaved || this.heldFiles(true) > 0; }
-  // A write box has words or links, which are in memory only, or a file is held.
+  // A write box has words or links in memory only, or a file is held.
   get holdsDraft() {
-    return this.heldFiles(true) > 0 || [...this.trayDrafts.values()].some((draft) => !!(draft.text[0]().trim() || draft.links[0]().length || [...draft.answers.values()].some(({ words }) => words[0]().trim())));
+    return this.heldFiles(true) > 0 || [...this.trayDrafts.values()].some((draft) => !draft.kept.words && !!(draft.text[0]().trim() || draft.links[0]().length || [...draft.answers.values()].some(({ words }) => words[0]().trim())));
   }
   private get writesUnsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0; }
 
@@ -904,6 +924,7 @@ export abstract class StoreSaved extends StoreViews {
   // `closing`: the page or window is going, so the Undo window ends and
   // held deletes are queued or sent. A hidden page may come back to Undo.
   saveNow(closing = false): Promise<void> {
+    const drafts = this.keepDrafts();
     this.writeRecords();
     this.dispatchEvent(new Event("save-drafts"));
     if (closing) {
@@ -917,7 +938,8 @@ export abstract class StoreSaved extends StoreViews {
     return (this.captureChat.keepsPending ? within(this.captureChat.settled, HOLD_WAIT) : Promise.resolve())
       .then(() => this._outboxLoad)
       .then(() => this.savesDone())
-      .then(() => (this.captureChat.keepsPending ? within(this.captureChat.keeping, HOLD_WAIT) : undefined));
+      .then(() => (this.captureChat.keepsPending ? within(this.captureChat.keeping, HOLD_WAIT) : undefined))
+      .then(() => within(drafts, HOLD_WAIT));
   }
 
   // Waits RECORDS_DELAY from this change, then for an idle moment, to write
