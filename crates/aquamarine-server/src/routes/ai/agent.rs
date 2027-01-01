@@ -554,6 +554,8 @@ pub(super) struct Failed {
     /// The provider had accepted the request and its answer was not read to
     /// the end, so it used tokens that nobody counted.
     pub(super) cut_short: bool,
+    /// How long the provider asked to wait.
+    pub(super) wait: Option<Duration>,
 }
 
 impl Failed {
@@ -570,6 +572,14 @@ impl Failed {
         self.failure.cause.is_some_and(Cause::passing)
     }
 
+    /// Whether a workflow run that ends with this is run again
+    /// (`workflows::retry_later`). A provider that asked for a longer wait than
+    /// that one's would only refuse again.
+    fn runs_again(&self) -> bool {
+        let wait = self.wait.unwrap_or_default();
+        self.passing() && wait <= workflows::RETRY_AFTER.to_std().unwrap_or_default()
+    }
+
     /// Whether the model or its provider refused what it was asked. That can
     /// be the request's text or anything else in it.
     fn refused(&self) -> bool {
@@ -584,6 +594,7 @@ impl From<String> for Failed {
             failure: Box::new(RunFailure::said(&message)),
             message,
             cut_short: false,
+            wait: None,
         }
     }
 }
@@ -1201,7 +1212,7 @@ async fn end(
     if keyed {
         transcript.clear();
     }
-    let passing = matches!(&outcome, Err(Stop::Model(error)) if error.passing());
+    let passing = matches!(&outcome, Err(Stop::Model(error)) if error.runs_again());
     let now = time::now();
     let failure = match &outcome {
         Ok(_) => None,
@@ -2204,7 +2215,7 @@ impl Calls<'_> {
     ) -> Result<(String, Option<Value>), Stop> {
         let again = match &outcome {
             Err(Stop::Cancelled) => return outcome,
-            Err(Stop::Model(error)) if error.passing() => {
+            Err(Stop::Model(error)) if error.runs_again() => {
                 workflows::may_retry(&mut *self.pool.acquire().await?, self.run.id).await?
             }
             _ => false,

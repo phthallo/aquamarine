@@ -1,6 +1,7 @@
 //! Todoist API v1 (`Integrations::Todoist::Client` and `Sync`): tasks and
 //! projects both ways through the sync endpoint.
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use aquamarine_core::api::tasks::Status;
 use axum::http::HeaderMap;
@@ -25,7 +26,7 @@ use crate::routes::connections::credentials;
 use crate::routes::deleted_items;
 use crate::routes::identity::{self, PROJECT};
 use crate::routes::tasks::{self, Stored, Ws};
-use crate::{auth, jobs, params, time};
+use crate::{auth, jobs, outbound, params, time};
 
 const SYNC_URL: &str = "https://api.todoist.com/api/v1/sync";
 const UNREACHABLE: &str = "Todoist could not be reached.";
@@ -75,23 +76,23 @@ async fn sync(
         }
         return Ok(body.unwrap_or_default());
     }
-    let (message, retry_after) = match &body {
-        Some(body) => (
-            body.get("error")
-                .filter(|v| !v.is_null())
-                .map(params::to_s)
-                .unwrap_or_default(),
-            body.get("error_extra")
-                .and_then(|e| e.get("retry_after"))
-                .filter(|v| !v.is_null())
-                .map(params::to_s),
-        ),
-        None => (answer.status.to_string(), None),
+    let message = match &body {
+        Some(body) => text(body.get("error")),
+        None => answer.status.to_string(),
     };
-    let retry = retry_after
-        .map(|s| format!(" (retry after {s}s)"))
-        .unwrap_or_default();
-    Err(Error::Provider(format!("Todoist: {message}{retry}")))
+    let extra = body.as_ref().and_then(|body| body.get("error_extra"));
+    Err(match asked_wait(extra).or(answer.wait) {
+        Some(wait) => {
+            let seconds = wait.as_secs();
+            Error::Wait(format!("Todoist: {message} (retry after {seconds}s)"), wait)
+        }
+        None => Error::Provider(format!("Todoist: {message}")),
+    })
+}
+
+/// How long the `error_extra` of an error asks to wait.
+fn asked_wait(extra: Option<&Value>) -> Option<Duration> {
+    outbound::retry_after(&text(extra?.get("retry_after")), Utc::now())
 }
 
 async fn post(
@@ -1359,13 +1360,16 @@ fn accepted(response: &Map<String, Value>) -> Result<(), Error> {
         .and_then(Value::as_object)
         .and_then(|statuses| statuses.values().find(|s| *s != "ok").cloned());
     if let Some(failed) = failed {
+        let wait = asked_wait(failed.get("error_extra"));
         let shown = match failed {
             Value::String(s) => s,
             other => other.to_string(),
         };
-        return Err(Error::Provider(format!(
-            "Todoist rejected a change: {shown}"
-        )));
+        let message = format!("Todoist rejected a change: {shown}");
+        return Err(match wait {
+            Some(wait) => Error::Wait(message, wait),
+            None => Error::Provider(message),
+        });
     }
     Ok(())
 }

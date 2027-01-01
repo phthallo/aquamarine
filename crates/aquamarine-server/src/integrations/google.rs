@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     Answer, Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, header_text,
-    mark_outside, payload_text, request_if_match, wrote,
+    mark_outside, payload_text, request_if_match, sync_later, wrote,
 };
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -50,7 +50,10 @@ fn message(answer: &Answer) -> String {
 }
 
 fn failure(answer: &Answer) -> Error {
-    Error::Provider(message(answer))
+    match answer.wait {
+        Some(wait) => Error::Wait(message(answer), wait),
+        None => Error::Provider(message(answer)),
+    }
 }
 
 /// What an answer from Google means for the request.
@@ -265,7 +268,7 @@ async fn send_if_match(
 /// `Sync#pull`, after the changes waiting to go out are sent.
 async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Error> {
     let Some(mut lease) = events::Lease::take(pool, connection.id).await? else {
-        events::sync_later(pool, connection.id, 30).await?;
+        sync_later(pool, connection.id, TimeDelta::seconds(30)).await?;
         return Ok(());
     };
     let pulled = pull_leased(pool, ws, connection.id, &mut lease).await;

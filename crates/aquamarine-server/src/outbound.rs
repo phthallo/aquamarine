@@ -11,6 +11,7 @@ use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 /// `OutboundUrl.private_hosts_allowed?`: `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`
@@ -31,6 +32,29 @@ fn flag(name: &str) -> bool {
         .ok()
         .and_then(|v| crate::params::boolean(&Value::String(v)))
         .unwrap_or(false)
+}
+
+/// The longest wait that [`retry_after`] answers, whatever a service asks.
+const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long a service asks to wait, from a `Retry-After` header or a field like
+/// it: whole seconds, or an HTTP date. None for zero, a time that is over and
+/// anything else, where the usual wait applies.
+pub fn retry_after(said: &str, now: DateTime<Utc>) -> Option<Duration> {
+    let said = said.trim();
+    let wait = if !said.is_empty() && said.bytes().all(|b| b.is_ascii_digit()) {
+        // More digits than fit are a long wait too.
+        Duration::from_secs(said.parse().unwrap_or(u64::MAX))
+    } else {
+        let at = DateTime::parse_from_rfc2822(said).ok()?;
+        (at.to_utc() - now).to_std().ok()?
+    };
+    (!wait.is_zero()).then(|| wait.min(LONGEST_WAIT))
+}
+
+/// [`retry_after`] of an answer's headers.
+pub fn asked_wait(headers: &ureq::http::HeaderMap) -> Option<Duration> {
+    retry_after(headers.get("retry-after")?.to_str().ok()?, Utc::now())
 }
 
 /// How Ruby's `URI.parse` (RFC 3986 parser) reads a string.
@@ -498,6 +522,30 @@ impl ureq::unversioned::resolver::Resolver for Pinned {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_service_says_how_long_to_wait_in_seconds_or_with_a_date() {
+        let now = "2027-01-02T10:00:00Z".parse().unwrap();
+        for (said, seconds) in [
+            ("30", Some(30)),
+            (" 30 ", Some(30)),
+            ("Sat, 02 Jan 2027 10:02:00 GMT", Some(120)),
+            ("0", None),
+            ("-5", None),
+            ("+5", None),
+            ("1.5", None),
+            ("", None),
+            ("soon", None),
+            ("Sat, 02 Jan 2027 10:00:00 GMT", None),
+            ("Fri, 01 Jan 2027 10:00:00 GMT", None),
+            ("604800", Some(86_400)),
+            ("99999999999999999999999999", Some(86_400)),
+            ("Sat, 02 Jan 2077 10:00:00 GMT", Some(86_400)),
+        ] {
+            let wait = retry_after(said, now).map(|wait| wait.as_secs());
+            assert_eq!(wait, seconds, "{said:?}");
+        }
+    }
 
     #[test]
     fn a_kept_connection_is_used_only_while_the_host_has_the_same_allowed_addresses() {

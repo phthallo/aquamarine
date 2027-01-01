@@ -32,7 +32,7 @@ use super::{
     KEY, Reply, TASK_PROPERTY, apply_remote, calendar_id, events_url, expire, failure, message,
     reply, scheduled, send_if_match, text,
 };
-use crate::integrations::{Answer, Body, Connection, Error, Link};
+use crate::integrations::{Answer, Body, Connection, Error, Link, sync_later};
 use crate::queue::{self, Job};
 use crate::routes::connections;
 use crate::routes::tasks::Ws;
@@ -414,28 +414,6 @@ impl Lease {
     }
 }
 
-/// Syncs the connection again in `seconds`, unless a sync already waits.
-pub(super) async fn sync_later(
-    pool: &PgPool,
-    connection: Uuid,
-    seconds: i64,
-) -> Result<(), sqlx::Error> {
-    let waiting: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM queue_jobs WHERE kind = $1 \
-         AND args->>'connection_id' = $2 AND claimed_at IS NULL AND failed_at IS NULL)",
-    )
-    .bind(jobs::SYNC)
-    .bind(connection.to_string())
-    .fetch_one(pool)
-    .await?;
-    if waiting {
-        return Ok(());
-    }
-    let job = Job::new(jobs::SYNC, json!({ "connection_id": connection }))
-        .at(time::now() + TimeDelta::seconds(seconds));
-    queue::enqueue_now(pool, job).await
-}
-
 /// The local side of an outbox row, read with it. A task is one while it is
 /// scheduled and open.
 struct Event {
@@ -677,6 +655,8 @@ enum Halt {
     Later(String),
     /// Google asked for fewer requests.
     Wait,
+    /// Google said how long to wait before the next one.
+    WaitFor(String, Duration),
     /// The connection's permissions do not cover writing.
     SignIn,
     /// Google no longer takes the access token.
@@ -688,6 +668,7 @@ impl From<Error> for Halt {
     fn from(error: Error) -> Self {
         match error {
             Error::Provider(message) => Halt::Later(message),
+            Error::Wait(message, wait) => Halt::WaitFor(message, wait),
             // One event that cannot be saved must not stop the others.
             Error::Api(error) => Halt::Later(
                 error.body()["error"]
@@ -712,6 +693,7 @@ fn halt(answer: &Answer) -> Halt {
         Reply::Refused => Halt::Refused,
         Reply::SignIn => Halt::SignIn,
         Reply::Token => Halt::Token,
+        Reply::Wait | Reply::Later if answer.wait.is_some() => failure(answer).into(),
         Reply::Wait => Halt::Wait,
         _ => Halt::Later(message(answer)),
     }
@@ -799,7 +781,7 @@ pub(super) async fn flush(
             continue;
         }
         if started.elapsed() > RUN {
-            sync_later(pool, connection.id, 30).await?;
+            sync_later(pool, connection.id, TimeDelta::seconds(30)).await?;
             break;
         }
         connection = connection.ensure_fresh(pool).await?;
@@ -826,9 +808,10 @@ pub(super) async fn flush(
                 failures.push(message);
             }
             Err(Halt::Wait) => {
-                sync_later(pool, connection.id, 300).await?;
+                sync_later(pool, connection.id, TimeDelta::seconds(300)).await?;
                 break;
             }
+            Err(Halt::WaitFor(message, wait)) => return Err(Error::Wait(message, wait)),
             Err(Halt::SignIn) => return Err(expire(pool, &connection).await?),
             Err(Halt::Token) => return Err(super::renew_token(pool, &connection).await?),
             Err(Halt::Other(error)) => return Err(error),
@@ -862,7 +845,7 @@ pub(super) async fn push(
         return Ok(());
     }
     let Some(mut lease) = Lease::take(pool, connection.id).await? else {
-        sync_later(pool, connection.id, 30).await?;
+        sync_later(pool, connection.id, TimeDelta::seconds(30)).await?;
         return Ok(());
     };
     let flushed = flush(pool, ws, &connection, &mut lease).await;
@@ -2010,7 +1993,11 @@ pub(super) mod tests {
             (503, Value::Null, Reply::Later),
         ];
         for (status, body, expected) in cases {
-            let answer = Answer { status, body };
+            let answer = Answer {
+                status,
+                body,
+                wait: None,
+            };
             assert_eq!(reply(&answer), expected, "{status} {}", answer.body);
         }
     }
@@ -2215,7 +2202,7 @@ pub(super) mod tests {
             let connection = self.load().await;
             match super::super::pull(&self.pool, &self.ws, connection).await {
                 Ok(()) => Ok(()),
-                Err(Error::Provider(message)) => Err(message),
+                Err(Error::Provider(message) | Error::Wait(message, _)) => Err(message),
                 Err(Error::Database(error)) => panic!("{error}"),
                 Err(Error::Api(error)) => panic!("{}", error.body()),
             }

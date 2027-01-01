@@ -6,6 +6,8 @@
 //! - A job that asks to be retried runs again after `retry_delay`, until it
 //!   has used its attempts; then, or when it fails outright, it is marked
 //!   failed and kept with its last error.
+//! - A job that waits because a service asked for that runs again at that time.
+//!   It uses no attempt.
 //! - A worker beats its claims every 30 seconds. A claim with no beat for
 //!   five minutes belongs to a process that died, so it is released to run
 //!   again, or marked failed if that was its last attempt (Solid Queue
@@ -102,6 +104,9 @@ impl Job {
 pub(crate) enum Failure {
     /// A `retry_on` error: run again while attempts remain.
     Retry(String),
+    /// A service asked to wait this long: run again then, without using an
+    /// attempt.
+    Wait(String, Duration),
     /// Any other error: the job is failed at once.
     Fail(String),
 }
@@ -424,6 +429,22 @@ async fn run(pool: &PgPool, me: Uuid, job: Claimed) {
             sqlx::query(
                 "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
                  run_at = $3, last_error = $4 WHERE id = $1 AND claimed_by = $2",
+            )
+            .bind(job.id)
+            .bind(me)
+            .bind(run_at)
+            .bind(error)
+            .execute(pool)
+            .await
+            .map(|_| ())
+        }
+        Err(Failure::Wait(error, wait)) => {
+            let run_at = now + TimeDelta::from_std(*wait).unwrap_or(TimeDelta::days(1));
+            tracing::info!(job = job.id, kind = job.kind, %run_at, %error, "job waits");
+            sqlx::query(
+                "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
+                 attempts = GREATEST(attempts - 1, 0), run_at = $3, last_error = $4 \
+                 WHERE id = $1 AND claimed_by = $2",
             )
             .bind(job.id)
             .bind(me)
