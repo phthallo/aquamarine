@@ -17,6 +17,7 @@ import { kindOf, newPiece, overLimit } from "../capture_kinds";
 import { notesSealed } from "../suggest_setting";
 import { EntryFiles } from "./entry_files";
 import { fmtDate, fmtTimeOfDay, localDay } from "../format";
+import { toInput } from "../zone";
 import { isClosed, keepClosed, setClosed } from "../result_folds";
 import { addedEvent, addedTasks, attempt, errorText, notice, silentUndo, taskEditedSince, together } from "../notify";
 import { CaptureConsent, LinksConsent } from "./capture_consent";
@@ -175,7 +176,7 @@ export function DayTray(props: {
     const rows: { anchor: string; written?: string | undefined; line?: number; day: string; text: string; message: CaptureMessage | undefined }[] =
       journalEntries(page()?.body || "").map((e) => ({ ...e, day: props.date, message: byAnchor().get(e.anchor) ?? (isToday() ? restoredAt(e.anchor) : undefined) }));
     for (const m of unwritten()) {
-      const anchor = m.sent.toTimeString().slice(0, 8), day = m.day || props.date;
+      const anchor = `${toInput(m.sent, props.store.timezone).slice(11)}:${String(m.sent.getSeconds()).padStart(2, "0")}`, day = m.day || props.date;
       rows.push({ anchor, day, text: m.text, message: m });
     }
     const order = (e: (typeof rows)[number]) => `${e.day} ${e.written ?? e.day} ${e.anchor}`;

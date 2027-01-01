@@ -1,6 +1,8 @@
 import { kept } from "../../kept";
 import type { ViewField } from "./types";
 import type { ViewGroup } from "./model.js";
+import { toInput } from "../../zone";
+import { workspaceZone } from "../../format";
 
 // The saved views' helpers that ui.crud does not need, kept out of
 // model.js so they load with the views and not at startup.
@@ -17,15 +19,16 @@ export function dated(fields: ViewField[]) {
   return fields.filter((f) => f.type === "date" || f.type === "datetime");
 }
 
-// The day, YYYY-MM-DD, a date or date-time value falls on, read in the
-// device's zone for a date-time; null when it is not one.
+// A date-time value as "2026-12-10T09:30" on the workspace's clock, one
+// without an offset as it was written; blank when it is not one.
+export const stampOf = (value: string) => toInput(new Date(value), /(?:z|[+-]\d{2}:?\d{2})$/i.test(value) ? workspaceZone() : undefined);
+
+// The day, YYYY-MM-DD, a date or date-time value falls on, in the
+// workspace's zone for a date-time; null when it is not one.
 export function dayOfValue(value: unknown): string | null {
   if (typeof value !== "string" || !value) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return null;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return stampOf(value).slice(0, 10) || null;
 }
 
 // The items a view of notes or records keeps: those with its tag, and with

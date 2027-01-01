@@ -13,7 +13,7 @@ import { LoadState } from "../../screens/load_state";
 import { OWN_FIELDS } from "./fields";
 import { dayField, layoutOf } from "./layout";
 import { VIEW_NONE, groupItems, valueText } from "./model.js";
-import { chartRows, dated, dayOfValue, itemsByDay, sortItems } from "./view_items";
+import { chartRows, dated, dayOfValue, itemsByDay, sortItems, stampOf } from "./view_items";
 import { KIND_ICONS } from "./kinds";
 import { EVENT_DAYS, type Source } from "./sources";
 import { Bar } from "./parts/bar";
@@ -356,7 +356,7 @@ function Timeline(props: Drawn) {
       const endRaw = end() ? valueOf(item, end()!.id) : null;
       // An event's end is the moment after its last minute.
       let b = dayOfValue(endRaw) ?? a;
-      if (typeof endRaw === "string" && endRaw.includes("T") && b > a && endRaw.slice(11, 16) === "00:00") b = addDays(b, -1);
+      if (typeof endRaw === "string" && endRaw.includes("T") && b > a && stampOf(endRaw).endsWith("T00:00")) b = addDays(b, -1);
       if (b < a) b = a;
       if (b < first() || a > last) return [];
       const from = Math.max(0, days().indexOf(a < first() ? first() : a));

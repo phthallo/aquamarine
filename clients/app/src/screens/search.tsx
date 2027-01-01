@@ -19,7 +19,7 @@ import { TaskRow } from "./task_row";
 import { createListSelection, SelectionSlot } from "../views/selection";
 import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
-import { editedAt, fmtDate, fmtRelative, noteTitle } from "../format";
+import { editedAt, fmtDate, fmtRelative, noteTitle, workspaceDate } from "../format";
 import { render } from "../markdown_render";
 import { recentRecords } from "../recent";
 import { dropUnanswered, noteSearched, noteUnanswered, searchedRecently, unansweredQuestions } from "../searches";
@@ -401,7 +401,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
               <section class="section">
                 <h2>Events <span class="count">{r().events.length}</span></h2>
                 <For each={r().events}>{(e) => (
-                  <RecordRow onClick={() => openEvent(props.store, props.nav, e)} icon={CalendarDays} title={e.title} when={fmtDate(new Date(e.starts_at))} />
+                  <RecordRow onClick={() => openEvent(props.store, props.nav, e)} icon={CalendarDays} title={e.title} when={fmtDate(workspaceDate(e.starts_at))} />
                 )}</For>
               </section>
             </Show>
@@ -418,7 +418,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
               <section class="section">
                 <h2>Messages <span class="count">{r().messages!.length}</span></h2>
                 <For each={r().messages}>{(m) => (
-                  <RecordRow onClick={() => openMessage(props.nav, m)} icon={MessageSquare} when={fmtDate(new Date(m.at))}
+                  <RecordRow onClick={() => openMessage(props.nav, m)} icon={MessageSquare} when={fmtDate(workspaceDate(m.at))}
                     title={<><span class="name">{m.author.name} in {m.channel_name}</span><Snippet text={m.snippet} query={r().query} /></>} />
                 )}</For>
               </section>
