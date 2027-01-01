@@ -2,7 +2,7 @@ import { Index, Show, batch, createEffect, createMemo, createRenderEffect, creat
 import type { Store } from "../store";
 import type { Task, Project } from "../types";
 import { addDays } from "../calendar";
-import { dayLabel, fmtMinutes as minutes, fmtSpan, isoDate, localDay, MONTHS_LONG } from "../format";
+import { dayLabel, fmtFullDate, fmtMinutes as minutes, fmtSpan, isoDate, localDay, MONTHS_LONG } from "../format";
 import { openBlockers, taskMeta } from "./task_meta";
 import { columnOf, isClosed, isWontDo } from "../task_status";
 import { moveToDay, SETTLE_MS, tagChipClass, taskDay } from "./task_day";
@@ -79,6 +79,9 @@ export interface ViewOptions {
   project?: string | undefined;
   // The List as its rows only, in the order of `tasks`, done ones too.
   plain?: boolean;
+  // No room for cards in the Calendar's days: they get dots, and the picked
+  // day's tasks are listed under the month.
+  smallMonth?: boolean;
   // Tasks the AI proposes, each drawn by `drawProposed` in the box where the
   // view would put it. For the views in BOX_VIEWS only.
   proposed?: Task[];
@@ -111,6 +114,7 @@ interface Ctx {
   onSource?: ((task: Task) => void) | undefined;
   filtered: boolean;
   plain: boolean;
+  smallMonth: boolean;
   project: string | undefined;
   // One of the view's tasks, by id.
   task: (id: string) => Task | undefined;
@@ -189,6 +193,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       drawProposed: props.drawProposed,
       filtered: !!props.filtered,
       plain: !!props.plain,
+      smallMonth: smallMonth(),
       project: props.project || undefined,
       task: (task) => props.tasks.find((t) => t.id === task),
       doneOpen: doneOpen(),
@@ -202,6 +207,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
+  const smallMonth = () => id() === "calendar" && !!props.smallMonth;
   const proposed = () => (BOX_VIEWS.includes(id()) ? props.proposed ?? [] : []);
   // A task just ticked with the pointer keeps its place, struck through,
   // until the pointer leaves the view or SETTLE_MS pass, so the row after it
@@ -252,7 +258,8 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
     if (kept && had instanceof HTMLElement) queueMicrotask(() => { if (had.isConnected && (!document.activeElement || document.activeElement === document.body)) had.focus({ preventScroll: true }); });
     return out;
   };
-  return <div ref={(el) => props.ref?.(el)} class={`view view-${id()}`} onPointerLeave={settle}>{draw()}</div>;
+  // The small month's tasks are List rows, so it takes their styles too.
+  return <div ref={(el) => props.ref?.(el)} class={`view view-${id()}${smallMonth() ? " view-list" : ""}`} onPointerLeave={settle}>{draw()}</div>;
 }
 
 // Views -------------------------------------------------------------------
@@ -402,8 +409,12 @@ function matrix(tasks: Task[], ctx: Ctx) {
 function calendar(tasks: Task[], ctx: Ctx) {
   const first = ctx.anchor.slice(0, 8) + "01";
   const d = localDay(first);
-  const prev = isoDate(new Date(d.getFullYear(), d.getMonth() - 1, 1));
-  const next = isoDate(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+  // The small month shows the anchor's tasks, so its own month opens on today.
+  const month = (by: number) => {
+    const to = isoDate(new Date(d.getFullYear(), d.getMonth() + by, 1));
+    return ctx.smallMonth && to.slice(0, 7) === ctx.today.slice(0, 7) ? ctx.today : to;
+  };
+  const head = nav(ctx, "month", `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`, month(-1), month(1));
   const startDow = ctx.weekStart === "sunday" ? 0 : 1;
   const lead = (d.getDay() - startDow + 7) % 7;
   const start = addDays(first, -lead);
@@ -417,11 +428,13 @@ function calendar(tasks: Task[], ctx: Ctx) {
     else byDay.set(day, [t]);
   }
   const heads = Array.from({ length: 7 }, (_, i) => DAYS[(startDow + i) % 7]);
+  const classOf = (day: string) => ["vcal-day", day.slice(0, 7) !== first.slice(0, 7) ? "outside" : "", day === ctx.today ? "today" : ""].join(" ").trim();
+  if (ctx.smallMonth) return [head, smallMonth(heads, cells.map((day) => ({ day, class: classOf(day), count: byDay.get(day)?.length ?? 0 })), ctx), dayTasks(byDay.get(ctx.anchor) ?? [], ctx)];
   // Kept by position in the grid, so a month change updates the cells.
   const days = cells.map((day, i) => {
     const input = {
       ctx, day,
-      class: ["vcal-day", day.slice(0, 7) !== first.slice(0, 7) ? "outside" : "", day === ctx.today ? "today" : ""].join(" ").trim(),
+      class: classOf(day),
       cards: (byDay.get(day) || []).map((t) => card(t, ctx, { showDay: false, compact: true }))
     };
     return keep(ctx, `day:${i}`, input, (c) => (
@@ -436,7 +449,7 @@ function calendar(tasks: Task[], ctx: Ctx) {
     ));
   });
   return [
-    nav(ctx, "month", `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`, prev, next),
+    head,
     keep(ctx, "cal", { heads, days }, (c) => (
       <div class="vcal">
         <Index each={c().heads}>{(name) => <div class="vcal-head">{name()}</div>}</Index>
@@ -444,6 +457,41 @@ function calendar(tasks: Task[], ctx: Ctx) {
       </div>
     ))
   ];
+}
+
+// The month where a day is too narrow for a title: a dot on each day with
+// tasks, and the anchor's tasks listed under it.
+function smallMonth(heads: string[], cells: { day: string; class: string; count: number }[], ctx: Ctx) {
+  const days = cells.map((cell, i) => keep(ctx, `small-day:${i}`, { ctx, ...cell }, (c) => (
+    <button
+      type="button"
+      class={c().class}
+      aria-pressed={c().day === c().ctx.anchor}
+      aria-current={c().day === c().ctx.today ? "date" : undefined}
+      aria-label={`${fmtFullDate(localDay(c().day))}, ${c().count ? `${c().count} ${c().count === 1 ? "task" : "tasks"}` : "no tasks"}`}
+      data-busy={c().count ? "" : undefined}
+      onClick={(e) => {
+        c().ctx.onNavigate?.(c().day);
+        // A day of another month changes places when its month is drawn.
+        e.currentTarget.parentElement?.querySelector<HTMLElement>("[aria-pressed='true']")?.focus({ preventScroll: true });
+      }}
+      ref={dropZone(() => ({ ctx: c().ctx, patch: (t) => moveToDay(t, c().day, c().ctx.tz) }))}
+    >
+      <span class="n">{localDay(c().day).getDate()}</span>
+    </button>
+  )));
+  return keep(ctx, "small-cal", { heads, days }, (c) => (
+    <div class="vcal-small">
+      <Index each={c().heads}>{(name) => <div class="vcal-head" aria-hidden="true">{name()}</div>}</Index>
+      {c().days}
+    </div>
+  ));
+}
+
+function dayTasks(tasks: Task[], ctx: Ctx) {
+  const day = ctx.anchor;
+  const section = group(dayLabel(day, ctx.today), tasks, { ...ctx, view: "list" }, () => ({ due_on: day }), (ts) => sortByDay(ts, ctx.tz), { groupDay: day }, "No tasks");
+  return keep(ctx, "small-list", section, (s) => <div class="vlist">{s()}</div>);
 }
 
 // Pieces ------------------------------------------------------------------

@@ -57,6 +57,14 @@
 :is([data-tile="compact"], [data-tile="medium"]) {
   .vcal-day { min-height: 64px; }
 }
+/* The month without room for cards: dots, and the picked day's tasks under it. */
+.vcal-small { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 4px 0 12px; }
+.vcal-small .vcal-head { background: none; padding: 4px 0; color: var(--ink-3); }
+.vcal-small .vcal-day { position: relative; min-height: 44px; padding: 3px 0 9px; align-items: center; justify-content: center; border: 0; border-radius: var(--radius); background: none; cursor: pointer; }
+.vcal-small .vcal-day .n { align-self: center; min-width: calc(28px * var(--text-scale)); height: calc(28px * var(--text-scale)); font-size: var(--text-sm); }
+.vcal-small .vcal-day[data-busy]::after { content: ""; position: absolute; bottom: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) { .vcal-small .vcal-day:not([aria-pressed="true"]):hover { background: var(--state-hover); } }
+.vcal-small + .vlist .vnone { min-height: 0; border: 0; place-items: center start; }
 :is([data-tile="compact"], [data-tile="medium"]) {
   /* Columns scroll sideways, sized from the pane or card (cqw), not the window. */
   .vboard { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 46cqw; min-height: 0; padding-bottom: 6px; }

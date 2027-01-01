@@ -34,6 +34,7 @@ import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { FilterButton } from "~/ui/filter-button";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
+import { fitsMonthOfCards } from "./month_fit";
 import { COMPACT_SCREEN_WIDTH, NARROW, atMost, useBox, useMedia, useTileSize } from "~/ui/responsive";
 
 // Every task in one of the views. The chosen view is a workspace
@@ -266,6 +267,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     return pane > 0 && pane <= COMPACT_SCREEN_WIDTH;
   });
   const shownView = () => (narrow() ? "list" : view());
+  const smallMonth = createMemo(() => page().width > 0 && !fitsMonthOfCards({ width: page().width, height: Infinity }));
   const proposedHere = (t: Task) => !t.parent_id && filterTasks([t], filter(), clock()).length > 0;
   // A view made of boxes draws each proposed task in its box.
   const boxed = () => BOX_VIEWS.includes(shownView());
@@ -349,6 +351,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         today={store().today?.date}
         timezone={store().pref("timezone")}
         anchor={anchor()}
+        smallMonth={smallMonth()}
         projects={projects()}
         weekStart={store().pref("week_start")}
         timeFormat={store().timeFormat}
