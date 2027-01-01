@@ -24,7 +24,8 @@ import { savedView, savedViews } from "../views/generic/saved";
 import { OpenView, openFromTab, stayHere, viewPanel, ViewTabs, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { DraftNotice } from "./tasks";
 import { BOX_VIEWS, VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, onlyProject, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, inProject, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, onlyProject, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, inProject, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { FilterBar } from "../views/filter_bar";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
 import { Archive, CalendarClock, Download, FolderPlus, LayoutGrid, List, ListFilter, MessageSquare, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
@@ -105,14 +106,21 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     const own = adopted(), project_id = (store(), kept(own.project_id));
     return project_id === own.project_id ? own : { ...own, project_id };
   });
-  // The filter bar stays collapsed until asked for, unless text is applied;
-  // the toggle shows when another filter is.
+  // On a phone and in a pane as narrow, the row of filters stays collapsed
+  // until asked for, unless text is applied; its button shows when another
+  // filter is.
+  const collapses = () => phone() || atMost(headSize(), "compact");
   const [filterToggled, setShowFilter] = createSignal(!!filter().text);
-  const showFilter = () => props.showFilter ?? filterToggled();
-  // Closing the bar clears its text, which nothing else on the screen names.
-  function toggleFilter() {
-    if (showFilter() && filter().text) setFilter({ ...filter(), text: "" });
-    setShowFilter(!showFilter());
+  const showFilter = () => props.showFilter ?? (!collapses() || filterToggled() || !!filter().text);
+  const [adding, setAdding] = createSignal(false);
+  // Closing the row clears its text, which nothing else on the screen names.
+  // With no filter set, its button also opens the menu that adds one.
+  function toggleFilter(button = false) {
+    if (!collapses()) return searchField?.focus();
+    setAdding(button && !filterCount(filter()));
+    const next = !showFilter();
+    if (!next && filter().text) setFilter({ ...filter(), text: "" });
+    setShowFilter(next);
   }
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -302,16 +310,16 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
             onNewTab={(id) => (listViews().some((v) => v.id === id) ? props.nav.openTab(`tasks/view/${id}`) : projectRow.newTab(id))}
             sources={[{ kind: "tasks" }]} preset={() => ({ source: { kind: "tasks" }, ...(!savedId() && { kind: view() === "kanban" ? "board" : view() === "calendar" ? "calendar" : "table", filter: { ...filter() } }) })}
             add={[{ label: "New project", glyph: FolderPlus, run: () => void projectRow.add() }]} drop={projectRow.drop} attach={projectRow.attach} controls={setSlot}
-            tools={[{ label: "Filter", icon: ListFilter, count: filterCount(filter()), run: toggleFilter }, ...(narrow() ? [] : [{ label: "Display", icon: SlidersHorizontal, run: () => setDisplayOpen(true) }])]}>
-            <FilterButton count={filterCount(filter())} expanded={showFilter()} onClick={toggleFilter} />
+            tools={[{ label: "Filter", icon: ListFilter, count: filterCount(filter()), run: () => toggleFilter() }, ...(narrow() ? [] : [{ label: "Display", icon: SlidersHorizontal, run: () => setDisplayOpen(true) }])]}>
+            <Show when={collapses()}><FilterButton count={filterCount(filter())} expanded={showFilter()} onClick={() => toggleFilter(true)} /></Show>
             <Show when={!narrow()}><ViewPicker label="Display" options={VIEWS} value={view()} onChange={pick} panel={{ open: displayOpen, setOpen: setDisplayOpen, closed: () => slot()?.closed() }} /></Show>
           </ViewTabs>
         </div>
       </Show>
       <Panel>
-      <Show when={!savedId()} fallback={<OpenView store={props.store} nav={props.nav} id={savedId()!} slot={slot()} />}>
+      <Show when={!savedId()} fallback={<OpenView store={props.store} nav={props.nav} id={savedId()!} slot={slot()} rowShown={() => !collapses()} />}>
       <Show when={showFilter()}>
-        <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
+        <FilterBar store={props.store} filter={filter()} adding={adding()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
       </Show>
       <Show when={!boxed()}><PendingTasks store={props.store} bulkKey="tasks" where={proposedHere} /></Show>
       <Show when={!props.own && filterActive(filter()) && tasks().length > 0 && drawn().length === 0}>

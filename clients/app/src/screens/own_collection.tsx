@@ -144,11 +144,8 @@ function List(props: Props & { own: OwnCollection; patch: ViewPatch; setPatch: (
       </CollectionTabs>
       <div ref={setPanel} {...collectionPanel(tabsId, props.saved ?? undefined)}>
         <Show when={props.saved} fallback={
-          <>
-            <SearchField class="collections-search" label={`Search ${props.own.name}`} placeholder="Search" autocomplete="off" maxlength="200"
-              value={props.words} onValue={props.setWords} ref={props.field} />
-            <ViewBody store={props.store} nav={props.nav} view={view()} controls={slot} words={props.words} local={{ patch: () => props.patch, set: props.setPatch }} />
-          </>
+          <ViewBody store={props.store} nav={props.nav} view={view()} controls={slot} rowShown={() => true} local={{ patch: () => props.patch, set: props.setPatch }}
+            search={{ label: `Search ${props.own.name}`, words: () => props.words, set: props.setWords, field: props.field }} />
         }>{(id) => <OpenView store={props.store} nav={props.nav} id={id()} slot={slot()} />}</Show>
       </div>
     </>

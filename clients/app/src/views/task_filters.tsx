@@ -1,16 +1,13 @@
 import { kept } from "../kept";
-import { batch, createMemo, createSignal, For, Show } from "solid-js";
 import type { Task, Project } from "../types";
 import type { Store } from "../store";
-import { TASK_CHOICES, taskParts } from "./generic/filter_parts";
+import { TASK_CHOICES } from "./generic/filter_parts";
 import { taskDay } from "./task_day";
 import { isSnoozed } from "./task_meta";
 import { isClosed } from "../task_status";
 import { addDays, weekStart } from "../calendar";
 import { isoDate } from "../format";
 import { dayOf } from "../zone";
-import { Button } from "~/ui/button";
-import { SearchField } from "~/ui/search-field";
 
 // A filter is a plain object, so the global one can be saved as a
 // workspace preference and a local one can live in the pane or tab it was
@@ -161,50 +158,4 @@ export function tagNames(tasks: Task[]) {
   const names = new Set<string>();
   for (const t of tasks) for (const name of t.tags || []) names.add(name);
   return [...names].sort();
-}
-
-// The bar of controls. `onChange` gets the whole filter after every edit,
-// `field` the search field.
-export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?: string[]; onChange: (filter: TaskFilter) => void; lockedTag?: string | undefined; field?: (el: HTMLInputElement) => void }) {
-  const f = () => normalizeFilter(props.filter);
-  const change = (key: keyof TaskFilter) => (e: Event) => props.onChange({ ...f(), [key]: (e.currentTarget as HTMLInputElement | HTMLSelectElement).value });
-  const parts = createMemo(() => new Map(taskParts(props).map((part) => [part.key, part])));
-  const select = (key: keyof TaskFilter) => (
-    <select aria-label={parts().get(key)!.label} value={f()[key]} onChange={change(key)}>
-      <For each={parts().get(key)!.choices}>{([value, name]) => <option value={value} selected={f()[key] === value}>{name}</option>}</For>
-    </select>
-  );
-  // "Dates" chosen with both fields empty, which the filter doesn't hold.
-  const [noDates, setNoDates] = createSignal(false);
-  const day = () => f().when || (noDates() || f().from || f().to ? "dates" : "");
-  const setDays = (patch: Partial<TaskFilter>, dates: boolean) => batch(() => {
-    const next = { ...f(), ...patch };
-    setNoDates(dates && !next.from && !next.to);
-    if (DAY_KEYS.some((key) => next[key] !== f()[key])) props.onChange(next);
-  });
-  const pickDay = (id: string) => setDays({ when: id === "dates" ? "" : id, from: "", to: "", by: id && f().by }, id === "dates");
-  // On a tag's page the tag is the page's, not a choice.
-  const bare = () => ({ ...EMPTY_FILTER, tag: props.lockedTag ?? "" });
-  const active = () => filterCount({ ...f(), ...(props.lockedTag != null && { tag: "" }) }) > 0;
-  return (
-    <div class={active() ? "vfilter active" : "vfilter"}>
-      <SearchField ref={(el) => props.field?.(el)} placeholder="Search" label="Search tasks" value={f().text} onValue={(text) => props.onChange({ ...f(), text })} />
-      {select("status")}
-      {props.lockedTag == null && select("tag")}
-      {select("project_id")}
-      {select("priority")}
-      {select("made_by")}
-      <select aria-label="Day" value={day()} onChange={(e) => pickDay(e.currentTarget.value)}>
-        <For each={[...parts().get("when")!.choices, ["dates", "Dates"]]}>{([value, name]) => <option value={value} selected={day() === value}>{name}</option>}</For>
-      </select>
-      <Show when={day() === "dates"}>
-        <input type="date" aria-label="From" value={f().from} onChange={(e) => setDays({ from: e.currentTarget.value }, true)} />
-        <input type="date" aria-label="To" value={f().to} onChange={(e) => setDays({ to: e.currentTarget.value }, true)} />
-      </Show>
-      <Show when={day()}>{select("by")}</Show>
-      <Show when={active()}>
-        <Button size="sm" variant="ghost" onClick={() => { setNoDates(false); props.onChange(bare()); }}>Clear</Button>
-      </Show>
-    </div>
-  );
 }

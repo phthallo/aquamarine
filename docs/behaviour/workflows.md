@@ -372,7 +372,7 @@ The tab lists the runs of every workflow, newest first, 30 at a time with "Older
 
 A press on a row, the workflow's name included, opens the workflow at that run, with the run open and focus on it.
 
-A search box finds runs by their workflow's name, and filters narrow the list by workflow, by result ("To review", "Running", "Done", "Failed", "Stopped"; "Failed" also finds a run with a change that failed) and by date (the last 24 hours, 7 days or 30 days). While one of the newest 30 runs is in progress, the list is read again every 3 seconds. While one of them waits for its retry or for an answer, that is every 30 seconds. It is not read while the window is hidden, and is read at once when the window shows again. With nothing to show it reads "No runs yet", "Nothing matches “<search>”" or "Nothing matches these filters".
+One [row of filters](tasks/task-filters.md#the-row) is over the list. Its search field finds runs by their workflow's name, and filters narrow the list by workflow, by result ("To review", "Running", "Done", "Failed", "Stopped"; "Failed" also finds a run with a change that failed) and by date (the last 24 hours, 7 days or 30 days). While one of the newest 30 runs is in progress, the list is read again every 3 seconds. While one of them waits for its retry or for an answer, that is every 30 seconds. It is not read while the window is hidden, and is read at once when the window shows again. With nothing to show it reads "No runs yet", "Nothing matches “<search>”" or "Nothing matches these filters".
 
 ### The Ready-made tab
 

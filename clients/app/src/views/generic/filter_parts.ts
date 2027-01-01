@@ -12,6 +12,12 @@ export interface FilterPart {
   label: string;
   // The first is the one that keeps every item, except in "status".
   choices: readonly FilterChoice[];
+  // The value that has no chip, where it isn't "" or, for "status", "all".
+  off?: string;
+  // A field of a record, which has nothing of a task's part with the same key.
+  plain?: boolean;
+  // The chip of a value it doesn't offer, where the value is an id.
+  gone?: string;
 }
 type Values = Record<string, string>;
 
@@ -72,13 +78,15 @@ export interface FilterChip { key: string; words: string; known: boolean; withou
 export function filterChips(parts: readonly FilterPart[], filter: Values): FilterChip[] {
   const chips = parts.flatMap((part): FilterChip[] => {
     const value = filter[part.key];
-    if (part.key === "by" || (part.key !== "when" && (!value || (part.key === "status" && value === "all")))) return [];
-    if (part.key === "when") {
+    const key = part.plain ? "" : part.key;
+    const off = part.off ?? (key === "status" ? "all" : "");
+    if (key === "by" || (key !== "when" && (!value || value === off))) return [];
+    if (key === "when") {
       const words = dayWords(filter);
       return words ? [{ key: "when", words, known: !value || part.choices.some(([v]) => v === value), without: { when: "", from: "", to: "", by: "" } }] : [];
     }
     const choice = part.choices.find(([v]) => v === value);
-    return [{ key: part.key, words: choice ? choice[2] ?? choice[1] : `${part.label}: ${value}`, known: !!choice, without: { [part.key]: part.key === "status" ? "all" : "" } }];
+    return [{ key: part.key, words: choice ? choice[2] ?? choice[1] : part.gone ?? `${part.label}: ${value}`, known: !!choice, without: { [part.key]: off } }];
   });
   return filter.text ? [...chips, { key: "text", words: `Contains: ${filter.text}`, known: true, without: { text: "" } }] : chips;
 }

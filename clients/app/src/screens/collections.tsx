@@ -2,7 +2,7 @@
 // collection the extensions here list. What a collection is called, what its
 // rows show and what it filters by all come from the `listing` in its
 // extension's manifest.
-import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { ChevronDown, LoaderCircle, Plus } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -22,6 +22,7 @@ import { AdaptiveButton } from "~/ui/adaptive-button";
 import { Button } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
+import { choiceField, FilterRow, type FilterField } from "~/ui/filter-row";
 import { MoreButton } from "~/ui/more-list";
 import { RecordRow } from "~/ui/record-row";
 import { SearchField } from "~/ui/search-field";
@@ -108,7 +109,6 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
   const [shown, setShown] = createSignal<Shown | null>(null);
   const [busy, setBusy] = createSignal(false);
   const set = (patch: Partial<Asked>) => setAsked((a) => ({ ...a, ...patch }));
-  let filters!: HTMLDivElement;
   let panel!: HTMLDivElement;
   const scroller = () => panel.closest(".main");
   // Where Back returns to, until the member asks for something else.
@@ -228,13 +228,23 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
     return `Couldn't load ${listed.format(names)}. ${[...new Set(failed.map((f) => f.error))].join(" ")}`;
   };
 
-  const fieldPick = (c: Collection, id: string): JSX.Element => {
+  const ownField = (c: Collection, id: string): FilterField[] => {
     const field = fieldOf(c, id);
-    if (!field) return null;
+    if (!field) return [];
     const options = field.type === "boolean" ? [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] : field.options ?? [];
-    const value = () => asked().fields[id] ?? defaultPick(id);
-    const words = () => (value() === defaultPick(id) ? undefined : `${field.label}: ${options.find((o) => o.value === value())?.label ?? "Any"}`);
-    return <Pick label={field.label} words={words()} value={value()} options={[{ value: "", label: "Any" }, ...options]} onPick={(v) => set({ fields: { ...asked().fields, [id]: v } })} />;
+    return [choiceField({
+      key: `field:${id}`, label: field.label, any: "Any", off: defaultPick(id), options: options.map((o) => [o.value, o.label, `${field.label}: ${o.label}`] as const),
+      value: asked().fields[id] ?? defaultPick(id), pick: (v) => set({ fields: { ...asked().fields, [id]: v } })
+    })];
+  };
+  const fields = (): FilterField[] => {
+    const a = asked(), c = chosen();
+    return [
+      choiceField({ key: "collection", label: "Collection", any: "All collections", options: live().map((c) => [collectionKey(c), c.listing.name] as const), value: c ? a.collection! : "", pick: (key) => set({ collection: key || null, fields: {} }) }),
+      ...(c?.listing.filters ?? []).flatMap((id) => ownField(c!, id)),
+      choiceField({ key: "tag", label: "Tag", any: "Any tag", options: [...new Set([...tags().map((t) => t.name), ...(a.tag ? [a.tag] : [])])].map((t) => [t, `#${t}`] as const), value: a.tag ?? "", pick: (tag) => set({ tag: tag || null }) }),
+      choiceField({ key: "updated", label: "Changed", any: "Any date", options: UPDATED.map((u) => [u, updatedWords(u)] as const), value: a.updated ?? "", pick: (u) => set({ updated: (u || null) as Updated | null }) })
+    ];
   };
 
   // An own collection's second line can be a person, whom its record only links.
@@ -301,26 +311,13 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
       <Show when={views().length || starting()} fallback={
         <EmptyState size="line" title="No collections yet" action={<Show when={store().manager && !inDemo(props.store)}><a class="link" href="#/settings/extensions">Add extensions</a></Show>} />
       }>
-        <div class="collections-find">
-          <span class="sr-only" role="status">{slow() ? "Loading" : ""}</span>
+        <span class="sr-only" role="status">{slow() ? "Loading" : ""}</span>
+        <FilterRow fields={fields()} onClear={() => setAsked({ ...NONE, query: asked().query })} search={
           <SearchField class="collections-search" label="Search collections" placeholder="Search collections" autocomplete="off" maxlength="200"
             value={asked().query} onValue={(query) => set({ query })} ref={props.field}>
             <Show when={slow()}><LoaderCircle size={16} class="spin" aria-hidden="true" /></Show>
           </SearchField>
-          <div ref={filters} class="collections-filters" role="group" aria-label="Filters">
-            <Pick label="Collection" words={chosen()?.listing.name} value={chosen() ? asked().collection! : ""}
-              options={[{ value: "", label: "All collections" }, ...live().map((c) => ({ value: collectionKey(c), label: c.listing.name }))]}
-              onPick={(key) => set({ collection: key || null, fields: {} })} />
-            <Show when={chosen()} keyed>{(c) => <For each={c.listing.filters}>{(id) => fieldPick(c, id)}</For>}</Show>
-            <Pick label="Tag" words={asked().tag ? `#${asked().tag}` : undefined} value={asked().tag ?? ""}
-              options={[{ value: "", label: "Any tag" }, ...tags().map((t) => ({ value: t.name, label: `#${t.name}` }))]} onPick={(tag) => set({ tag: tag || null })} />
-            <Pick label="Any date" words={asked().updated ? updatedWords(asked().updated!) : undefined} value={asked().updated ?? ""}
-              options={[{ value: "", label: "Any date" }, ...UPDATED.map((u) => ({ value: u, label: updatedWords(u) }))]} onPick={(u) => set({ updated: (u || null) as Updated | null })} />
-            <Show when={filtered(inForce())}>
-              <Button variant="ghost" size="sm" onClick={() => { setAsked({ ...NONE, query: asked().query }); filters.querySelector("button")?.focus(); }}>Clear all</Button>
-            </Show>
-          </div>
-        </div>
+        } />
         <section class="collections-rows" aria-label={idle() ? undefined : "Results"} aria-labelledby={idle() ? "collections-recent" : undefined} aria-busy={busy()}>
           <Show when={idle()}><h2 id="collections-recent">Recent</h2></Show>
           <Show when={shown()} fallback={<LoadState retry={again} />}>{(at) => (

@@ -41,7 +41,7 @@ A note holds the list "Craft fair, due this week". Under that heading are the op
 
 1. The member types what the list is to show. [The words are read](../tasks/title-parsing.md) on this device and are not sent. Under the field are chips: the source, and one for each filter. Under them are the first rows that the list will have.
 2. Words that no filter reads are marked chips. Pressing one offers projects, tags, folders and choices with a like name, `Contains “lanturn”` for a list of tasks, and "Remove". Insert is off while one is left, and Enter goes to it.
-3. The × of a chip takes its filter away, and "+ Filter" adds one. A chip changed this way stays until the line says something else about its part.
+3. A chip's words open its choices, its × takes its filter away, and "+ Filter" adds one, with the menu of [Lists](../tasks/task-filters.md#the-row). A chip changed this way stays until the line says something else about its part.
 4. Insert, or Enter in the field, puts the list where the field was, and the caret goes to the line under it. It is one step to undo. Cancel or Escape closes the field, with the note and its undo list as they were.
 
 The heading is made of the filter's words, such as "Craft fair, due this week".

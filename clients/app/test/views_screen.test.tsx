@@ -2,6 +2,8 @@
 import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { fireEvent } from "@solidjs/testing-library";
 import { filterCount } from "../src/views/task_filters";
+import { pickFilter } from "./pick_filter";
+import { screen as screenOf } from "./screen_media";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { viewsScreen } from "../src/screens/views";
@@ -23,14 +25,10 @@ async function setup() {
 }
 
 const titles = (el: HTMLElement) => [...el.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
-// The filter bar is behind the Filter button until a filter is set. Solid
-// delegates clicks through the document, so the screen is attached first.
+// Solid delegates clicks through the document, so the screen is attached first.
 const pickTag = (el: HTMLElement, tag: string) => {
   document.body.append(el);
-  el.querySelector<HTMLButtonElement>('button[title="Filters"]')!.click();
-  const select = el.querySelector<HTMLSelectElement>('select[aria-label="Tag"]')!;
-  select.value = tag;
-  select.dispatchEvent(new Event("change"));
+  pickFilter(el, "Tag", `#${tag}`);
 };
 
 describe("views screen filters", () => {
@@ -68,7 +66,7 @@ describe("views screen filters", () => {
     const again = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await again.refresh();
     const reloaded = viewsScreen(again, nav, "list");
-    expect([reloaded.filter.tag, reloaded.filter.text, bar(reloaded.el)]).toEqual(["home", "", null]);
+    expect([reloaded.filter.tag, reloaded.filter.text, bar(reloaded.el)]).toEqual(["home", "", ""]);
   });
 
   it("saves the parts of the global filter that a newer app wrote with a change to another", async () => {
@@ -107,7 +105,7 @@ describe("views screen filters", () => {
   it("does not carry typed text into the workspace switched to", async () => {
     const { store } = await setup();
     const main = viewsScreen(store, nav, "list");
-    pickTag(main.el, "");
+    document.body.append(main.el);
     type(main.el, "milk");
     store.chooseWorkspace("a2");
     main.dispose!();
@@ -116,8 +114,13 @@ describe("views screen filters", () => {
   });
 
   it.each(["global"] as const)("clears the text and keeps the other parts when the bar of a %s filter closes", async (scope) => {
+    // The row closes only on a phone and in a narrow pane.
+    screenOf(390, 844, "fine");
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     const { store } = await setup();
     const { el } = viewsScreen(store, nav, "list", { scope });
+    document.body.append(el);
+    toggle(el);
     pickTag(el, "home");
     type(el, "report");
     expect(titles(el)).toEqual([]);
