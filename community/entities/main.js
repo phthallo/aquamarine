@@ -108,7 +108,7 @@ function form(r, path) {
   const picker = (name, label, options) => html`<div class="ext-field${problem[name] ? " invalid" : ""}"><span>${label}</span>${aquamarine.ui.recordPicker(`f.${name}`, [d[name] ?? []].flat(), options)}${problem[name] ? html`<small class="ext-field-error" role="alert">${problem[name]}</small>` : ""}</div>`;
   const names = d.other_names || [];
   const hadNames = html`<input type="hidden" name="had_names" value="${draft ? draft.had_names : JSON.stringify(names)}">`;
-  const nameRows = names.map((name, i) => aquamarine.ui.repeatRow(html`<input type="text" name="f.other_names[]" value="${name}" maxlength="120" aria-label="Other name"><button class="btn-quiet small" name="op" value="name_remove:${i}" aria-label="Remove this name" title="Remove this name"><span class="ext-icon" data-icon="x"></span></button>`));
+  const nameRows = names.map((name, i) => aquamarine.ui.repeatRow(html`<input type="text" name="f.other_names[]" value="${name}" maxlength="120" aria-label="Other name"><button class="btn-quiet small ext-icon-btn" name="op" value="name_remove:${i}" aria-label="Remove this name" title="Remove this name"><span class="ext-icon" data-icon="x"></span></button>`));
   const addName = names.length < MAX_OTHER_NAMES && html`<div><button class="btn small" name="op" value="name_add"><span class="ext-icon" data-icon="plus"></span>Add a name</button></div>`;
   const kinds = Object.entries(KINDS).reverse().map(([value, label]) => html`<option value="${value}"${aquamarine.ui.raw(value === d.kind ? " selected" : "")}>${label}</option>`);
   return aquamarine.ui.formPage({

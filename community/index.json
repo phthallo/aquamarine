@@ -96,18 +96,18 @@
     "name": "Trackers",
     "description": "A Trackers tab for anything you count or rate each day, such as water, sleep, reading or mood: log it in one tap, see it on a chart against your goal, and answer a daily check-in in Today.",
     "author": "Aquamarine",
-    "version": "0.1.3",
+    "version": "0.1.4",
     "url": "trackers/",
-    "sha256": "eff0dd433461ecdc775aee9d72ff57f338472616fc28f4ef45fdfe025d9e2ed2"
+    "sha256": "1e1b4d75d1fb3b7c20e54f580206ae7a46b34ce306742556f4af75f7b7233e9b"
   },
   {
     "id": "entities",
     "name": "Organisations and places",
     "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
     "author": "Aquamarine",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "url": "entities/",
-    "sha256": "f64fc27917ec7b26e91ee8c8f9db2fb6ba17227d3d2cd324f929ab11bc45388f"
+    "sha256": "b1ada3b1efac738b8442093b7b0f060297102be0613fa800afc3284de74c82ce"
   },
   {
     "id": "goals",
@@ -133,8 +133,8 @@
     "name": "Saved",
     "description": "A Saved tab for the links you send from a capture box, and for photos, videos and files: the text of each page as a note, what you have and haven't read, tags, and an archive.",
     "author": "Aquamarine",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "url": "saved/",
-    "sha256": "122085779063948966700c116c8fdffaa77e8ccbe91bfeed94ad2fb615137184"
+    "sha256": "73e73fe48f843a61a9b42c61a587ce032be7bb630211fabcd93f61b69ede9363"
   }
 ]

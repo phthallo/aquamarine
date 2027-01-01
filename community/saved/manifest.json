@@ -1,7 +1,7 @@
 {
   "id": "saved",
   "name": "Saved",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "minAppVersion": "0.1.11",
   "description": "A Saved tab for the links you send from a capture box, and for photos, videos and files: the text of each page as a note, what you have and haven't read, tags, and an archive.",
   "author": "Aquamarine",
