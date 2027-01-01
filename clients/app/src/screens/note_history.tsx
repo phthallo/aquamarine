@@ -67,9 +67,9 @@ function NameField(props: { name: string | undefined; filled: boolean; onSave: (
     <form class="note-history-head" onSubmit={(e) => { e.preventDefault(); if (name().trim()) void save(name().trim()); }}>
       <input type="text" ref={input} aria-label="Version name" placeholder="Name" maxLength={NAME_MAX} value={name()} onInput={(e) => setName(e.currentTarget.value)}
         on:keydown={(e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (!busy()) props.onCancel(); } }} />
-      <Button type="submit" size="sm" variant={props.filled ? "default" : "outline"} disabled={busy() || !name().trim()}>Save</Button>
       <Show when={props.name}><Button size="sm" variant="ghost" disabled={busy()} onClick={() => save("")}>Remove name</Button></Show>
       <Button size="sm" variant="outline" disabled={busy()} onClick={() => props.onCancel()}>Cancel</Button>
+      <Button type="submit" size="sm" variant={props.filled ? "default" : "outline"} disabled={busy() || !name().trim()}>Save</Button>
     </form>
   );
 }
@@ -226,14 +226,14 @@ export function openNoteHistory(store: Store, pageId: string) {
                 </div>
               </div>
               <div class="form-actions">
+                {/* Who changed the note and when; the record menu leaves History to this dialog for notes. */}
+                <Button variant="link" size="sm" tone="quiet" class="mr-auto h-auto p-0" onClick={() => { close(); location.hash = `#/activity/page/${pageId}`; }}>Activity for this note</Button>
+                <Button variant="outline" onClick={() => close()}>Close</Button>
                 <Show when={chosen() === CURRENT} fallback={
                   <Button disabled={restoring() || !!text.error || !text() || current()?.body == null} onClick={restore}>Restore this version</Button>
                 }>
                   <Show when={!naming()}><Button data-names disabled={full() || blank() || current()?.body == null} onClick={startNaming}>Save version</Button></Show>
                 </Show>
-                <Button variant="outline" onClick={() => close()}>Close</Button>
-                {/* Who changed the note and when; the record menu leaves History to this dialog for notes. */}
-                <Button variant="link" size="sm" tone="quiet" class="end h-auto p-0" onClick={() => { close(); location.hash = `#/activity/page/${pageId}`; }}>Activity for this note</Button>
               </div>
             </>}</Show>
           </Show>

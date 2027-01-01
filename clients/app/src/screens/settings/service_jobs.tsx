@@ -260,8 +260,8 @@ export function ServiceJobs(props: { store: Store; source: JobSource; load: () =
           <p class="service-jobs-allows" aria-live="polite">{props.source.allows(ticked())}</p>
           {model()}
           <div class="form-actions">
-            <Button size="sm" disabled={working() || !ticked().length || !!problem(ticked())} onClick={() => void turnOn(ticked().map((j) => j.key))}>Turn on</Button>
             <Button size="sm" variant="ghost" disabled={working()} onClick={async () => { if (await act(props.source.leave)) { await props.load(); focus("input"); } }}>Not now</Button>
+            <Button size="sm" disabled={working() || !ticked().length || !!problem(ticked())} onClick={() => void turnOn(ticked().map((j) => j.key))}>Turn on</Button>
           </div>
         </div>
       </Show>

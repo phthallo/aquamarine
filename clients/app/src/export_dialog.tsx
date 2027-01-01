@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { FormActions } from "~/ui/form-actions";
 import { Button } from "~/ui/button";
 import { Segmented } from "~/ui/segmented";
 import type { Store } from "./store";
@@ -17,10 +18,7 @@ export async function exportTaskList(store: Store, tasks: Task[], name: string) 
       <DialogContent class="confirm export-dialog">
         <DialogTitle>Export {n === 1 ? "1 task" : `${n} tasks`}</DialogTitle>
         <Segmented label="Format" options={FORMATS} value={format()} onChange={setFormat} />
-        <div class="form-actions">
-          <Button onClick={() => close(true)}>Export</Button>
-          <Button variant="outline" onClick={() => close(false)}>Cancel</Button>
-        </div>
+        <FormActions submit="Export" onSubmit={() => close(true)} onCancel={() => close(false)} />
       </DialogContent>
     </Dialog>
   ));

@@ -153,8 +153,8 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
           <DialogTitle>Keep using Aquamarine</DialogTitle>
           <p>What you made here stays in this browser.</p>
           <div class="form-actions">
-            <Button as="a" href={SIGN_UP}>Sign up</Button>
             <Button as="a" variant="outline" href={SELF_HOST}>Self-host</Button>
+            <Button as="a" href={SIGN_UP}>Sign up</Button>
           </div>
         </DialogContent>
       </Dialog>

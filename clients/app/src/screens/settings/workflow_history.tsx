@@ -5,6 +5,7 @@
 // keeps the replaced ones as a version in turn, with Undo.
 import { createResource, createSignal, For, Show } from "solid-js";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { FormActions } from "~/ui/form-actions";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import type { Store } from "../../store";
@@ -106,10 +107,7 @@ export function openWorkflowHistory(store: Store, workflow: Workflow, saved: (w:
                   )}</Show>
                 </div>
               </div>
-              <div class="form-actions">
-                <Button disabled={!chosen() || !changed(chosen()!).length} onClick={() => void restore()}>Restore this version</Button>
-                <Button variant="outline" onClick={() => close()}>Close</Button>
-              </div>
+              <FormActions submit="Restore this version" disabled={!chosen() || !changed(chosen()!).length} onSubmit={() => void restore()} cancel="Close" onCancel={() => close()} />
             </Show>}</Show>
           </Show>
         </DialogContent>

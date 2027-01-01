@@ -14,7 +14,7 @@ input.live-heading { min-height: 0; padding: 0; border: 0; border-radius: 0; bac
 .live-composer .live-filters { padding-top: 8px; }
 .live-composer [inert] { max-height: 200px; overflow: hidden; }
 .live-composer .vlist .vgroup { margin: 0; }
-.live-actions { display: flex; gap: 8px; padding-top: 8px; }
+.live-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
 /* Its words end where the rows do. */
 .live-head > .filter-btn { margin-right: -12px; }
 @media (pointer: coarse) { input.live-heading { min-height: 44px; } }

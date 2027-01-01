@@ -50,10 +50,8 @@
 }
 
 /* Cancel and the main button at the right end, all else at the left (ui/form-actions.tsx). */
-.form-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
-.form-actions > .start { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: var(--text-sm); }
-.form-actions .end { margin-left: auto; }
-.form-actions .danger { color: var(--danger); }
+.form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 12px; }
+.form-actions > .start { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: var(--text-sm); }
 .muted { color: var(--ink-3); }
 .kbd { font-family: var(--font-mono); font-size: var(--text-2xs); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 5px; color: var(--ink-3); }
 

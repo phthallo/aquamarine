@@ -13,6 +13,7 @@ import { AGENT_LIMIT, fetchAgentList } from "../agents";
 import { inDemo } from "../extensions/hosts";
 import { AdaptiveButton } from "~/ui/adaptive-button";
 import { Button } from "~/ui/button";
+import { FormActions } from "~/ui/form-actions";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Tabs, type TabItem } from "~/ui/tabs";
 import { LoadState } from "./load_state";
@@ -52,10 +53,7 @@ function askBudget(budget: number): Promise<number | null> {
           <DialogTitle>Interruptions a day</DialogTitle>
           <form class="stack" onSubmit={(e) => { e.preventDefault(); close(Number(input.value)); }}>
             <input ref={input} type="number" aria-label="Interruptions a day" required min="0" max={BUDGET_MAX} step="1" value={budget} autofocus />
-            <div class="form-actions">
-              <Button type="submit">Save</Button>
-              <Button variant="outline" onClick={() => close(null)}>Cancel</Button>
-            </div>
+            <FormActions submit="Save" onCancel={() => close(null)} />
           </form>
         </DialogContent>
       </Dialog>

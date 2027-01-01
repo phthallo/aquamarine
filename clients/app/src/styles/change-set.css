@@ -6,6 +6,7 @@
 .uc-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--uc-label, var(--ink)); font-weight: 500; }
 .uc-done { flex: none; color: var(--uc-muted, var(--ink-3)); white-space: nowrap; }
 .uc-decide { display: inline-flex; align-items: center; gap: 4px; }
+[data-dialog] .uc-head > .uc-decide { margin-left: auto; }
 .uc-items { list-style: none; margin: 0; padding: 0 0 0 var(--uc-indent, 16px); }
 .uc-tick { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--uc-tick, var(--accent)); cursor: pointer; }
 .uc-tick:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

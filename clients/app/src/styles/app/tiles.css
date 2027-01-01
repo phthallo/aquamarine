@@ -26,7 +26,6 @@
 .form-error { color: var(--danger); font-size: var(--text-sm); margin: 0; }
 .form-error a { color: inherit; text-decoration: underline; }
 .event-editor .zone { min-height: 28px; padding-block: 0; padding-left: 6px; font-size: var(--text-sm); width: auto; max-width: 14em; }
-.confirm .form-actions { flex-wrap: wrap; }
 .confirm label.row { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
 .tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid transparent; border-radius: var(--radius); background-color: var(--field-fill); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .tz-trigger:focus-visible { background-color: var(--field-fill-on); }

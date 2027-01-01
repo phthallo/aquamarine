@@ -391,7 +391,7 @@ button.sg-chip { cursor: pointer; }
 .note-history-head input { flex: 1 1 160px; min-width: 0; width: auto; }
 .note-history-preview { min-width: 0; max-height: 60vh; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); }
 @media (hover: hover) and (pointer: fine) { .note-history-list button:not([aria-current]):hover { background: var(--state-hover); } }
-@media (pointer: coarse) { .note-history-list button, .note-history-head input, .note-history .form-actions .end { min-height: 44px; } }
+@media (pointer: coarse) { .note-history-list button, .note-history-head input, .note-history .form-actions > [data-variant="link"] { min-height: 44px; } }
 @media (max-width: 600px) {
   .note-history-panes { grid-template-columns: minmax(0, 1fr); }
 }
