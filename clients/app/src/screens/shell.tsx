@@ -44,7 +44,7 @@ import "../styles/app_head.css";
 import { extensionCommands, runExtensionShortcut } from "../actions/extension";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/version";
-import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, Library, PanelLeftClose, PanelLeftOpen, Pencil, Redo2, SquareX, Trash2, Undo2, History, Bot } from "lucide-solid";
+import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, Library, PanelLeftClose, PanelLeftOpen, Pencil, Redo2, SquareX, Trash2, Undo2, History, Bot, Plug } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
@@ -1214,6 +1214,7 @@ export function Shell(props: { store: Store }) {
       { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], suggested: 1, run: newNoteHere },
       { label: "New canvas", kind: "Do", glyph: LayoutDashboard, aliases: ["whiteboard", "board"], run: () => nav.page(s.createPage("Canvas", "", null, "canvas").id) },
       { label: "New note from template", kind: "Do", glyph: LayoutTemplate, aliases: ["template"], run: () => newFromTemplate(s, nav) },
+      ...(s.pagesSealed ? [] : [{ label: "Connect an agent", kind: "Do", glyph: Plug, run: () => attempt(async () => { (await import("./connect_agent")).connectAgent(s, "general", "General"); }) }]),
       { label: "New project", kind: "Do", glyph: Folder, run: () => import("./projects").then((m) => m.projectEditor(s)).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: newFolderHere },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
