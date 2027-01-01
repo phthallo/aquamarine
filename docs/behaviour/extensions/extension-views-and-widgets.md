@@ -61,7 +61,7 @@ When the same page is drawn again and the focus stays on the same field, or the 
 
 ### While extended
 
-A render is limited to 5 seconds for a widget and 20 seconds for a tab, and the HTML to 200 KB. An action or command is limited to 2 minutes. A call from the extension to the app is limited to 5 seconds. A widget error shows as its text in the pane. A tab error shows in a banner above the content. The message reads "<extension name> did not answer in time" when a limit is hit.
+A render is limited to 5 seconds for a widget and 20 seconds for a tab, and the HTML to 200 KB. An action or command is limited to 2 minutes. A call from the extension to the app is limited to 5 seconds. A widget error shows as its text in the pane. A tab error shows in a banner above the content. When an action fails and records changed while its button was pressed, the tab shows the changed records under that banner. The message reads "<extension name> did not answer in time" when a limit is hit.
 
 ### Finishing
 
