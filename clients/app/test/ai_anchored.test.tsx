@@ -125,10 +125,10 @@ describe("the AI beside what it is about, on a wide window", () => {
     type(reply, "split it up");
     await wait(400);
     expect(runs()[0].body.context.task_ids).toEqual(["t1"]);
-    expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Call the dentist");
+    expect(content().querySelector(".ai-pending")!.textContent).toContain("Call the dentist");
     // The list shows the change, so the card links to it; the header lists no changes.
     expect(card.querySelector(".ai-to-rows")!.textContent).toBe("1 task below");
-    expect(card.querySelector(".ai-items")).toBeNull();
+    expect(card.querySelector(".ai-item")).toBeNull();
     expect(document.querySelector(".status .ai-proposal-bar")).toBeNull();
 
     type(reply, "make it friday");
@@ -149,7 +149,7 @@ describe("the AI beside what it is about, on a wide window", () => {
     await wait();
     expect(document.querySelector(".ai-card[aria-label='AI: Buy milk']")).toBeNull();
     // The change waits on its row and in Today's Needs you, not in the header row.
-    expect(content().querySelector(".task.ai-pending")).not.toBeNull();
+    expect(content().querySelector(".ai-pending")).not.toBeNull();
     expect(document.querySelector(".app-head .ai-proposal-bar")).toBeNull();
     store.stop();
   });
@@ -234,7 +234,7 @@ describe("the AI beside what it is about, on a wide window", () => {
 
     type(pill, "call the dentist");
     const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
-    const add = await vi.waitFor(() => button(card, "Add task") ?? Promise.reject(new Error("no button")));
+    const add = await vi.waitFor(() => button(card, "Add") ?? Promise.reject(new Error("no button")));
     add.focus();
     fireEvent.click(add, { detail: 1 });
     await vi.waitFor(() => expect(button(card, "Undo")).toBeTruthy());

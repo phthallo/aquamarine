@@ -345,7 +345,7 @@ describe("The AI's changes to a person's log", () => {
         const row = n.querySelector("div")!.shadowRoot?.firstElementChild;
         return row ? `+${row.querySelector(".suggested-text")!.textContent}` : n.querySelector("p")?.textContent ?? n.querySelector("strong")!.textContent;
       });
-    const above = () => [...screen.el.querySelectorAll(".ai-ext-proposals .name")].map((n) => n.textContent);
+    const above = () => [...screen.el.querySelectorAll(".ai-ext-proposals .uc-result-name")].map((n) => n.textContent);
     const note = () => document.getElementById("note")!;
     // The line above the entries, for all of the suggestions.
     const bar = () => [...screen.el.querySelectorAll<HTMLElement>("[data-suggested]")].find((n) => n.shadowRoot?.querySelector(".suggested-bar"))!.shadowRoot!;
@@ -366,7 +366,7 @@ describe("The AI's changes to a person's log", () => {
     expect(dinner().getAttribute("aria-label")).toBe("Suggested: Meal, 18 Dec");
     expect(dinner().querySelector(".suggested-head")!.textContent).toBe("Meal18 Decwith Ben");
 
-    press(dinner(), "Log meal");
+    press(dinner(), "Add");
     await vi.waitFor(() => expect(dinner().dataset.mode).toBe("done"));
     expect(server.state.records.filter((r: any) => r.data.summary === "Dinner")).toHaveLength(1);
     expect(list().filter((t) => t?.includes("Dinner"))).toEqual(["+Dinner"]);
@@ -380,7 +380,7 @@ describe("The AI's changes to a person's log", () => {
     const { rows, press, list, note } = await open("timeline", (ana) => [log("Concert", "2027-01-09", "met", [ana])]);
     await vi.waitFor(() => expect(list()).toEqual(["+Concert"]));
     expect(rows()[0].querySelector(".suggested-head")!.textContent).toBe("Met up9 Jan 2027Suggested");
-    expect([...rows()[0].querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Add meetup", "Dismiss"]);
+    expect([...rows()[0].querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Add", "Dismiss"]);
 
     press(rows()[0], "Dismiss");
     await vi.waitFor(() => expect(rows()).toEqual([]));
@@ -398,15 +398,15 @@ describe("The AI's changes to a person's log", () => {
     ], [{ id: "i1", date: "2026-12-20", kind: "meal", summary: "Lunch" }, { id: "i2", date: "2026-12-10", kind: "call", summary: "Twice" }]);
     await vi.waitFor(() => expect(list()).toEqual(["2026", "+Lunch by the river", "+Twice"]));
     const words = () => rows().map((r) => [...r.querySelectorAll("button")].map((b) => b.textContent));
-    expect(words()).toEqual([["Save change", "Dismiss"], ["Delete", "Dismiss"]]);
+    expect(words()).toEqual([["Apply", "Dismiss"], ["Apply", "Dismiss"]]);
     const struck = (row: HTMLElement) => [...row.querySelectorAll("s")].map((s) => s.textContent);
     expect(struck(rows()[0])).toEqual(["Was 20 Dec", "Was Lunch"]);
     expect(rows()[0].querySelector(".suggested-head")!.textContent).toBe("MealWas 20 Dec 19 Dec");
     // An entry whose date stays reads as the page's own entries do.
     expect(struck(rows()[1])).toEqual(["Call", "2 weeks ago", "Twice"]);
 
-    expect(bar().textContent).toBe("2 suggested changesAccept 2Dismiss all");
-    press(bar(), "Accept 2");
+    expect(bar().textContent).toBe("2 suggested changesApply 2Dismiss");
+    press(bar(), "Apply 2");
     await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode)).toEqual(["done", "deleted"]));
     const saved = () => server.state.records.filter((r: any) => r.collection === "interactions").map((r: any) => `${r.data.date} ${r.data.summary}`).sort();
     expect(saved()).toEqual(["2026-12-19 Lunch by the river"]);
@@ -424,18 +424,18 @@ describe("The AI's changes to a person's log", () => {
       await store.ai.loadProposals(true);
     };
     await vi.waitFor(() => expect(said()).toEqual(["new Dinner"]));
-    press(rows()[0], "Log meal");
+    press(rows()[0], "Add");
     await vi.waitFor(() => expect(said()).toEqual(["done Dinner"]));
 
     // The change that waits has a row of its own.
     await suggest({ id: "c1", tool: "people_update_interaction", summary: "Update", arguments: { id: "x-Dinner", summary: "Supper" } });
     await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode).sort()).toEqual(["change", "done"]));
-    press(rows().find((r) => r.dataset.mode === "change")!, "Save change");
+    press(rows().find((r) => r.dataset.mode === "change")!, "Apply");
     await vi.waitFor(() => expect(said()).toEqual(["done Supper"]));
 
     await suggest({ id: "c2", tool: "people_delete_interaction", summary: "Delete", arguments: { id: "x-Dinner" } });
     await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode).sort()).toEqual(["delete", "done"]));
-    press(rows().find((r) => r.dataset.mode === "delete")!, "Delete");
+    press(rows().find((r) => r.dataset.mode === "delete")!, "Apply");
     await vi.waitFor(() => expect(said()).toEqual(["deleted Supper"]));
 
     for (const left of [["done Supper"], ["done Dinner"], []]) {
@@ -449,11 +449,11 @@ describe("The AI's changes to a person's log", () => {
       log("Concert", "2026-12-20", "met", [ana]), log("Dinner", "2026-12-18", "meal", [ana]), log("Call", "2026-12-15", "call", [ana])
     ], [], { Dinner: "Try later.", Call: "Not allowed." });
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
-    press(bar(), "Log 3");
+    press(bar(), "Add 3");
     await vi.waitFor(() => expect(note().textContent).toContain("1 saved, 2 not saved"));
     const said = () => rows().map((r) => [r.dataset.mode, r.querySelector(".suggested-note")?.textContent]);
     await vi.waitFor(() => expect(said()).toEqual([["done", undefined], ["new", "Not saved: Try later."], ["new", "Not saved: Not allowed."]]));
-    await vi.waitFor(() => expect(bar().activeElement?.textContent).toBe("Log 2"));
+    await vi.waitFor(() => expect(bar().activeElement?.textContent).toBe("Add 2"));
 
     press(note(), "Undo");
     await vi.waitFor(() => expect(list()).toEqual(["+Dinner", "+Call"]));
@@ -474,7 +474,7 @@ describe("The AI's changes to a person's log", () => {
       return fetch(url, init);
     };
     clearNote();
-    press(bar(), "Log 2");
+    press(bar(), "Add 2");
     await vi.waitFor(() => expect(batch).toHaveBeenCalled());
     await store.switchWorkspace("a2");
     release();
@@ -506,7 +506,7 @@ describe("The AI's changes to a person's log", () => {
 
     await vi.waitFor(() => expect([...card.querySelectorAll(".ai-to-rows")].map((b) => b.textContent)).toEqual(["2 interactions below"]));
     expect([...card.querySelectorAll<HTMLElement>("li[data-ai-action]")].map((li) => li.dataset.aiAction)).toEqual(["k1"]);
-    press(card, "Add task");
+    press(card, "Add");
     await vi.waitFor(() => expect(server.state.tasks.map((t: any) => t.title)).toContain("Book the wall"));
     expect(rows()).toHaveLength(2);
     expect(server.state.records.filter((r: any) => r.collection === "interactions")).toEqual([]);

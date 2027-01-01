@@ -116,7 +116,7 @@ describe("a link inside rendered text", () => {
 
   it.each([["note", "Nowhere"], ["file", "report.pdf"]])("makes no note when no %s is named %s, and says so in the link's words", async (kind, name) => {
     const { store, server } = await app();
-    const root = mount(() => <AiRunView run={{ id: "r1", prompt: "plan", reply: `See [[${name}]].`, status: "completed", actions: [] } as unknown as AiRun} />);
+    const root = mount(() => <AiRunView run={{ id: "r1", prompt: "plan", reply: `See [[${name}]].`, status: "completed", actions: [] } as unknown as AiRun} store={store} />);
     const link = await find(root, "a[data-wiki]");
     expect(leavesFor(link)).toBeNull();
     await vi.waitFor(() => expect(document.body.textContent).toContain(`No ${kind} is named “${link.textContent}”`));

@@ -1063,7 +1063,7 @@ describe("page", () => {
     expect(document.querySelector(".event-editor")).toBeNull();
 
     card("event");
-    choose("Add event");
+    choose("Add");
     card("task");
     choose("More…");
     const form = await vi.waitFor(() => {
@@ -1280,7 +1280,7 @@ describe("page", () => {
     await showMode(screen, "Source");
     typeSource(screen.el, `${line}\n`);
     await openDot(screen.el, /./);
-    expect(q<HTMLButtonElement>(panel(), ".sg-actions button").textContent).toBe(label.startsWith("Link") ? "Link" : "Add task");
+    expect(q<HTMLButtonElement>(panel(), ".sg-actions button").textContent).toBe(label.startsWith("Link") ? "Link" : "Add");
     screen.dispose!();
     expect(askLater(store).map((a) => a.label)).toEqual([label]);
   }, 15000);
@@ -1800,7 +1800,7 @@ describe("page", () => {
     const dot = await vi.waitFor(() => dotNamed(screen.el, "Add task: Call Sam about the lease") ?? Promise.reject(new Error("no dot")), { timeout: 6000 });
     dot.click();
     // With the focus in the card, the caret has left the line, which is when Auto acts.
-    const add = [...panel().querySelectorAll("button")].find((b) => b.textContent === "Add task")!;
+    const add = [...panel().querySelectorAll("button")].find((b) => b.textContent === "Add")!;
     add.focus();
     await wait(100);
     add.click();
@@ -1845,7 +1845,7 @@ describe("page", () => {
   // Opens the task card of the first line with a Friday.
   async function openFriday(el: Element) {
     await openDot(el, /Add (task|event).* Fri\b/);
-    if (!shownButtons().includes("Add task")) choose("Create task…");
+    if (!shownButtons().includes("Add")) choose("Create task…");
   }
 
   it("adds a task under the title typed on the card, though one of that title is open", async () => {
@@ -1853,7 +1853,7 @@ describe("page", () => {
     await store.createTask({ title: "ring the agent" });
     await openFriday(screen.el);
     type(q(panel(), ".sg-title"), "ring the agent");
-    choose("Add task");
+    choose("Add");
     await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["ring the agent", "ring the agent"]));
     screen.dispose!();
     localStorage.clear();
@@ -1875,12 +1875,12 @@ describe("page", () => {
     let release = () => {};
     if (when !== "before Add") {
       server.state.hold = new Promise<void>((done) => { release = done; });
-      choose("Add task");
+      choose("Add");
     }
     void store.updatePage("p1", { body: linked });
     await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(linked));
     if (when === "before Add") {
-      choose("Add task");
+      choose("Add");
       expect(document.body.textContent).toContain("Already in Lists");
     }
     server.state.hold = null;
@@ -1908,7 +1908,7 @@ describe("page", () => {
     await store.flush();
     write(screen.el, "call the landlord on friday\n");
     await openFriday(screen.el);
-    choose("Add task");
+    choose("Add");
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(2));
     screen.dispose!();
     localStorage.clear();
@@ -1961,7 +1961,7 @@ describe("page", () => {
     await store.flush();
     let release!: () => void;
     server.state.hold = new Promise<void>((done) => { release = done; });
-    choose("Add task");
+    choose("Add");
     screen.dispose!();
     const again = pageScreen(store, nav, "p1");
     document.body.append(again.el);

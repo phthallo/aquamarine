@@ -167,7 +167,7 @@ describe("a switch to read mode and back", () => {
     const store = await open({ title: "Trip", body: "call the landlord on friday\n" });
     await show(mode, selector);
     (await el<HTMLButtonElement>(".sg-dots .mark-dot")).click();
-    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add task")!.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add")!.click();
     const linked = () => expect(store.pages.get("p1")!.body).toContain("](aquamarine:aquamarine/task-");
     await vi.waitFor(linked);
     await vi.advanceTimersByTimeAsync(seconds * 1000);

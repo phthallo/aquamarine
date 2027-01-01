@@ -2552,7 +2552,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const v = matchAt(key)!;
       return [localDismissal(v, localKind(v, blockAt(v.from), blocks, places))];
     });
-    if (dismissable.length) actions.push({ label: dismissable.length > 1 ? "Dismiss all" : "Dismiss", slot: "dismiss", run: run(() => dismiss(dismissable, here[0].from)) });
+    if (dismissable.length) actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => dismiss(dismissable, here[0].from)) });
     const lines = keys.flatMap((key): Group[] => {
       const l = lineOf(key);
       if (!l) return [];
@@ -3125,7 +3125,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     };
     return (
       <SuggestCard label="Check" icon={SpellCheck} head={<SuggestText id={headId} title={c().check.quote}>“{c().check.quote}”</SuggestText>}
-        primary={fix() ? { label: "Change", run: apply, describedBy: `${headId} ${aboutId}` } : null}
+        primary={fix() ? { label: "Apply", run: apply, describedBy: `${headId} ${aboutId}` } : null}
         dismiss={{ label: "Dismiss", run: dismissIt }}
         onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); close(); } }}>
         <SuggestNote>{c().check.message}</SuggestNote>
@@ -3256,7 +3256,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (!at || !value) return patchCard({ when: value, ...(at ? { end: "" } : {}) });
       patchCard({ when: `${value}T${at.time}`, end: c().kind === "event" && at.end && at.end > at.time ? `${value}T${at.end}` : "" });
     };
-    const add = (): CardAction => ({ label: c().kind === "event" ? "Add event" : "Add task", run: () => addCard(c()), disabled: !canAdd(c()) });
+    const add = (): CardAction => ({ label: "Add", run: () => addCard(c()), disabled: !canAdd(c()) });
     const link = (): CardAction | null => {
       const same = c().same;
       return same ? { label: c().linkFirst ? "Link" : `Link to ${same.record.title}`, run: () => linkSame(c()), describedBy: aboutId } : null;

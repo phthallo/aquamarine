@@ -193,7 +193,7 @@ describe("the answer card", () => {
         if (copied) expect(await host.currentReferenceLabel("people", ID, `@${WORDS}`)).toBe("@Anna Sorensen");
         holding = true;
         ctrlJ();
-        await vi.waitFor(() => expect(head()).toContain(copied ? "Ask AI People Anna Sorensen" : WORDS));
+        await vi.waitFor(() => expect(head()).toContain(copied ? "People Anna Sorensen" : WORDS));
         answerAll();
         await vi.waitFor(() => expect(store.ai.thread.context?.labels).toEqual({ [`people/people/${ID}`]: "Anna Sorensen" }));
       } finally {
@@ -210,7 +210,7 @@ describe("the answer card", () => {
       const { store, runs } = await pointAt(page, selector);
       try {
         ctrlJ();
-        await vi.waitFor(() => expect(head()).toMatch(/^Ask AI ./));
+        await vi.waitFor(() => expect(head()).toMatch(/^(People|Canvas) ./));
         type(box(), "when did we last talk?");
         await vi.waitFor(() => expect(runs()).toHaveLength(1));
         expect(runs()[0].body.context.records).toEqual([`people/people/${ID}`]);
@@ -375,7 +375,7 @@ describe("the answer card", () => {
     await vi.waitFor(() => expect(card()?.querySelector(".ai-group")).toBeTruthy(), { timeout: 3000 });
     await wait(100);
     expect(card()!.querySelector(".ai-to-rows")).toBeNull();
-    expect(button(card()!, "Add note")).toBeTruthy();
+    expect(button(card()!, "Add")).toBeTruthy();
     store.stop();
   });
 
@@ -457,7 +457,7 @@ describe("the answer card", () => {
     ctrlJ();
     await wait();
     type(box(), "call the dentist");
-    await vi.waitFor(() => expect(button(card()!, "Add task")).toBeTruthy());
+    await vi.waitFor(() => expect(button(card()!, "Add")).toBeTruthy());
     let shown = card()!;
     // The proposed task has a field of its own, for its title.
     let field = screen.getByLabelText("Write to today's note", { selector: "textarea" });
@@ -465,9 +465,9 @@ describe("the answer card", () => {
       fireEvent.click(button(shown, "Open in AI"));
       shown = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-chat") ?? Promise.reject(new Error("no conversation")));
       field = within(shown).getByLabelText("Ask AI", { selector: "textarea" });
-      await vi.waitFor(() => expect(button(shown, "Add task")).toBeTruthy());
+      await vi.waitFor(() => expect(button(shown, "Add")).toBeTruthy());
     }
-    const add = button(shown, "Add task");
+    const add = button(shown, "Add");
     add.focus();
     fireEvent.click(add, { detail: 1 });
     await vi.waitFor(() => expect(button(shown, "Undo")).toBeTruthy());
@@ -478,7 +478,7 @@ describe("the answer card", () => {
 
   // Focus in the write box would make Ctrl+Z undo what is typed there.
   it.each([
-    { titles: ["Call the dentist"], accept: "Add task", undo: "Undo" },
+    { titles: ["Call the dentist"], accept: "Add", undo: "Undo" },
     { titles: ["Call the dentist", "Book a flight"], accept: "Add 2", undo: "Undo all" }
   ])("moves the focus from $accept to $undo when pressed with the keyboard, where Ctrl+Z takes the change back", async ({ titles, accept, undo }) => {
     const actions = titles.map((title, i) => ({ ...addTask, id: `a${i}`, summary: `Add task “${title}”`, arguments: { title } }));

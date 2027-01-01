@@ -16,7 +16,7 @@ import { hostFor } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { attempt, notice } from "../notify";
 import { causeOf, fixOf } from "../run_result";
-import { isOffer, isTalk, kindSummary, ownVerbs, summaryText, TOOL_OFFER, type BulkVerb } from "../ai_session";
+import { acceptVerb, isOffer, isTalk, kindSummary, summaryText, TOOL_OFFER, type BulkVerb } from "../ai_session";
 import { hideUntilSent } from "../later_dismissed";
 import { noteTitle } from "../format";
 import { pageOf } from "../filing";
@@ -32,8 +32,8 @@ import { acceptedLast } from "../notification_rows";
 import { accessNeeds, asksToAnswer, browserNeeds, cardKey, cardToShow, change, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, sheetNeeds, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AccessNeed, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type SheetNeed, type ToStart } from "../needs";
 import { overdueWords } from "../views/slipped";
 import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
-import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, projectOfSet, projectOfTask, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
-import { changeLine, setTitle, tuning } from "../needs_titles";
+import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, projectOfSet, projectOfTask, setLabel, setWords, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
+import { setTitle, tuning } from "../needs_titles";
 import { answerInChannel, answerQuestion, hasWords, replyTo, type Answered } from "../question_reply";
 import { channelsOf, GENERAL, type Reply as ChannelReply } from "../channels";
 import { askWord, QuestionCard } from "./channel_question";
@@ -61,6 +61,9 @@ import { timePassed } from "../event_times";
 import { ownTitle } from "../own_changes";
 import { TimePassed } from "~/ui/proposal-row";
 import { heldReason } from "~/ui/proposal-item";
+import { ResultList } from "~/ui/result-row";
+import { ChangeRow, eventBefore } from "./change_rows";
+import type { Words } from "./entry_rows";
 import { CARD, createPlace, flash, holderOf, isDrawn, placesMoved, questionKey, TALK, talkCards } from "../one_place";
 import { Leads } from "../one_place_links";
 import { ActionArgs, askedLine, hasDetails } from "./ai_args";
@@ -807,7 +810,7 @@ function Waiting(props: NeedsProps) {
     return (
       <li>
         <button type="button" class="needs-row" data-need-row={key} aria-current={wide() && open() === key ? "true" : undefined} onClick={() => (compact() ? showCard(key) : go(key))}>
-          <Dynamic component={MARKS[at()?.mark ?? "ai"]} size={16} aria-hidden="true" />
+          <Dynamic component={at()?.icon ?? MARKS[at()?.mark ?? "ai"]} size={16} aria-hidden="true" />
           <span class="needs-row-title">{at()?.title}</span>
           <Show when={at()?.project}>{(name) => <span class="needs-row-project">{name()}</span>}</Show>
           <span class="needs-row-why">{at()?.why}</span>
@@ -1032,7 +1035,11 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
     return old && old !== now && JSON.stringify(old) === JSON.stringify(now) ? old : now;
   })), []);
   const first = () => props.actions[0];
-  const title = () => setTitle(props.store, actions());
+  // The record of one change is the card's title, over its value and where it
+  // comes from.
+  const before = eventBefore(props.store, () => (props.actions.length === 1 ? actions()[0] : undefined));
+  const words = createMemo(() => (props.actions.length === 1 ? setWords(store(), actions(), before()) : undefined));
+  const title = () => words()?.name ?? setTitle(props.store, actions());
   const burst = () => !!first().burst_id;
   const asks = () => askedLine(first());
   const alone = () => props.actions.length === 1 && !burst();
@@ -1078,6 +1085,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   const told = (a: AiAction) => !!a.memory || !!a.collection || !a.run_id && !!a.client && (hasDetails(a, props.store) || !!heldReason(a));
   // Its row can say which project it goes to.
   const project = () => (actions().some((a) => told(a) && a.arguments?.project_id) ? undefined : projectOfSet(store(), actions()));
+  const mixed = createMemo(() => actions().some((a) => acceptVerb(a) !== "Add"));
   // What goes to another service is read here before it is accepted.
   const sent = (a: AiAction) => a.remote && hasDetails(a, props.store);
   const refused = (a: AiAction) => (store(), props.store.ai.bulks.get(bulkKey)?.failed.find((f) => f.action.id === a.id)?.error);
@@ -1093,31 +1101,35 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
     </Show>
   );
   return (
-    <section class="needs-card needs-set" data-need data-asks={asks() ? "" : undefined} tabindex="-1" aria-busy={busy()} ref={(el) => { keyed(key)(el); setCard(el); }}>
-      <Show when={!burst()}><p class="needs-from">{first().booking ?? sourceOf(first())}</p></Show>
-      <ChangeSet label={(alone() && ownTitle(actions()[0])) || setLabel(props.store, actions())} under={<ProjectLine name={project()} />} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={!needs.compact()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
-        verbs={alone() && ownVerbs(actions()[0]) ? ownVerbs(actions()[0]) : asks() ? { accept: first().tool === "facts_end" ? "Not any more" : "Remove", dismiss: "Keep", dismissFirst: true } : first().tool === TOOL_OFFER ? { accept: "Always allow", dismiss: "Keep asking" } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
+    <section class="needs-card needs-set" data-need data-named={words() ? "" : undefined} data-asks={asks() ? "" : undefined} tabindex="-1" aria-busy={busy()} ref={(el) => { keyed(key)(el); setCard(el); }}>
+      <Show when={first().booking}>{(from) => <p class="needs-from">{from()}</p>}</Show>
+      <ChangeSet label={(alone() && ownTitle(actions()[0])) || words()?.name || setLabel(props.store, actions())} results={props.actions.length > 1 || burst()}
+        under={<><Show when={words()}>{(now) => <SetValue words={now()} />}</Show><ProjectLine name={words() && says(words()!, project()) ? undefined : project()} /><Show when={!burst() && !first().booking}><p class="needs-from">From {sourceOf(first())}</p></Show></>} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={!needs.compact()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
+        verbs={asks() ? { accept: first().tool === "facts_end" ? "Not any more" : "Remove", dismiss: "Keep", dismissFirst: true } : first().tool === TOOL_OFFER ? { accept: "Always allow", dismiss: "Keep asking" } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}
-        item={(a, tick) => (
-          <li class="needs-change" data-status={a.status}>{tick}
-            <span class="needs-change-text">{(props.actions.length > 1 || burst()) && !a.memory ? changeLine(props.store, a) : null}
-              <SourceLine store={props.store} source={a.source} open />
-              <Show when={refused(a)}>{(why) => <span class="wait-reason">{why()}</span>}</Show>
+        item={(a, tick) => {
+          const about = () => <>
+            <SourceLine store={props.store} source={a.source} open />
+            <Show when={refused(a)}>{(why) => <span class="wait-reason">{why()}</span>}</Show>
+            <Show when={told(a) || sent(a)}><div class="ai-args"><ActionArgs store={props.store} action={a} named={!alone() || !!words()} /></div></Show>
+            <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
+            <Show when={a.tool === TOOL_OFFER}><p class="needs-why">{acceptedLast(a)}</p></Show>
+            <Show when={a.tool === "workflows_tune"}>
+              <Show when={tuning(a)}>{(t) => <p class="needs-why">{t().reason}</p>}</Show>
+              <InstructionsDiff before={String(a.arguments.before ?? "")} after={String(a.arguments.instructions ?? "")} />
+            </Show>
+            <Show when={a.tool === "notes_add_results"}><Suspense><BrowserResults cards={resultCards(a)} /></Suspense></Show>
+          </>;
+          return props.actions.length > 1 || burst()
+            ? <ChangeRow store={props.store} action={a} tick={tick} mixed={mixed()} marked={false} class="needs-change">{about()}</ChangeRow>
+            : <li class="needs-change" data-status={a.status}><span class="needs-change-text">
               <TimePassed store={props.store} action={a} />
               <Show when={told(a) && heldReason(a)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
-              <Show when={told(a) || sent(a)}><div class="ai-args"><ActionArgs store={props.store} action={a} named={!alone()} /></div></Show>
-              <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
-              <Show when={a.tool === TOOL_OFFER}><p class="needs-why">{acceptedLast(a)}</p></Show>
-              <Show when={a.tool === "workflows_tune"}>
-                <Show when={tuning(a)}>{(t) => <p class="needs-why">{t().reason}</p>}</Show>
-                <InstructionsDiff before={String(a.arguments.before ?? "")} after={String(a.arguments.instructions ?? "")} />
-              </Show>
-              <Show when={a.tool === "notes_add_results"}><Suspense><BrowserResults cards={resultCards(a)} /></Suspense></Show>
-            </span>
-          </li>
-        )} />
+              {about()}
+            </span></li>;
+        }} />
       <Show when={review()}>{(line) => (
         <p class="needs-review">
           {line()}{" "}
@@ -1130,10 +1142,20 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   );
 }
 
+// The value that one change leaves, with what it takes the place of.
+const SetValue = (props: { words: Words }) => (
+  <Show when={props.words.state || props.words.note}>
+    <p class="uc-result-state needs-value"><Show when={props.words.state}><b>{props.words.state}</b></Show><For each={props.words.was}>{(was) => <>{" "}<span class="sr-only">instead of </span><s>{was}</s></>}</For>{props.words.note}</p>
+  </Show>
+);
+// Whether its value names the project already.
+const says = (words: Words, project: string | undefined) => !!project && `${words.state ?? ""} ${words.note ?? ""}`.split(", ").some((part) => part.trim() === project || part.trim() === `Project ${project}`);
+
 // A set the Reviewer held back: what it would change, why it was held, and
 // Restore, which makes it a card that waits.
 function HeldCard(props: { store: Store; set: AiAction[] }) {
   const store = useStore(props.store);
+  const words = createMemo(() => (props.set.length === 1 ? setWords(store(), props.set) : undefined));
   const [returning, setReturning] = createSignal(false);
   const back = async () => {
     setReturning(true);
@@ -1142,9 +1164,10 @@ function HeldCard(props: { store: Store; set: AiAction[] }) {
   return (
     <section class="needs-card" data-need tabindex="-1" aria-busy={returning()} ref={keyed(heldKey(props.set))}>
       <p class="needs-from">{sourceOf(props.set[0])}</p>
-      <p class="needs-question">{setLabel(props.store, props.set)}</p>
+      <p class="needs-question">{words()?.name ?? setLabel(props.store, props.set)}</p>
+      <Show when={words()}>{(now) => <SetValue words={now()} />}</Show>
       <ProjectLine name={projectOfSet(store(), props.set)} />
-      <Show when={props.set.length > 1}><ul class="uc-items"><For each={props.set}>{(a) => <li class="needs-change"><span class="needs-change-text">{changeLine(props.store, a)}</span></li>}</For></ul></Show>
+      <Show when={props.set.length > 1}><ResultList><For each={props.set}>{(a) => <ChangeRow store={props.store} action={a} mixed marked={false} class="needs-change" />}</For></ResultList></Show>
       <p class="needs-why">Held back{props.set[0].review?.reason ? `: ${props.set[0].review.reason}` : ""}</p>
       <div class="needs-actions"><Button size="sm" data-key="a" disabled={returning()} onClick={back}>Restore</Button></div>
     </section>

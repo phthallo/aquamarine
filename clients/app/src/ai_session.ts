@@ -1591,30 +1591,28 @@ export function pastOfAll(actions: AiAction[]) {
   return verbs.size === 1 ? [...verbs][0] : "saved";
 }
 
-// The word on a change's accept button: "Add", "Change", "Delete". "Edit"
-// would read as opening an editor, so a note edit says "Apply".
+// What a change adds rather than changes, by its verb.
+const ADDS = new Set(["Add", "Create", "Draft", "Import", "Log", "Write"]);
+
+// The word on a change's accept button: "Add" for something new, "Apply" for a
+// change or a removal.
 export function acceptVerb(action: AiAction) {
   if (action.tool === "workflows_set_level" && action.arguments.level === "auto") return "Turn on Auto";
-  const verb = verbOf(action)?.[0];
-  return verb === "Edit" ? "Apply" : verb || "Accept";
+  if (action.tool === "collections_change") return action.collection?.parts.every((part) => part.op === "add") ? "Add" : "Apply";
+  // Another server's tool says what it does in its own name: "Linear: create issue".
+  const own = action.remote ? VERBS[action.summary.match(/^[^:“]+:\s*(\p{L}+)/u)?.[1]?.toLowerCase() ?? ""] : verbOf(action)?.[0];
+  // The app's own plan of a day (screens/autoplan.tsx), which no AI makes.
+  if (action.tool === "tasks_schedule") return "Plan";
+  return ADDS.has(own ?? "") ? "Add" : "Apply";
 }
 
-// The two buttons of a waiting change of a collection made without an
-// extension: "Keep" where values would go.
-export function ownVerbs({ tool, collection }: AiAction) {
-  if (tool !== "collections_change" || !collection) return undefined;
-  const { parts, loses } = collection;
-  const field: Record<string, string> = { remove: "Delete field", type: "Change type", rename: "Rename field", add: "Add field" };
-  return { accept: parts.length > 1 ? `Make ${parts.length} changes` : field[parts[0]?.op ?? ""] ?? "Change", dismiss: loses ? "Keep" : "Dismiss" };
-}
-
-// The accept button of a set, for the `picked` ones of it: "Complete 26" when
-// all of those complete a task, "Accept 3" when they differ. A set of one, or
+// The accept button of a set, for the `picked` ones of it: "Add 2" when
+// all of those add something, "Apply 3" when they differ. A set of one, or
 // one with none picked, has the verb alone.
 export const setVerb = (picked: AiAction[], set = picked) => countVerbs(picked.map(acceptVerb), set.map(acceptVerb));
 export function countVerbs(picked: string[], set = picked) {
   const verbs = new Set(picked.length ? picked : set);
-  const [verb = "Accept"] = verbs.size === 1 ? verbs : [];
+  const [verb = "Apply"] = verbs.size === 1 ? verbs : [];
   return set.length < 2 || !picked.length ? verb : `${verb} ${picked.length}`;
 }
 

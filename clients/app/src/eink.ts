@@ -225,10 +225,8 @@ ${E}:not([data-phone="on"]) .doc .toolbar .add-property-label { display: none; }
 ${E} .doc .toolbar .page-actions { margin-left: 0; padding-left: 0; border-left: 0; }
 ${E} .mode.segment { flex: none; flex-wrap: nowrap; }
 ${E} .empty-state-art { display: none; }
-${E} :is(.ai-group, .ai-pending, .ai-pending-group, .ai-proposal-bar) { background: #fff !important; }
-${E} .ai-group:not([data-settled]) { padding-block: 8px; }
+${E} :is(.ai-pending:not(.uc-result), .ai-proposal-bar) { background: #fff !important; border: 1px solid #000; }
 ${E} .ai-decide { gap: 8px; }
-${E} .ai-item { padding-block: 4px; }
 ${E} .chip { background: none; border: 1px solid var(--line); color: #000; }
 ${E} button.chip { min-height: 48px; padding-inline: 12px; border-color: transparent; }
 ${E} .settings-tabs button, ${E} .settings .settings-list-row { min-height: 48px; }

@@ -289,15 +289,12 @@ describe("Needs you", () => {
     onTestFinished(() => { vi.useRealTimers(); });
     const { show } = await open([due("v1", "2026-12-21"), due("v2", "2026-12-23", { priority: "high" })], { needs: [], preferences: { date_format: "month_day" } });
     const set = await show("Contradiction check");
-    expect([...set.querySelectorAll(".needs-change-text")].map(text)).toEqual([
-      "Move “Venue walkthrough” to Mon Dec 21",
-      "Change task “Venue walkthrough”: due Wed Dec 23, priority"
-    ]);
+    expect([...set.querySelectorAll(".uc-result-state")].map(text)).toEqual(["Due Mon Dec 21", "Due Wed Dec 23, high"]);
   });
 
   it("shows the card of a new event whose arguments are gone", async () => {
     const { cards } = await open([{ id: "n1", run_id: "rn", tool: "events_create", summary: "Create event “Fair” at Mon 21 Dec 10:00", arguments: null }], { needs: [], changes: [] });
-    await vi.waitFor(() => expect(cards().map((c) => c.querySelector(".uc-label")!.textContent)).toEqual(["Create event “Fair” at Mon 21 Dec 10:00"]));
+    await vi.waitFor(() => expect(cards().map((c) => c.querySelector(".uc-label")!.textContent)).toEqual(["Fair"]));
   });
 
   it("shows a plain workflow paused after 3 failed runs as a status line, whose Resume turns it back on and Runs opens", async () => {
@@ -340,7 +337,7 @@ describe("Needs you", () => {
     expect(buttonIn(await show("Water the plants"), "Why?")).toBeUndefined();
     store.changed();
     expect(loads).toEqual([]);
-    const both = await show("Add 2 tasks");
+    const both = await show(", 2 to review");
     buttonIn(both, "Why?").click();
     await vi.waitFor(() => expect(says()).toBe("Couldn't load this. Try again."));
     buttonIn(both, "Why?").click();
@@ -375,10 +372,10 @@ describe("Needs you", () => {
     const buttons = (card: Element) => [...card.querySelectorAll(".uc-decide button")].map((b) => b.textContent);
     const ana = await show("Ana Ruiz");
     expect(buttons(ana)).toEqual(["Add", "Dismiss"]);
-    expect(ana.textContent).not.toContain("This time has passed.");
+    expect(ana.textContent).not.toContain("Time has passed");
     const sam = await show("Sam Lee");
     expect(buttons(sam)).toEqual(["Add", "Dismiss"]);
-    expect(text(sam)).toContain("This time has passed.");
+    expect(text(sam)).toContain("Time has passed");
     expect(filled(el)).toEqual([buttonIn(sam, "Dismiss")]);
     fireEvent.keyDown(document.activeElement!, { key: "d" });
     await vi.waitFor(() => expect(store.ai.proposals.some((a) => a.id === "b1")).toBe(false));
@@ -469,13 +466,13 @@ describe("Needs you with agents and the Reviewer", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(7));
     expect(needsCount(store)).toBe(7);
     const why = rows().map((r) => r.querySelector(".needs-row-why")!.textContent);
-    expect([why[0], ...why.slice(3)]).toEqual(["Inbox is waiting", ...Array(4).fill("From Stuck detector")]);
+    expect([why[0], ...why.slice(3)]).toEqual(["Inbox is waiting", "Stuck detector, 2 to review", ...Array(3).fill("Stuck detector")]);
     expect(el.textContent).not.toContain("Link Budget");
     // The merged set shows inside the older one, which names whose it was.
-    const both = rows().find((r) => r.textContent!.startsWith("Add 2 tasksFrom Stuck"))!;
+    const both = rows().find((r) => r.textContent!.includes("Stuck detector, 2 to review"))!;
     both.click();
     await settle();
-    expect(text(cards()[0].querySelector(".needs-from"))).toBe("Stuck detector");
+    expect(text(cards()[0].querySelector(".needs-from"))).toBe("From Stuck detector");
     expect(cards()[0].textContent).toContain("Book the caterer");
     expect(text(cards()[0].querySelector(".needs-review"))).toBe("Includes Inbox sorter's change. Restore");
     buttonIn(cards()[0], "Restore").click();
@@ -484,12 +481,12 @@ describe("Needs you with agents and the Reviewer", () => {
     expect(text(el.querySelector(".needs-agent-status"))).toBe("1 held back Show");
     buttonIn(el, "Show").click();
     const held = await show("Walk the venue");
-    expect(text(held)).toBe("Stuck detector Add task “Walk the venue” Held back : Already waiting from Merge finder. Restore");
+    expect(text(held)).toBe("Stuck detector Walk the venue New task Held back : Already waiting from Merge finder. Restore");
     buttonIn(held, "Restore").click();
     await vi.waitFor(() => expect(needsCount(store)).toBe(9));
     expect(undone).toEqual(["rc2", "rc1"]);
     // The card it now is stays open.
-    expect(text(cards()[0])).toContain("Add task “Walk the venue” Add Dismiss");
+    expect(text(cards()[0])).toContain("Walk the venue New task From Stuck detector Add Dismiss");
     expect(el.querySelector(".needs-status")).toBeNull();
   });
 
@@ -505,7 +502,7 @@ describe("Needs you with agents and the Reviewer", () => {
     await show("Follow up");
     const count = needsCount(store);
     fireEvent.keyDown(document.activeElement!, { key: "d" });
-    await vi.waitFor(() => expect(text(el.querySelector(".needs-done"))).toBe("Dismissed “Add task ‘Follow up’” Undo"));
+    await vi.waitFor(() => expect(text(el.querySelector(".needs-done"))).toBe("Dismissed “Follow up” Undo"));
     expect(cards()[0].textContent).not.toContain("Follow up");
     expect(needsCount(store)).toBe(count - 1);
     await settle();
@@ -531,7 +528,7 @@ describe("Needs you with agents and the Reviewer", () => {
     const line = () => el.querySelector(".needs-done");
     const card = () => cards().find((c) => c.textContent!.includes("Let it save"));
     await show("Let it save");
-    expect(text(card())).toBe("Close-out You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking? Turn on Auto Dismiss");
+    expect(text(card())).toBe("You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking? From Close-out Turn on Auto Dismiss");
     buttonIn(card()!, "Dismiss").click();
     await vi.waitFor(() => expect(text(line())).toBe("You can turn on Auto in Workflows Undo"));
     await settle();
@@ -1059,36 +1056,36 @@ describe("The open card", () => {
 
   it("goes on to the next card's title after a decision, and to the card that Undo brings back", async () => {
     const { server, line, place, title, press, key } = await begin();
-    expect([place(), title()]).toEqual(["1 of 6", "Add task “Call the bank”"]);
+    expect([place(), title()]).toEqual(["1 of 6", "Call the bank"]);
     await key("a");
     await vi.waitFor(() => expect(line()).toBe("Added task “Call the bank” Undo"));
     expect(place()).toBe("1 of 5");
-    expect(document.activeElement?.textContent).toBe("Add task “Pay rent”");
+    expect(document.activeElement?.textContent).toBe("Pay rent");
     await press("Undo");
     await vi.waitFor(() => expect(server.state.tasks.some((t: { title: string }) => t.title === "Call the bank")).toBe(false));
     expect(line()).toBeUndefined();
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Add task “Pay rent”"));
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Pay rent"));
 
     await press("Dismiss");
-    await vi.waitFor(() => expect(line()).toBe("Dismissed “Add task ‘Pay rent’” Undo"));
-    expect(title()).toBe("Add task “One”");
+    await vi.waitFor(() => expect(line()).toBe("Dismissed “Pay rent” Undo"));
+    expect(title()).toBe("One");
     await press("Undo");
-    await vi.waitFor(() => expect(title()).toBe("Add task “Pay rent”"));
+    await vi.waitFor(() => expect(title()).toBe("Pay rent"));
     expect(place()).toBe("1 of 5");
-    expect(document.activeElement?.textContent).toBe("Add task “Pay rent”");
+    expect(document.activeElement?.textContent).toBe("Pay rent");
   });
 
   it("puts a card off until the next day on every device, out of every count, and Undo takes it back", async () => {
     const { server, store, storage, line, title, press, key, remount, place } = await begin();
     await press("Tomorrow");
-    expect(line()).toBe("Back tomorrow: “Add task ‘Call the bank’” Undo");
-    expect(title()).toBe("Add task “Pay rent”");
+    expect(line()).toBe("Back tomorrow: “Call the bank” Undo");
+    expect(title()).toBe("Pay rent");
     expect(needsCount(store)).toBe(5);
     expect(needsWords(store)).toBe("5 waiting");
     await vi.waitFor(() => expect(server.state.snoozed).toEqual({ "changes:r1": "2026-11-04" }));
     await press("Undo");
     await vi.waitFor(() => expect(server.state.snoozed).toEqual({}));
-    expect(title()).toBe("Add task “Call the bank”");
+    expect(title()).toBe("Call the bank");
     await key("t");
     await vi.waitFor(() => expect(server.state.snoozed).toEqual({ "changes:r1": "2026-11-04" }));
 
@@ -1136,7 +1133,7 @@ describe("The open card", () => {
       return new Response(JSON.stringify({ error: "No card here" }), { status: answer, headers: { "Content-Type": "application/json" } });
     });
     await press("Tomorrow");
-    expect(title()).toBe("Add task “Pay rent”");
+    expect(title()).toBe("Pay rent");
     expect(store.pending).toBe(1);
     expect(needsCount(store)).toBe(5);
     // What the server answers meanwhile doesn't bring it back.
@@ -1153,7 +1150,7 @@ describe("The open card", () => {
     await vi.waitFor(() => expect(refused).toHaveBeenCalledWith("No card here"));
     // It is back in its place, and the open card stays.
     await vi.waitFor(() => expect(needsCount(store)).toBe(5));
-    expect(title()).toBe("Add task “One”");
+    expect(title()).toBe("One");
   });
 
   it("goes on when another device decides the open card, and keeps it open when others come", async () => {
@@ -1176,7 +1173,7 @@ describe("The open card", () => {
     expect(bar()).toBe("6 waiting 10 min left");
     await vi.advanceTimersByTimeAsync(11 * MINUTE);
     expect(bar()).toBe("10 minutes are over 10 minutes");
-    expect(title()).toBe("Add task “Call the bank”");
+    expect(title()).toBe("Call the bank");
   });
 
   it("decides one card however often it is pressed, also when the answer comes after the next card shows", async () => {
@@ -1203,7 +1200,7 @@ describe("The open card", () => {
     await vi.waitFor(() => expect(line()).toBe("Added task “Call the bank” Undo"));
     expect(sent).toEqual(["a1"]);
     expect(place()).toBe("1 of 5");
-    expect(title()).toBe("Add task “Pay rent”");
+    expect(title()).toBe("Pay rent");
     // Letters typed on, as after an answer was sent, each restart the wait.
     for (let i = 0; i < 4; i++) {
       await vi.advanceTimersByTimeAsync(300);
@@ -1266,7 +1263,7 @@ describe("The open card", () => {
     await press("Add");
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("The task list is locked"));
     expect(place()).toBe("1 of 6");
-    expect(title()).toBe("Add task “Call the bank”");
+    expect(title()).toBe("Call the bank");
     expect(line()).toBeUndefined();
     clearNote();
   });
@@ -1797,7 +1794,7 @@ describe("Needs you after a switch of workspace", () => {
     onTestFinished(clearNote);
     return { ...at, sent, bar, switched, answered, shown };
   }
-  const OWN = "2 waiting 10 minutes Add task “Book a room” From AI Add task “Order paper” From AI 1 of 2 AI Add task “Book a room” Add Dismiss Tomorrow";
+  const OWN = "2 waiting 10 minutes Book a room From AI Order paper From AI 1 of 2 Book a room New task From AI Add Dismiss Tomorrow";
 
   it("shows nothing of a card whose dismiss was still on its way", async () => {
     const { el, sent, shown, switched, answered } = await begin();
@@ -1874,7 +1871,7 @@ describe("Needs you after a switch of workspace", () => {
     const slot = document.body.appendChild(document.createElement("div"));
     const dispose = render(() => <NoteProposal store={store} pageId="p1" body="Text" title="Plan" />, slot);
     onTestFinished(() => { dispose(); slot.remove(); });
-    (await vi.waitFor(() => buttonIn(slot, "Accept all") ?? Promise.reject(new Error("no Accept all")))).click();
+    (await vi.waitFor(() => buttonIn(slot, "Apply") ?? Promise.reject(new Error("no Accept all")))).click();
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     await switched();
     await answered();
@@ -2166,20 +2163,20 @@ describe("Needs you beside the timeline", () => {
     await vi.waitFor(() => expect(cards()).toHaveLength(2));
     await settle();
     buttonIn(cards()[0], "Dismiss").click();
-    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Add task ‘Renew the card’” Undo"]));
-    expect(titles()).toEqual(["Add 2 tasks", "Add task “Water the plants”"]);
+    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Renew the card” Undo"]));
+    expect(titles()).toEqual(["Add 2 tasks", "Water the plants"]);
     await settle();
     const tick = () => el.querySelector<HTMLInputElement>(".uc-tick")!;
     tick().click();
     const same = () => [tick().checked, lines()];
-    const kept = [false, ["Dismissed “Add task ‘Renew the card’” Undo"]];
+    const kept = [false, ["Dismissed “Renew the card” Undo"]];
     button("Open Needs you")!.click();
     await vi.waitFor(() => expect(same()).toEqual(kept));
     button("Back to the timeline")!.click();
     await vi.waitFor(() => expect(same()).toEqual(kept));
     await settle();
     buttonIn(el.querySelector(".needs-done")!, "Undo").click();
-    await vi.waitFor(() => expect(titles()).toEqual(["Add task “Renew the card”", "Add 2 tasks"]));
+    await vi.waitFor(() => expect(titles()).toEqual(["Renew the card", "Add 2 tasks"]));
     expect(lines()).toEqual([]);
   });
 
@@ -2313,21 +2310,21 @@ describe("Needs you beside the timeline", () => {
     await settle();
     cards()[0].focus();
     fireEvent.keyDown(cards()[0], { key: "d" });
-    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Add task ‘Renew the card’” Undo"]));
+    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Renew the card” Undo"]));
     await settle();
     const back = buttonIn(el.querySelector(".needs-done")!, "Undo");
     back.focus();
     fireEvent.click(back, { detail: 0 });
-    await vi.waitFor(() => expect(titles()).toEqual(["Add task “Renew the card”", "Add task “Water the plants”"]));
+    await vi.waitFor(() => expect(titles()).toEqual(["Renew the card", "Water the plants"]));
     await vi.waitFor(() => expect(document.activeElement).toBe(cards()[0]));
     await settle();
     fireEvent.keyDown(cards()[0], { key: "a" });
     await vi.waitFor(() => expect(lines()).toEqual(["Added task “Renew the card” Undo"]));
     await vi.waitFor(() => expect(document.activeElement).toBe(cards()[0]));
-    expect(titles()).toEqual(["Add task “Water the plants”"]);
+    expect(titles()).toEqual(["Water the plants"]);
     await settle();
     fireEvent.keyDown(document.activeElement!, { key: "d" });
-    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Add task ‘Water the plants’” Undo"]));
+    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Water the plants” Undo"]));
     await vi.waitFor(() => expect(document.activeElement).toBe(buttonIn(el.querySelector(".needs-done")!, "Undo")));
   });
 
@@ -2338,7 +2335,7 @@ describe("Needs you beside the timeline", () => {
     expect(tick()).toBeNull();
     const toSet = async () => {
       button("Open Needs you")!.click();
-      [...el.querySelectorAll<HTMLElement>(".needs-row")].find((r) => r.textContent!.startsWith("Add 2 tasks"))!.click();
+      [...el.querySelectorAll<HTMLElement>(".needs-row")].find((r) => r.textContent!.includes(", 2 to review"))!.click();
       await settle();
     };
     await toSet();
@@ -2411,7 +2408,7 @@ describe("the changes of a client over its limit", () => {
   it("wait as one card, all ticked, with the first three shown", async () => {
     const { store, card, boxes, title, accept, sent, cards } = await begin(many(26));
     expect(needsCount(store)).toBe(1);
-    expect([title(), accept().textContent, accept().dataset.variant]).toEqual(["Claude wants to complete 26 more tasks", "Complete 26", "default"]);
+    expect([title(), accept().textContent, accept().dataset.variant]).toEqual(["Claude wants to complete 26 more tasks", "Apply 26", "default"]);
     expect(boxes().map((b) => [b.checked, b.getAttribute("aria-label")])).toEqual([1, 2, 3].map((n) => [true, `Include Complete task “Chore ${n}”`]));
     const more = buttonIn(card(), "Show 23 more");
     more.focus();
@@ -2419,12 +2416,12 @@ describe("the changes of a client over its limit", () => {
     expect(boxes()).toHaveLength(26);
     expect(document.activeElement).toBe(boxes()[3]);
     boxes()[1].click();
-    expect(accept().textContent).toBe("Complete 25");
+    expect(accept().textContent).toBe("Apply 25");
     accept().focus();
     accept().click();
     // The one without a tick still waits, with its own button.
     await vi.waitFor(() => expect(title()).toBe("Claude wants to complete 1 more task"));
-    expect(text(card().querySelector(".needs-change"))).toBe("Complete task “Chore 2”");
+    expect(text(card().querySelector(".needs-change"))).toBe("Chore 2 Complete");
     await vi.waitFor(() => expect(document.activeElement).toBe(accept()));
     expect(sent()).toEqual([["accept", 25]]);
     expect(cards()).toHaveLength(1);
@@ -2447,18 +2444,18 @@ describe("the changes of a client over its limit", () => {
   it("can't accept with no tick", async () => {
     const { boxes, accept } = await begin(many(2));
     for (const box of boxes()) box.click();
-    expect([accept().textContent, accept().disabled]).toEqual(["Complete", true]);
+    expect([accept().textContent, accept().disabled]).toEqual(["Apply", true]);
   });
 
   it("accepts none that came while the card was open until it is ticked", async () => {
     const { boxes, title, accept, arrive, card, sent } = await begin(many(3));
     boxes()[2].focus();
     await arrive(over(4), over(5));
-    expect([title(), accept().textContent]).toEqual(["Claude wants to complete 5 more tasks", "Complete 3"]);
+    expect([title(), accept().textContent]).toEqual(["Claude wants to complete 5 more tasks", "Apply 3"]);
     // The rows that were there keep the focus.
     expect(document.activeElement).toBe(boxes()[2]);
     buttonIn(card(), "Tick 2 new").click();
-    expect([boxes().length, accept().textContent, document.activeElement === boxes()[3]]).toEqual([5, "Complete 5", true]);
+    expect([boxes().length, accept().textContent, document.activeElement === boxes()[3]]).toEqual([5, "Apply 5", true]);
     await arrive(over(6));
     accept().click();
     await vi.waitFor(() => expect(title()).toBe("Claude wants to complete 1 more task"));
@@ -2470,13 +2467,13 @@ describe("the changes of a client over its limit", () => {
     const { card, title, accept, store } = await begin(many(6), { fail: { b5: why } });
     accept().click();
     await vi.waitFor(() => expect(title()).toBe("Claude wants to complete 1 more task"));
-    expect(text(card().querySelector(".needs-change"))).toBe(`Complete task “Chore 5” ${why}`);
+    expect(text(card().querySelector(".needs-change"))).toBe(`Chore 5 Complete ${why}`);
     expect([...store.ai.actions.values()].filter((a) => a.status === "applied")).toHaveLength(5);
   });
 
   it("sends more than the server takes at once in parts, and dismisses the whole card with Undo", async () => {
     const { card, accept, cards, sent, el } = await begin(many(130));
-    expect(accept().textContent).toBe("Complete 130");
+    expect(accept().textContent).toBe("Apply 130");
     buttonIn(card(), "Dismiss").click();
     await vi.waitFor(() => expect(text(el.querySelector(".needs-done"))).toBe("Dismissed “Complete 130 tasks” Undo"));
     expect(cards()).toHaveLength(0);

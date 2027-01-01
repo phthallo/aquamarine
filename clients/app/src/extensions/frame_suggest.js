@@ -115,7 +115,8 @@ export function suggestionRows(root, port, own, show) {
     return b;
   }
 
-  function drawRow(item) {
+  // `alone`: no line above has the filled button.
+  function drawRow(item, alone) {
     var li = el("li");
     li.dataset.suggested = "";
     if (own) {
@@ -168,7 +169,7 @@ export function suggestionRows(root, port, own, show) {
     }
     if (item.note) wrap.append(el("p", "suggested-note", item.note));
     var actions = el("div", "suggested-actions");
-    if (item.accept) actions.append(button("btn small", item.accept, [item.id], "apply"), button("btn-quiet small", "Dismiss", [item.id], "reject"));
+    if (item.accept) actions.append(button(alone ? "btn-primary small" : "btn small", item.accept, [item.id], "apply"), button("btn-quiet small", "Dismiss", [item.id], "reject"));
     else actions.append(button("btn-quiet small", "Undo", [item.id], "undo"));
     wrap.append(actions);
     li.append(host);
@@ -343,15 +344,15 @@ export function suggestionRows(root, port, own, show) {
         if (!slot || !s.items.length) continue;
         if (s.at) { drawTab(s); continue; }
         for (var item of s.items) {
-          var row = drawRow(item);
+          var row = drawRow(item, s.ids.length === 1);
           rows.push(row);
           place(slot, item, row);
         }
         if (s.ids.length > 1) {
           var { host, wrap } = box("div", "suggested-bar", "block");
           var actions = el("span", "suggested-actions");
-          var accept = button("btn small", s.accept, s.ids, "apply");
-          actions.append(accept, button("btn-quiet small", "Dismiss all", s.ids, "reject"));
+          var accept = button("btn-primary small", s.accept, s.ids, "apply");
+          actions.append(accept, button("btn-quiet small", "Dismiss", s.ids, "reject"));
           wrap.append(el("span", "", s.label), actions);
           slot.prepend(host);
           firstButton = accept;

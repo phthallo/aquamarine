@@ -26,3 +26,18 @@ export const setClosed = (store: Store, day: string, anchor: string, closed: boo
 
 // Forgets the entries of a day that are not among `anchors` any more.
 export const keepClosed = (store: Store, day: string, anchors: string[]) => write(store, day, (was) => was.filter((a) => anchors.includes(a)));
+
+// The sets of changes that the person closed, by what each is of. The oldest
+// are forgotten.
+const SETS = "closed_sets", KEPT = 200;
+const closedSets = (store: Store): string[] => {
+  const key = store.keptKey(SETS);
+  try { return JSON.parse((key && store.read(key)) || "[]") as string[]; } catch { return []; }
+};
+export const isSetClosed = (store: Store, set: string) => closedSets(store).includes(set);
+export function setSetClosed(store: Store, set: string, closed: boolean) {
+  const key = store.keptKey(SETS), rest = closedSets(store).filter((of) => of !== set);
+  if (!key) return;
+  store.write(key, JSON.stringify(closed ? [...rest, set].slice(-KEPT) : rest));
+  store.changed();
+}

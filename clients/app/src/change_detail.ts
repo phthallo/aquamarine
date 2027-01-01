@@ -126,6 +126,14 @@ const changesOf = (store: Store | undefined, task: Task | undefined, fields: [st
 // The fields a change to an existing task sets.
 export const taskChanges = (store: Store | undefined, task: Task | undefined, action: AiAction): FieldChange[] => changesOf(store, task, shownFields(action.arguments));
 
+// The fields that an update sets, with what each had before. Null for a change
+// of another kind. `before`: the event, where this device doesn't hold it.
+export function changedFields(store: Store, action: AiAction, before?: CalendarEvent): FieldChange[] | null {
+  if (action.remote) return null;
+  if (action.tool === "events_update") return eventFields(store, action, before).flat();
+  return action.tool === "tasks_update" || action.tool === "tasks_schedule" ? taskChanges(store, store.tasks.get(String(action.arguments.id)), action) : null;
+}
+
 const changeText = ({ label, from, to }: FieldChange) => [label, from ? `${from} → ${to}` : to].filter(Boolean).join(" ");
 
 // The lines of a row that say something, each fact after a comma.
@@ -133,10 +141,11 @@ const linesOf = (...lines: string[][]) => lines.map((facts) => facts.filter(Bool
 
 const EVENT_TIMES = new Set(["starts_at", "ends_at", "all_day", "recurrence"]);
 
-function eventChanges(store: Store, action: AiAction): string[] {
+// Its times, then its other fields.
+function eventFields(store: Store, action: AiAction, found?: CalendarEvent): [FieldChange[], FieldChange[]] {
   const args = action.arguments;
   // Once accepted, the event no longer reads as it did before.
-  const before = action.status === "proposed" ? store.cachedEvents().find((e) => e.id === args.id) : undefined;
+  const before = action.status === "proposed" ? store.cachedEvents().find((e) => e.id === args.id) ?? found : undefined;
   const clock = clockOf(store);
   const when: FieldChange[] = [];
   if (Object.keys(args).some((key) => EVENT_TIMES.has(key) || key === "timezone")) {
@@ -152,8 +161,8 @@ function eventChanges(store: Store, action: AiAction): string[] {
     if (!to && args.all_day !== undefined) when.push({ label: labelOf("all_day"), from: "", to: fieldValue(store, "all_day", args.all_day) });
     if (!before && args.recurrence !== undefined && (!to || !args.recurrence)) when.push({ label: labelOf("recurrence"), from: "", to: repeats(args.recurrence, clock) || (args.recurrence ? "changed" : "none") });
   }
-  const rest = shownFields(args).filter(([key]) => !EVENT_TIMES.has(key)).map(([key, value]) => fieldChange(store, before, key, value));
-  return linesOf(when.map(changeText), rest.map((c) => (c ? changeText(c) : "")));
+  const rest = shownFields(args).filter(([key]) => !EVENT_TIMES.has(key)).map(([key, value]) => fieldChange(store, before, key, value)).filter((c): c is FieldChange => !!c);
+  return [when, rest];
 }
 
 // A task's fields for the first line, in the order they are read.
@@ -236,7 +245,7 @@ export function changeDetail(store: Store, action: AiAction, leaveOut: string[] 
   switch (action.tool) {
     case "tasks_create": case "tasks_update": case "tasks_schedule": return taskDetail(store, action, leaveOut);
     case "events_create": return linesOf([eventWhen({ ...eventTimes(store, action), recurrence: args.recurrence }, changeClock(store, action))], newFields(store, args, action.moves ? new Set([...EVENT_TIMES, "original_date"]) : EVENT_TIMES));
-    case "events_update": return eventChanges(store, action);
+    case "events_update": return linesOf(...eventFields(store, action).map((fields) => fields.map(changeText)));
     case "events_delete": {
       const event = store.cachedEvents().find((e) => e.id === args.id);
       return event ? linesOf([eventWhen({ ...eventTimes(store, action), recurrence: event.recurrence }, clockOf(store))]) : [];

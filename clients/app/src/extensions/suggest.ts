@@ -105,7 +105,6 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
       return (field && properties?.[field]) || {};
     };
     const labels = (property(slot.kind)["x-labels"] ?? {}) as Record<string, string>;
-    const nouns = (property(slot.kind)["x-nouns"] ?? {}) as Record<string, string>;
 
     // Read only when a change names a record that is already saved.
     let records: Promise<Map<string, Data>> | null = null;
@@ -174,9 +173,7 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
       const others = part(await withOthers(data), old && await withOthers(old));
       const sameLinks = !old || !slot.refs || list(old[slot.refs]).join() === list(data[slot.refs]).join();
       const what = { new: "Suggested", change: "Suggested change", delete: "Suggested deletion", done: "Saved", deleted: "Deleted" }[mode];
-      // What is still to come can't be logged yet.
-      const verb = acceptVerb(a) === "Log" && date > today ? "Add" : acceptVerb(a);
-      verbs.set(a.id, verb);
+      verbs.set(a.id, acceptVerb(a));
       return {
         id: a.id, mode, entry, date,
         kind: part(kind, old && kindIn(old)),
@@ -187,7 +184,7 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
         links: await linksOf(data),
         ...(sameLinks ? {} : { linksWas: (await linksOf(old!)).map((l) => l.text).join(", ") }),
         note: (open && refused.get(a.id)) || heldReason(a),
-        accept: mode === "new" ? `${verb} ${nouns[valueOf(data, slot.kind)] || kind.toLowerCase()}` : mode === "change" ? "Save change" : mode === "delete" ? "Delete" : null,
+        accept: open ? acceptVerb(a) : null,
         tag: null,
         named: `${kind}, ${day}`,
         label: `${what}: ${kind}, ${day}`

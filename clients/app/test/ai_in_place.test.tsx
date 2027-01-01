@@ -72,7 +72,7 @@ describe("AI changes in place", () => {
       const pending = content().querySelector<HTMLElement>(".vcol .ai-pending")!;
       expect(pending.closest(".vcol")!.querySelector("h2")!.textContent).toContain("Urgent and important");
       expect(content().querySelectorAll(".ai-pending")).toHaveLength(1);
-      expect(button(pending, "Add task")).toBeDefined();
+      expect(button(pending, "Add")).toBeDefined();
       expect(button(pending, "Dismiss")).toBeDefined();
       const link = () => document.querySelector(".ai-answer .ai-to-rows")?.textContent;
       await vi.waitFor(() => expect(link()).toBe("Show 1 task"));
@@ -99,8 +99,8 @@ describe("AI changes in place", () => {
     const links = () => [...answer().querySelectorAll(".ai-to-rows")].map((b) => b.textContent);
     await vi.waitFor(() => expect(links()).toEqual(["2 tasks below"]));
     expect(listed()).toEqual(["a3", "a4"]);
-    expect(content().querySelectorAll(".ai-pending-group .accept")).toHaveLength(3);
-    expect(button(answer(), "Dismiss all")).toBeTruthy();
+    expect(content().querySelectorAll(".ai-pending-group .accept")).toHaveLength(1);
+    expect(button(answer(), "Dismiss")).toBeTruthy();
 
     // A key press goes along to the row's buttons.
     const link = answer().querySelector<HTMLElement>(".ai-to-rows")!;
@@ -125,7 +125,7 @@ describe("AI changes in place", () => {
     const answer = () => document.querySelector<HTMLElement>(".ai-answer")!;
     const listed = () => [...answer().querySelectorAll<HTMLElement>("li[data-ai-action]")].map((li) => li.dataset.aiAction);
     const links = () => [...answer().querySelectorAll(".ai-to-rows")].map((b) => b.textContent);
-    const barRows = () => [...content().querySelectorAll(".calendar-proposals li .summary")].map((el) => el.textContent);
+    const barRows = () => [...content().querySelectorAll(".calendar-proposals li .uc-result-name")].map((el) => el.textContent);
     const bigBar = () => content().querySelector(".calendar-proposals .ai-proposal-bar > .ai-decide");
     const server = { today, preferences: { timezone: "UTC" } };
     const closeAnswer = async () => { fireEvent.keyDown(document.querySelector(".today-tray textarea")!, { key: "Escape" }); await wait(); };
@@ -135,7 +135,7 @@ describe("AI changes in place", () => {
       const far = isoDate(new Date(Date.now() + 40 * 864e5));
       const { store } = await ask("calendar", [event("a1", "Far away", far, { run_id: "old", created_at: before }), event("a2", "Dentist", today)], { server });
       await waitFor(() => expect(listed()).toEqual(["a1"]));
-      expect(button(answer(), "Add event")).toBeTruthy();
+      expect(button(answer(), "Add")).toBeTruthy();
       expect(links()).toEqual(["1 event below"]);
       // The other is decided on its block, not on the bar as well.
       expect(content().querySelectorAll(".col .ai-pending .accept")).toHaveLength(1);
@@ -153,7 +153,7 @@ describe("AI changes in place", () => {
       expect(barRows()).toEqual([]);
 
       await closeAnswer();
-      await waitFor(() => expect(barRows().map((t) => t!.slice(0, 19))).toEqual(["Add event “Whole 4”", "Add event “Whole 5”"]));
+      await waitFor(() => expect(barRows().map((t) => t!.slice(0, 7))).toEqual(["Whole 4", "Whole 5"]));
       expect(content().querySelectorAll(".calendar-proposals li .accept")).toHaveLength(2);
       store.stop();
     });
@@ -183,11 +183,11 @@ describe("AI changes in place", () => {
     expect(document.querySelector(".ai-answer")).toBeNull();
     // The waiting change is counted on Today's Needs you, not in the header row.
     expect(document.querySelector(".app-head .ai-proposal-bar")).toBeNull();
-    const pending = content().querySelector<HTMLElement>(".task.ai-pending")!;
+    const pending = content().querySelector<HTMLElement>(".ai-pending")!;
     expect(pending.textContent).toContain("Call the dentist");
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk"]);
 
-    fireEvent.click(button(pending, "Add task"));
+    fireEvent.click(button(pending, "Add"));
     await wait(60);
     expect(content().querySelector(".ai-pending")).toBeNull();
     expect(content().querySelector('[data-ref="task:t-a1"]')!.textContent).toContain("Call the dentist");
@@ -211,7 +211,7 @@ describe("AI changes in place", () => {
     let loaded = () => {};
     server.state.hold = new Promise<void>((done) => { loaded = done; });
 
-    fireEvent.click(button(content().querySelector(".task.ai-pending")!, "Add task"));
+    fireEvent.click(button(content().querySelector(".ai-pending")!, "Add"));
     await waitFor(() => expect(titles(server)).toEqual(["Buy milk", "Call the dentist"]));
     ctrlZ();
     await wait(60);
@@ -252,7 +252,7 @@ describe("AI changes in place", () => {
     const older = vi.fn();
     undoNote("Older change", older);
     const added = () => content().querySelector<HTMLElement>('[data-ref="task:t-a1"]');
-    fireEvent.click(button(content().querySelector(".task.ai-pending")!, "Add task"));
+    fireEvent.click(button(content().querySelector(".ai-pending")!, "Add"));
     await waitFor(() => expect(added()).not.toBeNull());
     await wait(60);
     if (where === "with its own Undo") {
@@ -296,7 +296,7 @@ describe("AI changes in place", () => {
     await wait(900);
     expect(server.state.requests.some((r: any) => r.method === "PATCH" && r.path === "/pages/p1")).toBe(false);
 
-    fireEvent.click(button(content(), "Accept all"));
+    fireEvent.click(button(content(), "Apply"));
     await wait(60);
     expect(server.state.pages[0].body).toBe("Buy milk today");
     expect(content().querySelector(".ai-diff")).toBeNull();
@@ -321,7 +321,7 @@ describe("AI changes in place", () => {
 
     const block = content().querySelector<HTMLElement>(`.col[data-date="${day}"] .block.ai-pending`)!;
     expect(block.textContent).toContain("Dentist");
-    fireEvent.click(button(block, "Add event"));
+    fireEvent.click(button(block, "Add Dentist"));
     await wait(150);
     expect(server.state.events.map((e: any) => e.title)).toEqual(["Dentist"]);
     expect(content().querySelector(".block.ai-pending")).toBeNull();
@@ -370,7 +370,7 @@ describe("AI changes in place", () => {
     expect(button(content(), "Proposed: Dentist, 00:30")).toBeTruthy();
     const bar = content().querySelector<HTMLElement>(".ai-proposal-bar")!;
     fireEvent.click(bar.querySelector(".label")!);
-    expect([...bar.querySelectorAll("li")].map((li) => li.textContent)).toEqual([expect.stringContaining("today, 23:15–23:45"), expect.stringContaining("today, 00:30–01:00")]);
+    expect([...bar.querySelectorAll("li")].map((li) => li.textContent)).toEqual([expect.stringContaining("today, 23:15–23:45"), expect.stringContaining("Today, 00:30–01:00")]);
     store.stop();
   });
 
@@ -380,8 +380,8 @@ describe("AI changes in place", () => {
       { id: "a2", tool: "events_create", summary: "Create event “Fair”", arguments: null },
       { id: "a3", tool: "events_update", summary: "Change event “Fair”", arguments: null }
     ]);
-    if (route === "inbox") expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Untitled");
-    expect(content().querySelector(route === "calendar" ? ".week" : ".task")).not.toBeNull();
+    if (route === "inbox") expect(content().querySelector(".ai-pending")!.textContent).not.toBe("");
+    expect(content().querySelector(route === "calendar" ? ".week" : ".ai-pending")).not.toBeNull();
     expect(store.ai.proposals.map((a) => a.arguments)).toEqual([{}, {}, {}]);
     store.stop();
   });
@@ -398,7 +398,7 @@ describe("AI changes in place", () => {
 
     fireEvent.click(button(blocks()[1], "Proposed: Revision, 10:00"));
     await waitFor(() => expect(document.querySelectorAll("[role=dialog][aria-label='Revision']")).toHaveLength(1));
-    fireEvent.click(button(document.querySelector("[role=dialog][aria-label='Revision']")!, "Add event"));
+    fireEvent.click(button(document.querySelector("[role=dialog][aria-label='Revision']")!, "Add"));
     await waitFor(() => expect(blocks()).toEqual([]));
     expect(applied()).toEqual(["a1"]);
     store.stop();
@@ -420,7 +420,7 @@ describe("AI changes in place", () => {
       fireEvent.click(button(block(), "Proposed: Toy library swap, 14:00"));
       await waitFor(() => expect(document.querySelector(".proposed-event .n")!.textContent).toBe(title));
     } else {
-      expect([...document.querySelectorAll(".ai-item .name, .ai-item .detail")].map((n) => n.textContent)).toEqual([title, "tomorrow, 14:00–15:00"]);
+      expect([...document.querySelectorAll(".ai-item .uc-result-name, .ai-item .uc-result-state")].map((n) => n.textContent)).toEqual(["Toy library swap", "Tomorrow, 14:00–15:00 instead of Today"]);
     }
 
     // The skip can come first, while the run goes on.
@@ -429,7 +429,7 @@ describe("AI changes in place", () => {
     store.ai.set({ ...skip, moves: moves! });
     expect(store.ai.proposals.map((a) => a.id)).toEqual(["a2"]);
 
-    fireEvent.click(button(document.querySelector(route === "calendar" ? ".proposed-event" : ".ai-item")!, "Move event"));
+    fireEvent.click(button(document.querySelector(route === "calendar" ? ".proposed-event" : ".ai-item")!, "Apply"));
     await waitFor(() => expect(store.ai.proposals).toEqual([]));
     expect(store.ai.latest({ id: "a2" } as AiAction).status).toBe("applied");
     store.stop();
@@ -479,10 +479,9 @@ describe("AI changes in place", () => {
     expect(bar().querySelector(".label")!.textContent).toBe("Add 2 events 1 more from earlier");
     fireEvent.click(bar().querySelector(".label")!);
     expect([...bar().querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-      "Add event “Reading” today, 12:00–12:15, every 2 weeks on Mon, Wed, 4 times",
-      "Add event “Stand-up” today, 14:00–14:15",
-      "From earlier",
-      "Add event “Dentist” today, 10:00–10:15"
+      expect.stringContaining("New event, today, 12:00–12:15, every 2 weeks on Mon, Wed, 4 times"),
+      expect.stringContaining("New event, today, 14:00–14:15"),
+      expect.stringContaining("New event, today, 10:00–10:15")
     ]);
 
     fireEvent.click(button(bar(), "Add 2"));
@@ -505,7 +504,7 @@ describe("AI changes in place", () => {
     const decide = () => [...bar.querySelectorAll(":scope > .ai-decide > button")].map((b) => b.textContent);
     expect(notice()).toBe("Leaves out Dentist (passed) and Dentist follow-up.");
     fireEvent.click(bar.querySelector(".label")!);
-    expect([...bar.querySelectorAll("li")].map((li) => li.querySelector(".wait-reason")?.textContent)).toEqual(["This time has passed.", "Uses Dentist", undefined]);
+    expect([...bar.querySelectorAll("li")].map((li) => li.querySelector(".wait-reason")?.textContent)).toEqual(["Time has passed", "Uses Dentist", undefined]);
     // The rows of the open list say it.
     expect(notice()).toBeUndefined();
     fireEvent.click(bar.querySelector(".label")!);
@@ -515,7 +514,7 @@ describe("AI changes in place", () => {
     // One of the two left is still to come, so the buttons stay as they were,
     // and the follow-up can only be added with the passed event it uses.
     expect(notice()).toBe("Dentist has passed.");
-    expect(decide()).toEqual(["Add 2", "Dismiss all"]);
+    expect(decide()).toEqual(["Add 2", "Dismiss"]);
     expect(bar.querySelector(":scope > .ai-decide")!.hasAttribute("data-passed")).toBe(false);
     store.stop();
   });
@@ -551,15 +550,12 @@ describe("AI changes in place", () => {
     expect(bar.querySelector(".ai-records.chips .ai-ref")!.textContent).toBe("Home");
 
     const card = bar.querySelector<HTMLElement>(".ai-group")!;
-    expect(card.querySelector(".uc-label")!.textContent).toBe("Add 2 tasks");
     fireEvent.change(card.querySelector<HTMLTextAreaElement>('.ai-item [aria-label="Title"]')!, { target: { value: "Pay rent by Friday" } });
     fireEvent.click(button(card, "Add 2"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pay rent by Friday", "Call landlord"]);
-    expect(card.querySelector(".uc-label")!.textContent).toBe("2 tasks added");
-    expect(card.querySelector(".uc-done")).toBeNull();
     expect(button(card, "Undo all")).toBeTruthy();
-    expect([...card.querySelectorAll(".ai-item .state")].map((s) => s.textContent)).not.toContain("Added");
+    expect([...card.querySelectorAll(".ai-item .uc-result-act")].map((s) => s.textContent)).toEqual(["Undo", "Undo"]);
 
     // The composer under the answer keeps a half-typed message when a next step is clicked.
     const input = document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
@@ -638,9 +634,9 @@ describe("AI changes in place", () => {
     const [item, other] = document.querySelectorAll<HTMLElement>(".ai-answer .ai-item");
     expect(item.textContent).toContain("with notes");
     expect(item.textContent).not.toContain("Ask about Friday");
-    fireEvent.click(item.querySelector('[aria-label="Details"]')!);
+    fireEvent.click(button(item, "Details"));
     expect(item.querySelector(".ai-args")!.textContent).toBe("Ask about Friday");
-    expect(other.querySelector('[aria-label="Details"]')).toBeNull();
+    expect(button(other, "Details")).toBeUndefined();
     store.stop();
   });
 
@@ -714,24 +710,20 @@ describe("AI changes in place", () => {
       to("a3", "github_comment", "Comment on mona/notes#12", { owner: "mona", repo: "notes", issue_number: 12, body: "Fixed" }),
       to("a4", "github_edit_issue", "Edit acme/public#7", { owner: "acme", repo: "public", issue_number: 7, labels: ["bug"] })
     ]);
-    expect([...document.querySelectorAll(".ai-answer .ai-item .name")].map((name) => name.textContent))
-      .toEqual(["Open an issue in mona/notes: “Typo”", "Open an issue in acme/public: “Login fails”", "Comment on mona/notes#12", "Edit acme/public#7"]);
+    expect([...document.querySelectorAll(".ai-answer .ai-item .uc-result-body")].map((name) => name.textContent))
+      .toEqual(["Typo Open an issue in mona/notes in GitHub", "Login fails Open an issue in acme/public in GitHub", "Comment on mona/notes#12 In GitHub", "Edit acme/public#7 In GitHub"]);
     store.stop();
   });
 
-  it("heads a set of more than 10 changes by kind and lists them in a sheet", async () => {
+  it("shows the first 10 of a long set and the rest on request, and accepts all of it", async () => {
     const adds = Array.from({ length: 11 }, (_, n) => task(`a${n}`, { title: `Step ${n}` }));
     const rename = { id: "b1", tool: "tasks_update", summary: "Change task “Buy milk”", arguments: { id: "t1", title: "Buy oat milk" } };
     const { store } = await ask("today", [...adds, rename]);
     const card = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
-    expect(card.querySelector(".uc-label")!.textContent).toBe("Add 11 tasks and change a task");
-    expect(card.querySelector(".ai-item")).toBeNull();
-
-    fireEvent.click(button(card, "Review"));
-    const sheet = await waitFor(() => document.querySelector<HTMLElement>(".uc-sheet") ?? Promise.reject(new Error("no sheet")));
-    expect(sheet.querySelectorAll(".ai-item")).toHaveLength(12);
-    expect(sheet.querySelector('.ai-more[aria-expanded="true"]')).toBeNull();
-    expect(button(sheet, "Accept 12")).toBeTruthy();
+    expect(card.querySelectorAll(".ai-item")).toHaveLength(10);
+    expect(button(card, "Apply 12")).toBeTruthy();
+    fireEvent.click(button(card, "Show 2 more"));
+    expect(card.querySelectorAll(".ai-item")).toHaveLength(12);
     store.stop();
   });
 
@@ -740,19 +732,19 @@ describe("AI changes in place", () => {
     const fail: Record<string, string> = { a2: "Title is too long" };
     const { server, store } = await ask("inbox", actions, { fail });
 
-    expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("Add 3 tasks");
+    expect(content().querySelector(".ai-pending-group .accept")!.textContent).toBe("Add 3");
     // The inbox list shows them, so the bar is one link to them, with no buttons of its own.
     await wait();
     const group = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
     expect(group.querySelector(".ai-to-rows")!.textContent).toBe("3 tasks below");
-    expect(group.querySelector(".ai-items, .ai-decide")).toBeNull();
+    expect(group.querySelector(".ai-item, .ai-decide")).toBeNull();
     fireEvent.click(button(content(), "Add 3"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants"]);
     const status = content().querySelector<HTMLElement>(".ai-bulk")!;
     expect(status.textContent).toContain("2 added, 1 failed");
     expect(status.textContent).toContain("Title is too long");
-    expect([...content().querySelectorAll(".task.ai-pending")].map((r) => r.querySelector(".title")!.textContent)).toEqual(["Book taxi"]);
+    expect([...content().querySelectorAll(".ai-pending")].map((r) => r.querySelector(".uc-result-name")!.textContent)).toEqual(["Book taxi"]);
 
     delete fail.a2;
     fireEvent.click(button(status, "Try again"));
@@ -769,7 +761,7 @@ describe("AI changes in place", () => {
 
     const [charger, sun] = content().querySelectorAll<HTMLElement>(".ai-diff .ai-hunk");
     fireEvent.click(button(sun, "Dismiss this change"));
-    fireEvent.click(button(charger, "Keep this change"));
+    fireEvent.click(button(charger, "Apply this change"));
     await wait(100);
     expect(server.state.pages[0].body).toBe("Passport\nPhone charger\nSocks\n");
     expect(content().querySelector(".ai-diff")).toBeNull();
@@ -786,10 +778,10 @@ describe("AI changes in place", () => {
     render(() => <App store={store} />);
     await store.refresh();
     await wait(60);
-    const row = () => content().querySelector<HTMLElement>(".task.ai-pending");
+    const row = () => content().querySelector<HTMLElement>(".ai-pending");
     expect(row()!.textContent).toContain("Call the dentist");
     expect(row()!.querySelector(".wait-reason")!.textContent).toBe(reason);
-    fireEvent.click(button(row()!, "Add task"));
+    fireEvent.click(button(row()!, "Add"));
     await wait(60);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Call the dentist"]);
     expect(content().textContent).not.toContain(reason);
