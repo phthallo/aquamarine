@@ -1,3 +1,5 @@
+import { unescaped } from "./references";
+
 // `hunk` numbers each run of changed lines, so it can be kept or skipped
 // alone; text both sides share inside a changed line carries it too.
 export type Part = { op: "eq" | "del" | "ins"; text: string; hunk?: number };
@@ -63,7 +65,35 @@ function lines(s: string) {
 }
 
 const bare = (line: string) => (line.endsWith("\n") ? line.slice(0, -1) : line);
-const words = (s: string) => s.match(/\s+|[^\s]+/g) || [];
+// A link is one word, so that a change never cuts one. `a[0](b)` is code.
+const LINK = String.raw`(?<![\w\`])(?:!?\[\[[^[\]|\n]+\|[^[\]\n]+\]\]|!?\[(?:\\.|[^[\]\\\n])*\]\((?:[^()\n]|\([^()\n]*\))*\))`;
+const WORDS = new RegExp(String.raw`\s+|${LINK}|(?:[^\s![]|(?!${LINK})\S)+`, "g");
+const words = (s: string) => s.match(WORDS) || [];
+
+const CODE_OR_LINK = new RegExp(`\`[^\`\\n]*\`|${LINK}`, "g");
+const labelOf = (found: string) => (found[0] === "`" ? found
+  : unescaped(found.match(/^!?\[\[[^|]+\|(.+)\]\]$/)?.[1] ?? found.match(/^!?\[((?:\\.|[^\]\\])*)\]/)![1]!).trim() || found);
+
+// The parts to show: a link as its label, without its address. One whose
+// address alone changed stays as a removal and an addition. Code stays as it
+// is written.
+export function labelled(parts: Part[]): Part[] {
+  // Whether a code block is open in each text, and whether its line has begun.
+  const sides = { del: { code: false, begun: false }, ins: { code: false, begun: false } };
+  return parts.map((part) => {
+    const mine = part.op === "eq" ? [sides.del, sides.ins] : [sides[part.op]];
+    const text = lines(part.text).map((line) => {
+      const edge = /^[\s>]*(?:(?:[*+-]|\d+[.)])\s+)*(?:```|~~~)/.test(line);
+      const code = mine.some((side) => side.code) || edge;
+      for (const side of mine) {
+        if (edge && !side.begun) side.code = !side.code;
+        side.begun = !line.endsWith("\n");
+      }
+      return code ? line : line.replace(CODE_OR_LINK, labelOf);
+    }).join("");
+    return { ...part, text };
+  });
+}
 
 // One run of changed lines. Removed and added lines are paired in order;
 // a pair that is mostly the same shows its words, the rest show whole.
