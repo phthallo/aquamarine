@@ -575,9 +575,10 @@ export class AiSession {
   // thread is busy, or while earlier ones still wait, joins its queue and
   // goes once the runs before it end. The parts in `off` were switched off
   // and are sent from neither the screen nor the branch. `said`: the line
-  // about highlighted text showed as the person sent this.
-  async ask(prompt: string, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set(), said = false, repeat: Repeat = {}): Promise<boolean> {
-    const thread = this.find(threadId) || this.thread;
+  // about highlighted text showed as the person sent this. A thread given
+  // itself gets the message also when it was closed.
+  async ask(prompt: string, screen: AiContext, to?: string | Thread, off: ReadonlySet<keyof AiContext> = new Set(), said = false, repeat: Repeat = {}): Promise<boolean> {
+    const thread = (typeof to === "object" ? to : this.find(to)) || this.thread;
     const context = { ...mergeContext(thread.context, screen) };
     if (off.has("days") && saysDay(context)) delete context.selection;
     for (const part of off) delete context[part];

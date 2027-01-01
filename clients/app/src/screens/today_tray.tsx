@@ -662,17 +662,19 @@ export function DayTray(props: {
     const from = box();
     const line = said;
     const selected = screenContext(props.route?.() ?? "today");
+    // Read before the wait for the notes, in which Escape can close it.
+    const open = boxThread();
     // Another day's box asks about that day, unless a day is selected on the screen.
     const context = { ...selected, ...(!isToday() && !selected.days && { days: [props.date] }), search_first: true, ...(await foundNotes(props.store, text)) };
     const { ai } = props.store;
-    if (anchoredAsk() && !boxThread()) ai.boxId = ai.branch({ route: props.route?.() ?? "today" }).id;
-    const thread = boxThread()!;
-    const sent = await ai.ask(text, context, thread.id, undefined, line);
+    if (!open && anchoredAsk() && !boxThread()) ai.boxId = ai.branch({ route: props.route?.() ?? "today" }).id;
+    const thread = open ?? boxThread()!;
+    const sent = await ai.ask(text, context, thread, undefined, line);
     // Ask mode holds while the answer shows, so the next words reply to it.
     // The answer takes the place of a saved record's line.
     if (sent || ai.find(thread.id)?.error) {
       from.landed[1](null);
-      from.answerIn[1](trayFor(from, me));
+      if (boxThread() === thread) from.answerIn[1](trayFor(from, me));
     }
     return sent;
   }
