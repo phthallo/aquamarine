@@ -55,7 +55,7 @@
    on wide windows. Only the body scrolls, so the actions stay in view, and
    the dialog itself does not clip: suggestion lists are fixed overlays
    (float_list.ts) and may hang past its edge. */
-.task-editor.sheet { width: min(860px, calc(100vw - 32px)); max-width: none; padding: 20px 20px 16px; }
+.task-editor.sheet { width: min(860px, calc(100vw - 32px)); max-width: none; }
 /* Held at the top, not centred, so adding a field grows the dialog downward instead of moving it up. */
 @media (min-width: 768px) and (min-height: 501px) {
   .task-editor.sheet { top: 8dvh; translate: -50% 0; max-height: 88dvh; }

@@ -42,7 +42,7 @@
 .erow .when-date:is(.typing, :has(input:focus-visible)) input { width: auto; opacity: 1; padding: 0 10px; }
 .when-date:is(.typing, :has(input:focus-visible)) > span { visibility: hidden; }
 .when-date:has(input:disabled), .when-date.blank { color: var(--ink-3); }
-.when-clear { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; }
+.when-clear { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
 @media (pointer: coarse) { .when-clear { width: 44px; height: 44px; } }
 .when-clear:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
 @media (hover: hover) and (pointer: fine) { .when-clear:hover { background: var(--state-hover); color: var(--ink); } }
@@ -51,9 +51,9 @@
 .when-times { display: inline-flex; align-items: center; gap: 2px; }
 .erow .when-time { width: calc(8ch + 22px); padding: 6px 10px; font-variant-numeric: tabular-nums; }
 .sheet .save-as { padding-left: 11px; font-size: var(--text-xs); color: var(--ink-3); min-height: 16px; }
-.task-editor form.te { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 36px); }
+.task-editor form.te { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 48px); }
 @media (min-width: 768px) and (min-height: 501px) {
-  .task-editor form.te { max-height: calc(88dvh - 36px); }
+  .task-editor form.te { max-height: calc(88dvh - 48px); }
 }
 .task-editor .te-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: 12px; margin: -4px; padding: 4px; }
 .task-editor .te-main, .task-editor .te-props { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

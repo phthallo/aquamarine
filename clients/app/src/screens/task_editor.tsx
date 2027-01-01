@@ -687,7 +687,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <For each={filled()}>{(f) => (
                 <span class="chip">
                   <span>{describe(f.key, f.value)}</span>
-                  <button type="button" aria-label={`Remove ${describe(f.key, f.value)}`} onClick={() => dropFilled(f.key)}><X size={12} /></button>
+                  <button type="button" aria-label={`Remove ${describe(f.key, f.value)}`} onClick={() => dropFilled(f.key)}><X size={16} /></button>
                 </span>
               )}</For>
               <For each={offers()}>{(o) => (

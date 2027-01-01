@@ -5,6 +5,7 @@ import type { Verb } from "../ai_session";
 import { ChangeSet } from "~/ui/change-set";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
+import { Facts } from "~/ui/facts";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { fmtDay, fmtTimeSpan, fmtWeekday } from "../format";
 import { attempt, notice, undoNote } from "../notify";
@@ -53,7 +54,7 @@ export async function resetDaySheet(store: Store) {
   const time = (p: AutoplanPlacement) => `${day(p)} ${fmtTimeSpan(p.scheduled_at, placementEnd(p), store.timeFormat, tz)}`;
   const due = (p: AutoplanPlacement) => {
     const on = store.tasks.get(p.id)?.due_on;
-    return [givenLine(store, p), on ? `due ${fmtDay(on, today)}` : null].filter(Boolean).join(", ") || null;
+    return <Facts of={[givenLine(store, p), on && `due ${fmtDay(on, today)}`]} />;
   };
 
   await openDialog((close) => {
