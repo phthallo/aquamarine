@@ -565,7 +565,7 @@ export default function NoteMarks(props: {
               <Show when={!drafted(entry().mark) || steps().length > 1}><div class="mark-pop-foot">
                 <Show when={!drafted(entry().mark)}>
                 <Show when={entry().mark.kind === "change"} fallback={<>
-                  <Button size="sm" variant="outline" disabled={busy()} onClick={() => void decide([entry().mark], "accept")}>{suggestionActions(entry().mark).accept}</Button>
+                  <Button size="sm" disabled={busy()} onClick={() => void decide([entry().mark], "accept")}>{suggestionActions(entry().mark).accept}</Button>
                   <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void decide([entry().mark], "skip")}>{suggestionActions(entry().mark).skip}</Button>
                 </>}>
                   <Show when={!editedSince(entry().mark)} fallback={<span class="mark-pop-since">You edited this since</span>}>

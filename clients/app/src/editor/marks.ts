@@ -414,15 +414,10 @@ export function proposedText(mark: Mark) {
 // New text an agent asked in place would add below a line (G38).
 export const INSERT_AFTER = "notes_insert_after";
 
-// A suggestion's buttons and the notices after them. A line the notes
-// agents would replace says what it does: "Link" for a mention made a
-// link, "Update line" otherwise.
+// A suggestion's buttons and the notices after them.
 export function suggestionActions(mark: Mark) {
-  if (mark.tool === INSERT_AFTER) return { accept: "Insert below", skip: "Discard", accepted: "Inserted", skipped: "Discarded" };
   if (mark.tool !== "notes_replace_line") return { accept: "Add", skip: "Dismiss", accepted: "Added", skipped: "Dismissed" };
-  return typeof mark.arguments.link === "string" && mark.arguments.link
-    ? { accept: "Link", skip: "Ignore", accepted: "Linked", skipped: "Ignored" }
-    : { accept: "Update line", skip: "Ignore", accepted: "Updated", skipped: "Ignored" };
+  return { accept: "Apply", skip: "Dismiss", accepted: mark.arguments.link ? "Linked" : "Updated", skipped: "Dismissed" };
 }
 
 // What a popover says was done or is proposed. A line update shows the

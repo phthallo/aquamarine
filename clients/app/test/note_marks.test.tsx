@@ -128,8 +128,8 @@ describe("changes on a narrow note", () => {
     const line = (id: string, args: Record<string, unknown>, summary: string) =>
       mark(id, summary, body, { kind: "suggestion", status: "proposed", tool: "notes_replace_line", arguments: { id: "p1", line: "Budget is 400", ...args }, writer: { kind: "agent", name: "Notes" } });
     const cases = [
-      { args: { text: "[[Budget]] is 400", link: "Budget", reason: "Close to “Budget”" }, accept: "Link", decision: "accept", notice: "Linked" },
-      { args: { text: "Budget is 450", reason: "Newer: Budget agreed (12 Dec)" }, accept: "Update line", decision: "skip", notice: "Ignored" }
+      { args: { text: "[[Budget]] is 400", link: "Budget", reason: "Close to “Budget”" }, accept: "Apply", decision: "accept", notice: "Linked" },
+      { args: { text: "Budget is 450", reason: "Newer: Budget agreed (12 Dec)" }, accept: "Apply", decision: "skip", notice: "Dismissed" }
     ] as const;
     for (const c of cases) {
       const { sent, slot } = setup({ seen_at: null, unseen: 1, marks: [line("s", c.args, "Update “Budget is 400”")] }, body);
@@ -137,8 +137,8 @@ describe("changes on a narrow note", () => {
       const row = await vi.waitFor(() => { const r = document.querySelector(".marks-list li"); expect(r).not.toBeNull(); return r!; });
       expect(row.textContent).toContain(c.args.reason);
       const buttons = [...row.querySelectorAll(".marks-row-actions button")].map((b) => b.textContent);
-      expect(buttons).toEqual([c.accept, "Ignore"]);
-      fireEvent.click([...row.querySelectorAll<HTMLButtonElement>(".marks-row-actions button")].find((b) => b.textContent === (c.decision === "accept" ? c.accept : "Ignore"))!);
+      expect(buttons).toEqual([c.accept, "Dismiss"]);
+      fireEvent.click([...row.querySelectorAll<HTMLButtonElement>(".marks-row-actions button")].find((b) => b.textContent === (c.decision === "accept" ? c.accept : "Dismiss"))!);
       await vi.waitFor(() => expect(sent.find((s) => s.path === "/ai/actions/batch")?.body).toMatchObject({ ids: ["s"], decision: c.decision }));
       await vi.waitFor(() => expect(document.body.textContent).toContain(c.notice));
       cleanup();
