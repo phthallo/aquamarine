@@ -15,7 +15,7 @@
 .uc-writer { font-weight: 600; }
 .uc-open { border: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
 @media (hover: hover) and (pointer: fine) { .uc-open:hover { text-decoration: underline; } }
-.uc-record { color: var(--link); }
+a.uc-record { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 span.uc-record { color: var(--ink-2); }
 .uc-receipt .when { flex: none; padding-top: 3px; font-variant-numeric: tabular-nums; }
 /* Centred on the first line of the row, whose text is 22px tall, and as wide

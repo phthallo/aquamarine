@@ -21,4 +21,4 @@
 .pp-restore { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .tray-question .pp-more { justify-self: start; color: var(--ink-2); font-size: var(--text-xs); }
 .tray-question .pp-consent { color: var(--ink-2); }
-.pp-person { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.pp-person { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
