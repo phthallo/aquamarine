@@ -6,6 +6,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { ColorSwatches } from "~/ui/color-swatches";
+import { SearchField } from "~/ui/search-field";
 import { removeItem, SettingsList, useLoad } from "./row";
 import "../../styles/later/tag_menu.css";
 
@@ -66,7 +67,7 @@ export function Tags(props: { store: Store }) {
   return (
     <>
       <Show when={(tags()?.length ?? 0) > SEARCH_FROM}>
-        <input type="search" enterkeyhint="search" class="tag-search" placeholder="Search tags" aria-label="Search tags" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+        <SearchField class="tag-search" label="Search tags" placeholder="Search tags" value={query()} onValue={setQuery} />
       </Show>
       <SettingsList items={shown()} error={error()} retry={load} empty={query() ? "No tag matches" : "No tags yet. Type #name in a task or note to add one."} label="Tags">{(tag) => (
         <div class="row tag-row" data-tag-menu={tag.name}>

@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { ArrowRightLeft, Check } from "lucide-solid";
 import type { Store } from "../store";
 import { ownMenu } from "../menu_target";
+import { SearchField } from "~/ui/search-field";
 import type { Account } from "../types";
 
 // Up to this many, the menu is a plain list; past it, a filter and groups.
@@ -100,11 +101,10 @@ export function WorkspaceList(props: { store: Store; current: string | null; foc
           )}</For>
         </div>
       }>
-        <input
-          type="text"
+        <SearchField
           class="workspace-filter"
           role="combobox"
-          aria-label="Filter workspaces"
+          label="Filter workspaces"
           aria-expanded="true"
           aria-controls={`${id}-list`}
           aria-autocomplete="list"
@@ -112,7 +112,7 @@ export function WorkspaceList(props: { store: Store; current: string | null; foc
           placeholder="Find a workspace"
           autocomplete="off"
           value={query()}
-          onInput={(e) => { setQuery(e.currentTarget.value); setActive(0); if (list) list.scrollTop = 0; }}
+          onValue={(words) => { setQuery(words); setActive(0); if (list) list.scrollTop = 0; }}
           on:keydown={keydown}
           ref={(el) => { if (props.focus) queueMicrotask(() => el.focus()); }}
         />

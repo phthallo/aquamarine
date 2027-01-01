@@ -137,9 +137,10 @@
 .canvas-spot { position: absolute; z-index: 1; width: 9px; height: 9px; margin: -4.5px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
 /* The search for a card (canvas/add_picker.tsx): the palette's list in a popover, or a phone's whole screen. */
 .canvas-add { width: 320px; max-width: calc(100vw - 16px); margin: 0; padding: 0; overflow: hidden; }
-.canvas-add-head { display: flex; align-items: center; padding: 0 4px; border-bottom: 1px solid var(--line); }
-.palette .canvas-add-head > input { flex: 1; min-width: 0; min-height: 44px; padding: 0 4px; border: 0; background: none; font-size: var(--text-base); box-shadow: none; }
-.canvas-add-head > input:first-child { padding-left: 12px; }
+.canvas-add-head { display: flex; align-items: center; gap: 4px; padding: 8px 8px 0; }
+/* A field inside the popover, not the palette's own across its top. */
+.palette .canvas-add-head input { flex: 1; min-width: 0; min-height: var(--btn-h); padding-inline: 10px; border-radius: var(--radius); font-size: var(--text-base); }
+.palette .canvas-add-head .search-field > input { min-height: 0; padding: 0; }
 .canvas-add-link { display: flex; justify-content: flex-start; gap: 10px; width: calc(100% - 12px); margin: 6px; padding: 0 10px; background: var(--option-active); }
 .canvas-add-link > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-add-problem { margin: 0; padding: 12px 16px; color: var(--ink-3); font-size: var(--text-sm); }
