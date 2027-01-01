@@ -101,6 +101,33 @@ describe("files not uploaded yet", () => {
     second.stop();
   });
 
+  it("find their note after a restart when the app closed before it was saved, or get a new one", async () => {
+    const { server, start, store } = await open();
+    // The list of notes has no texts, but what each one links.
+    Object.assign(server.state.pages[0], { body: "## Journal\n\n![[ridge.png]]\n", links: ["ridge.png"] });
+    const dropped = store.createPage("Trip", "![[dropped.png]]");
+    store.discardPage(dropped.id);
+    await store.flush();
+    store.stop();
+    const keep = (name: string, page: string | null, added: number) => keepFile("https://s|a1|u1", name, { added, page, size: 4, name: `${name}.png`, type: "image/png" }, new Uint8Array(4));
+    await keep("ridge", null, 1);
+    await keep("summit", null, 2);
+    await keep("valley", "local-gone", 3);
+    await keep("dropped", dropped.id, 4);
+    server.state.uploadsUnreachable = true;
+    const next = await start();
+    await vi.waitFor(async () => {
+      await next.sync();
+      expect(next.attachments.uploads).toHaveLength(3);
+    });
+    const made = next.pageByTitle("summit")!;
+    expect(made.body).toBe("![[summit.png]]\n\n![[valley.png]]");
+    expect(next.attachments.uploads.map((u) => [u.name, next.serverId(u.page!)]).sort()).toEqual([["ridge.png", "p1"], ["summit.png", made.id], ["valley.png", made.id]]);
+    expect(document.getElementById("note")?.textContent).toContain("2 files are in the new note “summit”");
+    await vi.waitFor(() => expect(device.stored(FILES)).not.toContain("dropped.png"));
+    next.stop();
+  });
+
   it("wait for their workspace over a switch, without a question", async () => {
     const { server, uploaded, store } = await open();
     server.state.uploadsUnreachable = true;

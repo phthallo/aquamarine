@@ -209,6 +209,19 @@ describe("page uploads", () => {
     other.el.remove();
   });
 
+  it("shows a file of a note that isn't saved yet only on that note", async () => {
+    const { server, store, el } = await open([], null);
+    server.state.uploadsUnreachable = true;
+    const other = pageScreen(store, nav, null);
+    document.body.append(other.el);
+    onTestFinished(() => { other.dispose!(); other.el.remove(); el.remove(); vi.mocked(nav.replace).mockClear(); });
+    await showMode(other, "Edit");
+    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { files: [new File(["x"], "map.png", { type: "image/png" })], getData: () => "", types: ["Files"] } });
+    other.el.querySelector(".rich-host .ProseMirror")!.dispatchEvent(paste);
+    await vi.waitFor(() => expect(other.el.querySelector(".upload-summary")?.textContent).toContain("map.png not uploaded"));
+    expect(el.querySelector(".upload-summary")).toBeNull();
+  });
+
   it.each([
     ["a saved note", "p1"],
     ["a new note, saved after the file was added", null]
