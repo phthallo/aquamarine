@@ -120,6 +120,17 @@ describe("note history", () => {
     expect(note()).toContain("The restore wasn't saved, so there is nothing to undo.");
   });
 
+  it("says that the device has no key when a restore can't be undone for want of it", async () => {
+    const { store } = await open({ p1: [{ id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Plan", body: "Beans" }] });
+    button("Restore this version").click();
+    await wait(20);
+    const { body: _, ...page } = store.pages.get("p1")!;
+    store.pages.set("p1", page);
+    store.api.page = async () => ({ ...page, title: "Encrypted note", locked: true });
+    await undoLast();
+    expect(document.getElementById("note")!.textContent).toContain("This note is end-to-end encrypted and this device has no key for it.");
+  });
+
   it("says that the note was deleted when its restore is undone, and the next Undo reaches the change before", async () => {
     clearUndo();
     const { server, store } = await open({ p1: [{ id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Plan", body: "Beans" }] });
