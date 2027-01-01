@@ -35,7 +35,7 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview-table td { font-size: var(--text-sm); }
 .gview-table td.num, .gview-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .gview-table tbody tr { cursor: pointer; }
-.gview-table tbody tr:hover { background: var(--surface); }
+@media (hover: hover) { .gview-table tbody tr:hover { background: var(--state-hover); } }
 .gview-table tr.done .gview-open { color: var(--ink-3); text-decoration: line-through; }
 .gview-open { all: unset; cursor: pointer; color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
 .gview-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
@@ -68,7 +68,7 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview[data-size="compact"] .gview-gallery.gview-shelf[data-item="large"] { --item: 180px; }
 .gview-gallery > .vmore { grid-column: 1 / -1; justify-self: start; }
 .gview-card { box-sizing: border-box; position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 44px; padding: var(--space); background: var(--surface); border: 1px solid transparent; border-radius: var(--radius-lg); cursor: pointer; }
-.gview-card:hover { background: var(--surface-2); }
+@media (hover: hover) { .gview-card:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface)); } }
 :root[data-eink="on"] .gview-card { border-color: var(--line); }
 .gview-card-open { all: unset; position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
 .gview-card-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -116,7 +116,7 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview-rows[data-item="small"] > .gview-card { padding-block: 5px; }
 .gview-rows[data-item="large"] > .gview-card { padding-block: 14px; }
 .gview-rows[data-item="large"] .gview-card-title { font-size: var(--text-lg); }
-.gview-rows > .gview-card:hover { background: var(--state-hover); }
+@media (hover: hover) { .gview-rows > .gview-card:hover { background: var(--state-hover); } }
 .gview-rows > .gview-card.picture-side { flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; }
 .gview-rows > .gview-card.picture-end > .gview-picture { order: 1; }
 .gview-rows .gview-picture { flex: none; width: var(--thumb); border-radius: var(--radius-sm); }

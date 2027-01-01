@@ -3,9 +3,9 @@
 .prio.p3 { color: var(--danger); }
 /* A card is a tint on the module; inside a tinted column it takes the
    module's ground instead, so it never sits as a tint in a tint. */
-.vcard { display: flex; gap: calc(var(--space) + 2px); align-items: flex-start; padding: var(--space) calc(var(--space) + 2px); background: var(--surface); border: 1px solid transparent; border-radius: var(--radius-lg); cursor: pointer; }
-.vcol .vcard { background: var(--bg); }
-@media (hover: hover) and (pointer: fine) { .vcard:hover { background: var(--surface-2); } }
+.vcard { display: flex; gap: calc(var(--space) + 2px); align-items: flex-start; padding: var(--space) calc(var(--space) + 2px); --fill: var(--surface); background: var(--fill); border: 1px solid transparent; border-radius: var(--radius-lg); cursor: pointer; }
+.vcol .vcard { --fill: var(--bg); }
+@media (hover: hover) and (pointer: fine) { .vcard:hover { background: color-mix(in srgb, var(--ink) 6%, var(--fill)); } }
 .vcard[data-lift] { cursor: grab; }
 .vcard .check-btn { margin-top: 2px; }
 .vcard .vbody { min-width: 0; flex: 1; }
