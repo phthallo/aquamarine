@@ -231,9 +231,7 @@ button.page-row { width: calc(100% + 16px); font: inherit; text-align: left; cur
 @media (hover: hover) and (pointer: fine) { .doc .writing-exit:hover { opacity: 1; background: var(--state-hover); color: var(--ink); } }
 
 /* Search and Ask */
-.search-box { width: 100%; font-size: var(--text-lg); padding: 10px 12px; }
 .ask-form { display: flex; gap: 8px; align-items: center; }
-.ask-form .search-box { flex: 1; }
 .search-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .question-row { display: flex; align-items: center; margin-right: -8px; }
 .question-row > .page-row { flex: 1; min-width: 0; margin-right: 0; }

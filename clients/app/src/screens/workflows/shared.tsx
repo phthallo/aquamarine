@@ -7,6 +7,7 @@ import type { Store } from "../../store";
 import type { AiAction, AiRun, Workflow } from "../../types";
 import { Button } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { SearchField } from "~/ui/search-field";
 import { runResult } from "../../run_result";
 import { dayLabel, fmtDay, fmtTime } from "../../format";
 import { dayOf } from "../../zone";
@@ -102,8 +103,7 @@ export function FilterMenu(props: { label: string; all: string; showAll?: boolea
 
 export function SearchBox(props: { label: string; value: string; onInput: (text: string) => void }) {
   return (
-    <input type="search" class="search-box" placeholder="Search" aria-label={props.label} autocomplete="off" maxlength="200"
-      value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} />
+    <SearchField label={props.label} placeholder="Search" autocomplete="off" maxlength="200" value={props.value} onValue={props.onInput} />
   );
 }
 
