@@ -6,7 +6,8 @@ import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { addedTasks, attempt, deleteNote, finishTask, notice, skipTask, undoNote } from "../notify";
+import { ApiError } from "../api";
+import { addedTasks, attempt, deleteNote, errorText, finishTask, notice, skipTask, undoNote } from "../notify";
 import { isClosed, isWontDo } from "../task_status";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
@@ -76,11 +77,23 @@ export function focusOnOpen(e: Event, field: string | null) {
 }
 
 // The task whose sheet shows task `id`: a subtask is not in the store's map,
-// and is edited in its parent's sheet.
-async function listedAs(store: Store, id: string) {
-  let at: string | null | undefined = id;
-  while (at && !store.tasks.has(at)) at = (store.knownTask(at) ?? await store.api.task(at).catch(() => null))?.parent_id;
-  return at || id;
+// and is edited in its parent's sheet. A task this device hasn't received yet
+// comes with a sync, which leaves out one that was deleted here. `missing` is
+// what the sheet says when there is no task to show.
+async function listedAs(store: Store, id: string): Promise<{ id: string; missing?: string }> {
+  let at = id;
+  try {
+    while (!store.tasks.has(at)) {
+      const task: Task = store.knownTask(at) ?? await store.api.task(at);
+      if (task.parent_id) { at = task.parent_id; continue; }
+      while (store.syncing) await new Promise((done) => setTimeout(done, 50));
+      if (!store.tasks.has(at)) await store.sync();
+      break;
+    }
+    return { id: at };
+  } catch (e) {
+    return e instanceof ApiError && e.status === 404 ? { id } : { id, missing: errorText(e) };
+  }
 }
 
 // Edits one task, or makes one from `patch` (the fields a view gave it from
@@ -90,7 +103,8 @@ export async function taskEditor(store: Store, { id = null, patch = {}, parseTit
   // Its repeat rule is read and written by the WebAssembly.
   if (!wasmLoaded()) await wasmReady;
   // One made on this device may have its server id by now.
-  if (id && !store.tasks.has(id = store.serverId(id))) id = await listedAs(store, id);
+  let missing = "This task was deleted.";
+  if (id && !store.tasks.has(id = store.serverId(id))) ({ id, missing = missing } = await listedAs(store, id));
   if (signal?.aborted) return null;
   return openDialog<true | null>((close) => {
     signal?.addEventListener("abort", () => close(null), { once: true });
@@ -100,7 +114,7 @@ export async function taskEditor(store: Store, { id = null, patch = {}, parseTit
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
         <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onOpenAutoFocus={(e: Event) => focusOnOpen(e, id ? null : "#task-title")}>
-          <Show when={!id || store.tasks.has(store.serverId(id))} fallback={<p class="muted">This task was deleted.</p>}>
+          <Show when={!id || store.tasks.has(store.serverId(id))} fallback={<p class="muted">{missing}</p>}>
             <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} unsaved={(check) => { unsaved = check; }} />
           </Show>
         </DialogContent>
