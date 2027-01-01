@@ -1,6 +1,6 @@
 # Agents working together
 
-This document covers how a member's agents work together: Handoffs, Self-tuning and Ask in place. For the list of agents, the levels of their workflows and the weekly report, see [workflows and agents](../workflows.md#the-agents-tab).
+This document covers how a member's agents work together: Handoffs, Self-tuning, Ask in place and Edit with an agent. For the list of agents, the levels of their workflows and the weekly report, see [workflows and agents](../workflows.md#the-agents-tab).
 
 ## Handoffs
 
@@ -169,6 +169,47 @@ The agent is offered only `notes_replace_line` and `notes_insert_after`, because
 - When the app closes in the middle, the changes sent so far stay, and the run fails after 15 minutes. Until then the agent answers that it is working on something else.
 - In a browser, a model on the member's own computer can't be reached, and the notice says "Could not reach" its address.
 
+## Edit with an agent
+
+### Summary
+
+"Edit with an agent" in the note's menu asks one of the member's agents to edit the whole note while they keep writing in it. Its changes go into the note line by line, without a yes, because the member asked for them. Each has an Undo, and "Undo all" takes back the rest. An agent asked about selected text still waits for a yes ([ask in place](#ask-in-place)).
+
+The item shows with Use AI on, for a note with text that is on the server, isn't locked and isn't a canvas, when the member has an agent that [ask in place](#starting) offers too. It is gone while an agent edits the note. Where notes are end-to-end encrypted it isn't there: the server can only put back the whole earlier text of a sealed note, so undoing one line would take the member's words with it.
+
+### The simple case
+
+Kim opens "Library bake sale" and chooses "Edit with an agent". She types "Make this clear enough to send to the volunteers", leaves Writer chosen and presses "Start" (or Ctrl+Enter). Above the note, in place of the edited time, stands "Writer is working" with "Stop". She writes on under "Volunteers". Above her, the line about the tables takes a light violet tint with a violet cursor at its end, and a moment later reads as Writer wrote it. Her own line stays where it is on the screen. When Writer is done the line above the note reads "Writer made 4 changes" with "Undo all".
+
+### What becomes of a change
+
+The app sends `POST /agents/{id}/asks {page_id, edit: true, ask}`. The run gets the note's text as the server has it, at most 400,000 characters, and the tools an ask in place gets. The note's text is given as text to edit, not as instructions. Only its changes to lines of this note (`notes_replace_line`, `notes_insert_after`) go in by themselves. Any other change it proposes waits, as an ask's does. So do all of them once the run has read a web page, a picture or encrypted data, or writes to a published note after encrypted data.
+
+- **The note is open.** The server holds the change for the app, which puts it in once typing pauses for 0.3 s, or after 2 s. It never goes in while an input method is open, or while the member selects or drags with the pointer. The caret, the selection and the member's undo list stay: Ctrl+Z never takes back a change of the agent.
+- **The caret is in its paragraph.** The change waits until the caret leaves. When the run ends first, it stays beside the paragraph as a [suggestion mark](change-marks.md) with "Update line" and "Ignore".
+- **The member writes in its paragraph.** The paragraph stays theirs, and the change waits beside it, also when they had written there before the agent came to it. Words added after the line are in the agent's version too. When the line itself was changed there is no version that keeps the member's words, and the change is dropped.
+- **The note is closed,** or the window is hidden. The server saves the changes, also those it held.
+- **Two devices, or another member.** The app in which the edit was started decides. After 10 seconds without a decision, another one of the member's that has the note open does. Text typed on any of them is merged by line.
+
+"Stop" ends the run. What it has changed stays, with its Undo, and what was held is dropped. Nothing of a stopped edit goes in later, also when the note is closed. When the server is killed the line says "is working" until a server gives the run up, within 6 minutes of one running again, unless the member presses "Stop". An edit that failed isn't tried again by itself.
+
+### Undo
+
+- Undo of one change puts back its line and leaves the rest of the note, also after the member wrote elsewhere in it, after a reload, on another device and once the note was moved or archived. While what the agent wrote isn't in the note as it left it, the mark says "You edited this since" and has no Undo.
+- "Undo all" undoes the changes of the last edit, newest first, and says how many it couldn't: "3 of 4 changes undone. …".
+- The line above the note, with "Undo all", stays for 24 hours after the edit. After that the changes are behind the "Changes" button, as others are.
+
+### On a phone
+
+The line takes the place of Star, Publish and Writing mode, which are in the note's menu meanwhile, so that the text doesn't move. On an e-ink phone it takes the place of "Add property" too. The changes are in the "Changes" sheet.
+
+### Edge cases
+
+- The whole note is refused when it is empty ("The note has no text to edit.") or too long.
+- A line that is in the note twice can't be changed. The agent is told so and can name another.
+- When the edit changes nothing, a notice reads "<Name> suggested no changes".
+- An agent does one thing at a time: "<Name> is working on something else. Try again in a few minutes."
+
 ## From MCP clients and extensions
 
 ### MCP
@@ -196,5 +237,7 @@ Handoffs were checked in the running product on 2026-12-20 (contract case `agent
 Main code: `crates/aquamarine-server/src/routes/ai/workspace/handoff.rs`, `routes/workflows.rs` (`hand_off`, `Trigger::HandedOff`), `routes/working.rs`, `clients/app/src/ui/work-row.tsx`.
 
 Ask in place: `crates/aquamarine-server/src/routes/ai/workspace/in_place.rs`, `routes/agents.rs` (`POST /agents/{id}/asks`), `routes/workflows.rs` (`ask_in_place`, `Trigger::AskedInPlace`), `clients/app/src/screens/reference_picker.tsx`, `clients/app/src/agent_tasks.ts`, `clients/app/src/screens/note_marks.tsx`. Contract case `agents/ask-in-place`.
+
+Edit with an agent: `crates/aquamarine-server/src/routes/ai/note_edits.rs`, `crates/aquamarine-core/src/note_agents/in_place.rs`, `clients/app/src/screens/note_agent.tsx`, `clients/app/src/editor/take_rich.ts` and `note_edit.ts`. Contract case `agents/edit-an-open-note`. Vitest `clients/app/test/take_rich.test.ts`: text from outside goes in to the byte, leaves the caret and is on neither side's undo list.
 
 MCP and extensions: `routes/agents.rs` (`for_client`, `ask_from_outside`), `routes/ai/endpoint.rs`, `routes/mcp_oauth.rs` (the fourth box), `clients/app/src/extensions/enhance.ts` and `host.ts` (`marksKind`). Contract cases `agents/asked-from-outside` and `mcp/oauth-sign-in`.

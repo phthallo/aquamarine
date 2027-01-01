@@ -7,6 +7,8 @@
 //! `GET /records/unseen` lists the notes with unseen changes, for the dot by
 //! their titles. `PUT` and `DELETE .../viewing` report the record on screen,
 //! which agents then leave alone (`ai::etiquette`).
+use std::sync::LazyLock;
+
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
@@ -20,6 +22,7 @@ use uuid::Uuid;
 use super::ai::change_titles::{LINES_SQL, with_plain_lines};
 use super::ai::etiquette::VIEW_LEASE;
 use super::ai::moved_dates::SHOWN;
+use super::ai::note_edits;
 use super::ai::sealed_changes::SEALED;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
@@ -72,6 +75,16 @@ const BY_OTHERS: &str = "a.account_id = $1 AND a.user_id = $2 \
      AND (a.client IS NOT NULL OR EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
      AND (r.workflow_id IS NOT NULL OR r.context @> '{\"unattended\": true}'::jsonb)))";
 
+/// SQL for whether `a` is a line that an agent edited or proposes for the member
+/// (`note_edits`). Its arguments say what the line was and is, so it comes
+/// without the note's texts.
+static LINES: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "(a.tool = ANY(ARRAY['notes_replace_line', 'notes_insert_after']) AND {})",
+        note_edits::EDITS
+    )
+});
+
 /// SQL for the record id an action changes in place, or null.
 const TARGET_ID: &str = "(CASE WHEN a.arguments->>'id' ~* \
      '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
@@ -121,10 +134,11 @@ async fn index(
     // `applied_at` is set right after the note is saved. The text a change
     // left is known only when the note, one of its versions or the next
     // change's undo holds the one saved then; otherwise `after` is null.
+    let lines = &*LINES;
     let rows = sqlx::query(&format!(
         "WITH marked AS (SELECT a.id, a.status, a.tool, a.summary, {LINES_SQL} AS lines, \
-         CASE WHEN $10 OR a.status = 'proposed' THEN a.arguments ELSE '{{}}'::jsonb END AS arguments, \
-         CASE WHEN $10 OR a.status = 'proposed' THEN a.undo END AS undo, \
+         CASE WHEN $10 OR a.status = 'proposed' OR {lines} THEN a.arguments ELSE '{{}}'::jsonb END AS arguments, \
+         CASE WHEN $10 AND NOT {lines} THEN a.undo END AS undo, {lines} AS edit, \
          {SEALED} AS sealed, a.depends_on, a.ai_run_id, a.applied_at, COALESCE(a.applied_at, a.created_at) AS at, \
          (a.status = 'applied' AND a.applied_at <= $5) IS TRUE AS seen, {WRITER} \
          FROM ai_actions a {WRITER_JOINS} \
@@ -197,6 +211,7 @@ async fn index(
             "depends_on": depends_on.iter().map(Uuid::to_string).collect::<Vec<_>>(),
             "at": time::json(at, ctx.zone),
             "seen": !fresh,
+            "edit": row.try_get::<bool, _>("edit")?,
             "writer": {
                 "kind": row.try_get::<String, _>("writer_kind")?,
                 "name": row.try_get::<Option<String>, _>("writer_name")?,
@@ -212,6 +227,10 @@ async fn index(
         "seen_at": since.map(|s| time::json(s, ctx.zone)),
         "unseen": unseen,
         "marks": marks,
+        "edit": match record_type {
+            "Page" => note_edits::last(&mut conn, (ctx.account.id, ctx.user.id), id, ctx.zone).await?,
+            _ => Value::Null,
+        },
     })))
 }
 
@@ -324,5 +343,8 @@ async fn left(
     .bind(id)
     .execute(&state.pool)
     .await?;
+    if record_type == "Page" {
+        note_edits::closed(&state.pool, (ctx.account.id, ctx.user.id), id).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }

@@ -2,6 +2,7 @@ import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "so
 import { isLocal, type Store } from "../store";
 import type { MarksPage } from "../editor/marks";
 import { PANE_SHOWN } from "../ui/responsive";
+import type { NoteEdit } from "../editor/note_edit";
 
 // The note's change marks (note_marks.tsx draws them), and the report that
 // the note is on screen, which makes agents wait (ai/etiquette.rs).
@@ -15,6 +16,8 @@ export function noteMarks(store: Store, noteId: () => string | null, updated: ()
   const id = createMemo(noteId);
   const updatedAt = createMemo(updated);
   const [page, setPage] = createSignal<MarksPage | null>(null);
+  // The member's last edit of the note with an agent (note_agent.tsx).
+  const [edit, setEdit] = createSignal<NoteEdit | null>(null);
   // The page's changes have their texts. Each can hold the whole note twice,
   // so they are fetched only once the member asks to see the changes.
   const [texts, setTexts] = createSignal(false);
@@ -22,10 +25,10 @@ export function noteMarks(store: Store, noteId: () => string | null, updated: ()
   let timer: ReturnType<typeof setTimeout> | undefined;
   const fetchMarks = async () => {
     const at = id(), full = wantTexts;
-    if (!at || isLocal(at)) { setPage(null); return; }
+    if (!at || isLocal(at)) { batch(() => { setPage(null); setEdit(null); }); return; }
     const got = await store.api.get<MarksPage>(`/records/page/${at}/marks?seen=1${full ? "" : "&texts=0"}`);
     if (id() !== at || full !== wantTexts) return;
-    batch(() => { setPage(got.marks.length ? got : null); setTexts(full); });
+    batch(() => { setPage(got.marks.length ? got : null); setEdit(got.edit ?? null); setTexts(full); });
   };
   // Offline: the marks show on the next load.
   const load = () => fetchMarks().catch(() => {});
@@ -38,7 +41,7 @@ export function noteMarks(store: Store, noteId: () => string | null, updated: ()
       throw e;
     }
   };
-  createEffect(on(id, () => { wantTexts = false; batch(() => { setPage(null); setTexts(false); }); void load(); }));
+  createEffect(on(id, () => { wantTexts = false; batch(() => { setPage(null); setEdit(null); setTexts(false); }); void load(); }));
   // The note changed elsewhere, such as an agent's save.
   createEffect(on(updatedAt, () => {
     clearTimeout(timer);
@@ -46,7 +49,7 @@ export function noteMarks(store: Store, noteId: () => string | null, updated: ()
     timer = setTimeout(() => void load(), RELOAD_MS);
   }, { defer: true }));
   onCleanup(() => clearTimeout(timer));
-  return { page, texts, load, loadTexts, seen: () => setPage((p) => p && { ...p, unseen: 0 }) };
+  return { page, edit, texts, load, loadTexts, seen: () => setPage((p) => p && { ...p, unseen: 0 }) };
 }
 
 // While the member uses the note it is reported on screen every RENEW_MS;
