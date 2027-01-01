@@ -205,7 +205,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
     const given = assignees.some(Boolean) && !!task && task.score >= SURE;
     const best = [task, given ? null : event, workflow].filter((r): r is TaskReading | EventReading | WorkflowReading => !!r && r.score >= SURE).sort((a, b) => b.score - a.score)[0];
     if (best) fallback = best.kind === "events" ? "event" : best.kind;
-    else if (opts.ai && (trimmed.endsWith("?") || other >= 80)) fallback = "ask";
+    else if (opts.ai && (trimmed.replace(/(\s+https?:\/\/\S+)+$/i, "").endsWith("?") || other >= 80)) fallback = "ask";
   }
 
   const list: ComposerReading[] = [];
