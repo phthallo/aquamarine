@@ -14,7 +14,6 @@
 .widget-body .tag-cloud .chip { min-height: 24px; }
 /* In a narrow tile the stepper wraps under the month rather than breaking "Dec 2026". */
 .widget-body .cal-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; font-weight: 600; margin-bottom: 6px; }
-.widget-body .cal-head .icon-btn { min-width: 22px; min-height: 22px; }
 .widget-body .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--cal-gap); text-align: center; }
 .widget-body .cal-grid .dow { font-size: var(--text-2xs); line-height: calc(16px * var(--text-scale)); color: var(--ink-3); }
 .widget-body .cal-grid button { display: grid; place-content: center; justify-items: center; min-width: 0; min-height: 0; border: 0; background: none; border-radius: var(--radius); padding: 0; font-size: var(--text-xs); color: var(--ink-2); cursor: pointer; position: relative; }

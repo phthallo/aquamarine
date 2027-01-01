@@ -112,9 +112,9 @@ function Compare(props: { file: Attachment; current: Side | undefined; earlier: 
       <Show when={!props.error} fallback={<p class="error">This version couldn't be opened on this device.</p>}>
         <Show when={pdf()}>
           <div class="file-history-pager">
-            <IconButton label="Previous page" size="touch" disabled={page() <= 1} onClick={() => setPage(page() - 1)}><ChevronLeft /></IconButton>
+            <IconButton label="Previous page" size="sm" disabled={page() <= 1} onClick={() => setPage(page() - 1)}><ChevronLeft /></IconButton>
             <span>Page {page()} of {pages()}</span>
-            <IconButton label="Next page" size="touch" disabled={page() >= pages()} onClick={() => setPage(page() + 1)}><ChevronRight /></IconButton>
+            <IconButton label="Next page" size="sm" disabled={page() >= pages()} onClick={() => setPage(page() + 1)}><ChevronRight /></IconButton>
           </div>
         </Show>
         <div class="file-history-compare">

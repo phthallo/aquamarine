@@ -231,7 +231,7 @@ export function NoteGallery(props: { store: Store; folderId: string | null }) {
               const n = () => (store().pageTree.get(f.id) || []).length;
               return (
                 <a class="note-folder" href={`#/pages/${f.id}`}>
-                  <Folder size={22} aria-hidden="true" />
+                  <Folder size={16} aria-hidden="true" />
                   <span class="note-folder-name">{f.title || "Untitled"}</span>
                   <span class="note-folder-count"><span class="sr-only">, </span>{n()}<span class="sr-only"> {n() === 1 ? "item" : "items"}</span></span>
                 </a>

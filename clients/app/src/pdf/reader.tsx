@@ -220,7 +220,7 @@ export function PdfReader(props: PdfReaderProps) {
                       <span class="pdf-highlight-page">{at() == null ? "Not in this version" : `Page ${at()}`}</span>
                     </button>
                     <Show when={props.onRemove}>
-                      <IconButton label="Remove highlight" size="touch" onClick={() => props.onRemove!(h)}><Trash2 /></IconButton>
+                      <IconButton label="Remove highlight" size="sm" onClick={() => props.onRemove!(h)}><Trash2 /></IconButton>
                     </Show>
                   </li>
                 );

@@ -99,7 +99,7 @@ function Line(props: Props & { name: string }) {
         <Match when={stored() && savesFiles(props.store)}>
           <IconButton label={`Add ${props.name} to Saved`} onClick={() => void attempt(async () => (await import("../saved_files")).saveFile(props.store, props.name))}><Bookmark size={16} aria-hidden="true" /></IconButton>
         </Match>
-        <Match when={upload()}><IconButton label={`Remove ${props.name}`} onClick={remove}><X size={16} aria-hidden="true" /></IconButton></Match>
+        <Match when={upload()}><IconButton size="sm" label={`Remove ${props.name}`} onClick={remove}><X size={16} aria-hidden="true" /></IconButton></Match>
       </Switch>
     </div>
   );
