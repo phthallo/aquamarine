@@ -224,7 +224,8 @@ describe("Working now widget", () => {
     ];
     send("working", {});
     await vi.advanceTimersByTimeAsync(1000);
-    expect(shown()).toEqual([["Notified you", undefined], ["Failed", "Is the server down? 1 to review"], ["Failed", "Overloaded. 1 to review"]]);
+    // Those with something to review come first.
+    expect(shown()).toEqual([["Failed", "Is the server down? 1 to review"], ["Failed", "Overloaded. 1 to review"], ["Notified you", undefined]]);
   });
 
   it("says that a run waits for an answer or that a change failed, and opens Needs you for the answer", async () => {
@@ -240,8 +241,8 @@ describe("Working now widget", () => {
     const rows = [...el.querySelectorAll<HTMLButtonElement>(".uc-work-ended")];
     expect(rows.map((r) => [".uc-work-result", ".uc-work-detail"].map((part) => r.querySelector(part)?.textContent))).toEqual([
       ["Needs an answer", "2 to review, 1 failed. Create task Read, and 1 more"],
-      ["2 changes, 1 failed", "Create task Write"],
-      ["1 to review, 1 failed", "Create event Mon"]
+      ["1 to review, 1 failed", "Create event Mon"],
+      ["2 changes, 1 failed", "Create task Write"]
     ]);
     setTodayTab("timeline");
     fireEvent.click(rows[0]);
