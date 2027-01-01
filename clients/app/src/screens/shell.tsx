@@ -66,7 +66,7 @@ import { draggable } from "../dnd";
 import { activePane, inAi, inFrameField, isTyping, listKey, screenKey } from "../keys";
 import { screenUrl, takeAppLinks } from "../app_links";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
-import { inExtensions, sidebarLinks, SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
+import { channelsShown, inExtensions, isShown, setShown, sidebarLinks, SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 import { EINK_NO_TABS, einkOn, onDisplayChange } from "../eink";
 import { hideCutRows } from "../eink_rows";
 import { BOTTOM_ROUTES, BottomNav, MoreButton, noteMore } from "./bottom_nav";
@@ -1126,10 +1126,13 @@ export function Shell(props: { store: Store }) {
       ...(v.listing && { optional: true, under: COLLECTIONS.route })
     }));
     const reuse = views.map((v) => prev.find((p) => p.route === v.route && p.label === v.label && p.icon === v.icon && p.under === v.under) || v);
-    const builtin = s.pagesSealed ? builtinItems.filter((item) => item.route !== "channels") : builtinItems;
+    const builtin = channelsShown(s) ? builtinItems : builtinItems.filter((item) => item.route !== "channels");
     const next = [...builtin, ...(views.some((v) => v.under) ? [COLLECTIONS] : []), ...reuse];
     return next.length === prev.length && next.every((item, i) => item === prev[i]) ? prev : next;
   }, []);
+  createEffect(() => {
+    if (store().me?.account.channels && s.meFromServer && channelsShown(s) && !isShown(s, "channels")) setShown(s, "channels", true);
+  });
   // The phone's More sheet starts with the sidebar's Extensions section, then
   // lists what the bottom and top bars don't show. Focus has its own row
   // there, with the running timer.
@@ -1472,7 +1475,7 @@ export function Shell(props: { store: Store }) {
         </footer>
       </Show>
       <Show when={narrow()}>
-        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={() => { if (chatOpen()) setChatOpen(false); else openTray(); }} needs={(store(), needsWords(s))} noChannels={store().pagesSealed} />
+        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={() => { if (chatOpen()) setChatOpen(false); else openTray(); }} needs={(store(), needsWords(s))} noChannels={!channelsShown(store())} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
         {/* A menu opened from the sheet opens once the sheet has given focus back. */}

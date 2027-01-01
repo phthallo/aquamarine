@@ -85,6 +85,19 @@ export function setShown(store: Store, route: string, on: boolean) {
   save(store, { shown: on ? [...rest, route] : rest });
 }
 
+// Whether Channels is among the links here and in the phone's bar: not while
+// the person is alone in the workspace with no agent and nothing in a channel.
+// It stays once it was shown, which `shown` keeps, while their own order has
+// it, or as the only link they left. Until the server answered for a workspace it is left out, so that it
+// never shows and goes again; an older server doesn't say, and it shows.
+export function channelsShown(store: Store): boolean {
+  const account = store.me?.account;
+  const { order, hidden, shown } = saved(store);
+  return !store.pagesSealed && !!account?.preferences
+    && (account.channels !== false || [...list(order), ...list(shown)].includes("channels")
+      || (!list(shown).length && ["today", "calendar", "tasks"].every((route) => list(hidden).includes(route))));
+}
+
 export const inExtensions = (item: NavItem) => !!(item.extensionId || item.heads);
 
 // What the sidebar and the phone's More sheet show of `items`, by the

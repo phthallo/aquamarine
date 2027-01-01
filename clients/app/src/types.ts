@@ -570,6 +570,9 @@ export interface Account {
   // Only on the workspace `me` describes, and only when it has agents. They
   // are never among `others`.
   agents?: { user_id: string; name: string }[];
+  // Only on the workspace `me` describes: whether its channels have someone to
+  // talk to or are in use. An older server leaves it out.
+  channels?: boolean;
 }
 
 export interface Me {
