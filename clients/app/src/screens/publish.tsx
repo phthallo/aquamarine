@@ -349,7 +349,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
                 <Button size="sm" variant="outline" onClick={setOrChangePassword}>Set</Button>
               </Show>
               <Show when={changingPassword()}>
-                <Button size="sm" variant="ghost" onClick={() => { setPassword(""); setChangingPassword(false); }}>Cancel</Button>
+                <Button size="sm" variant="outline" onClick={() => { setPassword(""); setChangingPassword(false); }}>Cancel</Button>
               </Show>
             </>
           }>

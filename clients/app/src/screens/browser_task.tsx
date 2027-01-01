@@ -87,7 +87,7 @@ export function SuggestedTask(props: { store: Store; nav: Go; route: () => strin
           <Show when={!onPhone()} fallback={<p class="browser-task-line">Start it from a computer</p>}>
             <div class="browser-task-actions">
               <Button size="sm" disabled={busy()} onClick={() => void press(() => section, start)}>Start</Button>
-              <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void press(() => section, () => remember(key(), ""))}>Cancel</Button>
+              <Button size="sm" variant="outline" disabled={busy()} onClick={() => void press(() => section, () => remember(key(), ""))}>Cancel</Button>
             </div>
           </Show>
         </section>
@@ -180,7 +180,7 @@ export function TaskView(props: { store: Store; nav: Go; followed: Followed; tit
                     connected either, so it isn't the button to press. */}
                 <Show when={opens(t())}><Button size="sm" variant={t().paused_by === "start" || props.followed.unreachable() ? "outline" : "default"} onClick={open}>Open browser</Button></Show>
                 <Show when={t().state === "running"}><Button size="sm" variant="outline" disabled={busy()} onClick={() => void pause()}>Pause</Button></Show>
-                <Button size="sm" variant={t().state === "ready" && opens(t()) ? "ghost" : "outline"} disabled={busy()} onClick={() => void stop()}>{t().state === "ready" ? "Cancel" : "Stop"}</Button>
+                <Button size="sm" variant="outline" disabled={busy()} onClick={() => void stop()}>{t().state === "ready" ? "Cancel" : "Stop"}</Button>
               </div>
             </Show>
             <Show when={sites(t()).length}>

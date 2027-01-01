@@ -69,7 +69,7 @@ function NameField(props: { name: string | undefined; filled: boolean; onSave: (
         on:keydown={(e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (!busy()) props.onCancel(); } }} />
       <Button type="submit" size="sm" variant={props.filled ? "default" : "outline"} disabled={busy() || !name().trim()}>Save</Button>
       <Show when={props.name}><Button size="sm" variant="ghost" disabled={busy()} onClick={() => save("")}>Remove name</Button></Show>
-      <Button size="sm" variant="ghost" disabled={busy()} onClick={() => props.onCancel()}>Cancel</Button>
+      <Button size="sm" variant="outline" disabled={busy()} onClick={() => props.onCancel()}>Cancel</Button>
     </form>
   );
 }
