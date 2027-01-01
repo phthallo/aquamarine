@@ -24,6 +24,7 @@ import { listedBody, watchItem } from "../web_watches";
 import { renameNote, skippedLinksNote } from "../note_rename";
 import { SEPARATOR, isGroup, type Action, type MenuEntry } from "../actions/action";
 import { createListSelection, SelectionSlot } from "../views/selection";
+import { savedRecord } from "../lib/saved_record";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from "~/ui/context-menu";
@@ -68,9 +69,7 @@ export const [unseen, setUnseen] = createSignal<ReadonlyMap<string, string>>(new
 
 // Which folders and sections are open survives a reload. Sections start
 // open and folders closed.
-function loadOpen(): Record<string, boolean> {
-  try { return JSON.parse(localStorage.getItem(OPEN_KEY) || "{}"); } catch { return {}; }
-}
+const loadOpen = () => savedRecord<boolean>(OPEN_KEY);
 
 // Folders and sections `p` can move into: not where it is now, and for a
 // folder, never itself or anything inside it. With `p` null, every folder
