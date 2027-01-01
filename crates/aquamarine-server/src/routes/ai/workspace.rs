@@ -5,6 +5,7 @@
 //! `extension_tools.rs`.
 use std::collections::{HashMap, HashSet};
 
+pub(super) use aquamarine_core::agent::array;
 use aquamarine_core::api::tasks::{Status, TaskSource};
 use aquamarine_core::dates::DateOrder;
 use aquamarine_core::markdown::live_list;
@@ -2248,15 +2249,6 @@ fn card_answer(page: Value, id: &str) -> Result<Value, ApiError> {
 
 fn no_card(id: &str) -> ApiError {
     refused(&format!("this canvas has no card \"{id}\""))
-}
-
-/// `Array(value)`.
-pub(super) fn array(value: Option<&Value>) -> Vec<Value> {
-    match value {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(items)) => items.clone(),
-        Some(other) => vec![other.clone()],
-    }
 }
 
 /// `Array(args[:tags]).join(",")`.

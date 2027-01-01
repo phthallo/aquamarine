@@ -1,5 +1,7 @@
 //! Request parameters as a Rails controller sees them, and the
 //! `ActiveModel` casts and messages the routes reproduce.
+pub use aquamarine_core::agent::blank;
+pub use aquamarine_core::dates::strip;
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 use axum::http::{StatusCode, header};
@@ -176,7 +178,8 @@ impl Params {
     }
 }
 
-fn scalar(value: &Value) -> bool {
+/// A value `permit` lets through for a scalar key.
+pub(crate) fn scalar(value: &Value) -> bool {
     !matches!(value, Value::Array(_) | Value::Object(_))
 }
 
@@ -191,20 +194,9 @@ pub fn present(value: &Value) -> bool {
     }
 }
 
-/// Ruby's `String#blank?`.
-pub fn blank(text: &str) -> bool {
-    text.chars().all(char::is_whitespace)
-}
-
 /// Ruby's `to_s` for the scalars JSON holds.
 pub fn to_s(value: &Value) -> String {
     preferences::text(value)
-}
-
-/// Ruby's `String#strip`.
-pub fn strip(text: &str) -> &str {
-    text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r'])
-        .trim_end_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r', '\0'])
 }
 
 /// What a string column holds for a value (`ActiveModel::Type::String`).
