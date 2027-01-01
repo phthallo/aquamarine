@@ -179,9 +179,12 @@ const entry = () => `${window.navigation?.currentEntry?.key} ${location.hash}`
 // slowly. Shown only while the pane's content is taller than the pane. What
 // is under a page's last line is clipped until its page is turned to
 // (data-paged holds that height), and the last page has room under it
-// (--page-room), so each page starts where the one before it ended.
-export function ScrollPageBar(props: { scroller: HTMLElement }) {
+// (--page-room), so each page starts where the one before it ended. `foot`
+// finds what stays in place over the end of the pane and covers a page's end
+// there, so nothing is clipped.
+export function ScrollPageBar(props: { scroller: HTMLElement; foot?: (() => HTMLElement | null | undefined) | undefined }) {
   const s = props.scroller
+  const foot = () => Math.min(props.foot?.()?.offsetHeight ?? 0, s.clientHeight / 2)
   const [state, setState] = createSignal({ page: 0, pages: 1 })
   let bar: HTMLElement | undefined
   let starts = [0]
@@ -218,7 +221,7 @@ export function ScrollPageBar(props: { scroller: HTMLElement }) {
   // the pane scrolls.
   const spot = () => {
     const focused = document.activeElement
-    if (!(focused instanceof HTMLElement) || focused === s || !s.contains(focused) || focused.closest(".find-slot, [role=dialog]")) return null
+    if (!(focused instanceof HTMLElement) || focused === s || !s.contains(focused) || focused.closest(".find-slot, .today-tray, [role=dialog]")) return null
     const r = focused.isContentEditable ? caretBox(s) : focused.getBoundingClientRect()
     return r?.height && r.height <= s.clientHeight ? inPane(r) + Math.min(r.height / 2, 8) : null
   }
@@ -226,12 +229,12 @@ export function ScrollPageBar(props: { scroller: HTMLElement }) {
 
   // Lays the pages out from the top, with one more start at `extra`.
   const layout = () => {
-    const view = s.clientHeight
+    const view = s.clientHeight - foot()
     const last = s.querySelector<HTMLElement>(":scope > :last-child")
-    const end = s.scrollHeight - room - (last ? parseFloat(getComputedStyle(last).paddingBottom) || 0 : 0)
+    const end = s.scrollHeight - room - foot() - (last ? parseFloat(getComputedStyle(last).paddingBottom) || 0 : 0)
     starts = [0]
     // The height the pane has without the bar decides whether it is needed.
-    const free = view + (bar?.offsetHeight ?? 0) + lift - covered()
+    const free = s.clientHeight +(bar?.offsetHeight ?? 0) + lift - covered()
     if (view <= 0 || s.scrollHeight - room <= free + 1) { extra = 0; return }
     const ink = [...s.querySelectorAll(".ink-group")].map((g) => g.getBoundingClientRect()).filter((r) => r.height <= ROW_HEIGHT)
     for (let start = 0; ;) {
@@ -260,7 +263,7 @@ export function ScrollPageBar(props: { scroller: HTMLElement }) {
     room = paged ? Math.max(0, Math.ceil(starts.at(-1)! + view - content)) : 0
     s.style.setProperty("--page-room", `${room}px`)
     if (paged && Math.abs(s.scrollTop - at) > 0.5) s.scrollTop = at
-    const hidden = Math.max(0, Math.round(at + view - pageEndAt(page)))
+    const hidden = foot() ? 0 : Math.max(0, Math.round(at + view - pageEndAt(page)))
     s.dataset.paged = `${hidden}`
     s.style.clipPath = hidden ? `inset(0 0 ${hidden}px)` : ""
     lift = paged ? covered() : 0
@@ -334,7 +337,7 @@ export function ScrollPageBar(props: { scroller: HTMLElement }) {
     if (back) extra = 0
     layout()
     // Back from a page off the usual ones: to the page that ends where it starts.
-    const full = from - s.clientHeight
+    const full = from - s.clientHeight + foot()
     if (back && full > 0 && !starts.some((start) => Math.abs(start - from) <= SLACK)) {
       for (let y = full; extra < full; y += 8) extra = pageEnd(s, [], 0, y)
       layout()
@@ -367,7 +370,7 @@ export function ScrollPageBar(props: { scroller: HTMLElement }) {
   onMount(() => {
     lastTurned = s
     const sizes = new ResizeObserver(() => measure())
-    const watch = () => { sizes.disconnect(); sizes.observe(s); for (const child of s.children) sizes.observe(child) }
+    const watch = () => { sizes.disconnect(); sizes.observe(s); for (const child of [...s.children, props.foot?.()]) if (child) sizes.observe(child) }
     // Screens swap the pane's children, so the new ones are watched too.
     const swaps = new MutationObserver(watch)
     swaps.observe(s, { childList: true })

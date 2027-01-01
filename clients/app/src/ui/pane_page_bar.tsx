@@ -8,8 +8,9 @@ const ScrollPageBar = lazy(() => import("./pager").then((m) => ({ default: m.Scr
 
 // On an e-ink display a screen turns a page at a time. The bar sits below the
 // scrolling pane, not in it, so it stays in place. `pane` finds that pane
-// from `from`, an element of the screen.
-export function PanePageBar(props: { from: () => HTMLElement | undefined; pane: string }) {
+// from `from`, an element of the screen. `scroller`: a part of the screen that
+// scrolls in place of the pane. `foot`: see ScrollPageBar.
+export function PanePageBar(props: { from: () => HTMLElement | undefined; pane: string; scroller?: HTMLElement | null | undefined; foot?: () => HTMLElement | null | undefined }) {
   const [eink, setEink] = createSignal(einkOn())
   onCleanup(onDisplayChange(() => setEink(einkOn())))
   const [pane, setPane] = createSignal<HTMLElement | null>(null)
@@ -25,5 +26,9 @@ export function PanePageBar(props: { from: () => HTMLElement | undefined; pane: 
     frame = requestAnimationFrame(find)
     onCleanup(() => cancelAnimationFrame(frame))
   })
-  return <Show when={eink() && pane()?.parentElement}>{(body) => <Portal mount={body()}><ScrollPageBar scroller={pane()!} /></Portal>}</Show>
+  return <Show when={eink() && pane()?.parentElement}>{(body) => (
+    <Portal mount={body()}>
+      <Show when={props.scroller ?? pane()} keyed>{(scroller) => <ScrollPageBar scroller={scroller} foot={props.foot} />}</Show>
+    </Portal>
+  )}</Show>
 }

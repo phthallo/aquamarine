@@ -235,6 +235,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--line); }
 .day-hours ~ .tl::before { display: none; }
 .tl-row { display: grid; grid-template-columns: var(--tl-time) 20px minmax(0, 1fr) auto; align-items: baseline; padding: 6px 0; position: relative; }
+:root[data-eink="on"] .tl-main > .tl > .tl-row:not(.tl-tick) { min-height: 48px; align-content: center; }
+:root[data-eink="on"] .tl-main > .tl > .tl-row > .tl-title { min-height: 48px; margin-block: -6px; }
 .tl-row time { color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tl-row > i { justify-self: center; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink-3); position: relative; top: 1px; z-index: var(--z-raised); }
 .tl-row > small { color: var(--ink-3); font-size: var(--text-xs); padding-left: 8px; }
