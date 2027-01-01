@@ -11,6 +11,7 @@ import { NextEvent } from "../screens/head_status";
 import { PageTree } from "../screens/page_tree";
 import { TimelineScreen } from "../screens/today_timeline";
 import { NOOP_NAV, previewRecords, timelineActions, type PreviewDay } from "./today_preview";
+import { SearchField } from "./search-field";
 import { IconButton } from "./icon-button";
 import { Logo } from "./logo";
 import "../styles/app_head.css";
@@ -105,7 +106,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             <span class="app-head-logo"><Logo size={18} /></span>
             <nav class="path-crumbs"><span class="crumb-head">{workspace()}</span></nav>
             <div class="head-search">
-              <label class="head-field"><Search size={16} /><input type="search" placeholder="Search or run a command" tabIndex={-1} /></label>
+              <SearchField class="head-field" label="Search or run a command" placeholder="Search or run a command" tabIndex={-1} value="" onValue={() => {}} />
             </div>
             <div class="head-status">
               <div class="head-status-row">

@@ -1,6 +1,6 @@
 import { createSignal, Show } from "solid-js";
-import { Search } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { SearchField } from "~/ui/search-field";
 import { PaletteList, comboboxProps, paletteSearch, type SearchProps } from "./palette";
 import { keepSelection, returnTo, spotOf, type Spot } from "../focus_return";
 import { sealedNotes, TEXT_SENT } from "./text_sent";
@@ -107,23 +107,18 @@ export function HeadSearch(props: Omit<SearchProps, "ask"> & { ask?: (text: stri
         if (!away) reselect = undefined;
         if (!props.phone) setOpen(false);
       }}>
-      {/* A press beside the input would drop focus to the page before the input gets it. */}
-      <label class="head-field" onMouseDown={(e) => { if (e.target !== input) e.preventDefault(); }}>
-        <Search size={16} aria-hidden="true" />
-        <input
-          type="search"
-          enterkeyhint="search"
-          placeholder={props.phone ? "Search" : "Search or run a command"}
-          aria-label="Search or run a command"
-          {...comboboxProps(search, open)}
-          value={search.query()}
-          onInput={(e) => { setOpen(true); search.type(e.currentTarget.value); }}
-          onKeyDown={keydown}
-          onFocus={focused}
-          ref={(el) => { input = el; if (props.phone) queueMicrotask(() => el.focus()); }}
-        />
-        <Show when={!props.phone && !open() && keysOf(SEARCH)}>{(keys) => <kbd aria-hidden="true">{keyLabel(keys())}</kbd>}</Show>
-      </label>
+      <SearchField
+        class="head-field"
+        placeholder={props.phone ? "Search" : "Search or run a command"}
+        label="Search or run a command"
+        {...comboboxProps(search, open)}
+        value={search.query()}
+        onValue={(text) => { setOpen(true); search.type(text); }}
+        onKeyDown={keydown}
+        onFocus={focused}
+        ref={(el) => { input = el; if (props.phone) queueMicrotask(() => el.focus()); }}>
+        <Show when={!props.phone && !open() && !search.query() && keysOf(SEARCH)}>{(keys) => <kbd aria-hidden="true">{keyLabel(keys())}</kbd>}</Show>
+      </SearchField>
       <Show when={props.phone}>
         <Button variant="ghost" class="head-cancel" onClick={() => props.onCancel?.()}>Cancel</Button>
       </Show>

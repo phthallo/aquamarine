@@ -582,6 +582,14 @@ details[open] > summary::before { content: "▾ "; }
 :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="date"], [type="time"], [type="datetime-local"]), textarea):focus-visible { outline: none; }
 /* An invalid field swaps its fills, so a component that uses them follows. */
 :is(input:user-invalid, [aria-invalid="true"], .ext-field.invalid) { --field-fill: var(--field-fill-bad); --field-fill-on: var(--field-fill-bad-on); }
+/* ui/search-field.tsx. The field is the box round the input, so the icon and
+   the clear button stand on its fill. */
+.search-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; height: var(--btn-h); padding: 0 6px 0 10px; border: 1px solid transparent; border-radius: var(--radius); background: var(--field-fill); color: var(--ink-3); cursor: text; }
+.search-field:focus-within { background: var(--field-fill-on); }
+.search-field > svg { flex: none; }
+.search-field > input { flex: 1; width: auto; min-width: 0; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--ink); }
+.search-field > .icon-btn { flex: none; color: inherit; }
+.search-field > input::-webkit-search-cancel-button { display: none; }
 textarea { min-height: 96px; padding-block: 6px; resize: vertical; }
 /* One chevron for native selects, .tz-trigger and the extension toolkit's
    .ext-select-button. A native select keeps its keyboard and screen reader
