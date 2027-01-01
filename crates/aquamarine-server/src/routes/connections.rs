@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::ai::{left_off, sources};
 use crate::auth::{self, Controller, Ctx, Rule};
-use crate::integrations::google;
+use crate::integrations::{google, keep_links};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, encryption, time, verifier};
 
@@ -440,10 +440,7 @@ async fn destroy(
         .bind(connection.id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM sync_links WHERE connection_id = $1")
-        .bind(connection.id)
-        .execute(&mut *tx)
-        .await?;
+    keep_links(&mut tx, connection.id).await?;
     sqlx::query("DELETE FROM connections WHERE id = $1")
         .bind(connection.id)
         .execute(&mut *tx)
