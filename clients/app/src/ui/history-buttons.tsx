@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight } from "lucide-solid"
 import { IconButton, type IconButtonSize } from "./icon-button"
 import { canGoBack, canGoForward, pushRoute, restartHistory, watchHistory, type Layers } from "../history_nav"
 import { inTauri } from "../platform"
-import { confirm } from "../screens/confirm"
+import { confirmDiscard } from "../screens/confirm"
 
 // Back and Forward, from these buttons, the desktop keys and mouse buttons,
 // Android's Back (android.ts) and the browser's own Back (history_nav.ts).
@@ -45,7 +45,7 @@ const unsavedForm = () => [...document.querySelectorAll<HTMLElement>("[data-unsa
 export function holdUnsaved(retry: () => void): boolean {
   const unsaved = unsavedForm()
   if (!unsaved) return false
-  void confirm("Discard changes?", { action: "Discard", danger: true }).then((ok) => {
+  void confirmDiscard().then((ok) => {
     if (!ok) return
     unsaved.removeAttribute("data-unsaved")
     retry()

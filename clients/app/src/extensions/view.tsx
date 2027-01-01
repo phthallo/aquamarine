@@ -13,7 +13,7 @@ import { hostFor, type ViewToast } from "./host";
 import { ARRIVING_MS } from "./hosts";
 import { extensionSettingsRoute, frameRecordMenus } from "./menu";
 import { openExtensionUrl } from "./open_url";
-import { confirm } from "../screens/confirm";
+import { confirm, confirmDiscard } from "../screens/confirm";
 import { inAi } from "../keys";
 import { attempt, notice, undoNote } from "../notify";
 import { HISTORY_REF, PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
@@ -364,7 +364,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       setFrameEl(frame.el);
       link = connectFrame(frame, {
         go: (path, ask, replace) => {
-          const yes = ask ? confirm(ask.title, { action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
+          const yes = ask ? confirmDiscard() : Promise.resolve(true);
           yes.then((ok) => { if (ok) goTo(path, { replace }); });
         },
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
