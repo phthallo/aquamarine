@@ -200,8 +200,8 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
             const action = () => { const now = store().ai.latest(given); return session || now.status === "undone" ? now : given; };
             return (
               <ChangeRow store={props.store} action={action()} alone mixed
-                buttons={props.onUndo ? <Show when={action().status === "applied" && action().undoable}>
-                  <Button variant="link" tone="quiet" size="sm" class="uc-result-act" onClick={() => props.onUndo!(action())}>Undo</Button>
+                buttons={props.onUndo ? (row) => <Show when={action().status === "applied" && action().undoable}>
+                  <Button variant="link" tone="quiet" size="sm" class="uc-result-act" aria-label={`Undo ${row().name}`} aria-describedby={row().describedBy} onClick={() => props.onUndo!(action())}>Undo</Button>
                 </Show> : undefined}
                 below={<Show when={hasDetails(action(), props.store)}>
                   <details class="ai-args" open={(action().remote && !action().reply && action().status === "proposed") || !!ownAsk(action())}>

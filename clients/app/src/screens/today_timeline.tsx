@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createResource, createSignal, For, Index, type JSX, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, Index, type JSX, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
 import { lazy } from "../lazy";
 import { Dynamic } from "solid-js/web";
 import { MOVED_MS, moveToDay, SETTLE_MS, taskDay } from "../views/task_day";
@@ -680,12 +680,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         ) : row.kind === "routine" ? (
           <QuietRow store={props.store} nav={props.nav} date={today()} at={row.at} band={bandOf().get(row)} routines={[row.routine]} />
         ) : row.kind === "ai" ? (
-          <li class="tl-row ai-pending" data-band={bandOf().get(row)} {...marks(row.action)}><time>{clock(row.at, tf(), tz())}</time><i />
-            <span class="tl-title">{row.title}</span>
-            <TimePassed store={props.store} action={row.action} />
-            <Decide store={props.store} action={row.action} icons />
-            <SourceLine store={props.store} source={row.action.source} open />
-          </li>
+          <ProposedRow store={props.store} row={row} band={bandOf().get(row)} time={clock(row.at, tf(), tz())} />
         ) : (
           <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} band={bandOf().get(row)} running={row.at <= now() && rowEnd(row as Row) > now()} settling={settling()} finish={finishNow} />}>
             <Match when={row.kind === "now" && nowRow()}>{(r) => {
@@ -920,6 +915,19 @@ function EventNote(props: { store: Store; event: CalendarEvent; note: string | n
 function eventLength(e: CalendarEvent) {
   const minutes = e.starts_at && e.ends_at ? Math.round((Date.parse(e.ends_at) - Date.parse(e.starts_at)) / 60_000) : 0;
   return minutes > 0 ? fmtMinutes(minutes) : null;
+}
+
+// A proposed task or event at its time.
+function ProposedRow(props: { store: Store; row: PendingRow; band: string | undefined; time: string }) {
+  const time = createUniqueId();
+  return (
+    <li class="tl-row ai-pending" data-band={props.band} {...marks(props.row.action)}><time id={time}>{props.time}</time><i />
+      <span class="tl-title">{props.row.title}</span>
+      <TimePassed store={props.store} action={props.row.action} />
+      <Decide store={props.store} action={props.row.action} describedBy={time} icons />
+      <SourceLine store={props.store} source={props.row.action.source} open />
+    </li>
+  );
 }
 
 // A stretch of free time or "Without a time", closed until it is pressed; or,

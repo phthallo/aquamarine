@@ -147,6 +147,9 @@ export type DecideProps = {
   before?: (() => Promise<unknown>) | undefined
   // What the change is called, which tells its buttons apart from others'.
   name?: string | undefined
+  // The id of the line that says what the change sets: two changes can have
+  // the same name.
+  describedBy?: string | undefined
 }
 
 // Accept and Dismiss for a proposal, or Undo once accepted. Clicks stay off
@@ -185,17 +188,17 @@ function DecideButtons(props: DecideProps & { ref: (el: HTMLElement) => void }) 
     <span class="ai-decide" ref={props.ref} data-passed={passed() ? "" : undefined} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
       <Show when={props.action.status === "proposed"} fallback={
         <Show when={props.action.status === "applied" && props.action.undoable}>
-          <Button variant="link" tone="quiet" size="sm" class="uc-result-act" aria-label={`Undo ${name()}`} disabled={busy()} onClick={(e: MouseEvent) => run(e, "undo")}>Undo</Button>
+          <Button variant="link" tone="quiet" size="sm" class="uc-result-act" aria-label={`Undo ${name()}`} aria-describedby={props.describedBy} disabled={busy()} onClick={(e: MouseEvent) => run(e, "undo")}>Undo</Button>
         </Show>
       }>
         <Show when={props.icons} fallback={
           <>
-            <Button variant={passed() ? "ghost" : props.quiet ? "outline" : "default"} size="sm" class="accept" aria-label={`${acceptLabel(props.action)} ${name()}`} disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
-            <Button variant="ghost" size="sm" aria-label={`${DISMISS} ${name()}`} disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>{DISMISS}</Button>
+            <Button variant={passed() ? "ghost" : props.quiet ? "outline" : "default"} size="sm" class="accept" aria-label={`${acceptLabel(props.action)} ${name()}`} aria-describedby={props.describedBy} disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
+            <Button variant="ghost" size="sm" aria-label={`${DISMISS} ${name()}`} aria-describedby={props.describedBy} disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>{DISMISS}</Button>
           </>
         }>
-          <IconButton class="accept" label={`${acceptLabel(props.action)} ${name()}${passed() ? `. ${TIME_PASSED}` : ""}`} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={12} /> : <Check size={12} />}</IconButton>
-          <IconButton label={`${DISMISS} ${name()}`} disabled={busy()} onClick={(e) => run(e, "reject")}><X size={16} /></IconButton>
+          <IconButton class="accept" label={`${acceptLabel(props.action)} ${name()}${passed() ? `. ${TIME_PASSED}` : ""}`} aria-describedby={props.describedBy} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={12} /> : <Check size={12} />}</IconButton>
+          <IconButton label={`${DISMISS} ${name()}`} aria-describedby={props.describedBy} disabled={busy()} onClick={(e) => run(e, "reject")}><X size={16} /></IconButton>
         </Show>
       </Show>
     </span>

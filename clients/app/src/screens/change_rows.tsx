@@ -1,6 +1,6 @@
 // The changes that the AI proposes or made, as the rows of ui/result-row.tsx:
 // the same in the chat, its card, a list, an extension's page and the history.
-import { createEffect, createMemo, createSignal, on, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, on, Show, type JSX } from "solid-js";
 import { acceptVerb, groupLabel } from "../ai_session";
 import { TIME_PASSED, timePassed } from "../event_times";
 import { notice } from "../notify";
@@ -35,8 +35,9 @@ type ChangeRowProps = Partial<InSet> & Pick<ResultRowProps, "onOpen" | "field" |
   // False: not one of the places on the page that a change is shown at.
   marked?: boolean;
   quiet?: boolean | undefined;
-  // In place of Decide, where the change is not one of this session's.
-  buttons?: JSX.Element;
+  // In place of Decide, where the change is not one of this session's. Given
+  // the row's name and the id of the line that describes them.
+  buttons?: ((row: () => { name: string; describedBy: string | undefined }) => JSX.Element) | undefined;
 };
 
 // The event that a waiting change is about, asked for once where this device
@@ -62,6 +63,8 @@ export function ChangeRow(props: ChangeRowProps) {
   const action = () => props.action;
   const before = eventBefore(props.store, action);
   const words = createMemo(() => changeWords(store(), action(), { mixed: props.mixed, leaveOut: props.leaveOut, above: props.above, before: before() }));
+  const stateId = createUniqueId();
+  const describedBy = () => (words().state || words().was?.length || words().note ? stateId : undefined);
   const [el, setEl] = createSignal<HTMLElement>();
   const place = usePlaced() ?? createPlace(ROW, el);
   createEffect(() => { if (action().status === "proposed") waited.add(action().id); });
@@ -73,12 +76,12 @@ export function ChangeRow(props: ChangeRowProps) {
   return (
     <ResultRow {...(props.marked === false ? {} : marks(action()))} class={props.class ?? "ai-item"} data-status={action().status}
       ref={(row) => { setEl(row); decideMenu(row, place, { store: props.store, get action() { return action(); }, before: props.before }); }}
-      icon={words().icon} name={words().name} state={words().state} was={words().was} note={words().note} tone={words().tone ?? (action().status === "proposed" ? "ask" : undefined)}
+      icon={words().icon} name={words().name} stateId={stateId} state={words().state} was={words().was} note={words().note} tone={words().tone ?? (action().status === "proposed" ? "ask" : undefined)}
       tick={props.tick} onOpen={props.onOpen} field={props.field} lead={props.lead} below={props.below}
-      buttons={props.buttons ?? (
+      buttons={props.buttons ? props.buttons(() => ({ name: words().name, describedBy: describedBy() })) : (
         <PlaceProvider value={place}>
-          <Show when={props.alone || action().status === "applied"}><Decide store={props.store} action={action()} before={props.before} name={words().name} quiet={props.quiet} /></Show>
-          <Show when={dismissedHere() && !action().read_updated_at}><span class="ai-decide"><Button variant="link" tone="quiet" size="sm" class="uc-result-act" aria-label={`Undo ${words().name}`} onClick={() => void putBack()}>Undo</Button></span></Show>
+          <Show when={props.alone || action().status === "applied"}><Decide store={props.store} action={action()} before={props.before} name={words().name} describedBy={describedBy()} quiet={props.quiet} /></Show>
+          <Show when={dismissedHere() && !action().read_updated_at}><span class="ai-decide"><Button variant="link" tone="quiet" size="sm" class="uc-result-act" aria-label={`Undo ${words().name}`} aria-describedby={describedBy()} onClick={() => void putBack()}>Undo</Button></span></Show>
         </PlaceProvider>
       )}>
       <TimePassed store={props.store} action={action()} />
