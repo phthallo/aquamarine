@@ -170,7 +170,8 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
   return (
     <>
       <Show when={props.part === "presets"}>
-        <Row label="Preset" hint="Styles also change the font or frame colour." block>
+        <div class="row block">
+          <div class="hint">Styles also change the font or frame colour.</div>
           <For each={GROUPS}>{(g) => (
             <div class="preset-group">
               <span class="preset-group-label group-label" id={`preset-group-${g.label}`}>{g.label}</span>
@@ -193,7 +194,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
               )}</For>
             </div>
           )}</Show>
-        </Row>
+        </div>
       </Show>
       <Show when={props.part === "colours"}>
         <div class="row block tokens">

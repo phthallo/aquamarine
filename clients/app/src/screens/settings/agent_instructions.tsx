@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
-import { ChevronDown } from "lucide-solid";
 import { ApiError } from "../../api";
 import { noteTitle } from "../../format";
 import { attempt, errorText, notice } from "../../notify";
@@ -91,9 +90,8 @@ export function AgentInstructions(props: { store: Store }) {
           <Row label={NAME} detail={<span role="status">{state()}</span>}>
             <Show when={p().state !== "encrypted"}>
               <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
-                <PopoverTrigger as={Button} size="sm" variant="outline" aria-label={`${NAME}: ${chosen()}`}>
+                <PopoverTrigger as="button" type="button" class="tz-trigger" aria-label={`${NAME}: ${chosen()}`}>
                   <span class="name">{chosen()}</span>
-                  <ChevronDown size={12} aria-hidden="true" />
                 </PopoverTrigger>
                 <PopoverContent class="tz-picker" trapFocus>
                   <SearchList open={open()} label="Notes" placeholder="Search notes" empty="No matching notes" options={notes()} value={p().note ?? ""} limit={100} onChoose={choose} />

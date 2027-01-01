@@ -54,7 +54,7 @@ export function Members(props: { store: Store }) {
     <div class="group">
       <h2>Members</h2>
       <SettingsList items={loaded()?.members} error={error()} retry={load} empty="No members" label="Members">{(m) => (
-        <Row label={m.you ? `${m.name} (you)` : m.name} hint={m.email_address}>
+        <Row label={m.you && m.name !== "You" ? `${m.name} (you)` : m.name} hint={m.email_address}>
           <div class="row">
             <Show when={owner() && m.role !== "owner"} fallback={<span class="chip">{ROLES[m.role] || m.role}</span>}>
               <select aria-label={`Role of ${m.name}`} value={m.role} onChange={(e) => setRole(m, e.currentTarget)}>
