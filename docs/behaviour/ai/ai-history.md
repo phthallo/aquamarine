@@ -2,7 +2,7 @@
 
 ## Summary
 
-The "History" tab of Settings, in the "AI" group (route `settings/history`), lists the user's past AI conversations in the current workspace. Each row shows the first question and, at its end, the time. Under it stands what came of its changes, and nothing when there were none: first "1 to review", in bold as the question then is, then "2 changes made", "1 dismissed". An [old instruction](contradicting-notes.md#old-instructions) or [fact](contradicting-notes.md#facts) that the member kept counts as "1 kept". Sent notifications are counted last, apart from the changes ("1 notification sent"). The list shows the last 50 conversations, 8 to a page, with a pager under it when there are more than 8 ([preferences](../settings/preferences.md#paging-in-lists)). Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). "History" in the AI chat widget's ⋯ menu opens this tab.
+The "History" tab of Settings, in the "AI" group (route `settings/history`), lists the user's past AI conversations in the current workspace. Each row shows the first question and, at its end, the time. Under it stands what came of its changes, and nothing when there were none: first "1 to review", in bold as the question then is, then "2 changes made", "1 dismissed". An [old instruction](contradicting-notes.md#old-instructions) or [fact](contradicting-notes.md#facts) that the member kept counts as "1 kept". Sent notifications are counted last, apart from the changes ("1 notification sent"). The list shows the last 50 conversations, 8 to a page, with a pager under it when there are more than 8 ([preferences](../settings/preferences.md#paging-in-lists)). Each can be shown or hidden, [opened in the AI chat](#open-in-ai-chat) and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). "History" in the AI chat widget's ⋯ menu opens this tab.
 
 A row "A question about you" is a time the AI looked for [a question about the member](questions-about-you.md). A row "Memory tidy-up" is a look over the "Memory" note that asked a model or suggested something ([memory tidy-ups](memory-tidy-ups.md)), and a row "Contradicting notes" is one over the other notes that asked a model, or a question whether an old instruction or a fact is still true ([contradicting notes](contradicting-notes.md)). A row "Facts in my notes" is a night on which lines of notes were sent to find [facts](facts.md#with-a-model).
 
@@ -42,6 +42,8 @@ Opening and leaving changes nothing.
 
 An answer's [drawing](ai-bar.md#finishing) shows under its reply and works as it did there. Its [sheet](ai-bar.md#sheet) shows what was picked, and nothing in it can be pressed but the button that folds it. A message that an open task covered also shows that task as a row, "Already in your tasks, today". "Show" fetches the conversation and expands it to its latest 30 runs, with the ones before them behind "70 earlier": prompts, answers with the [records and quotes](ai-bar.md) they listed, and proposed actions as [rows](proposed-actions.md#row) ("Kept" for an old instruction or a fact that stayed), and for a failed run its [cause and "Details"](../workflows.md#why-a-run-failed). The button then reads "Hide". "Delete", in the "Conversation actions" menu, opens a confirmation, "Delete this conversation?", with the note "Changes you accepted stay."
 
+<a id="open-in-ai-chat"></a>**Open in AI chat.** The first item of the "Conversation actions" menu opens the conversation in the [AI chat widget](ai-bar.md), with the messages the server has now, and puts the cursor in its box. It goes where "Open in AI" on an answer goes: the widget that is open, else a new one beside the main view, and on a narrow window the AI chat takes the screen. A conversation that the widget showed is kept with its unsent text, as with "Open in AI". An answer that is still being written goes on there, a waiting question or change can be answered there, and the next message goes to the model that is chosen now. Of two conversations picked while the first still loads, the last one opens. The item is missing with AI off, and on a row that no message of the user started: a browser task, "A question about you", "A card in Needs you", "Memory tidy-up", "Contradicting notes", "Facts in my notes" and "Tidy-up of facts".
+
 ### While extended
 
 The confirmation is a dialog with "Delete" and Cancel; Escape and clicking outside mean Cancel ([actions and input](../foundations/actions-and-input.md)). In an opened conversation, an applied change that can be undone has an "Undo" button. A press asks the server to undo it; the line then shows "Undone", and the app syncs so the changed records come back. When a field was edited since, a note says "Undone, except 1 field edited since.". A refused undo shows the server's message as an error note and the line stays as it was. A change from a remote server, or one whose record cannot be restored, has no "Undo".
@@ -55,8 +57,9 @@ Delete removes the conversation and its runs from the list. Changes it applied s
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Show / Hide | Expands or collapses. | No effect. |
-| AI off | The "History" row is on the Behaviour tab with the rest of the AI settings; not confirmed whether the list still loads. | No effect. |
-| Narrow window, web | Same. | No effect. |
+| Open in AI chat | Opens the conversation in the AI chat widget. | Same. |
+| AI off | "Open in AI chat" is missing. The "History" row is on the Behaviour tab with the rest of the AI settings; not confirmed whether the list still loads. | No effect. |
+| Narrow window, web | Same; "Open in AI chat" shows the AI chat in place of History. | No effect. |
 
 ## Cancel and interrupt
 
@@ -67,11 +70,11 @@ Delete removes the conversation and its runs from the list. Changes it applied s
 | Navigate away | List closes. | Confirmation lost, nothing deleted. |
 | Switch workspace | The list is for the workspace the user is in; the screen rebuilds. | Same. |
 | Window hidden or closed | No effect. | No effect. |
-| Server unreachable | The list shows an error with a retry; delete and undo fail with an error note. | Same. |
+| Server unreachable | The list shows an error with a retry; delete, undo and "Open in AI chat" fail with an error note. | Same. |
 | Signed out | Returns to sign-in. | Same. |
 | Key unavailable | No effect. | No effect. |
 | Changed elsewhere | The list is not refreshed until the screen is opened again. | Same. |
-| Deleted elsewhere | Delete of a missing conversation fails. | Same. |
+| Deleted elsewhere | Delete of a missing conversation fails. "Open in AI chat" says "The conversation was deleted." and the row goes. | Same. |
 | Input changes | No effect. | No effect. |
 
 ## Interactions with other systems

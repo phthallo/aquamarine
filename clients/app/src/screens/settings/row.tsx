@@ -1,5 +1,7 @@
 import { createEffect, createSignal, createUniqueId, onMount, For, Show, type JSX } from "solid-js";
 import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-solid";
+import { Dynamic } from "solid-js/web";
+import type { Icon } from "../../actions/action";
 import { Button } from "~/ui/button";
 import { FormActions as Actions } from "~/ui/form-actions";
 import { EmptyState } from "~/ui/empty-state";
@@ -11,9 +13,10 @@ import { confirm } from "../confirm";
 import { ownMenu } from "../../menu_target";
 import "../../styles/later/settings_screen.css";
 
-export type MenuAction = { label: string; run: () => void; disabled?: boolean; title?: string | undefined };
+export type MenuAction = { label: string; run: () => void; disabled?: boolean; title?: string | undefined; glyph?: Icon };
 
-// The less used actions of a list entry, behind one button.
+// The less used actions of a list entry, behind one button. With an icon on
+// one of them, the others keep its room.
 export function MoreMenu(props: { label: string; actions: (MenuAction | false | null | undefined)[] }) {
   const actions = () => props.actions.filter((a): a is MenuAction => !!a);
   // Right-clicking the entry opens the same actions at the pointer.
@@ -28,7 +31,9 @@ export function MoreMenu(props: { label: string; actions: (MenuAction | false | 
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <For each={actions()}>{(a) => (
-          <DropdownMenuItem {...(a.disabled !== undefined && { disabled: a.disabled })} title={a.title} onSelect={() => a.run()}>{a.label}</DropdownMenuItem>
+          <DropdownMenuItem {...(a.disabled !== undefined && { disabled: a.disabled })} title={a.title} onSelect={() => a.run()}>
+            <Show when={actions().some((other) => other.glyph)}><Show when={a.glyph} fallback={<span class="size-4 shrink-0" aria-hidden="true" />}>{(glyph) => <Dynamic component={glyph()} size={16} aria-hidden="true" />}</Show></Show>{a.label}
+          </DropdownMenuItem>
         )}</For>
       </DropdownMenuContent>
     </DropdownMenu>

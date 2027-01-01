@@ -21,9 +21,9 @@ use super::agent::{self, AGREED_HOST, ANSWERS, SELECTION_LIMIT};
 use super::saved_views;
 use super::toolbox::Outside;
 use super::{
-    actions, blocks, browser, browser::suggest, fixed_step, left_off, line_changes, member_memory,
-    member_questions, pictures, providers, require_ai_enabled, settled, sheet, sign_in_offer,
-    whats_new,
+    actions, asks_words, blocks, browser, browser::suggest, fact_look, fact_tidy, fixed_step,
+    left_off, line_changes, member_memory, member_questions, memory_tidy, note_conflicts, pictures,
+    providers, require_ai_enabled, settled, sheet, sign_in_offer, whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -168,6 +168,21 @@ struct AiRun {
 }
 
 impl AiRun {
+    /// Whether no message of the member started it, so that no conversation
+    /// goes on from it. A workflow's run is told apart by its `workflow_id`.
+    fn background(&self) -> bool {
+        let passes = [
+            &memory_tidy::PASS,
+            &note_conflicts::PASS,
+            &fact_look::PASS,
+            &fact_tidy::PASS,
+        ];
+        ["browser", asks_words::CONTEXT, member_questions::CONTEXT]
+            .into_iter()
+            .chain(passes.map(|pass| pass.context))
+            .any(|key| self.context.get(key).is_some())
+    }
+
     /// A search-first run whose blocks the server keeps. A run that a device
     /// drives keeps only the records it listed, so an answer without any may
     /// still be from them.
@@ -207,6 +222,9 @@ impl AiRun {
             if let Some(value) = self.context.get(key) {
                 out.insert(key.into(), value.clone());
             }
+        }
+        if self.background() {
+            out.insert("background".into(), json!(true));
         }
         pictures::answered(&self.context, self.status == RunStatus::Running, &mut out);
         out.insert("prompt".into(), json!(self.prompt));
