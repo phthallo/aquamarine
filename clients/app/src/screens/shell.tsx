@@ -288,7 +288,7 @@ export function Shell(props: { store: Store }) {
   // Wide windows ask beside what the question is about (AnchoredAi, which
   // the owner restored on 2026-12-19); its pill and point arrive once it
   // loads, and a Ctrl+J before then waits for them.
-  const anchored = () => s.aiEnabled && !narrow();
+  const anchored = createMemo(() => store().aiEnabled && !narrow());
   let pill: Parameters<Register> | undefined;
   type Asked = Pointed[] | "focus" | { prepared: string } | { text: string; field: Element; said: boolean };
   let waiting: Asked | undefined;
