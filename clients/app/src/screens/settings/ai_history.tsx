@@ -47,7 +47,7 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
     setOpen(id);
     requestAnimationFrame(() => {
       const shown = root.querySelectorAll<HTMLElement>(".ai-history-thread > .ai-run")[thread.findIndex((r) => r.id === run)];
-      shown?.scrollIntoView?.({ block: "center" });
+      shown?.scrollIntoView?.({ block: "start" });
       shown?.querySelector<HTMLElement>(".run-failure summary")?.focus({ preventScroll: true });
     });
   });
