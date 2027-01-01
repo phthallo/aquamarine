@@ -30,7 +30,12 @@
   .simple-tasks { padding-inline: 4px; }
   .simple-tasks .task { gap: 6px; padding-inline: 6px; }
   .simple-tasks .task .when .weekday { display: none; }
-  @media (pointer: coarse) { .simple-tasks .task .check-btn::before { inset-inline-end: -6px; } }
+  .simple-tasks .task .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+  @media (pointer: coarse) {
+    .simple-tasks .task .check-btn::before { inset-inline-end: -6px; }
+    /* A third line would show in the padding. */
+    .simple-tasks .task .title.open-task { margin-block: 0; padding-block: 0; }
+  }
 }
 .week-report .bars .bar > span { white-space: nowrap; font-size: var(--text-2xs); }
 /* Today: an accent circle on the date number, the same in every calendar.
