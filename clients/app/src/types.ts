@@ -564,6 +564,8 @@ export interface Account {
   // The signed-in user joined after its onboarding and has not yet done or
   // skipped their own steps. List entries leave it out when false.
   setup_pending?: boolean;
+  // They connected their first model and setup left questions for it.
+  questions_pending?: boolean;
   preferences?: Record<string, unknown>;
   // Only on the workspace `me` describes, and only when it has other members.
   others?: { user_id: string; name: string }[];

@@ -353,6 +353,16 @@ async fn me_payload(
     .fetch_optional(&mut *conn)
     .await?
     .unwrap_or(false);
+    let questions_pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $1 AND m.account_id = $2 \
+         AND m.setup ? 'owed' AND m.created_at <= \
+         (SELECT min(p.created_at) FROM ai_providers p WHERE p.user_id = $1) \
+         AND NOT EXISTS (SELECT 1 FROM memberships o WHERE o.user_id = $1 AND o.setup ? 'asked'))",
+    )
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .fetch_one(&mut *conn)
+    .await?;
     let others = sqlx::query_as::<_, (uuid::Uuid, String)>(
         "SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id \
          WHERE m.account_id = $1 AND m.user_id <> $2 ORDER BY m.created_at, u.id",
@@ -394,6 +404,7 @@ async fn me_payload(
             onboarded: ctx.account.onboarded_at.is_some(),
             role: role.to_string(),
             setup_pending: ctx.account.onboarded_at.is_some() && setup_pending,
+            questions_pending,
             preferences: preferences::all(prefs),
             others,
             agents,

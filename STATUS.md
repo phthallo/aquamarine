@@ -77,12 +77,13 @@ or run to write this update.
   access requests, the homepage's "Notify me" list, and the server's
   recurring jobs. A notification tells them when one of those stops working
   and when it works again. Everyone else gets a 404 for those routes.
-- Onboarding in the client: "Welcome" (what the workspace is for and the
-  usual hours), an optional AI model, four questions about the person (one
-  per screen), "Appearance" and "Projects", through `/api/v1/onboarding`. A
-  member who joins a workspace that has finished onboarding gets only the
-  model and the questions, and with a model, drafted first tasks. A
-  workspace switched to in the same session gets every step.
+- Onboarding in the client, in three screens: what the workspace is for and
+  the usual hours, what the person is working on (a project a line), and
+  light or dark, through `/api/v1/onboarding`. A member who joins a workspace
+  that has finished onboarding gets only light or dark. A workspace switched
+  to in the same session gets every screen. The three questions only the AI
+  uses are asked once, after the person connects their first model. Settings,
+  Data adds the sample tasks and notes.
 - Shell: on the desktop the sidebar is a column of icons with a Notes panel
   beside it. It lists Today, Calendar and Lists in that order, then one link
   per extension view under an "Extensions" heading, then the note actions,

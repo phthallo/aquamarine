@@ -13,7 +13,7 @@ Slack and Todoist can have both, on the same page. Connecting happens in the sys
 
 Connection actions go straight to the server and are not queued. A plain member sees the workspace's settings greyed out under "Only the workspace owner and admins can change these.", and can still connect their own accounts.
 
-The Calendar screen also lists the calendar providers, with "Sync now" once connected for the owner and admins, and a line "Connect or disconnect a calendar under Settings, Integrations." with a link to this tab. That list can only sync. During onboarding, the last question offers a Todoist row with "Connect" when the server has Todoist credentials and the member is an owner or admin ([profile and onboarding](../start/profile-and-onboarding.md)).
+The Calendar screen also lists the calendar providers, with "Sync now" once connected for the owner and admins, and a line "Connect or disconnect a calendar under Settings, Integrations." with a link to this tab. That list can only sync. During onboarding, "What are you working on right now?" offers a Todoist row with "Connect" when the server has Todoist credentials and the member is an owner or admin ([profile and onboarding](../start/profile-and-onboarding.md)).
 
 Provider summaries: Slack, "React to a message to send it to your inbox. Post today's plan to a channel."; Google Calendar, "Events show in your calendar. Scheduled tasks become events."; Todoist, "Tasks and projects sync both ways."
 

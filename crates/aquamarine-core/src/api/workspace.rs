@@ -59,9 +59,14 @@ pub struct Account {
     /// The signed-in user's role here: "owner", "admin" or "member".
     pub role: String,
     /// The signed-in user joined after the workspace's onboarding and has
-    /// not yet finished or skipped their own steps (model and questions).
+    /// not yet finished or skipped their own step (light or dark).
     #[serde(default)]
     pub setup_pending: bool,
+    /// The signed-in user has connected their first AI model since they came
+    /// here, and setup left questions for it (`MemberSetup::owed`). Sent only
+    /// when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub questions_pending: bool,
     /// Every preference with its value or default. Some (layouts, theme
     /// tokens) are the clients' own shapes, so they stay JSON.
     pub preferences: Map<String, Value>,
@@ -107,7 +112,7 @@ pub struct OnboardingAnswers {
 }
 
 /// One member's answers to the questions step (`memberships.setup`). Once
-/// the member finishes or skips, only `done` is kept.
+/// the member finishes or skips, only `done`, `owed` and `asked` are kept.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct MemberSetup {
@@ -129,6 +134,14 @@ pub struct MemberSetup {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projects: Option<Vec<String>>,
     pub done: bool,
+    /// The questions setup left for when the member connects an AI model.
+    /// While there are some, answers are kept after `done` too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owed: Vec<String>,
+    /// The member went through those questions, here for every workspace of
+    /// theirs, so none asks them again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
 }
 
 /// The answers as typed, each at most 2,000 characters.

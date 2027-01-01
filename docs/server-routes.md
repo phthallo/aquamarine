@@ -209,8 +209,10 @@ Cases: `auth/session-create`, `auth/session-destroy`,
 - [x] GET /api/v1/onboarding (Rust only: `member`, the asking member's own
   answers from `memberships.setup`, migration `20261214180000`)
 - [x] PATCH and PUT /api/v1/onboarding (Rust only: `member`; finishing takes
-  `tasks` and `skip`, and writes the member's answers to the "memory" note
-  or their `ai_about_me`)
+  `tasks`, `skip` and `ask_later`, and writes the member's answers to the
+  "memory" note or their `ai_about_me`; `questions` does so for the questions
+  left for later, `sample` adds the sample content. Case
+  `workspace/onboarding-questions-later`)
 - [x] POST /api/v1/onboarding/follow_up (Rust only: one follow-up and facts
   from the member's model; 403 with AI off or for a token made in Settings,
   422 without a provider, 429 past 40 requests an hour, 502 when the model

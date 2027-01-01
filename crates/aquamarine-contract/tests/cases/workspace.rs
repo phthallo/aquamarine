@@ -21,6 +21,10 @@ pub const CASES: &[Case] = &[
     ),
     case("workspace/onboarding-starter-sets", onboarding_starter_sets),
     case("workspace/onboarding-sample-once", onboarding_sample),
+    case(
+        "workspace/onboarding-questions-later",
+        onboarding_questions_later,
+    ),
     case("workspace/onboarding-validates", onboarding_invalid),
     case(
         "workspace/onboarding-finish-writes-member-answers",
@@ -256,21 +260,32 @@ fn onboarding_update(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// The last step makes up to five projects, the starter content, and
-/// marks the workspace onboarded, once.
+/// The last step makes the projects, one for each name and none for a project
+/// that is there already, and the starter content, and marks the workspace onboarded, once.
 fn onboarding_first(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     env.exec(
         sqlx::query("UPDATE accounts SET onboarded_at = NULL WHERE id = $1").bind(ws.account_id),
     )?;
+    ws.create("/projects", json!({ "name": "Kitchen" }))?;
     let resp = ws.put(
         "/onboarding",
-        json!({ "step": "first", "at": "first", "starter": "1", "projects": [" Garden ", "", "A", "B", "C", "D", "E"] }),
+        json!({ "step": "first", "at": "first", "starter": "1", "projects": [" Garden ", "", "kitchen", "A", "garden", "B", "C", "D", "E"] }),
     )?;
     resp.status(200)?;
     resp.same("/done", json!(true))?;
     resp.same("/step", json!("first"))?;
-    resp.same("/projects", json!(["Garden", "A", "B", "C", "D"]))?;
+    let made = resp.at("/projects").clone();
+    let mut names: Vec<&str> = made
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    names.sort_unstable();
+    if names != ["A", "B", "C", "D", "E", "Garden", "Kitchen"] {
+        return Err(format!("projects: {names:?}"));
+    }
     let pages = ws.get("/pages")?;
     let mut titles = pages.pluck("", "title");
     titles.sort_by_key(|v| v.to_string());
@@ -282,7 +297,7 @@ fn onboarding_first(env: &Env) -> Outcome {
         "/onboarding",
         json!({ "step": "first", "projects": ["Again"] }),
     )?
-    .same("/projects", json!(["Garden", "A", "B", "C", "D"]))
+    .same("/projects", made)
 }
 
 /// The starter content follows the saved uses; none chosen gives the full
@@ -787,6 +802,75 @@ fn onboarding_sample(env: &Env) -> Outcome {
     if tasks == 0 || ws.get("/tasks")?.pluck("", "title").len() != tasks {
         return Err("the samples were not added exactly once".into());
     }
+    Ok(())
+}
+
+/// The questions setup leaves (`ask_later`) are pending once the member's
+/// first model is connected after they came, are asked once for all their
+/// workspaces, and go to the memory note. Nobody who finished in an older app,
+/// or who had a model already, is asked.
+fn onboarding_questions_later(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let pending = |ws: &Workspace, want: Value| -> Outcome {
+        ws.get("/me")?.same("/account/questions_pending", want)
+    };
+    let connect = |at: &str| {
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_providers (user_id, name, kind, model, created_at, updated_at) \
+                 SELECT $1, 'Model', 'anthropic', 'm', now() + $2::interval, now()",
+            )
+            .bind(ws.user_id)
+            .bind(at),
+        )
+    };
+    not_onboarded(&ws)?;
+    ws.patch(
+        "/onboarding",
+        json!({ "member": { "answers": { "days": "Lectures" } } }),
+    )?
+    .ok()?;
+    ws.patch("/onboarding", json!({ "step": "first", "ask_later": true }))?
+        .same("/member/owed", json!(["dropping", "people"]))?;
+    pending(&ws, Value::Null)?;
+    connect("-1 year")?;
+    pending(&ws, Value::Null)?;
+    env.exec(sqlx::query("DELETE FROM ai_providers WHERE user_id = $1").bind(ws.user_id))?;
+    connect("1 minute")?;
+    pending(&ws, json!(true))?;
+    let answer = json!({ "at": 3, "answers": { "people": "Sam" } });
+    ws.patch("/onboarding", json!({ "member": answer }))?.ok()?;
+    ws.get("/onboarding")?
+        .same("/member/answers/people", json!("Sam"))?;
+    ws.patch("/onboarding", json!({ "step": "questions" }))?
+        .ok()?;
+    pending(&ws, Value::Null)?;
+    if setup_column(&ws, ws.user_id)? != json!({ "done": true, "asked": true }) {
+        return Err("the answers were kept after the questions".into());
+    }
+    let id = ws
+        .get("/pages")?
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|p| p["title"] == json!("Memory")))
+        .and_then(|p| p["id"].as_str().map(str::to_string))
+        .ok_or("no memory note")?;
+    let body = json!("## Most days\n\nLectures\n\n## People\n\nSam\n");
+    ws.get(&format!("/pages/{id}"))?
+        .same("/body", body.clone())?;
+    // Ended: nothing more is written.
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "questions", "member": answer }),
+    )?
+    .ok()?;
+    ws.get(&format!("/pages/{id}"))?.same("/body", body)?;
+
+    // Finished in an older app.
+    let old = env.workspace()?;
+    not_onboarded(&old)?;
+    old.patch("/onboarding", json!({ "step": "first" }))?
+        .same("/member/owed", Value::Null)?;
     Ok(())
 }
 

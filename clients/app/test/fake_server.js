@@ -406,6 +406,10 @@ export function fakeServer(options = {}) {
           ...(m.projects ? { projects: m.projects } : {})
         };
       }
+      if (body.step === "questions") {
+        state.member = { ...EMPTY_MEMBER, done: true };
+        delete me.account.questions_pending;
+      }
       if (body.step === "first") {
         state.member = { ...EMPTY_MEMBER, done: true };
         me.account.setup_pending = false;
