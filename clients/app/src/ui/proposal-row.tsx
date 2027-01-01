@@ -39,13 +39,16 @@ export function TimePassed(props: { store: Store; action: AiAction; id?: string 
 // the ids of its actions. The card's Undo runs the same one, so that the
 // change leaves the Ctrl+Z list with it.
 export const undos = new Map<string, () => Promise<boolean>>()
+// By the key of a set, its changes and how its Undo leaves the list, for "Try
+// again", whose one Undo takes back the whole set.
+export const sets = new Map<string, { actions: AiAction[]; forget: () => void }>()
 export const idsOf = (actions: AiAction[]) => actions.map((a) => a.id).sort().join()
 
 const namesOf = (actions: AiAction[]) => (actions.length === 1 ? summaryText(actions[0]) : countLabel(actions))
 
 // Runs `accept` with its changes on the Ctrl+Z list from the start, and Undo
 // waits for it to end: a press before then would undo an older change.
-export function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>, undo: (applied: AiAction[]) => Promise<void>): Promise<T> {
+export function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>, undo: (applied: AiAction[]) => Promise<void>, set?: string): Promise<T> {
   const own = actions.filter((a) => !a.remote)
   if (!own.length) return accept()
   const here = store.ai.fromHere()
@@ -57,7 +60,9 @@ export function undoably<T>(store: Store, actions: AiAction[], accept: () => Pro
   const forget = () => {
     listed = false
     undos.delete(key)
+    if (set && sets.get(set)?.forget === forget) sets.delete(set)
   }
+  if (set) sets.set(set, { actions: own, forget })
   const running = accept().finally(() => {
     ended = true
     key = idsOf(applied())
@@ -74,7 +79,7 @@ export function undoably<T>(store: Store, actions: AiAction[], accept: () => Pro
     }
     forget()
     return left.length && here() ? partly(left.map((a) => store.ai.latest(a)), namesOf(left)) : NOTHING
-  }, undefined, { dropped: forget, stale: () => ended && !applied().length })
+  }, undefined, { dropped: forget, stale: () => !listed || (ended && !applied().length) })
   // A tab the person may not see comes or changes, so a notice says so.
   if (own.some(makesView)) void running.then(() => {
     const done = applied()
