@@ -98,13 +98,16 @@ export function single(r: Receipt): ReceiptItem | null {
 // What the receipt did, before the record's name: "Added task", or for
 // several records "Added 3 tasks, updated 1 note". `named` is false when
 // the line names no single record.
+// Changes that failed did nothing: "Didn't edit note".
 export function verbLine(r: Receipt): { text: string; named: boolean } {
-  if (r.actions.length === 1) {
+  if (r.actions.length) {
+    const done = r.actions.filter((a) => a.status !== "failed");
+    const said = kindSummary(done.length ? done : r.actions, done.length > 0, ", ");
+    const text = done.length ? said : `Didn't ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
+    if (r.actions.length > 1) return { text, named: false };
     // A line is part of the note it names: "Edited a line in Plans".
-    const text = kindSummary(r.actions, true, ", ").replace(/ 1 /, " ");
-    return { text: text.replace(/^Added line$/, "Added a line to").replace(/ line$/, " a line in"), named: true };
+    return { text: text.replace(/ 1 /, " ").replace(/\b(add|added) line$/i, "$1 a line to").replace(/ line$/, " a line in"), named: true };
   }
-  if (r.actions.length) return { text: kindSummary(r.actions, true, ", "), named: false };
   const item = single(r);
   if (item) {
     return { text: `${upper(PAST[item.action])} ${noun(item)}`, named: true };

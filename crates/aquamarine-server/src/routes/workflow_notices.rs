@@ -258,10 +258,22 @@ pub(crate) async fn settle(conn: &mut PgConnection, workflow: Uuid) -> Result<()
         .map(|n| n.id);
     let waits = now.is_some();
     let now = match now {
-        None if shown.is_some() && !any_proposed(conn, workflow).await? => Some(Review {
-            title: format!("{} has nothing left to review", owner.name),
-            body: String::new(),
-        }),
+        None if shown.is_some() && !any_proposed(conn, workflow).await? => {
+            let since = reviews.iter().find(|n| shown == Some(n.id));
+            let failed = match since {
+                Some(review) => failed_since(conn, workflow, review.created_at).await?,
+                None => 0,
+            };
+            let left = match failed {
+                0 => "nothing left to review".to_string(),
+                1 => "1 change that failed".to_string(),
+                n => format!("{n} changes that failed"),
+            };
+            Some(Review {
+                title: format!("{} has {left}", owner.name),
+                body: String::new(),
+            })
+        }
         now => now,
     };
     for n in &reviews {
@@ -293,6 +305,24 @@ async fn any_proposed(conn: &mut PgConnection, workflow: Uuid) -> Result<bool, s
         auto_offer::OFFERS_SQL
     ))
     .bind(workflow)
+    .fetch_one(conn)
+    .await
+}
+
+/// How many changes of `workflow` the member accepted since a review was sent
+/// `at` and could not be made. A run that failed has a notification of its own.
+async fn failed_since(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    at: NaiveDateTime,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+         WHERE r.workflow_id = $1 AND r.status = 'done' AND a.status = 'failed' \
+         AND a.updated_at >= $2",
+    )
+    .bind(workflow)
+    .bind(at)
     .fetch_one(conn)
     .await
 }
