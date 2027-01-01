@@ -170,7 +170,7 @@
   .run-row:not([open]) > summary:has(.run-cause) { flex-wrap: wrap; row-gap: 0; }
 }
 @container (max-width: 480px) {
-  .run-row:not([open]) > summary > .run-state:has(.run-cause) { flex-basis: 100%; max-width: none; padding-left: 19px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .run-row:not([open]) > summary > .run-state:has(.run-cause) { flex-basis: 100%; max-width: none; padding-left: 28px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 }
 .workflows .row .row.key-status { justify-content: space-between; }
 /* The starts and conditions of the workflow form, as stacked cards (workflow_blocks.tsx). */
