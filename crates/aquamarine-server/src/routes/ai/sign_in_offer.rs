@@ -197,8 +197,9 @@ pub(super) async fn carry(
     let name: Option<String> =
         sqlx::query_scalar("SELECT context ->> 'signed_in' FROM ai_runs WHERE id = $1")
             .bind(first)
-            .fetch_one(&mut *conn)
-            .await?;
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
     if let Some(name) = name {
         context.insert(SIGNED_IN.into(), json!(name));
     }

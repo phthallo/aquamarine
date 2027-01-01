@@ -1318,8 +1318,9 @@ async fn quick_tasks(
     if let Some(first) = retry_of {
         sent = sqlx::query_scalar("SELECT context -> 'quick_task_ids' FROM ai_runs WHERE id = $1")
             .bind(first)
-            .fetch_one(&mut *conn)
-            .await?;
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
     } else if context.get("capture").and_then(params::boolean) != Some(true) {
         return Ok(());
     }
@@ -1430,7 +1431,9 @@ pub(crate) async fn may_repeat(
     .await?;
     let first = first.ok_or_else(ApiError::not_found)?;
     // Requests for any try of one run wait for each other here, so the
-    // second sees the run that the first one made.
+    // second sees the run that the first one made. The lock has the first
+    // run's id, which every try keeps also once that run is deleted.
+    client_ids::xact_lock(conn, &format!("ai-retry:{first}")).await?;
     sqlx::query("SELECT 1 FROM ai_runs WHERE id = ANY($1) ORDER BY id FOR UPDATE")
         .bind([first, run])
         .execute(&mut *conn)
