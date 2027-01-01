@@ -225,6 +225,10 @@
 [data-tile="full"] > .widget-body .compact-views .vlist .vgroup { margin-bottom: 0; }
 .compact-views { padding: 6px 8px; }
 .compact-views .vfilter { margin: 0 0 6px; }
+/* As high as the choices beside it. */
+.vfilter > .search-field { flex: 1 1 140px; width: auto; max-width: 240px; height: auto; border-block-width: 0; }
+.vfilter > .search-field > input { max-width: none; padding: 0; }
+@container (max-width: 559.98px) { .vfilter > .search-field { grid-column: 1 / -1; max-width: none; } }
 .vfilter-toggle { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 6px; padding: 2px 6px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); font: inherit; font-size: var(--text-xs); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .vfilter-toggle:hover { color: var(--ink); background: var(--state-hover); } }
 .vfilter-toggle.on { color: var(--accent-text); }
@@ -269,7 +273,7 @@
 }
 @media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
   @container pane (width < 341px) {
-  .page.lists-page .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
+  .page.lists-page .vfilter > :is(.search-field, input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
 }
 }
 @media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {

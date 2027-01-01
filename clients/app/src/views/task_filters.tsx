@@ -10,6 +10,7 @@ import { addDays, weekStart } from "../calendar";
 import { isoDate } from "../format";
 import { dayOf } from "../zone";
 import { Button } from "~/ui/button";
+import { SearchField } from "~/ui/search-field";
 
 // A filter is a plain object, so the global one can be saved as a
 // workspace preference and a local one can live in the pane or tab it was
@@ -187,7 +188,7 @@ export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?:
   const active = () => filterCount({ ...f(), ...(props.lockedTag != null && { tag: "" }) }) > 0;
   return (
     <div class={active() ? "vfilter active" : "vfilter"}>
-      <input ref={(el) => props.field?.(el)} type="search" enterkeyhint="search" placeholder="Search" aria-label="Search tasks" value={f().text} onInput={change("text")} />
+      <SearchField ref={(el) => props.field?.(el)} placeholder="Search" label="Search tasks" value={f().text} onValue={(text) => props.onChange({ ...f(), text })} />
       {select("status")}
       {props.lockedTag == null && select("tag")}
       {select("project_id")}
