@@ -16,7 +16,7 @@ const PAST: Record<string, string> = {
 
 // The first quoted name in `text`, which can hold quotes itself, and what
 // stands around it.
-function quoted(text: string) {
+export function quoted(text: string) {
   const start = text.indexOf("“");
   if (start < 0) return null;
   let depth = 0;

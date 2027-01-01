@@ -327,11 +327,12 @@ describe("Today's box", () => {
     const box = await open(w);
     fireEvent.input(box, { target: { value: "for the boat trip" } });
     fireEvent.keyDown(box, { key: "Enter" });
-    const line = await screen.findByText("Filed to Saved");
+    const line = (await screen.findByText("Filed", { selector: "li b" })).closest("li")!;
+    expect(line.querySelector(".uc-result-name")!.textContent).toBe("Saved");
     await w.settled();
     await vi.waitFor(async () => expect(await w.journal()).toMatch(/^\[How tides work\]\(aquamarine:saved\/[\w-]+\)\nfor the boat trip$/));
-    fireEvent.click(within(line.parentElement!).getByRole("button", { name: "Undo" }));
-    await vi.waitFor(() => expect(screen.queryByText("Filed to Saved")).toBeNull());
+    fireEvent.click(within(line).getByRole("button", { name: /^Undo Saved/ }));
+    await vi.waitFor(() => expect(screen.queryByText("Filed", { selector: "li b" })).toBeNull());
     await vi.waitFor(() => expect(document.activeElement).toBe(box));
     expect(await w.items()).toEqual([]);
     expect(await w.journal()).toBe(`${addressLine(TIDES)}\nfor the boat trip`);

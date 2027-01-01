@@ -562,8 +562,9 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // the person opened. `again` asks its question again after a sign-in; a
 // capture has none. `open`: the latest answer of a conversation with its write
 // box under it. A question that another place decides (one_place.ts) is one line
-// here. `skip`: the blocks that what is above the answer says already.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; open?: boolean; skip?: ((block: AiBlock) => boolean) | undefined }) {
+// here. `skip`: the blocks that what is above the answer says already. `left`:
+// those of its changes to draw, where the others are drawn elsewhere.
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; open?: boolean; skip?: ((block: AiBlock) => boolean) | undefined; left?: AiAction[] | undefined }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
@@ -595,7 +596,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => (
           <Show when={b().items.length || b().empty || blocks().length === 1}><Records store={props.store} nav={props.nav} block={b()} /></Show>
         )}</Match>
-        <Match when={block().type === "covered" && (block() as CoveredBlock)}>{(b) => <p class="muted"><CoveredLine store={props.store} nav={props.nav} tasks={b().tasks} /></p>}</Match>
+        <Match when={block().type === "covered" && (block() as CoveredBlock)}>{(b) => <CoveredLine store={props.store} nav={props.nav} tasks={b().tasks} />}</Match>
         <Match when={block().type === "answered" && (block() as AnsweredBlock)}>{(b) => <p class="muted">{answeredText(b())}</p>}</Match>
         <Match when={block().type === "link" && (block() as Extract<AiBlock, { type: "link" }>)}>{(link) => (
           <a class="ai-link-card" href={link().url} target="_blank" rel="noopener noreferrer" title={link().url}>
@@ -610,7 +611,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <SignIn store={props.store} run={props.run} block={b()} again={props.again} />
         )}</Match>
         <Match when={block().type === "proposals"}>
-          <Index each={groupActions(props.run)}>{(group) => <RunGroup store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} leave={props.leave} open={props.open} />}</Index>
+          <Index each={groupActions(props.left ? { ...props.run, actions: props.left } : props.run)}>{(group) => <RunGroup store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} leave={props.leave} open={props.open} />}</Index>
           <Show when={drafted()}><RunDrafts store={props.store} nav={props.nav} run={props.run} /></Show>
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (

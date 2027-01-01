@@ -1110,6 +1110,9 @@ export interface AiAction {
   remote: boolean;
   server: string | null;
   undoable: boolean;
+  // The times, length and priority of a task or event that the change, once
+  // accepted, replaced. Left out by an older server.
+  was?: Record<string, unknown>;
   // In the answer to an undo: the fields it left, as edited since.
   left?: string[];
   // The device token's name when an MCP client made the change.

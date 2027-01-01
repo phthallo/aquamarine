@@ -708,7 +708,7 @@ describe("today's tray photos and files", () => {
     expect(server.state.tasks).toContainEqual(expect.objectContaining({ title: "ask about the lease", notes: "![[lease.png]]" }));
     expect(body("p1")).toMatch(/\*\* !\[\[lease\.png\]\]\nask about the lease/);
     expect(screen.queryByRole("button", { name: "Make it a task" })).toBeNull();
-    fireEvent.click(await screen.findByText("Undo", { selector: "[data-task-undo]" }));
+    fireEvent.click(await screen.findByText("Undo", { selector: ".uc-result-act" }));
     await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("ask about the lease"));
     expect(body("p1")).toContain("ask about the lease");
     store.stop();
@@ -886,14 +886,14 @@ describe("today's tray entry that the AI filed", () => {
     await store.captureChat.send("the dragon steals the crown");
     await store.flush();
     const page = (id: string) => server.state.pages.find((p: { id: string }) => p.id === id);
-    const line = async (text: string) => (await screen.findByText(text)).closest<HTMLElement>(".tray-filed")!;
+    const line = async (text: string) => (await screen.findByText(text, { selector: "li b" })).closest<HTMLElement>(".uc-results")!;
     return { store, server, page, line };
   }
 
   it("says which folder a new note went to, and Undo archives the note", async () => {
     const { store, server, line } = await filed(filing("note", "f1"));
     const made = () => server.state.pages.find((p: { title: string }) => p.title === "Dragon heist");
-    fireEvent.click(within(await line("Filed to Novel")).getByRole("button", { name: "Undo" }));
+    fireEvent.click(within(await line("Filed to Novel")).getByRole("button", { name: /^Undo Dragon heist/ }));
     await vi.waitFor(() => expect(screen.queryByText("Filed to Novel")).toBeNull());
     await store.flush();
     expect(made().archived_at).toBeTruthy();
@@ -906,21 +906,21 @@ describe("today's tray entry that the AI filed", () => {
   ])("on Undo of an entry added to a note, %s", async (_, edited) => {
     nav.page.mockClear();
     const { store, page, line } = await filed(filing("append", "n1"));
-    const meta = await line("Filed to Novel / Ideas");
+    const meta = await line("Filed to Novel");
     expect(screen.queryByRole("button", { name: "In today's note" })).toBeNull();
     if (edited) {
       await store.updatePage("n1", { body: page("n1").body.replace("the dragon steals", "the dragon takes") });
       await store.flush();
     }
     const before = page("n1").body;
-    fireEvent.click(within(meta).getByRole("button", { name: "Undo" }));
+    fireEvent.click(within(meta).getByRole("button", { name: /^Undo Ideas/ }));
     if (edited) {
       expect(await screen.findByText("Couldn't remove it because it was edited.")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Open note" }));
       expect(nav.page).toHaveBeenCalledWith("n1");
       expect(page("n1").body).toBe(before);
     } else {
-      await vi.waitFor(() => expect(screen.queryByText("Filed to Novel / Ideas")).toBeNull());
+      await vi.waitFor(() => expect(screen.queryByText("Filed to Novel")).toBeNull());
       await store.flush();
       expect(page("n1").body).toBe("A lighthouse keeper\n");
     }
@@ -930,13 +930,13 @@ describe("today's tray entry that the AI filed", () => {
   it("labels a guess and moves only the filed note to the folder picked", async () => {
     const { store, server, page, line } = await filed(filing("note", "f1", 0.3));
     const meta = await line("Filed to Novel, a guess");
-    const trigger = within(meta).getByRole("button", { name: "Move" });
+    const trigger = within(meta).getByRole("button", { name: /^Move/ });
     trigger.focus();
     fireEvent.keyDown(trigger, { key: "Enter" });
     const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent === "Drafts") ?? Promise.reject(new Error("no Drafts")));
     item.focus();
     fireEvent.keyDown(item, { key: "Enter" });
-    expect(await screen.findByText("Filed to Drafts")).toBeTruthy();
+    expect(await screen.findByText("Filed to Drafts", { selector: "li b" })).toBeTruthy();
     await store.flush();
     expect(server.state.pages.find((p: { title: string }) => p.title === "Dragon heist").parent_id).toBe("f2");
     expect(page("p1").body).toContain("the dragon steals the crown");

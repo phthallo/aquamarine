@@ -24,3 +24,4 @@ button.landed-title { justify-self: start; max-width: 100%; padding: 0; border: 
    the last entry. */
 .today-timeline[data-low] > .today-tray:has(> .landed) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
 .today-timeline[data-low] > .today-tray:has(.tray-reading) > .landed { display: none; }
+.landed-covered { grid-area: title; min-width: 0; }

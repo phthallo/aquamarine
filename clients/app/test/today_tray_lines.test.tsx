@@ -74,8 +74,9 @@ describe("today's note tray", () => {
 
     await vi.waitFor(() => expect(screen.el.querySelectorAll(".tray-entry")).toHaveLength(2));
     const [planned, pasta] = [...screen.el.querySelectorAll<HTMLElement>(".tray-entry")];
-    expect(pasta.querySelector(".tray-meta")!.textContent).not.toContain("Task added");
-    const mark = [...planned.querySelectorAll<HTMLButtonElement>(".tray-meta button")].find((b) => b.textContent === "Task added")!;
+    expect(pasta.querySelector(".uc-results")).toBeNull();
+    const mark = await vi.waitFor(() => planned.querySelector<HTMLButtonElement>("button.uc-result-name") ?? Promise.reject(new Error("no row")));
+    expect(mark.textContent).toBe("Go to the station anniversary");
     mark.click();
     expect(nav.task).toHaveBeenCalledWith("t9");
     // A second task of the same entry can't be made.
