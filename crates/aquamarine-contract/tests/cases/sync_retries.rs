@@ -428,7 +428,7 @@ impl Held {
                             }
                         }
                     }
-                    (Some("item_complete"), Some(at)) => {
+                    (Some("item_close"), Some(at)) => {
                         self.items[at].complete();
                         self.completions += 1;
                     }
