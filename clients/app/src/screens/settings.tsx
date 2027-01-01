@@ -26,6 +26,7 @@ import { Passkeys } from "./settings/passkeys";
 import { SignInMethods } from "./settings/sign_in_methods";
 import { Webhooks } from "./settings/webhooks";
 import { Export } from "./settings/export";
+import { SampleContent } from "./settings/sample";
 import { AskModel } from "./settings/ask_model";
 import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, type ModelsPart } from "./settings/ai";
 import { AiHistory } from "./settings/ai_history";
@@ -639,6 +640,7 @@ function SectionBody(props: { store: Store; extension?: string | undefined; run?
         <div class="group">
           <Export store={props.store} />
           <Import store={props.store} />
+          <SampleContent store={props.store} />
         </div>
       </Match>
       <Match when={tab() === "Sign-in and devices"}>
