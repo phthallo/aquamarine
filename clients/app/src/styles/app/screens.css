@@ -94,7 +94,6 @@
 @media (hover: hover) and (pointer: fine) { .routine-row:hover { background-color: var(--state-hover); } }
 .routine-row .icon { font-size: var(--text-2xl); width: 28px; text-align: center; }
 .routine-row .body { flex: 1; min-width: 0; }
-.routine-row .name { font-weight: 500; }
 .routine-row .meta { font-size: var(--text-xs); color: var(--ink-3); }
 .routines .routine-row { cursor: default; }
 .routines .routine-row .icon { color: var(--c, var(--ink-2)); }
@@ -108,7 +107,8 @@
 .routine-editor .step .check { white-space: nowrap; }
 
 /* Tag screen */
-.project-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.project-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.project-row + .project-row { border-top: 1px solid var(--line); }
 .project-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
 .project-link { cursor: pointer; }
 .project-link .dot { background: var(--c, var(--ink-3)); }
@@ -175,7 +175,7 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 .doc .properties dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; min-height: 24px; margin: 0; overflow-wrap: anywhere; }
 .doc :is(.properties, .props-editor) .chip { line-height: calc(18px * var(--text-scale)); padding: 0 6px; }
 
-/* The one list row. The hover fill reaches 8px past the column on each side;
+/* The one list row: a 14/400 title over 12px quiet facts. The hover fill reaches 8px past the column on each side;
    the line between two rows stays within the column. */
 .page-row, .task, .view-list .vlist .vcard, .ext-rows > li > button:is([data-go], .ext-item) { box-sizing: border-box; min-height: max(var(--row-list, 44px), var(--row)); margin: 0 -8px; padding: 8px; border: 0; border-radius: 0; background: none; }
 @media (hover: hover) and (pointer: fine) { .page-row:hover, .task:hover, .view-list .vlist .vcard:hover, .ext-rows > li > button:is([data-go], .ext-item):hover { background-color: var(--state-hover); text-decoration: none; } }
@@ -185,7 +185,7 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 .page-row .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-row .when { font-size: var(--text-xs); color: var(--ink-3); }
 .page-row .title .name, .page-row .title .snippet { display: block; overflow: hidden; text-overflow: ellipsis; }
-.page-row .title .snippet { font-size: var(--text-sm); color: var(--ink-3); }
+.page-row .title .snippet { font-size: var(--text-xs); color: var(--ink-3); }
 .page-row .title .snippet b, .task-snippet b { font-weight: 600; color: var(--ink-2); }
 /* A row too narrow for the line leaves out the start of `.lead` first, so the
    match stays in view: rtl puts its "…" there, and the bdi inside is ltr. */
@@ -193,7 +193,7 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 .snippet > :is(.lead, .found) { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .snippet > .lead { flex: 0 1 auto; direction: rtl; }
 .snippet > .found { flex: none; max-width: calc(100% - 1.5em); }
-.task-snippet { margin: -6px -8px 0; padding: 0 8px 6px 42px; font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-snippet { margin: -6px -8px 0; padding: 0 8px 6px 42px; font-size: var(--text-xs); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.page-row { width: calc(100% + 16px); font: inherit; text-align: left; cursor: pointer; }
 .page-row.archived .title { color: var(--ink-3); }
 .doc .toolbar .page-actions { display: inline-flex; gap: 2px; }
