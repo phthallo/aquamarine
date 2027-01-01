@@ -1,4 +1,5 @@
 import { ERRAND, INTENT, isDeadline, NOT_INTENT, opensPlan, PLAN_WORD } from "./plan_words";
+import { onlyDays } from "./subject_words";
 import type { AiCandidate } from "./types";
 
 // The title of a task or event made from a day or time phrase, and the
@@ -479,7 +480,7 @@ function clauseTitle(text: string, from: number, to: number, days: Span[], words
     title = title.slice(0, space > TITLE_MAX / 3 ? space : TITLE_MAX).replace(DANGLING, "").replace(/[\s,;:-]+$/, "");
   }
   // The writer's words, as typed: no capital is added.
-  return /[\p{L}\p{N}]{2,}/u.test(title) && !JOINING_ONLY.test(title) ? title : "";
+  return /[\p{L}\p{N}]{2,}/u.test(title) && !JOINING_ONLY.test(title) && !onlyDays(title) ? title : "";
 }
 
 const STOP = new Set(["the", "and", "for", "with", "about", "this", "that", "from", "into", "our", "their", "they", "them", "was", "were", "are", "has", "have", "had", "will", "would", "can", "could", "just", "then", "than", "but", "not", "you", "your", "her", "his", "its", "all", "out", "get", "got", "let", "lets", "did", "does", "done", "again", "some", "more", "week", "last", "next", "today", "tomorrow", "yesterday"]);

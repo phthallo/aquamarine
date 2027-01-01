@@ -203,7 +203,7 @@ describe("notifications popover", () => {
     dispose();
   });
 
-  it("moves a workflow with two read reviews to Changes when a sync says that nothing is left, though the older one still says it waits", async () => {
+  it("drops a workflow's row when a sync says that nothing is left to review, though its older review still says it waits", async () => {
     const review = (id: string, day: number) => ({ id, kind: "workflow_review", title: "News has 2 changes to review", body: "Add to a note", path: "/a1/settings/ai?workflow=w1", read_at: "2026-12-12T08:00:00Z", created_at: `2026-12-${day}T07:00:00Z`, waits: true, change_ids: ["x1", "x2"] });
     const newest = review("n2", 11);
     const server = fakeServer({ notifications: [newest, review("n1", 10)] });
@@ -219,7 +219,7 @@ describe("notifications popover", () => {
     await store.sync();
     await vi.waitFor(() => expect(noticeRows(el)).toEqual([]));
     openChanges(el);
-    expect(noticeRows(el).map(words)).toEqual(["News Nothing to review"]);
+    expect(noticeRows(el)).toEqual([]);
   });
 
   it("keeps a review and a question under Waiting with their buttons after Mark all read, which moves only the news", async () => {
@@ -263,8 +263,10 @@ describe("notifications popover", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(opened);
     onTestFinished(() => now.mockRestore());
     const ago = (minutes: number) => new Date(opened - minutes * 60_000).toISOString();
-    const reminder = (id: string, title: string, minutes: number, starts_at?: string) => ({ id, kind: "event_reminder", title, body: "Starts at 14:30", path: "/a1/today", read_at: null, created_at: ago(minutes), ...(starts_at ? { data: { starts_at } } : {}) });
+    const reminder = (id: string, title: string, minutes: number, starts_at?: string, ends_at?: string) => ({ id, kind: "event_reminder", title, body: "Starts at 14:30", path: "/a1/today", read_at: null, created_at: ago(minutes), ...(starts_at ? { data: { starts_at, ends_at } } : {}) });
     const server = fakeServer({ preferences: { timezone: "UTC", time_format: "12h" }, notifications: [
+      // It has ended, so it is among the read ones.
+      reminder("e5", "Breakfast", 90, ago(80), ago(50)),
       reminder("e3", "Standup", 10, ago(1)),
       reminder("e4", "Review", 9, ago(-1)),
       // Stored before reminders carried `starts_at`: at most an hour ahead.
@@ -283,7 +285,7 @@ describe("notifications popover", () => {
       ["Review", "Starts at 2:32 pm", true], ["Dentist", "Starts at 14:30", true], ["Inbox sort Failed", undefined, true],
       ["Standup", "Was due to start at 2:30 pm", true], ["Lunch", "Was due to start at 14:30", true]
     ]);
-    expect([store.unreadCount, store.attentionCount]).toEqual([5, 3]);
+    expect([store.unreadCount, store.attentionCount]).toEqual([6, 3]);
 
     // Two more start while the list is open: their rows stay where they are.
     const focused = el.querySelector<HTMLElement>("button.uc-notice-line")!;

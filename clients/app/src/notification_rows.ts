@@ -5,19 +5,20 @@ import { isRoutineNotification, notificationRow } from "./store";
 import type { AiAction, Notification } from "./types";
 import type { NoticeSource } from "~/ui/notice-row";
 
-export interface Words { source: NoticeSource; name: string; result?: string; tone?: "quiet" | "review" | "failed" }
+export interface Words { source: NoticeSource; name: string; result?: string; tone?: "review" | "failed" }
 
 // The server writes a workflow's notification as one sentence that begins
 // with the workflow's name (routes/workflows.rs, routes/workflow_notices.rs).
 const SENTENCES: [string, RegExp, (m: RegExpMatchArray) => Omit<Words, "source" | "name">][] = [
   ["workflow_review", /^(.+) has (\d+) changes? to review$/, (m) => ({ result: `${m[2]} to review`, tone: "review" })],
-  ["workflow_review", /^(.+) has nothing left to review$/, () => ({ result: "Nothing to review", tone: "quiet" })],
   ["workflow_review", /^(.+) has (\d+) changes? that failed$/, (m) => ({ result: `${m[2]} failed`, tone: "failed" })],
   ["workflow_failed", /^(.+) failed$/, () => ({ result: "Failed", tone: "failed" })],
   ["workflow_failed", /^(.+) didn't run$/, () => ({ result: "Didn't run", tone: "failed" })],
   ["workflow_paused", /^(.+) was paused after \d+ failures$/, () => ({ result: "Paused", tone: "failed" })],
   ["digest", /^(Digest)(?: ·|,) (\d+ notifications?)$/, (m) => ({ result: m[2] })]
 ];
+
+const NOTHING_LEFT = / has nothing left to review$/;
 
 export function wordsOf(n: Notification): Words {
   const source: NoticeSource = n.kind.startsWith("workflow_") ? "workflow" : n.kind === "event_reminder" ? "event" : n.kind === "member_joined" ? "member" : "notice";
@@ -51,16 +52,17 @@ const waits = (n: Notification) => !!n.waits || n.kind === "crash_reports_off";
 // Every notification but extension updates, newest first. A workflow's
 // notifications of a kind share a row, which tells of the newest: the server
 // keeps only that one up to date, so an older one may still say it waits.
-// `started` tells which events' reminders are past.
-export function noticeGroups(list: Notification[], started: (n: Notification) => boolean): NoticeGroup[] {
+// A review with nothing left has no row. `started` and `ended` tell which
+// events are; a reminder of one that has ended counts as read.
+export function noticeGroups(list: Notification[], started: (n: Notification) => boolean, ended: (n: Notification) => boolean): NoticeGroup[] {
   const rows = new Map<string, Notification[]>();
   for (const n of [...list].sort((a, b) => newestFirst(a.created_at, b.created_at))) {
     if (isRoutineNotification(n)) continue;
     const id = notificationRow(n);
     rows.set(id, [...(rows.get(id) ?? []), n]);
   }
-  return [...rows].map(([id, all]) => (
-    { id, n: all[0], all, waits: waits(all[0]), unread: all.some((n) => !n.read_at), over: started(all[0]) }
+  return [...rows].filter(([, all]) => !(all[0].kind === "workflow_review" && NOTHING_LEFT.test(all[0].title))).map(([id, all]) => (
+    { id, n: all[0], all, waits: waits(all[0]), unread: all.some((n) => !n.read_at) && !ended(all[0]), over: started(all[0]) }
   ));
 }
 

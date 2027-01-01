@@ -985,8 +985,11 @@ async fn send_events(pool: &PgPool) -> Result<(), Failure> {
                     },
                 )
                 .await?;
-                let starts = time::json(event.starts_at, zone);
-                let data = json!({ "starts_at": starts, "event_id": event.id });
+                let data = json!({
+                    "starts_at": time::json(event.starts_at, zone),
+                    "ends_at": time::json(event.ends_at, zone),
+                    "event_id": event.id,
+                });
                 set_data(&mut tx, id, data).await?;
             }
         }
