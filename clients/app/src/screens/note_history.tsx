@@ -5,6 +5,7 @@ import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
+import type { Entry } from "../store/shared";
 import type { Page, PageVersion } from "../types";
 import { diffText } from "../text_diff";
 import { unescaped } from "../references";
@@ -142,7 +143,28 @@ export function openNoteHistory(store: Store, pageId: string) {
           showLatest();
           throw new ApiError(409, "Not restored: this note changed on another device. Check the comparison, then restore again.");
         }
-        await store.updatePage(pageId, version, { restored });
+        // The restore as it is sent; one that the server refused is null.
+        let sent: Entry | null | undefined;
+        const put = () => {
+          const saving = store.updatePage(pageId, version, { restored, whenRefused: () => { if (sent === entry) sent = null; } });
+          const entry = sent = store.outbox.at(-1);
+          return saving;
+        };
+        // Why Undo would lose something: what came after the restore, and
+        // where the text from before it is.
+        const refusal = () => {
+          const refused = new EditedSince("undo");
+          if (sent === null) refused.message = "The restore wasn't saved, so there is nothing to undo.";
+          else if (sent?.kind === "page.update" && !store.outbox.includes(sent)) {
+            // The text it replaced on the server.
+            const replaced = sent.base_body;
+            // The server keeps no version of a blank note.
+            if (replaced === body) refused.message += title || body ? " The text from before the restore is in History." : "";
+            else if (replaced !== version.body) refused.message = "Another device changed this note before the restore was saved, so undo would lose that change.";
+          }
+          return refused;
+        };
+        await put();
         close();
         let saved: Partial<Page> = version;
         const back = (verb: "undo" | "redo", next: Partial<Page>) => async () => {
@@ -154,13 +176,8 @@ export function openNoteHistory(store: Store, pageId: string) {
               throw e instanceof ApiError && e.status === 404 ? new Refused("This note was deleted.") : e;
             });
           }
-          if (now.title !== saved.title || now.body !== saved.body) {
-            const refusal = new EditedSince(verb);
-            // The server keeps no version of a blank note.
-            if (verb === "undo" && (title || body)) refusal.message += " The text from before the restore is in History.";
-            throw refusal;
-          }
-          await store.updatePage(pageId, next);
+          if (now.title !== saved.title || now.body !== saved.body) throw verb === "undo" ? refusal() : new EditedSince(verb);
+          await (verb === "redo" ? put() : store.updatePage(pageId, next));
           saved = next;
         };
         undoNote("Restored an earlier version", back("undo", { title, body }), back("redo", version));
