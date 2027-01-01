@@ -1,6 +1,6 @@
 // The ready-made workflows of community/agents, by subject. Adding one makes
 // its workflows and the agent they run with.
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { batch, createMemo, createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import { attempt, errorText, notice } from "../../notify";
 import { settingFirst } from "../../run_result";
@@ -12,7 +12,8 @@ import type { Workflow } from "../../types";
 import meetings from "../../../../../community/meetings/manifest.json";
 import { Button } from "~/ui/button";
 import { NothingMatches } from "~/ui/empty-state";
-import { capital, FilterMenu, SearchBox, Table, usesModel, type Loaded } from "./shared";
+import { choiceField, FilterRow } from "~/ui/filter-row";
+import { capital, SearchBox, Table, usesModel, type Loaded } from "./shared";
 
 // The workflow of Meetings, which is part of the app, runs with no agent.
 const [ACTION_ITEMS] = meetings.workflows;
@@ -61,11 +62,10 @@ export function PacksTab(props: { store: Store; list: Loaded<AgentList>; workflo
 
   return (
     <>
-      <div class="workflows-filters">
-        <SearchBox label="Search ready-made workflows" value={q()} onInput={setQ} />
-        <FilterMenu label="Subject" all="Any subject" options={KINDS.map((k) => [k, capital(k)] as const)} value={kind()} onChange={setKind} />
-        <FilterMenu label="Runs with" all="Any" options={WITH} value={runsWith()} onChange={setRunsWith} />
-      </div>
+      <FilterRow search={<SearchBox label="Search ready-made workflows" value={q()} onInput={setQ} />} onClear={() => batch(() => { setKind(""); setRunsWith(""); })} fields={[
+        choiceField({ key: "subject", label: "Subject", any: "Any subject", options: KINDS.map((k) => [k, capital(k)] as const), value: kind(), pick: setKind }),
+        choiceField({ key: "with", label: "Runs with", any: "Any", options: WITH, value: runsWith(), pick: setRunsWith })
+      ]} />
       <Show when={full()}>
         <p id="packs-full" class="hint">{AGENT_LIMIT} agents is the most a workspace can have.{props.list.value()?.agents.length ? " Remove one to add another." : ""}</p>
       </Show>

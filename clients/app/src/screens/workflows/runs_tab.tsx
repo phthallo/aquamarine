@@ -1,6 +1,6 @@
 // Every run of the member's workflows, newest first, each with the one
 // thing to do about it: Stop, Review, Try again or Undo.
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiRun, Workflow } from "../../types";
 import { useStore } from "../../solid";
@@ -13,7 +13,8 @@ import { Button } from "~/ui/button";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { MoreButton } from "~/ui/more-list";
 import { LoadState } from "../load_state";
-import { FilterMenu, runState, SearchBox, shortWhen, Table } from "./shared";
+import { choiceField, FilterRow } from "~/ui/filter-row";
+import { runState, SearchBox, shortWhen, Table } from "./shared";
 
 // The server sends 30 at a time.
 const PAGE = 30;
@@ -133,12 +134,11 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
 
   return (
     <>
-      <div class="workflows-filters">
-        <SearchBox label="Search runs" value={typed()} onInput={setTyped} />
-        <FilterMenu label="Workflow" all="Any workflow" options={props.workflows.filter((w) => !w.proposed_by).map((w) => [w.id, w.name] as const)} value={workflow()} onChange={setWorkflow} />
-        <FilterMenu label="Result" all="Any result" showAll options={RESULTS} value={result()} onChange={setResult} />
-        <FilterMenu label="Date" all="Any date" showAll options={DATES} value={days()} onChange={setDays} />
-      </div>
+      <FilterRow search={<SearchBox label="Search runs" value={typed()} onInput={setTyped} />} onClear={() => batch(() => { setWorkflow(""); setResult(""); setDays(""); })} fields={[
+        choiceField({ key: "workflow", label: "Workflow", any: "Any workflow", options: props.workflows.filter((w) => !w.proposed_by).map((w) => [w.id, w.name] as const), value: workflow(), pick: setWorkflow }),
+        choiceField({ key: "result", label: "Result", any: "Any result", options: RESULTS, value: result(), pick: setResult }),
+        choiceField({ key: "date", label: "Date", any: "Any date", options: DATES, value: days(), pick: setDays })
+      ]} />
       <Show when={!error()} fallback={<LoadState error={error()} retry={() => void load()} />}>
         <Show when={runs().length} fallback={
           <Show when={!loading()} fallback={<LoadState retry={() => void load()} />}><Show when={filtered()} fallback={<EmptyState size="line" title="No runs yet" />}><NothingMatches words={q()} filters={!!(workflow() || result() || days())} /></Show></Show>

@@ -7,7 +7,8 @@ import { filterWords } from "../filter_words";
 import { wasmReady } from "../wasm";
 import { filterLines, headingOf, listParts, nearChoices, sourceWords } from "../live_list_filter";
 import { listWords } from "../live_list";
-import { FilterChips } from "../views/generic/filter_chips";
+import { partFields } from "../views/generic/filter_chips";
+import { FilterRow } from "~/ui/filter-row";
 import { sameSource } from "../views/generic/types";
 import { ListRows, sameJson, useList, type ListHost } from "./live_list";
 import { TextField, TextFieldInput } from "~/ui/text-field";
@@ -71,7 +72,7 @@ function ListComposer(props: ComposerHooks & { host: ListHost }) {
       <>
         <div class="live-filters">
           <Chip size="md">{from().name}</Chip>
-          <FilterChips parts={parts()} filter={filter()} unread={unread()} onChange={change} />
+          <FilterRow fields={partFields(parts(), filter, change, true)} unread={unread()} />
         </div>
         {/* What Insert gives. Its rows open and tick once they are in the note. */}
         <div inert><ListRows host={props.host} kind={p.source.kind} source={from()} lines={lines()} /></div>

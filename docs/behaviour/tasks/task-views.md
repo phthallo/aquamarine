@@ -4,7 +4,7 @@
 
 The Lists screen (its header reads "Lists"; its route is `tasks`) shows the workspace's tasks in one of nine views: "List", "Kanban", "Grid", "Planner", "Skyline", "Stream", "Workload", "Matrix" and "Calendar". All nine show the same tasks. They differ in how they group them and in what dropping a card on a group does. Every view shows root tasks only; subtasks never appear as cards ([subtasks](subtasks.md)).
 
-The view is chosen in the "Display" menu at the end of the row of tabs, beside "Filter". The choice is saved as the member's "Task view" preference, so the next tab, the web app and the member's other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The row of tabs under the heading has "All", "Unscheduled" and the projects ([projects](projects.md)), then the [saved views](saved-views.md) of tasks and "+" ("Add a view"). It is one line; what doesn't fit is under "More". An open saved view has its own Filter and Display there, its name is the screen's heading, and its address is `tasks/view/<id>`. Lists is the one place for unscheduled tasks and for each project: unscheduled tasks and a project are filters of this screen's list, not screens of their own ([unscheduled tasks](inbox.md)). The header menu holds "Autoplan" ([autoplan](autoplan.md)), "Routines" (opens the Routines screen) and "New task" ([task editor](task-editor.md)); the narrower the screen, the more of these fold into the menu. Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
+The view is chosen in the "Display" menu at the end of the row of tabs. The choice is saved as the member's "Task view" preference, so the next tab, the web app and the member's other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The row of tabs under the heading has "All", "Unscheduled" and the projects ([projects](projects.md)), then the [saved views](saved-views.md) of tasks and "+" ("Add a view"). It is one line; what doesn't fit is under "More". An open saved view has its own Filter and Display there, its name is the screen's heading, and its address is `tasks/view/<id>`. Lists is the one place for unscheduled tasks and for each project: unscheduled tasks and a project are filters of this screen's list, not screens of their own ([unscheduled tasks](inbox.md)). The header menu holds "Autoplan" ([autoplan](autoplan.md)), "Routines" (opens the Routines screen) and "New task" ([task editor](task-editor.md)); the narrower the screen, the more of these fold into the menu. Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
 
 The same views also run inside a pane as a task list widget, with a "Filters" toggle instead of the header ([panes and widgets](../shell/panes-and-widgets.md)).
 
@@ -58,7 +58,7 @@ A view is a place to look, so most of it has no extended phase. The phases that 
 
 - The view keeps redrawing as the tasks change: a task completed, moved or added on another device appears in its new group within 30 seconds ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
 - The date range of Planner and Calendar is kept only on screen. Switching to another view and back keeps it while the screen stays open; leaving the screen forgets it.
-- Typing in the filter bar or choosing a tab changes which cards are shown without leaving the view.
+- Typing in the row of filters or choosing a tab changes which cards are shown without leaving the view.
 
 ### Finishing
 
@@ -111,7 +111,7 @@ Clicking a tag chip on a card opens that tag's screen. Clicking a project chip o
 | "Week starts" preference | Decides where the week ends in List and Skyline, and the first column of Calendar. | Takes effect on the next draw. |
 | "Clock" and workspace time zone | Decide the clock times and the day of a scheduled task. | Take effect on the next draw. |
 | Narrow window | Boards become a strip that scrolls sideways. | No effect. |
-| Pane widget (compact) | No header; a "Filters" toggle shows the filter bar. The view and filter belong to the widget. | Changing them does not change the preference. |
+| Pane widget (compact) | No header; a "Filters" toggle shows the row of filters. The view and filter belong to the widget. | Changing them does not change the preference. |
 | Offline | Same; changes are saved locally. | Same. |
 | Encrypted workspace | Same; tasks are not encrypted. | No effect. |
 | Member (not owner) | Same as owner. | No effect. |

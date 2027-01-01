@@ -21,7 +21,8 @@ import { AiRunView } from "../ai_bar";
 import { WorkflowTry } from "./workflow_try";
 import { Field, FormActions, LoadState, MoreMenu, NEEDS_AI, UNSAVED, UnsavedStatus, type MenuAction } from "./row";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
-import { capital, dayAndTime, FilterMenu, LevelMenu, Pane, runState, SearchBox, shortWhen, Table, usesModel, type Loaded } from "../workflows/shared";
+import { choiceField, FilterRow } from "~/ui/filter-row";
+import { capital, dayAndTime, LevelMenu, Pane, runState, SearchBox, shortWhen, Table, usesModel, type Loaded } from "../workflows/shared";
 import { aboutCost, lowKept, NOT_ALL_REPORTED, type Agent } from "../../agents";
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm, unsavedGuard } from "../confirm";
@@ -1333,11 +1334,10 @@ export function Workflows(props: {
             } />
           }>
             <Show when={!formOpen()}>
-              <div class="workflows-filters">
-                <SearchBox label="Search workflows" value={q()} onInput={setQ} />
-                <FilterMenu label="Runs with" all="Any" options={withOptions()} value={withFilter()} onChange={setWithFilter} />
-                <FilterMenu label="Changes" all="Any" options={LEVELS} value={levelFilter()} onChange={setLevelFilter} />
-              </div>
+              <FilterRow search={<SearchBox label="Search workflows" value={q()} onInput={setQ} />} onClear={() => batch(() => { setWithFilter(""); setLevelFilter(""); })} fields={[
+                choiceField({ key: "with", label: "Runs with", any: "Any", options: withOptions(), value: withFilter(), pick: setWithFilter }),
+                choiceField({ key: "level", label: "Changes", any: "Any", options: LEVELS, value: levelFilter(), pick: setLevelFilter })
+              ]} />
             </Show>
             <Show when={rowIds().length} fallback={<Show when={filtered()}><NothingMatches words={q()} filters={!!(withFilter() || levelFilter())} /></Show>}>
               <Table label="Workflows">

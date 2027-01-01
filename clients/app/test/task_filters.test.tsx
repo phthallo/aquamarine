@@ -2,7 +2,11 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, FilterBar, tagNames, withUnread, type TaskFilter } from "../src/views/task_filters";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, withUnread, type TaskFilter } from "../src/views/task_filters";
+import { FilterBar } from "../src/views/filter_bar";
+import { Store } from "../src/store";
+import { memoryStorage } from "./fake_server.js";
+import { openFilter, pickFilter } from "./pick_filter";
 import type { Task } from "../src/types";
 import viewCases from "../../../crates/aquamarine-core/src/views_cases.json";
 
@@ -58,62 +62,60 @@ describe("withUnread", () => {
 });
 
 describe("filterBar", () => {
-  it("reports every change with the whole filter and clears", () => {
-    const changes: TaskFilter[] = [];
-    const bar = render(() => <FilterBar filter={{ tag: "home" }} projects={[{ id: "p1", name: "Work" }]} tags={["home", "work"]} onChange={(f) => changes.push(f)} />).container.firstElementChild!;
-    const status = bar.querySelector<HTMLSelectElement>('select[aria-label="Status"]')!;
-    status.value = "done";
-    status.dispatchEvent(new Event("change"));
-    expect(changes.at(-1)).toEqual({ ...EMPTY_FILTER, tag: "home", status: "done" });
-    bar.querySelector("button")!.click();
-    expect(changes.at(-1)).toEqual(EMPTY_FILTER);
-    expect(render(() => <FilterBar filter={EMPTY_FILTER} onChange={() => {}} />).container.querySelector("button")).toBeNull();
-  });
-
-  const field = (label: string) => document.querySelector<HTMLInputElement | HTMLSelectElement>(`.vfilter [aria-label="${label}"]`);
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: async () => new Response("{}") });
+  const chips = () => [...document.querySelectorAll(".filter-row .chip-words")].map((c) => c.textContent);
+  const button = (name: string) => [...document.querySelectorAll<HTMLElement>(".filter-row button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name);
+  const field = (label: string) => [...document.querySelectorAll<HTMLLabelElement>(".filter-menu[data-expanded] label")].find((l) => l.textContent === label)?.querySelector("input");
   const set = (label: string, value: string) => fireEvent.change(field(label)!, { target: { value } });
-  const days = () => ["Day", "From", "To", "Which day"].map((label) => field(label)?.value ?? null);
+  const pressed = () => [...document.querySelectorAll(".filter-menu[data-expanded] [aria-pressed=true]")].map((b) => b.textContent);
   function mount(filter: Partial<TaskFilter>) {
     const [now, setNow] = createSignal<Partial<TaskFilter>>(filter);
     const changes: TaskFilter[] = [];
-    render(() => <FilterBar filter={now()} onChange={(f) => { changes.push(f); setNow(f); }} />);
+    render(() => <FilterBar store={store} filter={now()} tags={["home", "work"]} onChange={(f) => { changes.push(f); setNow(f); }} />);
     return { changes, setNow };
   }
 
-  it("picks days that move, and dates only under Dates", () => {
+  it("reports every change with the whole filter and clears", () => {
+    const { changes } = mount({ tag: "home" });
+    pickFilter(document, "Status", "Done");
+    expect(changes.at(-1)).toEqual({ ...EMPTY_FILTER, tag: "home", status: "done" });
+    button("Clear")!.click();
+    expect(changes.at(-1)).toEqual(EMPTY_FILTER);
+    expect(button("Clear")).toBeUndefined();
+  });
+
+  it("picks days that move, and dates in their place", () => {
     const { changes } = mount({});
-    expect(days()).toEqual(["", null, null, null]);
-    set("Day", "this_week");
-    set("Which day", "due");
+    pickFilter(document, "Day", "This week");
+    pickFilter(document, "Day", "Due date");
     expect(changes.at(-1)).toEqual({ ...EMPTY_FILTER, when: "this_week", by: "due" });
-    expect(days()).toEqual(["this_week", null, null, "due"]);
-    set("Day", "dates");
-    expect(days()).toEqual(["dates", "", "", "due"]);
+    expect(chips()).toEqual(["Due this week"]);
+    openFilter(document, "Day");
+    expect(pressed()).toEqual(["This week", "Due date"]);
     set("To", "2026-12-31");
     expect(changes.at(-1)).toEqual({ ...EMPTY_FILTER, to: "2026-12-31", by: "due" });
-    set("Day", "");
+    fireEvent.click([...document.querySelectorAll<HTMLElement>(".filter-menu[data-expanded] button")].find((b) => b.textContent === "Any day")!);
     expect(changes.at(-1)).toEqual(EMPTY_FILTER);
-    expect(days()).toEqual(["", null, null, null]);
+    expect(chips()).toEqual([]);
   });
 
-  it("opens a filter with dates as Dates, and keeps the fields while a date is retyped", () => {
-    const { changes, setNow } = mount({ from: "2026-12-01" });
+  it("keeps the fields while a date is retyped", () => {
+    const { changes } = mount({ from: "2026-12-01", by: "due" });
+    openFilter(document, "Day");
     const from = field("From");
-    expect(days()).toEqual(["dates", "2026-12-01", "", ""]);
+    expect(from!.value).toBe("2026-12-01");
     set("From", "");
-    expect(days()).toEqual(["dates", "", "", ""]);
+    expect(changes.at(-1)).toEqual(EMPTY_FILTER);
+    expect(field("From")).toBe(from);
     set("From", "2026-12-02");
     expect(field("From")).toBe(from);
-    expect(changes.at(-1)).toEqual({ ...EMPTY_FILTER, from: "2026-12-02" });
-    setNow({});
-    expect(days()).toEqual(["", null, null, null]);
+    expect(changes.at(-1)).toEqual({ ...EMPTY_FILTER, from: "2026-12-02", by: "due" });
   });
 
-  it("reports nothing when Dates is picked with no dates, and Clear closes it", () => {
-    const { changes } = mount({ tag: "home" });
-    set("Day", "dates");
-    expect(changes).toEqual([]);
-    fireEvent.click(document.querySelector(".vfilter button")!);
-    expect(days()).toEqual(["", null, null, null]);
+  it("marks a deleted project, which goes on filtering until its chip is removed", () => {
+    const { changes } = mount({ project_id: "gone", tag: "old" });
+    expect(chips()).toEqual(["Tag: old", "Project: deleted"]);
+    button("Remove Project: deleted")!.click();
+    expect(changes).toEqual([{ ...EMPTY_FILTER, tag: "old" }]);
   });
 });

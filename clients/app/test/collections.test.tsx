@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { pickFilter } from "./pick_filter";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
@@ -99,6 +100,10 @@ async function collections(records: ReturnType<typeof record>[], { answer, befor
     async leave(go: () => void) { go(); await vi.waitFor(() => expect(page()).toBeNull()); },
     async open(go: () => void) { go(); await vi.waitFor(() => expect(page()).not.toBeNull()); },
     type: (text: string) => { field().value = text; field().dispatchEvent(new InputEvent("input", { bubbles: true })); },
+    async filter(name: string, choice: string) {
+      pickFilter(page(), name, choice);
+      await wait(20);
+    },
     // Opens the button's menu and picks one entry, by keyboard.
     async pick(name: string, entry: string) {
       const trigger = button(name);
@@ -137,7 +142,7 @@ const mainMenu = (name: string) => vi.waitFor(() => [...document.querySelectorAl
 describe("the Collections screen", () => {
   it("gives a collection its place in the menu, rows, search, filters and New from the extension's manifest alone", async () => {
     const reel = record("films", day(1), { name: "Harbour Lights", director: "Ines", format: "reel" });
-    const { page, rows, type, pick, button, heading, tabs, place } = await collections([
+    const { page, rows, type, filter, button, heading, tabs, place } = await collections([
       reel,
       record("films", day(3), { name: "Night Bus", director: "Omar", format: "disc" }),
       record("films", day(4), { name: "Old Cut", archived: true }),
@@ -151,12 +156,12 @@ describe("the Collections screen", () => {
     type("harbour");
     await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
     type("");
-    await pick("Collection", "Films");
+    await filter("Collection", "Films");
     await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights", "Night Bus"]));
-    await pick("Format", "disc");
+    await filter("Format", "disc");
     await vi.waitFor(() => expect(rows()).toEqual(["Night Bus"]));
-    button("Clear all").click();
-    expect(document.activeElement).toBe(button("Collection"));
+    button("Clear").click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(button("Filter")));
     await vi.waitFor(() => expect(rows()).toHaveLength(4));
 
     expect((await place("Plants")).querySelector(".lucide-puzzle")).not.toBeNull();
@@ -474,7 +479,7 @@ describe("the Collections screen", () => {
   });
 
   it("brings the search and the filters back with Back, and never after a workspace switch", async () => {
-    const { server, store, page, rows, type, pick, field, button, leave, open } = await collections([
+    const { server, store, page, rows, type, filter, field, button, leave, open } = await collections([
       record("films", day(1), { name: "Harbour Lights" }),
       record("films", day(2), { name: "Night Bus" }),
       record("plants", day(3), { name: "Harbour Fern" })
@@ -482,12 +487,12 @@ describe("the Collections screen", () => {
     server.me.accounts.push({ id: "a2", name: "Work", onboarded: true });
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
     type("harbour");
-    await pick("Collection", "Films");
+    await filter("Collection", "Films");
     await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
     await leave(() => page().querySelector<HTMLElement>(".page-row")!.click());
     await open(() => history.back());
     await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
-    expect([field().value, button("Collection: Films").getAttribute("aria-pressed")]).toEqual(["harbour", "true"]);
+    expect([field().value, !!button("Collection: Films")]).toEqual(["harbour", true]);
     expect(JSON.stringify(history.state)).not.toContain("harbour");
 
     // Opened again, not reached with Back: the entry that Back dropped had this place in the history.

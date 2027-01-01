@@ -18,11 +18,11 @@
    under a section's heading, 24px between sections. Every kit class that is
    one of these parts is listed here and sets no margin of its own. The kit
    switch's control, after its input, also carries Tailwind's `group` class. */
-.page > header, .ext-html > header, .tab-row, .view-tabs, .ext-tabs, .ext-toolbar, .ext-search, .ext-summary, .vfilter, .vnav, .search-filters, .history-search, .tag-search, .collections-find, .workflows-filters, .workflows-paused, .activity-filters { margin: 0 0 16px; }
+.page > header, .ext-html > header, .tab-row, .view-tabs, .ext-tabs, .ext-toolbar, .ext-search, .ext-summary, .filter-row, .vnav, .history-search, .tag-search, .workflows-paused, .activity-filters { margin: 0 0 16px; }
 .section > h2, .ext-section-head, .ext-subhead, .view-list .vlist .vgroup > h2, .collections-rows h2, .workflows-screen h3, .workflows-group h2, .settings .group :is(h2, h3), .settings .group-head, .note-links h3, .more-tabs h3, .shortcut-list h3, .settings-list-heading { margin: 0 0 4px; }
 .section, .workflows-group, .activity-day, .vlist .vgroup { margin: 0 0 24px; }
 * + .section, * + .workflows-group, .workflows-screen h3, .settings .group h2.spaced, .settings .group h3, .settings .group:not(:where(input + .group)) { margin-top: 24px; }
-:is(header, .view-tabs, .tab-row, .ext-tabs, .ext-toolbar, .ext-summary, .search-filters, .tag-edit) + .section, .workflows-filters + .workflows-group, .grid-2 > .section, .settings .group > :is(h3:first-child, .history-search + h3) { margin-top: 0; }
+:is(header, .view-tabs, .tab-row, .ext-tabs, .ext-toolbar, .ext-summary, .filter-row, .tag-edit) + .section, .filter-row + .workflows-group, .grid-2 > .section, .settings .group > :is(h3:first-child, .history-search + h3) { margin-top: 0; }
 .section > h2, .ext-section-head > h2 { display: flex; align-items: center; gap: 8px; padding-bottom: var(--heading-rule-gap); }
 
 .empty { color: var(--ink-3); font-size: var(--text-base); padding: 10px 0; }

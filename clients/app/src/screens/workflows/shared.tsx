@@ -1,5 +1,5 @@
 // What the tabs of Workflows and agents share: how a run reads, and the
-// level and filter menus.
+// level menu.
 import { createEffect, For, onCleanup, type JSX } from "solid-js";
 import { ChevronDown, X } from "lucide-solid";
 import { BackButton } from "~/ui/back-button";
@@ -77,25 +77,6 @@ export function LevelMenu(props: { name: string; level: Level; onLevel: (level: 
               <span class="flex flex-col">{label}<span class="text-xs text-muted-foreground">{LEVEL_NOTES[level]}</span></span>
             </DropdownMenuRadioItem>
           )}</For>
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-// One filter of a list: its name while it shows everything (`all` with
-// `showAll`), else the choice. "" is no filter.
-export function FilterMenu(props: { label: string; all: string; showAll?: boolean; options: readonly (readonly [string, string])[]; value: string; onChange: (value: string) => void }) {
-  const chosen = () => props.options.find(([value]) => value === props.value)?.[1] ?? (props.showAll ? props.all : undefined);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="workflows-pick" aria-label={chosen() ? `${props.label}: ${chosen()}` : props.label}>
-        {chosen() ?? props.label}<ChevronDown size={12} aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent sheet={props.label}>
-        <DropdownMenuRadioGroup value={props.value} onChange={props.onChange}>
-          <DropdownMenuRadioItem value="" closeOnSelect>{props.all}</DropdownMenuRadioItem>
-          <For each={props.options}>{([value, label]) => <DropdownMenuRadioItem value={value} closeOnSelect>{label}</DropdownMenuRadioItem>}</For>
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>

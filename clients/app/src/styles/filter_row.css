@@ -1,0 +1,39 @@
+/* The row of filters and its menu (ui/filter-row.tsx). */
+.filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.filter-row > form { display: contents; }
+.filter-row .search-field { flex: none; width: 220px; }
+/* As high as "+ Filter", so that a line of chips is as high as one that ends with it. */
+.filter-row > .chip { min-width: 0; min-height: var(--btn-h-sm); }
+.filter-chip:has(> .chip-remove) { gap: 0; padding: 0; }
+.filter-chip > span { display: flex; min-width: 0; }
+.chip-words { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: var(--btn-h-sm); padding: 0 2px 0 8px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
+.filter-chip .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip-words > svg { flex: none; opacity: 0.6; }
+.filter-chip > .chip-remove { flex: none; align-items: center; justify-content: center; align-self: stretch; width: 26px; border-radius: var(--radius-sm); }
+@media (hover: hover) and (pointer: fine) { .chip-words:hover { color: var(--ink); } }
+
+.filter-menu { box-sizing: border-box; width: auto; min-width: 196px; max-width: min(320px, calc(100vw - 16px)); max-height: min(70vh, var(--kb-popper-content-available-height, 70vh)); overflow: hidden auto; padding: 6px; }
+.filter-choice { width: 100%; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; }
+.filter-choice > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-choice:focus { background: var(--option-active); }
+@media (hover: hover) and (pointer: fine) { .filter-choice:hover { background: var(--option-active); } }
+.filter-back { font-weight: 600; }
+.filter-tick { flex: none; display: grid; place-items: center; width: 16px; }
+.filter-menu hr { margin: 4px -6px; border: 0; border-top: 1px solid var(--line); }
+.filter-menu label { display: flex; align-items: center; gap: 8px; padding: 2px 8px; font-size: var(--text-sm); }
+.filter-menu label > span { flex: none; width: 3em; }
+.filter-menu label > input { flex: 1; min-width: 0; min-height: 30px; padding: 0 8px; }
+.filter-menu[data-menu-sheet] .filter-choice { min-height: 48px; padding: 0 8px; gap: 12px; font-size: var(--text-base); }
+
+@container (max-width: 559.98px) { .filter-row .search-field { flex: 1 0 100%; width: 100%; } }
+@media (pointer: coarse) {
+  /* Chips stay lower than a finger's 44px. The rest of each one's area is over the gaps. */
+  .filter-row { gap: 4px 8px; }
+  .filter-row > .chip, .chip-words { min-height: 36px; }
+  .filter-row > .chip { margin-block: 4px; }
+  .filter-chip > .chip-remove { width: 44px; }
+  :root .filter-chip > .chip-remove::after { inset: -4px 0; }
+  .filter-row > button.chip, .chip-words { position: relative; }
+  .filter-row > button.chip::after, .chip-words::after { content: ""; position: absolute; inset: -4px 0; }
+  .filter-menu label > input { min-height: 44px; }
+}

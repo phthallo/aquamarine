@@ -246,7 +246,7 @@ export function NoView(props: { store: Store; children: (title: string) => JSX.E
 }
 
 // The view of the chosen tab, with its Filter and Display in the row above.
-export function OpenView(props: { store: Store; nav: Nav; id: string; slot: RowSlot | undefined; tag?: string | undefined }) {
+export function OpenView(props: { store: Store; nav: Nav; id: string; slot: RowSlot | undefined; tag?: string | undefined; rowShown?: (() => boolean) | undefined }) {
   const s = useStore(props.store);
   const view = createMemo(() => (s(), savedView(props.store, props.id)));
   return (
@@ -254,7 +254,7 @@ export function OpenView(props: { store: Store; nav: Nav; id: string; slot: RowS
       {(id) => {
         let last = view()!;
         const own = () => (view()?.id === id ? (last = view()!) : last);
-        return <ViewBody store={props.store} nav={props.nav} view={own()} controls={() => props.slot} tag={props.tag} />;
+        return <ViewBody store={props.store} nav={props.nav} view={own()} controls={() => props.slot} tag={props.tag} rowShown={props.rowShown} />;
       }}
     </Show>
   );

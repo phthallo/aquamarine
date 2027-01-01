@@ -103,7 +103,7 @@ const SELECTED = [
   ".side nav a[aria-current=\"page\"]", ".tree-row[aria-current=\"page\"]", ".chip[aria-pressed=\"true\"]",
   ":is(.segment, .ext-toggle) button[aria-pressed=\"true\"]", ".segment button[aria-checked=\"true\"]",
   ".choices label:has(input:checked)", ".checks.letters label:has(input:checked)", ".publish-pills button[aria-pressed=\"true\"]",
-  ".steps .step.current", ".timeline .item.now", ".vfilter.active",
+  ".steps .step.current", ".timeline .item.now",
   "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])",
   ":is(.btn, .btn-quiet, .ui-key, .icon-btn)[aria-pressed=\"true\"]", "[data-variant=\"ghost\"][aria-pressed=\"true\"]",
   ".widget-body .toc a[aria-current=\"location\"]", ".note-history-list button[aria-current=\"true\"]",
