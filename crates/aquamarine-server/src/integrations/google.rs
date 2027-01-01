@@ -3,6 +3,8 @@
 //! events and are read back ([`scheduled`]), and a push channel is kept when
 //! the server is reachable over https. Calendar events go out as well once
 //! an admin turns that on ([`events`]).
+use std::time::Duration;
+
 use axum::http::HeaderMap;
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
@@ -30,13 +32,22 @@ const UNREACHABLE: &str = "Google Calendar could not be reached.";
 const TASK_PROPERTY: &str = "aquamarine_task_id";
 const SIGN_IN_AGAIN: &str = "Google Calendar needs you to sign in again.";
 
+/// Replaces the addresses of the API and of the revoke, so the contract suite can
+/// run its own.
+const SERVICE_URL: &str = "AQUAMARINE_GOOGLE_CALENDAR_URL";
+
+/// Where a token is revoked instead of at Google.
+pub(crate) fn revoke_url() -> Option<String> {
+    Some(format!("{}/revoke", std::env::var(SERVICE_URL).ok()?))
+}
+
 /// Where the API is; the flow test runs its own.
 fn api() -> String {
     #[cfg(test)]
     if let Some(base) = events::tests::API_BASE.get() {
         return base.clone();
     }
-    API.into()
+    super::api(SERVICE_URL, API)
 }
 
 /// `Google::Apis::Error`'s message: the error body's message, else the
@@ -379,7 +390,7 @@ async fn ensure_watch(pool: &PgPool, connection: &Connection, calendar: &str) ->
     let expires = chrono::DateTime::from_timestamp(expiration_ms / 1000, 0)
         .map(|t| t.naive_utc())
         .unwrap_or_default();
-    connection
+    let saved = connection
         .merge_settings(
             pool,
             &json!({
@@ -390,10 +401,46 @@ async fn ensure_watch(pool: &PgPool, connection: &Connection, calendar: &str) ->
                 "channel_calendar": calendar,
             }),
         )
-        .await?;
+        .await;
+    if !matches!(saved, Ok(true)) {
+        // Nobody would know of it, or the service was disconnected meanwhile.
+        if stop(connection, &json!(channel_id), resource_id)
+            .await
+            .is_err()
+        {
+            tracing::warn!("a Google Calendar channel that was not saved could not be stopped");
+        }
+        saved?;
+        return Ok(());
+    }
     if params::present(&settings["channel_id"]) {
         let resource = settings["channel_resource_id"].clone();
         stop(connection, &settings["channel_id"], resource).await?;
+    }
+    Ok(())
+}
+
+/// How long a disconnect waits for Google to stop the notifications.
+const STOP_LIMIT: Duration = Duration::from_secs(5);
+
+/// Stops the connection's notifications before its access is revoked. A channel
+/// that Google doesn't stop in time ends by itself within days, and what it
+/// sends until then is refused ([`signed`]).
+pub(crate) async fn stop_channel(pool: &PgPool, connection: Uuid) -> Result<(), sqlx::Error> {
+    let Some(connection) = Connection::load(pool, connection).await? else {
+        return Ok(());
+    };
+    let channel = connection.settings["channel_id"].clone();
+    if !params::present(&channel) {
+        return Ok(());
+    }
+    let resource = connection.settings["channel_resource_id"].clone();
+    let stopped = async {
+        let connection = connection.ensure_fresh(pool).await?;
+        stop(&connection, &channel, resource).await
+    };
+    if !matches!(tokio::time::timeout(STOP_LIMIT, stopped).await, Ok(Ok(()))) {
+        tracing::info!("stopping the Google Calendar notifications failed");
     }
     Ok(())
 }

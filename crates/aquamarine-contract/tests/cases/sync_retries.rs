@@ -1,7 +1,7 @@
 //! Changes that are sent to Todoist and Slack again after a failure: each
 //! service gets a change once, also when it saved it and its answer was lost.
-//! Both services are one stand-in on this machine, at the address the server
-//! was started with.
+//! And Google Calendar disconnected. The services are one stand-in on this
+//! machine, at the address the server was started with.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use super::slack::http;
 use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
+    case("service-sync/google-notifications-stopped", google_stopped),
     case("service-sync/todoist-asks-to-wait", asks_to_wait),
     case("service-sync/todoist-task-added-once", task_added_once),
     case(
@@ -195,7 +196,8 @@ pub const CASES: &[Case] = &[
 ];
 
 /// The port in `AQUAMARINE_TODOIST_SYNC_URL`, or 28787. The server's
-/// `AQUAMARINE_SLACK_API_URL` must have the same one.
+/// `AQUAMARINE_SLACK_API_URL` and `AQUAMARINE_GOOGLE_CALENDAR_URL` must have the
+/// same one.
 fn port() -> Result<u16, String> {
     let Ok(url) = std::env::var("AQUAMARINE_TODOIST_SYNC_URL") else {
         return Ok(28787);
@@ -259,6 +261,8 @@ struct Held {
     held: bool,
     slack_refuses: usize,
     slack_loses: usize,
+    /// What Google was told, in order.
+    google: Vec<&'static str>,
 }
 
 struct Services {
@@ -512,6 +516,18 @@ impl Held {
         )
     }
 
+    /// Google Calendar. It never answers that it stopped a channel.
+    fn google(&mut self, head: &str) -> String {
+        if head.starts_with("POST /google/channels/stop ") {
+            self.google.push("stop");
+            return String::new();
+        }
+        if head.starts_with("POST /google/revoke ") {
+            self.google.push("revoke");
+        }
+        http(&json!({}))
+    }
+
     fn slack(&mut self, body: &str) -> String {
         if take(&mut self.slack_refuses) {
             return http(&json!({ "ok": false, "error": "ratelimited" }));
@@ -546,6 +562,8 @@ impl Services {
                 now.todoist(&request.body)
             } else if request.head.starts_with("POST /slack/chat.postMessage ") {
                 now.slack(&request.body)
+            } else if request.head.contains(" /google/") {
+                now.google(&request.head)
             } else {
                 String::new()
             }
@@ -823,6 +841,22 @@ fn pull(env: &Env, connection: Uuid) -> Outcome {
         "Integrations::SyncJob",
         json!({ "connection_id": connection.to_string() }),
     )
+}
+
+/// Google Calendar is disconnected while it doesn't answer that it stopped the
+/// notifications, which it is asked before the access is revoked.
+fn google_stopped(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = env.workspace()?;
+    let channel = json!({ "channel_id": "channel", "channel_resource_id": "resource" });
+    connect(env, &ws, "google_calendar", channel)?;
+    ws.delete("/settings/connections/google_calendar")?
+        .status(204)?;
+    let told = services.held.lock().unwrap().google.clone();
+    if told != ["stop", "revoke"] {
+        return Err(format!("Google was told {told:?}"));
+    }
+    Ok(())
 }
 
 /// Todoist asks for some time. Nothing is sent before that is over, the change made

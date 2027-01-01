@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use super::ai::{left_off, sources};
 use crate::auth::{self, Controller, Ctx, Rule};
+use crate::integrations::google;
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, encryption, time, verifier};
 
@@ -409,9 +410,9 @@ async fn jobs_chosen(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `DELETE /settings/connections/:provider`: tells the provider to revoke
-/// the token, ignoring any failure, then deletes the connection and its
-/// sync links.
+/// `DELETE /settings/connections/:provider`: has Google stop its
+/// notifications and tells the provider to revoke the token, ignoring any
+/// failure, then deletes the connection and its sync links.
 async fn destroy(
     ctx: Ctx<ConnectionsController>,
     State(state): State<AppState>,
@@ -419,6 +420,10 @@ async fn destroy(
 ) -> Result<StatusCode, ApiError> {
     super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     let connection = find(&state, ctx.account.id, &key).await?;
+    if key == google::KEY {
+        google::stop_channel(&state.pool, connection.id).await?;
+    }
+    // After that, as it can have fetched a new token.
     let tokens = sqlx::query("SELECT access_token, refresh_token FROM connections WHERE id = $1")
         .bind(connection.id)
         .fetch_one(&state.pool)
