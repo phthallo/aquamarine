@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("pages/versions", versions),
     case("pages/named-versions", named_versions),
     case("pages/restored-version", restored_version),
+    case("pages/keep-version-limit", keep_version_limit),
     case("pages/update-frontmatter", update_frontmatter),
     case("pages/links-and-changes", links_and_changes),
     case("pages/duplicate", duplicate),
@@ -844,6 +845,44 @@ fn restored_version(env: &Env) -> Outcome {
         let after = list()?;
         if after.len() != 50 || after[49] != before[49] || after.contains(&before[48]) {
             return Err(format!("the 50 kept with the restored one: {after:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// A token that sends `keep_version` with every save keeps one version in 10
+/// minutes, so it can't push the others out. It still gets the first one it
+/// asks for, and one for the text that another writer left.
+fn keep_version_limit(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let page = format!("/pages/{id}");
+    let (one, two) = (ws.scoped(&["write:notes"])?, ws.scoped(&["write:notes"])?);
+    let save = |token: &str, body: &str, keep: bool| -> Result<usize, String> {
+        let sent = json!({ "body": body, "keep_version": keep });
+        env.call(
+            "PATCH",
+            &page,
+            Some(token),
+            Some(&ws.account()),
+            Body::Json(&sent),
+        )?
+        .status(200)?;
+        Ok(ws.get(&format!("{page}/versions"))?.pluck("", "id").len())
+    };
+    for (step, token, body, keep, kept) in [
+        ("a first save", &one, "Beans", false, 1),
+        ("the first one asked for", &one, "Peas", true, 2),
+        ("asked for again", &one, "Kale", true, 2),
+        ("another token", &two, "Leeks", true, 3),
+        ("over the other token's text", &one, "Beets", true, 4),
+        ("asked for again after that", &one, "Chard", true, 4),
+        ("the app", &ws.token, "Corn", true, 5),
+        ("the app again", &ws.token, "Dill", true, 6),
+    ] {
+        let now = save(token, body, keep)?;
+        if now != kept {
+            return Err(format!("{step}: {now} versions, not {kept}"));
         }
     }
     Ok(())
