@@ -1519,6 +1519,19 @@ impl Local {
         Ok(())
     }
 
+    /// After a disconnect, leaves alone what Google didn't change meanwhile: it can
+    /// have been edited here. Without digests that isn't known of any field.
+    pub(super) fn hold_unchanged(&mut self, link: &Link, copy: &Value) -> Result<(), Error> {
+        let has = digests(copy)?;
+        let same = |field: &str| {
+            let had = link.external_fields.as_ref();
+            had.is_none_or(|had| had[field] == has[field])
+        };
+        self.held
+            .extend(FIELDS.into_iter().filter(|field| same(field)));
+        Ok(())
+    }
+
     /// Whether Google's value of `field` is left out: it was changed here
     /// since, it is encrypted here, or it is the time of a repeating event,
     /// which stands for more than Google's copy.

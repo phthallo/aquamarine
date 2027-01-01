@@ -278,6 +278,42 @@ impl Link {
         row.as_ref().map(Self::from).transpose()
     }
 
+    /// Links a record again that had `external_id` when the service was last
+    /// disconnected ([`keep_links`]), and says when that was. `None` when there
+    /// is no such record, or it has another link by now. The next disconnect
+    /// notes the link anew.
+    pub(crate) async fn again(
+        conn: &mut PgConnection,
+        connection: &Connection,
+        external_id: &str,
+    ) -> Result<Option<(Self, NaiveDateTime)>, sqlx::Error> {
+        let row = sqlx::query(&format!(
+            "WITH past AS (DELETE FROM past_sync_links WHERE account_id = $1 AND provider = $3 \
+             AND external_id = $4 RETURNING *), \
+             made AS (INSERT INTO sync_links (account_id, connection_id, record_type, record_id, \
+             external_id, external_version, external_calendar_id, external_fields, pushed_at, \
+             pulled_at, created_at, updated_at) \
+             SELECT $1, $2, record_type, record_id, external_id, external_version, \
+             external_calendar_id, external_fields, pushed_at, pulled_at, created_at, $5 FROM past \
+             WHERE CASE record_type \
+             WHEN 'Task' THEN EXISTS (SELECT 1 FROM tasks WHERE id = past.record_id) \
+             WHEN 'Project' THEN EXISTS (SELECT 1 FROM projects WHERE id = past.record_id) \
+             ELSE EXISTS (SELECT 1 FROM calendar_events WHERE id = past.record_id) END \
+             ON CONFLICT DO NOTHING RETURNING {LINK_COLUMNS}) \
+             SELECT made.*, past.ended_at FROM made, past",
+        ))
+        .bind(connection.account_id)
+        .bind(connection.id)
+        .bind(&connection.provider)
+        .bind(external_id)
+        .bind(time::now())
+        .fetch_optional(&mut *conn)
+        .await?;
+        row.as_ref()
+            .map(|row| Ok((Self::from(row)?, row.try_get("ended_at")?)))
+            .transpose()
+    }
+
     /// `link_for(record)`.
     pub(crate) async fn for_record(
         conn: &mut PgConnection,
@@ -375,6 +411,38 @@ impl Link {
             .await?;
         Ok(())
     }
+}
+
+/// Ends the links of a connection that is being removed. Those that a pull would
+/// else take for new, once the service is connected again, are kept aside for
+/// [`Link::again`]. A scheduled task's event names its task.
+pub(crate) async fn keep_links(
+    conn: &mut PgConnection,
+    connection: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "WITH ended AS (DELETE FROM sync_links WHERE connection_id = $1 RETURNING *) \
+         INSERT INTO past_sync_links (account_id, provider, external_id, record_type, record_id, \
+         external_version, external_calendar_id, external_fields, pushed_at, pulled_at, \
+         created_at, ended_at) \
+         SELECT l.account_id, c.provider, l.external_id, l.record_type, l.record_id, \
+         l.external_version, l.external_calendar_id, l.external_fields, l.pushed_at, l.pulled_at, \
+         l.created_at, $2 FROM ended l JOIN connections c ON c.id = l.connection_id \
+         WHERE l.record_id <> l.id AND (c.provider = 'todoist' \
+         OR (c.provider = 'google_calendar' AND l.record_type = 'CalendarEvent')) \
+         ON CONFLICT (account_id, provider, external_id) DO UPDATE SET \
+         record_type = EXCLUDED.record_type, record_id = EXCLUDED.record_id, \
+         external_version = EXCLUDED.external_version, \
+         external_calendar_id = EXCLUDED.external_calendar_id, \
+         external_fields = EXCLUDED.external_fields, pushed_at = EXCLUDED.pushed_at, \
+         pulled_at = EXCLUDED.pulled_at, created_at = EXCLUDED.created_at, \
+         ended_at = EXCLUDED.ended_at",
+    )
+    .bind(connection)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Whether a service's `theirs` has other words than the stored `ours`.

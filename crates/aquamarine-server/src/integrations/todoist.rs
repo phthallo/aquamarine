@@ -768,7 +768,9 @@ fn text(value: Option<&Value>) -> String {
 }
 
 /// The link of what a pull has read. Without one the connection is
-/// locked, so that another pull or an add doesn't link it too.
+/// locked, so that another pull or an add doesn't link it too, and the record
+/// that it was before a disconnect is linked again. What was edited here since
+/// is then sent.
 async fn link_of(
     conn: &mut PgConnection,
     connection: &Connection,
@@ -779,7 +781,25 @@ async fn link_of(
         return Ok(link);
     }
     lock(conn, connection).await?;
-    Link::by_external(conn, connection.id, external_id).await
+    if let Some(link) = Link::by_external(conn, connection.id, external_id).await? {
+        return Ok(Some(link));
+    }
+    let Some((link, ended)) = Link::again(conn, connection, external_id).await? else {
+        return Ok(None);
+    };
+    let edited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND updated_at > $2) \
+         OR EXISTS (SELECT 1 FROM projects WHERE id = $1 AND updated_at > $2)",
+    )
+    .bind(link.record_id)
+    .bind(ended)
+    .fetch_one(&mut *conn)
+    .await?;
+    if edited {
+        let (kind, id) = (&link.record_type, link.record_id);
+        push_again(conn, connection, kind, id, "updated").await?;
+    }
+    Ok(Some(link))
 }
 
 /// Locks the connection until the transaction ends. A disconnect locks it before
@@ -1908,6 +1928,21 @@ async fn linked(
         adds
     };
     if !adds {
+        return Ok(None);
+    }
+    // The first pull finds out which records Todoist has from before a disconnect,
+    // and sends their edits.
+    let may_have: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM past_sync_links p JOIN connections c \
+         ON c.account_id = p.account_id AND c.provider = p.provider \
+         WHERE c.id = $1 AND c.sync_cursor IS NULL AND p.record_type = $2 AND p.record_id = $3)",
+    )
+    .bind(connection.id)
+    .bind(&pushed.record_type)
+    .bind(pushed.record_id)
+    .fetch_one(pool)
+    .await?;
+    if may_have {
         return Ok(None);
     }
     let (record_type, id) = (&pushed.record_type, pushed.record_id);
