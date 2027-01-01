@@ -12,7 +12,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::super::toolbox::{self, Tool};
-use super::super::{existing_records, fixed_step};
+use super::super::{existing_records, first_names, fixed_step};
 use super::{log_context, task_agents};
 use crate::routes::identity;
 use crate::routes::tasks::Ws;
@@ -238,7 +238,8 @@ async fn last_talked(
         let cx = log_context(ws, &note.title);
         let sections = log::sections(&note.body.lines().collect::<Vec<_>>(), &cx);
         for (index, line) in people::numbered_lines(&note.body) {
-            let mentioned = people::mentions(&merges.follow_text(line), &people);
+            let line_read = merges.follow_text(line);
+            let mentioned = people::mentions(&line_read, &people);
             if mentioned.is_empty() {
                 continue;
             }
@@ -314,7 +315,14 @@ async fn last_talked(
                 args.insert("kind".into(), json!(kind));
                 args.insert("summary".into(), Value::String(topic.clone()));
                 args.insert("refs".into(), json!([own]));
-                if fixed_step::record_as(
+                let held = match saves {
+                    true => {
+                        let who = (account, user);
+                        first_names::doubt(&mut conn, who, &args, &line_read, None).await?
+                    }
+                    false => None,
+                };
+                if fixed_step::record_found(
                     pool,
                     pool.acquire().await?,
                     by,
@@ -323,6 +331,7 @@ async fn last_talked(
                     saves,
                     ws,
                     Some(line_for(name, &topic, day)),
+                    held,
                 )
                 .await?
                 .is_ok()
@@ -432,6 +441,25 @@ pub(in crate::routes::ai) async fn interaction_label(
     let what = text(data, "summary").or(text(data, "kind"));
     let what = what.map(|w| format!(": {w}")).unwrap_or_default();
     Ok(Some(format!("{who}{}{what}", day.format("%-d %b"))))
+}
+
+/// How a card names a gift or debt: its person, then the gift or what the debt
+/// was for, as in "Maya Chen: scarf". None when the server can't read who.
+pub(in crate::routes::ai) async fn owned_label(
+    conn: &mut PgConnection,
+    account: Uuid,
+    data: &Value,
+) -> Result<Option<String>, ApiError> {
+    let people = task_agents::people(conn, account).await?;
+    let merges = identity::standing(conn, account).await?;
+    let id = merges.kept(data["person_id"].as_str().unwrap_or_default());
+    let person = people.iter().find(|p| p.id == id);
+    Ok(person.and_then(|p| p.names.first()).map(|name| {
+        match text(data, "title").or(text(data, "reason")) {
+            Some(what) => format!("{name}: {what}"),
+            None => name.clone(),
+        }
+    }))
 }
 
 #[cfg(test)]

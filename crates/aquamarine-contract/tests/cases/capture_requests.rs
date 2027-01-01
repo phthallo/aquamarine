@@ -51,6 +51,10 @@ pub const CASES: &[Case] = &[
         "capture_requests/an-encrypted-workspace-without-consent",
         sealed_without_consent,
     ),
+    case(
+        "capture_requests/a-first-name-alone-waits",
+        first_name_waits,
+    ),
 ];
 
 const PAGE: &str =
@@ -293,6 +297,62 @@ fn names_a_workflow(env: &Env) -> Outcome {
             json!({ "prompt": "ran 5k", "context": { "capture": true, "written_at": "yesterday" } }),
         )?
         .status(422)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A change to a person named in full saves at once. One to a person whose
+/// first name is all the member wrote waits, until they accepted one by it.
+fn first_name_waits(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    super::extensions::install(&ws, "people")?;
+    let nora = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Nora Bell" } }),
+    )?;
+    let notes = |text: &str| ("people_update", json!({ "id": nora, "notes": text }));
+    let turns: Vec<Turn> = vec![
+        vec![notes("Has the bike")],
+        vec![],
+        vec![notes("Has the shed keys")],
+        vec![],
+        vec![notes("Has the ladder")],
+        vec![],
+    ];
+    let port = free_port()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = AtomicUsize::new(0);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let listener = listen_raw(port, requests, stop.clone(), move |request, _| {
+        answer(&turns, &asked, false, &request.body)
+    })?;
+    let result = (|| {
+        provider(&ws, port)?;
+        let capture = |prompt: &str| -> Result<Resp, String> {
+            let context = json!({ "capture": true, "written_at": WRITTEN });
+            let started = ws.post("/ai/runs", json!({ "prompt": prompt, "context": context }))?;
+            started.status(202)?;
+            finished(&ws, &id_of(&started.body)?)
+        };
+        let saved = |text: &str| {
+            ws.get(&format!("/extensions/people/records/people/{nora}"))?
+                .same("/data/notes", json!(text))
+        };
+        capture("nora bell has the bike")?.same("/actions/0/status", json!("applied"))?;
+        let waits = capture("nora has the shed keys")?;
+        waits.same("/actions/0/status", json!("proposed"))?;
+        waits.same(
+            "/actions/0/wait_reason",
+            json!("Written without a full name: “nora”"),
+        )?;
+        saved("Has the bike")?;
+        let action = waits.at("/actions/0/id").as_str().unwrap_or_default();
+        ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+            .ok()?;
+        capture("nora has the ladder")?.same("/actions/0/status", json!("applied"))?;
+        saved("Has the ladder")
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();

@@ -814,7 +814,7 @@ pub(super) async fn record(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn record_as(
     pool: &PgPool,
-    mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
     by: (Uuid, Uuid, Uuid),
     tool: &Tool,
     args: Map<String, Value>,
@@ -822,12 +822,28 @@ pub(super) async fn record_as(
     ws: &Ws,
     summary: Option<String>,
 ) -> Result<Result<String, String>, ApiError> {
+    record_found(pool, conn, by, tool, args, saves, ws, summary, None).await
+}
+
+/// [`record_as`], for a change that waits because of `held`, if anything.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn record_found(
+    pool: &PgPool,
+    mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    by: (Uuid, Uuid, Uuid),
+    tool: &Tool,
+    args: Map<String, Value>,
+    saves: bool,
+    ws: &Ws,
+    summary: Option<String>,
+    held: Option<String>,
+) -> Result<Result<String, String>, ApiError> {
     // The pass chose the time, unlike a step whose owner wrote it in the form.
     if let Some(refused) = clock_words::refused(&mut conn, ws, by.1, tool, &args).await? {
         return Ok(Err(refused));
     }
     record_held(
-        pool, conn, by, tool, args, saves, ws, summary, None, true, None,
+        pool, conn, by, tool, args, saves, ws, summary, held, true, None,
     )
     .await
 }
