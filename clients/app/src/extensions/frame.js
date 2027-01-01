@@ -120,12 +120,15 @@ function drawChart(fig) {
   tip.hidden = true;
 
   if (!spark) {
-    // Baseline and top gridline only, with their values.
+    // Only the lowest and highest values get a line and a label. Zero between
+    // them gets a line.
+    var across = (v) => svg(doc, "line", { x1: pad.l, x2: width - pad.r, y1: y(v), y2: y(v), class: v === 0 ? "axis" : "grid" }, root);
     ends.forEach((v, i) => {
-      svg(doc, "line", { x1: pad.l, x2: width - pad.r, y1: y(v), y2: y(v), class: v === 0 ? "axis" : "grid" }, root);
+      across(v);
       tickTexts[i].setAttribute("x", String(pad.l - 6));
       tickTexts[i].setAttribute("y", String(y(v)));
     });
+    if (lo < 0 && hi > 0) across(0);
   }
 
   var step = plotW / points.length;
@@ -141,7 +144,8 @@ function drawChart(fig) {
   } else {
     var line = points.map(([, v], i) => `${i ? "L" : "M"}${xAt(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
     svg(doc, "path", { d: line, class: "line" }, root);
-    if (spark) svg(doc, "circle", { cx: xAt(points.length - 1), cy: y(values[values.length - 1]), r: 2.5, class: "dot" }, root);
+    // A line through one point has no length, so nothing of it shows.
+    if (spark || points.length === 1) svg(doc, "circle", { cx: xAt(points.length - 1), cy: y(values[values.length - 1]), r: spark ? 2.5 : 4, class: "dot" }, root);
   }
 
   if (!spark) {
