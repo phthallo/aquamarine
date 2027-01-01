@@ -251,15 +251,7 @@ pub(crate) async fn interrupt(
         .bind(user)
         .execute(&mut *conn)
         .await?;
-    let workspace = preferences::of_account(conn, account).await?;
-    let member: Option<Value> = sqlx::query_scalar(
-        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
-    )
-    .bind(account)
-    .bind(user)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let stored = preferences::merge(&workspace, &member.unwrap_or(Value::Null));
+    let stored = preferences::of_member(conn, account, user).await?;
     let budget = preferences::integer(&preferences::get(&stored, BUDGET));
     let zone = time::zone_of(&stored);
     let now = time::now();

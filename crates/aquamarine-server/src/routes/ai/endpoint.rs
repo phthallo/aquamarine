@@ -244,14 +244,7 @@ impl Caller {
     /// `Toolbox::extension_listing` decides for a run.
     async fn extension_listing(&self) -> Result<String, ApiError> {
         let mut conn = self.state.pool.acquire().await?;
-        let member: Option<Value> = sqlx::query_scalar(
-            "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
-        )
-        .bind(self.account.id)
-        .bind(self.user.id)
-        .fetch_optional(&mut *conn)
-        .await?;
-        let member = member.unwrap_or(Value::Null);
+        let member = preferences::own(&mut conn, self.account.id, self.user.id).await?;
         let offered: Vec<String> = extension_tools::declared(&mut conn, self.account.id)
             .await?
             .into_iter()

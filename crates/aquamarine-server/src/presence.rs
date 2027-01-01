@@ -150,9 +150,11 @@ pub(crate) async fn seen(
     .await?;
     let away = match last {
         Some(last) if at - last < WRITE_EVERY => return Ok(()),
-        Some(last) if at - last >= ACTIVE => {
-            was_away(&stored(conn, account, user).await?, last, at)
-        }
+        Some(last) if at - last >= ACTIVE => was_away(
+            &preferences::of_member(conn, account, user).await?,
+            last,
+            at,
+        ),
         _ => false,
     };
     sqlx::query(
@@ -204,22 +206,6 @@ fn away_since(
     }
 }
 
-/// The workspace's preferences with member `user`'s own over them.
-async fn stored(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Value, sqlx::Error> {
-    let workspace = preferences::of_account(conn, account).await?;
-    let member: Option<Value> = sqlx::query_scalar(
-        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
-    )
-    .bind(account)
-    .bind(user)
-    .fetch_optional(&mut *conn)
-    .await?;
-    Ok(preferences::merge(
-        &workspace,
-        &member.unwrap_or(Value::Null),
-    ))
-}
-
 /// Keeps `screen` as the one member `user` shows now, in place of the last;
 /// after [`seen`], which makes the row. `None`, for a report the server
 /// refused or that named no screen, clears it rather than keep the old one.
@@ -257,7 +243,7 @@ pub(crate) async fn of(
     user: Uuid,
     now: NaiveDateTime,
 ) -> Result<Presence, sqlx::Error> {
-    let stored = stored(conn, account, user).await?;
+    let stored = preferences::of_member(conn, account, user).await?;
     let row = sqlx::query(
         "SELECT last_seen_at, away_seen_at, screen, record_type, record_id, screen_at \
          FROM member_presence WHERE account_id = $1 AND user_id = $2",
