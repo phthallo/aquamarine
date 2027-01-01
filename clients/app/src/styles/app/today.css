@@ -1,5 +1,5 @@
 /* Today */
-.event { display: flex; gap: 10px; padding: 4px 8px; margin: 0 -8px; min-height: 32px; align-items: center; font-size: var(--text-base); }
+.event { display: flex; gap: 12px; padding: 4px 8px; margin: 0 -8px; min-height: 32px; align-items: center; font-size: var(--text-base); }
 button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none; border-radius: var(--radius); color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { button.event:not(.block):hover { background: var(--state-hover); } }
 .event .time { width: calc(58px * var(--text-scale)); color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; flex-shrink: 0; }
@@ -8,7 +8,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    missed; a done row's dot is filled grey. */
 /* Every day's header is the same height, whichever links and actions it
    has, so stepping through the days moves nothing under the pointer. */
-.page > header.tl-head { flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 10px; min-height: var(--btn-h-sm); }
+.page > header.tl-head { flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 12px; min-height: var(--btn-h-sm); }
 .tl-head > :is(h1, .sub) { align-self: baseline; }
 .page > .tl-head > h1 { line-height: var(--btn-h-sm); }
 .tl-head > .sub { white-space: nowrap; }
@@ -31,7 +31,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @container pane (width < 760px) { .main:has(> .page > .tl-head) { scrollbar-gutter: stable; } }
 .main:has(> .page > .today-timeline[data-low]) { scrollbar-gutter: stable; }
 .tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
-:is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
 .tl-head .tl-head-menu { flex: none; margin-left: auto; }
 .tl-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-link { align-self: center; gap: 6px; }
@@ -87,12 +86,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   /* The inline padding keeps the rows' hover backgrounds and focus rings
      inside the scroll box. */
   .today-timeline:not([data-low]) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; margin-inline: -8px; padding-inline: 8px; }
-  .today-timeline:not([data-low]) > .today-tray { position: static; min-height: 0; padding: 14px 16px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
+  .today-timeline:not([data-low]) > .today-tray { position: static; min-height: 0; padding: var(--card-pad); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
   :root[data-eink="on"] .today-timeline:not([data-low]) > .today-tray { border-color: var(--line); }
   /* Only the box is left, or it answers a question: no panel around it. */
   .today-timeline:is([data-note="box"], [data-needs]):not([data-low]) > .today-tray { padding: 0 0 var(--tray-foot, 0px); border: 0; border-radius: 0; background: none; }
   .today-timeline[data-needs]:not([data-low]) > .today-tray { padding: 8px 0 var(--tray-foot, 0px) 24px; border-left: 1px solid var(--line); }
-  .today-timeline:not([data-low]) > .today-tray .tray-log { flex: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
+  .today-timeline:not([data-low]) > .today-tray .tray-log { flex: 1; overflow-x: hidden; overflow-y: auto; margin-inline: -4px; padding-inline: 4px; }
 }
 /* Under 760px the note sits under the timeline, on the pane's bottom edge
    however short the day. The rest of today's hours spread over the spare
@@ -196,17 +195,16 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl > .tl-row > :is(i, small, .check-btn) { display: none; }
   .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
   .tl-main > .tl > .tl-row > :is(.task-source, .tl-place) { grid-column: 2 / -1; }
-  .tl-main .tl-now { padding: 10px 12px; }
+  .tl-main .tl-now { padding: 8px 12px; }
   .tl-main .tl-now-title { font-size: var(--text-xl); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
-  .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
   @media (pointer: coarse) {
     .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
     .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title { min-height: 44px; margin-block: 0; }
   }
 }
 }
-.tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
+.tl-progress { display: flex; align-items: center; gap: 12px; color: var(--ink-2); font-size: var(--text-sm); }
 .tl-progress .meter { flex: 0 0 120px; }
 /* Today's count is in the Earlier line; compact tiles hide that line and show the bar. */
 .tl-progress-today { display: none; }
@@ -267,9 +265,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row.now { align-items: start; padding: 8px 0; }
 .tl-row.now time { padding-top: 12px; color: var(--accent-text); font-weight: 500; }
 .tl-row.now > i { top: calc(14px * var(--text-scale)); border-color: var(--accent); background: var(--accent); }
-/* The Now card: a flat tile with a hairline; the accent stays on its
-   Start focus button. */
-.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--now-bg); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* The Now card: its own fill and a line, as the one thing to see first. The
+   accent stays on its Start focus button. */
+.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: var(--card-pad); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--now-bg); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-3xl); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
 .tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
 .tl-now .tl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-sm); }
@@ -325,7 +323,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (hover: hover) and (pointer: fine) { .tl-pick:hover { background: var(--state-hover); } }
 .tl-item { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
 .tl-pick svg { display: inline; vertical-align: -0.125em; }
-.tl-item > .tl-add { flex: none; width: 28px; height: 28px; color: var(--ink-3); }
+.tl-item > .tl-add { flex: none; color: var(--ink-3); }
 /* Quiet text, so the task titles stay the thing to read. :root outranks the kit's utilities. */
 :root .tl-do-now { flex: none; color: var(--ink-2); }
 /* A row's actions show under the pointer or keyboard focus, kept in the tab
@@ -337,7 +335,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 @media (hover: none) { .tl-item > .tl-do-now { display: none; } }
 @container (width < 420px) { .tl-item > .tl-do-now { display: none; } }
-.tl-empty { color: var(--ink-2); padding: 12px 0; }
 /* The box spans its column; only its text keeps a line length. */
 .empty-state { display: flex; align-items: center; gap: 16px; padding: 20px 0; }
 .empty-state-text { max-width: 52ch; }
@@ -345,7 +342,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .empty-state-title { color: var(--ink); font-weight: 600; }
 .empty-state-text > p:not(.empty-state-title) { margin-top: 2px; color: var(--ink-2); font-size: var(--text-base); }
 .empty-state-text > :last-child:not(p) { margin-top: 10px; }
-.zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); font-size: var(--text-base); color: var(--ink-2); }
+.zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: var(--card-pad); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); font-size: var(--text-base); color: var(--ink-2); }
 .zone-notice > .zn-long { flex: 1; min-width: 0; }
 .zone-notice .zn-short, .zone-notice .zn-x { display: none; }
 @container (width < 560px) {
@@ -371,7 +368,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (hover: hover) and (pointer: fine) { .tray-head-actions > button:hover { color: var(--ink); } }
 /* The block padding holds the check, which sticks out of its row, so entries
    that fit don't scroll. */
-.tray-log { --log-pad: 4px; --check: 32px; display: flex; flex-direction: column; gap: 4px; margin-block: -4px; padding-block: var(--log-pad); scroll-padding-block: min(4px, (100% - var(--check)) / 2); }
+.tray-log { --log-pad: 4px; --check: 28px; display: flex; flex-direction: column; gap: 4px; margin-block: -4px; padding-block: var(--log-pad); scroll-padding-block: min(4px, (100% - var(--check)) / 2); }
 @media (pointer: coarse) { .tray-log { --log-pad: 11px; --check: 44px; } }
 /* Where the note runs out of height, the entries (or the AI's answer) give
    way first, down to one line, and then the write box, down to one line. */
@@ -385,7 +382,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-question { display: grid; gap: 6px; margin: 0; font-size: var(--text-sm); }
 .tray-question p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .tray-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* An entry shows its words in full. Under the timeline, every entry of the
    day shows in a scroll box that opens on the newest. */
 .tray-entry { display: grid; grid-template-columns: calc(var(--text-xs) * 4.6 + 4px) minmax(0, 1fr) auto; align-items: baseline; column-gap: 8px; row-gap: 2px; padding: 3px 0; font-size: var(--text-base); }
@@ -396,7 +393,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry.earlier > time:first-child { grid-column: 1 / -1; }
 .tray-entry > .tray-said { grid-column: 2; }
 .tray-picture { display: inline-block; vertical-align: top; }
-.tray-picture > img { display: block; max-width: 100%; max-height: 72px; border-radius: 6px; }
+.tray-picture > img { display: block; max-width: 100%; max-height: 72px; border-radius: var(--radius-sm); }
 @container not (min-width: 760px) {
   /* The entries and an opened reply scroll in their own box, so the Now card
      stays in view. The inline padding holds the check, which sticks out of
@@ -426,7 +423,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-box:has(> :enabled) { cursor: pointer; }
 @media (pointer: coarse) { .tray-box { padding-block: calc((44px - 1.5em) / 2); } }
 .today-timeline[data-low] .tray-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
+.tray-meta { display: flex; align-items: center; gap: 12px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
 /* A failed entry keeps its words on their own line, with the reason and actions below. */
 .tray-entry.failed .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
 /* Narrow, the words keep the whole line: the status and actions go under
@@ -442,14 +439,14 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry:not(:has(> .tray-meta > :not(.tray-check, .tray-make))) > .tray-meta { grid-column: 3; }
 /* Shown on the entry under the pointer or with the focus. A finger holds the
    entry instead. */
-.tray-entry .tray-make { width: 32px; height: 32px; margin: -6px 0; border-radius: 50%; color: var(--ink-3); opacity: 0; }
+.tray-entry .tray-make { margin: -4px 0; color: var(--ink-3); opacity: 0; }
 .tray-entry:is(:hover, :focus-within) .tray-make { opacity: 1; }
-@media (hover: hover) { .tray-entry:has(.tray-make):is(:hover, :focus-within) { border-radius: 4px; background: var(--state-hover); box-shadow: 0 0 0 4px var(--state-hover); } }
-.tray-entry .tray-make:is(:hover, :focus-visible) { background: var(--state-hover); color: var(--ink); }
+@media (hover: hover) { .tray-entry:has(.tray-make):is(:hover, :focus-within) { border-radius: var(--radius-sm); background: var(--state-hover); box-shadow: 0 0 0 4px var(--state-hover); } }
 @media (hover: none) { .tray-entry .tray-make:not(:focus-visible) { position: absolute; opacity: 0; pointer-events: none; } }
-.tray-check { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
-.tray-check:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--state-hover); color: var(--ink); }
-:is(.tray-saved, .tray-tip) { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.tray-check { display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -6px -4px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
+.tray-check:is(:focus-visible, [aria-expanded="true"]) { background: var(--state-hover); color: var(--ink); }
+@media (hover: hover) { .tray-check:hover { background: var(--state-hover); color: var(--ink); } }
+:is(.tray-saved, .tray-tip) { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
 .tray-tip { color: var(--ink-2); font-size: var(--text-sm); }
 @media (pointer: coarse) { .tray-check { width: 44px; height: 44px; margin: -12px -12px -12px 0; } }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }

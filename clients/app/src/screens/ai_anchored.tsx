@@ -1,5 +1,5 @@
 import { createEffect, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX, type Signal } from "solid-js";
-import { ChevronDown, ChevronUp, Crosshair, Maximize2, MessageSquare, Plus, X } from "lucide-solid";
+import { ChevronDown, ChevronUp, Crosshair, MessageSquare } from "lucide-solid";
 import { addText, Composer } from "~/ui/composer";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -15,7 +15,7 @@ import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import { keepFocus } from "../keep_focus";
 import { describe } from "./ai_bar";
-import { Sealed, ThreadBody } from "./ai_answer";
+import { AnswerHead, Sealed, ThreadBody } from "./ai_answer";
 import { sealedNotes, TextSent } from "./text_sent";
 import { REF_KEYS } from "../ai_refs";
 import { screenContext } from "../screen_context";
@@ -819,23 +819,20 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
         onClick={(e) => { if (folded() && !(e.target as Element).closest("button, .ai-others")) props.unfold(); }}
         title={folded() ? undefined : "Drag to move. Double-click to put it back beside what it is about."}>
         {/* Only what the card is about; its prompts already show below and behind it. */}
-        <span class="ctx">{(store(), t.kind && t.label ? `${t.kind} ${t.label}` : t.label || (folded() ? title() : ""))}</span>
-        {/* The app has no tooltip component; this one shows on hover and on keyboard focus. */}
-        <Show when={t.others?.length ? t.others : undefined}>{(others) => (
-          <span class="ai-others" tabIndex={0} data-tip={others().join("\n")} aria-label={`${others().length} more: ${others().join(", ")}`}>+{others().length} more</span>
-        )}</Show>
-        <Show when={props.away() && t.route}>{(route) => {
-          const name = () => (route().startsWith("page/") ? "Open note" : `Open ${screenName(store(), { route: route() })}`);
-          return <Button variant="link" tone="quiet" class="away" title={name()} onClick={() => props.nav.go(route())}><span>{name()}</span></Button>;
-        }}</Show>
-        <Show when={folded()} fallback={<Show when={props.away()}><IconButton class="x" label="Fold" onClick={props.fold}><ChevronDown size={12} /></IconButton></Show>}>
-          <IconButton class="x ai-unfold" label="Show the conversation" onClick={props.unfold}><ChevronUp size={12} /></IconButton>
-        </Show>
-        <Show when={(store(), t.runs.length)}>
-          <IconButton class="x ai-expand" label="Open in AI" onClick={props.expand}><Maximize2 size={16} /></IconButton>
-          <Show when={!folded()}><IconButton class="x" label="New conversation" disabled={(store(), t.busy || t.queued.length > 0)} onClick={props.restart}><Plus size={16} /></IconButton></Show>
-        </Show>
-        <IconButton class="x" label="Close" title="Close (Esc)" onClick={props.close}><X size={16} /></IconButton>
+        <AnswerHead title={(store(), t.kind && t.label ? `${t.kind} ${t.label}` : t.label || (folded() ? title() : ""))} waits={(store(), t.busy || t.queued.length > 0)}
+          onOpen={(store(), t.runs.length) ? props.expand : undefined} onNew={(store(), t.runs.length) && !folded() ? props.restart : undefined} onClose={props.close} closeTitle="Close (Esc)">
+          {/* The app has no tooltip component; this one shows on hover and on keyboard focus. */}
+          <Show when={t.others?.length ? t.others : undefined}>{(others) => (
+            <span class="ai-others" tabIndex={0} data-tip={others().join("\n")} aria-label={`${others().length} more: ${others().join(", ")}`}>+{others().length} more</span>
+          )}</Show>
+          <Show when={props.away() && t.route}>{(route) => {
+            const name = () => (route().startsWith("page/") ? "Open note" : `Open ${screenName(store(), { route: route() })}`);
+            return <Button variant="link" tone="quiet" class="away" title={name()} onClick={() => props.nav.go(route())}><span>{name()}</span></Button>;
+          }}</Show>
+          <Show when={folded()} fallback={<Show when={props.away()}><IconButton size="sm" label="Fold" onClick={props.fold}><ChevronDown size={12} /></IconButton></Show>}>
+            <IconButton class="ai-unfold" size="sm" label="Show the conversation" onClick={props.unfold}><ChevronUp size={12} /></IconButton>
+          </Show>
+        </AnswerHead>
       </header>
       <Sealed store={props.store} thread={t} />
       <div class="ai-card-body">

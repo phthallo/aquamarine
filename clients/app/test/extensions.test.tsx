@@ -1673,7 +1673,7 @@ describe("the aquamarine object", () => {
       row()!.click();
       expect([note.hidden, box.placeholder, document.activeElement === box]).toEqual([false, "Reply to Personal", false]);
       fireEvent.input(box, { target: { value: "Sam" } });
-      el.querySelector<HTMLElement>("[aria-label='Back to the list']")!.click();
+      el.querySelector<HTMLElement>("[aria-label='Back']")!.click();
       expect([note.hidden, box.value]).toEqual([true, ""]);
       row()!.click();
       expect([note.hidden, box.value]).toEqual([false, "Sam"]);

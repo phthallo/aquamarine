@@ -1,6 +1,6 @@
 import type { Store } from "./store";
 import type { AiRun, CalendarEvent, Parsed, Task, Workflow, WorkflowStart } from "./types";
-import { fmtDay } from "./format";
+import { fmtDay, fmtTimeSpan } from "./format";
 import { cut } from "./point_context";
 import { describeParsed, readContext, readingsOf, readingsWhole, takeMember, taskLinesOf, workflowsNamed, type IntentEvent, type IntentTask, type Reading } from "./quick_parse";
 import { repeatLabel } from "./repeat";
@@ -321,7 +321,7 @@ function nextDue(store: Store, t: IntentTask): IntentTask {
 
 function eventSpan(store: Store, e: IntentEvent) {
   const { starts_at, ends_at } = eventTimes(store, e);
-  return `${store.clock(starts_at)}–${store.clock(ends_at)}`;
+  return fmtTimeSpan(starts_at, ends_at, store.timeFormat, store.timezone);
 }
 
 function wallTime(store: Store, wall: string) {

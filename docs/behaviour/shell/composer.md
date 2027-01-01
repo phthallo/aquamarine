@@ -8,7 +8,7 @@ The composer is also where the AI is asked. On a narrow window or a phone, Ctrl/
 
 ## The simple case
 
-On the Today timeline the user types "venue walkthrough fri 3pm #hackathon". The chips read "Task Fri 19 15:00", "Event Fri 19 15:00–16:00", "Journal" and "Ask AI", with the task chip picked, and the line above them reads "Adds a task: venue walkthrough" over "Fri 19 15:00" and "Spring hackathon", set apart by space. The user presses Enter. The box empties and keeps focus. A line shows in the tray directly above the box: "venue walkthrough", "Fri 19, 15:00", "Undo", "Make it an event" and a close button (×), with "Spring hackathon" on a second line. Nothing is written to the journal.
+On the Today timeline the user types "venue walkthrough fri 3pm #hackathon". The chips read "Task Fri 19 15:00", "Event Fri 19 15:00 – 16:00", "Journal" and "Ask AI", with the task chip picked, and the line above them reads "Adds a task: venue walkthrough" over "Fri 19 15:00" and "Spring hackathon", set apart by space. The user presses Enter. The box empties and keeps focus. A line shows in the tray directly above the box: "venue walkthrough", "Fri 19, 15:00", "Undo", "Make it an event" and a close button (×), with "Spring hackathon" on a second line. Nothing is written to the journal.
 
 ## The interaction, event by event
 

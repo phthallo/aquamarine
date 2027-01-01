@@ -403,7 +403,7 @@ describe("A reply in Needs you", () => {
   it("saves a mail draft at once, and leaves a line that opens it", async () => {
     const page = await open(() => page.sent(), true);
     expect(page.el.querySelector(".reply-title")!.textContent).toBe("Reply to Priya");
-    expect(page.el.querySelector(".reply-to")!.textContent).toBe("priya@studio.example · Room");
+    expect(page.el.querySelector(".reply-to")!.textContent).toBe("priya@studio.example Room");
     expect(labels(page.el.querySelector(".reply-foot")!)).toEqual(["Save draft", "Edit", "Dismiss", "Open in Gmail"]);
     button(page.el, "Save draft").click();
     await wait(0);

@@ -1,11 +1,12 @@
 /* The AI's answer above the composer (screens/ai_answer.tsx). It scrolls on
    its own, so the box under it stays in view. */
-.ai-answer { margin: 0 0 8px; padding: 10px 14px 4px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); max-height: min(45dvh, 420px); overflow-y: auto; overscroll-behavior: contain; }
+.ai-answer { margin: 0 0 8px; padding: 12px 16px 4px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); max-height: min(45dvh, 420px); overflow-y: auto; overscroll-behavior: contain; }
 .ai-answer:has(.ai-drawing) { max-height: min(70dvh, 640px); }
 .ai-answer:focus { outline: none; }
 /* Stays as a long conversation scrolls under it. */
-.ai-answer-head { position: sticky; top: -10px; z-index: 1; display: flex; align-items: center; margin: -12px -6px 2px 0; padding-top: 10px; background: var(--surface); }
-.ai-answer-head > p { flex: 1; min-width: 0; margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: 600; }
+.ai-answer-head { position: sticky; top: -12px; z-index: 1; margin: -12px -4px 4px 0; padding-top: 12px; background: var(--surface); }
+:is(.ai-answer-head, .ai-card-head) { display: flex; align-items: center; }
+.ai-head-title { flex: 1; min-width: 0; margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: 600; }
 .ai-answer-about { margin: 0 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-sealed { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin: 0 0 4px; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-sealed .ai-link { padding: 0; font-size: inherit; }
@@ -17,7 +18,9 @@
 }
 /* The note's lines step aside until the card closes. Its title stays, but in a low pane. */
 .today-tray:has(> .ai-answer) > :is(.tray-log, .tray-more), .today-timeline[data-low] > .today-tray:has(> .ai-answer) > .tray-head { display: none; }
-.today-tray > .ai-answer { margin-top: auto; }
+.today-tray:has(> .ai-answer) > .composer { margin-top: auto; }
+/* The conversation shows over the box, which says so, so the button needs no ring. */
+.today-tray:has(> .ai-answer) .composer-tools > .icon-btn[aria-pressed="true"] { background: none; box-shadow: none; }
 /* Over the note's box it has no panel of its own, so that its words, its rows
    and the box under it have the same edges. 8px leaves room for a focus ring. */
 .today-tray > .ai-answer { margin-inline: -8px; padding-inline: 8px; border: 0; border-radius: 0; background: none; }
@@ -34,7 +37,7 @@
    reply never cuts through them. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .ai-answer:not(:has(.ai-next, .uc-results, .uc-choices, .ai-records, .ai-drawing, .ai-view, .own-ask, .own-result)) { max-height: min(30dvh, 300px); }
-  .ai-answer .ai-next { position: sticky; bottom: -12px; margin: 0 0 -6px; padding: 6px 0 12px; background: var(--surface); }
+  .ai-answer .ai-next { position: sticky; bottom: -4px; margin: 0 0 -4px; padding: 8px 0 4px; background: var(--surface); }
   .ai-answer:has(.ai-next) .ai-prompt { -webkit-line-clamp: 2; line-clamp: 2; }
   /* The docked tray stops at 45% with the write box in it, so it gets the box's 80px on top. */
   :root[data-phone="on"]:not([data-keyboard]) .app > .today-tray.docked:has(> .ai-answer :is(.ai-next, .uc-results, .uc-choices, .ai-records, .own-ask, .own-result)) { max-height: min(45vh + 80px, 100vh - var(--phone-bar) - var(--safe-top)); }

@@ -4,7 +4,7 @@ import { MOVED_MS, moveToDay, SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { dayAt, doneLabel, laterTime, timeEdits, timeId, timesOf } from "../task_times";
-import { ArrowLeft, ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun } from "lucide-solid";
+import { ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -13,7 +13,7 @@ import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
 import { eventTimes, workspaceTime } from "../event_times";
 import { marks } from "./ai_marks";
 import { Decide, TimePassed } from "../ui/proposal-row";
-import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, fmtWeekday, isoDate, localDay } from "../format";
+import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, fmtTimeSpan, fmtWeekday, isoDate, localDay } from "../format";
 import { addDays } from "../calendar";
 import { allDayDays, dayOf, instant, validTimezone, wallClock } from "../zone";
 import { draggable } from "../dnd";
@@ -33,6 +33,7 @@ import { CheckButton } from "../ui/check-button";
 import { EmptyState } from "../ui/empty-state";
 import { RoutineIcon } from "./routine_icon";
 import { DraftNotice } from "./tasks";
+import { BackButton } from "../ui/back-button";
 import { IconButton } from "../ui/icon-button";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -265,7 +266,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
           <section class="tl-needs" id="today-needs" hidden={!full() && !(wide() && (count() || (isToday() && undoing())))} {...(wide() ? { "aria-labelledby": "today-needs-title" } : { role: "tabpanel", "aria-labelledby": "today-tab-needs" })}>
             <Show when={wide()}>
               <div class="tl-needs-head">
-                <Show when={full()}><IconButton label="Back to the timeline" ref={(el) => { backArrow = el; }} onClick={back}><ArrowLeft size={16} aria-hidden="true" /></IconButton></Show>
+                <Show when={full()}><BackButton title="Back to the timeline" ref={(el) => { backArrow = el; }} onClick={back} /></Show>
                 <h2 id="today-needs-title">Needs you<Show when={!full() && count()}>{" "}<span class="count">{countLabel(count())}</span></Show></h2>
                 <Show when={!full()}><IconButton label="Open Needs you" size="sm" ref={(el) => { arrow = el; }} onClick={() => { openList(); backArrow?.focus(); }}><ArrowRight size={16} aria-hidden="true" /></IconButton></Show>
               </div>
@@ -659,7 +660,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         </Show>
         <AllDayRows store={props.store} nav={props.nav} date={today()} events={day().events || []} />
         <For each={rest()} fallback={<Show when={!left().length && !routinesIn().length && !day().events?.some((e) => e.all_day)}><li class="tl-empty">
-          <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>} />
+          <EmptyState size="line" title="Nothing planned" action={<Button variant="link" tone="quiet" size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>} />
         </li></Show>}>{(row) => row.kind === "earlier" ? (
           <>
             <li class="tl-row tl-earlier"><time>{clock(row.at, tf(), tz())}</time><i />
@@ -689,13 +690,12 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               const end = () => r().at + r().minutes * 60_000;
               // The newest missed task takes the Now row when nothing runs.
               const missed = () => end() <= now();
-              const span = () => `${clock(r().at, tf(), tz())} to ${clock(end(), tf(), tz())}`;
-              const label = () => missed() ? `Missed, ${span()}` : `Now, until ${clock(end(), tf(), tz())}`;
+              const label = () => missed() ? `Missed, ${fmtTimeSpan(new Date(r().at).toISOString(), new Date(end()).toISOString(), tf(), tz())}` : `Now, until ${clock(end(), tf(), tz())}`;
               const then = () => { const at = whenLater(store(), r().task); return at && `, then ${at}`; };
               const [moving, setMoving] = createSignal(false);
               const about = () => <>
                 <div class="tl-meta">
-                  <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
+                  <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={16} aria-hidden="true" />due {fmtDay(due(), today())}</span>}</Show>
                   <Show when={blockedMeta(r().task, (id) => store().tasks.get(id))}>{(text) => <span>{text()}</span>}</Show>
                   <Show when={workingMeta(r().task.id)}>{(text) => <span>{text()}</span>}</Show>
                 </div>

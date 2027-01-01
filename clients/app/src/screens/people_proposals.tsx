@@ -262,7 +262,7 @@ function List(props: { list: Proposal; change: (fn: (p: Proposal) => void) => vo
           <For each={props.list.links.flatMap((l, i) => (!l.dropped && linkShown(props.list, l) ? [i] : []))}>{(i) => {
             const text = () => `${name(props.list.links[i].from)} is ${name(props.list.links[i].to)}'s ${props.list.links[i].kind}`;
             return (
-              <li><span>{text()}</span><IconButton label={`Don't save: ${text()}`} size="sm" class="pp-drop" onClick={() => change((p) => { p.links[i].dropped = true; })}><X size={12} /></IconButton></li>
+              <li><span>{text()}</span><IconButton label={`Don't save: ${text()}`} size="sm" class="pp-drop" onClick={() => change((p) => { p.links[i].dropped = true; })}><X size={16} /></IconButton></li>
             );
           }}</For>
         </ul>

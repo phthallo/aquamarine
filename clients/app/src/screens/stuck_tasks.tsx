@@ -10,13 +10,14 @@ import { agentsFor, dropStuck, giveToAgent, keepStuck, markSent, splitStuck } fr
 import { ProjectLine } from "./needs_run";
 import { Button } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { Facts } from "~/ui/facts";
 import { SourceLine } from "~/ui/source-line";
 
 // The line under a stuck task's title: why the Stuck detector flagged it.
-export function stuckWhy(item: StuckTask, today: string): string {
+function stuckWhy(item: StuckTask, today: string): (string | null)[] {
   const due = item.due_on ? fmtDay(item.due_on, today) : null;
-  if (item.reason === "moved") return due ? `Moved ${item.moves} times · due ${due}` : `Moved ${item.moves} times`;
-  return `Overdue since ${due ?? "a while"}`;
+  if (item.reason === "moved") return [`Moved ${item.moves} times`, due && `due ${due}`];
+  return [`Overdue since ${due ?? "a while"}`];
 }
 
 // G22 in Needs you: Split (it needs AI, and a
@@ -41,7 +42,7 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
       <ProjectLine name={projectOfTask(store(), props.item.task_id)} />
       <SourceLine store={props.store} source={store().tasks.get(props.item.task_id)?.source} open />
-      <p class="needs-why">{stuckWhy(props.item, props.today)}</p>
+      <p class="needs-why"><Facts of={stuckWhy(props.item, props.today)} /></p>
       <div class="needs-actions">
         <Show when={(store(), props.store.aiEnabled && !props.item.parent_id)}>
           <Button size="sm" variant={props.primary ? "default" : "outline"} data-key="a" disabled={busy()} onClick={() => void split()}>{busy() ? "Splitting…" : "Split"}</Button>
