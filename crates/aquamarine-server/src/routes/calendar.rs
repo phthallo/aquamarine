@@ -1633,6 +1633,7 @@ pub(crate) struct Starting {
     pub(crate) title: Option<String>,
     pub(crate) sealed: bool,
     pub(crate) starts_at: NaiveDateTime,
+    pub(crate) ends_at: NaiveDateTime,
     pub(crate) all_day: bool,
     pub(crate) repeats: bool,
     pub(crate) done: bool,
@@ -1658,6 +1659,7 @@ pub(crate) async fn starting(
                     sealed: e.sealed(),
                     title: e.title,
                     starts_at,
+                    ends_at: e.ends_at.unwrap_or(starts_at),
                     all_day: e.all_day.unwrap_or(false),
                     repeats: e.recurrence.is_some(),
                 })

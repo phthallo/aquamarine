@@ -4,7 +4,7 @@ import { Bell, Check, ChevronRight, History, Undo2 } from "lucide-solid";
 import { ownMenu } from "../menu_target";
 import type { Action } from "../actions/action";
 import { useStore } from "../solid";
-import { eventStarted, isRoutineNotification, type Store } from "../store";
+import { eventEnded, eventStarted, isRoutineNotification, type Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Device, NoticeAction, Notification, Workflow } from "../types";
 import { confirmFullAccess, scopeKinds, syncedScopes } from "../workflow_access";
@@ -117,14 +117,18 @@ export function Notifications(props: { store: Store; nav: Go; Title?: Component<
   const store = useStore(props.store);
   const [tab, setTab] = createSignal<"waiting" | "changes">("waiting");
   let head!: HTMLDivElement;
-  // An event that starts while the panel is open leaves its row in place until
-  // the next opening, so that no row moves under the pointer or loses focus.
-  const started = new Map<string, boolean>();
-  const startedAtOpen = (n: Notification) => {
-    if (!started.has(n.id)) started.set(n.id, eventStarted(n));
-    return started.get(n.id)!;
+  // An event that starts or ends while the panel is open leaves its row in
+  // place until the next opening, so that no row moves under the pointer or
+  // loses focus.
+  const atOpen = (test: (n: Notification) => boolean) => {
+    const seen = new Map<string, boolean>();
+    return (n: Notification) => {
+      if (!seen.has(n.id)) seen.set(n.id, test(n));
+      return seen.get(n.id)!;
+    };
   };
-  const groups = createMemo(() => noticeGroups(store().notificationList, startedAtOpen));
+  const started = atOpen(eventStarted), ended = atOpen(eventEnded);
+  const groups = createMemo(() => noticeGroups(store().notificationList, started, ended));
   const news = () => groups().filter((g) => !g.waits && g.unread);
   // A limited run's notification names the client's reach, which the
   // device list has; read once, only when one is shown.

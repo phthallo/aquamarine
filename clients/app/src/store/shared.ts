@@ -51,6 +51,9 @@ const legacyStart = (n: Notification) => (n.body?.startsWith("Starts at ") ? (pa
 export const startPassed = (n: Notification) => clockNow() >= (parseTime(n.data?.starts_at)?.getTime() ?? legacyStart(n));
 // An event that has started needs nothing more, unlike a task.
 export const eventStarted = (n: Notification) => n.kind === "event_reminder" && startPassed(n);
+// A reminder without `ends_at` counts as over a day after its event's start.
+export const eventEnded = (n: Notification) =>
+  n.kind === "event_reminder" && clockNow() >= (parseTime(n.data?.ends_at)?.getTime() ?? (parseTime(n.data?.starts_at)?.getTime() ?? legacyStart(n)) + 24 * 60 * 60_000);
 export const needsAttention = (n: Notification, started = eventStarted(n)) => n.read_at == null && !isRoutineNotification(n) && !started;
 // Kinds whose notifications of one workflow share a row, and count as one.
 const FOLDED = ["workflow_review", "workflow_failed", "workflow_paused"];
