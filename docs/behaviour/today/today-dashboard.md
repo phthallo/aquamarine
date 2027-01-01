@@ -102,7 +102,7 @@ A click within half a second of the rows changing does nothing, as what was unde
 
 **Later today.** The tasks put off are kept on this device for the rest of the day, per workspace. They survive a reload and reset the next day.
 
-**Touch screens.** Where the pointer is coarse, the header's day arrows, the overflow menu button, the overdue chip, and the rows of free time and of what they list are at least 44 px.
+**Touch screens.** Where the pointer is coarse, the header's day arrows, the overflow menu button, the overdue chip, the rows of free time and of what they list, and the rows of the "Add to timeline" and "Reschedule" menus are at least 44 px. An event with a place keeps 44 px for its title: a tap on a place that is no address opens the event, and an address, which opens a map, has 44 px of its own under the title.
 
 ### Finishing
 
