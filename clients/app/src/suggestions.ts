@@ -347,7 +347,7 @@ function spansIn(text: string) {
 // `words` is `text` with the inline code that the rich editor masks in it, at
 // the same offsets: what titles are made of.
 // `entry` is the time in the stamp of the journal entry it is part of.
-export interface Block { from: number; text: string; words?: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; row?: boolean; head?: boolean; entry?: string; linked?: { at: number; size: number; text: string; href: string }[] }
+export interface Block { from: number; text: string; words?: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; row?: boolean; head?: boolean; entry?: string; stamped?: boolean; linked?: { at: number; size: number; text: string; href: string }[] }
 
 // The lines a block sits under, outermost first: its headings, the line
 // ending in ":" that its list or lines follow, and the bullets it is nested
@@ -750,7 +750,7 @@ export function sourceBlocks(doc: string): Block[] {
     const text = line.slice(stamp);
     const done = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[xX]\]\s|~~.+~~\s*$)/.test(text);
     const ticked = /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]\s/.test(line);
-    blocks.push({ from: from + stamp, text, task: !done && (!!task || isTodo(text)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading && !entry ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}), ...(row ? { row } : {}), ...(head ? { head } : {}), ...(entry ? { entry } : {}) });
+    blocks.push({ from: from + stamp, text, task: !done && (!!task || isTodo(text)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading && !entry ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}), ...(row ? { row } : {}), ...(head ? { head } : {}), ...(entry ? { entry } : {}), ...(stamp ? { stamped: true } : {}) });
   });
   return blocks;
 }
