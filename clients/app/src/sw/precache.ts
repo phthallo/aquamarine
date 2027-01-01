@@ -1,10 +1,11 @@
 // The files the service worker keeps at install, read from Vite's build
 // manifest (dist/.vite/manifest.json): the entry's script, every chunk it
 // imports now or loads later, and their CSS, WebAssembly and other files.
-// pdf.js and its worker (1.8 MB) are left out: the worker's fetch handler
-// keeps them once a PDF first opens, and from then on offline too.
+// pdf.js and its worker (1.8 MB) are left out, and so is the interpreter of
+// simulations (0.5 MB): the worker's fetch handler keeps them once a PDF or a
+// simulation first opens, and from then on offline too.
 
-const FIRST_USE = /^assets\/pdf\.(?:worker\.)?min-[^/]+\.m?js$/;
+const FIRST_USE = /^assets\/(?:pdf\.(?:worker\.)?min-[^/]+\.m?js|emscripten-module-[^/]+\.wasm)$/;
 
 export interface ManifestChunk {
   file: string;

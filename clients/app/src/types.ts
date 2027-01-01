@@ -1566,6 +1566,15 @@ export interface QuizPart extends DrawingPart { questions: QuizQuestion[] }
 export interface EntriesPart extends DrawingPart { entries: { label?: string; text: string }[] }
 // Each row is its name and a cell for each column.
 export interface ComparisonPart extends DrawingPart { columns: string[]; rows: string[][] }
+// `code`: JavaScript, which only drawing/interpreter.ts runs.
+export interface SimulationPart extends DrawingPart {
+  x: { min: number; max: number };
+  y: { min: number; max: number };
+  sliders: GraphSlider[];
+  switches: { name: string; label: string; on: boolean }[];
+  readings: { label: string; unit: string }[];
+  code: string;
+}
 
 // The run whose question a new one asks again. `retries`: a failed run; 409
 // while its changes are in place. `after_sign_in`: a run that offered a

@@ -344,6 +344,13 @@ fn hashed_name(path: &str) -> bool {
     path.starts_with("assets/") || path.starts_with("demo-assets/")
 }
 
+/// Whether `path` is the script that runs a simulation's code
+/// (`simulation_worker.ts`). A worker follows the policy sent with its own
+/// script and not the page's, so this file needs one.
+fn simulation_worker(path: &str) -> bool {
+    hashed_name(path) && path.contains("/simulation_worker-")
+}
+
 /// [`public_cache_control`] for a file of the build: in production a file
 /// with a [`hashed_name`] never changes.
 fn build_cache_control(path: &str) -> Option<&'static str> {
@@ -470,6 +477,12 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
         out.insert(
             header::HeaderName::from_static("service-worker-allowed"),
             HeaderValue::from_static("/"),
+        );
+    }
+    if simulation_worker(&path) {
+        out.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; script-src 'wasm-unsafe-eval'"),
         );
     }
     if status == StatusCode::NOT_MODIFIED {

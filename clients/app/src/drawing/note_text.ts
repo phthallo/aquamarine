@@ -1,4 +1,4 @@
-import type { ComparisonPart, DiagramPart, DrawingPart, EntriesPart, GraphPart, QuizPart } from "../types";
+import type { ComparisonPart, DiagramPart, DrawingPart, EntriesPart, GraphPart, GraphSlider, QuizPart, SimulationPart } from "../types";
 import { readPart } from "./read";
 
 // A drawing as the lines between the fences of a note's ```drawing block.
@@ -10,7 +10,7 @@ import { readPart } from "./read";
 //   - 1665 | Hooke names cells
 //   from your notes: <id>, <id>
 //
-// The core finds the first line and the last (markdown/drawing.rs).
+// The core finds the first line, the last and those of code (markdown/drawing.rs).
 const LIMIT = 48_000;
 const NOTES = 5;
 const NOTE_ID = /^[\w-]{1,64}$/;
@@ -37,6 +37,8 @@ const cells = (text: string) => split(text, "|").map(plain);
 const row = (...texts: (string | number)[]) => texts.map((t) => own(line(String(t)))).join(" | ");
 const span = (of: { min?: number; max?: number }) => (of.min === undefined || of.max === undefined ? [] : [`${of.min} to ${of.max}`]);
 
+const sliderLine = (s: GraphSlider) => `slider: ${row(s.name, s.label, s.unit, ...span(s), `step ${s.step}`, `at ${s.value}`)}`;
+
 function linesOf(part: DrawingPart): string[] {
   if (part.kind === "timeline") return (part as EntriesPart).entries.map((e) => `- ${row(e.label!, e.text)}`);
   if (part.kind === "steps") return (part as EntriesPart).entries.map((e, n) => `${n + 1}. ${line(e.text)}`);
@@ -55,7 +57,18 @@ function linesOf(part: DrawingPart): string[] {
       `across: ${row(x.label, x.unit, ...span(x))}`,
       `up: ${row(y.label, y.unit, ...span(y))}`,
       ...curves.map((c) => (c.formula !== undefined ? `curve: ${row(c.name, c.formula)}` : `points: ${row(c.name, c.points!.map((p) => p.join(", ")).join("; "))}`)),
-      ...sliders.map((s) => `slider: ${row(s.name, s.label, s.unit, ...span(s), `step ${s.step}`, `at ${s.value}`)}`)
+      ...sliders.map(sliderLine)
+    ];
+  }
+  if (part.kind === "simulation") {
+    const { x, y, sliders, switches, readings, code } = part as SimulationPart;
+    return [
+      `across: ${span(x)}`,
+      `up: ${span(y)}`,
+      ...sliders.map(sliderLine),
+      ...switches.map((s) => `switch: ${row(s.name, s.label, s.on ? "on" : "off")}`),
+      ...readings.map((r) => `reading: ${row(r.label, r.unit)}`),
+      ...code.split("\n").map((l) => `code: ${l}`.trimEnd())
     ];
   }
   return (part as QuizPart).questions.flatMap((q) => [
@@ -97,6 +110,10 @@ const after = (word: string, text: string | undefined) => {
 function exactly(list: string[], ...counts: number[]) {
   if (!counts.includes(list.length)) throw new SyntaxError("cells");
   return list;
+}
+
+function slider([name, label, unit, from, step, value]: string[]) {
+  return { name, label, unit, ...ends(from), step: after("step", step), value: after("at", value) };
 }
 
 // What a line of `kind` adds to it, by its place after the title.
@@ -148,14 +165,34 @@ const READERS: Record<string, (lines: string[]) => object> = {
         exactly(more, 1, 2);
         axes[axis] = { label: name, unit: more[0], ...(more[1] === undefined ? {} : ends(more[1])) };
       } else if (key === "slider") {
-        const [label, unit, from, step, value] = exactly(more, 5);
-        sliders.push({ name, label, unit, ...ends(from), step: after("step", step), value: after("at", value) });
+        sliders.push(slider([name!, ...exactly(more, 5)]));
       } else {
         const [text] = exactly(more, 1);
         curves.push(key === "curve" ? { name, formula: text } : { name, points: text!.split(";").map((p) => exactly(p.split(","), 2).map((n) => number(n.trim()))) });
       }
     }
     return { ...axes, curves, sliders };
+  },
+  simulation: (lines) => {
+    const frame: Record<string, object> = {}, sliders: object[] = [], switches: object[] = [], readings: object[] = [], code: string[] = [];
+    for (const l of lines) {
+      const [, key, rest = ""] = must(/^(across|up|slider|switch|reading|code):(?: (.*))?$/, l);
+      if (key === "code") { code.push(rest); continue; }
+      const given = cells(rest);
+      if (key === "across" || key === "up") {
+        if (frame[key]) throw new SyntaxError(key);
+        frame[key] = ends(exactly(given, 1)[0]);
+      } else if (key === "slider") sliders.push(slider(exactly(given, 6)));
+      else if (key === "switch") {
+        const [name, label, on] = exactly(given, 3);
+        if (on !== "on" && on !== "off") throw new SyntaxError("switch");
+        switches.push({ name, label, on: on === "on" });
+      } else {
+        const [label, unit] = exactly(given, 2);
+        readings.push({ label, unit });
+      }
+    }
+    return { x: frame.across, y: frame.up, sliders, switches, readings, code: code.join("\n") };
   },
   quiz: (lines) => {
     const questions: { question: string; answers: string[]; right: string[] | null; at: number; why: string | null }[] = [];
