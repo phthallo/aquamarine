@@ -6,6 +6,7 @@ import { hapticsExist, hapticsOn, saveHaptics } from "~/ui/haptics";
 import { useMedia } from "~/ui/responsive";
 import { Row, SwitchRow } from "./row";
 import { firmwareInkExists, firmwareInkOnly, firmwareInkWanted, saveFirmwareInk, saveFirmwareInkOnly } from "../../canvas/firmware_ink";
+import { handwritingOn, saveHandwriting } from "../../ink/setting";
 import { penCrosshairOn, savePenCrosshair } from "../../canvas/pen_crosshair";
 
 const PenCheck = lazy(() => import("../../canvas/pen_check").then((m) => ({ default: m.PenCheck })));
@@ -48,6 +49,8 @@ export function EinkDisplay() {
         <SwitchRow label="Vibrate when picking things up" checked={vibrate()} onChange={(on) => { saveHaptics(on); setVibrate(on); }} />
       </Show>
       <SwitchRow label="Bold text" checked={display.bold()} onChange={saveBoldText} />
+      <SwitchRow label="Handwriting" checked={handwritingOn()} onChange={saveHandwriting}
+        title="Write with a pen on notes in read mode and on a task's notes." />
       <Show when={firmwareInkExists()}>
         <SwitchRow label="Fast pen ink" hint="The Supernote's own pen drawing shows the line as you write, before the app draws it." checked={fastInk()} onChange={(on) => { saveFirmwareInk(on); setFastInk(on); }} />
       </Show>

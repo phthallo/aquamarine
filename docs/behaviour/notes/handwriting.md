@@ -2,7 +2,7 @@
 
 ## Summary
 
-With Handwriting on (Settings › AI › While writing; set per device, off by default), a pen writes on a note in read mode, on a task's notes in the task editor and on an event's description. On the calendar and in extension views that opt in, ink is written on boxes (an event, a day, a record) rather than on words; see [Ink on boxes](#ink-on-boxes). Ink is kept as groups of strokes, and each group is tied to the words it was written on. When the text is edited or laid out at another width, each group is drawn again over the same words: an underline under a phrase stays under that phrase, and a note in the margin stays beside its line. A group whose words are gone is kept and listed under Loose ink. In an end-to-end encrypted workspace ink is sealed like the note it is on.
+With Handwriting on (Settings › AI › While writing, or Settings › Appearance › E-ink display; set per device, off by default), a pen writes on a note in read mode, on a task's notes in the task editor and on an event's description. On the calendar and in extension views that opt in, ink is written on boxes (an event, a day, a record) rather than on words; see [Ink on boxes](#ink-on-boxes). Ink is kept as groups of strokes, and each group is tied to the words it was written on. When the text is edited or laid out at another width, each group is drawn again over the same words: an underline under a phrase stays under that phrase, and a note in the margin stays beside its line. A group whose words are gone is kept and listed under Loose ink. In an end-to-end encrypted workspace ink is sealed like the note it is on.
 
 ## The simple case
 
@@ -12,7 +12,7 @@ The user opens a note in read mode on a Supernote and underlines "Lunch with Ann
 
 ### Turning it on
 
-- Settings › AI › While writing has the switch Handwriting. It is stored on the device. With it off, nothing about ink shows or loads, and ink other devices wrote stays on the server unseen.
+- Settings › AI › While writing has the switch Handwriting, and so has Settings › Appearance › E-ink display. Both are the same setting. It is stored on the device. With it off, nothing about ink shows or loads, and ink other devices wrote stays on the server unseen.
 - With it on, the note's toolbar in read mode has a Pen icon button. It shows only when the note is saved to the server and is not a canvas. The task editor has no button: the pen writes on the notes field directly once the task is saved.
 
 ### Pointers
