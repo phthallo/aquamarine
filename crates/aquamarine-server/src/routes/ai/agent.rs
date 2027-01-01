@@ -1554,10 +1554,12 @@ async fn rounds(
             .calls
             .iter()
             .partition(|c| c.name == ASK && !unattended);
-        for call in &made {
-            looked.add(&call.name);
+        let mut results = calls.answer(made.clone()).await?;
+        for (call, answer) in made.iter().zip(&results) {
+            if answer["error"] == json!(false) {
+                looked.add(&call.name);
+            }
         }
-        let mut results = calls.answer(made).await?;
         for answer in &mut results {
             read_into_notes(pool, run.id, provider, answer).await?;
             calls.seen.blind |= pictures::read_into_notes(pool, run.id, provider, answer).await?;
