@@ -10,8 +10,8 @@ import { Button } from "~/ui/button";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { IconButton } from "~/ui/icon-button";
+import { pickFirst } from "~/ui/menu-styles";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
-import { nextTask } from "../next_task";
 import { keyLabel } from "../screens/palette";
 import { presetVar } from "./model";
 
@@ -73,8 +73,8 @@ export function PointMenu(props: { at: { x: number; y: number }; above?: boolean
       <DropdownMenuTrigger as="span" class="canvas-menu-anchor" aria-hidden="true" tabindex="-1" />
       <DropdownMenuContent sheet={props.sheet} aria-label={props.label} class="canvas-menu" data-canvas-chrome onPointerDown={keep}
         // The first row is picked at once, so Enter right after a double-click
-        // takes it. After the menu's own focus, which picks none.
-        onOpenAutoFocus={(e: Event) => { const menu = e.currentTarget as HTMLElement; if (props.first) nextTask(() => menu.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true })); }}>
+        // takes it.
+        onOpenAutoFocus={(e: Event) => { if (props.first) pickFirst(e); }}>
         <Entries entries={props.entries} />
       </DropdownMenuContent>
     </DropdownMenu>
