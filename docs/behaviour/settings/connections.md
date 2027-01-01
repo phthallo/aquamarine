@@ -89,7 +89,7 @@ The user is in the browser. In the app, nothing changes until the window regains
 
 **Connect.** When the provider accepts, the browser is sent to the web app and the connection exists. From the web app the browser lands on the service's page in Settings, Integrations; from the desktop app it lands on the web app's start. If the person declines at the provider, the browser returns to the web app with an alert "<Provider> declined the connection." and nothing is connected. If the link is stale or belongs to someone else, the browser shows an error and nothing is connected. The app shows the connection when it next reads the list.
 
-**Sync now.** Sends at once; the note "Sync started" shows for 2.5 seconds, then the list is read again. The sync itself runs in the background, so the "Synced" time and any error may appear only after the next read. The server also syncs on its own every "Sync every" minutes ([preferences](preferences.md)).
+**Sync now.** Sends at once; the note "Sync started" shows for 2.5 seconds, then the list is read again. While the service has asked Aquamarine to wait, the server refuses it and the note says for how long ([integrations](../external/integrations.md#asked-to-wait)). The sync itself runs in the background, so the "Synced" time and any error may appear only after the next read. The server also syncs on its own every "Sync every" minutes ([preferences](preferences.md)).
 
 **Setting change.** A text setting commits when focus leaves or on Enter; a tick box and the "Calendar" list commit at once. When the server refuses another calendar, the list goes back to the saved one. The row is replaced with the server's answer.
 

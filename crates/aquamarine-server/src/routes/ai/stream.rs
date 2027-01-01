@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use crate::outbound;
+
 /// An answer from a user's endpoint: the whole body, or a reader for the
 /// events of a successful streamed answer.
 pub(super) enum Reply {
@@ -17,6 +19,8 @@ pub(super) enum Reply {
         status: u16,
         text: String,
         request_id: Option<String>,
+        /// How long an error answer asks to wait.
+        wait: Option<Duration>,
     },
     Events(u16, ureq::BodyReader<'static>),
 }
@@ -25,6 +29,13 @@ impl Reply {
     pub(super) fn status(&self) -> u16 {
         match self {
             Self::Whole { status, .. } | Self::Events(status, _) => *status,
+        }
+    }
+
+    pub(super) fn wait(&self) -> Option<Duration> {
+        match self {
+            Self::Whole { wait, .. } => *wait,
+            Self::Events(..) => None,
         }
     }
 }
@@ -44,6 +55,9 @@ pub(super) fn reply(
         .iter()
         .find_map(|name| response.headers().get(*name)?.to_str().ok())
         .map(str::to_string);
+    let wait = (status >= 400)
+        .then(|| outbound::asked_wait(response.headers()))
+        .flatten();
     let mut body = response.into_body();
     if (200..300).contains(&status) && body.mime_type() == Some("text/event-stream") {
         let reader = body.into_with_config().limit(STREAM_LIMIT).reader();
@@ -54,6 +68,7 @@ pub(super) fn reply(
         status,
         text,
         request_id,
+        wait,
     })
 }
 

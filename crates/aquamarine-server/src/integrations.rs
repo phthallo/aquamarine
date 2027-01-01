@@ -45,6 +45,8 @@ pub(crate) fn truthy(value: Option<&Value>) -> bool {
 /// stored as `last_error`, so it never quotes a token.
 pub(crate) enum Error {
     Provider(String),
+    /// The same, when the provider said how long to wait.
+    Wait(String, Duration),
     Database(sqlx::Error),
     Api(ApiError),
 }
@@ -64,7 +66,7 @@ impl From<ApiError> for Error {
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         match error {
-            Error::Provider(message) => Failure::Fail(message),
+            Error::Provider(message) | Error::Wait(message, _) => Failure::Fail(message),
             Error::Database(error) => error.into(),
             Error::Api(error) => error.into(),
         }
@@ -177,9 +179,7 @@ impl Connection {
         if !self.expired() {
             return Ok(self);
         }
-        oauth::refresh(pool, &self.provider, self.id, self.account_id, &refresh)
-            .await
-            .map_err(Error::Provider)?;
+        oauth::refresh(pool, &self.provider, self.id, self.account_id, &refresh).await?;
         Connection::load(pool, self.id)
             .await?
             .ok_or_else(|| Error::Provider("The connection is gone.".into()))
@@ -219,13 +219,13 @@ impl Connection {
     }
 
     /// Sets the keys of `settings` and leaves the others, which a member may
-    /// be changing.
+    /// be changing. False when the connection is gone.
     pub(crate) async fn merge_settings(
         &self,
         pool: &PgPool,
         settings: &Value,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
+    ) -> Result<bool, sqlx::Error> {
+        let saved = sqlx::query(
             "UPDATE connections SET settings = settings || $2, updated_at = $3 WHERE id = $1",
         )
         .bind(self.id)
@@ -233,7 +233,7 @@ impl Connection {
         .bind(time::now())
         .execute(pool)
         .await?;
-        Ok(())
+        Ok(saved.rows_affected() > 0)
     }
 }
 
@@ -463,6 +463,8 @@ pub(crate) enum Body {
 pub(crate) struct Answer {
     pub status: u16,
     pub body: Value,
+    /// How long an error answer asks to wait.
+    pub wait: Option<Duration>,
 }
 
 impl Answer {
@@ -542,6 +544,9 @@ pub(crate) async fn request_if_match(
         };
         let mut response = sent.ok()?;
         let status = response.status().as_u16();
+        let wait = (status >= 400)
+            .then(|| outbound::asked_wait(response.headers()))
+            .flatten();
         let json = response
             .headers()
             .get("content-type")
@@ -554,7 +559,7 @@ pub(crate) async fn request_if_match(
         } else {
             Value::Null
         };
-        Some(Answer { status, body })
+        Some(Answer { status, body, wait })
     })
     .await
     .ok()
@@ -791,6 +796,9 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     }
     drop(conn);
     if let Some(handler) = handler {
+        if let Some(wait) = waits(&connection.settings) {
+            return Err(Failure::Wait(asked_to_wait(&connection.provider), wait));
+        }
         match handler.push(pool, &ws, connection.clone(), &pushed).await {
             Ok(()) => {}
             Err(Error::Provider(message)) => {
@@ -800,6 +808,10 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
                         .await?;
                 }
                 return Err(Failure::Retry(message));
+            }
+            Err(Error::Wait(message, wait)) => {
+                put_off(pool, &connection, &message, wait).await?;
+                return Err(Failure::Wait(message, wait));
             }
             Err(other) => return Err(other.into()),
         }
@@ -827,6 +839,70 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         .await?;
     }
     Ok(())
+}
+
+/// The key in a connection's settings that holds until when its provider asked
+/// to be left alone.
+const WAIT_UNTIL: &str = "wait_until";
+
+/// How much longer the provider of a connection with these settings asked to be
+/// left alone ([`put_off`]).
+pub(crate) fn waits(settings: &Value) -> Option<Duration> {
+    let until = settings[WAIT_UNTIL].as_str()?;
+    let until = time::parse_time(until, chrono_tz::Tz::UTC)?;
+    let left = (until - time::now()).to_std().ok()?;
+    (!left.is_zero()).then_some(left)
+}
+
+/// A longer wait than this is shown as an error.
+const QUIET_WAIT: Duration = Duration::from_secs(60 * 60);
+
+/// Why nothing is sent to the provider now, for a job's last error.
+fn asked_to_wait(provider: &str) -> String {
+    format!("{} asked to wait.", name(provider))
+}
+
+/// Leaves the provider alone for as long as it asked, and syncs then. Nobody
+/// has to do anything about that, so a short wait shows nowhere.
+async fn put_off(
+    pool: &PgPool,
+    connection: &Connection,
+    message: &str,
+    wait: Duration,
+) -> Result<(), sqlx::Error> {
+    let wait = TimeDelta::from_std(wait).unwrap_or(TimeDelta::days(1));
+    let until = time::utc_micros_text(time::now() + wait);
+    if !connection
+        .merge_settings(pool, &json!({ WAIT_UNTIL: until }))
+        .await?
+    {
+        return Ok(());
+    }
+    sync_later(pool, connection.id, wait).await?;
+    if wait.to_std().is_ok_and(|wait| wait > QUIET_WAIT) {
+        connection.mark_error(pool, message).await?;
+        if connection.status == "connected" {
+            notify_failure(pool, connection.account_id, &connection.provider, message).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Syncs the connection again after `wait`, unless a sync already waits.
+async fn sync_later(pool: &PgPool, connection: Uuid, wait: TimeDelta) -> Result<(), sqlx::Error> {
+    let waiting: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM queue_jobs WHERE kind = $1 \
+         AND args->>'connection_id' = $2 AND claimed_at IS NULL AND failed_at IS NULL)",
+    )
+    .bind(jobs::SYNC)
+    .bind(connection.to_string())
+    .fetch_one(pool)
+    .await?;
+    if waiting {
+        return Ok(());
+    }
+    let job = Job::new(jobs::SYNC, json!({ "connection_id": connection })).at(time::now() + wait);
+    queue::enqueue_now(pool, job).await
 }
 
 async fn notify_failure(
@@ -865,6 +941,10 @@ pub(crate) async fn sync(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     if connection.status != "connected" && connection.status != "error" {
         return Ok(());
     }
+    if let Some(wait) = waits(&connection.settings) {
+        let wait = TimeDelta::from_std(wait).unwrap_or(TimeDelta::days(1));
+        return Ok(sync_later(pool, id, wait).await?);
+    }
     let mut conn = pool.acquire().await?;
     let Some((_, ws)) = workspace(&mut conn, connection.account_id).await? else {
         return Ok(());
@@ -885,6 +965,7 @@ pub(crate) async fn sync(pool: &PgPool, args: &Value) -> Result<(), Failure> {
             }
             Ok(())
         }
+        Err(Error::Wait(message, wait)) => Ok(put_off(pool, &connection, &message, wait).await?),
         Err(other) => Err(other.into()),
     }
 }
@@ -944,6 +1025,15 @@ pub(crate) async fn process_inbound(pool: &PgPool, args: &Value) -> Result<(), F
                 continue;
             };
             drop(conn);
+            // The sync after the wait reads what the delivery is about. A slash
+            // command is all there is of it, and asks the provider nothing.
+            if let Some(wait) =
+                waits(&connection.settings).filter(|_| payload["type"] != "slash_command")
+            {
+                let wait = TimeDelta::from_std(wait).unwrap_or(TimeDelta::days(1));
+                sync_later(pool, connection.id, wait).await?;
+                continue;
+            }
             match handler
                 .handle_event(pool, &ws, connection.clone(), &payload)
                 .await
@@ -959,6 +1049,10 @@ pub(crate) async fn process_inbound(pool: &PgPool, args: &Value) -> Result<(), F
                     .bind(time::now())
                     .execute(pool)
                     .await?;
+                }
+                // The sync after the wait reads what this was about.
+                Err(Error::Wait(message, wait)) => {
+                    put_off(pool, &connection, &message, wait).await?;
                 }
                 Err(other) => return Err(other.into()),
             }

@@ -60,7 +60,9 @@ async fn calendars(
     let found = events::calendars(&state.pool, connection)
         .await
         .map_err(|error| match error {
-            Error::Provider(message) => ApiError::new(StatusCode::BAD_GATEWAY, message),
+            Error::Provider(message) | Error::Wait(message, _) => {
+                ApiError::new(StatusCode::BAD_GATEWAY, message)
+            }
             Error::Database(error) => error.into(),
             Error::Api(error) => error,
         })?;

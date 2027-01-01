@@ -7959,7 +7959,7 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
 
 /// How long a workflow run that failed on a provider error that may pass, or
 /// because the server stopped, waits for its one retry.
-const RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
+pub(crate) const RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
 
 /// SQL: whether the run `r` is one that [`retry_later`] starts again, unless
 /// it has [`acted`]. $3 is [`agent::MARKS_CALLS`]. An edit of an open note is

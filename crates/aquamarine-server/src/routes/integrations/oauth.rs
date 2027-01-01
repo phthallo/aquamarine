@@ -4,6 +4,8 @@
 //! `DELETE /settings/connections/:provider` runs. Requests go to fixed
 //! provider hosts as `Integrations.http` sends them: a form body, 5 second
 //! connect and 15 second overall timeouts, no redirects followed.
+use std::time::Duration;
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
@@ -12,7 +14,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::super::connections::{self, Credentials, credentials};
-use crate::integrations::{self, Body, Provider, Revoke, truthy};
+use crate::integrations::{self, Body, Error, Provider, Revoke, truthy};
 use crate::{ApiError, encryption, params, time};
 
 /// `OAuthBase#redirect_uri`.
@@ -114,6 +116,7 @@ impl From<sqlx::Error> for Failure {
 struct Answer {
     status: u16,
     body: Map<String, Value>,
+    wait: Option<Duration>,
 }
 
 /// Posts `form` to a provider.
@@ -133,6 +136,7 @@ async fn post(
     Ok(Answer {
         status: answer.status,
         body,
+        wait: answer.wait,
     })
 }
 
@@ -298,20 +302,22 @@ async fn store(
 }
 
 /// `refresh(connection)`. Todoist and Google mark the connection expired
-/// when the provider refuses; the message is safe for `last_error`.
+/// when the provider refuses, unless it only asks to wait; the message is safe
+/// for `last_error`.
 pub(crate) async fn refresh(
     pool: &PgPool,
     provider: &str,
     connection: Uuid,
     account: Uuid,
     refresh_token: &str,
-) -> Result<(), String> {
+) -> Result<(), Error> {
     let name = connections::provider(provider).map_or("Integration", |p| p.name);
+    let failed = |message: String| Error::Provider(message);
     let Some(credentials) = credentials(provider) else {
-        return Err(format!("{name} is not configured on this server."));
+        return Err(failed(format!("{name} is not configured on this server.")));
     };
     let Some(handler) = integrations::provider(provider) else {
-        return Err(format!("{name} is not configured on this server."));
+        return Err(failed(format!("{name} is not configured on this server.")));
     };
     let oauth = handler.oauth();
     let label = oauth.label;
@@ -323,7 +329,10 @@ pub(crate) async fn refresh(
     ];
     let answer = post(oauth.token, form, None)
         .await
-        .map_err(|_| format!("Could not reach {name}."))?;
+        .map_err(|_| failed(format!("Could not reach {name}.")))?;
+    if let Some(wait) = answer.wait.filter(|_| matches!(answer.status, 429 | 503)) {
+        return Err(Error::Wait(format!("{name} asked to wait."), wait));
+    }
     let error = answer
         .body
         .get("error")
@@ -332,7 +341,7 @@ pub(crate) async fn refresh(
         .unwrap_or_default();
     if oauth.ok_field {
         if !truthy(answer.body.get("ok")) {
-            return Err(format!("{label} refresh failed: {error}."));
+            return Err(failed(format!("{label} refresh failed: {error}.")));
         }
     } else if !(200..300).contains(&answer.status) {
         sqlx::query(
@@ -345,14 +354,14 @@ pub(crate) async fn refresh(
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "marking a connection expired");
-            format!("{label} refresh failed: {error}.")
+            failed(format!("{label} refresh failed: {error}."))
         })?;
-        return Err(format!("{label} refresh failed: {error}."));
+        return Err(failed(format!("{label} refresh failed: {error}.")));
     }
     store(pool, provider, account, &answer.body, false)
         .await
         .map(|_| ())
-        .map_err(|_| format!("Could not store the refreshed {name} token."))
+        .map_err(|_| failed(format!("Could not store the refreshed {name} token.")))
 }
 
 /// `revoke(connection)`, with any failure ignored as the controller's

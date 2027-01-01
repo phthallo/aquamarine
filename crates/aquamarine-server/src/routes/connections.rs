@@ -370,6 +370,17 @@ async fn sync(
 ) -> Result<StatusCode, ApiError> {
     super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     let connection = find(&state, ctx.account.id, &key).await?;
+    if let Some(wait) = crate::integrations::waits(&connection.settings) {
+        let name = provider(&key).map_or(key.as_str(), |p| p.name);
+        let minutes = wait.as_secs().div_ceil(60);
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            match minutes {
+                1 => format!("{name} asked to wait. Try again in 1 minute."),
+                _ => format!("{name} asked to wait. Try again in {minutes} minutes."),
+            },
+        ));
+    }
     crate::queue::enqueue_now(
         &state.pool,
         crate::queue::Job::new(crate::jobs::SYNC, json!({ "connection_id": connection.id })),
