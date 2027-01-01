@@ -946,6 +946,21 @@
       ]
     },
     {
+      "text": "help me plan dinner at 7pm on friday: who to invite and what to cook",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 69, "kind": "event", "title": "help me plan dinner: who to invite and what to cook", "date": "2026-11-06", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "help me plan dinner: who to invite and what to cook", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T19:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "help me move on saturday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "help me move", "due_on": "2026-11-07", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "help me move", "date": "2026-11-07", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
       "text": "explain what to do when the fuse blows",
       "readings": [
         {"score": 80, "kind": "ask"},
