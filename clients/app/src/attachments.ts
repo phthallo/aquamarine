@@ -80,6 +80,9 @@ export interface AttachmentHost {
   // Rewrites the capture message that holds this link and is in no note yet,
   // for a file added before the app last closed.
   editMessage(markdown: string, next: string): void;
+  // Gives the files kept without a note theirs (lost_files.ts). Answers those
+  // to look for `later`, and those whose note is `gone`.
+  findNotes(uploads: Upload[]): Promise<{ later: Upload[]; gone: Upload[] }>;
   // Where files not uploaded yet are kept on this device (upload_queue.ts).
   // Null where there is no such place, undefined while the person isn't known.
   place(): string | null | undefined;
@@ -931,9 +934,17 @@ export class Attachments {
       }
       if (left()) return;
       found.sort((a, b) => a.added - b.added);
-      const uploads = found.splice(0);
+      // Not scanned again meanwhile, as this can wait for the notes to load.
+      this.scannedAt = Infinity;
+      const { later, gone } = await host.findNotes(found);
+      if (left()) return;
+      // The next sync looks for the notes still missing.
+      this.scannedAt = later.length ? 0 : Date.now();
+      const uploads = found.filter((u) => !later.includes(u));
+      found.splice(0, found.length, ...later);
       this.uploads = [...uploads, ...this.uploads];
-      for (const u of uploads) this.start(u);
+      this.stop(gone);
+      for (const u of uploads) if (!gone.includes(u)) this.start(u);
       if (uploads.length) this.changed();
     } catch (e) {
       console.warn("The files not uploaded yet could not be read", e);
