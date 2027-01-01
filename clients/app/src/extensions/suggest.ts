@@ -5,7 +5,7 @@
 import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { acceptVerb, countVerbs } from "../ai_session";
-import { fmtDayLabel, fmtFullDate, isoDate, localDay } from "../format";
+import { fmtDate, fmtDayLabel, fmtFullDate, isoDate, localDay } from "../format";
 import { linkPill } from "../link_search";
 import { heldReason } from "~/ui/proposal-item";
 import type { StoredRecord } from "../collection_keys";
@@ -214,14 +214,17 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
 
 const appliedAt = (a: AiAction) => Date.parse(a.applied_at ?? a.created_at) || 0;
 
-// "2 weeks ago", worded as `ui.date`'s `relative` (ui.js) words the page's
+// "Tue 5 Jan" or "in 3 days", worded as `ui.date`'s `relative` (ui.js) words the page's
 // own entries. ui.js reaches the sandbox as text, so nothing here imports it.
 function relativeDay(ymd: string, today: string) {
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   const days = Math.round((Date.parse(ymd) - Date.parse(today)) / 86_400_000);
-  const far = Math.abs(days);
-  if (far < 7) return rtf.format(days, "day");
-  if (far < 30) return rtf.format(Math.round(days / 7), "week");
-  if (far < 365) return rtf.format(Math.round(days / 30), "month");
+  if (days < 0) {
+    const day = localDay(ymd);
+    return ymd.slice(0, 4) === today.slice(0, 4) ? fmtDate(day) : fmtFullDate(day);
+  }
+  if (days < 7) return rtf.format(days, "day");
+  if (days < 30) return rtf.format(Math.round(days / 7), "week");
+  if (days < 365) return rtf.format(Math.round(days / 30), "month");
   return rtf.format(Math.round(days / 365), "year");
 }

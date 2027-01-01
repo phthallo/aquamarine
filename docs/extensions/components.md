@@ -849,7 +849,8 @@ characters.
 
 ```js
 aquamarine.ui.date("2026-11-05")               // 5 Nov
-aquamarine.ui.date(record.updated_at, { relative: true })  // 3 hours ago
+aquamarine.ui.date(record.updated_at, { relative: true })  // 3 h ago
+aquamarine.ui.date(task.due_on, { weekday: true })         // Tue 5
 ```
 
 A `<time>` with the full date and time on hover, written in the
@@ -857,6 +858,13 @@ workspace's date format and the person's time format, as the app's own
 dates are. A date without a time (`YYYY-MM-DD`) is that day wherever the
 person is, and `--MM-DD` is a day with no year, such as a birthday whose
 year is unknown. The year shows when it is not this year.
+`relative` writes an age as the app does: "just now", "5 min ago" and
+"3 h ago" within a day, then the date with its weekday, "Tue 5 Jan". A day
+ahead is "in 3 days". `weekday` is for a due date: "today", "tomorrow" or
+"Tue 5" within six days, then "Sat 12 Dec". Write "due" before it in
+lower case. An app of version 0.1.12 or older ignores `weekday` and writes the
+plain date. A time with no zone, such as `2026-11-05T14:00`, shows as written.
+
 
 ## ui.stats
 

@@ -403,7 +403,7 @@ describe("The AI's changes to a person's log", () => {
     expect(struck(rows()[0])).toEqual(["Was 20 Dec", "Was Lunch"]);
     expect(rows()[0].querySelector(".suggested-head")!.textContent).toBe("MealWas 20 Dec 19 Dec");
     // An entry whose date stays reads as the page's own entries do.
-    expect(struck(rows()[1])).toEqual(["Call", "2 weeks ago", "Twice"]);
+    expect(struck(rows()[1])).toEqual(["Call", "Thu 10 Dec", "Twice"]);
 
     expect(bar().textContent).toBe("2 suggested changesAccept 2Dismiss all");
     press(bar(), "Accept 2");

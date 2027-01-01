@@ -4,7 +4,7 @@
 import type { Store } from "../store";
 import { drawIcons, iconElement } from "./icons";
 import { hostFor } from "./hosts";
-import { fmtDayLabel, fmtDayMonth, fmtFullDate, fmtTime, isoDate, noteTitle } from "../format";
+import { fmtDate, fmtDay, fmtDayLabel, fmtDayMonth, fmtFullDate, fmtTime, isoDate, noteTitle } from "../format";
 import { parseCoreRef, type Backlink, type Pill } from "../links";
 import { coreSuggestions, LINK_KINDS, linkPill, linkedFrom } from "../link_search";
 import { tagName } from "../collection_keys";
@@ -191,8 +191,9 @@ export async function fillHostParts(html: string, store: Store | null, extension
 export const HISTORY_REF = "aquamarine/history-";
 
 // A `ui.date` in the person's date and time formats. A day with no year
-// keeps month names in the numeric formats, as fmtShortRange does.
-function timeText(kind: string, value: string, formats: { date: string; time: string }) {
+// keeps month names in the numeric formats, as fmtShortRange does. `weekday`
+// is "near" for a due date ("Tue 5") and "date" for an age ("Tue 5 Jan").
+function timeText(kind: string, value: string, formats: { date: string; time: string }, weekday?: string) {
   if (kind === "yearless") {
     const m = /^--(\d{2})-(\d{2})$/.exec(value);
     if (!m) return null;
@@ -204,7 +205,11 @@ function timeText(kind: string, value: string, formats: { date: string; time: st
   const date = day ? new Date(+day[1], +day[2] - 1, +day[3]) : new Date(value);
   if (Number.isNaN(date.getTime()) || (kind === "day") !== !!day) return null;
   const time = kind === "time" ? ` ${fmtTime(value, formats.time)}` : "";
-  return { text: `${fmtDayLabel(date, undefined, formats.date)}${time}`, full: `${fmtFullDate(date, formats.date)}${time}` };
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  const text = weekday === "near" ? `${fmtDay(isoDate(date), undefined, formats.date)}${time}`
+    : weekday === "date" ? (sameYear ? fmtDate : fmtFullDate)(date, formats.date)
+    : `${fmtDayLabel(date, undefined, formats.date)}${time}`;
+  return { text, full: `${fmtFullDate(date, formats.date)}${time}` };
 }
 
 // Cleaned HTML with the named icons drawn in and each note picker's
@@ -225,7 +230,7 @@ export function prepareHtml(html: string, store: Store | null) {
   });
   const formats = { date: store?.pref("date_format") || "day_month", time: store?.pref("time_format") || "24h" };
   root.querySelectorAll<HTMLElement>("time.ext-time[data-date]").forEach((el) => {
-    const shown = timeText(el.dataset.date || "", el.getAttribute("datetime") || "", formats);
+    const shown = timeText(el.dataset.date || "", el.getAttribute("datetime") || "", formats, el.dataset.weekday);
     if (!shown) return;
     el.title = shown.full;
     if (!el.hasAttribute("data-relative")) el.textContent = shown.text;

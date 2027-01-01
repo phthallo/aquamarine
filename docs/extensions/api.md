@@ -259,7 +259,7 @@ A handle from `attach` or `files.choose` reads `attachment:<id>`. Anyone holding
 | `aquamarine.ui.raw` | `text` | Marks `text` as markup that `ui.html` puts in as it is. Only for markup the extension wrote or escaped itself. |
 | `aquamarine.ui.escape` | `text` | `text` with `&`, `<`, `>`, `"` and `'` escaped, for markup written by hand. |
 | `aquamarine.ui.confirm` | `{ label, action, value, message, body, confirm, danger, small }` | A button that asks first, in the app's own dialog, then calls `action`. |
-| `aquamarine.ui.date` | `value, { relative }` | A `<time>` for an ISO date or time, or `--MM-DD` for a day with no year: "5 Nov" in the workspace's date format, or "in 3 days" with `relative`, with the full date on hover. |
+| `aquamarine.ui.date` | `value, { relative, weekday }` | A `<time>` for an ISO date or time, or `--MM-DD` for a day with no year: "5 Nov" in the workspace's date format, "5 min ago" or "in 3 days" with `relative`, or "Tue 5" with `weekday`, for a due date, with the full date on hover. |
 | `aquamarine.ui.stats` | `[{ label, value, hint }]` | A row of number tiles. |
 | `aquamarine.ui.progress` | `value, max, { label, text }` | A progress bar with "value / max" or `text` beside it. |
 | `aquamarine.ui.checklist` | `items, { action, label(item), checked(item), value(item) }` | Checkboxes that call `action(name, { value, item })` when ticked or unticked. |
