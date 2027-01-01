@@ -9,7 +9,7 @@ import type { PublishedText } from "../api";
 import { isNote } from "../page_kind";
 import { SAVED_FOLDER, inSaved } from "../saved_folder";
 import type { Store } from "../store";
-import { SWITCHED, isLocal, localId, renderTemplate } from "./shared";
+import { type PageWrite, SWITCHED, isLocal, localId, renderTemplate } from "./shared";
 import { StoreTasks } from "./tasks";
 
 export abstract class StorePages extends StoreTasks {
@@ -95,8 +95,9 @@ export abstract class StorePages extends StoreTasks {
   // body is kept as a conflict copy when it differs from both that and
   // the body sent. `restored`: the id of the version this puts back. The
   // text it replaces goes into the note's history even when a version was
-  // kept in the last 10 minutes.
-  async updatePage(id: string, attrs: Partial<Page>, { base, restored }: { base?: string | undefined; restored?: string | undefined } = {}) {
+  // kept in the last 10 minutes. `whenRefused` runs if the server refuses
+  // the change.
+  async updatePage(id: string, attrs: Partial<Page>, { base, restored, whenRefused }: PageWrite = {}) {
     id = this.serverId(id);
     const known = this.pages.get(id);
     const now = new Date().toISOString();
@@ -110,7 +111,7 @@ export abstract class StorePages extends StoreTasks {
     const waiting = [...this.outbox].reverse().find((e) => e.kind.startsWith("page.") && "id" in e && e.id === id);
     const stamp = base != null && base !== known?.body ? undefined
       : waiting ? (waiting.kind === "page.update" ? waiting.base_updated_at : undefined) : known?.updated_at;
-    this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody, ...(stamp ? { base_updated_at: stamp } : {}) } : {}), ...(restored && { keep_version: restored }) });
+    this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody, ...(stamp ? { base_updated_at: stamp } : {}) } : {}), ...(restored && { keep_version: restored }) }, whenRefused);
     if (attrs.title != null && attrs.title !== known?.title) this.savedNoteChanged(id, page.parent_id);
     return page;
   }

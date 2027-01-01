@@ -194,6 +194,9 @@ export function keptEntries(text: string | null): unknown[] | null {
 // reach the server for it.
 export type Leave = "switch" | "signout" | "unauthenticated" | "gone" | "token";
 
+// See Store.updatePage.
+export interface PageWrite { base?: string | undefined; restored?: string | undefined; whenRefused?: (() => void) | undefined }
+
 // The note ids a page links to and the page ids that link to it.
 export interface LinkEdges { out: Set<string>; in: Set<string> }
 
