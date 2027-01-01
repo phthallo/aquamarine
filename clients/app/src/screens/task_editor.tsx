@@ -5,6 +5,7 @@ import { isLocal, type Store } from "../store";
 import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { ApiError } from "../api";
 import { addedTasks, attempt, deleteNote, errorText, finishTask, notice, skipTask, undoNote } from "../notify";
@@ -114,7 +115,7 @@ export async function taskEditor(store: Store, { id = null, patch = {}, parseTit
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
         <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onOpenAutoFocus={(e: Event) => focusOnOpen(e, id ? null : "#task-title")}>
-          <Show when={!id || store.tasks.has(store.serverId(id))} fallback={<p class="muted">{missing}</p>}>
+          <Show when={!id || store.tasks.has(store.serverId(id))} fallback={<EmptyState size="line" title={missing} />}>
             <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} unsaved={(check) => { unsaved = check; }} />
           </Show>
         </DialogContent>

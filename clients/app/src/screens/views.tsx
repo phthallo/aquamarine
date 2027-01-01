@@ -332,9 +332,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         <EmptyState size="line" title="No tasks are yours or unassigned" action={<Button variant="link" size="sm" onClick={() => setOwner("everyone")}>Show everyone's</Button>} />
       </Show>
       <Show when={props.own || allTasks().length > 0 || proposals().length > 0} fallback={
-        <EmptyState title="No tasks yet" action={<Button size="sm" variant="outline" onClick={() => newTask({})}>New task</Button>}>
-          Tasks you add here, or write as <code>- [ ]</code> in a note, show up in this list.
-        </EmptyState>
+        // A pane has no header with New task.
+        <EmptyState size="line" title="No tasks yet" action={props.compact && <Button variant="link" size="sm" onClick={() => newTask({})}>New task</Button>} />
       }>
       <TaskView
         ref={selection.attach}

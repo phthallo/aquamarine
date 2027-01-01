@@ -5,6 +5,7 @@ import type { Store } from "../store";
 import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import type { TabDrop } from "~/ui/tabs";
 import type { MenuEntry } from "../actions/action";
 import type { OwnTab } from "../views/generic/view_tabs";
@@ -125,7 +126,7 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
         <DialogContent class="project-editor" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
-          <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
+          <Show when={!id || store.projects.get(id)} fallback={<EmptyState size="line" title="This project was deleted." />}>
             <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} leave={leave} />
           </Show>
         </DialogContent>
@@ -258,7 +259,7 @@ export function archivedProjects(store: Store) {
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class="project-editor">
           <DialogTitle>Archived projects</DialogTitle>
-          <For each={live().archivedProjects} fallback={<p class="muted">Nothing archived.</p>}>{(p) => <ArchivedRow store={store} project={p} />}</For>
+          <For each={live().archivedProjects} fallback={<EmptyState size="line" title="Nothing archived." />}>{(p) => <ArchivedRow store={store} project={p} />}</For>
         </DialogContent>
       </Dialog>
     );

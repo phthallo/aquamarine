@@ -19,6 +19,7 @@ import { useBox, useTileSize, atMost, type TileSize } from "~/ui/responsive";
 import { fitsMonthOfCards } from "../../screens/month_fit";
 import { Field } from "../../screens/shared_fields";
 import { confirm } from "../../screens/confirm";
+import { LoadState } from "../../screens/load_state";
 import { attempt, notice } from "../../notify";
 import { fmtRelative } from "../../format";
 import { todayOf } from "../../needs";
@@ -341,7 +342,7 @@ export function feedDialog(store: Store, view: SavedView) {
       <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
         <DialogContent class="gview-dialog">
           <DialogTitle>Calendar feed</DialogTitle>
-          <Show when={!feeds.loading || made()} fallback={<p class="muted">Loading</p>}>
+          <Show when={made() || (!feeds.loading && !feeds.error)} fallback={<LoadState error={feeds.error?.message} retry={() => void refetch()} />}>
             <Show when={feed()} fallback={
               <div class="form-actions"><Button class="end" disabled={busy() || store.offline} onClick={make}>Make feed link</Button></div>
             }>
@@ -484,9 +485,9 @@ function SavedViewsIndex(props: { store: Store; nav: Nav }) {
     <>
       <header>
         <h1 class="repeats-bar">Saved views</h1>
-        <div class="actions"><Button size="sm" onClick={add}><Plus size={16} aria-hidden="true" />New view</Button></div>
+        <div class="actions"><OverflowMenu actions={[{ label: "New view", icon: Plus, primary: true, run: () => void add() }]} /></div>
       </header>
-      <Show when={views().length} fallback={<EmptyState title="No saved views" action={<Button size="sm" variant="outline" onClick={add}>New view</Button>} />}>
+      <Show when={views().length} fallback={<EmptyState size="line" title="No saved views" />}>
         <ul class="gview-index">
           <For each={views()}>{(v) => {
             const kind = KIND_OPTIONS.find((k) => k.id === v.kind)!;

@@ -35,7 +35,7 @@ A task becomes unscheduled when the user:
 
 Unscheduled tasks are opened from the "Unscheduled" tab in Lists, the "Unscheduled" count in the cards layout of Today and in the Counts widget, the "Unscheduled" entry in the palette (also found by typing "inbox"), and an "Unscheduled" link in the sidebar (hidden until shown from a link's context menu, [sidebar](../shell/sidebar.md)). Each opens the Lists screen in the list view with the filter "Unscheduled" ([task filters](task-filters.md)). If a tab with the same route and filter keys exists, it is retargeted to the new filter and shown instead of a new tab. The old route `inbox` (in a saved tab, a pane widget or a notification link) opens the same list.
 
-The list has no "Done today" section. When the workspace has no task at all, Lists shows "No tasks yet" with a "New task" button. When it has tasks but none fits the filters, the list shows "Nothing matches these filters" with "Clear filters". A project with no open tasks shows "No open tasks". An unscheduled task shows any change the AI proposed for it on its card, with Accept and Skip, and Undo once accepted ([proposed actions](../ai/proposed-actions.md)).
+The list has no "Done today" section. When the workspace has no task at all, Lists shows "No tasks yet", and "New task" stays in the header. When it has tasks but none fits the filters, the list shows "Nothing matches these filters" with "Clear filters". A project with no open tasks shows "No open tasks". An unscheduled task shows any change the AI proposed for it on its card, with Accept and Skip, and Undo once accepted ([proposed actions](../ai/proposed-actions.md)).
 
 ### Ending at once
 

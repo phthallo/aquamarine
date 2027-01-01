@@ -4,6 +4,7 @@ import type { AiAction, Autoplan, AutoplanPlacement, AutoplanUnplaced } from "..
 import type { Verb } from "../ai_session";
 import { ChangeSet } from "~/ui/change-set";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { fmtDay, fmtTime, fmtWeekday } from "../format";
 import { attempt, notice, undoNote } from "../notify";
@@ -109,7 +110,7 @@ export async function resetDaySheet(store: Store) {
       const n = current.placements.length;
       return n
         ? <ChangeSet label={`Move ${plural(n, "overdue task")}`} actions={rows} item={item} decide={decide} busy={busy()} inDialog />
-        : <p class="muted">No task fits the free time.</p>;
+        : <EmptyState size="line" title="No task fits the free time." />;
     };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>

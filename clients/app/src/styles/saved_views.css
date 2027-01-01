@@ -4,7 +4,6 @@
 .gview-scroll { overflow-x: auto; min-width: 0; }
 /* In a pane the actions sit in the widget's head, outside the page header's spacing. */
 .gview-actions { display: flex; align-items: center; gap: 6px; }
-.gview-none { color: var(--ink-3); font-size: var(--text-sm); text-align: center; padding: calc(var(--space) * 3) 0; }
 
 .gview .late { color: var(--ink); font-weight: 600; }
 
