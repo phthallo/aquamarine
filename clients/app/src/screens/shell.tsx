@@ -1462,7 +1462,7 @@ export function Shell(props: { store: Store }) {
       <Show when={!narrow()}>
         <footer class="status">
           <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
-            <Show when={store().offline} fallback={<RefreshCw size={12} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={12} aria-hidden="true" /></Show>
+            <Show when={store().offline} fallback={<RefreshCw size={16} class={store().syncing ? "spin" : ""} aria-hidden="true" />}><CloudOff size={16} aria-hidden="true" /></Show>
             <Show when={syncReason()} fallback={syncLabel()}><span class="reason">Sync failed: {syncReason()}</span></Show>
           </button>
           <Show when={updateAvailable()}>

@@ -52,7 +52,7 @@
 .failure-log summary { cursor: pointer; }
 .failure-log pre { margin: 4px 0 8px; white-space: pre-wrap; color: var(--ink-3); }
 .settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
-.settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 20px; align-items: center; gap: 6px; min-height: 32px; }
+.settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 24px; align-items: center; gap: 6px; min-height: 32px; }
 .settings .token-scheme { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .settings .token-field .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--ink-2); }
 .settings .token-field input[type="color"] { grid-column: 2; width: 28px; height: 24px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: none; cursor: pointer; }
@@ -64,8 +64,7 @@
 .theme-swatch::before { content: ""; width: 8px; border-radius: 3px; background: var(--sw-module); }
 .theme-swatch i { width: 10px; height: 12px; border-radius: 3px; background: var(--sw-key); }
 .theme-swatch i + i { background: var(--sw-accent); }
-.settings .token-field .clear { grid-column: 4; width: 20px; height: 20px; border: 0; background: none; border-radius: var(--radius-sm); color: var(--ink-3); cursor: pointer; padding: 0; line-height: 1; }
-@media (hover: hover) and (pointer: fine) { .settings .token-field button.clear:hover { background: var(--state-hover); color: var(--ink); } }
+.settings .token-field .clear { grid-column: 4; }
 .settings .theme-sample { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
 .settings .theme-sample .preview-page { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; padding: 14px; background: var(--bg); color: var(--ink); }
 .settings .theme-sample .preview-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 12px; background: var(--surface); border-radius: var(--radius-lg); font-size: var(--text-base); }
