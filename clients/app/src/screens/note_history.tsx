@@ -176,6 +176,8 @@ export function openNoteHistory(store: Store, pageId: string) {
               throw e instanceof ApiError && e.status === 404 ? new Refused("This note was deleted.") : e;
             });
           }
+          // Not `Refused`: it can be undone once the device has the key.
+          if (now.locked || now.body == null) throw new ApiError(403, NO_PAGE_KEY);
           if (now.title !== saved.title || now.body !== saved.body) throw verb === "undo" ? refusal() : new EditedSince(verb);
           await (verb === "redo" ? put() : store.updatePage(pageId, next));
           saved = next;
