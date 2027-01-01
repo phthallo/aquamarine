@@ -11,6 +11,7 @@
 :is(.channel-card > .needs-actions, .card-actions) { display: flex; flex-wrap: wrap; gap: 8px; }
 /* The words of a quiet button line up with the text above. */
 .card-actions > [data-variant="ghost"]:first-child, .channel-card > .needs-actions > .ai-to-rows { margin-inline-start: calc(-1px - var(--btn-pad-sm)); }
+.channel-log > .channel-card { margin-inline: 12px; }
 .card-rows { list-style: none; margin: 0; padding: 0; }
 .card-row { display: flex; gap: 12px; padding-block: 12px; }
 .card-row:first-child { padding-top: 0; }
