@@ -379,8 +379,6 @@ button.sg-chip { cursor: pointer; }
 /* 720px of page plus room for the outline either side, measured on the pane. */
 [data-tile]:not([data-tile-wide]) .doc .page-outline { display: none; }
 .doc .empty-body { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: var(--ink-3); font-size: var(--note-text); cursor: text; }
-.doc .toolbar .writing-toggle { border: 0; background: none; padding: 4px 6px; color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; align-items: center; }
-@media (hover: hover) and (pointer: fine) { .doc .toolbar .writing-toggle:hover { background: var(--state-hover); color: var(--ink); } }
 .editor-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
 .editor-failed p { margin: 0; color: var(--ink-2); }
 .editor-failed-body { flex-basis: 100%; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--ink); }

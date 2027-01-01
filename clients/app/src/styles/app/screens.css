@@ -125,7 +125,6 @@
 @media (hover: hover) and (pointer: fine) {
   .doc .toolbar .add-property:not([aria-expanded="true"]) { visibility: hidden; }
 }
-.doc .toolbar .mode button { padding: 4px 8px; font-size: var(--text-xs); display: inline-flex; align-items: center; }
 .doc .rich li.todo { display: flex; gap: 8px; align-items: baseline; list-style: none; margin-left: -22px; }
 .doc .rich li.todo > div { flex: 1; min-width: 0; }
 @keyframes pulse-fade { from { background: color-mix(in srgb, var(--select-tint) 32%, transparent); } to { background: transparent; } }
@@ -197,9 +196,6 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 button.page-row { width: calc(100% + 16px); font: inherit; text-align: left; cursor: pointer; }
 .page-row.archived .title { color: var(--ink-3); }
 .doc .toolbar .page-actions { display: inline-flex; gap: 2px; }
-.doc .toolbar .page-actions button { border: 0; background: none; padding: 4px 6px; font-size: var(--text-xs); color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; align-items: center; }
-@media (hover: hover) and (pointer: fine) { .doc .toolbar .page-actions button:hover { background: var(--state-hover); color: var(--ink); } }
-.doc .toolbar .page-actions button[aria-pressed="true"] { color: var(--warn); }
 
 /* Writing mode: the note's pane covers the window; chrome, toolbar,
    properties and the ask pill are hidden. */

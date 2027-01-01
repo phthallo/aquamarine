@@ -14,14 +14,18 @@ type SegmentedProps<T extends string> = {
   value: T | undefined
   onChange: (value: T) => void
   disabled?: boolean
+  // For a toolbar: round icon buttons of its size. Each option needs a name.
+  icons?: boolean | undefined
   class?: string
 }
 
 const Segmented = <T extends string>(props: SegmentedProps<T>) => (
-  <div id={props.id} class={cn("segment", props.class)} role="group" aria-label={props.label} aria-labelledby={props.labelledBy} title={props.title}>
+  <div id={props.id} class={cn(props.icons ? "icon-group" : "segment", props.class)} role="group" aria-label={props.label} aria-labelledby={props.labelledBy} title={props.title}>
     <For each={props.options}>{([value, content, name, tooltip]) => (
       <button
         type="button"
+        class={props.icons ? "icon-btn" : undefined}
+        data-size={props.icons ? "sm" : undefined}
         aria-pressed={props.value === value}
         aria-label={name}
         title={tooltip ?? name}
