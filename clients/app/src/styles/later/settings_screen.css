@@ -155,7 +155,7 @@
 .history-row { display: flex; align-items: center; gap: 8px; }
 :is(.history-row, .ai-history .ai-history-thread) + .history-row { border-top: 1px solid var(--line); }
 .history-open { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.history-open:hover .history-prompt { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) { .history-open:hover .history-prompt { text-decoration: underline; } }
 .history-open .history-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-open .hint { font-size: var(--text-sm); color: var(--ink-3); }
 .history-failed { font-size: var(--text-sm); color: var(--danger); }
