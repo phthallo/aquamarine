@@ -16,7 +16,7 @@ Goals has no `read:notes`, so it can write a review note but never reads one bac
 
 ## The simple case
 
-The person opens Goals and presses "New goal". They save "Finish the thesis" with Project "Thesis", 5 hours a week and Due 13 Mar. On Wednesday 10 Mar the list shows "Finish the thesis" with "1 of 2 tasks, 2h of 5h this week" and, on the next line, "Due in 3 days". The goal's page shows the open tasks, and beside them "1 of 2 tasks" with a bar and "Due in 3 days", and "2h of 5h this week" over a bar chart of the last 8 weeks. In Time, "This week" shows 2h 45m in total, 55m a day on average, and each project and tag with its hours.
+The person opens Goals and presses "New goal". They save "Finish the thesis" with Project "Thesis", 5 hours a week and Due 13 Mar. On Wednesday 10 Mar the list shows "Finish the thesis" with "1 of 2 tasks" and "2h of 5h this week" and, on the next line, "due Sat 13". The goal's page shows the open tasks, and beside them "Tasks" with a bar and "1 of 2", "due Sat 13", and "2h of 5h this week" over a bar chart of the last 8 weeks. In Time, "This week" shows 2h 45m in total, 55m a day on average, and each project and tag with its hours.
 
 ## The interaction, event by event
 
@@ -65,7 +65,7 @@ Active goals come first in their position, then by title, then "Weekly review", 
 
 - "<done> of <all> tasks", when the goal has tasks;
 - "<time> of <target> this week" when the goal has hours, a project or a tag, and the report is available, or "<time> this week" with no hours but a project or tag and some time this week. A goal with neither project nor tag shows no time;
-- the due date, for a goal that isn't finished: "Due in 3 days", "Due today", "2 days overdue", or "Due 14 Mar" from 14 days out.
+- the due date, for a goal that isn't finished: worded as a task's due date, "due today" or "due Sat 13", and "due Thu 13 May" from 7 days out. The review note has the plain date, "due 13 Mar".
 
 A finished goal's line starts with "Done" or "Dropped", followed by its other parts. A row with no parts reads "Nothing to count yet". With no goals the page reads "No goals yet" with "New goal". When every goal is finished it reads "Every goal is finished".
 
@@ -84,7 +84,7 @@ Left:
 
 Right:
 
-- **Progress:** "3 of 7 tasks" with a bar, and the due date as the list words it. A finished goal's reads "Due 13 Mar".
+- **Progress:** "Tasks" with a bar and "3 of 7", and the due date as the list words it, also for a finished goal.
 - **Time:** "1h of 3h this week", or "1h this week" with no hours, over a bar chart of the last 8 weeks, the current week to date. It is left out when no time was logged in them and the goal has no hours, and when any of the 8 weekly reports can't be fetched.
 - **Goal keeper:** its switch, below.
 - Why it matters, and the project's link, or with no project the tag.

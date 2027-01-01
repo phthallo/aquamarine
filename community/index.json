@@ -114,9 +114,9 @@
     "name": "Goals",
     "description": "A Goals tab: goals tied to a project or tag, with progress from their tasks, hours this week against a target, where your time went by project and tag, and a weekly review note.",
     "author": "Aquamarine",
-    "version": "0.1.10",
+    "version": "0.1.11",
     "url": "goals/",
-    "sha256": "3e8e24b76f248fc73d940d87512322553d56fff895879f6c0a1290583e56ed12"
+    "sha256": "a90345ce7349ad39eeb3de5e922c0a54d64be08614e67a9419cf6a7f5e5d8fe5"
   },
   {
     "id": "meetings",

@@ -112,16 +112,11 @@ function minutesOf(g, report) {
   return 0;
 }
 
-function dueText(due, now) {
-  const left = daysBetween(now, due);
-  if (left < 0) return `${-left} ${left === -1 ? "day" : "days"} overdue`;
-  if (left === 0) return "Due today";
-  if (left < 14) return `Due in ${left} ${left === 1 ? "day" : "days"}`;
-  return `Due ${shortDay(due)}`;
-}
+// "due Tue 5", as a task's due date reads.
+const dueText = (due) => html`due ${aquamarine.ui.date(due, { weekday: true })}`;
 
-// "4 of 9 tasks", "2h of 5h this week", "Due in 3 days"
-function progress(g, tasks, report, now) {
+// "4 of 9 tasks", "2h of 5h this week"
+function progress(g, tasks, report) {
   const mine = tasksOf(g, tasks);
   const parts = [];
   if (mine.length) parts.push(`${mine.filter((t) => t.status === "done").length} of ${mine.length} tasks`);
@@ -131,22 +126,26 @@ function progress(g, tasks, report, now) {
     const m = minutesOf(g, report);
     if (m) parts.push(`${hours(m)} this week`);
   }
-  if (g.data.due_on && !g.data.status) parts.push(dueText(g.data.due_on, now));
   return parts;
 }
 
-// Two facts at most in a line.
-const factLines = (facts) => facts.flatMap((_, i) => (i % 2 ? [] : [html`<span class="muted">${facts.slice(i, i + 2).join(", ")}</span>`]));
+// Two facts at most in a line, set apart by space as the app's are.
+const factLines = (facts) => facts.flatMap((_, i) => (i % 2 ? [] : [html`<span class="ext-facts">${facts.slice(i, i + 2).map((f, n) => html`${n ? " " : ""}<span>${f}</span>`)}</span>`]));
+
+// What a goal's row says under its title.
+function goalFacts(g, tasks, report) {
+  const { status, due_on } = g.data;
+  const facts = [status === "done" ? "Done" : status === "dropped" ? "Dropped" : "", ...progress(g, tasks, report), !status && due_on ? dueText(due_on) : ""].filter(Boolean);
+  return factLines(facts.length ? facts : ["Nothing to count yet"]);
+}
 
 // The report needs the server; offline, goals show their tasks alone.
 const thisWeek = (now) => aquamarine.reports.time({ from: weekStart(now), to: now }).catch(() => null);
 
 // Goals view ---------------------------------------------------------------
 
-function goalRow(g, tasks, report, now) {
-  const status = g.data.status === "done" ? "Done" : g.data.status === "dropped" ? "Dropped" : "";
-  const facts = [status, ...progress(g, tasks, report, now)].filter(Boolean);
-  return html`<li data-record="${GOALS}/${g.id}"><button type="button" class="ext-item" data-go="${g.id}"><span class="ext-item-text"><strong>${g.data.title}</strong>${factLines(facts.length ? facts : ["Nothing to count yet"])}</span></button></li>`;
+function goalRow(g, tasks, report) {
+  return html`<li data-record="${GOALS}/${g.id}"><button type="button" class="ext-item" data-go="${g.id}"><span class="ext-item-text"><strong>${g.data.title}</strong>${goalFacts(g, tasks, report)}</span></button></li>`;
 }
 
 async function goalsPage() {
@@ -156,7 +155,7 @@ async function goalsPage() {
   if (!goals.length) return html`<header><h1>Goals</h1><div class="actions">${actions}</div></header>${aquamarine.ui.empty("No goals yet")}`;
   const active = goals.filter((g) => !g.data.status).sort(byPosition);
   const finished = goals.filter((g) => g.data.status).sort(byPosition);
-  const rows = (list) => html`<ul class="ext-rows">${list.map((g) => goalRow(g, tasks, report, now))}</ul>`;
+  const rows = (list) => html`<ul class="ext-rows">${list.map((g) => goalRow(g, tasks, report))}</ul>`;
   const week = weekStart(now);
   const review = reviews.find((r) => r.data.week === week);
   const last = reviews.filter((r) => r.data.week !== week).sort((a, b) => b.data.week.localeCompare(a.data.week))[0];
@@ -181,16 +180,16 @@ async function goalPage(g) {
   const open = mine.filter((t) => t.status !== "done");
   const status = g.data.status;
   const { ui } = aquamarine;
-  const due = g.data.due_on ? (status ? `Due ${shortDay(g.data.due_on)}` : dueText(g.data.due_on, now)) : "";
+  const due = g.data.due_on ? dueText(g.data.due_on) : "";
   const spent = weeks ? weeks.map((w) => minutesOf(g, w)) : [];
   const spentNow = hours(spent.at(-1) ?? 0);
   // An older app draws no parts: it gets the page without the Goal keeper,
   // and its tasks as links.
   const keeper = ui.part && counted && !status;
   const where = g.data.project ? ui.recordLink(g.data.project) : g.data.tag ? ui.tag(g.data.tag) : "";
-  const facts = (left, right) => html`<div class="goal-facts">${left}${right ? html`<span>${right}</span>` : ""}</div>`;
+  const facts = (left, right) => html`<div class="goal-facts">${left}${left && right ? " " : ""}${right ? html`<span>${right}</span>` : ""}</div>`;
   const side = [
-    mine.length || due ? html`<div class="goal-progress">${facts(mine.length ? html`<strong>${done} of ${mine.length} tasks</strong>` : "", due)}${mine.length ? html`<progress value="${done}" max="${mine.length}" aria-label="Tasks done"></progress>` : ""}</div>` : "",
+    mine.length || due ? html`<div>${mine.length ? ui.progress(done, mine.length, { label: "Tasks", text: `${done} of ${mine.length}` }) : ""}${due ? facts("", due) : ""}</div>` : "",
     g.data.hours && spent.length || spent.some(Boolean) ? html`<section class="goal-time">${facts(html`<h2 class="ext-subhead">Time</h2>`, g.data.hours ? `${spentNow} of ${hours(g.data.hours * 60)} this week` : `${spentNow} this week`)}${ui.chart({ type: "bar", data: spent.map((value, i) => ({ label: shortDay(starts[i]), value })), format: hours })}</section>` : "",
     keeper ? ui.part("goal-keeper", g.id) : "",
     g.data.why || where ? html`<div class="goal-why">${g.data.why ? html`<p>${g.data.why}</p>` : ""}${where}</div>` : ""
@@ -253,7 +252,7 @@ async function reviewText(now) {
   for (const g of goals.filter((x) => !x.data.status).sort(byPosition)) {
     const mine = tasksOf(g, tasks);
     lines.push(`## ${g.data.title}`, "");
-    const line = progress(g, tasks, report, now).join(", ");
+    const line = [...progress(g, tasks, report), g.data.due_on ? `due ${shortDay(g.data.due_on)}` : ""].filter(Boolean).join(", ");
     if (line) lines.push(line, "");
     const done = mine.filter(doneThisWeek);
     for (const t of done) lines.push(`- [x] ${t.title}`);
@@ -392,43 +391,38 @@ async function goalsWidget() {
   const now = today();
   const [goals, tasks, report] = await Promise.all([listAll(GOALS), aquamarine.tasks.list(), thisWeek(now)]);
   const active = goals.filter((g) => !g.data.status).sort(byPosition).slice(0, 6);
-  if (!active.length) return html`<p class="muted">No goals yet</p>`;
-  return html`<ul class="ext-rows">${active.map((g) => html`<li><span class="ext-item-text"><strong>${g.data.title}</strong>${factLines(progress(g, tasks, report, now).length ? progress(g, tasks, report, now) : ["Nothing to count yet"])}</span></li>`)}</ul>`;
+  if (!active.length) return aquamarine.ui.empty("No goals yet");
+  return html`<ul class="ext-rows">${active.map((g) => html`<li><span class="ext-item-text"><strong>${g.data.title}</strong>${goalFacts(g, tasks, report)}</span></li>`)}</ul>`;
 }
 
 async function timeWidget() {
   await loadDateFormat();
   const now = today();
   const report = await thisWeek(now);
-  if (!report) return html`<p class="muted">Time needs a connection to your server</p>`;
-  if (!report.minutes) return html`<p class="muted">No time logged this week</p>`;
+  if (!report) return aquamarine.ui.empty("Time needs a connection to your server");
+  if (!report.minutes) return aquamarine.ui.empty("No time logged this week");
   const top = report.by_project.slice(0, 3);
   return html`<p class="goal-total"><strong>${hours(report.minutes)}</strong> <span class="muted">this week</span></p>` +
     aquamarine.ui.chart({ type: "spark", data: points(report.by_day), label: "This week by day", format: hours }) +
     minutesRows(top, (p) => p.name, projectMarks);
 }
 
+// The kit of app 0.1.12 and older lays out a record's title row only outside
+// columns, so its rule is repeated here. Drop it once minAppVersion is past that.
 aquamarine.ui.style(`
-.goal-page { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 48px; }
+.goal-page { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 32px; }
 .goal-facts > h2 { margin: 0; }
-.goal-page h1 { font-size: var(--text-page-title); line-height: 1.25; }
 .goal-main { min-width: 0; }
 .goal-main:only-child { grid-column: 1 / -1; }
-.goal-main > .ext-record-head { position: static; display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-.goal-page .goal-main > .ext-back + .ext-record-head > .actions { position: static; flex: none; margin-inline-start: auto; }
+.goal-main > .ext-record-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .goal-tasks { margin-top: 24px; }
 .goal-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; min-width: 0; padding-top: 34px; overflow-wrap: anywhere; }
 .goal-facts { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: var(--text-sm); color: var(--ink-2); }
-.goal-facts > strong { font-size: var(--text-base); font-weight: 600; color: var(--ink); }
 .goal-facts > span { margin-inline-start: auto; }
 .goal-facts > span:only-child { margin-inline-start: 0; }
-.goal-progress > progress { display: block; appearance: none; width: 100%; height: 6px; margin-top: 8px; border: 0; border-radius: var(--radius-sm); overflow: hidden; background: var(--line); }
-.goal-progress > progress::-webkit-progress-bar { background: var(--line); }
-.goal-progress > progress::-webkit-progress-value { border-radius: 0; background: var(--ink-2); }
-.goal-progress > progress::-moz-progress-bar { border-radius: 0; background: var(--ink-2); }
 .goal-time > .ext-chart { margin: 4px 0 0; }
 .goal-time .ext-chart-svg .mark { fill: var(--line-strong); }
-.goal-why > p { margin: 0 0 10px; font-size: var(--text-base); color: var(--ink-2); white-space: pre-line; }
+.goal-why > p { margin: 0 0 12px; font-size: var(--text-base); color: var(--ink-2); white-space: pre-line; }
 @container ext-view (width < 720px) {
   .goal-page { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .goal-side { padding-top: 0; }
