@@ -16,7 +16,7 @@ import type { ExtensionHost } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { attempt, notice } from "../notify";
-import { causeOf, fixOf } from "../run_result";
+import { causeOf, fixOf, withoutPage } from "../run_result";
 import { acceptVerb, isOffer, isTalk, kindSummary, summaryText, TOOL_OFFER, type BulkVerb } from "../ai_session";
 import { hideUntilSent } from "../later_dismissed";
 import { noteTitle } from "../format";
@@ -1097,7 +1097,7 @@ function WorkflowStatus(props: { store: Store; nav: Nav; workflow: PausedWorkflo
     </Show>
     <Show when={why() && props.workflow.error}>{(error) => (
       <span class="needs-status-error" id={errorId}>
-        {causeOf(error())}
+        {fixOf(props.workflow) || props.capped ? withoutPage(causeOf(error())) : causeOf(error())}
         <Show when={fixOf(props.workflow)}>{(page) => <>{" "}<Button variant="link" size="sm" tone="quiet" onClick={() => props.nav.go(page().href.slice(2))}>{page().label}</Button></>}</Show>
       </span>
     )}</Show>
