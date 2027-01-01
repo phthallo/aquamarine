@@ -75,6 +75,7 @@ pub fn router() -> Router<AppState> {
 const GENERAL: &str = "general";
 const MAX_CHARS: usize = 8_000;
 const MAX_REQUEST_ID: usize = 100;
+const MAX_QUOTE: usize = 300;
 /// The messages one agent may post in a minute, in all its sessions.
 const PER_MINUTE: i64 = 30;
 /// The messages that agents may post in a thread with no member between them.
@@ -322,6 +323,8 @@ struct Message {
     settled: bool,
     #[sqlx(json(nullable))]
     subagent: Option<subagents::Subagent>,
+    /// The words of an agent's message that a member writes about.
+    quote: Option<Value>,
 }
 
 /// The messages that `rest` picks, which may bind from `$4` on. `answered` is
@@ -344,10 +347,16 @@ fn select(rest: &str) -> String {
          CASE WHEN sub.message_id IS NOT NULL THEN jsonb_build_object('waiter', sub.waiter_id, \
            'id', sub.agent_id, 'name', sub.name, 'user', sub.user_id, 'client', sub.client, \
            'session', sub.session, 'answers', sub.answers, 'ended', sub.answers IS NULL \
-           AND {}) END AS subagent \
+           AND {}) END AS subagent, \
+         CASE WHEN m.quote IS NOT NULL THEN jsonb_build_object('message', m.quote_of, \
+           'text', m.quote, 'name', CASE WHEN quoted.author_kind = 'agent' \
+             THEN quoted.author_name ELSE quoted.client END, \
+           'yours', (quoted.author_id, quoted.client, quoted.session) \
+             IS NOT DISTINCT FROM ($1, $2, $3)) END AS quote \
          FROM channel_messages m JOIN channels c ON c.id = m.channel_id \
          LEFT JOIN channel_questions asks ON asks.message_id = m.id \
          LEFT JOIN channel_questions answered ON answered.answer_id = m.id \
+         LEFT JOIN channel_messages quoted ON quoted.id = m.quote_of \
          LEFT JOIN channel_subagent_messages sub ON sub.message_id = m.id {rest}",
         subagents::ENDED_FIRST
     )
@@ -389,6 +398,9 @@ impl Message {
         }
         if let Some(subagent) = &self.subagent {
             message["subagent"] = subagent.json();
+        }
+        if let Some(quote) = &self.quote {
+            message["quote"] = quote.clone();
         }
         message
     }
@@ -437,6 +449,8 @@ pub(crate) struct Draft {
     pub(crate) request_id: Option<String>,
     /// The subagent that it is for, by its [`subagents::KEY`].
     subagent: Option<String>,
+    /// A message of the thread by an agent, and the words of it.
+    quote: Option<(Uuid, String)>,
     /// Its words aren't the writer's, so an "@Name" in them is only text.
     names_nobody: bool,
 }
@@ -472,6 +486,7 @@ impl Draft {
             task: id_in(task, "task")?,
             request_id,
             subagent: None,
+            quote: None,
             names_nobody: false,
         })
     }
@@ -588,6 +603,20 @@ pub(crate) async fn post(
     {
         return Err(refused("This channel's project has no such task."));
     }
+    if let Some((of, _)) = &draft.quote {
+        let there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM channel_messages WHERE channel_id = $1 AND id = $2 \
+             AND COALESCE(thread_id, id) = $3 AND author_kind <> 'member')",
+        )
+        .bind(channel.id)
+        .bind(of)
+        .bind(thread)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !there {
+            return Err(refused("This thread has no such message by an agent."));
+        }
+    }
     // Held until the message commits: a reader who sees a number has seen
     // every lower one.
     let number: i64 = sqlx::query_scalar(
@@ -613,8 +642,9 @@ pub(crate) async fn post(
     }
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO channel_messages (account_id, channel_id, number, author_kind, author_id, \
-         author_name, client, session, body, thread_id, task_id, request_id, created_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
+         author_name, client, session, body, thread_id, task_id, request_id, created_at, \
+         quote_of, quote) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
     )
     .bind(account)
     .bind(channel.id)
@@ -629,6 +659,8 @@ pub(crate) async fn post(
     .bind(task)
     .bind(&draft.request_id)
     .bind(now)
+    .bind(draft.quote.as_ref().map(|(of, _)| of))
+    .bind(draft.quote.as_ref().map(|(_, words)| words))
     .fetch_one(&mut *conn)
     .await?;
     let handles = if draft.names_nobody {
@@ -1888,7 +1920,8 @@ async fn people(
 }
 
 /// `POST /channels/:id/messages` with `text` and optionally `thread`, `task`,
-/// `subagent`, which it is for, and `request_id`: 201 with the message, or 200 with the one that the same
+/// `subagent`, which it is for, `quote` with the `text` of an agent's `message` in the
+/// thread, and `request_id`: 201 with the message, or 200 with the one that the same
 /// `request_id` made before.
 async fn write(
     ctx: ChannelsCtx,
@@ -1906,6 +1939,14 @@ async fn write(
     )?;
     let subagent = params.get("subagent").filter(|key| params::present(key));
     draft.subagent = subagent.map(params::to_s);
+    if let Some(quote) = params.get("quote").filter(|quote| quote.is_object()) {
+        let of = id_in(quote.get("message"), "message")?;
+        let words = questions::line(&params::to_s(&quote["text"]));
+        if words.chars().count() > MAX_QUOTE {
+            return Err(refused("A quote can have at most 300 characters."));
+        }
+        draft.quote = of.zip(Some(words).filter(|words| !words.is_empty()));
+    }
     let who = Who::member(&ctx);
     let mut tx = state.pool.begin().await?;
     lock(&mut tx, account, &who).await?;

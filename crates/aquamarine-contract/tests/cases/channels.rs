@@ -52,6 +52,7 @@ pub const CASES: &[Case] = &[
     ),
     case("channels/finished-work-has-its-own-records", own_records),
     case("channels/a-sheet-is-sent-as-it-was-seen", sheet_sent),
+    case("channels/a-quote-is-of-an-agent", quote_of_agent),
     case("channels/a-choice-and-a-call-at-once", choice_at_once),
     case(
         "channels/an-orchestrator-and-a-changed-task",
@@ -1680,6 +1681,44 @@ fn sheet_sent(env: &Env) -> Outcome {
         true => Ok(()),
         false => Err(format!("the plan reads {text}")),
     }
+}
+
+/// A member can quote only what an agent wrote in the thread, and only that agent's
+/// session reads the words as its own.
+fn quote_of_agent(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let post = |text: &str| json!({ "channel": "general", "text": text, "session": "a" });
+    let first = tool(
+        &ws,
+        &agent,
+        "channel_post",
+        post("The stall is $35. Labels are free."),
+    )?;
+    let other = tool(&ws, &agent, "channel_post", post("Something else"))?;
+    let path = "/channels/general/messages";
+    let write = |of: &Value, text: &str| {
+        ws.post(
+            path,
+            json!({ "text": "Is that per day?", "thread": first["id"],
+            "quote": { "message": of, "text": text } }),
+        )
+    };
+    write(&other["id"], "Something")?.status(422)?;
+    write(&first["id"], &"x".repeat(301))?.status(422)?;
+    let mine = write(&first["id"], "The stall\nis $35.")?;
+    mine.status(201)?;
+    mine.same("/text", json!("Is that per day?"))?;
+    write(mine.at("/id"), "per day")?.status(422)?;
+    for (session, yours) in [("a", true), ("b", false)] {
+        let read = json!({ "channel": "general", "thread": first["id"], "session": session });
+        let read = tool(&ws, &agent, "channel_read", read)?;
+        let quote = &read["messages"][1]["quote"];
+        if quote["text"] != json!("The stall is $35.") || quote["yours"] != json!(yours) {
+            return Err(format!("{session} read {}", excerpt(&read)));
+        }
+    }
+    Ok(())
 }
 
 /// Only the member whose agents they are has a plan's step and finished work in

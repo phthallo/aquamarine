@@ -174,7 +174,19 @@ pub fn frame(answer: &Value, again: &str) -> String {
             out.push_str(&quoted(words));
             continue;
         }
-        out.push_str(&format!("{head}, by {author}{picked}:\n"));
+        if let Some(words) = message["quote"]["text"].as_str() {
+            let quote = &message["quote"];
+            let whose = if quote["yours"] == true {
+                "your own earlier words".into()
+            } else {
+                format!("earlier words of {}", name(text(quote, "name")))
+            };
+            out.push_str(&format!("{head}, by {author}, about {whose}:\n"));
+            out.push_str(&quoted(words));
+            out.push_str("The message:\n");
+        } else {
+            out.push_str(&format!("{head}, by {author}{picked}:\n"));
+        }
         out.push_str(&quoted(text(message, "text")));
         if message["approved"] == false {
             out.push_str(
