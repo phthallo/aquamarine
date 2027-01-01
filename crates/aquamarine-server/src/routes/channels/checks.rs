@@ -30,6 +30,7 @@ use crate::auth::{self, Session};
 use crate::changes::{Changes, EXTENSION_RECORD};
 use crate::params::{self, Params};
 use crate::routes::activity;
+use crate::routes::ai::actions;
 use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, AppState, at_rest, time};
 
@@ -1027,7 +1028,7 @@ pub(in crate::routes) async fn waiting(
     .await?;
     let ids: Vec<Uuid> = found.iter().map(|one| one.brief.id).collect();
     let mut records = match key_of {
-        Some(key) => changed_in(conn, account, &ids, key).await?,
+        Some(key) => changed_in(conn, (account, viewer, zone), &ids, key).await?,
         None => HashMap::new(),
     };
     let checks: Vec<Check> = sqlx::query_as(&format!(
@@ -1062,28 +1063,43 @@ pub(in crate::routes) async fn waiting(
 /// the change log: what the app or the own agent that had the task wrote from its
 /// claim to its finish. Without the task itself. The log doesn't say which session
 /// of an app wrote, so what was written while it had another task too is left out.
+/// `actions` of one has its changes in the change list of the member `viewer`, the
+/// newest first, when all of them are there and only change that record: these are
+/// what its Undo takes back. A record that was made and then edited has none, as the
+/// change list deletes none that was edited since.
 async fn changed_in(
     conn: &mut PgConnection,
-    account: Uuid,
+    (account, viewer, zone): (Uuid, Uuid, Tz),
     briefs: &[Uuid],
     key: &at_rest::Key,
 ) -> Result<HashMap<Uuid, Vec<Value>>, ApiError> {
     let during = "c.account_id = $1 AND c.created_at BETWEEN w.created_at AND w.asked_at \
          AND c.record_type = ANY($3) AND c.record_id <> w.task_id";
-    let found: Vec<(Uuid, i64)> = sqlx::query_as(&format!(
+    let found: Vec<(Uuid, i64, Vec<Option<Uuid>>, bool)> = sqlx::query_as(&format!(
         "WITH w AS (SELECT k.brief_id, k.asked_at, d.*, u.identity_id FROM task_checks k \
              JOIN task_claims d ON d.id = k.claim_id JOIN users u ON u.id = d.holder_id \
              WHERE k.brief_id = ANY($2)), \
-           wrote AS (SELECT w.*, c.id AS change, c.record_id, c.created_at AS at \
+           wrote AS (SELECT w.*, c.id AS change, c.record_id, c.created_at AS at, c.run_id \
                FROM w JOIN changes c ON {during} AND c.call_id IS NOT NULL \
                  AND c.writer_identity_id = w.identity_id AND c.caller = w.client \
                WHERE w.client <> '' \
-             UNION ALL SELECT w.*, c.id, c.record_id, c.created_at \
+             UNION ALL SELECT w.*, c.id, c.record_id, c.created_at, c.run_id \
                FROM w JOIN changes c ON {during} \
                  JOIN ai_runs r ON r.id = c.run_id AND r.context ? 'channel' \
                  JOIN workflows f ON f.id = r.workflow_id AND f.agent_id = w.holder_id \
-               WHERE w.client = '') \
-         SELECT brief_id, max(change) FROM wrote WHERE NOT EXISTS (SELECT 1 FROM task_claims o \
+               WHERE w.client = ''), \
+           own AS MATERIALIZED (SELECT a.id, a.client, a.ai_run_id, a.applied_at, \
+               a.undo ->> 'id' AS of, (a.undo ->> 'kind') ~ '^(destroy_|archive_page$)' AS made FROM ai_actions a \
+             WHERE a.account_id = $1 AND a.user_id = $4 AND a.moved_with IS NULL \
+               AND a.applied_at >= (SELECT min(w.created_at) FROM w) \
+               AND NOT EXISTS (SELECT 1 FROM ai_actions half WHERE half.moved_with = a.id)) \
+         SELECT brief_id, max(change), array_agg(act.id ORDER BY change DESC), \
+           COALESCE(bool_or(act.made), false) FROM wrote \
+         LEFT JOIN LATERAL (SELECT a.id, a.made FROM own a WHERE a.of = wrote.record_id::text \
+           AND a.applied_at >= wrote.at AND a.applied_at < wrote.at + interval '5 seconds' \
+           AND (a.client = wrote.client OR (wrote.client = '' AND a.ai_run_id = wrote.run_id)) \
+           ORDER BY a.applied_at LIMIT 1) act ON true \
+         WHERE NOT EXISTS (SELECT 1 FROM task_claims o \
            WHERE o.holder_id = wrote.holder_id AND o.client = wrote.client AND o.id <> wrote.id \
            AND o.created_at <= wrote.at AND COALESCE(o.ended_at, o.expires_at) >= wrote.at) \
          GROUP BY brief_id, record_id ORDER BY max(change) DESC"
@@ -1091,15 +1107,37 @@ async fn changed_in(
     .bind(account)
     .bind(briefs)
     .bind(OPENED)
+    .bind(viewer)
     .fetch_all(&mut *conn)
     .await?;
-    let ids: Vec<i64> = found.iter().map(|(_, change)| *change).collect();
+    let ids: Vec<i64> = found.iter().map(|(_, change, ..)| *change).collect();
+    let all: Vec<Uuid> = found
+        .iter()
+        .flat_map(|(_, _, own, _)| own)
+        .flatten()
+        .copied()
+        .collect();
+    let all = actions::json_of(conn, viewer, &all, zone).await?;
+    let action = |id: &Uuid| all.iter().find(|a| a["id"] == json!(id));
     let mut records = activity::records(conn, account, key, &ids).await?;
     let mut changed: HashMap<Uuid, Vec<Value>> = HashMap::new();
-    for (brief, change) in found {
+    for (brief, change, mut own, made) in found {
         let of = changed.entry(brief).or_default();
-        if of.len() < RECORDS {
-            of.extend(records.remove(&change));
+        if of.len() < RECORDS
+            && let Some(mut record) = records.remove(&change)
+        {
+            own.dedup();
+            let own: Option<Vec<&Value>> = own.iter().map(|id| action(id.as_ref()?)).collect();
+            if let Some(own) = own.filter(|own| own.len() == 1 || !made) {
+                // Not the words of the change, which Undo doesn't need.
+                let slim = |a: &&Value| {
+                    json!({ "id": a["id"], "tool": a["tool"], "status": a["status"],
+                        "undoable": a["undoable"], "remote": a["remote"],
+                        "arguments": { "id": a["arguments"]["id"] } })
+                };
+                record["actions"] = own.iter().map(slim).collect();
+            }
+            of.push(record);
         }
     }
     Ok(changed)

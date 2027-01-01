@@ -1508,9 +1508,22 @@ fn own_records(env: &Env) -> Outcome {
     let gloves = make(&led.doer, "Buy gloves")?;
     let gone = make(&led.doer, "Gone")?;
     make(&led.lead, "Another agent's")?;
-    ws.create("/tasks", json!({ "title": "The member's" }))?;
+    let theirs = ws.create("/tasks", json!({ "title": "The member's" }))?;
     ws.delete(&format!("/tasks/{}", gone.as_str().ok_or("no task")?))?
         .ok()?;
+    let twine = make(&led.doer, "Twine")?;
+    for (id, title) in [
+        (twine.clone(), "Buy twine"),
+        (json!(theirs), "Changed"),
+        (json!(theirs), "Twice"),
+    ] {
+        tool(
+            &ws,
+            &led.doer,
+            "tasks_update",
+            json!({ "id": id, "title": title }),
+        )?;
+    }
     let finish = json!({ "action": "finish", "claim": claim, "session": "a" });
     tool(&ws, &led.doer, "tasks_claim", finish)?;
     make(&led.doer, "After")?;
@@ -1523,12 +1536,27 @@ fn own_records(env: &Env) -> Outcome {
         .flatten()
         .map(|r| &r["record_id"])
         .collect();
-    if ids != [&gloves] {
+    if ids != [&json!(theirs), &twine, &gloves] {
         return Err(format!("the work has {}", excerpt(records)));
     }
     ws.get("/needs")?
-        .same("/items/0/checks/0/records/0/title", json!("Buy gloves"))
-        .map(|_| ())
+        .same("/items/0/checks/0/records/2/title", json!("Buy gloves"))?;
+    // Each Undo takes back all that the agent did to its record, or isn't offered.
+    work.same("/0/records/1/actions", Value::Null)?;
+    let undo = |n: usize| -> Result<Resp, String> {
+        let list = work.at(&format!("/0/records/{n}/actions")).as_array();
+        let ids: Vec<&Value> = list.into_iter().flatten().map(|a| &a["id"]).collect();
+        ws.post(
+            "/ai/actions/batch",
+            json!({ "ids": ids, "decision": "undo", "together": true }),
+        )
+    };
+    undo(0)?.same("/results/1/status", json!(200))?;
+    ws.get(&format!("/tasks/{theirs}"))?
+        .same("/title", json!("The member's"))?;
+    undo(2)?.same("/results/0/status", json!(200))?;
+    let gloves = gloves.as_str().ok_or("no task")?;
+    ws.get(&format!("/tasks/{gloves}"))?.status(404)
 }
 
 /// A sheet that an agent changed isn't answered by what the member saw before, and

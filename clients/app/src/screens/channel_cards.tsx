@@ -6,7 +6,7 @@ import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { MAX_CHARS, type Channels, type Question } from "../channels";
 import { clean, deckOf, planItem, type Done, type Item, type Kind, type NotSent } from "../channel_sets";
-import { workCount } from "../needs";
+import { refreshNeeds, workCount } from "../needs";
 import { agentNames, workBy } from "../needs_rows";
 import { attempt } from "../notify";
 import { createPlace, LAST, PAST, questionKey } from "../one_place";
@@ -207,7 +207,7 @@ function CardRow(props: {
         </>}>{(work) => <>
           <p class="card-main" id={id} hidden={!props.many}>{title()}</p>
           <Show when={work().said}><Said text={work().said} /></Show>
-          <Show when={props.nav && work().records?.length}><Changed store={props.store} nav={props.nav!} records={work().records!} /></Show>
+          <Show when={props.nav && work().records?.length}><Changed store={props.store} nav={props.nav!} records={work().records!} off={props.off} undone={() => { void props.channels.touched(props.item.channel); void refreshNeeds(props.store); }} /></Show>
           <p class="card-check"><Show when={props.many && work().why !== "stopped"}><span>{props.item.agent} finished</span></Show><span>{checkLine(props.item)}</span><Show when={work().by_member}><span>Waits for your check</span></Show></p>
           <Show when={work().wrong}><p><Show when={work().why === "failed"}><b>Still wrong</b></Show>{work().wrong}</p></Show>
           <Show when={work().recommend}><p><b>{work().checker} recommends</b>{work().recommend}</p></Show>
