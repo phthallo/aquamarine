@@ -20,6 +20,9 @@ export interface ReceiptItem {
   sealed?: boolean;
   extension_id?: string;
   collection?: string | null;
+  // On a record of finished work: the changes that its Undo takes back, without
+  // their words. None where it has no Undo.
+  actions?: AiAction[];
 }
 
 export interface Receipt {
