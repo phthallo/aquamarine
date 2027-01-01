@@ -1,10 +1,13 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
+import { Maximize2 } from "lucide-solid";
 import type { Store } from "../../store";
 import type { AiAction, AiConversation, AiRun } from "../../types";
-import { attempt, noticePartly } from "../../notify";
+import { attempt, notice, noticePartly } from "../../notify";
+import { useStore } from "../../solid";
 import { fmtDate, fmtTime, isoDate, workspaceDate, workspaceToday } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
+import type { Nav } from "../shell";
 import { LoadState, MoreMenu, PAGE_SIZE, useLoad, usePaging } from "./row";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { Facts } from "~/ui/facts";
@@ -16,7 +19,8 @@ const SEARCH_FROM = 10;
 
 // The user's past AI conversations, newest first; one opens to show every
 // message and what became of its changes. `run`: the run to open on.
-export function AiHistory(props: { store: Store; run?: string | undefined }) {
+export function AiHistory(props: { store: Store; run?: string | undefined; nav?: Nav | undefined }) {
+  const store = useStore(props.store);
   const api = () => props.store.api;
   const { value: loaded, setValue: setList, error, load } = useLoad(() => api().aiConversations());
   const list = () => loaded() ?? [];
@@ -64,6 +68,15 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
   async function toggle(c: AiConversation) {
     if (open() === c.id) return setOpen(null);
     if (await attempt(async () => setRuns(await api().aiConversation(c.id)))) setOpen(c.id);
+  }
+  async function openInChat(c: AiConversation) {
+    await attempt(async () => {
+      const thread = await props.store.ai.fromHistory(c.conversation_id);
+      if (thread === null) {
+        setList(list().filter((x) => x.id !== c.id));
+        notice({ text: "The conversation was deleted." });
+      } else if (thread) props.nav?.aiThread?.(thread);
+    });
   }
   async function remove(c: AiConversation) {
     if (!(await confirm("Delete this conversation?", { body: "Changes you accepted stay.", action: "Delete", danger: true }))) return;
@@ -123,7 +136,7 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
                 <Show when={facts(c).some(Boolean)}><span class="hint" data-asks={c.outcomes?.proposed ? "" : undefined}><Facts of={facts(c)} /></span></Show>
                 <Show when={c.failed}><span class="history-failed">Failed</span></Show>
               </button>
-              <MoreMenu label="Conversation actions" actions={[{ label: "Delete", run: () => remove(c) }]} />
+              <MoreMenu label="Conversation actions" actions={[store().aiEnabled && !!props.nav?.aiThread && !c.background && { label: "Open in AI chat", glyph: Maximize2, run: () => void openInChat(c) }, { label: "Delete", run: () => remove(c) }]} />
             </div>
             <Show when={open() === c.id}>
               <div class="ai-history-thread"><Show when={runs()[0]?.earlier}>{(n) => <button type="button" class="ai-earlier" onClick={() => void attempt(async () => setRuns(await withEarlier(runs())))}>{n()} earlier</button>}</Show><For each={runs()}>{(run) => <AiRunView run={run} store={props.store} onUndo={undo} />}</For></div>

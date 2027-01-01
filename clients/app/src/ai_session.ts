@@ -298,6 +298,29 @@ export class AiSession {
     return true;
   }
 
+  private picks = 0;
+  // The thread of a conversation picked in History, with its messages as the
+  // server has them now. Null when it was deleted, and undefined when another
+  // one was picked or another workspace opened meanwhile.
+  async fromHistory(conversation: string): Promise<string | null | undefined> {
+    const { generation } = this.store;
+    const pick = ++this.picks;
+    const loaded = await this.fetch(conversation);
+    if (this.store.stale(generation) || pick !== this.picks) return undefined;
+    if (!loaded) {
+      this.forget(conversation);
+      return null;
+    }
+    const held = this.holding(conversation);
+    if (!held) return this.add(loaded).id;
+    if (!held.busy) {
+      held.runs = loaded.runs;
+      held.earlier = loaded.earlier ?? 0;
+      this.follow(held);
+    }
+    return held.id;
+  }
+
   private holding(conversation: string | undefined) {
     return this.threads.find((t) => t.runs.some((r) => r.conversation_id === conversation));
   }
@@ -305,8 +328,10 @@ export class AiSession {
   // The thread of a saved conversation, not yet among `threads` when it had
   // to be fetched. Null when the conversation no longer exists.
   private async load(conversation: string, from: Partial<Thread> = {}): Promise<Thread | null> {
-    const held = this.holding(conversation);
-    if (held) return held;
+    return this.holding(conversation) ?? this.fetch(conversation, from);
+  }
+
+  private async fetch(conversation: string, from: Partial<Thread> = {}): Promise<Thread | null> {
     try {
       const runs = await this.messagesOf(conversation);
       return runs.length ? newThread({ runs, earlier: runs[0].earlier ?? 0, ...from }) : null;
@@ -348,12 +373,15 @@ export class AiSession {
     const held = this.holding(conversationOf(thread));
     if (held) return held;
     this.threads = [...this.threads, thread];
-    const last = thread.runs.at(-1);
-    if (last?.status === "running") {
-      thread.busy = true;
-      void this.poll(thread, last, this.store.generation);
-    }
+    this.follow(thread);
     return thread;
+  }
+
+  private follow(thread: Thread) {
+    const last = thread.runs.at(-1);
+    if (last?.status !== "running") return;
+    thread.busy = true;
+    void this.poll(thread, last, this.store.generation);
   }
 
   // The cards kept in this tab that are not open again yet, and the runs a

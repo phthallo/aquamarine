@@ -1029,7 +1029,7 @@ enqueues `Ai::RunJob`, which calls the model provider. Applying or undoing an
 action runs `Ai::Executor`, which writes records, so their callbacks run.
 `POST /ask` calls Anthropic through `NoteQuery`; only its refusals have cases.
 
-- [x] GET /api/v1/ai/runs
+- [x] GET /api/v1/ai/runs (Rust only: `background: true`, here and on `GET /ai/runs/:id` and its conversation, for a run that no message of the member started, such as a browser task)
 - [x] GET /api/v1/ai/runs/:id (Rust only: `step`, what a running run is doing now, left out when there is none)
 - [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`. Rust only: `context.sent_id`, a uuid that the device makes for a reply: when the member already has a run in the `conversation_id` with it, running or ended, that run is answered with 200 and none is made. A value that is no uuid is dropped, a retry has none, and no later message gets it; case `ai/a-reply-sent-twice-makes-one-run`. `context.thing` with `context.answers`: the id of the one thing of that run's sheet that the message is about; the run can only read and change that thing, its answer is in the sheet's `asked` as `{ run, text }` by the thing's id, and 422 when the thing is no longer there; case `sheets/asks-about-one-thing`. `after_sign_in`, with the run's `conversation_id`, asks the question of an ended run again whose `sign_in` block names a service that the member has signed in to since. 409 when that run changed or proposed something, already ran again, offered no sign-in, or its service is still signed out; 404 for a run that isn't the member's own; case `ai/sign-in-offered-in-an-answer`)
 - [x] DELETE /api/v1/ai/runs/:id
