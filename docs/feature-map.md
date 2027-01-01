@@ -50,7 +50,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go channels`, `go channels/general`, `go channels/<project id>`, with `/board` `/thread/<message or task id>` and `/subagent/<its id>`
 - **Behaviour:** [channels](behaviour/ai/channels.md).
 - **Agents and the orchestrator:** the button "Agents" in a channel's head. The default is in Settings > Workspace, group Agents.
-- **Connect an agent:** a channel's ⋯ menu, the button under "No messages yet", or the Agents panel while it has no agents.
+- **Connect an agent:** the palette, a channel's ⋯ menu, the button under "No messages yet", or the Agents panel while it has no agents.
 - **For agents:** the MCP tool `channel_wait` with `command: true`, then `aq wait` ([aq command line](behaviour/cli.md#waiting-for-an-agent)), and `aq hook` for the hooks of Claude Code and Codex.
 - **Proof:** contract cases `channels/*`; `node script/drive.mjs demo go channels screenshot /tmp/x.png`
 
