@@ -437,6 +437,7 @@ describe("Today's write box", () => {
     await vi.waitFor(() => expect(entry()?.querySelector(".uc-result-toggle")).not.toBeNull());
     await vi.waitFor(() => expect(entry().textContent).toMatch(/Oolong, I think[^]*Nice\./));
     fireEvent.click(labelled("Reply", entry())!);
+    await vi.waitFor(() => expect(strip()?.textContent).toContain("had tea with Sam."));
     type(box(), "and Assam");
     await vi.waitFor(() => expect(w.asked).toHaveLength(3));
     expect(w.asked[2]).toMatchObject({ prompt: "and Assam", conversation_id: "r1" });
