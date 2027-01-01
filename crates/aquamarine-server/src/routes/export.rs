@@ -384,6 +384,7 @@ async fn export_json_value(
         ("excluded_dates", Text),
         ("series_id", Id),
         ("original_date", Date),
+        ("done_start", At),
         ("extension_id", Text),
         ("record_id", Text),
     ];

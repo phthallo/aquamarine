@@ -914,7 +914,10 @@ async fn send_events(pool: &PgPool) -> Result<(), Failure> {
         .fetch_all(&mut *tx)
         .await?;
         for event in events {
-            if event.all_day || event.task_id.is_some_and(|t| reminded_tasks.contains(&t)) {
+            if event.all_day
+                || event.done
+                || event.task_id.is_some_and(|t| reminded_tasks.contains(&t))
+            {
                 continue;
             }
             for &user in leads.settings.keys() {

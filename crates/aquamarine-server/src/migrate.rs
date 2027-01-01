@@ -868,6 +868,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20270207010000",
         include_str!("../migrations/20270207010000_key_deleted_items_by_workspace.sql"),
     ),
+    (
+        "20270213000000",
+        include_str!("../migrations/20270213000000_add_done_start_to_calendar_events.sql"),
+    ),
 ];
 
 /// Any key for `pg_advisory_xact_lock`, so two processes starting together

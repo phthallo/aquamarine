@@ -3338,6 +3338,7 @@ struct BusyEvent {
     recurrence: Option<String>,
     excluded_dates: String,
     timezone: Option<String>,
+    done_start: Option<NaiveDateTime>,
 }
 
 impl Busy {
@@ -3380,7 +3381,7 @@ impl Busy {
         };
         let reach = span.reach();
         let events = sqlx::query(
-            "SELECT starts_at, ends_at, all_day, recurrence, excluded_dates, timezone \
+            "SELECT starts_at, ends_at, all_day, recurrence, excluded_dates, timezone, done_start \
              FROM calendar_events WHERE account_id = $1 \
              AND task_id IS NULL AND starts_at < $3 \
              AND (recurrence IS NOT NULL OR ends_at > $2)",
@@ -3399,6 +3400,7 @@ impl Busy {
                 recurrence: row.try_get("recurrence")?,
                 excluded_dates: row.try_get("excluded_dates")?,
                 timezone: row.try_get("timezone")?,
+                done_start: row.try_get("done_start")?,
             })
         })
         .collect::<Result<_, sqlx::Error>>()?;
@@ -3474,7 +3476,11 @@ pub(crate) fn open_day(
             recurrence::zone(timezone, home),
         );
         if !event.all_day {
-            busy.extend(on);
+            // A finished one leaves the rest of its time free.
+            busy.extend(
+                on.into_iter()
+                    .filter(|&(at, _)| !super::calendar::done(event.done_start, Some(at))),
+            );
         } else if on.iter().any(|&times| shown.holds(times, true, timezone)) {
             busy.push((day_start, day_end));
         }
