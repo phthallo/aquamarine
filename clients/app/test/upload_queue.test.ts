@@ -101,6 +101,41 @@ describe("files not uploaded yet", () => {
     second.stop();
   });
 
+  it("leave the entry they belong to when discarded after a restart, and not another one with the same link", async () => {
+    const { server, start, store } = await open();
+    store.stop();
+    const { fetch } = server;
+    let opens = false;
+    server.fetch = (url: RequestInfo | URL, init: RequestInit = {}) => !opens && new URL(String(url)).pathname.endsWith("/pages/p1")
+      ? Promise.resolve(new Response(JSON.stringify({ error: "The server had a problem." }), { status: 500 })) : fetch(url, init);
+    server.state.uploadsUnreachable = true;
+    const first = await start();
+    void first.captureChat.sendFiles([png("ridge.png")]);
+    await vi.waitFor(() => expect(first.captureChat.messages[0]?.failed).toBeTruthy());
+    await keptOnDevice(first, 1);
+    await vi.waitFor(() => expect(first.losesOnClose).toBe(false));
+    first.stop();
+
+    const second = await start();
+    const chat = second.captureChat;
+    await vi.waitFor(() => expect(second.attachments.uploads).toHaveLength(1));
+    await vi.waitFor(() => expect(chat.messages[0]?.failed).toBeTruthy());
+    opens = true;
+    await chat.send("Print ![[ridge.png]] today");
+    const quoting = () => chat.messages.find((m) => m.text.startsWith("Print"));
+    expect(quoting()?.written).toBeTruthy();
+    // The kept entry can come back after one is sent.
+    const live = (chat as unknown as { live: Map<string, { failed: string | null }> }).live;
+    const [[id, kept]] = live;
+    live.delete(id);
+    live.set(id, kept);
+    second.attachments.discard(second.attachments.uploads[0].id);
+    expect(chat.messages.map((m) => m.text)).toEqual(["Print ![[ridge.png]] today"]);
+    expect(quoting()?.written).toContain("![[ridge.png]]");
+    expect(second.pages.get("p1")?.body).toContain("Print ![[ridge.png]] today");
+    second.stop();
+  });
+
   it("find their note after a restart when the app closed before it was saved, or get a new one", async () => {
     const { server, start, store } = await open();
     // The list of notes has no texts, but what each one links.

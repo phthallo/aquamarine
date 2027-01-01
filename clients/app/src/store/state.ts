@@ -86,7 +86,7 @@ export abstract class StoreState extends EventTarget {
         if (body !== page.body) await this.updatePage(id, { body });
       })().catch(() => {});
     },
-    editMessage: (markdown, next) => this.captureChat.relinkFile(markdown, next),
+    editMessage: (upload, markdown, next) => this.captureChat.relinkFile(upload, markdown, next),
     findNotes: async (uploads) => {
       const lost = uploads.filter(({ page }) => page == null || (isLocal(page) && !this.pages.has(this.serverId(page))));
       if (!lost.length) return { later: [], gone: [] };
