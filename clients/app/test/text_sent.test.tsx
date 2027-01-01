@@ -561,8 +561,10 @@ describe("a conversation about encrypted text picked with the crosshair", () => 
     await vi.waitFor(() => expect(chat.textContent).toContain("Encrypted. The text isn't sent."));
     expect(chat.textContent).not.toContain("Selection:");
     down = false;
-    await vi.waitFor(() => expect(chat.textContent).toContain("Selection:"), { timeout: 8000 });
-    expect(chat.textContent).not.toContain("Encrypted.");
+    await vi.waitFor(() => {
+      expect(chat.textContent).toContain("Selection:");
+      expect(chat.textContent).not.toContain("Encrypted.");
+    }, { timeout: 8000 });
   });
 });
 
