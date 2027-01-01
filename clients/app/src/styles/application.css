@@ -556,9 +556,8 @@ details[open] > summary::before { content: "▾ "; }
 .link[data-tone="warn"] { color: var(--warn); }
 .icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: 50%; display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; transition: background-color var(--t-state) var(--ease-out); }
 .icon-btn:not(:disabled):active { background: var(--key-pressed); }
-@media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--state-hover); color: var(--ink); } }
+@media (hover: hover) and (pointer: fine) { .icon-btn:not(:disabled):hover { background: var(--state-hover); color: var(--ink); } }
 .icon-btn:disabled { opacity: 0.5; cursor: default; }
-.icon-btn:disabled:hover { background: none; color: var(--ink-2); }
 /* 24px is the smallest pointer target on desktop. */
 .icon-btn[data-size="sm"] { min-width: 24px; min-height: 24px; padding: 2px; }
 .icon-btn[data-size="touch"] { min-width: 44px; min-height: 44px; }
