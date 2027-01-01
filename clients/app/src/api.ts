@@ -1,7 +1,7 @@
 import type { AccessEdit, AgentAccess, Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, MediaPreview, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs, SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook } from "./types";
 import type { PageVersion, PageVersionText, RunAgain } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
-import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
+import type { Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AgentInstructionsPanel, AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, GoalKeeper, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
@@ -432,14 +432,11 @@ export class Api {
   onboarding() { return this.get<SetupState>("/onboarding"); }
   // `step` saves that step's answers; `at` records the step now shown. A
   // call with only `at` saves nothing else.
-  updateOnboarding(step: SetupStep | "sample" | null, body: SetupUpdate) {
+  updateOnboarding(step: SetupStep | "questions" | "sample" | null, body: SetupUpdate) {
     return this.patch<SetupState>("/onboarding", { ...(step ? { step } : {}), ...body });
   }
   onboardingFollowUp(body: { question: Question; answers: MemberAnswers; follow_ups: Partial<Record<Question, FollowUp>>; facts: Fact[] }) {
     return this.post<{ follow_up: string | null; facts: Fact[] }>("/onboarding/follow_up", body);
-  }
-  onboardingDraftTasks(body: { answers: MemberAnswers; follow_ups: Partial<Record<Question, FollowUp>>; facts: Fact[]; projects: string[] }) {
-    return this.post<{ tasks: DraftTask[] }>("/onboarding/draft_tasks", body);
   }
 
   // Workspace

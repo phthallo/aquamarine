@@ -1,4 +1,5 @@
 import type { OnboardingStep, OnboardingUpdate } from "../types";
+import type { SetupUpdate } from "../onboarding_plan";
 import { QUIET_PREFS, type Entry, type ViewChanges, withApprovals, withViews } from "./shared";
 import { StoreProjects } from "./projects";
 
@@ -95,14 +96,39 @@ export abstract class StorePreferences extends StoreProjects {
   // fetches with a refresh.
   onboarding() { return this.api.onboarding(); }
 
-  async onboardingStep(step: OnboardingStep | null, body: OnboardingUpdate) {
+  async onboardingStep(step: OnboardingStep | "questions" | null, body: OnboardingUpdate | SetupUpdate) {
     const state = await this.api.updateOnboarding(step, body);
     if (this.me) {
-      const setup_pending = !!this.me.account.setup_pending && !state.member?.done;
-      this.me = { ...this.me, account: { ...this.me.account, onboarded: state.done, setup_pending, preferences: { ...this.me.account.preferences, ...state.preferences } } };
+      const { account } = this.me;
+      const setup_pending = !!account.setup_pending && !state.member?.done;
+      const questions_pending = !!account.questions_pending && !!state.member?.owed;
+      this.me = { ...this.me, account: { ...account, onboarded: state.done, setup_pending, questions_pending, preferences: { ...this.me.account.preferences, ...state.preferences } } };
     }
     this.changed();
     if (state.done) await this.refresh();
     return state;
+  }
+
+  // After a model is connected here: opens the questions setup left for it,
+  // when the server says there are some, and closes them when the model went
+  // again.
+  async askQuestions() {
+    this.write("asking", this.me?.user.id);
+    const { account } = await this.api.me();
+    if (!account.questions_pending) this.endQuestions();
+    else if (this.me?.account.id === account.id) {
+      this.me = { ...this.me, account: { ...this.me.account, questions_pending: true } };
+      this.changed();
+    }
+  }
+  async finishQuestions(body: SetupUpdate) {
+    await this.onboardingStep("questions", body);
+    this.endQuestions();
+  }
+  // `later`: they could not load, so they are asked once the server answers.
+  endQuestions(later = false) {
+    if (!later) this.write("asking", null);
+    if (this.me) this.me = { ...this.me, account: { ...this.me.account, questions_pending: false } };
+    this.changed();
   }
 }

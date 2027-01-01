@@ -21,44 +21,39 @@
   .gate.with-picture .card { width: 100%; }
   .gate.with-picture > .gate-band { height: auto; padding: 0 calc(16px + var(--safe-right)) 8px calc(16px + var(--safe-left)); overflow: visible; }
   .gate.with-picture > .gate-band > .gate-art { display: none; }
-  .gate.with-picture .gate-actions { bottom: 0; }
+  .gate.with-picture .gate-actions { bottom: var(--kb-inset, 0px); }
   .gate.with-picture .gate-actions > .onb-back { flex: none; }
 }
 
-/* "AI model (optional)": two choices as cards. */
-/* Tints; the chosen one is a pressed cap with a 3:1 edge. */
-.onb-card { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 12px; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; }
-.onb-card.on { background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.onb-card:has(> .onb-card-pick) { display: flex; flex-direction: column; gap: 0; cursor: default; }
-.onb-card-pick { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 12px; cursor: pointer; }
-.onb-card input[type="radio"] { margin: 3px 0 0; accent-color: var(--ink); }
-.onb-card-title { font-size: var(--text-md); font-weight: 600; }
-.onb-card-text { grid-column: 2; color: var(--ink-2); font-size: var(--text-sm); }
-.onb-card-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; margin: 12px 0 0 30px; }
-.onb-card-fields > .muted { grid-column: 1 / -1; font-size: var(--text-xs); }
-@media (max-width: 520px) { .onb-card-fields { grid-template-columns: minmax(0, 1fr); margin-left: 0; } }
-
-/* The four questions, one per screen, and the drafted first tasks. */
+/* The questions after a model is connected, one per screen. */
 .onb-dots { display: flex; gap: 6px; list-style: none; margin: 0 0 20px; padding: 0; }
 .onb-dots li { width: 22px; height: 4px; border-radius: 2px; background: var(--surface-2); }
 .onb-dots li.on { background: var(--ink-3); }
 .onb-dots li[aria-current="step"] { background: var(--ink); }
 .onb-said { margin: 0 0 8px; padding-left: 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-/* Beside the band every step's heading sits at one height under the step
-   bar, with the dots and the echoed answer in the room kept above it, and
+/* Beside the band every step's heading sits at one height, under the step
+   bar or, with the dots and the echoed answer, in the room kept above it, and
    the step's actions sit at the foot of the column, so going from step to
    step moves neither. Phones keep the actions in their sticky bar. */
 @media (min-width: 768px) {
-  .gate.with-band .onboarding > .setup-steps + .onb-above { margin-top: 0; }
+  .gate.with-band .onboarding > .setup-steps + h1,
+  .gate.with-band .card > .onboarding > .onb-above:first-child:not(.setup-steps, .onboarding) { margin-top: 0; }
   .gate.with-band .onb-above { display: flex; flex-direction: column; justify-content: flex-end; height: 80px; }
   .gate.with-band .onboarding > .stack { flex: 1 0 auto; }
   .gate.with-band .onboarding > .stack > .gate-actions { margin-top: auto; padding-top: 24px; }
 }
 .onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; color: var(--ink); font: inherit; }
-.onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); }
-.onb-draft.added { border-color: transparent; background: var(--surface); }
-.onb-draft span { min-width: 0; overflow-wrap: anywhere; }
-.onb-draft small { display: block; color: var(--ink-3); font-size: var(--text-xs); }
+.onb-looks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.onb-look { display: block; min-width: 0; padding: 0; border: 0; border-radius: var(--radius-lg); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.onb-look:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+.onb-look-picture { display: block; height: 128px; padding: 6px 6px 6px 18px; border-radius: var(--radius-lg); background: var(--l-case); box-shadow: 0 0 0 1px var(--line-strong); }
+.onb-look[aria-pressed="true"] .onb-look-picture { box-shadow: 0 0 0 2px var(--ink); }
+.onb-look-picture > span { display: block; height: 100%; padding: 10px; border-radius: var(--radius); background: var(--l-bg); color: var(--l-ink); }
+.onb-look-picture b { display: block; font-size: var(--text-sm); line-height: 16px; font-weight: 600; }
+.onb-look-picture i { display: block; width: 80%; height: 4px; margin-top: 10px; border-radius: 2px; background: var(--l-line); }
+.onb-look-picture i + i { width: 55%; }
+.onb-look-picture i + i + i { width: 34px; height: 12px; border-radius: 4px; background: var(--l-accent); }
+.onb-look-name { display: flex; align-items: center; gap: 6px; min-height: 32px; margin-top: 4px; font-size: var(--text-base); }
 
 /* The edge keeps the picture apart from the band in dark mode and from the
    page on narrow windows, where the band's art is hidden. */

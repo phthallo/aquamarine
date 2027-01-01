@@ -434,7 +434,9 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
     try {
       const made = await api().createAiProvider(attrs);
       props.reload();
-      undoAdd(`Added ${attrs.name}`, async () => { await api().deleteAiProvider(made.id); props.reload(); });
+      const ask = () => void props.store.askQuestions().catch(() => {});
+      ask();
+      undoAdd(`Added ${attrs.name}`, async () => { await api().deleteAiProvider(made.id); props.reload(); ask(); });
     } catch (e) {
       return errorText(e);
     }

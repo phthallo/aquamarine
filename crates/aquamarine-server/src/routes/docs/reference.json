@@ -173,7 +173,7 @@
           "scope": [
             "read:workspace"
           ],
-          "description": "Onboarding state: whether it is done, the current step, the workday and look preferences, project names, and `member`, the asking member's own answers: `at` (0 to 3), `answers` (`working_on`, `days`, `dropping`, `people`), `follow_ups` by question, `facts` and `done`."
+          "description": "Onboarding state: whether it is done, the current step, the workday and look preferences, project names, and `member`, the asking member's own answers: `at` (0 to 3), `answers` (`working_on`, `days`, `dropping`, `people`), `follow_ups` by question, `facts`, `done` and, when setup left questions for when the member connects a model, `owed`."
         },
         {
           "verbs": [
@@ -184,7 +184,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Saves one onboarding step. `step` is `workday`, `look`, `first` or `sample`. `first` takes `projects` (up to five names), `starter` and `tasks` (up to five, each `{title, minutes, project}` with a title of at most 200 characters, 1 to 480 minutes and one of the sent projects or null), and marks the workspace onboarded. It also writes the member's answers to the note titled \"memory\" (one member) or to their About me (more than one), then keeps only `{\"done\": true}` of them. `skip: true` finishes with nothing created and clears the answers. `sample` adds the sample tasks and notes to a workspace that is onboarded, and answers 422 while its note \"Start here\" is there or its notes are encrypted. `at` records the step the person is on: `workday`, `model`, `about`, `look` or `first`. `member` saves any of `at`, `answers` (each at most 2,000 characters), `follow_ups` (a question of at most 200 characters and an answer of at most 2,000) and `facts` (at most 40); a value past these limits answers 422."
+          "description": "Saves one onboarding step. `step` is `workday`, `look`, `first`, `questions` or `sample`. `first` takes `projects` (up to 50 names; one the workspace has a project of makes no second), `starter` and `tasks` (up to five, each `{title, minutes, project}` with a title of at most 200 characters, 1 to 480 minutes and one of the sent projects or null), and marks the workspace onboarded. It also writes the member's answers to the note titled \"memory\" (one member) or to their About me (more than one), then keeps only `{\"done\": true}` of them. `skip: true` finishes with nothing created and clears the answers. `ask_later: true` keeps the last three questions that were not asked in `member.owed`; `questions` writes the answers to those and ends them. `sample` adds the sample tasks and notes to a workspace that is onboarded, and answers 422 while its note \"Start here\" is there or its notes are encrypted. `at` records the step the person is on: `workday`, `model`, `about`, `look` or `first`. `member` saves any of `at`, `answers` (each at most 2,000 characters), `follow_ups` (a question of at most 200 characters and an answer of at most 2,000) and `facts` (at most 40); a value past these limits answers 422."
         }
       ]
     },
