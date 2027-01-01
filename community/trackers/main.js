@@ -432,13 +432,13 @@ async function widget() {
   await loadDateFormat();
   const [trackers, values] = await Promise.all([listAll(TRACKERS), loadValues()]);
   const active = trackers.filter((t) => !t.data.archived).sort(byPosition).slice(0, 6);
-  if (!active.length) return html`<p class="muted">No trackers yet</p>`;
+  if (!active.length) return aquamarine.ui.empty("No trackers yet");
   const now = today();
   return html`<ul class="ext-rows">${active.map((t) => html`<li><span class="ext-item-text"><strong>${t.data.name}</strong><span class="muted">${summary(t, values.get(t.id) || new Map(), now)}</span></span></li>`)}</ul>`;
 }
 
 aquamarine.ui.style(`
-.tracker-row { display: flex; align-items: center; gap: var(--space-2, 8px); }
+.tracker-row { display: flex; align-items: center; gap: 8px; }
 .tracker-row > .ext-item { flex: 1; min-width: 0; }
 .tracker-spark { width: 120px; flex: none; }
 .tracker-quick { flex: none; }
