@@ -542,18 +542,20 @@ function backLink(back) {
   return html`<button type="button" class="ext-back" data-go="${back.go ?? ""}" data-key="Escape"><span>${back.label}</span></button>`;
 }
 
-// What a list or page shows with nothing in it, with at most one way on,
-// such as Clear filters. A create action belongs in the view's header.
+// What a list or page shows with nothing in it: one quiet line, as the app's
+// EmptyState size="line". It may end in one link, such as Clear filters. A
+// create action belongs in the view's header.
 export function emptyState(text, { label, go, action, value } = {}) {
   const button = label == null ? ""
-    : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>`
-    : html`<button type="button" class="btn" data-action="${action}"${raw(attr("data-value", value))}>${label}</button>`;
+    : go != null ? html`<button type="button" class="link" data-go="${go}">${label}</button>`
+    : html`<button type="button" class="link" data-action="${action}"${raw(attr("data-value", value))}>${label}</button>`;
   return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
 }
 
 // The header of one record's page: back link, title, and its actions. A
-// record page has no filled button: Edit is outlined and stays in the row,
-// the rest go in More. Toggles, such as Favorite, are icons that look
+// record page's one filled button is a primary "New <thing>", as in the app's
+// headers; any other primary action, such as Edit, is outlined and stays in
+// the row, and the rest go in More. Toggles, such as Favorite, are icons that look
 // pressed while on.
 export function recordHeader({ back, title, subtitle, media, record, toggles = [], actions = [] } = {}) {
   const toggle = (t) => {
@@ -562,7 +564,7 @@ export function recordHeader({ back, title, subtitle, media, record, toggles = [
   };
   const shown = (actions || []).map((a) => {
     const kept = a.primary || a.collapse === "never";
-    return { ...a, primary: false, collapse: kept ? "never" : a.collapse ?? "always" };
+    return { ...a, primary: !!a.primary && /^New\b/.test(a.label), collapse: kept ? "never" : a.collapse ?? "always" };
   });
   const menu = shown.length ? overflowMenu(shown, { label: "More actions" }) : "";
   return html`${backLink(back)}<header class="ext-record-head"${raw(attr("data-record", record))}>${media ? avatar(media) : ""}<div class="ext-record-title"><h1>${title}</h1>${subtitle ? html`<p class="muted">${subtitle}</p>` : ""}</div><div class="actions">${(toggles || []).map(toggle)}${menu}</div></header>`;
@@ -604,7 +606,7 @@ function formFields(fields) {
 // The actions of a form: Cancel, then Save, the screen's one filled button.
 // Save is always enabled, and leaving a changed form asks first.
 function formActions({ submit = "Save", cancel }) {
-  return html`<div class="actions">${cancel != null ? html`<button type="button" class="btn-quiet small" data-go="${cancel}">Cancel</button>` : ""}<button type="submit" class="btn-primary small" data-save>${submit}</button></div>`;
+  return html`<div class="actions">${cancel != null ? html`<button type="button" class="btn small" data-go="${cancel}">Cancel</button>` : ""}<button type="submit" class="btn-primary small" data-save>${submit}</button></div>`;
 }
 
 // data-guard="ready" lets a form filled in for the person save as it is.
@@ -618,7 +620,7 @@ export function formPage({ back, title, action = "save", fields, submit = "Save"
 // A short form that opens in place, such as one that adds a gift.
 // `error`: why the last save failed, shown above its buttons.
 export function inlineForm(fields, { action = "save", submit = "Save", cancel, ready = false, error } = {}) {
-  const close = cancel ? html`<button type="button" class="btn-quiet small"${raw(doing({ label: "Cancel", ...cancel }))}>Cancel</button>` : "";
+  const close = cancel ? html`<button type="button" class="btn small"${raw(doing({ label: "Cancel", ...cancel }))}>Cancel</button>` : "";
   const problem = error ? html`<div class="ext-error" role="alert">${error}</div>` : "";
   return html`<form class="ext-form ext-inline-form" data-action="${action}"${guard(ready)}>${formFields(fields)}${problem}<div class="actions">${close}<button type="submit" class="btn-primary small" data-save>${submit}</button></div></form>`;
 }

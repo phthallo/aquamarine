@@ -306,8 +306,7 @@ view, usually in the header. A view's create actions always sit in its
 header at the top right, in every state, including when the list is
 empty or filtered to nothing: each is the plus icon and "New <thing>",
 the main one filled and any second one plain. An empty state is only its
-line, with no create button; its one `btn`, if any, is another way on,
-such as Clear filters. See [Create actions](components.md#create-actions). A
+line, with no button. See [Create actions](components.md#create-actions). A
 `btn-danger` with `data-confirm` shows as red text, because the dialog
 that follows holds the filled button. An `ext-needs-choice` field in a
 form stays hidden until the form's `choicesPicker` has something picked,
