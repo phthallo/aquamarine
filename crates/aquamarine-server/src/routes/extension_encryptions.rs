@@ -1335,6 +1335,7 @@ async fn redact_ai_history(
         .execute(&mut *tx)
         .await?;
     }
+    ai::first_names::forget_words(tx, account).await?;
     let names = tools_of(install, collection);
     // Without its folder, a waiting `notes_move` would move the note to the
     // top level, and without its consent a `notes_unpublish` would be refused.

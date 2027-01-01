@@ -11357,8 +11357,9 @@ fn workflow_device_context(env: &Env) -> Outcome {
 
 /// Where People is end-to-end encrypted and notes are not, a device run
 /// sent people has read encrypted data, and the workflow's "save after
-/// read" lets it save a plain record at once: the interaction it logs is
-/// applied, not held for the member.
+/// read" lets it save a plain record at once: the task it makes is applied,
+/// not held for the member. The interaction it logs waits, as the server
+/// can't read whose it is.
 fn workflow_device_people_save_after_read(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -11386,6 +11387,8 @@ fn workflow_device_people_save_after_read(env: &Env) -> Outcome {
         let logged = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
             { "id": "call_log", "type": "function", "function": { "name": "people_log_interaction",
               "arguments": json!({ "person_ids": [anna], "date": "2026-12-01", "kind": "call" }).to_string() } },
+            { "id": "call_task", "type": "function", "function": { "name": "tasks_create",
+              "arguments": json!({ "title": "Call Anna back" }).to_string() } },
         ] } }] });
         let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Logged." } }] });
         let answers: Vec<&'static str> = [logged, done]
@@ -11407,7 +11410,7 @@ fn workflow_device_people_save_after_read(env: &Env) -> Outcome {
             "/extensions/journal",
             json!({
                 "name": "Journal", "version": "1.0.0", "collections": {}, "tools": [],
-                "scopes": ["read:extensions", "write:extensions"],
+                "scopes": ["read:extensions", "write:extensions", "write:tasks"],
                 "workflows": [{
                     "id": "daily", "name": "Update Journal", "purpose": "keep your people up to date",
                     "instructions": "Log the calls.", "trigger": "schedule", "days": "daily",
@@ -11446,7 +11449,9 @@ fn workflow_device_people_save_after_read(env: &Env) -> Outcome {
         let done = finished(&ws, &run)?;
         done.same("/status", json!("done"))?;
         done.same("/actions/0/tool", json!("people_log_interaction"))?;
-        done.same("/actions/0/status", json!("applied"))
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/actions/1/tool", json!("tasks_create"))?;
+        done.same("/actions/1/status", json!("applied"))
     })();
     stop.store(true, Ordering::Relaxed);
     if let Some(model) = model {

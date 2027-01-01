@@ -59,9 +59,9 @@ use super::workspace::versions::{self, Overwrite};
 use super::written::{Entries, Written};
 use super::{
     actions, ask, changes_since, corrections, drawing, executor, existing_records, extension_tools,
-    filing_places, fixed_step, left_off, mail, meeting_notes, member_memory, member_rules,
-    near_tasks, own_collections, own_style, pictures, relied, same_section, servers, service_jobs,
-    settled, sheet, sign_in_offer, step, whats_new, workflow_draft, workspace,
+    filing_places, first_names, fixed_step, left_off, mail, meeting_notes, member_memory,
+    member_rules, near_tasks, own_collections, own_style, pictures, relied, same_section, servers,
+    service_jobs, settled, sheet, sign_in_offer, step, whats_new, workflow_draft, workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -1258,7 +1258,7 @@ async fn end(
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, \
-         blocks = $8, context = context - ARRAY['device_note_reads', 'device_off_hours'], \
+         blocks = $8, context = context - ARRAY['device_note_reads', 'device_off_hours', 'device_heard'], \
          read_service = $9 OR context ?| array['whats_new', $11, $12], \
          failure = $10 WHERE id = $1 AND status = 'running'",
     )
@@ -2283,6 +2283,38 @@ impl Calls<'_> {
         Ok(settled)
     }
 
+    /// Keeps whom `said` names, which the tool `name` answered, for a run that
+    /// nobody watches and that saves changes to People. People and a search of
+    /// the workspace answer with full names, whatever the name was found by.
+    async fn hear(&mut self, name: &str, said: &Value) -> Result<(), Stop> {
+        let Mode {
+            unattended, saves, ..
+        } = mode(&self.run.context);
+        let people = |tool: &toolbox::Tool| {
+            let declared = tool.extension.as_ref();
+            declared.is_some_and(|declared| declared.install.extension_id == "people")
+        };
+        if !unattended || !saves || self.tools.find("people_update").is_none() {
+            return Ok(());
+        }
+        let Some(tool) = self.tools.find(name) else {
+            return Ok(());
+        };
+        if people(tool) || tool.write {
+            return Ok(());
+        }
+        self.seen.heard.read = true;
+        let quotes = ["notes_", "tasks_", "events_", "web_"];
+        if tool.server.is_none() && !quotes.iter().any(|start| tool.name.starts_with(start)) {
+            return Ok(());
+        }
+        let mut conn = self.pool.acquire().await?;
+        let text = first_names::text_in(said);
+        let account = self.run.account_id;
+        self.seen.heard.add(&mut conn, account, &text).await?;
+        Ok(())
+    }
+
     /// Answers the calls of one turn, in the order they were made. An
     /// attended run's `ask_user` is left to the caller.
     async fn answer(&mut self, made: Vec<&Call>) -> Result<Vec<Value>, Stop> {
@@ -2556,6 +2588,7 @@ impl Calls<'_> {
                     answer["content"] = json!(format!("{content}{more}"));
                 }
                 if answer["error"] == json!(false) {
+                    boxed(|| self.hear(&call.name, &answer)).await?;
                     let content = answer["content"].as_str().unwrap_or_default();
                     self.tools
                         .relied()
@@ -3067,8 +3100,8 @@ pub(crate) async fn device_calls(
             "notice": calls.seen.saved_notice.map(|n| n.to_string()),
         });
         sqlx::query(
-            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
-             '{device_saved_after_read}', $4), '{device_quick_lines}', $5), '{device_off_hours}', $6), \
+            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
+             '{device_saved_after_read}', $4), '{device_quick_lines}', $5), '{device_off_hours}', $6), '{device_heard}', $8), \
              blocks = $7, step = NULL, updated_at = $3 \
              WHERE id = $1 AND status = 'running'",
         )
@@ -3079,6 +3112,7 @@ pub(crate) async fn device_calls(
         .bind(json!(calls.seen.quick))
         .bind(json!(calls.seen.off_hours))
         .bind(Value::Array(kept))
+        .bind(json!(calls.seen.heard))
         .execute(pool)
         .await?;
         store_relied(&mut *pool.acquire().await?, &run, &calls.tools).await?;
@@ -6076,6 +6110,39 @@ async fn handle(
         save.is_some() && !held && !after_fetch && !after_pictures && effect == Effect::DropsItems;
     // A device run's change to a sealed record needs a device to seal it.
     let sealed_record = on_device && tool.extension.is_some();
+    // A first name alone can be another person's. The server can't save to an
+    // encrypted collection without a key copy, so that waits already.
+    let keyed = mode(&run.context).keyed;
+    let unsure = match &tool.extension {
+        Some(declared)
+            if save.is_some()
+                && declared.install.extension_id == "people"
+                && saves_at_once(tool)
+                && (keyed || !declared.encrypted())
+                && !seen.step
+                && !(waits || held || after_fetch || after_pictures || drops || sealed_record) =>
+        {
+            let text = match unattended {
+                true => {
+                    let given = first_names::given(conn, run.id).await?;
+                    // An AI step's prompt has what the steps before it told,
+                    // in a model's words.
+                    seen.heard.read |= run.prompt != given;
+                    written_by(conn, run).await?.latest() + "\n" + &given
+                }
+                false => first_names::wrote(conn, run.id).await?,
+            };
+            // What started the run, and what a device read for it, can name
+            // somebody too.
+            seen.heard.read |= tools.outside().any()
+                || tools.has_read()
+                || run.context.contains_key("device_notes");
+            let who = (run.account_id, run.user_id);
+            let heard = unattended.then_some(&seen.heard);
+            boxed(|| first_names::doubt(conn, who, &args, &text, heard)).await?
+        }
+        _ => None,
+    };
     let save = save.filter(|_| {
         !waits
             && !held
@@ -6085,6 +6152,7 @@ async fn handle(
             && loses.is_none()
             && !drops
             && !sealed_record
+            && unsure.is_none()
             && !waits_on_earlier
             && !off_hours
     });
@@ -6421,7 +6489,8 @@ async fn handle(
             "it takes an item out of a list. If you left that item out by mistake, send the whole list again.",
         ))
     } else {
-        None
+        let why = "nothing that was written says for sure which person it is.";
+        unsure.as_deref().map(|reason| (reason, why))
     };
     if let Some((reason, why)) = waits_because {
         sqlx::query("UPDATE ai_actions SET wait_reason = $2 WHERE id = $1")
@@ -7885,6 +7954,8 @@ struct Seen {
     asks_for_reply: Option<String>,
     /// The call is a step of a workflow, which no model made or can make again.
     step: bool,
+    /// Whom the things read name, in a run that nobody watches.
+    heard: first_names::Heard,
     /// How many `draw` calls of each kind were refused.
     draws_refused: HashMap<String, usize>,
     /// The refused calls of `show_sheet`.
@@ -7937,6 +8008,7 @@ impl Seen {
             notes: NoteReads::stored(run.context.get("device_note_reads")),
             quick: kept(run, "device_quick_lines"),
             off_hours: kept(run, "device_off_hours"),
+            heard: kept(run, "device_heard"),
             fetches: kept(run, PAGES_ASKED),
             fetched: kept(run, PAGES_READ),
             near: near_tasks::Seen::of_context(&run.context),
