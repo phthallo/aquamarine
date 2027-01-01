@@ -3,7 +3,7 @@ import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
 import { convertsTime } from "./line_values/zones";
 import { listBlocks } from "./live_list";
 import { wasmLoaded } from "./wasm";
-import { isoDate } from "./format";
+import { isoDate, workspaceToday } from "./format";
 import { typoDistance, typoName } from "./fuzzy";
 import { entryAnchor, stampLength } from "./journal";
 import { dateWordSpans } from "./note_dates";
@@ -267,7 +267,7 @@ function dateConfidence(p: DatePhrase) {
 
 // The matches in one line or block of text, in order. `text` may already
 // hold MASK characters where the editor knows not to look.
-export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate(new Date()), context: ContextDay | null = null, order: DateOrder = null): Suggestion[] {
+export function findSuggestions(text: string, vocab: Vocabulary, today = workspaceToday(), context: ContextDay | null = null, order: DateOrder = null): Suggestion[] {
   const masked = maskText(text);
   let found: Suggestion[] = mentions(text, vocab);
   WORD.lastIndex = 0;
@@ -811,7 +811,7 @@ export class SuggestionTracker {
   reset() { this.tracked.clear(); }
 
   update(frame: Frame): Result {
-    const today = this.clock.today?.() ?? isoDate(new Date());
+    const today = this.clock.today?.() ?? workspaceToday();
     const anchor = this.clock.anchor?.() ?? today;
     const order = this.clock.dateOrder?.() ?? null;
     const vocab = this.vocab();

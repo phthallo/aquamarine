@@ -3,6 +3,8 @@ import type { AnswerStore, Kept } from "./ai_answers";
 import { contextText, MASK, noteStructure, typedText, type Block } from "./suggestions";
 import { withoutBox } from "./suggest_card";
 import type { AiCandidate, AiCheck, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
+import { workspaceZone } from "./format";
+import { dayOf, instant } from "./zone";
 
 // The AI layer of suggestions while writing: at settle points the
 // paragraphs that changed since the note was opened go to
@@ -309,7 +311,7 @@ export class AiSuggester {
       for (const s of first) this.inflight.add(s.hash);
       // Without a date of the note's own, "friday" typed today is not the
       // Friday of an earlier day's answer.
-      const since = anchor ? undefined : new Date(this.now()).setHours(0, 0, 0, 0);
+      const since = anchor ? undefined : instant(dayOf(new Date(this.now()), workspaceZone()), 0, 0, workspaceZone()).getTime();
       const restored = await this.kept(first.map((s) => s.hash), since).finally(() => { for (const s of first) this.inflight.delete(s.hash); });
       if (restored) this.deps.changed();
     }
