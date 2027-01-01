@@ -1761,18 +1761,12 @@ pub(super) async fn setting(
         .unwrap_or("UTC")
         .to_string();
     let ws = Ws::new(&account, time::zone(&timezone));
-    let member: Option<Value> = sqlx::query_scalar(
-        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
-    )
-    .bind(run.account_id)
-    .bind(run.user_id)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let own = preferences::own(conn, run.account_id, run.user_id).await?;
     let author = Author {
         pool: pool.clone(),
         id: run.user_id,
         name: user_name.clone(),
-        preferences: preferences::merge(&account.preferences, &member.unwrap_or(Value::Null)),
+        preferences: preferences::merge(&account.preferences, &own),
     };
     let setting = Setting {
         account,
