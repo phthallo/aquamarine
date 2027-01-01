@@ -695,7 +695,7 @@ describe("today's tray photos and files", () => {
     store.stop();
   });
 
-  it("makes a task of the words alone, with the files in its notes", async () => {
+  it("makes a task of the words alone, with the files in its notes, and leaves the entry in the note", async () => {
     const { store, server, box, body } = await tray();
     choose("Add file", png("lease.png"));
     await waiting();
@@ -706,7 +706,11 @@ describe("today's tray photos and files", () => {
     await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
     await store.flush();
     expect(server.state.tasks).toContainEqual(expect.objectContaining({ title: "ask about the lease", notes: "![[lease.png]]" }));
-    expect(body("p1")).toBe("## Journal\n");
+    expect(body("p1")).toMatch(/\*\* !\[\[lease\.png\]\]\nask about the lease/);
+    expect(screen.queryByRole("button", { name: "Make it a task" })).toBeNull();
+    fireEvent.click(await screen.findByText("Undo", { selector: "[data-task-undo]" }));
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("ask about the lease"));
+    expect(body("p1")).toContain("ask about the lease");
     store.stop();
   });
 
@@ -721,8 +725,6 @@ describe("today's tray photos and files", () => {
     send(box);
     await vi.waitFor(() => expect(screen.getAllByRole("button", { name: "Make it a task" })).toHaveLength(1));
     expect(screen.getByRole("button", { name: "Make it a task" }).closest(".tray-entry")?.textContent).toContain("ask about the rent");
-    await store.captureChat.toTask(store.captureChat.messages[0].id);
-    expect(store.openTasks.map((t) => t.title)).not.toContain("ask about the lease");
     store.stop();
   });
 

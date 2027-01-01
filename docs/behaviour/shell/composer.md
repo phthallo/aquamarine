@@ -110,7 +110,7 @@ The entry shows its photos as 72 px thumbnails that open the file, and every oth
 
 With the AI on, it can look at the entry's pictures when the words ask about them ([pictures](../ai/ai-bar.md#pictures)).
 
-"Make it a task" on an entry with files makes the task from the words and puts the links in its notes. In an encrypted workspace an entry with files has no such button.
+"Make it a task" on an entry with files makes the task from the words and puts the links in its notes. The entry keeps them too. In an encrypted workspace an entry with files has no such button.
 
 After Send, a file is kept on this device until the server has it, and so is a file added in a note. If the app closes, the upload starts again at the next start, or at the next sync if there is no connection then. Files of another workspace wait until the user opens that workspace again. In an encrypted workspace only the encrypted file is kept. One kept before the workspace was encrypted is encrypted at the next sync, or when the user next opens that workspace. A file the server refuses as too large is deleted from the device.
 

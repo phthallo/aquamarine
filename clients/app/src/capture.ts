@@ -109,7 +109,7 @@ export interface CaptureMessage {
   // Some of its text came from another app, so the person starts a workflow
   // that it asks for.
   shared?: true;
-  // The tasks "Make it a task" made, whose notes link the files.
+  // The task "Make it a task" made, whose notes link the files too.
   madeTasks?: string[];
   // Failed and left off the kept list, which holds the newest KEPT_MAX: it
   // is lost when this tab closes.
@@ -834,6 +834,13 @@ export class CaptureChat {
   }
   private adding = new Set<string>();
 
+  // The person made a task of an entry, so what the sweep found in it goes.
+  lineTaken(pageId: string, anchor: string) {
+    this.found = this.found.filter((f) => f.added || f.anchor !== anchor || f.pageId !== this.store.serverId(pageId));
+    this.store.changed();
+    void this.settleFound().catch(() => {});
+  }
+
   private async settleFound() {
     if (!this.sweptTo || this.found.some((f) => !f.added)) return;
     const swept = this.sweptTo;
@@ -1408,7 +1415,7 @@ export class CaptureChat {
       if (store.stale(generation)) return;
       // An entry that held only the file left the note with it. A message can
       // have been written since, without the file.
-      const was = message?.madeTasks ? null : message?.written ?? (alone || !message ? entry : null);
+      const was = message?.written ?? (alone || !message ? entry : null);
       const page = was && store.serverId(message?.pageId ?? pageId!);
       const body = page && await this.body(page);
       if (store.stale(generation)) return;
@@ -1423,11 +1430,11 @@ export class CaptureChat {
         if (this.live.has(message.id)) this.update(message);
         else this.show(message);
       }
+      if (message?.madeTasks) changeTaskNotes(store, message.madeTasks, (notes) => [notes, back].filter(Boolean).join("\n"));
       if (page && put) {
         attachments.place(upload, page);
         await store.updatePage(page, { body: put.body });
-      } else if (message?.madeTasks) changeTaskNotes(store, message.madeTasks, (notes) => [notes, back].filter(Boolean).join("\n"));
-      else if (message?.failed) await this.persist();
+      } else if (message?.failed) await this.persist();
       // With `entry`, it was written and taken out of the note since.
       else if (message && !entry && !this.writing.has(message.id)) void this.enqueue(message);
     } } });
@@ -1438,28 +1445,6 @@ export class CaptureChat {
     const body = pageId ? this.store.pages.get(this.store.serverId(pageId))?.body ?? "" : "";
     const found = journalEntries(body).find((e) => e.text.split("\n").includes(link));
     return found ? entryAt(body, found.anchor, found.text.length) : null;
-  }
-
-  // Without the AI: the message as a task in place of the journal entry. A
-  // task is not end-to-end encrypted, so where notes are, an entry with files
-  // stays one.
-  async toTask(id: string) {
-    const { store } = this;
-    const { generation } = store;
-    const message = this.live.get(id);
-    if (!message || message.tasks) return;
-    const { files, words } = splitLinks(message.text, message.links);
-    if (!words || (files.length && await notesSealed(store))) return;
-    if (store.stale(generation) || message.tasks) return;
-    message.tasks = 1;
-    message.madeTasks = (await store.capture(words)).map((t) => t.id);
-    message.tasks = message.madeTasks.length;
-    // Read again: an upload may have ended under another name meanwhile.
-    const links = splitLinks(message.text, message.links).files;
-    if (links.length) changeTaskNotes(store, message.madeTasks, (notes) => [notes, ...links].filter(Boolean).join("\n"));
-    await this.unjournal(id);
-    if (!message.written) this.placeFiles(message, "");
-    this.update(message);
   }
 
   // The entry's Undo: takes it out of the note and gives up on its files that
@@ -2056,7 +2041,7 @@ export class CaptureChat {
   }
 
   // The tasks made from an entry.
-  private tasksOf({ pageId, anchor }: JournalSource) {
+  tasksOf({ pageId, anchor }: JournalSource) {
     const page = this.store.serverId(pageId);
     return [...this.store.tasks.values()].filter((t) => anchor && t.source_anchor === anchor && t.page_id && this.store.serverId(t.page_id) === page);
   }

@@ -4,11 +4,11 @@
 
 Unscheduled is not a place the user puts tasks. It is a status (stored as `inbox`): every open task with no scheduled time is unscheduled, and every task that gets a scheduled time leaves it. The server sets the status each time a task is saved. A task's due date, project and tags do not matter.
 
-There is no Unscheduled screen. Unscheduled tasks are the status filter "Unscheduled" of the Lists screen. They are shown as a count on Lists' "Unscheduled" tab, as "Unscheduled" in the cards layout of Today and in the Counts pane widget. Each opens the Lists screen in the list view filtered to the status `inbox`, with the same task cards as any other filter ([task views](task-views.md)). Writing in the tray's write box puts tasks in fastest: a line written as "- [ ] task", or a message turned into a task with "Make it a task", is split into tasks and each line is read with the title rules ([title parsing](title-parsing.md)). Ctrl+N (Alt+N in the web app) docks that tray. It writes to the day's note and can also make tasks ([quick capture](../shell/quick-capture.md)).
+There is no Unscheduled screen. Unscheduled tasks are the status filter "Unscheduled" of the Lists screen. They are shown as a count on Lists' "Unscheduled" tab, as "Unscheduled" in the cards layout of Today and in the Counts pane widget. Each opens the Lists screen in the list view filtered to the status `inbox`, with the same task cards as any other filter ([task views](task-views.md)). Writing in the tray's write box puts tasks in fastest: each line written as "- [ ] task" becomes a task, and "Make it a task" makes one of an entry; both are read with the title rules ([title parsing](title-parsing.md)). Ctrl+N (Alt+N in the web app) docks that tray. It writes to the day's note and can also make tasks ([quick capture](../shell/quick-capture.md)).
 
 ## The simple case
 
-The user presses Ctrl+N and, in the tray's write box, types "Call the dentist tomorrow 15m #home" and presses Enter. With the AI off, the message shows "Make it a task"; they click it. The "Unscheduled" tab's count goes up by one at once. A moment later the local task is replaced by the parsed task, "Call the dentist", due tomorrow, 15 minutes, tag "home". It is still unscheduled, because it has a due date but no scheduled time.
+The user presses Ctrl+N and, in the tray's write box, types "Call the dentist tomorrow 15m #home" and presses Enter. With the AI off, they point at the new entry and click "Make it a task". The "Unscheduled" tab's count goes up by one at once, with the task "Call the dentist", due tomorrow, 15 minutes, tag "home". The entry stays in the note. The task is unscheduled, because it has a due date but no scheduled time.
 
 ## The interaction, event by event
 
@@ -43,7 +43,7 @@ Pressing Enter with a blank write box does nothing. Escape inside the tray or "C
 
 ### Becoming extended
 
-In the write box, Enter sends and Shift+Enter starts a new line. A task is made from a "- [ ]" line, or from a sent message with "Make it a task" ([quick capture](../shell/quick-capture.md)). There is no preview of how a line parses.
+In the write box, Enter sends and Shift+Enter starts a new line. A task is made from a "- [ ]" line, or from an entry with "Make it a task" ([quick capture](../shell/quick-capture.md#make-it-a-task)). There is no preview of how a line parses.
 
 ### While extended
 
