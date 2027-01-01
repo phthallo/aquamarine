@@ -20,6 +20,7 @@ import { hostFor } from "../extensions/hosts";
 import { keptView } from "../extensions/kept_views";
 import { ExtensionMenu, extensionOf } from "../extensions/menu";
 import { MissingWidget } from "../extensions/missing_widget";
+import { LOADING_DELAY } from "./load_state";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
 import { collectionName, openViewIn } from "../view_routes";
@@ -1053,13 +1054,22 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           if (at.widgets.length === 1) closePane(at);
           else closeWidget(at, at.widgets.indexOf(w));
         }} />}</Show>
-    }>{(c) =>
-      <ErrorBoundary fallback={(error, reset) => {
+    }>{(c) => {
+      // Not a Suspense: it would hide the whole widget again each time
+      // something inside it loads.
+      const [loading, setLoading] = createSignal(false);
+      const slow = c.preload && setTimeout(() => setLoading(true), LOADING_DELAY);
+      const settled = () => { clearTimeout(slow); setLoading(false); };
+      c.preload?.().then(settled, settled);
+      onCleanup(() => clearTimeout(slow));
+      return <ErrorBoundary fallback={(error, reset) => {
         recordError(error);
         return <WidgetBody><WidgetEmpty text="This widget couldn't be shown" action={<Button variant="link" size="sm" onClick={reset}>Try again</Button>} /></WidgetBody>;
       }}>
+        <Show when={loading()}><WidgetBody><WidgetEmpty text="Loading" /></WidgetBody></Show>
         <Dynamic component={c} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={() => buttons} />
-      </ErrorBoundary>}</Show>;
+      </ErrorBoundary>;
+    }}</Show>;
     const el = (<div class="leaf-body"><div class="drop-overlay" hidden />{drawn}</div>) as HTMLElement;
     dropBody(() => leafOf(w), el);
     onCleanup(observeTile(el, setSize));
