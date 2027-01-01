@@ -92,3 +92,6 @@ img.attachment-image:not([width]) { width: auto; }
 .doc .rich .callout-draft .uc-draft-head { margin: 0; }
 .doc .rich .callout-draft.open .callout-draft-head { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--line); border-radius: 0; }
 :root[data-eink="on"] .doc .rich .callout-draft { border-color: var(--ink); }
+/* A read note's boxes are disabled, which the browser draws in grey. */
+:root[data-eink="on"] .prose li.todo > input:disabled { appearance: none; box-sizing: border-box; width: 18px; height: 18px; margin: 0 4px 0 0; vertical-align: -3px; border: 2px solid #000; border-radius: 3px; background: #fff; }
+:root[data-eink="on"] .prose li.todo > input:disabled:checked { background: #000 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 7.5 5.5 10.5 11.5 3.5'/%3E%3C/svg%3E") center / 100% no-repeat; }
