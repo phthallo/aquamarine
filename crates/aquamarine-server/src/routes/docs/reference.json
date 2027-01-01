@@ -742,7 +742,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Changes a page. Takes the same fields as create, except `kind`, and `keep_version`, which keeps the replaced text as a version even within 10 minutes of the last one. A save that puts an earlier version back can name it as `restored_version`, so that it isn't the one deleted to make room. With `base_updated_at` (the `updated_at` the device last read), a page saved since then is refused with 409, and the body's `page` is the page as it is now."
+          "description": "Changes a page. Takes the same fields as create, except `kind`, and `keep_version`, which keeps the replaced text as a version even within 10 minutes of the last one. From the same token it does so for one note at most once in 10 minutes, unless something else changed the text in between. A save that puts an earlier version back can name it as `restored_version`, so that it isn't the one deleted to make room. With `base_updated_at` (the `updated_at` the device last read), a page saved since then is refused with 409, and the body's `page` is the page as it is now."
         },
         {
           "verbs": [

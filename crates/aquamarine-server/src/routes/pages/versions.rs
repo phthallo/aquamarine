@@ -2,7 +2,8 @@
 //! earlier text of a page. A save that changes the title or body keeps the
 //! text it replaces, at most once per `PAUSE`, so a burst of saves while
 //! typing keeps one version. A save sent with `keep_version` keeps it
-//! whatever the time, and so does one by a member after a run or another app
+//! whatever the time, but for an API client at most once per `PAUSE`
+//! (`due`), and so does one by a member after a run or another app
 //! wrote, or the other way round: `facts` tells their lines apart by that. A
 //! page keeps its newest `KEPT` versions, as many again that came within
 //! `PAUSE` of the one before, and up to `NAMED` more that have a name. The
@@ -23,6 +24,7 @@ use axum::response::Response;
 use axum::routing::get;
 use chrono::{Duration, NaiveDateTime};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -31,7 +33,7 @@ use super::{
     PageCtx, PageRow, SEALED, base_updated_at, find, json_response, lock, locked, refuse_changed,
     ring, sealed,
 };
-use crate::changes::{BY_OTHERS, Changes};
+use crate::changes::{BY_OTHERS, Changes, current_made_for, current_writer};
 use crate::key_ring::Keys;
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
@@ -62,7 +64,7 @@ fn blank(page: &PageRow) -> bool {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Asked {
     /// `keep_version=`: the replaced text becomes a version even when one
-    /// was kept a moment ago.
+    /// was kept a moment ago, as often as [`due`] allows.
     keep: bool,
     /// `restored_version=`: the version whose text this save puts back. The
     /// server can't tell it by its text where pages are sealed.
@@ -84,6 +86,59 @@ impl Asked {
     }
 }
 
+/// The session that makes the request, and the extension it makes it for.
+type Client = (Uuid, Option<String>);
+
+/// The id of the version that `keep_version` made for `client` at `stamp`, by
+/// which a later save finds it.
+fn asked_id(page: Uuid, client: &Client, stamp: NaiveDateTime) -> Uuid {
+    let (session, extension) = client;
+    let extension = extension.as_deref().unwrap_or_default();
+    let micros = stamp.and_utc().timestamp_micros();
+    let digest = Sha256::digest(format!("{page}|{session}|{extension}|{micros}"));
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
+/// Whether `keep_version` from `client` keeps a version now: it made none
+/// within `PAUSE`, or something else wrote the page's text last. Run with the
+/// page locked.
+async fn due(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: Uuid,
+    client: &Client,
+    stamp: NaiveDateTime,
+) -> Result<bool, ApiError> {
+    let recent: Vec<(Uuid, NaiveDateTime)> = sqlx::query_as(
+        "SELECT id, created_at FROM page_versions WHERE page_id = $1 AND created_at > $2",
+    )
+    .bind(page)
+    .bind(stamp - PAUSE)
+    .fetch_all(&mut *conn)
+    .await?;
+    if !recent
+        .iter()
+        .any(|(id, at)| *id == asked_id(page, client, *at))
+    {
+        return Ok(true);
+    }
+    let own: Option<bool> = sqlx::query_scalar(&format!(
+        "SELECT c.origin IS NULL AND c.writer_id IS NOT DISTINCT FROM $3 \
+         AND c.client IS NOT DISTINCT FROM $4 \
+         FROM changes c WHERE c.account_id = $1 AND c.record_id = $2 \
+         AND {WROTE} ORDER BY c.id DESC LIMIT 1"
+    ))
+    .bind(account)
+    .bind(page)
+    .bind(client.0)
+    .bind(&client.1)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(own != Some(true))
+}
+
 /// Keeps `before`, the page's columns as they were, when its text changed
 /// and the page has no version from the last `PAUSE` (which `asked.keep` skips, as
 /// does a member who writes after something else did, or the reverse) and no
@@ -102,7 +157,19 @@ pub(super) async fn keep(
         return Ok(());
     }
     let account = changes.account();
+    let mut id = Uuid::new_v4();
     let mut always = asked.keep;
+    // A restore in the app is the member's own press.
+    if always
+        && let Some(writer) = current_writer()
+        && let client = (writer.id, current_made_for())
+        && !(writer.app && client.1.is_none())
+    {
+        always = due(conn, account, before.id, &client, stamp).await?;
+        if always {
+            id = asked_id(before.id, &client, stamp);
+        }
+    }
     // Nobody reads the lines of an encrypted page.
     if !always && before.ciphertext.is_none() && after.ciphertext.is_none() {
         let others: Option<bool> = sqlx::query_scalar(&format!(
@@ -117,8 +184,8 @@ pub(super) async fn keep(
     }
     let kept = sqlx::query(
         "INSERT INTO page_versions (account_id, page_id, title, body, ciphertext, key_version, \
-         saved_at, created_at) \
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8 WHERE NOT EXISTS \
+         saved_at, created_at, id) \
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10 WHERE NOT EXISTS \
          (SELECT 1 FROM page_versions WHERE page_id = $2 AND (created_at > $9 OR \
          (named_at IS NOT NULL AND title = $3 AND body = $4 AND ciphertext IS NOT DISTINCT FROM $5)))",
     )
@@ -131,6 +198,7 @@ pub(super) async fn keep(
     .bind(before.updated_at)
     .bind(stamp)
     .bind(if always { stamp } else { stamp - PAUSE })
+    .bind(id)
     .execute(&mut *conn)
     .await?
     .rows_affected();
