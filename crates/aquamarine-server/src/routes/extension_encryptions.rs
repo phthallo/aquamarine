@@ -1351,7 +1351,8 @@ async fn redact_ai_history(
             "UPDATE ai_actions SET arguments = CASE WHEN jsonb_typeof(arguments) = 'object' \
              THEN (SELECT COALESCE(jsonb_object_agg(key, value), '{}') FROM jsonb_each(arguments) \
                WHERE key = ANY($4)) ELSE '{}'::jsonb END, \
-             result = NULL, undo = NULL, summary = $3 WHERE account_id = $1 AND tool = $2",
+             result = NULL, error = NULL, undo = NULL, summary = $3 \
+             WHERE account_id = $1 AND tool = $2",
         )
         .bind(account)
         .bind(name)
