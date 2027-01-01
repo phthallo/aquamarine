@@ -58,7 +58,8 @@
 /* The field, and its results dropping under it. On the case it is a case
    tint; open, it turns into an opaque field. */
 .head-search { position: relative; min-width: 0; }
-.head-field { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: calc(30px * var(--text-scale)); padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius); background: var(--case-fill); color: var(--case-ink-3); cursor: text; }
+/* A field's height, or what the row has room for. */
+.head-field { height: min(var(--btn-h), var(--head) - 6px); background: var(--case-fill); color: var(--case-ink-3); }
 @media (pointer: coarse) {
   .head-field { position: relative; isolation: isolate; }
   .head-field::before { content: ""; position: absolute; inset: calc(50% - 22px) 0; z-index: -1; }
@@ -68,9 +69,8 @@
 .head-field:focus-within, .head-search:has(.head-results) .head-field { background: var(--field); color: var(--ink-3); }
 .head-search .head-field:focus-within input { color: var(--ink); }
 .head-search .head-field:focus-within input::placeholder { color: var(--ink-3); }
-.head-search .head-field input { flex: 1; width: auto; min-width: 0; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none; color: var(--ink); font: inherit; font-size: var(--text-sm); }
+.head-search .head-field input { font-size: var(--text-sm); }
 .head-search .head-field input::placeholder { color: var(--ink-3); opacity: 1; }
-.head-search .head-field input::-webkit-search-cancel-button { display: none; }
 .head-field kbd { flex: none; padding: 0 4px; border: 1px solid var(--case-line); border-radius: var(--radius-sm); background: none; color: var(--case-ink-3); font: var(--text-xs) / 16px var(--font-sans); }
 .head-field:focus-within kbd { border-color: var(--line-strong); color: var(--ink-3); }
 .head-results { position: absolute; top: calc(100% + 6px); left: 0; z-index: var(--z-popover); box-sizing: border-box; width: 100%; margin: 0; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--popover, var(--bg)); color: var(--ink); box-shadow: var(--shadow); }
@@ -83,7 +83,7 @@
    the screen under it. */
 .mobile-bar.searching { gap: 4px; padding-left: max(8px, var(--safe-left)); }
 .head-search.phone { display: flex; flex: 1; align-items: center; gap: 4px; position: static; }
-.head-search.phone .head-field { flex: 1; min-width: 0; height: 40px; padding: 0 12px; background: var(--field); color: var(--ink-3); }
+.head-search.phone .head-field { flex: 1; min-width: 0; height: min(var(--btn-h), var(--phone-bar) - 8px); background: var(--field); color: var(--ink-3); }
 .head-search.phone .head-field input { font-size: var(--text-base); color: var(--ink); }
 .head-search.phone .head-cancel { flex: none; min-height: 44px; color: var(--case-ink); }
 .head-search.phone .head-results { position: fixed; top: calc(var(--phone-bar) + var(--note-h, 0px) + var(--safe-under-note)); right: 0; bottom: 0; left: 0; z-index: var(--z-drawer); width: auto; padding: 0 var(--safe-right) max(var(--kb-inset), var(--safe-bottom)) var(--safe-left); scroll-padding-bottom: max(var(--kb-inset), var(--safe-bottom)); overflow-y: auto; overscroll-behavior: contain; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }

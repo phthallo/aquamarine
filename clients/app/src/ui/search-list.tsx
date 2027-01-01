@@ -1,5 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from "solid-js"
 
+import { SearchField } from "~/ui/search-field"
+
 // `text` is what a search looks in, the label when left out.
 export type SearchOption = { value: string; label: string; hint?: string; text?: string }
 
@@ -47,19 +49,17 @@ export function SearchList(props: { open: boolean; label: string; placeholder: s
   }
   return (
     <>
-      <input
-        type="search"
-        enterkeyhint="search"
+      <SearchField
         class="tz-search"
         role="combobox"
-        aria-label={`Search ${props.label.toLowerCase()}`}
+        label={`Search ${props.label.toLowerCase()}`}
         aria-expanded="true"
         aria-controls={listId}
         aria-activedescendant={shown()[active()] ? `${listId}-${active()}` : undefined}
         placeholder={props.placeholder}
         autofocus
         value={query()}
-        onInput={(e) => { setQuery(e.currentTarget.value); setActive(0); list.scrollTop = 0 }}
+        onValue={(text) => { setQuery(text); setActive(0); list.scrollTop = 0 }}
         onKeyDown={keydown}
       />
       <ul class="tz-list" role="listbox" id={listId} aria-label={props.label} ref={list}>
