@@ -11,7 +11,8 @@ import { fmtDayMonth, fmtWeekday } from "../format";
 import { todayOf } from "../needs";
 import { DraftNotice } from "./tasks";
 import { byDue } from "./task_row";
-import { FilterBar, filterActive, filterClock, filterCount, filterTasks, normalizeFilter, onlyProject, ownedTasks, tagNames, taskOwner, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { filterActive, filterClock, filterCount, filterTasks, normalizeFilter, onlyProject, ownedTasks, tagNames, taskOwner, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { FilterBar } from "../views/filter_bar";
 import { taskDay } from "../views/task_day";
 import { isViewId } from "../views/task_views";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
@@ -78,7 +79,7 @@ export function TasksWidget(props: WidgetProps) {
       <Show when={format() !== "simple"} fallback={
         <>
           <Show when={filterOpen()}>
-            <FilterBar filter={filter()} projects={store().projectList} tags={tagNames(store().openTasks as Task[]).filter((name) => !store().heldTags.has(name))} onChange={changeFilter} />
+            <FilterBar store={props.store} filter={filter()} tags={tagNames(store().openTasks as Task[]).filter((name) => !store().heldTags.has(name))} onChange={changeFilter} />
           </Show>
           <SimpleTasks store={props.store} nav={props.nav} filter={filter()} owner={owner()} grouped={props.size() === "full"} />
         </>

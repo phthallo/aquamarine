@@ -1,62 +1,49 @@
-import { For, Show } from "solid-js";
-import { Plus } from "lucide-solid";
-import { Button } from "~/ui/button";
-import { Chip } from "~/ui/chip";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { Show } from "solid-js";
+import { FilterChoice, type FilterField } from "~/ui/filter-row";
 import { filterChips, type FilterPart } from "./filter_parts";
 
 type Values = Record<string, string>;
 
-// Words that no part of the filter reads, and what to do with them.
-export interface UnreadWords { words: string; actions: { label: string; run: () => void }[] }
+// The parts of a filter as the fields of a row. "by" is in the menu of the
+// days. `text`: the row has no search field, so the text has a chip.
+export function partFields(parts: readonly FilterPart[], filter: () => Values, onChange: (filter: Values) => void, text = false): FilterField[] {
+  const now = filter();
+  const chips = filterChips(parts, now);
+  const set = (values: Values) => onChange({ ...filter(), ...values });
+  const fields = parts.filter((part) => part.plain || part.key !== "by").map((part): FilterField => {
+    const chip = chips.find((c) => c.key === part.key);
+    const own = part.plain ? "" : part.key;
+    const days = own === "when";
+    return {
+      key: part.key, label: part.label, choices: part.choices, chip, single: own === "made_by",
+      value: days && (now.from || now.to) ? "dates" : now[part.key] || (own === "status" ? part.off ?? "all" : ""),
+      pick: (value) => set(days ? { when: value, from: "", to: "", by: value && (filter().by ?? "") } : { [part.key]: value }),
+      clear: () => set(chip?.without ?? {}),
+      ...(days && { more: (close) => <Days by={parts.find((p) => p.key === "by")!} filter={filter()} set={set} close={close} /> })
+    };
+  });
+  const words = text && chips.find((c) => c.key === "text");
+  return words ? [...fields, { key: "text", label: "Contains", choices: [], value: now.text!, chip: words, pick: () => {}, clear: () => set(words.without) }] : fields;
+}
 
-// A filter as chips, with a menu of the parts that aren't set.
-export function FilterChips(props: { parts: readonly FilterPart[]; filter: Values; unread?: UnreadWords[]; onChange: (filter: Values) => void }) {
-  let row!: HTMLDivElement;
-  const chips = () => filterChips(props.parts, props.filter);
-  const has = (key: string) => chips().some((chip) => chip.key === key);
-  const open = () => props.parts.filter((p) => p.choices.length > 1 && (p.key === "by" ? has("when") && !props.filter.by : !has(p.key)));
-  // Focuses the chip that is now at this place, else "Filter".
-  const focus = (at: number) => queueMicrotask(() => row.querySelectorAll<HTMLElement>(":scope > .chip .chip-remove, :scope > button")[at]?.focus());
-  const take = (at: number, chip: { without: Values }) => {
-    props.onChange({ ...props.filter, ...chip.without });
-    focus(at);
-  };
-  const act = (at: number, run: () => void) => {
-    run();
-    focus(chips().length + at);
+// Which day is meant, once one is chosen, and the first and last date.
+function Days(props: { by: FilterPart; filter: Values; set: (values: Values) => void; close: () => void }) {
+  // Kept while a date is typed anew.
+  let by = props.filter.by;
+  const date = (patch: Values) => {
+    by = props.filter.by || by;
+    const next = { when: "", from: props.filter.from ?? "", to: props.filter.to ?? "", ...patch };
+    props.set({ ...next, by: (next.from || next.to) && (by ?? "") });
   };
   return (
-    <div ref={row} role="group" aria-label="Filters" class="flex flex-wrap items-center gap-1.5">
-      <For each={chips()}>{(chip, at) => (
-        <Chip size="md" tone={chip.known ? "neutral" : "warn"} class="[&>span]:truncate" title={chip.words} removable removeLabel={`Remove ${chip.words}`}
-          onRemove={() => take(at(), chip)}>{chip.words}</Chip>
-      )}</For>
-      <For each={props.unread}>{(run, at) => (
-        <DropdownMenu>
-          <DropdownMenuTrigger as={Chip} size="md" tone="warn" onClick={() => {}} aria-label={`Not read: ${run.words}`} title={run.words}><span class="name">{run.words}</span></DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <For each={run.actions}>{(action) => <DropdownMenuItem onSelect={() => act(at(), action.run)}>{action.label}</DropdownMenuItem>}</For>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}</For>
-      <Show when={open().length}>
-        <DropdownMenu>
-          <DropdownMenuTrigger as={Button} size="sm" variant="ghost"><Plus size={16} aria-hidden="true" />Filter</DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <For each={open()}>{(part) => (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>{part.label}</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <For each={part.choices.filter(([value]) => value)}>{([value, name]) => (
-                    <DropdownMenuItem onSelect={() => props.onChange({ ...props.filter, [part.key]: value })}>{name}</DropdownMenuItem>
-                  )}</For>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            )}</For>
-          </DropdownMenuContent>
-        </DropdownMenu>
+    <>
+      <Show when={props.filter.when || props.filter.from || props.filter.to}>
+        <hr />
+        {props.by.choices.map(([value, name]) => <FilterChoice pressed={(props.filter.by ?? "") === value} onPick={() => { props.close(); props.set({ by: value }); }}>{name}</FilterChoice>)}
       </Show>
-    </div>
+      <hr />
+      <label><span>From</span><input type="date" value={props.filter.from ?? ""} onChange={(e) => date({ from: e.currentTarget.value })} /></label>
+      <label><span>To</span><input type="date" value={props.filter.to ?? ""} onChange={(e) => date({ to: e.currentTarget.value })} /></label>
+    </>
   );
 }

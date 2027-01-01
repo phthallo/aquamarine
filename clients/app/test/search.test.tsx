@@ -75,7 +75,7 @@ describe("search", () => {
     [...screen.el.querySelectorAll<HTMLElement>(".section .title")].find((t) => t.textContent === "pricing")!.click();
     await vi.waitFor(() => expect(search).toHaveBeenCalledWith("pricing", {}));
     type("");
-    [...screen.el.querySelectorAll<HTMLButtonElement>(".search-filters .chip button, .search-filters button.chip")].find((b) => b.textContent === "Open tasks")!.click();
+    [...screen.el.querySelectorAll<HTMLButtonElement>(".filter-row button.chip")].find((b) => b.textContent === "Open tasks")!.click();
     await vi.waitFor(() => expect(search).toHaveBeenCalledWith("", { status: "open" }));
     expect(section(screen.el, "Recent")).toBeNull();
     screen.dispose!();

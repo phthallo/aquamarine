@@ -102,7 +102,7 @@ The tabs are All, Unread, Read, Archived and [Highlights](#the-highlights-tab). 
 "Highlights" comes after the list's own tabs, also while nothing is saved. The app draws it (`clients/app/src/pdf/highlights_tab.tsx`), so the extension never sees a highlight. It lists every [highlight](../notes/files.md#highlights) of the workspace, also those of other members, under the name of its file:
 
 - The file with the newest highlight comes first. Its highlights are in the order of their pages. Each has its text and its note, cut after four lines, and the page it was made on. The first 100 show, and more as the list scrolls.
-- The search looks in the text, the note and the name of the file. "Tag" keeps highlights that have a tag, or whose file has it in Saved.
+- The search field and "Tag" are in one [row of filters](../tasks/task-filters.md#the-row). The search looks in the text, the note and the name of the file. "Tag" keeps highlights that have a tag, or whose file has it in Saved.
 - A row opens the PDF at the highlight. Its menu has "Remove highlight", with Undo.
 - A file that isn't in Saved has "Add to Saved" beside its name.
 - A file that was deleted, or that this device can't decrypt, reads "File not available". Its highlights stay in the list and open nothing.

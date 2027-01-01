@@ -1,6 +1,5 @@
 /* The page of a collection made without an extension (screens/own_collection.tsx)
    and of its records (screens/own_record.tsx). */
-.own-collection .collections-search { margin-bottom: 16px; }
 
 .own-record { max-width: var(--reading-max); }
 .own-record textarea { min-height: var(--btn-h); max-height: 40vh; padding-block: calc((var(--btn-h) - 1lh) / 2); resize: none; }

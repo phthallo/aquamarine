@@ -5,12 +5,11 @@ import type { Nav, Screen } from "./shell";
 import type { Answer, SearchRecord, SearchResults } from "../types";
 import { ApiError } from "../api";
 import { errorText, undoNote } from "../notify";
-import { BookOpen, CalendarDays, Circle, FilePlus, FileText, History, MessageCircleQuestion, MessageSquare, Plus, Repeat, Shapes, User, X } from "lucide-solid";
+import { BookOpen, CalendarDays, Circle, FilePlus, FileText, History, MessageCircleQuestion, MessageSquare, Repeat, Shapes, User, X } from "lucide-solid";
 import { taskGlyph } from "./palette";
-import { Button, buttonVariants } from "~/ui/button";
-import { Chip } from "~/ui/chip";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
+import { Button } from "~/ui/button";
+import { choiceField, FilterChoice, FilterRow, type FilterField } from "~/ui/filter-row";
+import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type Family, type FilterKey, type SearchFilters } from "../search_filters";
 import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
 import { SearchField } from "~/ui/search-field";
@@ -67,12 +66,6 @@ const collectionWords = (collection: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-// The chip menu's words for switching a filter to `f`, its opposite.
-function oppositeWords(f: SearchFilters, key: FilterKey) {
-  if (key === "tag") return `${f.tag!.not ? "Exclude" : "Include"} #${f.tag!.name}`;
-  return `Show ${filterWords(f, key).toLowerCase()}`;
-}
-
 // The server's search over pages, tasks, projects, routines, events,
 // extension records and messages in channels; local records only cover what the store has synced.
 // Enter opens the first result, or asks when there is none. Ask shows only when the workspace has answers on and a key saved.
@@ -101,7 +94,19 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   };
   const set = (patch: SearchFilters) => setFilters((f) => ({ ...f, ...patch }));
   const drop = (key: FilterKey) => setFilters((f) => { const next = { ...f }; delete next[key]; return next; });
-  const active = () => (["kind", "tag", "updated", "status", "archived"] as FilterKey[]).filter((k) => filters()[k] != null);
+  const field = (key: FilterKey, label: string, any: string, options: [string, string][], take: (value: string) => SearchFilters): FilterField => {
+    const f = filters(), value = f[key] == null ? "" : key === "tag" ? f.tag!.name : String(f[key]);
+    return { ...choiceField({ key, label, any, options, value, pick: (v) => (v ? set(take(v)) : drop(key)) }), chip: value ? { words: filterWords(f, key), known: true } : undefined };
+  };
+  const fields = (): FilterField[] => [
+    field("kind", "Type", "Any type", FAMILIES.map((k) => [k, familyWords(k)]), (kind) => ({ kind: kind as Family })),
+    // Another tag is left out too where the one before was.
+    { ...field("tag", "Tag", "Any tag", [...new Set([...tags(), ...(filters().tag ? [filters().tag!.name] : [])])].map((name) => [name, `#${name}`]), (name) => ({ tag: { name, not: !!filters().tag?.not } })),
+      more: (close) => <Show when={filters().tag}>{(tag) => <><hr /><FilterChoice pressed={tag().not} onPick={() => { close(); setFilters((f) => flipped(f, "tag") ?? f); }}>Leave these out</FilterChoice></>}</Show> },
+    field("updated", "Changed", "Any date", UPDATED.map((u) => [u, updatedWords(u)]), (u) => ({ updated: u as NonNullable<SearchFilters["updated"]> })),
+    field("status", "Task status", "Any status", [["open", "Open tasks"], ["done", "Done tasks"]], (status) => ({ status: status as "open" | "done" })),
+    { ...field("archived", "Archived", "Not archived", [["true", "Archived"]], () => ({ archived: true })), single: true }
+  ];
 
   // Enter pressed while the results for the typed text are still on their
   // way: it is acted on when they arrive. "held" when only a held key's repeats came.
@@ -269,72 +274,24 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       <header class="repeats-bar">
         <h1>Search</h1>
       </header>
-      <form class="ask-form" onSubmit={(e) => { e.preventDefault(); if (canAsk() && !asking()) ask(query().trim()); }}>
-        <SearchField
-          label="Search"
-          placeholder="Search"
-          autocomplete="off"
-          maxlength="1000"
-          dir="auto"
-          value={query()}
-          onValue={setQuery}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); enter(e.repeat); } }}
-          ref={(el) => { box = el; queueMicrotask(() => el.focus()); }}
-        />
-        <Show when={canAsk()}>
-          <Button type="submit" variant="outline" disabled={asking() || !query().trim() || store().offline} title={store().offline ? "Needs a connection" : undefined}>{asking() ? "Asking" : "Ask"}</Button>
-        </Show>
-      </form>
-      <div class="search-filters" role="group" aria-label="Filters">
-        <Show when={idle()}>
-          <For each={PRESETS}>{([preset, key]) => <Chip size="md" onClick={() => setFilters(preset)}>{filterWords(preset, key)}</Chip>}</For>
-        </Show>
-        <For each={active()}>{(key) => (
-          <Chip size="md" removable removeLabel={`Remove ${filterWords(filters(), key)}`} onRemove={() => drop(key)}>
-            <Show when={flipped(filters(), key)} fallback={filterWords(filters(), key)}>{(opposite) => (
-              <DropdownMenu>
-                <DropdownMenuTrigger as="button" type="button" class="search-chip-words">{filterWords(filters(), key)}</DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuItem onSelect={() => setFilters(opposite())}>{oppositeWords(opposite(), key)}</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}</Show>
-          </Chip>
-        )}</For>
-        <DropdownMenu>
-          <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}><Plus size={16} />Filter</DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <DropdownMenuSub gutter={4}>
-              <DropdownMenuSubTrigger>Type</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <For each={FAMILIES}>{(kind) => <DropdownMenuItem onSelect={() => set({ kind })}>{familyWords(kind)}</DropdownMenuItem>}</For>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <Show when={tags().length}>
-              <DropdownMenuSub gutter={4}>
-                <DropdownMenuSubTrigger>Tag</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent class="max-h-[50vh] overflow-y-auto">
-                  <For each={tags()}>{(name) => <DropdownMenuItem onSelect={() => set({ tag: { name, not: false } })}>#{name}</DropdownMenuItem>}</For>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            </Show>
-            <DropdownMenuSub gutter={4}>
-              <DropdownMenuSubTrigger>Changed</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <For each={UPDATED}>{(updated) => <DropdownMenuItem onSelect={() => set({ updated })}>{updatedWords(updated)}</DropdownMenuItem>}</For>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSub gutter={4}>
-              <DropdownMenuSubTrigger>Task status</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuItem onSelect={() => set({ status: "open" })}>Open tasks</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => set({ status: "done" })}>Done tasks</DropdownMenuItem>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuItem onSelect={() => set({ archived: true })}>Archived</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+      <FilterRow fields={fields()} onClear={() => setFilters({})} presets={idle() ? PRESETS.map(([preset, key]) => ({ words: filterWords(preset, key), run: () => setFilters(preset) })) : undefined} search={
+        <form class="ask-form" onSubmit={(e) => { e.preventDefault(); if (canAsk() && !asking()) ask(query().trim()); }}>
+          <SearchField
+            label="Search"
+            placeholder="Search"
+            autocomplete="off"
+            maxlength="1000"
+            dir="auto"
+            value={query()}
+            onValue={setQuery}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); enter(e.repeat); } }}
+            ref={(el) => { box = el; queueMicrotask(() => el.focus()); }}
+          />
+          <Show when={canAsk()}>
+            <Button type="submit" variant="outline" disabled={asking() || !query().trim() || store().offline} title={store().offline ? "Needs a connection" : undefined}>{asking() ? "Asking" : "Ask"}</Button>
+          </Show>
+        </form>
+      } />
       <Show when={needsModel() && query().trim()}>
         <p class="hint">Set up a model to get answers. <a href="#/settings/models-and-tools/models">Settings, Models</a></p>
       </Show>

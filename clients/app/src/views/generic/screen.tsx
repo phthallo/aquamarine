@@ -24,14 +24,18 @@ import { attempt, notice } from "../../notify";
 import { fmtRelative } from "../../format";
 import { todayOf } from "../../needs";
 import { hostFor } from "../../extensions/hosts";
-import { FilterBar, filterCount, inProject, normalizeFilter, withUnread } from "../task_filters";
+import { filterCount, inProject, normalizeFilter, withUnread } from "../task_filters";
+import { FilterBar } from "../filter_bar";
 import { FilterButton } from "~/ui/filter-button";
+import { FilterRow } from "~/ui/filter-row";
+import { SearchField } from "~/ui/search-field";
 import type { Panel } from "~/ui/view-picker";
 import { fieldsOf } from "./model.js";
 import { SHAPE, dayField, layoutOf } from "./layout";
 import { LayoutParts } from "./layout_parts";
 import { Setting } from "./setting";
 import { dated, groupable } from "./view_items";
+import { partFields } from "./filter_chips";
 import { pickParts } from "./filter_parts";
 import { KIND_OPTIONS, RecordView, daysOfEvents } from "./record_view";
 import { NoView, type RowSlot } from "./view_tabs";
@@ -76,8 +80,11 @@ function SavedViewPage(props: { store: Store; nav: Nav; id: string }) {
 // Display, the row has the rest, and `tag` is the tag its page narrows to.
 // `local`: a pane's own display, sort and filter laid over the saved view,
 // so the widget leaves the saved view as it is.
+// `rowShown`: the filters show while true, and have no button. `search`: what
+// narrows the items to the words typed, in place of the view's own words.
+export interface ViewSearch { label: string; words: () => string; set: (words: string) => void; field: (el: HTMLInputElement) => void }
 export interface ViewOverlay { patch: () => ViewPatch; set: (patch: ViewPatch) => void }
-export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize; local?: ViewOverlay; controls?: () => RowSlot | undefined; tag?: string | undefined; words?: string | undefined }) {
+export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize; local?: ViewOverlay; controls?: () => RowSlot | undefined; tag?: string | undefined; rowShown?: (() => boolean) | undefined; search?: ViewSearch | undefined }) {
   const s = useStore(props.store);
   // A filter still waiting as the view closes is this view's, not the next one's.
   const id = props.view.id;
@@ -110,7 +117,22 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   let head: HTMLElement | undefined;
   const measured = useTileSize(() => props.controls?.()?.el ?? head);
   const size = () => props.size?.() ?? measured();
-  const [filterOpen, setFilterOpen] = createSignal(false);
+  const [toggled, setToggled] = createSignal(false);
+  // The words typed over notes, events or records. They are never saved.
+  const [typed, setTyped] = createSignal("");
+  const words = () => props.search?.words() ?? typed();
+  // Words typed while the row showed by itself keep it open.
+  const filterOpen = () => !!props.rowShown?.() || toggled() || !!typed();
+  const [adding, setAdding] = createSignal(false);
+  let field: HTMLInputElement | undefined;
+  const toggle = (button = false) => {
+    if (props.rowShown?.()) return field?.focus();
+    // Closing the row clears its words, which nothing else on the screen names.
+    const next = !filterOpen();
+    setTyped("");
+    setAdding(button && !count());
+    setToggled(next);
+  };
   const [displayOpen, setDisplayOpen] = createSignal(false);
   const sort = (field: string) => {
     const now = view().sort;
@@ -129,7 +151,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   // The row draws the items itself, so they go once this view is closed.
   const offer = (slot: RowSlot) => {
     slot.offer(() => [
-      { label: "Filter", icon: ListFilter, count: count(), run: () => setFilterOpen(!filterOpen()) },
+      { label: "Filter", icon: ListFilter, count: count(), run: () => toggle() },
       { label: "Display", icon: SlidersHorizontal, run: () => setDisplayOpen(true) }
     ]);
     onCleanup(() => slot.offer(() => []));
@@ -137,12 +159,12 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   };
   const actions = () => (
     <div class="actions gview-actions">
-          <Show when={!props.headSlot}>
-            <FilterButton count={count()} expanded={filterOpen()} label={!atMost(size(), "compact")} onClick={() => setFilterOpen(!filterOpen())} />
+          <Show when={!props.headSlot && !props.rowShown?.()}>
+            <FilterButton count={count()} expanded={filterOpen()} label={!atMost(size(), "compact")} onClick={() => toggle(true)} />
           </Show>
           <Display view={view()} source={source()} compact={atMost(size(), "compact")} set={change} pane={!!props.headSlot}
             panel={{ open: displayOpen, setOpen: setDisplayOpen, closed: () => props.controls?.()?.closed() }}
-            filters={props.headSlot ? { open: filterOpen(), count: count(), toggle: () => setFilterOpen(!filterOpen()) } : undefined} />
+            filters={props.headSlot ? { open: filterOpen(), count: count(), toggle: () => toggle() } : undefined} />
           <Show when={props.compact}>
             <IconButton label="Open view" onClick={() => props.nav.open(`view/${view().id}`)}><ArrowUpRight size={16} /></IconButton>
           </Show>
@@ -169,11 +191,12 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
         {(slot) => <Portal mount={slot instanceof HTMLElement ? slot : offer(slot)}>{actions()}</Portal>}
       </Show>
       <Show when={filterOpen()}>
-        <Show when={isTasks()} fallback={<PickBar picks={picks()} source={source()} lockedTag={props.tag} onChange={pickFilter} />}>
-          <FilterBar filter={filter()} projects={s().projectList} tags={source().tags()} lockedTag={props.tag} onChange={(next) => editFilter({ ...withUnread(view().filter, next) })} />
+        <Show when={isTasks()} fallback={<PickBar picks={picks()} source={source()} lockedTag={props.tag} onChange={pickFilter} adding={adding()}
+            search={{ label: "Search this view", set: setTyped, field: () => {}, ...props.search, words }} field={(el) => { field = el; }} />}>
+          <FilterBar store={props.store} filter={filter()} tags={source().tags()} lockedTag={props.tag} adding={adding()} field={(el) => { field = el; }} onChange={(next) => editFilter({ ...withUnread(view().filter, next) })} />
         </Show>
       </Show>
-      <RecordView filtered={count() > 0} words={props.words} view={view()} source={source()} size={size()} widget={props.compact} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}
+      <RecordView filtered={count() > 0} words={words()} view={view()} source={source()} size={size()} widget={props.compact} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}
         tagColors={s().tagColors} onAnchor={setAnchor} onSort={sort} image={image} />
     </>
   );
@@ -181,21 +204,15 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
 
 // The filters of notes, events and records: the tag, and for each field with
 // choices of its own one of them.
-function PickBar(props: { picks: Record<string, string>; source: Source; lockedTag?: string | undefined; onChange: (picks: Record<string, string>) => void }) {
+function PickBar(props: { picks: Record<string, string>; source: Source; lockedTag?: string | undefined; onChange: (picks: Record<string, string>) => void; adding: boolean; search: ViewSearch; field: (el: HTMLInputElement) => void }) {
   const active = () => Object.entries(props.picks).some(([id, value]) => value && !(id === "tag" && props.lockedTag != null));
   const tags = () => [...new Set([...props.source.tags(), ...(props.picks.tag ? [props.picks.tag] : [])])];
-  const parts = () => pickParts(props.source.fields, tags()).slice(props.lockedTag == null ? 0 : 1);
+  const parts = createMemo(() => pickParts(props.source.fields, tags()).slice(props.lockedTag == null ? 0 : 1)
+    .map((part) => ({ ...part, plain: true, ...(props.source.name === "Notes" && part.key === "folder" && { gone: "Folder: deleted" }) })));
   return (
-    <div class={active() ? "vfilter active" : "vfilter"}>
-      <Index each={parts()}>{(part) => (
-        <select aria-label={part().label} value={props.picks[part().key] ?? ""} onChange={(e) => props.onChange({ ...props.picks, [part().key]: e.currentTarget.value })}>
-          <For each={part().choices}>{([value, name]) => <option value={value} selected={(props.picks[part().key] ?? "") === value}>{name}</option>}</For>
-        </select>
-      )}</Index>
-      <Show when={active()}>
-        <Button size="sm" variant="ghost" onClick={() => props.onChange(props.lockedTag != null ? { tag: props.lockedTag } : {})}>Clear</Button>
-      </Show>
-    </div>
+    <FilterRow fields={partFields(parts(), () => props.picks, props.onChange)} adding={props.adding} hidden={active()}
+      onClear={() => props.onChange(props.lockedTag != null ? { tag: props.lockedTag } : {})}
+      search={<SearchField label={props.search.label} placeholder="Search" autocomplete="off" maxlength="200" value={props.search.words()} onValue={props.search.set} ref={(el) => { props.field(el); props.search.field(el); }} />} />
   );
 }
 

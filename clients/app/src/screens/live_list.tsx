@@ -19,7 +19,8 @@ import { sameSource } from "../views/generic/types";
 import { listText, withHeading, withLines, type ListText } from "../live_list";
 import { filterLines, headingOf, linkedIn, listParts, nearChoices, readLines, sourceOf, type ReadLines, type UnreadLine } from "../live_list_filter";
 import { filterChips } from "../views/generic/filter_parts";
-import { FilterChips } from "../views/generic/filter_chips";
+import { partFields } from "../views/generic/filter_chips";
+import { FilterRow } from "~/ui/filter-row";
 import { FilterButton } from "~/ui/filter-button";
 import { LoadState } from "./load_state";
 import { DraftNotice } from "./tasks";
@@ -197,7 +198,7 @@ function Filtered(props: ListProps & { source: ViewSource; list: ListText }) {
       </div>
       <Show when={editing()}>
         <div class="live-filters">
-          <FilterChips parts={parts()} filter={read().filter} unread={unread()} onChange={(next) => change(next)} />
+          <FilterRow fields={partFields(parts(), () => read().filter, (next) => change(next), true)} unread={unread()} />
         </div>
       </Show>
       <ListRows host={props.host} kind={props.source.kind} source={source()} lines={read()} leave={props.leave} />

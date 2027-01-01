@@ -3,6 +3,7 @@
 import { createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Button } from "~/ui/button";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
+import { choiceField, FilterRow } from "~/ui/filter-row";
 import { MoreButton } from "~/ui/more-list";
 import { SearchField } from "~/ui/search-field";
 import type { StoredRecord } from "../collection_keys";
@@ -13,7 +14,6 @@ import { savedItems, type ItemData } from "../saved";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "../screens/shell";
-import { Pick } from "../screens/collections";
 import { LoadState } from "../screens/load_state";
 import { MoreMenu } from "../screens/settings/row";
 import { allHighlights, removeHighlight, restoreHighlight, type ListedHighlight } from "./highlights";
@@ -118,14 +118,10 @@ export default function HighlightsTab(props: { store: Store; nav: Nav; onPainted
       <Show when={error()}><LoadState error={`Couldn't load highlights. ${error()}`} retry={() => void refetch()} /></Show>
       <Show when={data()} fallback={<Show when={!error()}><LoadState retry={() => void refetch()} /></Show>}>
         <Show when={data()!.highlights.length} fallback={<Show when={!error()}><EmptyState size="line" title="No highlights" /></Show>}>
-          <div class="collections-find">
-            <SearchField class="collections-search" label="Search highlights" placeholder="Search highlights" autocomplete="off" maxlength="200"
+          <FilterRow fields={[choiceField({ key: "tag", label: "Tag", any: "Any tag", options: tags().map((t) => [t, `#${t}`] as const), value: picked(), pick: (t) => narrow(() => setTag(t)) })]} onClear={() => narrow(() => setTag(""))} search={
+            <SearchField label="Search highlights" placeholder="Search" autocomplete="off" maxlength="200"
               value={query()} onValue={(text) => narrow(() => setQuery(text))} ref={(el) => { field = el; }} />
-            <div class="collections-filters">
-              <Pick label="Tag" words={picked() ? `#${picked()}` : undefined} value={picked()}
-                options={[{ value: "", label: "Any tag" }, ...tags().map((t) => ({ value: t, label: `#${t}` }))]} onPick={(t) => narrow(() => setTag(t))} />
-            </div>
-          </div>
+          } />
           <For each={cut().map((g) => g.file)}>{(file, i) => {
             const group = () => cut().find((g) => g.file === file);
             const here = () => fileOf(file);

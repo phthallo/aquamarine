@@ -666,24 +666,6 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 
 /* Task views (shared with the desktop app) */
 .view { min-width: 0; }
-.vfilter { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.vfilter input, .vfilter select { min-height: 30px; padding-block: 0; padding-left: 8px; font-size: var(--text-sm); width: auto; }
-.vfilter input { padding-right: 8px; }
-.vfilter input[type="search"] { flex: 1 1 100px; max-width: 200px; }
-.vfilter input[type="date"] { width: 118px; padding: 0 4px; }
-.vfilter.active { padding: 4px 6px; border-radius: var(--radius); }
-.vfilter select { max-width: 100%; text-overflow: ellipsis; }
-/* A narrow tile lines the fields up two to a row instead of letting a long
-   project name or the date fields run past the edge. */
-@container (max-width: 559.98px) {
-  .vfilter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .vfilter > * { width: 100%; min-width: 0; }
-  .vfilter input[type="search"] { grid-column: 1 / -1; max-width: none; }
-  .vfilter input[type="date"] { width: 100%; }
-}
-@container (max-width: 279.98px) {
-  .vfilter { grid-template-columns: minmax(0, 1fr); }
-}
 :root[data-eink="on"] .vcard { border-color: var(--line); }
 .vcard .late, .vcol > h2 .late { color: var(--ink); font-weight: 600; }
 /* ui/facts.tsx: two facts at most in a line, set apart by space. */
@@ -745,7 +727,6 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .chip[aria-checked="true"],
 .choices label:has(input:checked),
 .format-menu button[aria-pressed="true"],
-.vfilter.active,
 .steps .step.current,
 .widget-body .toc a[aria-current="location"],
 .note-history-list button[aria-current="true"],
@@ -955,9 +936,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   /* Records an answer lists sit one under another, too close for an area. */
   :root .ai-records .ai-ref { min-height: 44px; }
   :root .ai-context button.link { min-height: 44px; }
-  :root .search-filters .chip { min-height: 44px; }
-  :root .vfilter :is(input, select) { min-height: 44px; }
-  :root .search-filters .chip button { align-self: stretch; }
   :root :is(.palette li, .tz-list li, .tz-search) { min-height: 44px; }
   :root .segment button { min-width: 44px; }
   :root .side button.workspace { min-height: 44px; }
