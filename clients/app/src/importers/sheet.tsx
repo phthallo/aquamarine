@@ -117,7 +117,7 @@ export function reviewChangeSet(store: Store, opts: ReviewOptions): Promise<Appl
       const write = plan.writes.get(action.id)!;
       return (
         <>
-          <Show when={action.id === firstView?.id}><li class="imp-group">Saved views</li></Show>
+          <Show when={action.id === firstView?.id}><li class="imp-group group-label">Saved views</li></Show>
           <li>
             <label class="imp-row">
               {tick}

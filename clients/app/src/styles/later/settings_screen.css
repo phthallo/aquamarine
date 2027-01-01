@@ -16,7 +16,7 @@
 .settings-body { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 32px; align-items: start; }
 .settings-tab-group { display: flex; flex-direction: column; gap: 0; }
 .settings-tab-group + .settings-tab-group { margin-top: 10px; }
-.settings-tab-heading { padding: 4px 10px 2px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
+.settings-tab-heading { padding: 4px 10px 2px; }
 .settings-panel > .group:first-child, .settings-panel > fieldset:first-child > .group:first-child { margin-top: 0; }
 /* The page is one scroll area, and the section list stays in view beside
    the settings. The "Settings" heading stays for screen readers, so the
@@ -58,7 +58,7 @@
 .settings .token-field input[type="color"] { grid-column: 2; width: 28px; height: 24px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: none; cursor: pointer; }
 .settings .token-field input[type="text"] { grid-column: 3; width: 100%; height: calc(28px * var(--text-scale)); min-height: 0; font-family: var(--font-mono); font-size: var(--text-xs); padding: 3px 6px; }
 .preset-group + .preset-group { margin-top: 12px; }
-.preset-group-label { display: block; margin-bottom: 6px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
+.preset-group-label { display: block; margin-bottom: 4px; }
 /* A theme drawn small: its case, a module, a grey key and the accent key. */
 .theme-swatch { display: inline-flex; flex: none; gap: 3px; padding: 3px; background: var(--sw-case); border-radius: 6px; }
 .theme-swatch::before { content: ""; width: 8px; border-radius: 3px; background: var(--sw-module); }
@@ -94,7 +94,7 @@
 .settings .agent-instructions .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .settings .agent-instructions > pre { margin: 4px 0 12px; padding: 12px; border-radius: var(--radius); background: var(--surface-2); color: var(--ink); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings .webhook-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; margin-block: 8px; }
-.settings .webhook-events .label { display: block; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.settings .webhook-events .group-label { display: block; margin-bottom: 4px; }
 .settings .webhook-events label { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
 /* Rank: section title, group heading, row label, hint. Groups are set apart
    by space, not boxes. */
@@ -180,7 +180,7 @@
 .wf-card > .wf-remove { position: absolute; top: 4px; right: 4px; }
 /* A group holds tinted cards, so it is drawn by a line rather than a tint. */
 .wf-group { border-color: var(--line); background: none; padding-right: 12px; }
-.wf-group-head { min-height: 28px; display: flex; align-items: center; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
+.wf-group-head { min-height: 28px; display: flex; align-items: center; }
 .wf-group .wf-adds { margin-left: -6px; }
 .wf-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 8px 10px; }
 /* A condition's value (a long tag or folder name) takes half the card, not a third. */
