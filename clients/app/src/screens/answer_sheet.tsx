@@ -203,14 +203,14 @@ function Days(props: { store: Store; choice: Choice; sheet: AnswerSheet; read: R
   const picked = () => chosen(props.sheet, props.read);
   const gone = (o: SheetOption) => (now(), passed(store(), o));
   const clock = (time: string) => fmtTimeOfDay(time, store().timeFormat);
-  const hours = (o: SheetOption) => (o.from ? `${clock(o.from)} to ${clock(o.to!)}` : "");
+  const hours = (o: SheetOption) => (o.from ? `${clock(o.from)} – ${clock(o.to!)}` : "");
   const name = (o: SheetOption) => {
     const [from, to] = spanOf(o) ?? [axis().from, axis().to];
     const label = props.choice.label.toLowerCase();
     return [
       localDay(o.date).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }),
       hours(o) && `${label ? `${label} ` : ""}${hours(o)}`,
-      ...busy().get(o.date)!.filter((b) => b.allDay || (b.to > Math.min(from, axis().from) && b.from < Math.max(to, axis().to))).map((b) => (b.allDay ? `${b.title}, all day` : `${b.title} ${clock(hour(Math.round(b.from)))} to ${clock(hour(Math.round(b.to) % 1440))}`)),
+      ...busy().get(o.date)!.filter((b) => b.allDay || (b.to > Math.min(from, axis().from) && b.from < Math.max(to, axis().to))).map((b) => (b.allDay ? `${b.title}, all day` : `${b.title} ${clock(hour(Math.round(b.from)))} – ${clock(hour(Math.round(b.to) % 1440))}`)),
       gone(o) && "passed"
     ].filter(Boolean).join(", ");
   };

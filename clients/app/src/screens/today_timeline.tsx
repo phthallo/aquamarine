@@ -13,7 +13,7 @@ import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
 import { eventTimes, workspaceTime } from "../event_times";
 import { marks } from "./ai_marks";
 import { Decide, TimePassed } from "../ui/proposal-row";
-import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, fmtWeekday, isoDate, localDay } from "../format";
+import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, fmtTimeSpan, fmtWeekday, isoDate, localDay } from "../format";
 import { addDays } from "../calendar";
 import { allDayDays, dayOf, instant, validTimezone, wallClock } from "../zone";
 import { draggable } from "../dnd";
@@ -689,8 +689,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               const end = () => r().at + r().minutes * 60_000;
               // The newest missed task takes the Now row when nothing runs.
               const missed = () => end() <= now();
-              const span = () => `${clock(r().at, tf(), tz())} to ${clock(end(), tf(), tz())}`;
-              const label = () => missed() ? `Missed, ${span()}` : `Now, until ${clock(end(), tf(), tz())}`;
+              const label = () => missed() ? `Missed, ${fmtTimeSpan(new Date(r().at).toISOString(), new Date(end()).toISOString(), tf(), tz())}` : `Now, until ${clock(end(), tf(), tz())}`;
               const then = () => { const at = whenLater(store(), r().task); return at && `, then ${at}`; };
               const [moving, setMoving] = createSignal(false);
               const about = () => <>

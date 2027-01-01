@@ -7,7 +7,7 @@ import { attempt, type silentUndo } from "../notify";
 import { convertRecord, type Original } from "../convert";
 import { coveredBy, shownLines } from "../near_open";
 import { useStore } from "../solid";
-import { dayLabel, fmtMinutes } from "../format";
+import { dayLabel, fmtMinutes, fmtTimeSpan } from "../format";
 import { repeatLabel } from "../repeat";
 import { dayOf } from "../zone";
 import { Button } from "../ui/button";
@@ -85,7 +85,7 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
   const title = () => event() ? event()!.title || "Event" : events() ? `${events()} events` : many() ? `${tasks().length} tasks` : tasks()[0]?.title || "Task";
   const when = () => {
     const e = event();
-    if (e) return !e.starts_at ? null : e.all_day ? day(e.starts_at) : `${day(e.starts_at)}, ${props.store.clock(e.starts_at)}–${props.store.clock(e.ends_at)}`;
+    if (e) return !e.starts_at ? null : e.all_day ? day(e.starts_at) : `${day(e.starts_at)}, ${fmtTimeSpan(e.starts_at, e.ends_at, props.store.timeFormat, props.store.timezone)}`;
     const t = many() ? undefined : tasks()[0];
     if (t?.scheduled_at) return `${day(t.scheduled_at)}, ${props.store.clock(t.scheduled_at)}`;
     return t?.due_on ? dayLabel(t.due_on, today()) : null;
