@@ -121,13 +121,11 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .is-close .home-cta { margin-top: 0; }
 .is-close .home-cta-links { margin-top: 4px; }
 
-/* Tabs that switch the copy of the app under them: the app's segments
-   (.segment), separate labels with no track, the chosen one a pressed key
-   with its 3:1 edge. The server's stylesheet doesn't carry app.css, so the
-   rules are copied, at the large size. */
-.home .segment { display: inline-flex; max-width: 100%; gap: 4px; padding: 2px; overflow-x: auto; scrollbar-width: thin; }
-.home .segment button { flex: none; min-height: var(--btn-h-lg); padding: 0 16px; border: 1px solid transparent; border-radius: var(--radius); background: none; font-size: var(--text-lg); font-weight: 500; color: var(--ink-2); white-space: nowrap; }
-.home .segment button[aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* Tabs that switch the copy of the app under them: the app's text tabs at the
+   large size. site.css draws the chosen one. The padding keeps the focus ring
+   whole. */
+.home .segment { display: inline-flex; max-width: 100%; gap: 4px; padding: 4px; overflow-x: auto; scrollbar-width: thin; }
+.home .segment button { flex: none; min-height: var(--btn-h-lg); padding: 4px 16px; border: 0; border-radius: var(--radius); background: none; font-size: var(--text-lg); font-weight: 500; color: var(--ink-2); white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .home .segment button[aria-selected="false"]:hover { background: var(--state-hover); color: var(--ink); } }
 .home-stage { display: grid; justify-items: center; width: 100%; }
 .home-fig { display: grid; justify-items: center; gap: 20px; width: 100%; margin: 0; }
@@ -153,10 +151,10 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-day { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 40px; align-items: start; margin-top: 40px; }
 .home-day-tabs { display: grid; gap: 4px; }
 .home-day-tabs button { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; width: 100%; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: none; color: var(--ink); font: 400 var(--text-lg)/1.45 var(--app-font); text-align: left; }
-.home-day-tabs [aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* One under the other, the chosen name is underlined as in the app's Settings. */
+.home-day-tabs [aria-selected="true"] b { text-decoration: underline 2px; text-underline-offset: 5px; }
 @media (hover: hover) and (pointer: fine) { .home-day-tabs [aria-selected="false"]:hover { background: var(--state-hover); } }
 .home-day-tabs :is(time, span) { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.home-day-tabs [aria-selected="true"] :is(time, span) { color: inherit; }
 .home-day-tabs span { grid-column: 2; }
 .home-day > .home-case { height: 380px; }
 .home-day-panel { display: flex; }
@@ -487,7 +485,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
   .notify { width: 100%; }
   .notify-row { flex-direction: column; }
   .notify-row .big { width: 100%; justify-content: center; }
-  .home .segment button { min-height: var(--btn-h); padding: 0 8px; font-size: var(--text-md); }
+  .home .segment button { min-height: var(--btn-h); padding-inline: 8px; font-size: var(--text-md); }
   .home-tile { padding: 20px; }
   .home-try button { flex: 1 1 100%; }
 }

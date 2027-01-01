@@ -134,12 +134,16 @@ a.site-foot-version:hover { color: var(--ink); background: var(--key-pressed); t
 /* Connect an agent */
 .connect { display: grid; gap: 12px; min-width: 0; }
 .site .connect p { margin: 0; }
-/* The app's segments: separate labels, the chosen one a pressed key. */
-.connect-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+/* The app's text tabs (styles/app/tabs.css), also for the home page's
+   audiences: the chosen one is bold, with a line as wide as its name. The
+   first name starts at the text's edge, its hover fill before it. */
+.connect-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -12px; }
 .connect-tabs[hidden], .connect-panel[hidden] { display: none; }
-.connect-tabs [role="tab"] { min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-base); font-weight: 500; color: var(--ink-2); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .connect-tabs [role="tab"]:hover { background: var(--state-hover); color: var(--ink); } }
-.connect-tabs [aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.connect-tabs [role="tab"] { min-height: 32px; padding: 4px 12px; border: 0; border-radius: var(--radius); background: none; font: inherit; font-size: var(--text-base); font-weight: 500; color: var(--ink-2); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .connect-tabs [aria-selected="false"]:hover { background: var(--state-hover); color: var(--ink); } }
+.site :is(.connect-tabs, .segment) [aria-selected="true"] { background: linear-gradient(var(--ink), var(--ink)) 0 100% / 100% 2px no-repeat content-box; color: var(--ink); font-weight: 600; }
+/* Room for the name in bold, so choosing a tab moves nothing. */
+[data-bold]::after { content: attr(data-bold); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 /* Before public.js runs, the tabs keep their room and the open panel is the
    only one, so nothing moves when it does. */
 :root.js .connect-tabs[hidden] { display: flex; visibility: hidden; }
@@ -153,7 +157,8 @@ a.site-foot-version:hover { color: var(--ink); background: var(--key-pressed); t
 .connect-note { font-size: var(--text-base); color: var(--ink-3); }
 :is(.connect [role="tab"], .copy-btn, .connect-open):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 600px) {
-  .connect-tabs [role="tab"] { padding: 0 8px; }
+  .connect-tabs { margin-left: -8px; }
+  .connect-tabs [role="tab"] { padding-inline: 8px; }
 }
 @media (pointer: coarse) {
   .connect-tabs [role="tab"], .connect-open { min-height: 44px; }
