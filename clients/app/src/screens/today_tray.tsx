@@ -661,7 +661,9 @@ export function DayTray(props: {
   async function ask(text: string) {
     const from = box();
     const line = said;
-    const context = { ...screenContext(props.route?.() ?? "today"), search_first: true, ...(await foundNotes(props.store, text)) };
+    const selected = screenContext(props.route?.() ?? "today");
+    // Another day's box asks about that day, unless a day is selected on the screen.
+    const context = { ...selected, ...(!isToday() && !selected.days && { days: [props.date] }), search_first: true, ...(await foundNotes(props.store, text)) };
     const { ai } = props.store;
     if (anchoredAsk() && !boxThread()) ai.boxId = ai.branch({ route: props.route?.() ?? "today" }).id;
     const thread = boxThread()!;
