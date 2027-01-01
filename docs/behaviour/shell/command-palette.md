@@ -28,7 +28,7 @@ Open with the shortcut or the "Search and commands" button (in the sidebar heade
 
 ### Ending at once
 
-Escape closes it with nothing run, and focus returns to what had it before the palette opened (the "Search and commands" button when that opened it). When its row was drawn again meanwhile, the same record's new row takes focus. A note keeps its caret or selection, and doesn't scroll to it.
+Escape closes it with nothing run, and focus returns to what had it before the palette opened (the "Search and commands" button when that opened it). When its row was drawn again meanwhile, the same record's new row takes focus. A note keeps its caret or selection, and doesn't scroll to it. The words typed stay in the header's field, and the shortcut selects them.
 
 ### Becoming extended
 
