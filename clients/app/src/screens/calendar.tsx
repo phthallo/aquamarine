@@ -35,13 +35,14 @@ import { choose } from "./choose";
 import { RepeatField } from "./repeat_field";
 import { firstMeeting, formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, shiftDay, startingOn, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, ReminderField, TagsField, splitTags } from "./shared_fields";
-import { focusOnOpen, grow, taskEditor } from "./task_editor";
+import { grow, RecordForm } from "./record_form";
+import { focusOnOpen, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan, sharedReason } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { Bell, CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Download, Ellipsis, Eraser, FileText, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Undo2, Video } from "lucide-solid";
+import { Bell, CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Download, Eraser, FileText, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, Timer, Trash2, Undo2, Video } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import { handwritingOn } from "../ink/setting";
 import type { MouseTool } from "../ink/surface";
@@ -1248,15 +1249,14 @@ export interface EventEditorOptions {
 }
 
 const NOTE_REF = coreRef("note", "");
-type EventExtra = "reminder" | "location" | "meeting" | "record_refs" | "meeting_url" | "description" | "tags";
+type EventExtra = "reminder" | "location" | "meeting" | "record_refs" | "meeting_url" | "tags";
 const EVENT_EXTRAS: { key: EventExtra; label: string; icon: typeof Tag; focus: string }[] = [
   { key: "reminder", label: "Reminder", icon: Bell, focus: "event-reminder" },
   { key: "location", label: "Location", icon: MapPin, focus: "event-location" },
-  { key: "meeting", label: "Meeting notes", icon: FileText, focus: "event-meeting" },
-  { key: "record_refs", label: "Links", icon: Link2, focus: "event-record_refs" },
   { key: "meeting_url", label: "Meeting link", icon: Video, focus: "event-meeting_url" },
-  { key: "description", label: "Description", icon: TextAlignStart, focus: "event-description" },
-  { key: "tags", label: "Tags", icon: Tag, focus: "event-tags" }
+  { key: "tags", label: "Tags", icon: Tag, focus: "event-tags" },
+  { key: "record_refs", label: "Links", icon: Link2, focus: "event-record_refs" },
+  { key: "meeting", label: "Meeting notes", icon: FileText, focus: "event-meeting" }
 ];
 
 // What of an event Google Calendar doesn't have, or null when there is
@@ -1283,7 +1283,7 @@ export async function eventEditor(store: Store, options: EventEditorOptions): Pr
     const guard = unsavedGuard(() => close(false));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="event-editor sheet max-w-xl" sheetAction={options.event?.read_only ? undefined : "Save"} onInput={guard.touched} onChange={guard.touched} onOpenAutoFocus={(e: Event) => focusOnOpen(e, options.event ? null : "#event-title")}>
+        <DialogContent class="task-editor event-editor sheet overflow-visible" sheet closeButton={false} sheetAction={options.event?.read_only ? undefined : "Save"} onInput={guard.touched} onChange={guard.touched} onOpenAutoFocus={(e: Event) => focusOnOpen(e, options.event ? null : "#event-title")}>
           <EventEditor store={store} options={options} onClose={close} onTask={(patch, parseTitle) => close({ patch, parseTitle })} />
         </DialogContent>
       </Dialog>
@@ -1651,7 +1651,6 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     meeting: () => !!meetingRef(),
     record_refs: () => otherRefs().length > 0,
     meeting_url: () => !!meetingUrl().trim(),
-    description: () => !!description().trim(),
     tags: () => splitTags(tags()).length > 0
   };
   const [opened, setOpened] = createSignal<EventExtra[]>([]);
@@ -1684,76 +1683,28 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   }
 
   return (
-    <form
-      class="stack"
-      novalidate
-      onSubmit={(e) => { e.preventDefault(); save(); }}
-      onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
+    <RecordForm
+      title={existing ? (existing.title ? `Event: ${existing.title}` : "Event") : "New event"}
+      status={status()}
+      readOnly={readOnly}
+      onSave={save}
       onFocusOut={settleStart}
-    >
-      <DialogTitle class="sr-only">{existing ? (existing.title ? `Event: ${existing.title}` : "Event") : "New event"}</DialogTitle>
-      <Show when={plain}>
-        <Show when={external()} fallback={<p class="muted">From Google Calendar</p>}>
-          <Show when={readOnly} fallback={<p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>}>
-            <p class="muted">From {existing!.feed?.name || "a calendar feed"}. Read-only: it changes only in that calendar.</p>
+      text={<>
+        <Show when={plain}>
+          <Show when={external()} fallback={<p class="muted">From Google Calendar</p>}>
+            <Show when={readOnly} fallback={<p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>}>
+              <p class="muted">From {existing!.feed?.name || "a calendar feed"}. Read-only: it changes only in that calendar.</p>
+            </Show>
           </Show>
         </Show>
-      </Show>
-      <fieldset class="plain" disabled={external()}>
-      <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : plain ? "" : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
-        <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} enterkeyhint="done" maxlength="300" autocomplete="off" />
-      </Field>
-      <Show when={!existing}>
-        <button type="button" class="link make-task" onClick={asTask}>Make it a task</button>
-      </Show>
-      <EditorRow icon={<Clock />}>
-        <WhenRange starts={starts()} ends={ends()} allDay={allDay()} timeFormat={props.store.timeFormat} onStarts={typed("time", moveStart)} onEnds={typed("time", setEnds)} />
-        <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
-        <TimezonePicker class="vselect zone" label="Event timezone" value={eventZone()} onChange={setEventZone} />
-        <span ref={movedNoteEl} class="muted basis-full px-[11px] text-sm empty:absolute" role="status">{movedNote()}</span>
-      </EditorRow>
-      <Show when={!plain && !existing?.series_id}>
-        <EditorRow icon={<Repeat />}>
-          <RepeatField value={repeat()} start={pickedDay()} onChange={(rule) => { touched.add("repeat"); setRepeat(rule); settleStart(); }} />
-        </EditorRow>
-      </Show>
-      </fieldset>
-      <Show when={shows("reminder")}>
-        <EditorRow icon={<Bell />}>
-          <ReminderField store={props.store} prefix="event" value={reminder()} onInput={setReminder} at={starts()} />
-        </EditorRow>
-      </Show>
-      <fieldset class="plain" disabled={external()}>
-      <Show when={shows("location")}>
-        <EditorRow icon={<MapPin />}>
-          <LocationField store={props.store} prefix="event" placeholder="Location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
-          <MapLink place={location()} label="Map" />
-        </EditorRow>
-      </Show>
-      </fieldset>
-      <Show when={meetingRef()}>{(ref) => (
-        <Suspense>
-          <MeetingRow store={props.store} id={props.store.serverId(ref().slice(NOTE_REF.length))} pending={toMake() && ref() === coreRef("note", toMake()!.id) ? toMake()!.title(savedTitle(), startDay()) : undefined}
-            onOpen={openRef} onRemove={readOnly ? undefined : () => setRefs(otherRefs())} />
-        </Suspense>
-      )}</Show>
-      <Show when={shows("record_refs")}>
-        <EditorRow icon={<Link2 />}>
-          <Field id="event-record_refs" label="Linked">
-            <RecordLinksField store={props.store} id="event-record_refs" self={existing && coreRef("event", existing.id)} value={otherRefs()} onChange={(next) => setRefs([...new Set([...(meetingRef() ? [meetingRef()!] : []), ...next])])} onOpen={openRef} />
-          </Field>
-        </EditorRow>
-      </Show>
-      <fieldset class="plain" disabled={external()}>
-      <Show when={shows("meeting_url")}>
-        <EditorRow icon={<Video />}>
-          <Field id="event-meeting_url" label="Meeting link">
-            <input id="event-meeting_url" type="url" disabled={plain} value={meetingUrl()} placeholder="Meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
-          </Field>
-        </EditorRow>
-      </Show>
-      <Show when={shows("description")}>
-        <EditorRow icon={<TextAlignStart />}>
+        <fieldset class="plain" disabled={external()}>
+        <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : plain ? "" : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
+          <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} enterkeyhint="done" maxlength="300" autocomplete="off" />
+        </Field>
+        <Show when={!existing}>
+          <button type="button" class="link make-task" onClick={asTask}>Make it a task</button>
+        </Show>
+        <Show when={!external() || description()}>
           <Field id="event-description" label="Description" class="notes">
             <Show when={descriptionInk()} fallback={descriptionInput()}>
               {(target) => (
@@ -1763,68 +1714,112 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
               )}
             </Show>
           </Field>
+        </Show>
+        </fieldset>
+        <Show when={meetingRef()}>{(ref) => (
+          <Suspense>
+            <MeetingRow store={props.store} id={props.store.serverId(ref().slice(NOTE_REF.length))} pending={toMake() && ref() === coreRef("note", toMake()!.id) ? toMake()!.title(savedTitle(), startDay()) : undefined}
+              onOpen={openRef} onRemove={readOnly ? undefined : () => setRefs(otherRefs())} />
+          </Suspense>
+        )}</Show>
+      </>}
+      rows={<>
+        <fieldset class="plain" disabled={external()}>
+        <EditorRow icon={<Clock />}>
+          <WhenRange starts={starts()} ends={ends()} allDay={allDay()} timeFormat={props.store.timeFormat} onStarts={typed("time", moveStart)} onEnds={typed("time", setEnds)} />
+          <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
+          <TimezonePicker class="vselect zone" label="Event timezone" value={eventZone()} onChange={setEventZone} />
+          <span ref={movedNoteEl} class="muted basis-full px-[11px] text-sm empty:absolute" role="status">{movedNote()}</span>
         </EditorRow>
-      </Show>
-      </fieldset>
-      <Show when={shows("tags")}>
-        <EditorRow icon={<Tag />}>
-          <TagsField store={props.store} prefix="event" placeholder="Tags" value={tags()} onInput={typed("tags", setTags)} />
-        </EditorRow>
-      </Show>
-      <Show when={offered().some((x) => !shows(x.key))}>
-        <div class="te-add" role="group" aria-label="Add">
-          <For each={offered()}>{(x) => (
-            <Show when={!shows(x.key)}>
-              <button type="button" onClick={(e) => reveal(x, e.currentTarget)}><Dynamic component={x.icon} aria-hidden="true" />{x.label}</button>
-            </Show>
-          )}</For>
-        </div>
-      </Show>
-      <Show when={existing}>
-        <LinkedFrom store={props.store} self={coreRef("event", existing!.id)} onOpen={openRef} />
-      </Show>
-      <Show when={blocked()}>
-        <p class="form-error" role="alert">
-          {blocked()}
-          <Show when={!waitingForKeys()}>{" "}<a href="#/settings/encryption" onClick={() => props.onClose(false)}>Open settings</a></Show>
-        </p>
-      </Show>
-      <Show when={existing && !props.store.eventNotSent(existing.id) && notInGoogle(current())}>{(why) => (
-        <p class="muted">
-          {why()}
-          {/* Only the owner and admins can send the earlier ones. */}
-          <Show when={googleSync() === "not_sent" && !plain && props.store.manager}>{". "}<a href="#/settings/integrations/google_calendar" onClick={() => props.onClose(false)}>Send earlier events</a></Show>
-        </p>
-      )}</Show>
-      <Show when={existing && props.store.eventNotSent(existing.id)}>
-        {(why) => (
-          <div class="draft-notice" role="status">
-            <span>Not saved yet: {why()}</span>
-            <Show when={props.store.keyLost(existing!.id)}>
-              <Button size="sm" variant="outline" onClick={() => { props.store.discardKeyLost(existing!.id); props.onClose(true); }}>Discard edit</Button>
-            </Show>
-          </div>
-        )}
-      </Show>
-      <div class="form-actions">
-        <Show when={existing && !external()}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
-        <Show when={existing && !existing.locked}>
-          <DropdownMenu>
-            <DropdownMenuTrigger as={Button} size="icon" variant="ghost" aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <Show when={props.store.aiEnabled}>
-                <DropdownMenuItem onSelect={() => { props.onClose(false); nextTask(() => props.store.ai.askAbout(`event:${existing!.id}`, existing!.title)); }}><MessageSquare size={16} /> Ask about this</DropdownMenuItem>
+        <Show when={!plain && !existing?.series_id}>
+          <EditorRow icon={<Repeat />}>
+            <RepeatField value={repeat()} start={pickedDay()} onChange={(rule) => { touched.add("repeat"); setRepeat(rule); settleStart(); }} />
+          </EditorRow>
+        </Show>
+        </fieldset>
+        <Show when={shows("reminder")}>
+          <EditorRow icon={<Bell />}>
+            <ReminderField store={props.store} prefix="event" value={reminder()} onInput={setReminder} at={starts()} />
+          </EditorRow>
+        </Show>
+        <fieldset class="plain" disabled={external()}>
+        <Show when={shows("location")}>
+          <EditorRow icon={<MapPin />}>
+            <LocationField store={props.store} prefix="event" placeholder="Location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
+            <MapLink place={location()} label="Map" />
+          </EditorRow>
+        </Show>
+        <Show when={shows("meeting_url")}>
+          <EditorRow icon={<Video />}>
+            <Field id="event-meeting_url" label="Meeting link">
+              <input id="event-meeting_url" type="url" disabled={plain} value={meetingUrl()} placeholder="Meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
+            </Field>
+          </EditorRow>
+        </Show>
+        </fieldset>
+        <Show when={shows("tags")}>
+          <EditorRow icon={<Tag />}>
+            <TagsField store={props.store} prefix="event" placeholder="Tags" value={tags()} onInput={typed("tags", setTags)} />
+          </EditorRow>
+        </Show>
+        <Show when={shows("record_refs")}>
+          <EditorRow icon={<Link2 />}>
+            <Field id="event-record_refs" label="Links">
+              <RecordLinksField store={props.store} id="event-record_refs" self={existing && coreRef("event", existing.id)} value={otherRefs()} onChange={(next) => setRefs([...new Set([...(meetingRef() ? [meetingRef()!] : []), ...next])])} onOpen={openRef} />
+            </Field>
+          </EditorRow>
+        </Show>
+        <Show when={offered().some((x) => !shows(x.key))}>
+          <div class="te-add" role="group" aria-label="Add">
+            <For each={offered()}>{(x) => (
+              <Show when={!shows(x.key)}>
+                <button type="button" onClick={(e) => reveal(x, e.currentTarget)}><Dynamic component={x.icon} aria-hidden="true" />{x.label}</button>
               </Show>
-              <ConvertItems from="event" convert={convertible(props.store, existing!)} onPick={convertTo} />
-            </DropdownMenuContent>
-          </DropdownMenu>
+            )}</For>
+          </div>
         </Show>
-        <span class="muted end" role="status">{status()}</span>
-        <Show when={!readOnly} fallback={<Button type="button" variant="outline" onClick={() => props.onClose(false)}>Close</Button>}>
-          <Button type="submit">Save</Button>
+        <Show when={existing}>
+          <LinkedFrom store={props.store} self={coreRef("event", existing!.id)} onOpen={openRef} />
         </Show>
-      </div>
-    </form>
+      </>}
+      notes={<>
+        <Show when={blocked()}>
+          <p class="form-error" role="alert">
+            {blocked()}
+            <Show when={!waitingForKeys()}>{" "}<a href="#/settings/encryption" onClick={() => props.onClose(false)}>Open settings</a></Show>
+          </p>
+        </Show>
+        <Show when={existing && !props.store.eventNotSent(existing.id) && notInGoogle(current())}>{(why) => (
+          <p class="muted">
+            {why()}
+            {/* Only the owner and admins can send the earlier ones. */}
+            <Show when={googleSync() === "not_sent" && !plain && props.store.manager}>{". "}<a href="#/settings/integrations/google_calendar" onClick={() => props.onClose(false)}>Send earlier events</a></Show>
+          </p>
+        )}</Show>
+        <Show when={existing && props.store.eventNotSent(existing.id)}>
+          {(why) => (
+            <div class="draft-notice" role="status">
+              <span>Not saved yet: {why()}</span>
+              <Show when={props.store.keyLost(existing!.id)}>
+                <Button size="sm" variant="outline" onClick={() => { props.store.discardKeyLost(existing!.id); props.onClose(true); }}>Discard edit</Button>
+              </Show>
+            </div>
+          )}
+        </Show>
+      </>}
+      menu={existing && (!existing.locked || !external()) ? () => <>
+        <Show when={!existing.locked}>
+          <Show when={props.store.aiEnabled}>
+            <DropdownMenuItem onSelect={() => { props.onClose(false); nextTask(() => props.store.ai.askAbout(`event:${existing!.id}`, existing!.title)); }}><MessageSquare size={16} /> Ask about this</DropdownMenuItem>
+          </Show>
+          <ConvertItems from="event" convert={convertible(props.store, existing!)} onPick={convertTo} />
+        </Show>
+        <Show when={!external()}>
+          <Show when={!existing.locked}><DropdownMenuSeparator /></Show>
+          <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
+        </Show>
+      </> : undefined}
+    />
   );
 }
 

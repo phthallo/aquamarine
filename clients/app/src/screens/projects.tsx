@@ -5,6 +5,8 @@ import type { Store } from "../store";
 import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { DropdownMenuItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
+import { FormActions, FormMenu } from "~/ui/form-actions";
 import { EmptyState } from "~/ui/empty-state";
 import type { TabDrop } from "~/ui/tabs";
 import type { MenuEntry } from "../actions/action";
@@ -23,7 +25,7 @@ import { normalizeFilter, ownedTasks, type TaskFilter } from "../views/task_filt
 import { isSnoozed } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { freeColor, PROJECT_COLORS } from "../project_colors";
-import { FileText, Inbox, ListChecks, PanelTop, Pencil } from "lucide-solid";
+import { Archive, FileText, Inbox, ListChecks, PanelTop, Pencil, Trash2 } from "lucide-solid";
 
 // Lists' own tabs, before the saved views: every open task, the unscheduled
 // ones, then each active project. A tab sets the view's filter; a task dropped
@@ -120,13 +122,14 @@ const UNSCHEDULED = "unscheduled";
 // id once saved, or null.
 export function projectEditor(store: Store, id?: string): Promise<string | null> {
   return openDialog<string | null>((close) => {
+    const there = () => !id || !!store.projects.get(id);
     let left = false;
     const guard = unsavedGuard(() => { left = true; close(null); });
     const leave = async (then: () => void) => { await guard.dismiss(); if (left) then(); };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="project-editor" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
-          <Show when={!id || store.projects.get(id)} fallback={<EmptyState size="line" title="This project was deleted." />}>
+        <DialogContent class="project-editor" sheet closeButton={!there()} sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
+          <Show when={there()} fallback={<EmptyState size="line" title="This project was deleted." />}>
             <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} leave={leave} />
           </Show>
         </DialogContent>
@@ -230,13 +233,15 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
             <FactsPart store={props.store} of={`aquamarine/project-${p().id}`} fold go={(route) => props.leave(() => { location.hash = `#/${route}`; })} />
           </Suspense>
         )}</Show>
-        <div class="form-actions">
+        <FormActions submit="Save" disabled={!name().trim()} start={
           <Show when={props.project}>
-            <Button type="button" variant="danger-quiet" onClick={remove}>Delete</Button>
-            <Button type="button" variant="outline" onClick={archive}>Archive</Button>
+            <FormMenu>
+              <DropdownMenuItem onSelect={archive}><Archive /> Archive</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
+            </FormMenu>
           </Show>
-          <Button type="submit" class="end" disabled={!name().trim()}>Save</Button>
-        </div>
+        } />
       </form>
     </>
   );

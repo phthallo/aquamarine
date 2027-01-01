@@ -28,31 +28,26 @@
   .tag-link:hover { color: var(--ink); text-decoration: underline; }
 }
 
-/* Save stays in view under a long list of names. */
-.project-editor form > .form-actions { position: sticky; bottom: -24px; z-index: var(--z-raised); margin-bottom: -24px; padding: 12px 0 24px; background: var(--bg); }
-[data-fullscreen].project-editor form > .form-actions { position: static; margin-bottom: 0; padding: 0; }
+/* Save stays in view under a long list of names or steps. */
+:is(.project-editor, .routine-editor) form > .form-actions { position: sticky; bottom: -24px; z-index: var(--z-raised); margin-bottom: -24px; padding: 12px 0 24px; background: var(--bg); }
+[data-fullscreen]:is(.project-editor, .routine-editor) form > .form-actions { position: static; margin-bottom: 0; padding: 0; }
 
 /* Colour pickers for projects and tags */
 .field > span.label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
 
 /* Task and event sheets: an icon column, then controls that only show a
    fill on hover and focus. */
-.sheet form.stack { gap: 4px; }
 .sheet .field { margin: 0; }
-.sheet .field.title, .sheet .make-task, .sheet .form-actions { margin-left: 36px; }
-.sheet .field.title input { min-height: 44px; padding: 4px 10px; font-size: var(--text-3xl); line-height: 1.25; background: none; }
+.sheet .field.title input { min-height: 44px; padding: 4px 7px; font-size: var(--text-3xl); line-height: 1.25; background: none; }
 .sheet .field.title input:focus { background: var(--field-fill-on); }
 .sheet .field.title > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.sheet .form-actions { flex-wrap: wrap; gap: 4px; margin-top: 8px; }
-.sheet .form-actions .end { margin-left: auto; font-size: var(--text-sm); }
-.sheet .form-actions .danger { color: var(--danger); }
 /* The sheet scrolls and would clip a floating list, so suggestions push
    the rows below them down instead. */
 .sheet .pick ul { position: static; margin-top: 4px; }
 .sheet .subtasks:empty { display: none; }
 
-/* Task sheet: title, notes and subtasks, then the properties, side by side
-   on wide windows. Only the body scrolls, so the actions stay in view, and
+/* The task and event forms (screens/record_form.tsx): the text, then the rows,
+   side by side where the form is wide. Only the body scrolls, so the actions stay in view, and
    the dialog itself does not clip: suggestion lists are fixed overlays
    (float_list.ts) and may hang past its edge. */
 .task-editor.sheet { width: min(860px, calc(100vw - 32px)); max-width: none; }
@@ -61,12 +56,10 @@
   .task-editor.sheet { top: 8dvh; translate: -50% 0; max-height: 88dvh; }
 }
 .task-editor .pick ul { position: fixed; right: auto; z-index: var(--z-popover); margin: 0; }
-.task-editor .field.title { flex: 1; min-width: 0; margin: 0 32px 0 0; }
+.task-editor .te-title .field { flex: 1; min-width: 0; }
 .task-editor .field.title textarea { display: block; width: 100%; min-height: 44px; padding: 4px 7px; background: none; font: inherit; font-size: var(--text-3xl); line-height: 1.25; color: var(--ink); resize: none; overflow: hidden; overflow-wrap: anywhere; }
 .task-editor .field.title textarea:focus { background: var(--field-fill-on); }
 .task-editor .priority select:is([data-level="2"], [data-level="3"]) { color: var(--warn); }
-/* The margin clears the desktop dialog's close button, which the full-screen sheet has in its header. */
-.task-editor[data-fullscreen] .field.title { margin-right: 0; }
 .task-editor :is(.notes, .subtasks-field) > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .task-editor .notes textarea { min-height: 52px; padding: 5px 7px; background: none; font: inherit; font-size: var(--note-text); line-height: 1.5; color: var(--ink); resize: none; overflow: hidden; }
 .task-editor .notes textarea:focus { background: var(--field-fill-on); }
@@ -87,12 +80,12 @@
 }
 
 /* Kit dialogs below NARROW (ui/dialog.tsx sets data-fullscreen): the whole
-   screen, with Cancel and the main action in a header drawn first. The
+   screen, with Cancel and the main action in a header. The
    content scrolls under the header and above the keyboard. :root outranks
    the kit's utilities, which load after this sheet. */
 :root [data-fullscreen] { --sheet-left: max(16px, var(--safe-left)); --sheet-right: max(16px, var(--safe-right)); top: 0; left: 0; translate: none; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; padding: 0 var(--sheet-right) calc(16px + max(var(--kb-inset), var(--safe-bottom))) var(--sheet-left); border-width: 0; border-radius: 0; }
 [data-fullscreen] > * { flex: none; }
-/* The header's action stands in for the form's own submit button. */
-[data-fullscreen]:has(.sheet-action) form button[type="submit"] { display: none; }
-.sheet-head { position: sticky; top: 0; z-index: var(--z-raised); order: -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: calc(56px + var(--safe-under-note)); margin: 0 calc(-1 * var(--sheet-right)) 0 calc(-1 * var(--sheet-left)); padding: var(--safe-under-note) max(12px, var(--safe-right)) 0 max(4px, var(--safe-left)); background: inherit; border-bottom: 1px solid var(--line); }
+/* The header's buttons stand in for the form's own. */
+[data-fullscreen]:has(.sheet-action) form button[type="submit"], [data-fullscreen]:is(.task-editor, :has(.sheet-action)) form .form-actions > .cancel { display: none; }
+.sheet-head { position: sticky; top: 0; z-index: var(--z-raised); display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: calc(56px + var(--safe-under-note)); margin: 0 calc(-1 * var(--sheet-right)) 0 calc(-1 * var(--sheet-left)); padding: var(--safe-under-note) max(12px, var(--safe-right)) 0 max(4px, var(--safe-left)); background: inherit; border-bottom: 1px solid var(--line); }
 

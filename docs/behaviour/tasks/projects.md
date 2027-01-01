@@ -20,9 +20,7 @@ stateDiagram-v2
     Dialog --> Closed: Escape, click outside (discard)
     Dialog --> Saved: Save or Enter with a name (commit)
     Dialog --> Archived: "Archive" (commit, no question)
-    Dialog --> Asking: "Delete"
-    Asking --> Deleted: "Delete" (commit)
-    Asking --> Dialog: Cancel, Escape or click outside (discard)
+    Dialog --> Deleted: "Delete" (commit, with Undo)
     Archived --> Active: "Restore" in "Archived projects" (commit)
     Saved --> [*]
     Deleted --> [*]
@@ -40,7 +38,7 @@ stateDiagram-v2
 
 ### Ending at once
 
-Escape, a click outside or the dialog's close button closes it with nothing saved, when no field was touched. Once a field has been edited, closing asks "Discard changes?" with "Discard" and a cancel button. The name must not be blank: "Save" is disabled and Enter does nothing. Choosing "Cancel" in the delete question returns to the dialog.
+Escape, a click outside or "Cancel" closes it with nothing saved, when no field was touched. Once a field has been edited, closing asks "Discard changes?" with "Discard" and a cancel button. The name must not be blank: "Save" is disabled and Enter does nothing.
 
 ### Becoming extended
 
@@ -54,7 +52,7 @@ The dialog has these fields:
 | Keyword | Tag picker with "#" | Only for an existing project. One keyword. The hint reads "Captured text with #keyword goes to this project." Saved in lower case. |
 | Note | Note picker | Links a note; "New" makes a note named after the project when saved. |
 
-For an existing project there are also "Archive" and "Delete" buttons.
+"Cancel" and "Save" are at the right end. For an existing project the "More actions" menu ("…") at the left end has "Archive" and "Delete".
 
 ### While extended
 
@@ -71,7 +69,7 @@ For an existing project there are also "Archive" and "Delete" buttons.
 - **Save.** The tab appears or changes at once on this device and one write is queued. A new project is chosen in the row, so the views filter to it. When the server accepts it, nothing visible changes. A new project goes to the end of the order.
 - **Archive.** No question is asked. The dialog closes when the write is accepted locally; if it fails, the dialog stays open and an error note shows. The tab leaves the row and the project appears in "Archived projects". Its tasks stay in it and stay visible in other filters, but the project no longer appears in the "Project" drop-downs of the filter and of the task editor, and "#keyword" no longer matches it.
 - **Restore.** The tab returns at its old place in the order.
-- **Delete.** The question reads "Delete <name>?" with "Its tasks stay, without a project." and the buttons "Delete" and "Cancel". After "Delete" the project and its tab are gone, the row chooses "All" if the deleted project was chosen, and every task that was in it shows no project at once. The linked page, if any, is not deleted. A project made on this device and never sent is simply forgotten.
+- **Delete.** No question is asked. The dialog closes and a note reads "Deleted <name>. Its tasks stay, without a project." with Undo. The project and its tab are gone, the row chooses "All" if the deleted project was chosen, and every task that was in it shows no project at once. The linked page, if any, is not deleted. A project made on this device and never sent is simply forgotten.
 - **Reorder.** Dropping a tab between others puts it there. The new order is queued as one write. Archived projects are not reordered.
 
 If the server refuses a write, the project returns to the server's version and an error note shows ([records and sync](../foundations/records-and-sync.md#finishing)).
@@ -92,7 +90,7 @@ If the server refuses a write, the project returns to the server's version and a
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the dialog; nothing saved. | In the delete question, means Cancel. In the dialog, asks "Discard changes?". |
+| Escape | Closes the dialog; nothing saved. | Asks "Discard changes?". |
 | Click outside | Same. | Same. |
 | Navigate away | Cannot happen; the dialog is modal. | Same. |
 | Switch workspace | Not confirmed. | Not confirmed. |

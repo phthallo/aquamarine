@@ -8,7 +8,7 @@
 .linked-from ul { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .linked-from .kind { margin-left: 4px; }
 /* Lined up with the title's text, past the input's own padding. */
-.sheet .make-task { align-self: flex-start; margin-bottom: 4px; padding-left: 11px; font-size: var(--text-sm); }
+.sheet .make-task { align-self: flex-start; margin-bottom: 4px; padding-left: 8px; font-size: var(--text-sm); }
 .erow { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: start; }
 .erow .ic { display: flex; align-items: center; height: var(--btn-h); color: var(--ink-3); }
 .erow .line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
@@ -64,8 +64,8 @@
 }
 @media (pointer: coarse) { .task-editor .te-body { margin-inline: -12px; padding-inline: 12px; } }
 /* What a rename read from the title: filled fields with ×, offers with Use. */
-.task-editor .te-read { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 32px 0 8px; }
-.task-editor .te-suggest { margin: 4px 32px 0 8px; }
+.task-editor .te-read { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0 8px; }
+.task-editor .te-suggest { margin: 4px 0 0 8px; }
 .erow .te-bias { flex-basis: 100%; margin: 0; font-size: var(--text-sm); }
 .task-editor .te-read .chip { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; }
 .task-editor .te-read .chip.offer { border: 1px dashed var(--line-strong); background: none; }
@@ -86,13 +86,11 @@
 :is(.task-editor, .event-editor) .te-add button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
 @media (hover: hover) { :is(.task-editor, .event-editor) .te-add button:hover { background: var(--state-hover); color: var(--ink); } }
 .task-editor .linked-from { margin: 8px 0 0 36px; }
-.task-editor .te-actions { display: flex; align-items: center; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-.task-editor .te-actions .end { margin-left: auto; font-size: var(--text-sm); }
-@media (min-width: 768px) {
-  .task-editor .te-body { grid-template-columns: minmax(0, 1fr) 376px; gap: 20px; }
-  /* Starts below the dialog's close button. */
-  .task-editor .te-props { padding: 32px 0 0 16px; border-left: 1px solid var(--line); }
-}
+.task-editor .te > :is(p, .draft-notice) { margin: 12px 0 0; }
+.task-editor .te > .form-actions { padding-top: 12px; border-top: 1px solid var(--line); }
+/* By the form's own width (record_form.tsx), in a dialog or a pane. */
+.te[data-tile="full"] > .te-body { grid-template-columns: minmax(0, 1fr) 376px; gap: 20px; }
+.te[data-tile="full"] .te-props { padding-left: 16px; border-left: 1px solid var(--line); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .task-editor form.te { flex: 1 1 auto; min-height: 0; max-height: none; }
 }

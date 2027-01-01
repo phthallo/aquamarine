@@ -97,6 +97,8 @@ const ChipCombobox = (props: ChipComboboxProps) => {
       commit([...chosen().filter((c) => c !== v), v])
       setText("")
       search("")
+      // The list can hang over a form's buttons, so it goes once it was used.
+      if (searching()) setOpen(false)
     } else {
       commit([v])
       setOpen(false)
@@ -159,7 +161,7 @@ const ChipCombobox = (props: ChipComboboxProps) => {
 
   return (
     <div class={props.class ? `pick ${props.class}` : "pick"} id={`${props.id}-field`}>
-      <div class="box" onClick={() => input.focus()}>
+      <div class="box" onClick={() => { input.focus(); setOpen(true) }}>
         <For each={chosen()}>{(value) => (
           <span class={view(value).class || "chip"} data-tag-menu={fixed()?.hash ? value : undefined}>
             <Show when={props.onOpen} fallback={<span>{view(value).label}</span>}>{(openValue) => (
