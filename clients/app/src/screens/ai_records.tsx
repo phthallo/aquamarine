@@ -148,10 +148,11 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
     else if (item.kind === "conversation") props.nav.go(`settings/history?run=${item.id}`);
     else props.nav.go("calendar");
   };
+  const title = () => proseDates(props.block.title || "");
   return (
-    <div class="ai-records" classList={{ chips: notes() }} role="group" aria-label={props.block.title || undefined}>
-      <Show when={props.block.title}><div class="ai-records-title group-label">{props.block.title}</div></Show>
-      <Show when={props.block.items.length} fallback={<p class="ai-records-empty">{props.block.empty || "Nothing found"}</p>}>
+    <div class="ai-records" classList={{ chips: notes() }} role="group" aria-label={title() || undefined}>
+      <Show when={title()}><div class="ai-records-title group-label">{title()}</div></Show>
+      <Show when={props.block.items.length} fallback={<p class="ai-records-empty">{proseDates(props.block.empty || "Nothing found")}</p>}>
         <ul>
           <For each={all() ? rows() : rows().slice(0, SHOWN)}>{(item) => {
             const Icon = RECORD_ICONS[item.kind] || FileText;
@@ -167,7 +168,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
                   <span class="t">{titleOf(item)}</span>
                   <span class="about">
                     <Show when={when()}>{(text) => <span class="when"><Show when={state().late}><span class="late">Overdue</span>{" "}</Show>{text()}</span>}</Show>
-                    <Show when={item.reason}><span class="why">{item.reason}</span></Show>
+                    <Show when={item.reason}>{(reason) => <span class="why">{proseDates(reason())}</span>}</Show>
                     <Show when={item.quote}><q class="why" dir="auto">{item.quote}</q></Show>
                   </span>
                 </button>
