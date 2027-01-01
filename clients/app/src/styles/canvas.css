@@ -138,6 +138,7 @@
 /* The search for a card (canvas/add_picker.tsx): the palette's list in a popover, or a phone's whole screen. */
 .canvas-add { width: 320px; max-width: calc(100vw - 16px); margin: 0; padding: 0; overflow: hidden; }
 .canvas-add-head { display: flex; align-items: center; gap: 4px; padding: 8px 8px 0; }
+.canvas-add-head > .search-field { min-width: 0; }
 /* A field inside the popover, not the palette's own across its top. */
 .palette .canvas-add-head input { flex: 1; min-width: 0; min-height: var(--btn-h); padding-inline: 10px; border-radius: var(--radius); font-size: var(--text-base); }
 .palette .canvas-add-head .search-field > input { min-height: 0; padding: 0; }
