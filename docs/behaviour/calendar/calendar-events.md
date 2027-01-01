@@ -26,7 +26,7 @@ stateDiagram-v2
 ### Starting
 
 - **Click in a column**: opens the sheet for the quarter-hour slot under the pointer, one hour long.
-- **Drag in a column**: opens it for the quarter hours covered, in either direction. A movement under 4 px counts as a click. Escape ends the drag with nothing made. On a touch screen a swipe scrolls instead; a 400 ms hold first starts the selection, and a tap makes an hour-long event ([drag and drop](../foundations/drag-and-drop.md#calendar-on-touch)).
+- **Drag in a column**: opens it for the quarter hours covered, in either direction. A movement under 4 px counts as a click. Escape ends the drag with nothing made. On a touch screen a swipe scrolls instead; a 400 ms hold first starts the selection, and a tap makes an hour-long event from the full or half hour at or before the finger ([drag and drop](../foundations/drag-and-drop.md#calendar-on-touch)).
 - **"New event"** in the header (only "+", to the right of the "More actions" menu, when the pane is narrow): opens the sheet at the "Workday" start, one hour long, on today when it is among the days shown and on the first day shown otherwise.
 - **Click on an event block**: opens the sheet filled with the event. An event from an extension opens its own record instead of the sheet.
 - **Drag a task onto a column**: schedules the task at the dropped time.

@@ -717,7 +717,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     editEvent({ start, end: new Date(start.getTime() + 3600000) });
   };
   // A tap on a column's empty space by a finger or pen, taken by the
-  // column's click, which a swipe that scrolled never sends.
+  // column's click, which a swipe that scrolled never sends. It starts at a
+  // full or half hour: a finger can't pick a quarter.
   let tap: { ymd: string; from: number } | null = null;
   const onColumnDown = (e: PointerEvent, ymd: string) => {
     tap = null;
@@ -1106,7 +1107,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 style={{ height: `${shownHours().length * hourHeight()}px` }}
                 onPointerDown={(e) => onColumnDown(e, date)}
                 onTouchStart={blockTouchScroll}
-                onClick={() => { if (tap) newHour(tap.ymd, tap.from); tap = null; }}
+                onClick={() => { if (tap) newHour(tap.ymd, Math.floor(tap.from * 2) / 2); tap = null; }}
                 ref={(el) => columnTarget(el, date)}
               >
                 <For each={rows()}>{(row) => <div class="hour" style={{ height: `${row.height}px` }} />}</For>
