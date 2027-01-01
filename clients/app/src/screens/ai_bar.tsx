@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { GripVertical } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
@@ -502,6 +502,8 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
     if (list.some((b) => b.type === "proposals")) list = list.filter((b) => b.type !== "sources" || b.notes.length || b.web);
     return list.filter((b) => b.type !== "journal" && b.type !== "sheet_at" && !props.skip?.(b));
   };
+  const changed = createMemo(() => props.run.blocks?.find((b) => b.type === "sheet_at")?.run);
+  const plan = createMemo(() => changed() ?? props.hidden?.find((r) => r.id === props.run.answers && r.blocks?.some((b) => b.type === "sheet"))?.id);
   // A text without the sentences that its rows say already. What was left out
   // stays so once the changes are decided and the rows read otherwise.
   let left: { from: string; text: string } | undefined;
