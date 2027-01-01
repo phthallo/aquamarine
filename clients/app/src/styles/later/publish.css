@@ -5,7 +5,6 @@
 .doc .toolbar.folded .page-actions .publish-trigger { width: 1px; min-width: 0; height: 1px; min-height: 0; padding: 0; overflow: hidden; visibility: hidden; }
 /* Publish panel */
 .doc .toolbar .page-actions .publish-trigger { position: relative; }
-.doc .toolbar .page-actions .publish-trigger[aria-pressed="true"] { color: var(--accent-text); }
 .publish-trigger .dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; background: var(--warn); }
 .publish-pop { width: 320px; max-width: calc(100vw - 24px); max-height: 75vh; overflow-y: auto; }
 .publish-panel { display: flex; flex-direction: column; gap: 16px; font-size: var(--text-sm); }

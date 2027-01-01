@@ -30,7 +30,7 @@ export const SplitIconButton = (props: {
       </button>
     </Show>
     <DropdownMenu placement="bottom-end">
-      <DropdownMenuTrigger as={IconButton} label={props.menuLabel} class="split-icon-more">
+      <DropdownMenuTrigger as={IconButton} size={props.labelled ? "md" : "sm"} label={props.menuLabel} class="split-icon-more">
         <ChevronDown size={12} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent>
