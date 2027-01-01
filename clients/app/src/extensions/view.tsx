@@ -161,7 +161,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // The frame dropped the last render, so the next one is posted even when
   // its HTML is the same.
   let undrawn = false;
+  // The last load that leaves an action's or command's error on the screen.
+  let keeps = 0;
   let generation = 0;
+  const fail = (message: string) => { setError(message); keeps = generation; };
   let shown = 0;
   let shownPath: string | null = null;
   let body: HTMLDivElement | undefined;
@@ -198,15 +201,22 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         shownPath = path;
         setHtml(markup);
         if (undrawn || (owed !== null && n > owed)) post(markup, listed());
-        setError(null);
+        if (n > keeps) setError(null);
         h.keepRender(props.extensionId, props.viewId, path, markup);
       },
       (e) => {
         if (n !== generation) return;
         if (waits()) recordsMoved = true;
-        else setError((e as Error).message);
+        else { setError((e as Error).message); keeps = 0; }
       }
     );
+  }
+  // Draws what the frame dropped. That is no answer to a failed action, so the
+  // action's error stays.
+  function loadDropped() {
+    const kept = undrawn && keeps;
+    load(formWaits);
+    if (kept) keeps = generation;
   }
   // Renders once the running extension has registered this view, again when
   // an update swaps in its new version, when its records change and when its pane changes
@@ -352,7 +362,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
         url: (url) => openExtensionUrl(url),
-        command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => setError(err.message)); },
+        command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => fail(err.message)); },
         export: (collection) => void attempt(async () => (await import("../exports")).exportRecords(props.store, props.extensionId, collection)),
         act: (action, data, ask, sent) => {
           const yes = ask ? confirm(ask.title, { body: ask.body ?? undefined, action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
@@ -361,8 +371,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           yes.then((ok) => (ok ? act(action, data, sent) : false)).then((done) => {
             if (done === true) return;
             frame?.post({ t: "idle", n: sent.n, ...(typeof done === "string" ? { error: done } : {}) });
-            // A render that waited for this answer. It would clear an error.
-            if (undrawn && !error() && !formWaits()) load(formWaits);
+            // A render that waited for this answer.
+            if (undrawn && !formWaits()) loadDropped();
           });
         },
         suggest: (kind, text, exclude, kinds) => suggestions(props.store, kind, text, exclude, kinds),
@@ -412,7 +422,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           if (frame) host()?.setUnsaved(props.extensionId, frame, dirty || editing);
           unsaved = dirty;
           inForm = editing;
-          if (recordsMoved && !formWaits()) load(formWaits);
+          if (recordsMoved && !formWaits()) loadDropped();
         },
         placed: rowsPlaced,
         decide: (ids, verb) => void decideRows(ids, verb),
@@ -665,7 +675,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       // earlier action may still wait for its own.
       if (owed !== null) owed = before;
       if (form) return (e as Error).message || "Not saved. Try again.";
-      setError((e as Error).message);
+      fail((e as Error).message);
       return false;
     } finally {
       setBusy(false);

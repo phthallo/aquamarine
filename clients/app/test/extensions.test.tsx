@@ -4966,6 +4966,12 @@ describe("extension tabs", () => {
     expect([view.state(), form().querySelector(".ext-error")?.textContent]).toEqual(["book+scarf true Call one+two", "Say what you did."]);
   });
 
+  it("draws a render that a press held back once its action has failed, and keeps the reason", async () => {
+    const view = await anaView();
+    await pressDuringDraw(view, view.screen.el.querySelector<HTMLElement>('button[data-action="fail"]')!);
+    expect([view.state(), view.screen.el.querySelector(".ext-view-body > .ext-error")?.textContent]).toEqual(["book+scarf true Call one+two", "The server is busy. Try again."]);
+  });
+
   it("ends a field's save when a form is changed or a button is pressed during it, and when the view draws the same page", async () => {
     const { screen, field, settled, saved, hold, type, press } = await anaView();
     const end = hold();
