@@ -1053,7 +1053,11 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] GET /api/v1/browser/tasks/:id/events (server-sent events; `Last-Event-ID`)
 - [x] POST /api/v1/browser/tasks/:id/messages
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
-  `auto_apply=1` lists the waiting changes of workflow runs that save at once)
+  `auto_apply=1` lists the waiting changes of workflow runs that save at once;
+  Rust only, here and wherever a change is answered: `was` on an applied change
+  of a task or an event has the `due_on`, `scheduled_at`, `duration_minutes`
+  and `priority`, or the `starts_at`, `ends_at` and `all_day`, that it
+  replaced, and is left out without any)
 - [x] POST /api/v1/ai/actions/batch (Rust only; `decision` is accept, skip, undo or reopen; `again` maps the id of a change that its service didn't confirm to its `unconfirmed_at`, to call the service again, and `shown` the id of a collection's change to its `parts`; a change that others were using at the same moment on each of three tries is refused with 409; case `agent-access/sets-at-the-same-moment`)
 - [x] PATCH /api/v1/ai/actions/:id (Rust only)
 - [x] POST /api/v1/ai/actions/:id/apply (Rust only: `again`, a change's `unconfirmed_at`, calls again a service that didn't confirm the change; without it that is refused with 409; case `ai/unconfirmed-service-change`; `shown`: the `parts` of a collection's change as the card showed them, refused with 409 when it would now take other values out of sight; case `collections/agent-removes-values`)
