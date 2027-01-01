@@ -6,10 +6,12 @@
 // last, in one write to the member's preference.
 import { renameLinks } from "../attachments";
 import { madeTask, Partly } from "../notify";
+import { pageEditedSince } from "../page_edits";
 import { freeColor } from "../project_colors";
 import type { Store } from "../store";
 import { addViews, removeViews } from "../views/generic/saved";
 import type { NewPage } from "../store/imports";
+import type { Project, Routine } from "../types";
 import { foldersFor, type ChangeSetPlan, type Parent } from "./plan";
 
 export interface Applied {
@@ -97,26 +99,46 @@ export async function applyPlan(store: Store, plan: ChangeSetPlan, ticked: strin
   return done;
 }
 
+// What a person sets in a project or a routine. The server fills the rest in.
+const ofProject = (p: Project) => [p.name.trim(), p.color, p.keyword || "", p.page_id ?? "", p.other_names ?? []];
+const ofRoutine = (r: Routine) => [r.name.trim(), r.color, r.icon || "", r.finish_by || "", [...(r.days ?? [])].sort(), (r.steps ?? []).map((s) => [s.name.trim(), s.icon || "", s.estimated_seconds, !!s.optional, s.page_id ?? ""])];
+
+function editedSince<T>(read: () => T | undefined, parts: (record: T) => unknown[]) {
+  const text = () => { const record = read(); return record && JSON.stringify(parts(record)); };
+  const made = text();
+  return () => { const now = text(); return !!now && now !== made; };
+}
+
 // Called right after `applyPlan`: answers how to take back what it made,
-// notes before the folders that hold them, inner ones first. A task edited
-// since, or with a subtask added since, stays, with its project. Workflows are
-// paused, as only uninstalling an extension deletes its workflows. Files added
-// as attachments stay; a later import of the same files adds nothing.
+// notes before the folders that hold them, inner ones first. What was edited
+// since stays: a task, also with a subtask added since, with its project, and
+// a note with the folders it is in. Workflows are paused, as only
+// uninstalling an extension deletes its workflows. Files added as attachments
+// stay; a later import of the same files adds nothing.
 export function undoApplied(store: Store, done: Applied, text: string, pauseWorkflow?: (id: string) => Promise<unknown>) {
   const tasks = done.tasks.map((id) => madeTask(store, id));
+  const projectsMade = done.projects.map((id) => ({ id, edited: editedSince(() => store.projects.get(store.serverId(id)), ofProject) }));
+  const routines = done.routines.map((id) => ({ id, edited: editedSince(() => store.routines.get(store.serverId(id)), ofRoutine) }));
+  const pages = done.pages.map((id) => ({ id, edited: pageEditedSince(store, id) }));
   return async () => {
     const projectOf = (t: { id: string }) => store.serverId(store.tasks.get(store.serverId(t.id))?.project_id ?? "");
     const projects = new Map(tasks.map((t) => [t, projectOf(t)]));
     const { deleted } = await store.deleteMadeTasks(tasks.filter((t) => !t.edited()));
-    const kept = tasks.filter((t) => !deleted.includes(t));
-    const used = new Set(kept.map(projectOf));
+    const gone = new Set(deleted);
+    const kept = { task: tasks.filter((t) => !gone.has(t)), routine: routines.filter((r) => r.edited()), project: projectsMade.filter((p) => p.edited()), note: pages.filter((p) => p.edited()) };
+    const used = new Set([...kept.task.map(projectOf), ...kept.project.map((p) => store.serverId(p.id))]);
     for (const id of done.workflows) await pauseWorkflow?.(id);
-    for (const id of done.routines) await store.deleteRoutine(store.serverId(id));
+    for (const r of routines) if (!kept.routine.includes(r)) await store.deleteRoutine(store.serverId(r.id));
     for (const id of done.projects.map((p) => store.serverId(p))) {
       if (!used.has(id)) await store.deleteProject(id, tasks.filter((t) => store.serverId(projects.get(t)!) === id).map((t) => store.serverId(t.id)));
     }
-    for (const id of [...done.pages].reverse()) await store.archivePage(id);
+    const held = new Set<string>();
+    for (const { id } of kept.note) {
+      for (let at: string | null | undefined = store.serverId(id); at && !held.has(at); at = store.pages.get(at)?.parent_id) held.add(at);
+    }
+    for (const id of [...done.pages].reverse()) if (!held.has(store.serverId(id))) await store.archivePage(id);
     await removeViews(store, done.views);
-    return new Partly(kept.length, text);
+    const units = Object.entries(kept).filter(([, list]) => list.length);
+    return new Partly(units.reduce((n, [, list]) => n + list.length, 0), text, units.length > 1 ? "record" : units[0]?.[0]);
   };
 }

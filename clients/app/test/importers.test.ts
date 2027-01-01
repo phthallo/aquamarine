@@ -137,6 +137,33 @@ describe("importers", () => {
     store.stop();
   });
 
+  it("keeps on Undo the notes, projects and routines edited since, with the folders of those notes", async () => {
+    const server = fakeServer({ tasks: [], projects: [], routines: [], pages: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const ids = Object.fromEntries(["Work", "Plans", "Home", "List", "Garden"].map((t) => [t, crypto.randomUUID()]));
+    const page = (title: string, parent: string | null, kind: "page" | "folder") => ({ id: ids[title], title, body: "", kind, parent_id: parent && ids[parent] });
+    await store.writePages([page("Work", null, "folder"), page("Home", null, "folder"), page("Plans", "Work", "page"), page("List", "Home", "page"), page("Garden", "Home", "page")]);
+    const projects = [await store.createProject({ name: "Move house" }), await store.createProject({ name: "Paint" })];
+    const routines = [await store.createRoutine({ name: "Morning", steps_attributes: [{ name: "Tea", estimated_seconds: 300 }] }), await store.createRoutine({ name: "Evening" })];
+    const undo = undoApplied(store, { pages: Object.values(ids), notes: [], projects: projects.map((p) => p.id), tasks: [], routines: routines.map((r) => r.id), workflows: [], views: [], files: { added: 0, failed: 0 } }, "Added 7 records");
+    await store.flush();
+    await store.updatePage(ids.Plans, { body: "Ask Sam" });
+    // Put back as it was, which is no edit.
+    await store.updatePage(ids.List, { body: "Milk" });
+    await store.flush();
+    await store.updatePage(ids.List, { body: "" });
+    await store.updateProject(store.serverId(projects[0].id), { name: "Move flat" });
+    await store.updateRoutine(store.serverId(routines[0].id), { finish_by: "08:00" });
+    await store.flush();
+    expect(await undo()).toMatchObject({ kept: 3, unit: "record" });
+    await store.flush();
+    expect([...store.pages.values()].filter((p) => !p.archived_at).map((p) => p.title).sort()).toEqual(["Plans", "Work"]);
+    expect([...store.projects.values()].map((p) => p.name)).toEqual(["Move flat"]);
+    expect([...store.routines.values()].map((r) => r.name)).toEqual(["Morning"]);
+    store.stop();
+  });
+
   it.each([["online", false], ["made offline", true]])("keeps on Undo %s a task that another device gave a subtask, with its steps and project", async (_, offline) => {
     const server = fakeServer({ tasks: [], projects: [] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
