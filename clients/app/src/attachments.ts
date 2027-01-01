@@ -77,9 +77,9 @@ export interface AttachmentHost {
   noteId(page: string): string;
   // Rewrites the stored body of note `page`, for a note no editor has open.
   editNote(page: string, edit: (body: string) => string): void;
-  // Rewrites the capture message that holds this link and is in no note yet,
-  // for a file added before the app last closed.
-  editMessage(markdown: string, next: string): void;
+  // Rewrites the capture message that `upload` belongs to and that is in no note
+  // yet, for a file added before the app last closed.
+  editMessage(upload: Upload, markdown: string, next: string): void;
   // Gives the files kept without a note theirs (lost_files.ts). Answers those
   // to look for `later`, and those whose note is `gone`.
   findNotes(uploads: Upload[]): Promise<{ later: Upload[]; gone: Upload[] }>;
@@ -922,7 +922,7 @@ export class Attachments {
           }
           const { name, type } = opened;
           const { size, added, page } = details;
-          upload = this.upload({ id, file: null, name, type, size, added, inTurn: true, page, edit: { insert: () => {}, replace: (markdown, next) => host.editMessage(markdown, next) } });
+          const made = upload = this.upload({ id, file: null, name, type, size, added, inTurn: true, page, edit: { insert: () => {}, replace: (markdown, next) => host.editMessage(made, markdown, next) } });
           Object.assign(upload, { release, tried: true, waiting: true, kept: true, sealed: opened.key != null });
           found.push(upload);
         } catch (e) {

@@ -944,6 +944,8 @@ export class CaptureChat {
       ...(prompt != null && { prompt }), ...(links && { links }), ...(to && { to: { id: to.id, conversation_id: to.conversation_id }, sentId })
     };
     this.live.set(message.id, message);
+    // A link typed here is to another message's file (sendFiles sets its own).
+    this.files.set(message.id, []);
     this.messages = [...this.messages, { ...message }];
     this.store.changed();
     return this.enqueue(message);
@@ -1374,8 +1376,11 @@ export class CaptureChat {
   }
 
   // A file added before the app last closed was renamed or given up on.
-  relinkFile(markdown: string, next: string) {
-    const message = [...this.live.values()].find((m) => m.text.includes(markdown));
+  // Its message is the one it is known to belong to, else the first with its
+  // link that isn't in a note.
+  relinkFile(upload: Upload, markdown: string, next: string) {
+    const linking = [...this.live.values()].filter((m) => m.text.includes(markdown));
+    const message = linking.find((m) => this.files.get(m.id)?.includes(upload)) ?? linking.find((m) => !m.written);
     if (!message) return;
     const { pageId } = message;
     this.relinked(message, markdown, next);
