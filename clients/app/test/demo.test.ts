@@ -384,6 +384,19 @@ describe("the demo", () => {
     expect(backend.state.tasks.some((t) => t.id === deleted.arguments.id)).toBe(false);
   });
 
+  it("keeps handwriting until it is erased", async () => {
+    const backend = new DemoBackend(prefixedStorage(localStorage));
+    const ids = async (from: DemoBackend, query: string) => (await (await call(from, "GET", `/ink?${query}`)).json()).map((g: any) => g.id);
+    for (const id of ["b", "a"]) await call(backend, "POST", "/ink", { id, target_kind: "page", target_id: "p1", data: {} });
+    await call(backend, "POST", "/ink", { id: "c", target_kind: "event", target_id: "e1", data: {} });
+    await backend.written();
+    const reloaded = new DemoBackend(prefixedStorage(localStorage));
+    expect(await ids(reloaded, "target_kind=page&target_id=p1&limit=200")).toEqual(["a", "b"]);
+    expect(await ids(reloaded, "target_kind=page&target_id=p1&limit=1&after=a")).toEqual(["b"]);
+    await call(reloaded, "DELETE", "/ink/a");
+    expect(await ids(reloaded, "target_kind=page")).toEqual(["b"]);
+  });
+
   it("counts only changes to the person's records towards the sign-up offer", async () => {
     const backend = new DemoBackend(prefixedStorage(localStorage));
     await call(backend, "PATCH", "/me", { preferences: { theme: "dark" } });
