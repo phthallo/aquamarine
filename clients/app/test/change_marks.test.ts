@@ -33,7 +33,7 @@ describe("change marks", () => {
     const before = "# Trip\n\nBook the room\n\nPack the bags";
     const body = "# Trip\n\nBook the room at Pebblebed\n\nPack the bags";
     const blocks = markBlocks(body, [mark("a", before, { after: body })]);
-    expect(blocks).toEqual([{ index: 1, text: "Book the room at Pebblebed", added: ["at Pebblebed"], marks: [expect.objectContaining({ id: "a" })] }]);
+    expect(blocks).toEqual([{ index: 1, text: "Book the room at Pebblebed", added: ["at Pebblebed"], marks: [expect.objectContaining({ id: "a" })], was: new Map([[expect.objectContaining({ id: "a" }), "Book the room"]]) }]);
   });
 
   // The element is looked up among the blocks of the rich editor's document.

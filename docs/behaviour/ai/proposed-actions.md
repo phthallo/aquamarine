@@ -312,7 +312,9 @@ The reason shows as the step's result: "It is saved once nobody has the record o
 
 A job tries the waiting writes every minute. When the record is free, it takes the record's lock for the write's run and saves the write. The saved write then gets a [change mark](change-marks.md) like any other change. If the record changed while the write waited (any change not made by an agent), or the write has waited over 24 hours, it is not saved. It becomes a proposal instead: a suggestion with a hollow diamond mark that also shows under Needs you.
 
-The app counts a note as open and reported while the member uses it, so a write never lands above the viewport. Not covered: changes the app applies itself to encrypted notes (they happen on the device), and `notes_append` by date. Tests: contract cases `marks/an-open-note-holds-an-agents-write`, `marks/a-note-changed-while-held-gets-a-proposal` and `marks/a-locked-note-waits-for-the-other-run`, and the unit tests in `crates/aquamarine-server/src/routes/ai/etiquette.rs`.
+An [edit with an agent](agents.md#edit-with-an-agent) is different: the member asked for it, so its changes wait only for the open app to put them in, or for the note to be closed.
+
+The app counts a note as open and reported while the member uses it, so any other write never lands above the viewport. Not covered: changes the app applies itself to encrypted notes (they happen on the device), and `notes_append` by date. Tests: contract cases `marks/an-open-note-holds-an-agents-write`, `marks/a-note-changed-while-held-gets-a-proposal` and `marks/a-locked-note-waits-for-the-other-run`, and the unit tests in `crates/aquamarine-server/src/routes/ai/etiquette.rs`.
 
 ## Suggestions of outside agents
 

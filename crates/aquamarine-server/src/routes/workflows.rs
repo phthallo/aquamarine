@@ -7962,10 +7962,12 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
 const RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
 
 /// SQL: whether the run `r` is one that [`retry_later`] starts again, unless
-/// it has [`acted`]. $3 is [`agent::MARKS_CALLS`].
+/// it has [`acted`]. $3 is [`agent::MARKS_CALLS`]. An edit of an open note is
+/// told as failed at once, and must not go on by itself after that.
 const RETRIES: &str = "r.workflow_id IS NOT NULL \
      AND NOT r.context ?| array['replay', 'retry_of', 'device_read', 'device_loop', 'keyed', \
-     'session_next'] AND r.context ? $3";
+     'session_next'] AND r.context ? $3 \
+     AND NOT r.context @> '{\"in_place\": {\"edit\": true}}'::jsonb";
 
 /// SQL: how many steps of the run `r` its retry goes on after.
 const FINISHED: &str = "COALESCE(jsonb_array_length(r.steps_done -> 'outputs'), 0)";

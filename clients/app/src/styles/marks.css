@@ -19,6 +19,8 @@
 .mark-pop-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--mark-hue); }
 .mark-pop-dot[data-kind="suggestion"] { border-radius: 1px; rotate: 45deg; background: none; box-shadow: inset 0 0 0 1.5px var(--mark-hue); }
 .mark-pop-what { margin: 4px 0 10px; overflow-wrap: anywhere; }
+.mark-pop-what del, .marks-row-was { color: var(--ink-2); }
+.mark-pop-since { font-size: var(--text-xs); color: var(--ink-2); }
 .mark-pop-why { margin: 4px 0 0; font-size: var(--text-xs); color: var(--ink-2); overflow-wrap: anywhere; }
 .mark-pop-why + .mark-pop-what { margin-top: 2px; }
 /* New text from an ask in place, to insert below the block. */
@@ -37,6 +39,7 @@
 .marks-row .mark-pop-dot { align-self: flex-start; margin-top: 7px; }
 .marks-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .marks-row-where { font-size: var(--text-xs); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.marks-row-was { font-size: var(--text-xs); overflow-wrap: anywhere; }
 .marks-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
 
 /* E-ink: borders and weight, not hue. */

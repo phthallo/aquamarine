@@ -208,6 +208,22 @@ function changed(at: number, old: string, next: string) {
   return { from: at + start, to: at + endA, insert: next.slice(start, endB) };
 }
 
+// Whether making the text `doc` changes the paragraph that the selection is in.
+export function changesParagraph(state: EditorState, doc: string) {
+  const now = state.doc.toString();
+  if (now === doc) return false;
+  let from = 0, end = now.length, to = doc.length;
+  while (from < end && from < to && now[from] === doc[from]) from++;
+  while (end > from && to > from && now[end - 1] === doc[to - 1]) { end--; to--; }
+  const { main } = state.selection;
+  let first = state.doc.lineAt(main.from), last = state.doc.lineAt(main.to);
+  while (first.number > 1 && state.doc.line(first.number - 1).text.trim()) first = state.doc.line(first.number - 1);
+  while (last.number < state.doc.lines && state.doc.line(last.number + 1).text.trim()) last = state.doc.line(last.number + 1);
+  // New lines put before or after it leave it as it is.
+  if (from === end && ((from === last.to && doc[from] === "\n") || from === first.from)) return false;
+  return from <= last.to && end >= first.from;
+}
+
 // Replaces the text with `doc` by changing only what differs in each run of
 // changed lines, so the cursor and the match that find shows stay put. The
 // editor keeps every line break as \n. Undo leaves these changes in place.

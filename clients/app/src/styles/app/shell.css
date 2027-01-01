@@ -165,7 +165,8 @@
    actions, then the switch on a row of its own. */
 [data-tile="compact"] .doc .toolbar:not(.folded):has(.mode)::after { content: ""; order: 2; flex-basis: 100%; }
 [data-tile="compact"] .doc .toolbar :is(.mode, .writing-toggle) { order: 3; }
-/* .folded (pages.tsx, a compact pane off phones): the mode switch, Writing
+/* .folded (pages.tsx, a compact pane off phones, or a phone with the line of an
+   agent): the mode switch, Writing
    mode, Publish and Star are in the ⋯ menu, so the edit time and the rest
    keep one row. Publish stays as the popover's 1px anchor, as on e-ink. */
 .doc .toolbar.folded { flex-wrap: nowrap; }

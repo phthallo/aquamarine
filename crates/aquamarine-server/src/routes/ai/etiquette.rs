@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::actions::{self, ActionStatus};
 use super::workspace::versions::{Overwrite, VERSION};
-use super::{agent, executor};
+use super::{agent, executor, note_edits};
 use crate::queue::Failure;
 use crate::routes::goal_keeper;
 use crate::routes::tasks::Ws;
@@ -155,13 +155,20 @@ struct Held {
     user: Uuid,
     holder: Uuid,
     target: Option<Target>,
+    /// Of a run that edits the note for the member (`note_edits.rs`).
+    edits: bool,
+    /// The member stopped that run.
+    stopped: bool,
 }
 
 async fn load(conn: &mut PgConnection, action: Uuid) -> Result<Option<Held>, sqlx::Error> {
-    let Some(row) = sqlx::query(
-        "SELECT account_id, user_id, COALESCE(ai_run_id, id) AS holder, tool, arguments \
-         FROM ai_actions WHERE id = $1",
-    )
+    let Some(row) = sqlx::query(&format!(
+        "SELECT a.account_id, a.user_id, COALESCE(a.ai_run_id, a.id) AS holder, a.tool, \
+         a.arguments, a.margin_only AND {} AS edits, \
+         (r.status = 'cancelled') IS TRUE AS stopped \
+         FROM ai_actions a LEFT JOIN ai_runs r ON r.id = a.ai_run_id WHERE a.id = $1",
+        note_edits::EDITS
+    ))
     .bind(action)
     .fetch_optional(&mut *conn)
     .await?
@@ -175,6 +182,8 @@ async fn load(conn: &mut PgConnection, action: Uuid) -> Result<Option<Held>, sql
         user: row.try_get("user_id")?,
         holder: row.try_get("holder")?,
         target: target(&tool, &arguments),
+        edits: row.try_get("edits")?,
+        stopped: row.try_get("stopped")?,
     }))
 }
 
@@ -253,19 +262,29 @@ pub(crate) async fn save_held(pool: &PgPool) -> Result<(), Failure> {
     Ok(())
 }
 
-async fn save_one(pool: &PgPool, id: Uuid, since: NaiveDateTime) -> Result<(), Failure> {
+/// Saves the held change `id`, or lets go of it, unless its record is in use.
+/// A line an agent edits for the member is their own wish, so it doesn't wait
+/// for the note to be idle, only for the member to close it.
+pub(super) async fn save_one(pool: &PgPool, id: Uuid, since: NaiveDateTime) -> Result<(), Failure> {
     let mut tx = pool.begin().await?;
     let Some(Held {
         account,
         user,
         holder,
         target,
+        edits,
+        stopped,
     }) = load(&mut tx, id).await?
     else {
         return Ok(());
     };
     let row = actions::locked(&mut tx, user, account, &id.to_string()).await?;
     if row.status != ActionStatus::Proposed {
+        return Ok(());
+    }
+    if edits && stopped {
+        note_edits::drop_held(&mut tx, id).await?;
+        tx.commit().await?;
         return Ok(());
     }
     let Some(t) = target else {
@@ -286,14 +305,16 @@ async fn save_one(pool: &PgPool, id: Uuid, since: NaiveDateTime) -> Result<(), F
     .bind(since)
     .fetch_one(&mut *tx)
     .await?;
-    if changed || now - since > HELD_AT_MOST {
+    if (changed && !edits) || now - since > HELD_AT_MOST {
         release(&mut tx, id).await?;
         tx.commit().await?;
         return Ok(());
     }
-    if busy(&mut tx, account, holder, t, now).await?.is_some()
-        || !lock(&mut tx, account, holder, t, now).await?
-    {
+    let in_use = match edits {
+        true => note_edits::open(&mut tx, account, user, t.id).await?,
+        false => busy(&mut tx, account, holder, t, now).await?.is_some(),
+    };
+    if in_use || !lock(&mut tx, account, holder, t, now).await? {
         return Ok(());
     }
     release(&mut tx, id).await?;

@@ -100,6 +100,7 @@ async fn start(
         block_from: sent.block_from,
         block_to: sent.block_to,
         ask: None,
+        edit: false,
         lines: String::new(),
         title: String::new(),
     };

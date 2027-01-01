@@ -1034,6 +1034,33 @@ export function fromMarkdown(source: string): Parsed {
   return parsed;
 }
 
+// Has `parsed` remember the text of its blocks under the blocks of a document
+// that read the same, each given as [the document's, the one in `parsed`].
+export function keepNodes(parsed: Parsed, same: [Node, Node][]) {
+  const kept = new Map<Node, Node>();
+  const pair = (node: Node, read: Node) => {
+    if (node === read) return;
+    kept.set(read, node);
+    read.forEach((child, _, i) => { if (!child.isText) pair(node.child(i), child); });
+  };
+  for (const [node, read] of same) pair(node, read);
+  const now = (node: Node) => kept.get(node) ?? node;
+  for (const group of parsed.all) {
+    group.nodes = group.nodes.map(now);
+    parsed.groups.set(group.nodes[0], group);
+  }
+  for (const [read, node] of kept) {
+    const item = parsed.items.get(read);
+    if (item) {
+      if (item.children) item.children = item.children.map(now);
+      parsed.items.set(node, item);
+    }
+    const above = readBelow.get(read), tight = endsTight.get(read);
+    if (above) readBelow.set(node, now(above));
+    if (tight != null) endsTight.set(node, tight);
+  }
+}
+
 // Blocks a following paragraph may touch without a blank line between.
 // An aligned heading ends in `</div>`, which would take a line after it into
 // its HTML block.
