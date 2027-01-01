@@ -443,7 +443,11 @@ describe("Today's write box", () => {
   });
 
   const entry = (n = 0) => document.querySelectorAll<HTMLElement>(".tray-log > .tray-entry")[n];
-  const strip = () => document.querySelector(".today-tray .composer-context");
+  // What the box replies to, and why words weren't sent.
+  const strip = () => {
+    const parts = document.querySelectorAll(".today-tray :is(.composer-context, .tray-to)");
+    return parts.length ? { textContent: [...parts].map((el) => el.textContent).join(" ") } : null;
+  };
   // An entry the AI answered with a question.
   const teaAsked = async (w: ReturnType<typeof world>) => {
     await w.load("today");
@@ -609,6 +613,36 @@ describe("Today's write box", () => {
     expect(w.asked[1].context.sent_id).toBe(ids[0]);
     w.finish("r2", "Nice.");
     await vi.waitFor(() => expect(underTea()).toMatch(/Oolong[^]*Nice\./));
+  });
+
+  it("gives back a line to a sheet that never reached the server, as a line of the note once the app was reloaded", async () => {
+    const w = start({ data: day() });
+    await w.load("today");
+    await found(".ai-pill-ask");
+    type(box(), "plan the plant fair");
+    await vi.waitFor(() => expect(w.asked).toHaveLength(1));
+    const sheet = { type: "sheet", v: 1, title: "Plant fair", list: { title: "Bring", items: [{ id: "p1", text: "Signs", task: "0b6f3a52-7c1d-4e8a-9f20-000000000001" }] } };
+    Object.assign(w.runs[0]!, { blocks: [sheet] });
+    w.finish("r1", "");
+    await vi.waitFor(() => expect(strip()?.textContent).toBe("Plant fair"), 5000);
+    w.refuse = never;
+    type(box(), "buy two tables");
+    await wait(50);
+    w.refuse = null;
+    await w.reload("today");
+    await vi.waitFor(() => expect(box().value).toBe("buy two tables"), 5000);
+    await vi.waitFor(() => expect(document.querySelector(".answer-sheet")).not.toBeNull(), 5000);
+    expect(strip()).toBeNull();
+    fireEvent.click(labelled("Journal")!);
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await vi.waitFor(() => expect(w.asked).toHaveLength(2));
+    expect(w.asked[1].context.answers).toBeUndefined();
+    await w.store.flush();
+    expect(w.server.state.pages.map((p: { body: string }) => p.body).join().match(/buy two tables/g)).toHaveLength(1);
+    w.finish("r2", "");
+    await w.reload("today");
+    await wait(100);
+    expect(box().value).toBe("");
   });
 
   it("goes on with a reply that the server took as the connection was lost", async () => {

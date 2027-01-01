@@ -13,8 +13,12 @@ import type { AiRun } from "./types";
 // neither a failed send nor a reload loses its words.
 
 // `id` and `conversation_id`: the run's that is answered. `text`: its
-// question, or the entry it is about, which shows over the box.
-export interface ReplyTo { id: string; conversation_id: string; text: string }
+// question, or the entry it is about, which shows in the box. `part`: SHEET for
+// words to the run's sheet, which are the box's own, or the id of the thing of
+// it that they are about.
+export interface ReplyTo { id: string; conversation_id: string; text: string; part?: string | undefined }
+export const SHEET = "sheet";
+const isTo = (a: ReplyTo, b: ReplyTo) => a.id === b.id && a.part === b.part;
 // `id`: what the words are sent with. `run`: the run that reads them, once
 // there is one.
 interface Sent { id: string; text: string; run?: string }
@@ -40,13 +44,14 @@ const REPLIES = "capture_replies";
 const REPLIES_ID = "capture-replies";
 const REPLIES_MAX = 20;
 
-function draftOf(store: Store, { id, conversation_id, text }: ReplyTo, kept?: Pick<Kept, "words" | "error" | "back">): ReplyDraft {
+export function draftOf(store: Store, { id, conversation_id, text, part }: ReplyTo, kept?: Pick<Kept, "words" | "error" | "back">): ReplyDraft {
   const chat = store.captureChat;
-  const known = chat.replies.find((d) => d.to.id === id);
+  const to: ReplyTo = { id, conversation_id, text, ...(part && { part }) };
+  const known = chat.replies.find((d) => isTo(d.to, to));
   if (known) return known;
   const [words, set] = createSignal(kept?.words ?? "");
   const draft: ReplyDraft = {
-    to: { id, conversation_id, text }, sent: [], back: kept?.back ?? [], error: createSignal<string | null>(kept?.error ?? null),
+    to, sent: [], back: kept?.back ?? [], error: createSignal<string | null>(kept?.error ?? null),
     words: [words, ((next: string) => { const now = set(next); draft.changed = true; keep(store); return now; }) as Signal<string>[1]]
   };
   chat.replies.push(draft);
@@ -54,7 +59,17 @@ function draftOf(store: Store, { id, conversation_id, text }: ReplyTo, kept?: Pi
 }
 
 // The reply that Today's box is turned to.
-export const trayReplying = (store: Store) => store.captureChat.replies.find((d) => d.to.id === store.captureChat.replyOpen) ?? null;
+export const trayReplying = (store: Store) => store.captureChat.replies.find((d) => d.to.id === store.captureChat.replyOpen && !d.to.part) ?? null;
+
+// Changes the words in today's box.
+function changeBox(store: Store, change: (words: string) => string) {
+  store.trayDrafts.get(store.keptKey("draft") ?? "")?.text[1](change);
+}
+// Words to a sheet that came back are in the box, and are kept here until that
+// empties.
+export function boxEmptied(store: Store) {
+  for (const { to, words } of store.captureChat.replies) if (to.part === SHEET && untrack(words[0])) words[1]("");
+}
 
 export function replyInTray(store: Store, run: { id: string; conversation_id: string }, text: string) {
   setTrayAnswering(null);
@@ -97,22 +112,28 @@ const sending = (key: string, id: string) => `${key}|${id}`;
 
 // Puts words that no run read back in the box, with the reason. `back`: they
 // may still have reached the server, so they keep their id.
-function giveBack(draft: ReplyDraft, one: Sent, why: string, back?: Pick<Back, "asked">) {
+function giveBack(store: Store, draft: ReplyDraft, one: Sent, why: string, back?: Pick<Back, "asked">) {
   draft.sent = draft.sent.filter((s) => s !== one);
   if (back) draft.back.push({ id: one.id, text: one.text, ...back });
   draft.error[1](why);
-  draft.words[1](joined(one.text, untrack(draft.words[0])));
+  putBack(store, draft, one.text);
+}
+
+function putBack(store: Store, draft: ReplyDraft, text: string) {
+  draft.words[1](joined(text, untrack(draft.words[0])));
+  if (draft.to.part === SHEET) changeBox(store, (words) => joined(text, words));
 }
 
 // Sends the box's words. They come back to it with the reason when no run read
 // them.
-export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
+export async function sendReply(store: Store, draft: ReplyDraft, text: string, send = sendAnswer) {
   const { generation } = store;
   const chat = store.captureChat;
   const [words] = draft.words;
   const key = store.keptKey(REPLIES);
   const same = draft.back.find((b) => b.text.trim() === text.trim());
-  const said = listShown()?.decided(laterKey.question(draft.to.id));
+  const { part } = draft.to;
+  const said = part ? undefined : listShown()?.decided(laterKey.question(draft.to.id));
   const sent: Sent = { id: same?.id ?? crypto.randomUUID(), text };
   let out!: () => void;
   const going = new Promise<void>((resolve) => { out = resolve; });
@@ -135,7 +156,7 @@ export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
       keep(store);
     }
     if (text.trim()) {
-      const run = await sendAnswer(store, draft.to, text, ({ id }) => {
+      const run = await send(store, draft.to, text, ({ id }) => {
         sent.run = id;
         said?.(`Answered ${quoteTitle(draft.to.text)}`);
         keep(store);
@@ -145,8 +166,8 @@ export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
       if (store.stale(generation)) return;
       // One whose end couldn't be asked for is looked at again after a reload.
       if (run.status === "running") return;
-      if (run.status === "failed") return giveBack(draft, sent, run.error || UNREAD);
-    } else turnAway(store, draft.to.id);
+      if (run.status === "failed") return giveBack(store, draft, sent, run.error || UNREAD);
+    } else if (!part) turnAway(store, draft.to.id);
     draft.sent = draft.sent.filter((s) => s !== sent);
     keep(store);
     store.changed();
@@ -154,8 +175,8 @@ export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
     if (e instanceof Superseded || store.stale(generation)) return;
     const why = `Not sent: ${errorText(e)}`;
     // With one along, these words never went out.
-    giveBack(draft, sent, why, draft.back.length ? undefined : {});
-    if (chat.replyOpen !== draft.to.id) notice({ kind: "failed", text: why, action: { label: "Open reply", run: () => {
+    giveBack(store, draft, sent, why, draft.back.length ? undefined : {});
+    if (!part && chat.replyOpen !== draft.to.id) notice({ kind: "failed", text: why, action: { label: "Open reply", run: () => {
       if (store.stale(generation)) return;
       const key = laterKey.question(draft.to.id);
       if (todayTab() === "needs" && waitingCards(store).includes(key)) showCard(key);
@@ -174,7 +195,7 @@ export function turnAway(store: Store, id: string) {
 
 // The question was dismissed: its words go and the box is the note's.
 export function dropReply(store: Store, id: string) {
-  const draft = store.captureChat.replies.find((d) => d.to.id === id);
+  const draft = store.captureChat.replies.find((d) => d.to.id === id && !d.to.part);
   if (!draft) return;
   draft.back = [];
   draft.error[1](null);
@@ -184,7 +205,7 @@ export function dropReply(store: Store, id: string) {
 
 // `run` read the words of `one`, which this tab didn't hear when it sent them.
 function found(store: Store, draft: ReplyDraft, { id, text }: Back, run: AiRun, generation: number) {
-  dropRemoteQuestion(draft.to.id);
+  if (!run.thing) dropRemoteQuestion(draft.to.id);
   store.captureChat.showReply(run);
   void readBefore(store, draft, { id, text, run: run.id }, generation);
 }
@@ -209,8 +230,9 @@ export async function askAgain(store: Store) {
           draft.error[1](run.status === "failed" ? run.error || UNREAD : null);
           if (run.status !== "failed") {
             draft.words[1](rest);
+            if (draft.to.part === SHEET) changeBox(store, (words) => without(words, one.text) ?? words);
             found(store, draft, one, run, generation);
-            turnAway(store, draft.to.id);
+            if (!draft.to.part) turnAway(store, draft.to.id);
           }
         }
         keep(store);
@@ -241,11 +263,12 @@ async function restore(store: Store, key: string, free: () => boolean) {
     const kept = await read(store, key);
     if (store.stale(generation)) return;
     const turn = (id: string) => {
-      if (kept.open === id && !chat.replyOpen && free() && chat.replies.some((d) => d.to.id === id && untrack(d.words[0]).trim())) chat.replyOpen = id;
+      if (kept.open === id && !chat.replyOpen && free() && chat.replies.some((d) => d.to.id === id && !d.to.part && untrack(d.words[0]).trim())) chat.replyOpen = id;
     };
     for (const { to, words, error, sent, back } of kept.items) {
-      const typed = chat.replies.find((d) => d.to.id === to.id);
+      const typed = chat.replies.find((d) => isTo(d.to, to));
       const draft = typed ?? draftOf(store, to, { words, error, back });
+      if (to.part === SHEET && words) changeBox(store, (typed) => joined(words, typed));
       // The person opened it before this was read.
       if (typed && words) {
         typed.back.push(...back);
@@ -279,7 +302,7 @@ async function askFor(store: Store, key: string, draft: ReplyDraft, one: Sent, g
   await underLock(sending(key, one.id), async () => {});
   if (store.stale(generation)) return;
   // Another tab that was sending them has said how that ended.
-  const listed = (await read(store, key)).items.find((k) => k.to.id === draft.to.id)?.sent.find((s) => s.id === one.id);
+  const listed = (await read(store, key)).items.find((k) => isTo(k.to, draft.to))?.sent.find((s) => s.id === one.id);
   if (store.stale(generation)) return;
   const drop = () => { draft.sent = draft.sent.filter((s) => s !== one); };
   if (!listed) return drop();
@@ -291,12 +314,12 @@ async function askFor(store: Store, key: string, draft: ReplyDraft, one: Sent, g
   try {
     run = await store.captureChat.sentRun(draft.to, one.id);
   } catch (e) {
-    if (!store.stale(generation)) giveBack(draft, one, `Not sent: ${errorText(e)}`, { asked: e instanceof ApiError && !e.unreachable });
+    if (!store.stale(generation)) giveBack(store, draft, one, `Not sent: ${errorText(e)}`, { asked: e instanceof ApiError && !e.unreachable });
     return;
   }
   if (store.stale(generation)) return;
-  if (!run) return giveBack(draft, one, "Not sent: the app closed before it went out.", { asked: true });
-  if (run.status === "failed") return giveBack(draft, one, run.error || UNREAD);
+  if (!run) return giveBack(store, draft, one, "Not sent: the app closed before it went out.", { asked: true });
+  if (run.status === "failed") return giveBack(store, draft, one, run.error || UNREAD);
   drop();
   draft.changed = true;
   found(store, draft, one, run, generation);
@@ -309,9 +332,10 @@ async function readBefore(store: Store, draft: ReplyDraft, one: Sent, generation
   if (run === undefined || store.stale(generation)) return;
   draft.sent = draft.sent.filter((s) => s !== one);
   draft.changed = true;
+  store.changed();
   if (run && run.status !== "failed") return keep(store);
   draft.error[1](run?.error || UNREAD);
-  draft.words[1](joined(one.text, untrack(draft.words[0])));
+  putBack(store, draft, one.text);
 }
 
 async function read(store: Store, key: string): Promise<KeptReplies> {
@@ -341,7 +365,7 @@ function keep(store: Store) {
     if (store.stale(generation)) return;
     chat.keepingReplies = false;
     const mine = chat.replies.filter((d) => d.changed).map((d): Kept => ({ to: d.to, words: untrack(d.words[0]), error: untrack(d.error[0]), sent: [...d.sent], back: [...d.back] }));
-    const items = [...stored.items.filter((k) => !mine.some((m) => m.to.id === k.to.id)), ...mine.filter((m) => m.words.trim() || m.sent.length)].slice(-REPLIES_MAX);
+    const items = [...stored.items.filter((k) => !mine.some((m) => isTo(m.to, k.to))), ...mine.filter((m) => m.words.trim() || m.sent.length)].slice(-REPLIES_MAX);
     const list: KeptReplies = { items, open: chat.replyOpen };
     const text = !items.length ? null : sealed ? JSON.stringify({ sealed: await keysFor(store).seal(CORE, "pages", REPLIES_ID, { ...list }) }) : JSON.stringify(list);
     if (!store.stale(generation)) await store.writeKept(key, text);

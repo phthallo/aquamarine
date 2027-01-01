@@ -496,6 +496,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .composer textarea:focus, .composer textarea:focus-visible { outline: none; box-shadow: none; }
 .composer-tools { display: flex; flex: none; align-items: center; }
 .composer-tools > .icon-btn { min-width: var(--send); min-height: var(--send); border-radius: 50%; color: var(--ink-3); }
+/* What the next words are a reply to, over them. A sheet's title goes beside them where there is room. */
+.composer-box:has(.tray-to) { flex-wrap: wrap; }
+.composer-tools:has(.tray-to) { flex: 0 0 100%; min-width: 0; min-height: var(--send); }
+@media (min-width: 481px) { .composer-tools:has(.tray-to.short) { flex: none; max-width: 45%; } }
+.tray-to > span { overflow: hidden; text-overflow: ellipsis; }
+.tray-to > .chip-remove { flex: none; padding: 6px; }
 /* Send is a grey circle, so the page's accent button stays the only one;
    with nothing to send it is quiet. */
 .composer-send { flex: none; display: grid; place-items: center; width: var(--send); height: var(--send); padding: 0; border: 0; border-radius: 50%; background: var(--key); background-clip: content-box; color: var(--ink); cursor: pointer; transition: background-color var(--t-state) var(--ease-out); }

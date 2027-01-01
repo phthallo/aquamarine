@@ -89,11 +89,12 @@ const JOB_MARGIN: TimeDelta = TimeDelta::minutes(5);
 // capture message was written, which `written_at` checks. `agreed_host`: the
 // only provider host that may get the message. `answers`: the run of the
 // conversation that this message replies to, which can be an earlier one.
-// `sent_id`: see [`SENT_ID`].
+// `sent_id`: see [`SENT_ID`]. `thing`: see [`sheet::THING`].
 const CONTEXT_SCALARS: &[&str] = &[
     AGREED_HOST,
     ANSWERS,
     SENT_ID,
+    sheet::THING,
     "memory",
     "written_at",
     "selection",
@@ -202,7 +203,7 @@ impl AiRun {
             "conversation_id".into(),
             json!(self.conversation_id.to_string()),
         );
-        for key in [ANSWERS, SENT_ID] {
+        for key in [ANSWERS, SENT_ID, sheet::THING] {
             if let Some(value) = self.context.get(key) {
                 out.insert(key.into(), value.clone());
             }
@@ -261,6 +262,7 @@ async fn with_actions(
     }
     let mut browser_tasks = browser::infos(conn, &ids).await?;
     let mut answered = settled::blocks_of(conn, runs.iter().map(|r| &r.blocks)).await?;
+    let said = sheet::answers(conn, runs.iter().map(|r| &r.blocks)).await?;
     let failed: Vec<Uuid> = runs
         .iter()
         .filter(|r| r.status == RunStatus::Failed)
@@ -284,6 +286,9 @@ async fn with_actions(
             let actions = by_run.remove(&run.id).unwrap_or_default();
             let mut out = run.json(zone, !actions.is_empty());
             out.insert("actions".into(), Value::Array(actions));
+            if let Some(Value::Array(shown)) = out.get_mut("blocks") {
+                sheet::with_answers(shown, &said);
+            }
             // After the reply, where the app says what became of the message.
             if let Some(block) = answered.remove(&run.id)
                 && let Some(Value::Array(shown)) = out.get_mut("blocks")
@@ -1545,6 +1550,7 @@ async fn create(
     }
     journal_entry(&mut tx, ctx.account.id, &mut context).await?;
     answers(&mut tx, conversation.as_ref(), &mut context).await?;
+    sheet::still_there(&mut tx, &context).await?;
     quick_tasks(&mut tx, ctx.account.id, retry_of, &mut context).await?;
     pictures::keep(&mut tx, retry_of, &mut context).await?;
     if context.get("capture").and_then(params::boolean) != Some(true) {
