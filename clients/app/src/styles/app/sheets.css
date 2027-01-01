@@ -1,7 +1,7 @@
 .publish-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .publish-pills button { display: inline-flex; align-items: center; gap: 4px; height: calc(26px * var(--text-scale)); padding: 0 10px; font-size: var(--text-xs); color: var(--ink-2); background: var(--key); border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .publish-pills button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, var(--key)); } }
-.publish-pills button[aria-pressed="true"] { padding-left: 8px; color: var(--key-pressed-ink); background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
+@media (hover: hover) and (pointer: fine) { .publish-pills button:not([aria-pressed="true"]):hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, var(--key)); } }
+.publish-pills button[aria-pressed="true"] { padding-left: 8px; }
 
 .notif-pop { display: flex; flex-direction: column; max-height: 60vh; }
 
@@ -55,7 +55,7 @@
    on wide windows. Only the body scrolls, so the actions stay in view, and
    the dialog itself does not clip: suggestion lists are fixed overlays
    (float_list.ts) and may hang past its edge. */
-.task-editor.sheet { width: min(860px, calc(100vw - 32px)); max-width: none; padding: 20px 20px 16px; }
+.task-editor.sheet { width: min(860px, calc(100vw - 32px)); max-width: none; }
 /* Held at the top, not centred, so adding a field grows the dialog downward instead of moving it up. */
 @media (min-width: 768px) and (min-height: 501px) {
   .task-editor.sheet { top: 8dvh; translate: -50% 0; max-height: 88dvh; }

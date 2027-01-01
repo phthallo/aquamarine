@@ -2,7 +2,7 @@ import { Index, Show, batch, createEffect, createMemo, createRenderEffect, creat
 import type { Store } from "../store";
 import type { Task, Project } from "../types";
 import { addDays } from "../calendar";
-import { dayLabel, fmtMinutes as minutes, isoDate, localDay, MONTHS_LONG } from "../format";
+import { dayLabel, fmtMinutes as minutes, fmtSpan, isoDate, localDay, MONTHS_LONG } from "../format";
 import { openBlockers, taskMeta } from "./task_meta";
 import { columnOf, isClosed, isWontDo } from "../task_status";
 import { moveToDay, SETTLE_MS, tagChipClass, taskDay } from "./task_day";
@@ -327,7 +327,7 @@ function grid(tasks: Task[], ctx: Ctx) {
 
 function planner(tasks: Task[], ctx: Ctx) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(ctx.anchor, i));
-  const range = `${dayLabel(days[0], ctx.today)} to ${dayLabel(days[6], ctx.today)}`;
+  const range = fmtSpan(localDay(days[0]), localDay(days[6]), ctx.today);
   // Open tasks from before today and before the week shown would be in no
   // column. Their column takes no drops, so a task keeps its day.
   const before = days[0] < ctx.today ? days[0] : ctx.today;

@@ -55,14 +55,9 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
     <>
       <header>
         <h1 class="repeats-bar">Routines</h1>
-        {/* The empty state has its own New routine button. */}
-        <Show when={store().routineList.length}>
-          <OverflowMenu actions={[{ label: "New routine", icon: Plus, primary: true, run: () => routineEditor(props.store) }]} />
-        </Show>
+        <div class="actions"><OverflowMenu actions={[{ label: "New routine", icon: Plus, primary: true, run: () => routineEditor(props.store) }]} /></div>
       </header>
-      <For each={store().routineList} fallback={
-        <EmptyState title="No routines yet" action={<Button size="sm" variant="outline" onClick={() => routineEditor(props.store)}>New routine</Button>} />
-      }>{(r) => (
+      <For each={store().routineList} fallback={<EmptyState size="line" title="No routines yet" />}>{(r) => (
         <div
           class={`routine-row c-${r.color || "blue"}`}
           role="button"
@@ -111,7 +106,7 @@ export function routineEditor(store: Store, id: string | null = null): Promise<v
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
         <DialogContent class="routine-editor max-w-2xl" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
-          <Show when={!id || store.routines.has(id)} fallback={<p class="muted">This routine was deleted.</p>}>
+          <Show when={!id || store.routines.has(id)} fallback={<EmptyState size="line" title="This routine was deleted." />}>
             <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
           </Show>
         </DialogContent>
@@ -373,7 +368,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page" |
                   <Button size="lg" onClick={start} disabled={busy() || !(r().steps || []).length}>Start</Button>
                 </div>
                 <div class="steps">
-                  <For each={r().steps || []} fallback={<div class="muted">No steps yet</div>}>{(s) => (
+                  <For each={r().steps || []} fallback={<EmptyState size="line" title="No steps yet" />}>{(s) => (
                     <div class="step">
                       <span>{s.icon || "·"}</span>
                       <span class="n">{s.name}</span>

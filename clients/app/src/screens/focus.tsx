@@ -20,9 +20,10 @@ import { attempt } from "../notify";
 import { isClosed, isWontDo } from "../task_status";
 import { doneLabel, laterTime, timesOf } from "../task_times";
 import { finishTime } from "../task_time_edits";
-import { fmtClock, fmtMinutes, fmtRelative, fmtTime } from "../format";
+import { fmtClock, fmtMinutes, fmtRelative, fmtTime, fmtTimeSpan } from "../format";
 import { screenKey } from "../keys";
 import { Section } from "./today";
+import { ProjectName } from "../views/task_meta_line";
 import { pickRecord } from "./widgets";
 import { taskEditor, withCompletion } from "./task_editor";
 import { Facts } from "~/ui/facts";
@@ -283,8 +284,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
 
   const range = () => {
     const t = timing()!;
-    const fmt = store().timeFormat;
-    return `${fmtTime(new Date(t.from).toISOString(), fmt, tz())} – ${fmtTime(new Date(t.end).toISOString(), fmt, tz())}`;
+    return fmtTimeSpan(new Date(t.from).toISOString(), new Date(t.end).toISOString(), store().timeFormat, tz());
   };
   const leftLabel = () => {
     const t = timing()!;
@@ -361,7 +361,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
             >
               <div class="focus-card" onContextMenu={(e) => { e.preventDefault(); setActionsOpen(true); }}>
                 <div class="chips">
-                  <Show when={project()}>{(p) => <span class={p().color ? `chip proj c-${p().color}` : "chip"}>{p().name}</span>}</Show>
+                  <Show when={project()}>{(p) => <ProjectName project={p()} />}</Show>
                   <span class="chip">{fmtMinutes(timing()!.total)}</span>
                 </div>
                 <div class="title-row">

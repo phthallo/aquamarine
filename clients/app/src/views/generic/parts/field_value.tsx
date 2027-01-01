@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { Check } from "lucide-solid";
-import { dayLabel, isoDate } from "../../../format";
+import { dayLabel, isoDate, workspaceTimeOfDay } from "../../../format";
 import { tagChipClass } from "../../task_day";
 import { valueText } from "../model.js";
 import { dayOfValue } from "../view_items";
@@ -14,7 +14,7 @@ function display(field: ViewField, value: unknown, today = isoDate(new Date()), 
     if (!day) return "";
     if (field.type === "date") return dayLabel(day, today);
     const at = new Date(value);
-    const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+    const time = workspaceTimeOfDay(`${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`);
     return day === under ? time : `${dayLabel(day, today)} ${time}`;
   }
   return valueText(field, value);

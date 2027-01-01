@@ -4,7 +4,6 @@
 .gview-scroll { overflow-x: auto; min-width: 0; }
 /* In a pane the actions sit in the widget's head, outside the page header's spacing. */
 .gview-actions { display: flex; align-items: center; gap: 6px; }
-.gview-none { color: var(--ink-3); font-size: var(--text-sm); text-align: center; padding: calc(var(--space) * 3) 0; }
 
 .gview .late { color: var(--ink); font-weight: 600; }
 
@@ -12,8 +11,7 @@
 .gview-display { width: min(300px, calc(100vw - 24px)); max-height: var(--kb-popper-content-available-height); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: calc(var(--space) * 1.5); }
 .gview-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .gview-kinds button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 52px; padding: 8px 4px; border-radius: var(--radius); color: var(--ink-2); font-size: var(--text-xs); cursor: pointer; }
-.gview-kinds button:hover { background: var(--surface); color: var(--ink); }
-.gview-kinds button.on { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+@media (hover: hover) { .gview-kinds button:not([aria-checked="true"]):hover { background: var(--state-hover); color: var(--ink); } }
 .gview-kinds button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .gview-setting { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); align-items: center; gap: var(--space); font-size: var(--text-sm); }
 .gview-setting label { color: var(--ink-2); }
@@ -37,9 +35,9 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview-table td { font-size: var(--text-sm); }
 .gview-table td.num, .gview-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .gview-table tbody tr { cursor: pointer; }
-.gview-table tbody tr:hover { background: var(--surface); }
+@media (hover: hover) { .gview-table tbody tr:hover { background: var(--state-hover); } }
 .gview-table tr.done .gview-open { color: var(--ink-3); text-decoration: line-through; }
-.gview-open { all: unset; cursor: pointer; color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+.gview-open { all: unset; cursor: pointer; color: var(--ink); font-size: var(--text-base); font-weight: 400; overflow-wrap: anywhere; }
 .gview-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .gview-table td .chip { margin: 0 4px 2px 0; }
 .gview-widget .gview[data-size="compact"] .gview-table :is(th, td) { padding-inline: 4px; }
@@ -70,12 +68,12 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview[data-size="compact"] .gview-gallery.gview-shelf[data-item="large"] { --item: 180px; }
 .gview-gallery > .vmore { grid-column: 1 / -1; justify-self: start; }
 .gview-card { box-sizing: border-box; position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 44px; padding: var(--space); background: var(--surface); border: 1px solid transparent; border-radius: var(--radius-lg); cursor: pointer; }
-.gview-card:hover { background: var(--surface-2); }
+@media (hover: hover) { .gview-card:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface)); } }
 :root[data-eink="on"] .gview-card { border-color: var(--line); }
 .gview-card-open { all: unset; position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
 .gview-card-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .gview-card.done :is(.gview-card-title, .gview-picture) { color: var(--ink-3); text-decoration: line-through; }
-.gview-card-title { font-weight: 500; overflow-wrap: anywhere; }
+.gview-card-title { font-weight: 600; overflow-wrap: anywhere; }
 .gview-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 /* What is under the title is quiet. */
 .gview-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; font-size: var(--text-sm); color: var(--ink-2); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
@@ -96,7 +94,7 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview-picture[data-shape="square"] { aspect-ratio: 1; }
 .gview-picture[data-shape="tall"] { aspect-ratio: 2 / 3; }
 /* Without a picture its surface has the title, so the line under it goes. */
-.gview-picture.no-picture { display: grid; place-items: center; padding: var(--space); font-weight: 500; text-align: center; overflow-wrap: anywhere; }
+.gview-picture.no-picture { display: grid; place-items: center; padding: var(--space); font-weight: 600; text-align: center; overflow-wrap: anywhere; }
 :root[data-eink="on"] .gview-picture.no-picture { border: 1px solid var(--line); }
 .gview-card:not(.picture-side):has(> .gview-picture.no-picture) > .gview-card-title { display: none; }
 .gview-card:has(.gview-card-title) .gview-row > .no-picture { padding: 0; }
@@ -114,11 +112,14 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview[data-size="compact"] .gview-rows[data-item="large"] { --thumb: 72px; }
 .gview-rows > .vmore { align-self: flex-start; margin-top: 6px; }
 .gview-rows > .gview-card { gap: 4px; justify-content: center; padding: 10px 0; border: 0; border-radius: 0; background: none; }
+/* Rows, not cards: a quiet title over quieter facts. */
+.gview-rows .gview-card-title { font-weight: 400; }
+.gview-rows .gview-field { font-size: var(--text-xs); color: var(--ink-3); }
 .gview-rows > .gview-card + .gview-card { border-top: 1px solid var(--line); }
 .gview-rows[data-item="small"] > .gview-card { padding-block: 5px; }
 .gview-rows[data-item="large"] > .gview-card { padding-block: 14px; }
 .gview-rows[data-item="large"] .gview-card-title { font-size: var(--text-lg); }
-.gview-rows > .gview-card:hover { background: var(--state-hover); }
+@media (hover: hover) { .gview-rows > .gview-card:hover { background: var(--state-hover); } }
 .gview-rows > .gview-card.picture-side { flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; }
 .gview-rows > .gview-card.picture-end > .gview-picture { order: 1; }
 .gview-rows .gview-picture { flex: none; width: var(--thumb); border-radius: var(--radius-sm); }
@@ -171,14 +172,6 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 :root[data-eink="on"] .gview-track { box-shadow: inset 0 0 0 1px var(--line); }
 .gview-track-bar { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-sm); }
 .gview-chart-value { font-variant-numeric: tabular-nums; color: var(--ink); }
-
-/* The list of saved views, on its page and in an unset widget */
-.gview-index { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.gview-index button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border-radius: var(--radius); cursor: pointer; color: var(--ink-2); }
-.gview-index button:hover { background: var(--surface); }
-.gview-index button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.gview-index .name { color: var(--ink); font-weight: 500; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gview-index .muted { font-size: var(--text-sm); }
 
 .gview-dialog .gview-feed-status { font-size: var(--text-sm); }
 
