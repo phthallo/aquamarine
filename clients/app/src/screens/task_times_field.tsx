@@ -4,6 +4,7 @@ import type { Task } from "../types";
 import { Plus, X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { focusAfterRemove } from "~/ui/repeat_rows";
 import { addDays } from "../calendar";
 import { fmtDate, fmtMinutes } from "../format";
 import { undoNote } from "../notify";
@@ -91,6 +92,13 @@ export function taskTimes(store: Store, task: Partial<Task>, first: Pick<TimeRow
 
 // The rows of a task with several times.
 export function TaskTimeRows(props: { store: Store; times: TaskTimes }) {
+  function remove(r: TimeRow, button: HTMLElement) {
+    const box = button.closest(".te-times")!.parentElement!;
+    const at = props.times.shown().indexOf(r);
+    props.times.remove(r);
+    const left = [...box.querySelectorAll<HTMLElement>('.te-times [data-do="remove"]')];
+    focusAfterRemove(left, Math.min(at, left.length - 1), box.querySelector(".te-add-time"));
+  }
   return (
     <ul class="te-times" data-clock={props.store.timeFormat === "12h" ? "12h" : "24h"}>
       <For each={props.times.shown()}>{(r) => {
@@ -105,7 +113,7 @@ export function TaskTimeRows(props: { store: Store; times: TaskTimes }) {
               <option value="">No duration</option>
               <For each={durationChoices(Number(r.minutes()))}>{(m) => <option value={String(m)}>{fmtMinutes(m)}</option>}</For>
             </select>
-            <IconButton size="sm" label={`Remove ${name()}`} onClick={() => props.times.remove(r)}><X size={16} /></IconButton>
+            <IconButton size="sm" data-do="remove" label={`Remove ${name()}`} onClick={(e) => remove(r, e.currentTarget)}><X size={16} /></IconButton>
           </li>
         );
       }}</For>
