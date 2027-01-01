@@ -46,8 +46,12 @@ use super::{journal_runs, workflow_requests};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::EXTENSION_RECORD;
 use crate::params::{self, Params, Patch};
-use crate::queue::Failure;
+use crate::queue::{Failure, boxed};
 use crate::{ApiError, AppState, time};
+
+pub(crate) mod again;
+
+use again::Again;
 
 pub struct WorkflowsController;
 
@@ -2539,13 +2543,14 @@ async fn run_now(
         }
     }
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
-    let retry_of = runs::may_repeat(
+    let repeats = runs::may_repeat(
         &mut tx,
         (ctx.account.id, ctx.user.id),
         Some(workflow.id),
         sent.retries.as_ref(),
     )
     .await?;
+    let (retried, retry_of) = repeats.unzip();
     // A device walks the steps itself, with no notes for the server's loop.
     if (workflow.steps.is_some() || workflow.tool.is_some()) && notes.is_some() {
         return Err(params::invalid(&[STEPS_ON_DEVICE.to_string()]));
@@ -2663,7 +2668,16 @@ async fn run_now(
         }
         None => {
             runs::rate_limited(&state, ctx.user.id)?;
-            start(&mut tx, workflow.id, now, sent, run_id).await?
+            match retried {
+                Some(failed) => {
+                    let again =
+                        boxed(|| Again::of(&mut tx, ctx.account.id, failed, run_id)).await?;
+                    begin(&mut tx, workflow.id, now, Trigger::Again(&again), sent)
+                        .await?
+                        .ok_or_else(ApiError::not_found)?
+                }
+                None => start(&mut tx, workflow.id, now, sent, run_id).await?,
+            }
         }
     };
     if let (Some(first), Started::Run(run) | Started::Failed { run, .. }) = (retry_of, &started) {
@@ -4055,6 +4069,8 @@ enum Trigger<'a> {
     /// whose client picks the run's id, or one of their devices claimed the
     /// request for the run with this id.
     Asked(Option<Uuid>),
+    /// The owner pressed "Try again" on a run that failed.
+    Again(&'a Again),
     /// The server took the request for the run with this id
     /// ([`workflow_requests`]).
     Requested(Uuid),
@@ -4129,6 +4145,7 @@ const SERVICES_TAKE_NO_INPUT: &str =
     "This workflow takes no input: it reads its owner's connected services.";
 const STEP_REFUSED: &str = "This workflow's step uses another service or publishes, which only \
     a client its owner allowed for this workflow can start.";
+const LIMITED_ON_DEVICE: &str = "This run had limited access, so a device can't try it again.";
 const CALL_FAILED: &str = "The run could not start. Its owner can see why in the app.";
 
 /// The outside client a run's `started_by` names, if one asked for it.
@@ -4388,8 +4405,8 @@ async fn started(
 ) -> Result<Vec<(NaiveDateTime, bool)>, sqlx::Error> {
     sqlx::query_as(
         "SELECT created_at, context->>'budget' IS NOT DISTINCT FROM 'limited' FROM ai_runs \
-         WHERE workflow_id = $1 AND started_by IS NOT NULL AND created_at > $2 \
-         UNION ALL SELECT started_at, limited FROM workflow_empty_starts \
+         WHERE workflow_id = $1 AND started_by IS NOT NULL AND NOT context ? 'asked' \
+         AND created_at > $2 UNION ALL SELECT started_at, limited FROM workflow_empty_starts \
          WHERE workflow_id = $1 AND started_at > $2",
     )
     .bind(workflow)
@@ -4638,6 +4655,7 @@ async fn begin(
             | Trigger::Channel(_)
             | Trigger::HandedOff(_) => Ok(None),
             Trigger::Asked(_)
+            | Trigger::Again(_)
             | Trigger::Requested(_)
             | Trigger::Tried(_)
             | Trigger::AskedInPlace(_) => Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED)),
@@ -4671,6 +4689,7 @@ async fn begin(
                 return Ok(None);
             }
             Trigger::Asked(_)
+            | Trigger::Again(_)
             | Trigger::Requested(_)
             | Trigger::Tried(_)
             | Trigger::Called(_)
@@ -4710,6 +4729,7 @@ async fn begin(
             | Trigger::Channel(_)
             | Trigger::HandedOff(_) => Ok(None),
             Trigger::Asked(_)
+            | Trigger::Again(_)
             | Trigger::Requested(_)
             | Trigger::Called(_)
             | Trigger::Tried(_)
@@ -4730,32 +4750,39 @@ async fn begin(
         Trigger::Called(call) => Some(call),
         _ => None,
     };
-    if let Some(call) = call {
+    let again = match trigger {
+        Trigger::Again(again) => Some(again),
+        _ => None,
+    };
+    if call.is_some() {
         if !row.try_get::<bool, _>("callable")? {
             return Err(not_callable());
         }
         if paused_all {
             return Err(ApiError::new(StatusCode::CONFLICT, PAUSED_ALL_ERROR));
         }
-        let fixed = row.try_get::<bool, _>("model_free")?;
-        if call.input.is_some() && (fixed || row.try_get::<bool, _>("key_copy")?) {
+    }
+    let has_input = match call {
+        Some(call) => call.input.is_some(),
+        None => again.is_some_and(Again::has_input),
+    };
+    if has_input {
+        let steps = steps_of(row.try_get("steps")?);
+        if row.try_get::<bool, _>("model_free")? || row.try_get::<bool, _>("key_copy")? {
             return Err(params::invalid(&[INPUT_REFUSED.to_string()]));
         }
         // What the model reads in the member's services must not meet text
         // that says what to do with it.
-        if call.input.is_some()
-            && steps_of(row.try_get("steps")?).is_some_and(|steps| reads_services(&steps))
-        {
+        if steps.as_deref().is_some_and(reads_services) {
             return Err(params::invalid(&[SERVICES_TAKE_NO_INPUT.to_string()]));
         }
         // A tool step runs with the workflow's own reach, so input must not
         // reach its arguments through an AI step's output.
-        if call.input.is_some()
-            && steps_of(row.try_get("steps")?)
-                .is_some_and(|steps| workflow_steps::model_output_reaches_tool(&steps))
-        {
+        if steps.is_some_and(|steps| workflow_steps::model_output_reaches_tool(&steps)) {
             return Err(params::invalid(&[INPUT_TO_TOOL.to_string()]));
         }
+    }
+    if call.is_some() {
         if !row.try_get::<bool, _>("enabled")? {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
@@ -4805,32 +4832,40 @@ async fn begin(
     let may_suggest = reached.is_some()
         || matches!(
             trigger,
-            Trigger::Tried(_) | Trigger::Asked(_) | Trigger::Requested(_)
+            Trigger::Tried(_) | Trigger::Asked(_) | Trigger::Again(_) | Trigger::Requested(_)
         );
-    let meetings = if may_suggest && meeting_notes::suggests(conn, workflow_id).await? {
-        let events: Vec<Uuid> = match (trigger, &reached) {
-            (Trigger::Tried(records), _) => records
-                .iter()
-                .filter(|(kind, ..)| kind == "CalendarEvent")
-                .map(|(.., id)| *id)
-                .collect(),
-            (_, Some(records)) => records.iter().map(|(.., id)| *id).collect(),
-            _ => {
-                let last_day = (now - TimeDelta::days(1), now);
-                super::calendar::ending(conn, account, last_day, zone).await?
-            }
-        };
-        let found = meeting_notes::of_events(conn, account, &events).await?;
-        if found.is_empty() {
-            return match trigger {
-                Trigger::Reached(_) => Ok(None),
-                _ => Err(ApiError::new(StatusCode::CONFLICT, NO_MEETING_NOTE)),
-            };
-        }
-        Some(found)
-    } else {
-        None
+    let gone = again.and_then(|again| again.gone.as_deref());
+    // The records that the member had it tried on, or try again on.
+    let given: &[(String, String, Uuid)] = match trigger {
+        Trigger::Tried(records) => records,
+        Trigger::Again(again) => &again.records,
+        _ => &[],
     };
+    let meetings =
+        if may_suggest && gone.is_none() && meeting_notes::suggests(conn, workflow_id).await? {
+            let events: Vec<Uuid> = match &reached {
+                _ if matches!(trigger, Trigger::Tried(_)) || !given.is_empty() => given
+                    .iter()
+                    .filter(|(kind, ..)| kind == "CalendarEvent")
+                    .map(|(.., id)| *id)
+                    .collect(),
+                Some(records) => records.iter().map(|(.., id)| *id).collect(),
+                None => {
+                    let last_day = (now - TimeDelta::days(1), now);
+                    super::calendar::ending(conn, account, last_day, zone).await?
+                }
+            };
+            let found = meeting_notes::of_events(conn, account, &events).await?;
+            if found.is_empty() {
+                return match trigger {
+                    Trigger::Reached(_) => Ok(None),
+                    _ => Err(ApiError::new(StatusCode::CONFLICT, NO_MEETING_NOTE)),
+                };
+            }
+            Some(found)
+        } else {
+            None
+        };
     let watched = if trigger == Trigger::Changed {
         let starts = workflow_starts::of_one(conn, workflow_id).await?;
         let watched = workflow_starts::watched(&starts);
@@ -4862,13 +4897,27 @@ async fn begin(
     }
     let mut extra_prompt = match (trigger, &reached) {
         _ if meetings.is_some() => meetings.as_deref().map(meetings_prompt),
-        (Trigger::Tried(records), _) if !records.is_empty() => Some(changed_prompt(records)),
+        (Trigger::Again(again), _) if again.said.is_some() => again.said.clone(),
+        (Trigger::Again(again), _) if again.handoff.is_some() || again.in_place.is_some() => None,
+        _ if !given.is_empty() => Some(changed_prompt(given)),
         (_, Some(records)) => Some(changed_prompt(records)),
         (Trigger::Presence(changes), _) => Some(presence_prompt(changes)),
         _ => None,
     };
+    let handoff = match trigger {
+        Trigger::HandedOff(handoff) => Some(handoff),
+        _ => again.and_then(|again| again.handoff.as_ref()),
+    };
+    let in_place = match trigger {
+        Trigger::AskedInPlace(asked) => Some(asked),
+        _ => again.and_then(|again| again.in_place.as_ref()),
+    };
+    let wake = match trigger {
+        Trigger::Channel(wake) => Some(wake),
+        _ => again.and_then(|again| again.wake.as_ref()),
+    };
     let mut started_by = None;
-    if let Trigger::HandedOff(handoff) = trigger {
+    if let Some(handoff) = handoff {
         let title: Option<Option<String>> =
             sqlx::query_scalar("SELECT title FROM tasks WHERE id = $1 AND account_id = $2")
                 .bind(handoff.task)
@@ -4880,7 +4929,7 @@ async fn begin(
         started_by = Some((format!("{HANDOFF_PREFIX}{}", handoff.from), false));
     }
     // Without the text of the ask, which only the app that drives it knows.
-    if let (Trigger::AskedInPlace(asked), None) = (trigger, driven) {
+    if let Some(asked) = in_place.filter(|_| driven.is_none() || again.is_some()) {
         extra_prompt = Some(asked.prompt());
     }
     let mut reach = Reach::Full;
@@ -4997,12 +5046,28 @@ async fn begin(
         }
         started_by = Some((CHANNEL.to_string(), false));
     }
+    if let Some(again) = again {
+        reach = boxed(|| again.reach(conn, account, workflow_id, user)).await?;
+        allows = again.allows();
+        by_run = again.started_by.as_deref() == Some("agent");
+        changed_notes = again.changed_notes();
+        // Not soon after another run: the member is who started it.
+        started_by = again.started_by.clone().map(|by| (by, false));
+        budget = match again.has_input() {
+            true => Budget::Limited,
+            false => reach.budget(),
+        };
+    }
     // The Goal keeper looks only at the goals that changed since its last
     // check. With none, the run ends here, before any model is asked.
     let goals = match trigger {
-        Trigger::HandedOff(_) | Trigger::AskedInPlace(_) | Trigger::Channel(_) => None,
+        _ if handoff.is_some() || in_place.is_some() || wake.is_some() || gone.is_some() => None,
         _ if goal_keeper::checks(conn, workflow_id).await? => {
-            let by_itself = !tried && !matches!(trigger, Trigger::Asked(_) | Trigger::Requested(_));
+            let by_itself = !tried
+                && !matches!(
+                    trigger,
+                    Trigger::Asked(_) | Trigger::Again(_) | Trigger::Requested(_)
+                );
             let saves = row.try_get("saves")?;
             let look =
                 match by_itself && !goal_keeper::may_ask(conn, (account, user), saves).await? {
@@ -5053,6 +5118,9 @@ async fn begin(
     // A tool step runs with the workflow's full reach, so a writer with
     // limited access never starts one that sends something out. Its changes
     // were read on above and start nothing.
+    if reaches_out && again.is_some() {
+        return Err(ApiError::new(StatusCode::CONFLICT, STEP_REFUSED));
+    }
     if reaches_out {
         if let Some(who) = limiter(&reach, &row)? {
             let name: String = row.try_get("name")?;
@@ -5073,7 +5141,7 @@ async fn begin(
         (None, Some(_)) => extra_prompt.clone().unwrap_or_default(),
         // Without the agent's memory note, and the instructions for tasks that are
         // assigned to it: what it writes is for everybody in the channel.
-        (None, None) if let Trigger::Channel(wake) = trigger => {
+        (None, None) if let Some(wake) = wake => {
             let agent = agent.as_ref().map(|a| a.introduction());
             format!("{}\n\n{}", agent.unwrap_or_default(), wake.prompt)
         }
@@ -5118,9 +5186,14 @@ async fn begin(
         Some(last) if tool.is_none() && steps.is_none() => {
             sessions::next(conn, account, last).await?
         }
-        _ => None,
+        _ => match again {
+            Some(again) if tool.is_none() && steps.is_none() => {
+                boxed(|| again.session(conn, account)).await?
+            }
+            _ => None,
+        },
     };
-    let prompt = match &session {
+    let mut prompt = match &session {
         Some(session) => format!("{prompt}{}", session.prompt()),
         None => prompt,
     };
@@ -5145,7 +5218,10 @@ async fn begin(
             "since": change.since,
         });
     }
-    if reached.is_some() {
+    if let Some(presence) = again.and_then(|again| again.has("presence")) {
+        context["presence"] = presence.clone();
+    }
+    if reached.is_some() || again.is_some_and(|again| again.has("reached").is_some()) {
         context["reached"] = json!(true);
     }
     if let Some(meetings) = &meetings {
@@ -5163,7 +5239,10 @@ async fn begin(
         }
     }
     // The member's own "Run now", which the daily run limit leaves out.
-    if matches!(trigger, Trigger::Asked(_) | Trigger::Requested(_)) {
+    if matches!(
+        trigger,
+        Trigger::Asked(_) | Trigger::Again(_) | Trigger::Requested(_)
+    ) {
         context["asked"] = json!(true);
     }
     // `agent::propose` saves a try's changes as `tried`, and with `saves`
@@ -5175,7 +5254,7 @@ async fn begin(
     if let Some(session) = &session {
         session.mark(&mut context);
     }
-    if let Trigger::HandedOff(handoff) = trigger {
+    if let Some(handoff) = handoff {
         context["handoff"] = json!(handoff);
         if let (Some(context), Some(Value::Object(outside))) =
             (context.as_object_mut(), &handoff.outside)
@@ -5185,7 +5264,7 @@ async fn begin(
     }
     // It reads what other members and agents wrote, so from its start it counts as a
     // run that read outside text, and it reaches nothing that is only its owner's.
-    if let Trigger::Channel(wake) = trigger {
+    if let Some(wake) = wake {
         context["channel"] = json!({ "agent": wake.agent, "by_member": wake.by_member });
         context["limited_to"] = json!(own::REACH);
         context["fetches"] = json!(false);
@@ -5198,7 +5277,7 @@ async fn begin(
     }
     // Whatever the workflow's level, an ask's changes wait beside the selection
     // (`agent::propose` marks them `margin_only`).
-    if let Trigger::AskedInPlace(asked) = trigger {
+    if let Some(asked) = in_place {
         context["in_place"] = json!(asked);
         context["saves"] = json!(false);
     }
@@ -5316,11 +5395,7 @@ async fn begin(
     // Likewise a run that a limited client's changes started, which also
     // opens no key copy (below). A fixed step runs as saved: no text the
     // client wrote reaches it.
-    let scopes = match &reach {
-        Reach::Full => None,
-        Reach::Limited { scopes, .. } => Some(scopes.clone()),
-        Reach::Synced { provider } => Some(synced_scopes(provider)),
-    };
+    let scopes = reach.scopes();
     let limited = scopes.is_some() && tool.is_none();
     if let Some(client) = started_by_client {
         let name = client_name(conn, client).await?;
@@ -5328,6 +5403,9 @@ async fn begin(
     }
     if let Reach::Synced { provider } = &reach {
         context["started_by_client"] = json!({ "name": provider_name(provider) });
+    }
+    if let Some(by) = again.and_then(|again| again.has("started_by_client")) {
+        context["started_by_client"] = by.clone();
     }
     if let (true, Some(scopes)) = (limited, &scopes) {
         context["limited_to"] = json!(scopes);
@@ -5337,7 +5415,8 @@ async fn begin(
     // What a run that a tag of this one starts may reach (`unhandled`), as it
     // is now: also a fixed step's limit, which `limited_to` leaves out.
     let sent = call.filter(|call| call.input.is_some());
-    let in_channel: Option<Vec<String>> = matches!(trigger, Trigger::Channel(_))
+    let in_channel: Option<Vec<String>> = wake
+        .is_some()
         .then(|| own::REACH.iter().map(|scope| scope.to_string()).collect());
     let limits = scopes.as_ref().or(sent.map(|call| &call.scopes));
     let limits = limits.or(in_channel.as_ref());
@@ -5354,6 +5433,9 @@ async fn begin(
     // changes the reason.
     let held_for = match (&reach, call) {
         (_, Some(call)) if call.input.is_some() || !call.trusted => Some(call.client.clone()),
+        (Reach::Limited { .. }, _) if let Some(by) = again.and_then(Again::limited_by) => {
+            Some(by.to_string())
+        }
         (Reach::Limited { client, .. }, _) if !client.is_nil() => {
             Some(client_name(conn, *client).await?)
         }
@@ -5368,6 +5450,7 @@ async fn begin(
         )),
         (None, _) if allows.saves => None,
         (None, Some(last)) => Some(last.wait_reason()),
+        (None, None) if let Some(why) = again.and_then(Again::wait_reason) => Some(why),
         (None, None) => {
             Some("Waits for you because the run that added the tag asks first.".to_string())
         }
@@ -5381,6 +5464,9 @@ async fn begin(
     // start or "Run now" of a device workflow is ever handed to a device,
     // and neither is limited or an outside ask: no request reaches this,
     // which holds that even if that changes.
+    if device.is_some() && again.is_some() && context.get("limited_to").is_some() {
+        return Err(ApiError::new(StatusCode::CONFLICT, LIMITED_ON_DEVICE));
+    }
     if device.is_some() && (context.get("limited_to").is_some() || call.is_some()) {
         tracing::error!(%workflow_id, "a limited run or an outside ask was handed to a device");
         return Err(ApiError::new(
@@ -5449,7 +5535,7 @@ async fn begin(
     let keyed = match verdict {
         workflow_keys::Start::None => Ok(()),
         // Checked again here: a key copy may have come since the row was read.
-        workflow_keys::Start::Keyed(_) if call.is_some_and(|call| call.input.is_some()) => {
+        workflow_keys::Start::Keyed(_) if has_input => {
             return Err(params::invalid(&[INPUT_REFUSED.to_string()]));
         }
         // A copy that came after the device claimed the run: no run is both
@@ -5498,7 +5584,11 @@ async fn begin(
     // are held to it.
     let by_hand = matches!(
         trigger,
-        Trigger::Asked(_) | Trigger::Requested(_) | Trigger::Tried(_) | Trigger::AskedInPlace(_)
+        Trigger::Asked(_)
+            | Trigger::Again(_)
+            | Trigger::Requested(_)
+            | Trigger::Tried(_)
+            | Trigger::AskedInPlace(_)
     );
     let run_capped = !model_free
         && !by_hand
@@ -5509,10 +5599,21 @@ async fn begin(
         .and_then(|p| if run_capped { Err(RUN_CAP) } else { Ok(p) })
         .map_err(String::from)
         .and_then(|p| keyed.map(|()| p));
-    let run = match trigger {
-        Trigger::Asked(Some(run)) | Trigger::Requested(run) => run,
-        _ => Uuid::new_v4(),
+    // Before any other reason, as no setting changes it.
+    let provider = match (again, gone) {
+        (Some(again), Some(gone)) => {
+            again.keep(&mut prompt, &mut context);
+            Err(gone.to_string())
+        }
+        _ => provider,
     };
+    let picked = match trigger {
+        Trigger::Asked(run) => run,
+        Trigger::Again(again) => again.run,
+        Trigger::Requested(run) => Some(run),
+        _ => None,
+    };
+    let run = picked.unwrap_or_else(Uuid::new_v4);
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
          conversation_id, workflow_id, status, error, transcript, created_at, updated_at, \
@@ -5544,7 +5645,7 @@ async fn begin(
     .await?;
     // Whoever started it: the server, the device that claimed the request, or
     // the client that asked and starts the run itself.
-    if matches!(trigger, Trigger::Asked(Some(_)) | Trigger::Requested(_)) {
+    if picked.is_some() {
         workflow_requests::answered(conn, run).await?;
         let owner = (row.try_get("account_id")?, row.try_get("user_id")?);
         journal_runs::answered(conn, owner, run).await?;
@@ -6491,17 +6592,28 @@ fn provider_name(provider: &str) -> &str {
 /// every scope, but nothing that sends data out and none of the owner's own
 /// text.
 fn reach_of(row: &Change, trusted: &Trusted) -> Reach {
-    if row.origin.as_deref() == Some("sync") {
-        let provider = row.client.clone().unwrap_or_default();
+    let (origin, client) = (row.origin.as_deref(), row.client.as_deref());
+    reach_by(origin, client, row.writer.as_ref(), trusted)
+}
+
+/// [`reach_of`] a change with this `origin`, `client` and `writer`.
+fn reach_by(
+    origin: Option<&str>,
+    client: Option<&str>,
+    writer: Option<&crate::changes::Writer>,
+    trusted: &Trusted,
+) -> Reach {
+    if origin == Some("sync") {
+        let provider = client.unwrap_or_default().to_string();
         if trusted.providers.contains(&provider) {
             return Reach::Full;
         }
         return Reach::Synced { provider };
     }
-    let Some(writer) = &row.writer else {
+    let Some(writer) = writer else {
         // An MCP client's change always has a writer; one without reaches
         // nothing rather than everything.
-        return match row.origin.as_deref() {
+        return match origin {
             Some("mcp") => Reach::Limited {
                 client: Uuid::nil(),
                 scopes: Vec::new(),
@@ -6954,6 +7066,15 @@ impl Budget {
 }
 
 impl Reach {
+    /// The scopes it is held to, if any.
+    fn scopes(&self) -> Option<Vec<String>> {
+        match self {
+            Reach::Full => None,
+            Reach::Limited { scopes, .. } => Some(scopes.clone()),
+            Reach::Synced { provider } => Some(synced_scopes(provider)),
+        }
+    }
+
     fn budget(&self) -> Budget {
         match self {
             Reach::Full => Budget::Full,
@@ -7238,6 +7359,10 @@ async fn start_presence(
     Ok(())
 }
 
+/// What a [`presence_prompt`] starts with.
+const PRESENCE_SAID: &str =
+    "This run started because your presence changed as listed below.\n<presence>\n";
+
 /// One line for each change: `<change> from <state> to <state>`, and
 /// `, missed since <time>` when the owner was not around for a while.
 fn presence_prompt(changes: &[workflow_starts::PresenceChange]) -> String {
@@ -7257,19 +7382,13 @@ fn presence_prompt(changes: &[workflow_starts::PresenceChange]) -> String {
             )
         })
         .collect();
-    format!(
-        "This run started because your presence changed as listed below.\n\
-         <presence>\n{}\n</presence>",
-        lines.join("\n")
-    )
+    format!("{PRESENCE_SAID}{}\n</presence>", lines.join("\n"))
 }
 
 /// Whether `text` is a [`presence_prompt`].
 fn is_presence_prompt(text: &str) -> bool {
     let Some(list) = text
-        .strip_prefix(
-            "This run started because your presence changed as listed below.\n<presence>\n",
-        )
+        .strip_prefix(PRESENCE_SAID)
         .and_then(|rest| rest.strip_suffix("\n</presence>"))
     else {
         return false;
@@ -7289,13 +7408,16 @@ fn is_presence_prompt(text: &str) -> bool {
     })
 }
 
+/// What a [`changed_prompt`] starts with.
+const CHANGES_SAID: &str = "This run started because of the changes listed below.";
+
 fn changed_prompt<K: AsRef<str>, A: AsRef<str>>(records: &[(K, A, Uuid)]) -> String {
     let lines: Vec<String> = records
         .iter()
         .map(|(kind, action, id)| format!("{} {id} {}", kind.as_ref(), action.as_ref()))
         .collect();
     format!(
-        "This run started because of the changes listed below. Each line gives only a \
+        "{CHANGES_SAID} Each line gives only a \
          record's kind, its id and what happened to it; none of the record's text is given \
          here. Read a record with your tools when you need it. A record that was deleted, or \
          that is end-to-end encrypted, cannot be read: its id is all there is. An \
@@ -7481,6 +7603,7 @@ async fn reasons(
         "SELECT r.started_by, r.started_soon FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.workflow_id = $1 \
          AND r.started_by IS NOT NULL AND r.started_by NOT LIKE $3 || '%' \
+         AND NOT r.context ? 'asked' \
          AND (w.resumed_at IS NULL OR r.created_at > w.resumed_at) \
          ORDER BY r.created_at DESC, r.id DESC LIMIT $2",
     )
@@ -8188,7 +8311,8 @@ async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), s
         .execute(&mut *tx)
         .await?;
     let row = sqlx::query(&format!(
-        "SELECT r.workflow_id, r.account_id, r.user_id, r.context, r.created_at, {FINISHED} AS finished, \
+        "SELECT r.workflow_id, r.account_id, r.user_id, r.context, r.created_at, r.started_by, \
+         r.prompt, {FINISHED} AS finished, \
          (SELECT a.preferences FROM accounts a WHERE a.id = r.account_id) AS preferences \
          FROM ai_runs r WHERE r.id = $1 AND r.workflow_id IS NOT NULL \
          AND r.context ? 'retrying' FOR UPDATE"
@@ -8264,6 +8388,10 @@ async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), s
         tx.commit().await?;
         return Ok(());
     }
+    let (started_by, prompt): (Option<String>, String) =
+        (row.try_get("started_by")?, row.try_get("prompt")?);
+    let account: Uuid = row.try_get("account_id")?;
+    let gone = again::gone(&mut tx, account, &context, started_by.as_deref(), &prompt).await?;
     let run = Uuid::new_v4();
     let went_on = match finished {
         // `RESUMED`, which the run has, says the same.
@@ -8280,17 +8408,26 @@ async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), s
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
          conversation_id, workflow_id, status, transcript, created_at, updated_at, started_by, \
-         started_soon, session_id, steps_done) \
+         started_soon, session_id, steps_done, error, failure) \
          SELECT $1, user_id, account_id, ai_provider_id, prompt, \
          (context - 'retrying' - 'read_well') || jsonb_build_object('retry_of', $2::text) || $4, $1, \
-         workflow_id, 'running', $5, $3, $3, started_by, started_soon, session_id, steps_done \
+         workflow_id, $6, $5, $3, $3, started_by, started_soon, session_id, steps_done, $7, $8 \
          FROM ai_runs WHERE id = $2",
     )
     .bind(run)
     .bind(failed)
-    .bind(time::now())
+    .bind(now)
     .bind(&went_on)
     .bind(transcript)
+    .bind(
+        match gone {
+            Some(_) => RunStatus::Failed,
+            None => RunStatus::Running,
+        }
+        .as_str(),
+    )
+    .bind(&gone)
+    .bind(gone.as_deref().map(|gone| said_failure(gone, now)))
     .execute(&mut *tx)
     .await?;
     if finished > 0 || resumed {
@@ -8313,7 +8450,10 @@ async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), s
     .bind(&went_on)
     .execute(&mut *tx)
     .await?;
-    agent::enqueue(&mut tx, run).await?;
+    match gone {
+        Some(_) => ended(&mut tx, run).await?,
+        None => agent::enqueue(&mut tx, run).await?,
+    }
     tx.commit().await?;
     Ok(())
 }

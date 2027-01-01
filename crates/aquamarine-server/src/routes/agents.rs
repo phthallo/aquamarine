@@ -53,9 +53,6 @@ struct AskSent {
     edit: bool,
 }
 
-const SEALED_ASK: &str = "Notes here are end-to-end encrypted, so an agent can't read the \
-     selection. Ask from the assistant instead.";
-
 /// `POST /agents/:id/asks` (G38): runs agent `id` on blocks `block_from` to
 /// `block_to` of note `page_id`, with the member's optional `ask`. The
 /// server reads the lines from the note, so no note text is sent. The
@@ -114,45 +111,16 @@ async fn ask(
     if !mine {
         return Err(ApiError::not_found());
     }
-    // Checked before the note is read: the server has no text to send.
-    if super::sealed::current_version(&mut tx, ctx.account.id, "pages")
-        .await?
-        .is_some()
-    {
-        return Err(ApiError::new(StatusCode::CONFLICT, SEALED_ASK));
-    }
-    let note: Option<(Option<String>, Option<String>, String)> = sqlx::query_as(
-        "SELECT title, body, kind FROM pages WHERE id = $1 AND account_id = $2 \
-         AND archived_at IS NULL",
-    )
-    .bind(page)
-    .bind(ctx.account.id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((title, body, kind)) = note else {
-        return Err(ApiError::not_found());
-    };
-    if kind == "canvas" {
-        return Err(crate::params::invalid(&[
-            "A canvas has no lines to ask about".to_string(),
-        ]));
-    }
-    let body = body.unwrap_or_default();
-    let lines = if edit {
-        in_place::whole(body)
-    } else {
-        in_place::selection(&body, block_from, block_to)
-    }
-    .map_err(|why| crate::params::invalid(&[why.to_string()]))?;
     let asked = in_place::InPlace {
         page_id: page,
         block_from,
         block_to,
         ask,
         edit,
-        lines,
-        title: title.unwrap_or_default(),
+        lines: String::new(),
+        title: String::new(),
     };
+    let asked = in_place::read(&mut tx, ctx.account.id, asked).await??;
     let started = super::workflows::ask_in_place(
         &mut tx,
         ctx.account.id,

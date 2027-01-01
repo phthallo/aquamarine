@@ -1278,7 +1278,7 @@ pub(super) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
              INSERT INTO workflow_empty_starts (workflow_id, started_at, limited) \
              SELECT workflow_id, created_at, \
              context->>'budget' IS NOT DISTINCT FROM 'limited' FROM gone \
-             WHERE started_by IS NOT NULL AND created_at > $3"
+             WHERE started_by IS NOT NULL AND NOT context ? 'asked' AND created_at > $3"
         ))
         .bind(workflow)
         .bind(run)

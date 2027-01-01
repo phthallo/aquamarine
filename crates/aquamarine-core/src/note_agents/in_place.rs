@@ -29,11 +29,19 @@ pub fn prompt(title: &str, id: &str, ask: Option<&str>, lines: &str) -> String {
     };
     format!(
         "\n\nThe person selected these lines of the note \"{}\" (id {id}) and asked you about \
-         them. {ask}<selection>\n{}\n</selection>\nAnswer only with changes to these lines: \
+         them. {ask}{}\nAnswer only with changes to these lines: \
          {REPLACE_LINE} to rewrite one of them (give `line` exactly as above), or \
          {INSERT_AFTER} to add new text below one of them. {KEEP} Each change waits for the \
          person beside the line. Change nothing else.",
         title.replace('"', "'"),
+        selected(lines)
+    )
+}
+
+/// The selected lines as [`prompt`] marks them.
+pub fn selected(lines: &str) -> String {
+    format!(
+        "<selection>\n{}\n</selection>",
         lines.replace("</selection>", "< /selection>")
     )
 }
