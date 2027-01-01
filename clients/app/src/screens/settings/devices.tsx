@@ -134,7 +134,7 @@ export function Devices(props: { store: Store }) {
         await api().deleteDevice(device.id);
         setDevices(devices().filter((d) => d.id !== device.id));
         setToken(null);
-      });
+      }, { made: device, keys: ["access", "idle_days", "share_context"], read: () => api().devices() });
     } catch (e) {
       return errorText(e);
     }
