@@ -94,7 +94,7 @@ Anything that can be dragged can also be moved with keys. With it focused, M pic
 
 In a calendar day column a finger works differently from a mouse ([calendar events](../calendar/calendar-events.md)):
 
-- A tap on empty space makes an hour-long event there, as a click does.
+- A tap on empty space makes an hour-long event from the full or half hour at or before the finger.
 - A swipe scrolls the calendar.
 - A hold of 400 ms marks the quarter hour under the finger and ticks; moving then selects the quarter hours covered, and lifting opens the event sheet for them. Holding and lifting without moving makes an hour-long event.
 - An event's bottom edge can be dragged only on the event tapped last, so a swipe over other events scrolls. On that event a short grip shows at the bottom edge, with a 44 px area across it. A tap on empty space clears it.
