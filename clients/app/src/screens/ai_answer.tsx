@@ -21,7 +21,6 @@ import { CaptureConsent } from "./capture_consent";
 import { sealedPart, TextSent } from "./text_sent";
 import type { AsksAgain } from "./ai_sign_in";
 import "../styles/ai_answer.css";
-import { Facts } from "~/ui/facts";
 
 const SignedIn = lazy(() => import("./ai_sign_in").then((m) => ({ default: m.SignedIn })));
 
@@ -66,7 +65,8 @@ function StepAnnouncer(props: { line: () => string }) {
 // With `whole`, nothing folds. `off`: the parts of the screen's context that
 // Try again leaves out. `said`: the line about highlighted text shows.
 // `typed`: a box that keeps its own draft holds text for this thread.
-export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; off?: ReadonlySet<ContextPart>; said: boolean; typed?: boolean; send: (text: string) => void; leave?: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean; whole?: boolean }) {
+// `titled`: what stands over it says the latest message.
+export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; off?: ReadonlySet<ContextPart>; said: boolean; typed?: boolean; send: (text: string) => void; leave?: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean; whole?: boolean; titled?: boolean }) {
   const store = useStore(props.store);
   const runs = () => (store(), props.thread.runs);
   const busy = () => (store(), props.thread.busy);
@@ -110,7 +110,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
       </Show>
       <Show when={runs().at(-1)}>{(run) => (
         <div class="ai-run">
-          <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
+          <Show when={!props.titled}><p class="ai-prompt" title={run().prompt}>{run().prompt}</p></Show>
           <Show when={run().status === "running" && props.store.ai.signedInFor(run())}>{(name) => <SignedIn name={name()} />}</Show>
           <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} again={again()} open hidden={props.whole || open() ? [] : earlier()} />
           <RunError run={run()} store={props.store} retry={busy() || !props.store.ai.canRetry(run(), props.thread) ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id, props.off, props.said)} />
@@ -175,20 +175,24 @@ export function AnswerCard(props: { store: Store; thread: Thread; onNew: () => v
     const what = t.kind && t.label ? `${t.kind} ${t.label}` : t.label;
     return what && t.others?.length ? `${what} and ${t.others.length} more` : what;
   };
+  // What was asked last, over its answer. Until then, what it is about.
+  const asked = () => thread().runs.at(-1)?.prompt;
+  const title = () => { const text = asked() || about() || "Ask AI"; return text.charAt(0).toUpperCase() + text.slice(1); };
   const close = () => { props.onClose(); props.focusBox(); };
   return (
     <section class="ai-answer ai-convo" data-ai-ui aria-label="AI answer" tabIndex={-1} ref={(el) => { keepEnd(el); keepFocus(el, () => props.focusBox()); }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <div class="ai-answer-head">
-        <p><Facts of={["Ask AI", about()]} /></p>
+        <p title={title()}>{title()}</p>
         <Show when={thread().runs.length}>
           <Show when={props.onOpen}>{(open) => <IconButton label="Open in AI" size="sm" onClick={() => open()(thread().id)}><Maximize2 size={16} aria-hidden="true" /></IconButton>}</Show>
           <IconButton label="New conversation" size="sm" disabled={thread().busy || thread().queued.length > 0} onClick={() => { props.store.ai.restart(thread().id); props.onNew(); props.focusBox(); }}><Plus size={16} aria-hidden="true" /></IconButton>
         </Show>
         <IconButton label="Close" size="sm" onClick={close}><X size={16} aria-hidden="true" /></IconButton>
       </div>
+      <Show when={asked() && about()}>{(what) => <p class="ai-answer-about">{what()}</p>}</Show>
       <Sealed store={props.store} thread={thread()} />
-      <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={thread()} said={!!props.said} typed={!!props.typed} send={send} leave={props.onClose} />
+      <ThreadBody titled store={props.store} nav={props.nav} route={props.route} thread={thread()} said={!!props.said} typed={!!props.typed} send={send} leave={props.onClose} />
       <TextSent shown={!!props.line} />
     </section>
   );
