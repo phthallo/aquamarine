@@ -295,7 +295,7 @@
 .canvas-edge-end circle.hit { r: 10px; fill: transparent; }
 .canvas-edge-snap { r: 5px; fill: var(--accent); stroke: var(--bg); stroke-width: 2; vector-effect: non-scaling-stroke; }
 /* A one-line field over the canvas: arrow labels and group names. */
-.canvas-inline-input { box-sizing: border-box; min-width: 0; padding: 2px calc(var(--space) / 2); border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--text-sm); outline: none; }
+.canvas-inline-input { box-sizing: border-box; min-width: 0; padding: 2px calc(var(--space) / 2); border: 1px solid transparent; border-radius: var(--radius); background: linear-gradient(var(--field-fill-on), var(--field-fill-on)) var(--bg); color: var(--ink); font: inherit; font-size: var(--text-sm); }
 .canvas-edge-input { position: absolute; transform: translate(-50%, -50%); width: calc(var(--space) * 20); }
 
 .canvas-marquee { position: absolute; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
