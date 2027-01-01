@@ -20,13 +20,13 @@ describe("ask in place", () => {
     expect(selectedBlocks(NOTE, "Hall D")).toBeNull();
   });
 
-  it("puts new text by the line it goes below, with Insert below", () => {
+  it("puts new text by the line it goes below, with Add", () => {
     const mark: Mark = {
       id: "1", run_id: "r", kind: "suggestion", status: "proposed", tool: "notes_insert_after", summary: "Add to Trip",
       arguments: { id: "p", after: "- Hall B: free", text: "Ask about parking." }, before: null, depends_on: [],
       at: "2026-12-20T02:14:00Z", seen: false, writer: { kind: "agent", name: "Writer" }
     };
     expect(markBlocks(NOTE, [mark]).map((b) => b.text)).toEqual(["Hall B: free Hall C: booked"]);
-    expect(suggestionActions(mark).accept).toBe("Insert below");
+    expect(suggestionActions(mark).accept).toBe("Add");
   });
 });
