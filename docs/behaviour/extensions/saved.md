@@ -87,7 +87,7 @@ The entry then says "Filed to Recipes" and links the record, and Saved has no it
 
 ### Photos, videos and files
 
-A file in an entry stays in the daily note only, until the person chooses "Add to Saved" on it, or in the file viewer for a photo. "Upload files", beside "New saved item" at the top of the list, opens the app's file picker, which takes up to 10 files of 25 MB. One notice says how many were added and names each that wasn't, with the reason. It is red only when none was. Its Undo takes out the ones that were added. The item has the file's name as its title, and a note in "Saved" that shows the file. A photo has a small picture. The file itself stays a workspace file, so deleting the item doesn't delete it. A file added before gets no second item.
+A file in an entry stays in the daily note only, until the person chooses "Add to Saved" on it, or in the file viewer for a photo. "Upload files", beside "New saved item" at the top of the list, opens the app's file picker, which takes up to 10 files of 25 MB. One notice says how many were added and names each that wasn't, with the reason. It is red only when none was. Its Undo takes out the ones that were added. The item has the file's name as its title, and a note in "Saved" that shows the file. A photo has a small picture. The file itself stays a workspace file, so deleting the item doesn't delete it. Undo of "Add to Saved" refuses when the item got a tag or its details or note were edited since. A file added before gets no second item.
 
 ### Copies of one page
 
