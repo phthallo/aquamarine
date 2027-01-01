@@ -286,6 +286,24 @@ describe("the AI beside what it is about, on a wide window", () => {
     store.stop();
   });
 
+  it("sends a reply from Today's write box in its conversation when Escape is pressed right after Enter", async () => {
+    const { store, runs } = await open("today", {}, [], { actions: [] });
+    const box = await vi.waitFor(() => document.querySelector<HTMLTextAreaElement>(".today-tray textarea") ?? Promise.reject(new Error("no box")));
+    fireEvent.click(button(box.closest(".today-tray")!, "Ask AI"));
+    type(box, "when do the flights leave");
+    await vi.waitFor(() => expect(store.ai.find(store.ai.boxId)?.runs[0]?.status).toBe("done"));
+    await vi.waitFor(() => expect(document.querySelector(".ai-answer")).not.toBeNull());
+    const conversation = store.ai.find(store.ai.boxId)!.runs[0].conversation_id;
+    await vi.waitFor(() => expect(store.ai.working).toBe(false));
+    type(box, "and when do they land");
+    fireEvent.keyDown(box, { key: "Escape" });
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
+    expect(runs()[1].body.conversation_id).toBe(conversation);
+    await wait();
+    expect(document.querySelector(".ai-answer")).toBeNull();
+    store.stop();
+  });
+
   // Today in the main pane, shown full screen, with one answered card open.
   async function overFullPane() {
     const opened = await open("today");
