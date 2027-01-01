@@ -158,10 +158,10 @@ function nameOf(store: Store, action: AiAction) {
 // What a waiting change would leave: its name and, under it, the value, with
 // the one it takes the place of. `mixed`: it stands among changes of another
 // kind, so a new record says that it is one. `leaveOut`: fields that the row
-// shows itself, before these words. `before`: the event, where this device
-// doesn't hold it.
-export interface Wording { mixed?: boolean | undefined; leaveOut?: string[] | undefined; before?: CalendarEvent | undefined }
-export function waitingWords(store: Store, action: AiAction, { mixed, leaveOut = [], before }: Wording = {}): Words {
+// shows itself, before these words. `above`: fields that stand over the set.
+// `before`: the event, where this device doesn't hold it.
+export interface Wording { mixed?: boolean | undefined; leaveOut?: string[] | undefined; above?: string[] | undefined; before?: CalendarEvent | undefined }
+export function waitingWords(store: Store, action: AiAction, { mixed, leaveOut = [], above = [], before }: Wording = {}): Words {
   const icon = iconOf({ key: "", kind: targetOf(action)?.kind ?? null, id: "", actions: [action] });
   const { text, name, said } = nameOf(store, action);
   if (action.moves) {
@@ -178,9 +178,10 @@ export function waitingWords(store: Store, action: AiAction, { mixed, leaveOut =
     const now = joined(fields.map((f) => [f.label, f.to].filter(Boolean).join(" ")));
     return was.length ? { icon, name, state: now, was } : { icon, name, note: now };
   }
-  const detail = changeDetail(store, action, leaveOut).join(", ");
+  const detail = changeDetail(store, action, [...leaveOut, ...above]).join(", ");
   if (leaveOut.length) return { icon, name, note: [mixed && `new ${noun}`, detail].filter(Boolean).join(", ") };
   if (verb === "Add" && action.tool.endsWith("_create")) {
+    if (above.length && !mixed && !detail) return { icon, name };
     return { icon, name, note: mixed || !detail ? joined([`New ${noun}`, detail && small(detail)]) : capital(detail) };
   }
   // "Delete", where its icon says of what.

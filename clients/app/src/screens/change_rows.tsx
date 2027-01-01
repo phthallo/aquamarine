@@ -30,6 +30,8 @@ type ChangeRowProps = Partial<InSet> & Pick<ResultRowProps, "onOpen" | "field" |
   before?: (() => Promise<unknown>) | undefined;
   // The fields that `field` and `lead` show.
   leaveOut?: string[] | undefined;
+  // The fields that stand over the set, for all its rows.
+  above?: string[] | undefined;
   // False: not one of the places on the page that a change is shown at.
   marked?: boolean;
   // In place of Decide, where the change is not one of this session's.
@@ -58,7 +60,7 @@ export function ChangeRow(props: ChangeRowProps) {
   const store = useStore(props.store);
   const action = () => props.action;
   const before = eventBefore(props.store, action);
-  const words = createMemo(() => changeWords(store(), action(), { mixed: props.mixed, leaveOut: props.leaveOut, before: before() }));
+  const words = createMemo(() => changeWords(store(), action(), { mixed: props.mixed, leaveOut: props.leaveOut, above: props.above, before: before() }));
   const [el, setEl] = createSignal<HTMLElement>();
   const place = usePlaced() ?? createPlace(ROW, el);
   createEffect(() => { if (action().status === "proposed") waited.add(action().id); });
