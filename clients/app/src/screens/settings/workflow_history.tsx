@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { FormActions } from "~/ui/form-actions";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
+import { ApiError } from "../../api";
 import type { Store } from "../../store";
 import type { Workflow, WorkflowAttrs } from "../../types";
 import { diffText } from "../../text_diff";
@@ -46,36 +47,52 @@ export function openWorkflowHistory(store: Store, workflow: Workflow, saved: (w:
     const [versions] = createResource(() => store.api.workflowVersions(workflow.id));
     const [picked, setPicked] = createSignal<string | null>(null);
     const chosen = () => versions()?.find((v) => v.id === picked()) ?? versions()?.[0] ?? null;
-    const now = settingsOf(workflow);
+    // The settings on screen, which a version is compared with.
+    const [now, setNow] = createSignal(settingsOf(workflow));
     const phrase = (s: Record<string, unknown>) => blocksHint({ starts: (s.starts ?? []) as Workflow["starts"], conditions: (s.conditions ?? null) as Workflow["conditions"] }, names(store), store.timeFormat).join(", ");
     const parts = () => {
       const v = chosen();
-      return v ? diffText(settingsText(now, phrase), settingsText(v.settings, phrase)) : [];
+      return v ? diffText(settingsText(now(), phrase), settingsText(v.settings, phrase)) : [];
     };
     // Starts and conditions read as one "When" line in the diff, so they are named so here.
-    const changed = (v: WorkflowVersion) => [...new Set(changedKeys(now, v.settings).map((k) => (k === "starts" || k === "conditions" ? "when" : (LABELS[k] ?? k).toLowerCase())))];
-    const restore = async () => {
-      const v = chosen();
-      if (!v) return;
-      let last = now;
-      const put = async (settings: Record<string, unknown>) => {
-        const answer = await store.api.updateWorkflow(workflow.id, settings as Partial<WorkflowAttrs>);
-        last = settingsOf(answer);
-        saved(answer);
-      };
-      if (!(await attempt(() => put(v.settings)))) return;
-      close();
-      const back = (verb: "undo" | "redo", settings: Record<string, unknown>) => async () => {
-        const current = (await store.api.workflows()).find((w) => w.id === workflow.id);
-        if (!current) throw new Refused("This workflow was deleted.");
-        if (changedKeys(settingsOf(current), last).length) {
-          const refusal = new EditedSince(verb);
-          if (verb === "undo") refusal.message += " The settings from before the restore are in History.";
-          throw refusal;
+    const changed = (v: WorkflowVersion) => [...new Set(changedKeys(now(), v.settings).map((k) => (k === "starts" || k === "conditions" ? "when" : (LABELS[k] ?? k).toLowerCase())))];
+    const stored = async () => {
+      const current = (await store.api.workflows()).find((w) => w.id === workflow.id);
+      if (!current) throw new Refused("This workflow was deleted.");
+      return current;
+    };
+    const [restoring, setRestoring] = createSignal(false);
+    const restore = async (v: WorkflowVersion) => {
+      // "Try again" in the notice can be pressed while the button's own runs.
+      if (restoring()) return;
+      setRestoring(true);
+      try {
+        const current = await stored(), before = settingsOf(current);
+        if (changedKeys(before, now()).length) {
+          setNow(before);
+          saved(current);
+          throw new ApiError(409, "Not restored: this workflow changed on another device. Check the comparison, then restore again.");
         }
-        await put(settings);
-      };
-      undoNote("Restored an earlier version", back("undo", now), back("redo", v.settings));
+        let last = before;
+        const put = async (settings: Record<string, unknown>) => {
+          const answer = await store.api.updateWorkflow(workflow.id, settings as Partial<WorkflowAttrs>);
+          last = settingsOf(answer);
+          saved(answer);
+        };
+        await put(v.settings);
+        close();
+        const back = (verb: "undo" | "redo", settings: Record<string, unknown>) => async () => {
+          if (changedKeys(settingsOf(await stored()), last).length) {
+            const refusal = new EditedSince(verb);
+            if (verb === "undo") refusal.message += " The settings from before the restore are in History.";
+            throw refusal;
+          }
+          await put(settings);
+        };
+        undoNote("Restored an earlier version", back("undo", before), back("redo", v.settings));
+      } finally {
+        setRestoring(false);
+      }
     };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
@@ -107,7 +124,7 @@ export function openWorkflowHistory(store: Store, workflow: Workflow, saved: (w:
                   )}</Show>
                 </div>
               </div>
-              <FormActions submit="Restore this version" disabled={!chosen() || !changed(chosen()!).length} onSubmit={() => void restore()} cancel="Close" onCancel={() => close()} />
+              <FormActions submit="Restore this version" disabled={restoring() || !chosen() || !changed(chosen()!).length} onSubmit={() => { const v = chosen()!; void attempt(() => restore(v)); }} cancel="Close" onCancel={() => close()} />
             </Show>}</Show>
           </Show>
         </DialogContent>
