@@ -435,7 +435,7 @@ describe("AI changes in place", () => {
     const { store } = await ask(route, [{
       id: "a2", tool: "events_create", summary: "Create event “Toy library swap” at Tue 17 Nov 14:00",
       arguments: { title: "Toy library swap", starts_at: `${tuesday}T14:00:00Z`, ends_at: `${tuesday}T15:00:00Z`, series_id: "s1", original_date: monday },
-      moves: { id: "a1", series: "s1", on: monday, from: monday, to: tuesday, title: "Toy library swap", at: ["14:00", "15:00"] }
+      moves: { id: "a1", series: "s1", on: monday, from: monday, to: tuesday, title: "Toy library swap", at: ["14:00", "15:00"], was: ["10:00", "11:00"] }
     }], { server: { today: monday, preferences: { timezone: "UTC" }, events: [swap(monday)] } });
     const title = "Move “Toy library swap” from today to Tue 17 Nov, 14:00–15:00";
     const block = () => content().querySelector<HTMLElement>(`.col[data-date="${tuesday}"] .block.ai-pending`)!;
@@ -444,7 +444,7 @@ describe("AI changes in place", () => {
       fireEvent.click(button(block(), "Proposed: Toy library swap, 14:00"));
       await waitFor(() => expect(document.querySelector(".proposed-event .n")!.textContent).toBe(title));
     } else {
-      expect([...document.querySelectorAll(".ai-item .uc-result-name, .ai-item .uc-result-state")].map((n) => n.textContent)).toEqual(["Toy library swap", "Tomorrow, 14:00 – 15:00 instead of Today"]);
+      expect([...document.querySelectorAll(".ai-item .uc-result-name, .ai-item .uc-result-state")].map((n) => n.textContent)).toEqual(["Toy library swap", "Tomorrow, 14:00 – 15:00 instead of Today, 10:00 – 11:00"]);
     }
 
     // The skip can come first, while the run goes on.
