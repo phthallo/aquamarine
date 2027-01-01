@@ -234,7 +234,8 @@ function Diagram(props: { part: DiagramPart }) {
   );
 }
 
-const withUnit = (value: number, unit: string) => `${sayNumber(value)}${unit && !/^[%°]/.test(unit) ? " " : ""}${unit}`;
+// A currency's sign stands before the number: "−$35".
+const withUnit = (value: number, unit: string) => (/^\p{Sc}$/u.test(unit) ? sayNumber(value).replace(/^−?/, `$&${unit === "$" ? "$$" : unit}`) : `${sayNumber(value)}${unit && !/^[%°]/.test(unit) ? " " : ""}${unit}`);
 
 function Graph(props: { read: Extract<Readable, { kind: "graph" }> }) {
   const { part, formulas } = props.read;
