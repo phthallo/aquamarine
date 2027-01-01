@@ -14,6 +14,7 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("retries/keeps-the-record", keeps_the_record),
     case("retries/keeps-the-limits", keeps_the_limits),
+    case("retries/change-of-a-deleted-record", change_of_deleted),
 ];
 
 const DONE: &str = r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#;
@@ -227,4 +228,50 @@ fn keeps_the_limits(env: &Env) -> Outcome {
         ws.delete(&format!("/workflows/{id}"))?.status(204)?;
     }
     Ok(())
+}
+
+/// A change that can't be made because its record was deleted says which one
+/// it was, and names no note that the server may not read.
+fn change_of_deleted(env: &Env) -> Outcome {
+    let model = Model::new()?;
+    let ws = enabled(env)?;
+    model.set_up(&ws)?;
+    let asked = ws.post("/ai/runs", json!({ "prompt": "Tidy up" }))?;
+    let run = aquamarine_contract::id_of(&asked.body)?;
+    finished(&ws, &run)?;
+    let task = ws.create("/tasks", json!({ "title": "Book the hall" }))?;
+    let note = ws.create("/pages", json!({ "title": "Divorce" }))?;
+    let waits = |tool: &str, arguments: Value, summary: &str| -> Result<String, String> {
+        let id = Uuid::new_v4();
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_actions (id, ai_run_id, user_id, account_id, tool, arguments, \
+                 summary, status, created_at, updated_at) SELECT $1, id, user_id, account_id, $3, \
+                 $4, $5, 'proposed', now(), now() FROM ai_runs WHERE id = $2",
+            )
+            .bind(id)
+            .bind(Uuid::parse_str(&run).unwrap())
+            .bind(tool.to_string())
+            .bind(arguments)
+            .bind(summary.to_string()),
+        )?;
+        Ok(id.to_string())
+    };
+    let fails = |action: &str, why: &str| -> Outcome {
+        let done = ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?;
+        done.same("/status", json!("failed"))?;
+        done.same("/error", json!(why))
+    };
+    let arguments = json!({ "id": task, "due_on": "2027-02-01" });
+    let change = waits(
+        "tasks_update",
+        arguments,
+        "Change task “Book the hall”: due date",
+    )?;
+    let archive = waits("notes_archive", json!({ "id": note }), "Archive “Divorce”")?;
+    ws.delete(&format!("/tasks/{task}"))?.status(204)?;
+    env.exec(sqlx::query("DELETE FROM pages WHERE id = $1").bind(Uuid::parse_str(&note).unwrap()))?;
+    fails(&change, "The task “Book the hall” was deleted.")?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    fails(&archive, "The note that this change needs was deleted.")
 }

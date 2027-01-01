@@ -51,6 +51,7 @@ use crate::routes::{calendar, projects};
 use crate::webhooks::Events;
 use crate::{ApiError, tags, time};
 
+mod failed;
 mod fields;
 
 pub(super) enum Failure {
@@ -247,7 +248,8 @@ async fn apply_publication(
                 .execute(&mut *conn)
                 .await?;
             let reply = workspace::reply(Err(error))?;
-            let message: String = reply.text.chars().take(500).collect();
+            let message = boxed(|| failed::sentence(conn, action, &reply.text)).await?;
+            let message: String = message.chars().take(500).collect();
             finish(conn, action.id, None, None, Some(&message)).await?;
             Ok(Events::new(by.account_id))
         }
@@ -825,7 +827,8 @@ async fn apply_sealed_note(
                 StatusCode::NOT_FOUND if daily => Err(Failure::Refused(DAILY_NOTE_GONE.into())),
                 // The note, or the folder a new note goes in, is gone.
                 StatusCode::NOT_FOUND => {
-                    finish(conn, action.id, None, None, Some("not found")).await?;
+                    let why = boxed(|| failed::sentence(conn, action, "not found")).await?;
+                    finish(conn, action.id, None, None, Some(&why)).await?;
                     forget_sealed_note(conn, action.id, None).await?;
                     Ok(Events::new(account))
                 }
@@ -892,7 +895,8 @@ async fn apply_logged(
             sqlx::query("ROLLBACK TO SAVEPOINT executor")
                 .execute(&mut *conn)
                 .await?;
-            finish(conn, action.id, None, None, Some("not found")).await?;
+            let why = boxed(|| failed::sentence(conn, action, "not found")).await?;
+            finish(conn, action.id, None, None, Some(&why)).await?;
             return Ok((Events::new(account), None));
         }
         Err(error) => return Err(error.into()),
@@ -907,7 +911,8 @@ async fn apply_logged(
             Some((why, _)) if reply.outdated => why,
             _ => &reply.text,
         };
-        let error: String = kept.chars().take(500).collect();
+        let error = boxed(|| failed::sentence(conn, action, kept)).await?;
+        let error: String = error.chars().take(500).collect();
         finish(conn, action.id, None, None, Some(&error)).await?;
         return Ok((Events::new(account), Some(reply)));
     }
@@ -1270,7 +1275,10 @@ pub(super) async fn call_claimed(pool: &PgPool, claimed: Claimed) -> Result<(), 
         let shortened = |text: &str| servers::first(text, 500);
         let (error, answer) = match called {
             Ok((text, false)) => (None, Some(text)),
-            Ok((text, true)) => (Some(shortened(&text)), Some(text)),
+            Ok((text, true)) => {
+                let error = failed::answered(server.name(), &text);
+                (Some(shortened(&error)), Some(text))
+            }
             Err(message) => (Some(shortened(&message)), None),
         };
         let status = match error {

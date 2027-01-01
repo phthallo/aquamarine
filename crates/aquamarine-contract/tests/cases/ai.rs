@@ -4597,7 +4597,11 @@ fn unconfirmed_change(env: &Env) -> Outcome {
                 (200, "applied", Value::Null),
                 (200, "applied", Value::Null),
                 (409, "proposed", json!(UNKNOWN)),
-                (200, "failed", json!("answered")),
+                (
+                    200,
+                    "failed",
+                    json!("Local tools answered with an error: answered"),
+                ),
                 (200, "applied", Value::Null),
             ]
             .into_iter()
