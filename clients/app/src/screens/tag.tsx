@@ -11,7 +11,7 @@ import { EmptyState } from "~/ui/empty-state";
 import { RecordRow } from "~/ui/record-row";
 import { LoadState } from "./load_state";
 import { ColorSwatches } from "~/ui/color-swatches";
-import { TAG_COLORS, confirmTagDelete } from "./settings/tags";
+import { TAG_COLORS, confirmTagDelete, recolorTag } from "./settings/tags";
 import { TaskRow } from "./task_row";
 import { eventEditor } from "./calendar";
 import { draggable } from "../dnd";
@@ -73,10 +73,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string; onRena
   // A memo, so that reading the tag again doesn't replace what is being typed.
   const savedName = createMemo(() => found()?.name ?? "");
   const unreachable = () => store().offline || (tag.error instanceof ApiError && tag.error.unreachable);
-  const recolor = (t: TagUse, color: string) => attempt(async () => {
-    const next = await props.store.api.updateTag(t.id, { color });
-    props.store.setTagColor(next.name, next.color);
-  });
+  const recolor = (t: TagUse, color: string) => attempt(() => recolorTag(props.store, t.id, color));
   // Tasks and pages carry the new name after a sync, so the store refreshes
   // before the page takes the new name.
   async function rename(t: TagUse, input: HTMLInputElement) {

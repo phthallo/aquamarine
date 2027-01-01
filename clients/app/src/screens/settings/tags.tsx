@@ -14,6 +14,13 @@ import "../../styles/later/tag_menu.css";
 export const TAG_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 const SEARCH_FROM = 10;
 
+// The chips elsewhere read colours from the store.
+export async function recolorTag(store: Store, id: string, color: string) {
+  const next = await store.api.updateTag(id, { color });
+  store.setTagColor(next.name, next.color);
+  return next;
+}
+
 const deleteTagAsk = (tag: TagUse) => ({ title: `Delete #${tag.name} from ${tag.uses} ${tag.uses === 1 ? "item" : "items"}?`, action: "Delete" });
 
 export function confirmTagDelete(tag: TagUse) {
@@ -43,11 +50,7 @@ export function Tags(props: { store: Store }) {
     if (!ok) input.value = tag.name;
   }
   async function recolor(tag: TagUse, color: string) {
-    await attempt(async () => {
-      const next = await props.store.api.updateTag(tag.id, { color });
-      replace(next);
-      props.store.setTagColor(next.name, next.color);
-    });
+    await attempt(async () => replace(await recolorTag(props.store, tag.id, color)));
   }
   async function remove(tag: TagUse) {
     await removeItem(tag, setTags, deleteTagAsk(tag), () => props.store.api.deleteTag(tag.id), () => {
