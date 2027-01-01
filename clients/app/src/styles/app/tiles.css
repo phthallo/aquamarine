@@ -30,7 +30,7 @@
 .tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid transparent; border-radius: var(--radius); background-color: var(--field-fill); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .tz-trigger:focus-visible { background-color: var(--field-fill-on); }
 .tz-trigger .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tz-picker.tz-picker { width: 300px; padding: 6px; }
+.tz-picker.tz-picker { display: flex; flex-direction: column; width: 300px; max-height: var(--kb-popper-content-available-height); padding: 6px; }
 .tz-search { width: 100%; box-sizing: border-box; min-height: 32px; margin-bottom: 4px; }
 .tz-list { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow-y: auto; }
 .tz-list li { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--radius-sm); font-size: var(--text-sm); cursor: pointer; }

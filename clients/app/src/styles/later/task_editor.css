@@ -55,7 +55,8 @@
 .when-times { display: inline-flex; align-items: center; gap: 2px; }
 .erow .when-time { width: calc(8ch + 22px); padding: 6px 10px; font-variant-numeric: tabular-nums; }
 .sheet .save-as { padding-left: 11px; font-size: var(--text-xs); color: var(--ink-3); min-height: 16px; }
-.task-editor form.te { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 48px); }
+/* In a low window the dialog is 85dvh high (ui/dialog.tsx). */
+.task-editor form.te { display: flex; flex-direction: column; min-height: 0; max-height: calc(85dvh - 50px); }
 @media (min-width: 768px) and (min-height: 501px) {
   .task-editor form.te { max-height: calc(88dvh - 48px); }
 }
