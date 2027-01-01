@@ -4,6 +4,7 @@ import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-
 import { ApiError } from "./api";
 import { refreshNeeds } from "./needs";
 import type { Store } from "./store";
+import { savedRecord } from "./lib/saved_record";
 import { notesSealed } from "./suggest_setting";
 import type { AiAction, AiBlock, AiRun, BrowserTask } from "./types";
 
@@ -13,10 +14,7 @@ export type SuggestedBlock = Extract<AiBlock, { type: "browser_task" }>;
 // "" for one that was cancelled. On this device only.
 const KEY = "aquamarine.browser-suggestions";
 const KEPT = 50;
-function load(): Record<string, string> {
-  try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { return {}; }
-}
-const [started, setStarted] = createSignal(load());
+const [started, setStarted] = createSignal(savedRecord<string>(KEY));
 
 export const startedFrom = (key: string): string | undefined => started()[key];
 
