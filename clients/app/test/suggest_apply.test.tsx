@@ -241,13 +241,14 @@ describe("a note named several times", () => {
 });
 
 describe("the day of a task made from the note", () => {
-  // `inEdit` is the linked line in Edit and what Undo leaves there, where they
-  // lose the marks of inline code.
+  // `inEdit` is the linked line in Edit, where the link has no marks of its
+  // own, and what Undo leaves there.
   type Row = [line: string, linked: string, left: RegExp, title?: string | undefined, inEdit?: [linked: string, undone: string]];
   const rows: Row[] = [
-    ["call `mum` on friday", "<call `mum`> on friday", /^$/, undefined, ["<call mum> on friday", "call mum on friday"]],
-    ["read `v1. notes` on friday", "<read `v1. notes`> on friday", /^$/, undefined, ["<read v1. notes> on friday", "read v1. notes on friday"]],
-    ["call **mum** on friday", "<call **mum**> on friday", /^$/, undefined, ["<call mum> on friday", "call mum on friday"]],
+    ["call `mum` on friday", "<call `mum`> on friday", /^$/, undefined, ["<call mum> on friday", "call `mum` on friday"]],
+    ["read `v1. notes` on friday", "<read `v1. notes`> on friday", /^$/, undefined, ["<read v1. notes> on friday", "read `v1. notes` on friday"]],
+    ["call **mum** on friday", "<call **mum**> on friday", /^$/, undefined, ["<call mum> on friday", "call **mum** on friday"]],
+    ["**call *mum* and** ==dad== on friday", "<**call *mum* and** ==dad==> on friday", /^$/, undefined, ["**<call mum and dad>** on friday", "**call *mum* and** ==dad== on friday"]],
     // Edit writes a "\" twice only where Markdown needs it.
     ["clean temp\\\\old on friday", "<clean temp\\\\old> on friday", /^$/, undefined, ["<clean temp\\\\old> on friday", "clean temp\\old on friday"]],
     ["call the landlord on friday", "<call the landlord> on friday", /^$/],
@@ -291,7 +292,7 @@ describe("the day of a task made from the note", () => {
       expect(document.querySelector(".suggest-menu")!.textContent).not.toContain("Same as");
       dots(t.screen.el)[0].click();
     }
-    if (mode === "Edit") expect(t.screen.el.querySelector(".rich-host .ProseMirror")!.textContent!.toLowerCase()).toBe(undone.replace(/\\(\W)/g, "$1").toLowerCase());
+    if (mode === "Edit") expect(t.screen.el.querySelector(".rich-host .ProseMirror")!.textContent!.toLowerCase()).toBe(undone.replace(/\\(\W)/g, "$1").replace(/[*=`]/g, "").toLowerCase());
     const undo = await vi.waitFor(() => t.screen.el.querySelector<HTMLButtonElement>(".suggest-line-action") ?? Promise.reject(new Error("no Undo")));
     undo.click();
     await vi.waitFor(() => expect(t.body()).toBe(undone));

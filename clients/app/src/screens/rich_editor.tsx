@@ -23,7 +23,7 @@ import { afterFrontmatter, splitFrontmatter } from "../markdown";
 import { render } from "../markdown_render";
 import type { NoteEdit } from "../attachments";
 import type { Store } from "../store";
-import type { Node } from "prosemirror-model";
+import type { Mark, Node } from "prosemirror-model";
 import { firstLine, type AttachmentSource, type KeptEditors, type Open, type TakesText } from "./page_editor_common";
 import { NodeSelection, Plugin, Selection, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
@@ -150,39 +150,51 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
 
   const suggestions = noteSuggestions(() => props.suggest ?? null, {
     link(from, to, link) {
-      if (!view) return false;
+      if (!view) return null;
       const { tr } = view.state;
       // Only words inside one line change: its block and the marks on the
       // words (bold, italic) stay.
       const $from = tr.doc.resolve(from);
       const $to = tr.doc.resolve(to);
-      if (!$from.sameParent($to) || !$from.parent.isTextblock) return false;
+      if (!$from.sameParent($to) || !$from.parent.isTextblock) return null;
       const marks = (from < to ? $from.marksAcross($to) : $from.marks())?.filter((m) => m.type !== schema.marks.link) ?? [];
       const node = link.kind === "wikilink" ? schema.nodes.wikilink.create({ raw: link.markdown }, null, marks)
         : link.kind === "notelink" ? schema.text(link.text, [...marks, schema.marks.link.create({ href: link.href })])
         : link.kind === "reference" ? schema.nodes.reference.create({ raw: link.markdown, href: link.href, label: link.label }, null, marks)
         : link.markdown ? schema.text(link.markdown, marks) : null;
-      if (node && !$from.parent.canReplaceWith($from.index(), $to.indexAfter(), node.type, node.marks)) return false;
+      if (node && !$from.parent.canReplaceWith($from.index(), $to.indexAfter(), node.type, node.marks)) return null;
+      const was = { content: tr.doc.slice(from, to).content, marks };
       if (node) tr.replaceWith(from, to, node);
       else tr.delete(from, to);
       // Framed now, not after the typing pause: a frame then would read the
       // link as the person writing in the line and drop its Undo.
       view.dispatch(markPulse(tr).setMeta(richSuggestKey, true).scrollIntoView());
-      return true;
+      return { was };
     },
-    unlink(markdown, text, near) {
+    unlink(markdown, text, near, was) {
       if (!view) return;
-      const found: { at: number; size: number }[] = [];
+      const found: { at: number; size: number; marks: readonly Mark[] }[] = [];
       // A Markdown link is held as its words with a link mark.
       const href = /\]\(([^)]*)\)$/.exec(markdown)?.[1];
       view.state.doc.descendants((node, pos) => {
-        if ((node.type === schema.nodes.wikilink || node.type === schema.nodes.reference) && node.attrs.raw === markdown) found.push({ at: pos, size: node.nodeSize });
-        else if (href && node.isText && node.marks.some((m) => m.type === schema.marks.link && m.attrs.href === href)) found.push({ at: pos, size: node.nodeSize });
-        else if (node.isText && node.text!.includes(markdown)) found.push({ at: pos + node.text!.indexOf(markdown), size: markdown.length });
+        if ((node.type === schema.nodes.wikilink || node.type === schema.nodes.reference) && node.attrs.raw === markdown) found.push({ at: pos, size: node.nodeSize, marks: node.marks });
+        else if (href && node.isText && node.marks.some((m) => m.type === schema.marks.link && m.attrs.href === href)) found.push({ at: pos, size: node.nodeSize, marks: node.marks.filter((m) => m.type !== schema.marks.link) });
+        else if (node.isText && node.text!.includes(markdown)) found.push({ at: pos + node.text!.indexOf(markdown), size: markdown.length, marks: node.marks });
         return true;
       });
       const hit = found.find((f) => f.at >= near) ?? found[0];
-      if (hit) view.dispatch(markPulse(view.state.tr.insertText(text, hit.at, hit.at + hit.size)));
+      if (!hit) return;
+      const { tr } = view.state;
+      const end = hit.at + hit.size;
+      if (!was) { view.dispatch(markPulse(tr.insertText(text, hit.at, end))); return; }
+      // A link beside other words, and not over them, came with a space.
+      const space = !was.content.size && tr.doc.textBetween(end, Math.min(end + 1, tr.doc.content.size)) === " " ? 1 : 0;
+      tr.replaceWith(hit.at, end + space, was.content);
+      // A mark put on the link since, or taken off it, goes for its words too.
+      const back = hit.at + was.content.size;
+      for (const m of hit.marks) if (!m.isInSet(was.marks)) tr.addMark(hit.at, back, m);
+      for (const m of was.marks) if (!m.isInSet(hit.marks)) tr.removeMark(hit.at, back, m);
+      view.dispatch(markPulse(tr));
     },
     relink(markdown, link) {
       if (!view || link.kind !== "reference") return;

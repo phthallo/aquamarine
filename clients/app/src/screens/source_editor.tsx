@@ -32,15 +32,17 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
   const coarse = useMedia(COARSE);
   const suggestions = noteSuggestions(() => props.suggest ?? null, {
     link(from, to, link) {
-      if (!view || view.state.sliceDoc(from, to).includes("\n")) return false;
+      if (!view || view.state.sliceDoc(from, to).includes("\n")) return null;
       view.dispatch({ changes: { from, to, insert: link.markdown }, scrollIntoView: true, userEvent: "input.complete" });
-      return true;
+      return {};
     },
     unlink(markdown, text, near) {
       const doc = view?.state.doc.toString() ?? "";
       const after = doc.indexOf(markdown, near);
       const at = after >= 0 ? after : doc.indexOf(markdown);
-      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: text } });
+      // A link beside other words, and not over them, came with a space.
+      const to = at + markdown.length + (!text && doc[at + markdown.length] === " " ? 1 : 0);
+      if (at >= 0) view!.dispatch({ changes: { from: at, to, insert: text } });
     },
     relink(markdown, link) {
       const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
