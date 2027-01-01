@@ -1,11 +1,12 @@
 // An e-ink display shows whole rows only: a widget that scrolls hides the row
 // its bottom edge cuts through until it is scrolled to (ui/cut_rows.js). An
-// extension's widget scrolls inside its own frame, where frame.js does it.
+// extension's widget scrolls inside its own frame, where frame.js does it, and
+// a note's page ends on a whole line (ui/pager.tsx).
 import { fitRows } from "./ui/cut_rows.js";
 
 // A widget's body, and the lists that scroll by themselves inside one: the
 // calendar's coming events, a board's cards and a day of This week.
-const PANES = ".widget-body:not(.ext-frame-host), .widget-body :is(.cal-agenda, .vcards, .witems)";
+const PANES = ".widget-body:not(.ext-frame-host, [data-paged]), .widget-body :is(.cal-agenda, .vcards, .witems)";
 
 // Starts watching every widget; returns what stops it and shows the rows again.
 export function hideCutRows(): () => void {
