@@ -522,7 +522,7 @@ fn workflow_merge_waits(env: &Env) -> Outcome {
     let waiting = waiting_with(&ws, "tasks_merge")?;
     let summaries: Vec<&Value> = waiting.iter().map(|a| &a["summary"]).collect();
     let want = json!(
-        "Merge task “Water plants” (due Mon 28 Dec, repeats weekly) into “Water plants” (already done, no date, doesn't repeat). Drops: repeat every week on Mon"
+        "Merge task “Water plants” (due Mon 28 Dec 2026, repeats weekly) into “Water plants” (already done, no date, doesn't repeat). Drops: repeat every week on Mon"
     );
     if summaries != [&want] {
         return Err(format!("waiting: {summaries:?}, not {want}: {done}"));
@@ -554,8 +554,9 @@ fn merge_names_drops(env: &Env) -> Outcome {
     for (from, want) in [
         (
             &gone,
-            "Merge task “Pay rent” (at Mon 1 Mar 2:30 pm, due Mon 1 Mar) into “Pay rent” \
-             (at Wed 3 Mar 9:00 am, due Wed 3 Mar). Drops: due date Mon 1 Mar, scheduled time Mon 1 Mar 2:30 pm, \
+            "Merge task “Pay rent” (at Mon 1 Mar 2027 2:30 pm, due Mon 1 Mar 2027) into “Pay rent” \
+             (at Wed 3 Mar 2027 9:00 am, due Wed 3 Mar 2027). \
+             Drops: due date Mon 1 Mar 2027, scheduled time Mon 1 Mar 2027 2:30 pm, \
              repeat every week on Mon, priority high, duration 1 h 30 min, reminder 1 hour before, \
              blocked by “Ask the bank”, “Find the key” and 1 more, the linked note, 1 link, location “Bank”",
         ),
@@ -636,7 +637,7 @@ fn merge_waits(env: &Env) -> Outcome {
         ended.same("/actions/0/status", json!("proposed"))?;
         ended.same(
             "/actions/0/summary",
-            json!("Merge task “Pay rent” (due Mon 28 Dec) into “Pay rent” (no date)"),
+            json!("Merge task “Pay rent” (due Mon 28 Dec 2026) into “Pay rent” (no date)"),
         )?;
         ws.get(&format!("/tasks/{gone}"))?.ok()
     })();
