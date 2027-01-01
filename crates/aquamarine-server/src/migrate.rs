@@ -869,6 +869,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20270207010000_key_deleted_items_by_workspace.sql"),
     ),
     (
+        "20270212000000",
+        include_str!("../migrations/20270212000000_add_repeat_time_to_tasks.sql"),
+    ),
+    (
         "20270213000000",
         include_str!("../migrations/20270213000000_add_done_start_to_calendar_events.sql"),
     ),

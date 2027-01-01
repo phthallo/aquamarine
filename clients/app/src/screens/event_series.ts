@@ -4,6 +4,7 @@ import { attempt, undoNote } from "../notify";
 import { eventCopy, remakeSeries } from "../convert";
 import { occurrenceDate, parseRule, seriesDelete } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
+import { sentToGoogle } from "../event_moves";
 import { confirm } from "./confirm";
 import { choose } from "./choose";
 
@@ -27,12 +28,6 @@ export async function changedOccurrences(store: Store, id: string): Promise<Cale
 function staleAfter(store: Store) {
   const generation = store.generation;
   return () => store.generation !== generation;
-}
-
-// An event read from Google whose changes here go back to Google. A
-// repeating event is never sent.
-export function sentToGoogle(event: CalendarEvent) {
-  return event.source === "google" && event.google_sync != null && event.google_sync !== "repeating";
 }
 
 // Any other event from a connected calendar is deleted there, not here.
