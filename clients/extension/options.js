@@ -10,6 +10,8 @@ async function init() {
     await showConnected(settings.account);
   } else if (settings.server) {
     await showSignIn(settings.server);
+  } else {
+    $("signin").hidden = $("github").hidden = false;
   }
 
   $("server").addEventListener("change", async () => {
@@ -76,6 +78,8 @@ async function showSignIn(server) {
   $("github").hidden = false;
   try {
     const info = await AquamarineApi.server(server);
+    // Pressing GitHub right after typing the address can show the code first.
+    if (!$("device").hidden) return;
     $("github").hidden = !info.sign_in?.github;
     $("token-details").open = !info.sign_in?.github;
   } catch {}
@@ -84,6 +88,7 @@ async function showSignIn(server) {
 // The token GitHub sign-in asks for works in one workspace: `account`, the one
 // from before the last sign-in was lost, or the person's oldest.
 async function startGithub(account = "") {
+  if (!$("server").reportValidity()) return;
   const server = cleanServer();
   if (!server || !await allowServer(server)) return;
   account ||= (await AquamarineApi.settings()).account;

@@ -10,7 +10,7 @@ The options page opens inside the browser's extension settings, not in a tab of 
 
 ## The simple case
 
-The user installs the extension, clicks its toolbar button and presses "Set up". The options page opens. They type `https://notes.example.org` in "Server" and press Enter or move away. The browser asks for permission to reach that address, and they allow it. The page shows "Sign in with GitHub". They press it; the page shows an 8-character code and the button "Copy code and open GitHub". They press that, confirm the code on GitHub, and return. The page reads "Signed in as <name>". The toolbar badge shows the unscheduled count.
+The user installs the extension, clicks its toolbar button and presses "Set up". The options page opens. They type `https://notes.example.org` in "Server" and press "Sign in with GitHub". The browser asks for permission to reach that address, and they allow it. The page shows an 8-character code and the button "Copy code and open GitHub". They press that, confirm the code on GitHub, and return. The page reads "Signed in as <name>". The toolbar badge shows the unscheduled count.
 
 ## The interaction, event by event
 
@@ -33,7 +33,7 @@ stateDiagram-v2
 The user reaches the page from the popup's "Set up" button, or from the browser's extension settings. The fields shown are:
 
 - **Server**, an address field. Change it and leave the field (or press Enter) to save.
-- **Sign in with GitHub**, shown after a server is saved, unless the server does not offer GitHub.
+- **Sign in with GitHub**, shown from the start. It is hidden once a saved server says that it does not offer GitHub. Pressing it with no address marks "Server" as required.
 - **Use a device token instead**, a collapsed section with a "Device token" field (hidden characters), the hint "Make one in Aquamarine under Settings, Sign-in and devices." and a "Connect" button.
 - After connecting: **Workspace** (only when the person has two or more), **Open settings** and **Sign out**.
 

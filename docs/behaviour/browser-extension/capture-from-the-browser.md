@@ -142,7 +142,7 @@ Other status messages: "Not connected" (no server or token stored), "Can't reach
 ## Edge cases
 
 - **Failed background capture.** The badge stays red, with the cause in its tooltip, until the next successful refresh.
-- **Not connected.** The popup shows "Connect to Aquamarine", "Add your server address, then sign in." and a "Set up" button that opens the options. The menu item and shortcut then fail with the red "!" badge and the tooltip "Aquamarine: Not connected".
+- **Not connected.** The popup shows "Connect to Aquamarine" and a "Set up" button that opens the options. The menu item and shortcut then fail with the red "!" badge and the tooltip "Aquamarine: Not connected".
 - **Very long selections.** An entry is cut at about 19,000 characters with no notice.
 - **Double press.** Pressing "Add" twice quickly sends the text twice and makes two tasks.
 - **Text with several lines.** One "Add" can make up to several tasks, and the status says how many.
