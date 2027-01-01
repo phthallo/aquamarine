@@ -1279,6 +1279,11 @@ fn encryption_clears_changes(env: &Env) -> Outcome {
         "meetings_tasks",
         json!({ "page_id": note, "tasks": [{ "title": "Buy beans" }] }),
     )?;
+    let failed = super::ai::proposed(&ws, run, "notes_move", moves.clone())?;
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET status = 'failed', error = 'The note “Old beans” was deleted.' WHERE id = $1")
+            .bind(failed),
+    )?;
     let answer = env.insert(
         sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, transcript, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, 'When do I sow?', '{\"search_first\": true}', $4, 'Sow beans in May.', 'done', now(), now()) RETURNING id")
             .bind(Uuid::new_v4())

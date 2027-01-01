@@ -383,7 +383,8 @@ Contract cases: those that start with `left-off/`.
 ## Edge cases
 
 - Undo of a deletion restores the record. Not confirmed for every tool.
-- A proposed change to a record that no longer exists fails when accepted.
+- A proposed change to a record that no longer exists fails when accepted, and its row says which: "The task “Book the hall” was deleted.". Where the record's kind is encrypted, for a change from a run that read encrypted data, or where only its project, folder or note is gone, there is no name: "The note that this change needs was deleted.", or "doesn't exist" for an id that was never one. When nothing of what it names is missing, the row reads "Something that this change needs no longer exists.".
+- A reason in a service's own words names the service first: "GitHub answered with an error: Issue not found". A service that gives none: "GitHub refused this change and didn't say why.".
 - A change applied from History after the 24 hours still shows there with its state; whether Undo is offered after the 24 hours in History is not confirmed.
 
 ## Open questions and verification

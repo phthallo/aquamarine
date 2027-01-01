@@ -127,7 +127,7 @@ pub(super) struct Action {
     /// The run that made the change, which Needs you groups a set by.
     pub(super) ai_run_id: Option<Uuid>,
     pub(super) user_id: Uuid,
-    account_id: Uuid,
+    pub(super) account_id: Uuid,
     pub(super) remote_mcp_server_id: Option<Uuid>,
     pub(super) tool: String,
     pub(super) arguments: Value,
@@ -146,7 +146,7 @@ pub(super) struct Action {
     burst_id: Option<Uuid>,
     /// A device run made it from what the device sent: `page_updated_at`
     /// is then its note's or record's as the device read it.
-    read_on_device: bool,
+    pub(super) read_on_device: bool,
     server_name: Option<String>,
     server_preset: Option<String>,
     server_url: Option<String>,
@@ -184,7 +184,7 @@ pub(super) struct Action {
     /// What a nightly look suggests a change of a line from (`line_changes.rs`).
     pub(super) memory: Option<Value>,
     /// The change's arguments and summary, as the app sealed them.
-    sealed: Option<Value>,
+    pub(super) sealed: Option<Value>,
     /// What the task it makes is from (`origins.rs`).
     pub(super) source: Option<sqlx::types::Json<Box<TaskSource>>>,
     /// The AI's words of a reply that the member changed.
