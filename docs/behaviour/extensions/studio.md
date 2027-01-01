@@ -37,8 +37,8 @@ Each list has a "New <thing>" button (also the key `n`): "New reference", "New m
 | Library | "Gallery" (default), "Table"; tags are editable | Search | Kind with a capital, then the credit, such as "Photo, Ana" |
 | Moodboards | List | Search | "Images tagged <tag>", or "The newest images" with no tag |
 | Palettes | List; tags are editable | Search | A strip of up to 8 swatches and "<n> colours" |
-| Commissions | "Board" (default), "Table" | Board columns by status; sorts "Due" and "Recently changed" | "Due <date>", the price in its currency, "Deposit paid", joined with ", ", the third on a line of its own |
-| Posts | "List" (default), "Board" | Board columns by status; sorts "Post date" and "Recently changed" | The post's day and time, where it goes and its status ("Draft", "Ready", "Posted"), joined with ", ", the third on a line of its own |
+| Commissions | "Board" (default), "Table" | Board columns by status; sorts "Due" and "Recently changed" | "due <weekday and date>", the price in its currency, "Deposit paid", set apart by space, the third on a line of its own |
+| Posts | "List" (default), "Board" | Board columns by status; sorts "Post date" and "Recently changed" | The post's day and time, where it goes and its status ("Draft", "Ready", "Posted"), set apart by space, the third on a line of its own |
 | Characters | "Gallery" (default), "List" | Search | The role |
 
 A new post starts with its status set to "Draft". A palette is a name, a list of colours and notes. A commission has a title, a status ("Enquiry", "Accepted", "In progress", "Delivered", "Paid", "Cancelled"), a client (a person from People), a price, a currency, "Deposit paid", a due date, a brief and references (library images, notes or other records). A post has a title, "Post at", a status, "Where", an image, a caption and a link. A character has a name, role, portrait, story (a note or folder), description, "Wants" and notes. A reference has a title, image, kind ("Photo", "Artwork", "Pose", "Texture", "Colour", "Screenshot", "Other"), source address, credit and notes.
