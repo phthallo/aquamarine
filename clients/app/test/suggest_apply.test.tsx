@@ -216,7 +216,9 @@ describe("a to-do in a journal entry", () => {
       ["is offered in the other entry of the same minute", mode, "buy milk\n\n**10:26** dentist friday 3pm", [], box, [dentist]],
       ["is not offered beside its event under another title", mode, "dentist friday 3pm", [], visit, []],
       ["is not offered beside its event under another title, with the AI off", mode, "dentist friday 3pm", null, visit, []],
-      ["is offered beside another event at the same time", mode, "dentist friday 3pm", [], { ...visit, title: "Team lunch" }, [dentist]]
+      ["is offered beside another event at the same time", mode, "dentist friday 3pm", [], { ...visit, title: "Team lunch" }, [dentist]],
+      ["is not offered on a line that lists people", mode, "call w nora, piet h, ines b", [["call w nora, piet h, ines b", "Call Nora, Piet and Ines", "task"]], null, []],
+      ["is offered on a line with one person and a thing to do", mode, "call nora about the keys", [], null, ["Add task: call nora about the keys"]]
     ] as [string, "Edit" | "Source", string, AiLinks | null, Partial<Task & CalendarEvent> | Partial<Task & CalendarEvent>[] | null, string[]][])
   ])("%s, in %s: %s", async (_, mode, words, ai, task, offered) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });

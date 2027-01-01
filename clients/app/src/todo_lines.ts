@@ -1,4 +1,4 @@
-import { isTodo, plainLine, unsure, type Block } from "./suggestions";
+import { isTodo, onlyPeople, plainLine, unsure, type Block } from "./suggestions";
 
 // Lines that read as something to do, with or without a day, and how
 // likely each is wanted as a task. Lines with a time are left to the day
@@ -36,7 +36,7 @@ export function todoLines(blocks: Block[]): Map<number, number> {
       if (out.has(i) || blocks[i].done) continue;
       const line = plainLine(blocks[i].text);
       const words = line.match(/[\p{L}\p{N}]+/gu) ?? [];
-      if (!words.length || words.length > MAX_SIBLING_WORDS || /:\s*$/.test(line) || unsure(line.toLowerCase().replace(/['’]/g, ""))) continue;
+      if (!words.length || words.length > MAX_SIBLING_WORDS || /:\s*$/.test(line) || onlyPeople(blocks[i].text) || unsure(line.toLowerCase().replace(/['’]/g, ""))) continue;
       out.set(i, TODO_P.sibling);
     }
   }
