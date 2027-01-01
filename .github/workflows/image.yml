@@ -384,19 +384,22 @@ jobs:
           fi
           echo "deploy=true" >>"$GITHUB_OUTPUT"
 
-      - name: Log in to ghcr.io
-        if: steps.compare.outputs.deploy
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
+      # ghcr.io sometimes times out, or answers "not found" for an image that
+      # was just pushed.
       - name: Tag the tested images as latest
         if: steps.compare.outputs.deploy
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:${{ github.sha }}"
-          docker buildx imagetools create -t "$IMAGE-runner:latest" "$IMAGE-runner:${{ github.sha }}"
+          for attempt in 1 2 3 4 5; do
+            echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin \
+              && docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$SHA" \
+              && docker buildx imagetools create -t "$IMAGE-runner:latest" "$IMAGE-runner:$SHA" \
+              && exit 0
+            echo "::warning::attempt $attempt to tag the images failed"
+            sleep 15
+          done
+          exit 1
 
       - name: Deploy
         if: steps.compare.outputs.deploy
