@@ -1,9 +1,13 @@
 import { RECORD_TYPES } from "../record_types";
-import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageSquare, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2, Workflow, X } from "lucide-solid";
+import { ArrowDown, ArrowUp, CalendarDays, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageSquare, Palette, PanelTop, Play, Plus, RotateCcw, Star, Sunrise, Timer, Trash2, Workflow, X } from "lucide-solid";
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
-import { attempt, deleteNote, finishTask, skipTask } from "../notify";
+import { attempt, deleteNote, finishTask, skipTask, updateWithUndo } from "../notify";
+import { addDays } from "../calendar";
+import { fmtDay } from "../format";
+import { todayOf } from "../needs_keys";
+import { moveToDay, taskDay } from "../views/task_day";
 import { isClosed } from "../task_status";
 import type { Nav } from "../screens/shell";
 import { archivePage, duplicatePage } from "../screens/page_actions";
@@ -22,6 +26,7 @@ import { SEPARATOR, type Action, type MenuEntry } from "./action";
 // What the record menu reads about its target, looked up again each time
 // the store changes.
 export interface RecordFacts {
+  // With the time of the block or row it opened on, when it has several.
   task?: Task | undefined;
   page?: ReturnType<Store["pages"]["get"]>;
   event?: CalendarEvent | undefined;
@@ -42,11 +47,22 @@ export interface RecordMenuContext {
   up: (() => void) | null;
   down: (() => void) | null;
   openEvent: () => void;
+  // Asks for a day in place of the menu.
+  pickDay: () => void;
   onTag: (name: string) => void;
   // Starts selecting with this row, in a list that can select several.
   select?: (() => void) | null;
   // The main view's tabs, for a tab's menu.
   tabs?: { route(index: number): string | undefined; close(index: number): void } | undefined;
+}
+
+// Gives an open task another day, with Undo. Its time keeps the clock. A due
+// date before the new day moves there too, as with Tomorrow on Today's Overdue
+// card, and the note says so.
+export function giveDay(store: Store, task: Task, day: string) {
+  const patch = moveToDay(task, day, store.timezone);
+  if (task.due_on && task.due_on < day) patch.due_on = day;
+  return updateWithUndo(store, task, patch, `${patch.due_on ? "Due" : "Moved to"} ${fmtDay(day, todayOf(store))}`);
 }
 
 function frameAction(menu: NonNullable<RecordMenuContext["frameMenu"]>, item: FrameMenuItem): Action {
@@ -88,9 +104,14 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
     if (task) {
       const done = isClosed(task);
       if (done) add({ label: "Reopen", glyph: RotateCcw, run: () => attempt(() => store.reopenTask(id)) });
-      else add({ label: "Mark done", glyph: Check, run: () => void finishTask(store, id) },
-        { label: "Won't do", glyph: X, run: () => void skipTask(store, id) });
-      if (!done) add({ label: "Start focus", glyph: Timer, run: () => attempt(async () => { await store.startFocus(id); nav.go("focus"); }) });
+      else {
+        const tomorrow = addDays(todayOf(store), 1);
+        add({ label: "Mark done", glyph: Check, run: () => void finishTask(store, id) },
+          ...(taskDay(task, store.timezone) === tomorrow ? [] : [{ label: "Tomorrow", glyph: Sunrise, run: () => void giveDay(store, task, tomorrow) }]),
+          { label: "Pick a day", glyph: CalendarDays, run: c.pickDay },
+          { label: "Won't do", glyph: X, run: () => void skipTask(store, id) },
+          { label: "Start focus", glyph: Timer, run: () => attempt(async () => { await store.startFocus(id); nav.go("focus"); }) });
+      }
       if (c.up || c.down) {
         add({ label: "Move up", glyph: ArrowUp, disabled: !c.up, run: () => c.up?.() },
           { label: "Move down", glyph: ArrowDown, disabled: !c.down, run: () => c.down?.() });

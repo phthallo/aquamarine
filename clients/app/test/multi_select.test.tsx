@@ -110,7 +110,7 @@ describe("the record menu on a list row", () => {
   function openMenu(store: Store, el: HTMLElement) {
     const root = document.createElement("div");
     document.body.append(root);
-    const stop = render(() => <RecordMenu store={store} nav={nav} at={{ target: { kind: "task", id: el.dataset.taskId!, el }, x: 0, y: 0, within: null }} onClose={() => {}} onTag={() => {}} />, root);
+    const stop = render(() => <RecordMenu store={store} nav={nav} at={{ target: { kind: "task", id: el.dataset.taskId!, el }, x: 0, y: 0, within: null }} onClose={() => {}} onTag={() => {}} onDay={() => {}} />, root);
     const prev = dispose;
     dispose = () => { stop(); prev?.(); };
   }

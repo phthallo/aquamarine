@@ -62,7 +62,7 @@ function element(data: Record<string, string> = {}) {
 async function openRecordMenu(store: Store, target: MenuTarget) {
   const root = document.createElement("div");
   document.body.append(root);
-  dispose = render(() => <RecordMenu store={store} nav={nav} at={{ target, x: 5, y: 5, within: null }} onClose={() => {}} onTag={() => {}} />, root);
+  dispose = render(() => <RecordMenu store={store} nav={nav} at={{ target, x: 5, y: 5, within: null }} onClose={() => {}} onTag={() => {}} onDay={() => {}} />, root);
   await vi.waitFor(() => expect(document.querySelector("[role=menu]")).not.toBeNull());
   return listed();
 }
@@ -76,7 +76,7 @@ describe("record menu items", () => {
     const open = vi.fn();
     const root = document.createElement("div");
     document.body.append(root);
-    dispose = render(() => <RecordMenu store={store} nav={{ ...nav, open } as unknown as Nav} at={{ target: { ...record, el: element() }, x: 5, y: 5, within: null }} onClose={() => {}} onTag={() => {}} />, root);
+    dispose = render(() => <RecordMenu store={store} nav={{ ...nav, open } as unknown as Nav} at={{ target: { ...record, el: element() }, x: 5, y: 5, within: null }} onClose={() => {}} onTag={() => {}} onDay={() => {}} />, root);
     const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent?.startsWith("Automate…"))!);
     item.focus();
     item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

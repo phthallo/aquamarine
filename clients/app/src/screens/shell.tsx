@@ -7,6 +7,7 @@ import { extensionViewsFrom, parseExtRoute, sameExtView } from "../ext_routes";
 import { needsWords } from "../needs_words";
 import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
+import type { DayPick } from "./day_picker";
 import type { Page, Project, Routine, Task } from "../types";
 import { DayTray } from "./today_tray";
 import { OfflineLine, changesWaiting, offlineLine, riskWarning } from "./offline_line";
@@ -84,6 +85,7 @@ const prefetchSettings = () => preloadRoutes(["settings"]);
 // and a record and the workspace dialogs once opened.
 const AnchoredAi = lazy(() => import("./ai_anchored").then((m) => ({ default: m.AnchoredAi })));
 const RecordMenu = lazy(() => import("./record_menu").then((m) => ({ default: m.RecordMenu })));
+const DayPicker = lazy(() => import("./day_picker").then((m) => ({ default: m.DayPicker })));
 const TagMenu = lazy(() => import("./tag_menu").then((m) => ({ default: m.TagMenu })));
 const Notifications = lazy(() => import("./notifications").then((m) => ({ default: m.Notifications })));
 const ChannelList = lazy(() => import("./channels").then((m) => ({ default: m.ChannelList })));
@@ -966,6 +968,7 @@ export function Shell(props: { store: Store }) {
 
   // Runs after every row's own menu, which marks the event handled.
   const [recordMenu, setRecordMenu] = createSignal<MenuAt | null>(null);
+  const [dayPick, setDayPick] = createSignal<DayPick | null>(null);
   function recordContextMenu(e: MouseEvent) {
     if (e.defaultPrevented || !(e.target instanceof Element)) return;
     const selection = document.getSelection();
@@ -1583,8 +1586,9 @@ export function Shell(props: { store: Store }) {
         <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); openTag(m.name); }} />
       )}</Show>
       <Show when={recordMenu()} keyed>{(m) => (
-        <RecordMenu store={s} nav={nav} at={m} tabs={tabs} onClose={() => setRecordMenu(null)} onTag={(name) => setTagMenu({ name, x: m.x, y: m.y, within: m.within })} />
+        <RecordMenu store={s} nav={nav} at={m} tabs={tabs} onClose={() => setRecordMenu(null)} onTag={(name) => setTagMenu({ name, x: m.x, y: m.y, within: m.within })} onDay={setDayPick} />
       )}</Show>
+      <Show when={dayPick()} keyed>{(pick) => <DayPicker store={s} pick={pick} onClose={() => setDayPick(null)} />}</Show>
     </div>
   );
 }
