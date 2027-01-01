@@ -1,20 +1,19 @@
 import { For, Show } from "solid-js";
 import { Check } from "lucide-solid";
-import { dayLabel, isoDate, workspaceTimeOfDay } from "../../../format";
+import { dayLabel, workspaceTimeOfDay, workspaceToday } from "../../../format";
 import { tagChipClass } from "../../task_day";
 import { valueText } from "../model.js";
-import { dayOfValue } from "../view_items";
+import { dayOfValue, stampOf } from "../view_items";
 import type { ViewField } from "../types";
 
 // A value as one line of text: days as "Mon 21 Dec", others as they are.
 // Under the heading of its own `day`, a date-time is only its time.
-function display(field: ViewField, value: unknown, today = isoDate(new Date()), under?: string) {
+function display(field: ViewField, value: unknown, today = workspaceToday(), under?: string) {
   if ((field.type === "date" || field.type === "datetime") && typeof value === "string") {
     const day = dayOfValue(value);
     if (!day) return "";
     if (field.type === "date") return dayLabel(day, today);
-    const at = new Date(value);
-    const time = workspaceTimeOfDay(`${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`);
+    const time = workspaceTimeOfDay(stampOf(value).slice(11));
     return day === under ? time : `${dayLabel(day, today)} ${time}`;
   }
   return valueText(field, value);
@@ -24,7 +23,7 @@ function display(field: ViewField, value: unknown, today = isoDate(new Date()), 
 // nothing.
 export const hasValue = (field: ViewField, value: unknown) => (field.type === "boolean" ? !!value : !!valueText(field, value));
 
-const isLate = (field: ViewField, value: unknown, today = isoDate(new Date())) => {
+const isLate = (field: ViewField, value: unknown, today = workspaceToday()) => {
   const day = field.due && dayOfValue(value);
   return !!day && day < today;
 };

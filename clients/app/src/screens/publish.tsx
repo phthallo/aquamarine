@@ -7,7 +7,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { attempt, notice, undoNote, undoWindow } from "../notify";
-import { fmtFullDate, fmtRelative, noteTitle } from "../format";
+import { fmtFullDate, fmtRelative, noteTitle, workspaceDate } from "../format";
 import { ApiError } from "../api";
 import { hostFor } from "../extensions/hosts";
 import { properties } from "../markdown";
@@ -361,7 +361,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         <label for="publish-expiry">Expires</label>
         <select id="publish-expiry" onChange={(e) => change({ expires_at: expiryFrom(e.currentTarget.value) })}>
           <Show when={expiresAt()}>
-            <option value="keep" selected disabled>{fmtFullDate(new Date(expiresAt()))}, {props.store.clock(expiresAt())}</option>
+            <option value="keep" selected disabled>{fmtFullDate(workspaceDate(expiresAt()))}, {props.store.clock(expiresAt())}</option>
           </Show>
           <For each={EXPIRY}>{([days, label]) => <option value={days} selected={!expiresAt() && days === ""}>{label}</option>}</For>
         </select>

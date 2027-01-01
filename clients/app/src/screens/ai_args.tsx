@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { diffText } from "../text_diff";
-import { fmtDay, isoDate, noteTitle } from "../format";
+import { fmtDay, noteTitle, workspaceToday } from "../format";
 import { CORE, makesView } from "../ai_session";
 import { changeClock, labelOf, moment, taskDetail } from "../change_detail";
 import { changeTime } from "../event_times";
@@ -69,7 +69,7 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 // A date or time as the lists write it: "tomorrow", "tomorrow 09:30".
 function readable(value: string, action: AiAction, store: Store | undefined) {
   const clock = store && changeClock(store, action);
-  const today = clock?.today || isoDate(new Date());
+  const today = clock?.today || workspaceToday();
   if (ISO_DAY.test(value)) return fmtDay(value, today);
   if (!ISO_TIME.test(value)) return value;
   if (!store || !clock) return `${fmtDay(value.slice(0, 10), today)} ${value.slice(11, 16)}`;

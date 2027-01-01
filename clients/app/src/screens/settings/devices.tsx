@@ -9,7 +9,7 @@ import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { ApiError } from "../../api";
 import { dropped } from "../../keep_focus";
 import { attempt, errorText, notice, noticePartly } from "../../notify";
-import { fmtDate, fmtRelative } from "../../format";
+import { fmtDate, fmtRelative, workspaceDate } from "../../format";
 import { shownSummary } from "../../ai_session";
 import { CORE, keysFor } from "../../collection_keys";
 import { hostFor } from "../../extensions/hosts";
@@ -96,7 +96,7 @@ function collectionName(store: Store, ext: string, collection: string) {
 function meta(store: Store, d: Device) {
   const parts = [d.current ? "This device" : `added ${fmtRelative(d.created_at)}`];
   if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}${d.last_used_ip ? ` from ${d.last_used_ip}` : ""}`);
-  if (d.expires_at) parts.push(`expires ${fmtDate(new Date(d.expires_at))}`);
+  if (d.expires_at) parts.push(`expires ${fmtDate(workspaceDate(d.expires_at))}`);
   const areas = d.access ? [] : scopeAreas(d);
   if (!d.access && d.scopes && !areas.length) parts.push("no access");
   else if (areas.length && areas.length <= AREAS_IN_LINE) parts.push(`limited to ${areas.map((a) => areaName(store, a)).join(", ")}`);
