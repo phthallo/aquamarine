@@ -8164,6 +8164,19 @@ pub(crate) async fn may_retry(conn: &mut PgConnection, run: Uuid) -> Result<bool
     .await
 }
 
+/// Whether the run `run` made a change after its saved steps, or may have made
+/// one in another service.
+pub(crate) async fn did_act(conn: &mut PgConnection, run: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = $1 AND {})",
+        acted()
+    ))
+    .bind(run)
+    .bind(agent::CALLED_SERVICE)
+    .fetch_one(conn)
+    .await
+}
+
 /// Marks a workflow run that just failed on a provider error that may pass,
 /// or because the server stopped, to run again once, `RETRY_AFTER` from now,
 /// and queues that retry. Not a try, a retry, a keyed run, a run a device
@@ -8461,13 +8474,21 @@ async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), s
 /// What a notice, which may reach a phone's lock screen, says of a failed
 /// run's `error`: the cause without the step outputs. A tool may quote its
 /// arguments, and from the second step on those can hold text that a model
-/// wrote, so a cause of the step's own there only names the step.
-fn told_cause(error: &str, failure: Option<&Value>) -> String {
+/// wrote, so a cause of the step's own there only names the step. Neither is
+/// a model's own reason told where it can quote an earlier step, or a record
+/// of a workspace with something encrypted (`sealed`).
+fn told_cause(error: &str, failure: Option<&Value>, sealed: bool) -> String {
     let failure = failure.unwrap_or(&Value::Null);
     let cause = &failure["cause"];
+    let unable = *cause == json!("unable");
     match failure["step"].as_u64() {
-        Some(step) if step > 1 && (cause.is_null() || *cause == json!("step")) => {
+        Some(step) if step > 1 && (cause.is_null() || *cause == json!("step") || unable) => {
             format!("Step {step} stopped.")
+        }
+        step if unable
+            && (sealed || (step.is_none() && failure["steps"].as_u64().is_some_and(|n| n > 1))) =>
+        {
+            super::ai::unable::UNTOLD.to_string()
         }
         _ => workflow_steps::cause(error).to_string(),
     }
@@ -8496,11 +8517,12 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     // work, so it ends no row of failures either.
     let row = sqlx::query(&format!(
         "SELECT ended.status, ended.error, ended.failure, w.id, w.account_id, w.user_id, w.name, \
-         EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = ended.id AND {}) AS waiting \
-         FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
+         EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = ended.id AND {}) AS waiting, \
+         {} AS sealed FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
          AND NOT ended.context ?| array['replay', 'retrying', 'in_place'] \
          AND NOT ended.context @? '$.whats_new.ended'",
-        workflow_notices::waits_sql()
+        workflow_notices::waits_sql(),
+        super::ai::left_off::encrypted_sql("w.account_id")
     ))
     .bind(run)
     .fetch_optional(&mut *conn)
@@ -8570,7 +8592,8 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
             let Some(paused) = paused else { return Ok(()) };
             let failure: Option<Value> = row.try_get("failure")?;
             let error: Option<String> = row.try_get("error")?;
-            let error = error.map(|error| told_cause(&error, failure.as_ref()));
+            let sealed: bool = row.try_get("sealed")?;
+            let error = error.map(|error| told_cause(&error, failure.as_ref(), sealed));
             if paused {
                 // The hint goes first: a long error is cut at 200 characters.
                 let body = match error {

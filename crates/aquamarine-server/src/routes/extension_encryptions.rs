@@ -1275,13 +1275,15 @@ async fn rewrite_attachments(
 
 /// Sets the columns of a run whose answer read what is now sealed. `$2` is
 /// [`removed`] and `$3` the time. A failed workflow's error starts with the
-/// replies of its earlier steps, so only the reason stays.
+/// replies of its earlier steps, so only the reason stays, unless a model
+/// wrote it (`ai::unable`).
 pub(crate) const REMOVED: &str = "transcript = '[]'::jsonb, question = NULL, \
      blocks = '[]'::jsonb, \
      context = context - 'search_first' - 'held_reply' - 'quoted_conversations', \
      reply = $2, updated_at = $3, \
-     error = coalesce(substring(btrim(error) from '(?:^|\\n)(Step [0-9]+ stopped: [^\\n]*)$'), \
-     split_part(btrim(error), E'\\n', 1))";
+     error = CASE WHEN failure ->> 'cause' = 'unable' THEN 'What it asks for can’t be done.' ELSE \
+     coalesce(substring(btrim(error) from '(?:^|\\n)(Step [0-9]+ stopped: [^\\n]*)$'), \
+     split_part(btrim(error), E'\\n', 1)) END";
 
 /// Sets the columns of a run that keeps its reply and the question it
 /// shows, but not what it was told.
@@ -1532,7 +1534,8 @@ pub(crate) async fn forget_run(conn: &mut PgConnection, run: Uuid) -> Result<(),
     let found: Option<(Uuid, Value, bool)> = sqlx::query_as(
         "SELECT account_id, context -> $2, transcript = '[]'::jsonb \
          AND COALESCE(reply, '') NOT LIKE $3 \
-         AND COALESCE(reply, context ->> 'held_reply', '') <> '' \
+         AND (COALESCE(reply, context ->> 'held_reply', '') <> '' \
+           OR failure ->> 'cause' = 'unable') \
          FROM ai_runs WHERE id = $1 AND status <> 'running' AND context ? $2",
     )
     .bind(run)
