@@ -326,7 +326,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         <FilterBar store={props.store} filter={filter()} adding={adding()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
       </Show>
       <Show when={!boxed()}><PendingTasks store={props.store} bulkKey="tasks" where={proposedHere} above={saidAbove()} /></Show>
-      <Show when={!props.own && filterActive(filter()) && tasks().length > 0 && drawn().length === 0}>
+      <Show when={!props.own && filterActive(filter()) && tasks().length > 0 && drawn().length === 0 && !pendingTasks(store(), proposedHere).length}>
         <Show when={onlyProject(filter()) && !filterTasks(allTasks(), filter(), clock()).length} fallback={
           <NothingMatches words={filter().text} filters={filterActive({ ...filter(), text: "" })} onClear={!(showFilter() && filter().text.trim()) && (() => setFilter({ ...EMPTY_FILTER }))} />
         }>
