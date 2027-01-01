@@ -195,7 +195,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl > .tl-quiet:not(.tl-free) > .tl-gap { grid-column: 2; }
   .tl-main > .tl > .tl-row > :is(i, small, .check-btn) { display: none; }
   .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
-  .tl-main > .tl > .tl-row > .task-source { grid-column: 2 / -1; }
+  .tl-main > .tl > .tl-row > :is(.task-source, .tl-place) { grid-column: 2 / -1; }
   .tl-main .tl-now { padding: 10px 12px; }
   .tl-main .tl-now-title { font-size: var(--text-xl); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
@@ -277,6 +277,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-now-title ~ :is(.tl-project, .tl-ends) { margin-top: -4px; }
 .tl-now > .task-source { font-size: var(--text-sm); }
 .tl-row > .task-source { grid-column: 3 / -1; padding-left: 8px; }
+/* An event's place, cut to one line. */
+.tl-place { min-width: 0; color: var(--ink-2); font-size: var(--text-sm); }
+.tl-row > .tl-place { grid-column: 3 / -1; padding: 0 8px; }
 .tl-item { flex-wrap: wrap; }
 .tl-item > .task-source { flex: 1 0 100%; }
 .tl-now-when { display: none; color: var(--accent-text); font-size: var(--text-sm); }
