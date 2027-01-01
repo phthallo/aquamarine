@@ -168,6 +168,8 @@ describe("titles from a sentence", () => {
     ["{call *mum on friday*}", "call mum"],
     ["**{call mum} on friday**", "call mum"],
     ["{***call mum***} on friday", "call mum"],
+    ["{call ***mum** and dad*} on friday", "call mum and dad"],
+    ["- **{call mum} on friday", "call mum"],
     ["{call sam on **friday** about the lease}", "call sam about the lease"],
     ["{buy 2 * 3 boxes} on friday", "buy 2 * 3 boxes"],
     ["{hand in} next week", "hand in"],
