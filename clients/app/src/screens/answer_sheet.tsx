@@ -5,8 +5,10 @@
 // (sheet_box.ts). All words in it but the app's own are the model's, so
 // they are only ever text nodes.
 import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { ChevronDown, ChevronUp } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
+import { IconButton } from "~/ui/icon-button";
 import { COARSE } from "~/ui/responsive";
 import { addTasks, axisOf, busyOn, chosen, CHOICE, fits, follow, followReply, isAdded, openQuestions, passed, pickedName, press, readSheet, refetch, SLIDER, sheetKey, sheetNow, sliderAt, spanOf, takeBackTasks, toAdd, whoIs, whoOf, wordsOf, type Named, type ReadSheet } from "../answer_sheet";
 import { fmtDate, fmtTimeOfDay, localDay } from "../format";
@@ -28,10 +30,32 @@ import "../styles/answer_sheet.css";
 const KEPT = 7 * 864e5;
 const hour = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
+// The sheets that are folded on this device, by run, the last one folded last.
+const FOLDED = "sheets_folded", FOLDED_MOST = 200;
+const [folds, setFolds] = createSignal(0);
+function foldedOn(store: Store): string[] {
+  folds();
+  const key = store.keptKey(FOLDED);
+  try { return JSON.parse((key && store.read(key)) || "[]"); } catch { return []; }
+}
+function fold(store: Store, run: string, folded: boolean) {
+  const key = store.keptKey(FOLDED), others = untrack(() => foldedOn(store)).filter((id) => id !== run);
+  if (key) store.write(key, JSON.stringify(folded ? [...others, run].slice(-FOLDED_MOST) : others));
+  setFolds((n) => n + 1);
+}
+
+// What a folded sheet says: what was picked and added, else what it asks.
+function stateOf(store: Store, sheet: AnswerSheet, read: ReadSheet) {
+  const day = chosen(sheet, read), added = sheet.added?.flat().length ?? 0, x = sliderAt(sheet, read);
+  const names = (read.list?.items ?? []).flatMap((i) => { const name = pickedName(sheet, i)?.name; return name ? [`${wordsOf(i, x)}: ${name}`] : []; });
+  const done = [day && fmtDate(localDay(day.date)), ...names, added > 0 && `${tasks(added)} added`].filter(Boolean);
+  if (done.length) return done.join(", ");
+  return openQuestions(store, sheet, read).join(" ") || (read.graph ? `${read.graph.part.title}: ${withUnit(read.graph.formulas[0]!({ x }), read.graph.part.y.unit)}` : "");
+}
 const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
 
-// From the sheet's row in Needs you to the sheet `el`: the write box writes to
-// it, and with the keyboard the focus goes to its first open part.
+// From the sheet's row in Needs you to the sheet `el`: it opens, the write box
+// writes to it, and with the keyboard the focus goes to its first open part.
 const drawn = new WeakMap<Element, () => void>();
 export function comeTo(el: HTMLElement, keyboard: boolean) {
   drawn.get(el)?.();
@@ -64,6 +88,7 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   const read = createMemo(() => { const now = sheet(); return now && readSheet(now); });
   const [el, setEl] = createSignal<HTMLElement>();
   const can = () => !props.past;
+  const folded = () => foldedOn(store()).includes(props.run.id);
   const used = () => untrack(() => writeTo(props.store, props.run));
   // What the arrow keys are on is sent once the focus leaves the group, as Needs
   // you gives way to its next card when the last part is filled.
@@ -109,7 +134,7 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
     onCleanup(() => props.store.sheetWatch.delete(again));
     onMount(() => { if (props.store.sheets.has(props.run.id)) again(); });
     onCleanup(() => settle());
-    createEffect(() => { const at = el(); if (at) drawn.set(at, used); });
+    createEffect(() => { const at = el(); if (at) drawn.set(at, () => { fold(props.store, props.run.id, false); used(); }); });
     // The next line goes on with what was just asked.
     createEffect(() => { if (store() && read() && props.run.status === "done" && justAsked(props.store, props.run)) used(); });
     createEffect(on(() => store() && props.run, (run) => void attempt(() => followReply(props.store, run))));
@@ -139,14 +164,18 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   }
   return (
     <Show when={read()} fallback={<p class="asheet-text" dir="auto">{sheet()?.text}</p>}>{(plan) => (
-      <section class="answer-sheet" ref={setEl} aria-label={plan().title} data-untrusted="true">
+      <section class="answer-sheet" ref={setEl} aria-label={plan().title} data-untrusted="true" data-folded={folded() ? "" : undefined}>
         <div class="asheet-head">
           <p class="asheet-title" role="heading" aria-level="3" dir="auto">{plan().title}</p>
-          <Show when={can() && sheet()!.last}>{(last) => <Button variant="link" size="sm" onClick={() => { undo(last().id); el()?.querySelector<HTMLElement>("[role=radio][tabindex='0']")?.focus({ preventScroll: true }); }}>Undo</Button>}</Show>
+          <Show when={folded()}><p class="asheet-state" dir="auto">{stateOf(store(), sheet()!, plan())}</p></Show>
+          <Show when={can() && !folded() && sheet()!.last}>{(last) => <Button variant="link" size="sm" onClick={() => { undo(last().id); el()?.querySelector<HTMLElement>("[role=radio][tabindex='0']")?.focus({ preventScroll: true }); }}>Undo</Button>}</Show>
+          <IconButton label={`${folded() ? "Open" : "Fold"} ${plan().title}`} class="asheet-fold" onClick={() => fold(props.store, props.run.id, !folded())}><Show when={folded()} fallback={<ChevronUp size={16} aria-hidden="true" />}><ChevronDown size={16} aria-hidden="true" /></Show></IconButton>
         </div>
+        <Show when={!folded()}>
         <ProjectLine name={store().projects.get(sheet()!.project_id ?? "")?.name} />
         <Show when={plan().choice}>{(choice) => <Days store={props.store} choice={choice()} sheet={shown()!} read={plan()} can={can()} pick={(value, arrow) => pick(CHOICE, value, arrow)} left={left} />}</Show>
         <Parts {...props} can={can()} sheet={shown()!} read={plan()} pick={pick} left={left} used={used} />
+        </Show>
       </section>
     )}</Show>
   );

@@ -5,6 +5,12 @@
 .asheet-text { white-space: pre-line; }
 .asheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
 .asheet-title { min-width: 0; font-size: var(--text-md); font-weight: 600; }
+.asheet-head > .asheet-title { flex: 1 1 auto; }
+.asheet-fold { flex: none; margin-right: -6px; }
+.answer-sheet[data-folded] { padding-block: 6px; }
+[data-folded] > .asheet-head > p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-folded] > .asheet-head > .asheet-title { flex: 0 1 auto; max-width: 60%; }
+.asheet-state { flex: 1 1 0; min-width: 0; color: var(--ink-2); }
 .answer-sheet .asheet-question { margin: 12px 0 4px; font-weight: 600; }
 
 /* The dates have one column, as wide as the longest, and the axis is over the
