@@ -6,7 +6,7 @@ The Notes screen shows the workspace's notes in one of two views: Gallery, a gri
 
 ## The simple case
 
-The user opens Notes. Folders at the top level come first, as one row of outlined boxes, each with a folder icon, its name and the number of items in it. Below them are the notes and canvases at the top level, newest edited first, as cards. A card shows the note's title on up to two lines, the start of its text as plain lines (no frontmatter, code blocks, heading marks, list marks, link syntax or table lines) and, at the bottom, when it was edited and its first tag. A card opens its note. A folder opens at `#/pages/<folder id>`: the header shows the folder's name, a line under it reads "Notes › Projects" with each folder above as a link, and the cards are the notes in that folder.
+The user opens Notes. Folders at the top level come first, as cards one line high, each with a folder icon, its name and the number of items in it. Below them are the notes and canvases at the top level, newest edited first, as cards. A card shows the note's title on up to two lines, the start of its text as plain lines (no frontmatter, code blocks, heading marks, list marks, link syntax or table lines) and, at the bottom, when it was edited and its first tag. A card opens its note. A folder opens at `#/pages/<folder id>`: the header shows the folder's name, a line under it reads "Notes › Projects" with each folder above as a link, and the cards are the notes in that folder.
 
 ## The interaction, event by event
 
@@ -21,7 +21,7 @@ With the e-ink look on, Gallery does not scroll. As many cards fit as the pane a
 
 ## Edge cases
 
-- **Sections.** A section is a heading in the tree, not a place to open. Its notes show among the cards of its level with the section's name before the date, and its folders among the folder boxes.
+- **Sections.** A section is a heading in the tree, not a place to open. Its notes show among the cards of its level with the section's name before the date, and its folders among the folder cards.
 - **Encrypted notes.** A note this device cannot open shows a lock and "Encrypted" instead of text. No text is decrypted for a card that the note itself would not show.
 - **Empty.** A note with no text shows "Empty". A canvas shows its cards as outlined boxes, or "Empty" with none. A level with nothing in it shows "No notes yet", a folder with nothing in it "No notes in this folder".
 - **Templates** are left out of the cards.
