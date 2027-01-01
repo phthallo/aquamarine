@@ -974,6 +974,7 @@ function PageEditor(props: PageViewProps) {
   const modeSwitch = (named = false) => (
     <Segmented
       class="mode"
+      icons={!named}
       label="Mode"
       title={keysOf("mode") && `${keyLabel(keysOf("mode")!)} cycles`}
       options={([["read", BookOpen, "Read"], ["edit", Pencil, "Edit"], ["source", FileCode, "Source"]] as const).map(([value, Glyph, name]) => [value, <><Glyph size={16} />{named && <span>{name}</span>}</>, name] as const)}
