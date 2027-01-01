@@ -230,8 +230,7 @@
 .vfilter > .search-field > input { max-width: none; padding: 0; }
 @container (max-width: 559.98px) { .vfilter > .search-field { grid-column: 1 / -1; max-width: none; } }
 .vfilter-toggle { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 6px; padding: 2px 6px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); font: inherit; font-size: var(--text-xs); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .vfilter-toggle:hover { color: var(--ink); background: var(--state-hover); } }
-.vfilter-toggle.on { color: var(--accent-text); }
+@media (hover: hover) and (pointer: fine) { .vfilter-toggle:not(.on):hover { color: var(--ink); background: var(--state-hover); } }
 .vfilter-toggle .chev { transition: transform var(--t-state) var(--ease-out); }
 .vfilter-toggle[aria-expanded="false"] .chev { transform: rotate(-90deg); }
 .left-for-later { font-size: var(--text-sm); }

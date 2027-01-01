@@ -230,7 +230,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
       <PopoverContent class="gview-display" data-view={props.pane ? undefined : props.view.id} trapFocus onCloseAutoFocus={() => props.panel.closed()}>
         <div class="gview-kinds" role="radiogroup" aria-label="Show as">
           <Index each={KIND_OPTIONS}>{(k) => (
-            <button type="button" role="radio" aria-checked={props.view.kind === k().id} class={props.view.kind === k().id ? "on" : ""} onClick={() => set({ kind: k().id as ViewKind })}>
+            <button type="button" role="radio" aria-checked={props.view.kind === k().id} onClick={() => set({ kind: k().id as ViewKind })}>
               {(() => { const Icon = k().icon; return <Icon size={16} aria-hidden="true" />; })()}
               <span>{k().name}</span>
             </button>
