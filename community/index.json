@@ -59,19 +59,19 @@
     "name": "Study",
     "description": "A Study tab with your courses and your flashcards: each deadline as a task and each timed exam on your calendar, the score you need for your target grade, and cards from lines in your notes written as question :: answer, or pasted from an Anki export, reviewed on a spaced schedule (FSRS).",
     "author": "Aquamarine",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "url": "study/",
-    "sha256": "13d0a9f04ee846e41d8d846cc7022ca271d9bad43a34dc23fc09c9b1bfcf22ad"
+    "sha256": "0107b0010f2a1094be0fcf9b38315240f933b8612cb3af89b49192bb5d5078f4"
   },
   {
     "id": "flashcards",
     "name": "Study cards",
     "description": "Flashcards from your notes: a line written as question :: answer, or with cloze deletions such as {{c1::answer}}, becomes a card reviewed on a spaced schedule (FSRS). Also takes cards pasted from an Anki text export.",
     "author": "Aquamarine",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "partOf": "study",
     "url": "flashcards/",
-    "sha256": "f7833b9c4f761efcb4dd2a8ef47eeea5b6f6d5f30ac8ca1996c2734a023c5aa2"
+    "sha256": "17f26eed93df43b75c4519cc37b14195aea9b595576695ed3f08ed6f3d6ee42b"
   },
   {
     "id": "citations",

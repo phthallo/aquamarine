@@ -512,9 +512,11 @@ function shownNotice() {
   return out;
 }
 
+// "Tue 5" or "Tue 5 14:00". The time is the workspace's own, so it goes in
+// with no zone and shows as it was written, in the member's time format.
 function dueText(d) {
   if (!DAY.test(d.due || "")) return "";
-  return TIME.test(d.at || "") ? html`${aquamarine.ui.date(d.due)} ${d.at}` : aquamarine.ui.date(d.due);
+  return aquamarine.ui.date(TIME.test(d.at || "") ? `${d.due}T${d.at}` : d.due, { weekday: true });
 }
 
 function scoreText(d) {
@@ -523,8 +525,8 @@ function scoreText(d) {
 
 function assessmentRow(a, course, { withCourse = false } = {}) {
   const d = a.data;
-  const parts = [d.weight > 0 ? percent(d.weight) : "", marked(d) ? scoreText(d) : dueText(d)].filter(Boolean);
-  const aside = parts.length ? html`<span class="ext-aside">${parts.map((p, i) => html`${i ? ", " : ""}${p}`)}</span>` : "";
+  const parts = [d.weight > 0 ? percent(d.weight) : "", marked(d) ? scoreText(d) : DAY.test(d.due || "") ? html`due ${dueText(d)}` : ""].filter(Boolean);
+  const aside = parts.length ? html`<span class="ext-aside"><span class="ext-facts">${parts.map((p, i) => html`${i ? " " : ""}<span>${p}</span>`)}</span></span>` : "";
   const second = withCourse ? shortName(course) : d.kind ? KIND_LABELS[d.kind] : "";
   return html`<li data-record="${ASSESSMENTS}/${a.id}"><button type="button" class="ext-item" data-go="${d.course_id}/${a.id}"><span class="ext-item-text"><strong>${d.title}</strong>${second && html`<span class="muted">${second}</span>`}</span>${aside}</button></li>`;
 }
@@ -555,7 +557,7 @@ function coursesList(courses, assessments, zone, terms, dated) {
   };
   const list = (rows) => html`<ul class="ext-rows">${rows.map(courseRow)}</ul>`;
   const { date, section } = aquamarine.ui;
-  const termSection = (t) => section(t.name, t.courses.length ? list(sorted.filter((c) => t.courses.includes(c))) : html`<p class="muted">No courses yet</p>`, {
+  const termSection = (t) => section(t.name, t.courses.length ? list(sorted.filter((c) => t.courses.includes(c))) : aquamarine.ui.empty("No courses yet"), {
     count: t.dates && html`${date(t.dates.starts)} to ${date(t.dates.ends)}`,
     ...(dated && { action: { label: t.dates ? "Edit" : "Add dates", go: `term/${t.id}` } })
   });
@@ -854,6 +856,6 @@ aquamarine.widgets.register({
     const byId = new Map(courses.map((c) => [c.id, c]));
     const soon = assessments.filter((a) => open(a.data) && byId.has(a.data.course_id) && DAY.test(a.data.due || "") && a.data.due >= today).sort(byDue).slice(0, 5);
     if (!soon.length) return aquamarine.ui.empty("Nothing due");
-    return html`<ul class="ext-rows">${soon.map((a) => html`<li><span class="ext-item-text"><strong>${a.data.title}</strong><span class="muted">${shortName(byId.get(a.data.course_id))}</span></span><span class="ext-aside">${aquamarine.ui.date(a.data.due, { relative: true })}</span></li>`)}</ul>`;
+    return html`<ul class="ext-rows">${soon.map((a) => html`<li><span class="ext-item-text"><strong>${a.data.title}</strong><span class="muted">${shortName(byId.get(a.data.course_id))}</span></span><span class="ext-aside">due ${dueText(a.data)}</span></li>`)}</ul>`;
   }
 });
