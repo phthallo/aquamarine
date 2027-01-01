@@ -27,6 +27,10 @@
 /* No room for the words beside the count: the arrows keep their names. */
 .page-bar-count { white-space: nowrap; }
 @container (width < 360px) { .scroll-page-bar > button { min-width: var(--btn-h); padding: 0; gap: 0; font-size: 0; } }
+/* A pane that turns by pages (ui/pager.tsx): the last one has room to start on
+   its own line, and nothing in the pane lies over the text. */
+[data-paged] { overflow-anchor: none; }
+[data-paged]::after { content: ""; display: block; flex: none; height: var(--page-room, 0px); }
 /* A sheet or dialog over the page: the page can't be turned under it. */
 .app:has(> .today-tray.docked) .scroll-page-bar { display: none; }
 body:has(.app > .today-tray.docked, [role="alertdialog"], [role="dialog"]:not([data-popover-content])) .app .page-bar { visibility: hidden; }

@@ -2,7 +2,7 @@ import { kept } from "../kept";
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, For, Show, untrack, type JSX } from "solid-js";
 import { lazy } from "../lazy";
 import { Portal } from "solid-js/web";
-import { einkOn, onDisplayChange } from "../eink";
+import { PanePageBar } from "~/ui/pane_page_bar";
 import { Button } from "~/ui/button";
 import { mountScreen, useNow, useStore } from "../solid";
 import { searchKey } from "../keys";
@@ -424,32 +424,14 @@ export function TaskViewsMenuItems(props: {
   );
 }
 
-const ScrollPageBar = lazy(() => import("./note_gallery").then((m) => ({ default: m.ScrollPageBar })));
-
-// On an e-ink display the Lists screen turns a page at a time. The bar sits
-// below the scrolling pane, not in it, so it stays in place.
-function ListPageBar() {
-  let marker!: HTMLSpanElement;
-  const [eink, setEink] = createSignal(einkOn());
-  onCleanup(onDisplayChange(() => setEink(einkOn())));
-  const [pane, setPane] = createSignal<HTMLElement | null>(null);
-  // The screen is drawn before the shell puts it in the pane.
-  onMount(() => { const frame = requestAnimationFrame(() => setPane(marker.closest<HTMLElement>(".main"))); onCleanup(() => cancelAnimationFrame(frame)); });
-  return (
-    <>
-      <span ref={marker} hidden />
-      <Show when={eink() && pane()?.parentElement}>{(body) => <Portal mount={body()}><ScrollPageBar scroller={pane()!} /></Portal>}</Show>
-    </>
-  );
-}
-
 // For the shell and the panes still built from the old screen contract.
 export function viewsScreen(store: Store, nav: Nav, initial?: string, options: TaskViewsOptions = {}) {
   let api: TaskViewsApi = { filter: normalizeFilter(options.filter), view: "list", show: () => false, search: () => undefined };
+  let marker: HTMLSpanElement | undefined;
   const screen = mountScreen(() => (
     <>
       <TaskViews store={store} nav={nav} initial={initial} ref={(a) => { api = a; }} {...options} />
-      <Show when={!options.compact}><ListPageBar /></Show>
+      <Show when={!options.compact}><span ref={marker} hidden /><PanePageBar from={() => marker} pane=".main" /></Show>
     </>
   ), options.compact ? "compact-views" : "page wide lists-page");
   return { ...screen, show: (route: string) => api.show(route), shortcut: (e: KeyboardEvent) => searchKey(e, () => api.search()), get filter() { return api.filter; }, get view() { return api.view; } };
