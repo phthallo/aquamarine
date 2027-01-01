@@ -170,7 +170,7 @@ function flushSwatches() {
   aquamarine.ui.style(BASE_CSS + [...shownHexes].map((h) => `.studio-c-${h.slice(1)} { --studio-swatch: ${h}; }`).join("\n"));
 }
 
-const strip = (record) => html`<span class="studio-strip" aria-hidden="true">${colours(record).slice(0, 8).map((c) => html`<span class="${swatchClass(c.hex)}"></span>`)}</span>${colours(record).length} colours`;
+const strip = (record) => html`<span class="studio-strip" aria-hidden="true">${colours(record).slice(0, 8).map((c) => html`<span class="${swatchClass(c.hex)}"></span>`)}</span>${colours(record).length} ${colours(record).length === 1 ? "colour" : "colours"}`;
 
 function paletteDetail(record) {
   const swatches = html`<ul class="studio-swatches">${colours(record).map((c) => html`<li><span class="${swatchClass(c.hex)}"></span>${c.name ? html`<strong>${c.name}</strong>` : ""}<span class="ext-mono studio-hex">${c.hex}</span></li>`)}</ul>`;

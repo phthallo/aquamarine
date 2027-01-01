@@ -562,7 +562,7 @@ function coursesList(courses, assessments, zone, terms, dated) {
     ...(dated && { action: { label: t.dates ? "Edit" : "Add dates", go: `term/${t.id}` } })
   });
   const rest = sorted.filter((c) => !termKey(c.data.term));
-  return html`${soon.length > 0 && aquamarine.ui.section("Next two weeks", html`<ul class="ext-rows">${soon.map((a) => assessmentRow(a, byId.get(a.data.course_id), { withCourse: true }))}</ul>`, { count: soon.length })}${terms.map(termSection)}${rest.length > 0 && section("Courses", list(rest))}`;
+  return html`${soon.length > 0 && aquamarine.ui.section("Next two weeks", html`<ul class="ext-rows">${soon.map((a) => assessmentRow(a, byId.get(a.data.course_id), { withCourse: true }))}</ul>`, { count: soon.length })}${terms.map(termSection)}${rest.length > 0 && (soon.length || terms.length ? section("Courses", list(rest)) : list(rest))}`;
 }
 
 function cardsSection(course, cards) {
