@@ -84,7 +84,7 @@
 .add-row-line { display: flex; align-items: center; gap: 8px; }
 .add-row-line > input { flex: 1 1 auto; min-width: 0; width: auto; }
 .add-row-line > button { flex: none; min-width: 64px; }
-.add-row-details { display: flex; flex-direction: column; gap: 10px; }
+.add-row-details { display: flex; flex-direction: column; gap: 12px; }
 .add-row-error { min-height: var(--text-line); margin-top: -4px; font-size: var(--text-xs); color: var(--danger); }
 /* settings/agent_instructions.tsx: all of the text shows, without a scroll of
    its own, as Approve is for the whole of it. */
@@ -170,15 +170,15 @@
 .workflows .row .row.key-status { justify-content: space-between; }
 /* The starts and conditions of the workflow form, as stacked cards (workflow_blocks.tsx). */
 .wf-blocks, .wf-section { display: flex; flex-direction: column; gap: 6px; }
-.wf-blocks { gap: 14px; align-self: stretch; }
+.wf-blocks { gap: 16px; align-self: stretch; }
 .wf-list { display: flex; flex-direction: column; }
-.wf-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 44px 12px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
+.wf-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 44px 12px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
 .wf-card > .wf-remove { position: absolute; top: 4px; right: 4px; }
 /* A group holds tinted cards, so it is drawn by a line rather than a tint. */
-.wf-group { border-color: var(--line); background: none; padding-right: 12px; }
+.wf-group { border-color: var(--line); background: none; padding-right: 16px; }
 .wf-group-head { min-height: 28px; display: flex; align-items: center; }
 .wf-group .wf-adds { margin-left: -6px; }
-.wf-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 8px 10px; }
+.wf-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 8px 12px; }
 /* A condition's value (a long tag or folder name) takes half the card, not a third. */
 .wf-fields.wf-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
 /* A source's two fields stack in a pane under 420px: both columns, their gap and the card's padding. */

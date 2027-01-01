@@ -5,7 +5,7 @@
 .imp-sheet .uc-items { padding-left: 0; max-height: min(440px, 60vh); overflow-y: auto; overscroll-behavior: contain; }
 .imp-sheet[data-fullscreen] > .uc-set { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .imp-sheet[data-fullscreen] > .uc-set > .uc-items { flex: 0 1 auto; min-height: 0; max-height: none; }
-.uc-items > li > label.imp-row { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.uc-items > li > label.imp-row { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
 .imp-row .n { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .imp-row .w { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: var(--text-sm); }
 .imp-meta { margin: 8px 0 0; color: var(--ink-2); font-size: var(--text-sm); }

@@ -26,7 +26,7 @@
 .canvas-linked-popover { width: min(360px, calc(100vw - 16px)); max-height: min(480px, 70dvh); overflow-y: auto; }
 .canvas-linked { display: flex; flex-direction: column; gap: 16px; }
 .canvas-notices { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 560px; }
-.canvas-notices > :not(:empty) { margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.canvas-notices > :not(:empty) { margin: 0; padding: var(--card-pad); border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow); }
 .canvas-notices:empty { display: none; }
 /* A phone keeps the title; the status shows only while a save is held back. */
 @media (max-width: 767.98px) {
@@ -141,7 +141,7 @@
 /* A field inside the popover, not the palette's own across its top. */
 .palette .canvas-add-head input { flex: 1; min-width: 0; min-height: var(--btn-h); padding-inline: 10px; border-radius: var(--radius); font-size: var(--text-base); }
 .palette .canvas-add-head .search-field > input { min-height: 0; padding: 0; }
-.canvas-add-link { display: flex; justify-content: flex-start; gap: 10px; width: calc(100% - 12px); margin: 6px; padding: 0 10px; background: var(--option-active); }
+.canvas-add-link { display: flex; justify-content: flex-start; gap: 8px; width: calc(100% - 12px); margin: 6px; padding: 0 10px; background: var(--option-active); }
 .canvas-add-link > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-add-problem { margin: 0; padding: 12px 16px; color: var(--ink-3); font-size: var(--text-sm); }
 .canvas-add ul { max-height: 280px; }
