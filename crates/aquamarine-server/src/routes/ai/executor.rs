@@ -30,7 +30,7 @@ use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
 use super::{
     existing_records, internal, mail, meeting_notes, merges, moved_dates, own_collections, servers,
-    service_jobs, sources,
+    service_jobs, sources, step_records,
 };
 use crate::auth::Session;
 use crate::changes::Changes;
@@ -825,7 +825,11 @@ async fn apply_sealed_note(
                 StatusCode::NOT_FOUND if daily => Err(Failure::Refused(DAILY_NOTE_GONE.into())),
                 // The note, or the folder a new note goes in, is gone.
                 StatusCode::NOT_FOUND => {
-                    finish(conn, action.id, None, None, Some("not found")).await?;
+                    let error = match sent.created {
+                        true => step_records::NOT_FOUND.to_string(),
+                        false => step_records::missing("note"),
+                    };
+                    finish(conn, action.id, None, None, Some(&error)).await?;
                     forget_sealed_note(conn, action.id, None).await?;
                     Ok(Events::new(account))
                 }
@@ -892,7 +896,8 @@ async fn apply_logged(
             sqlx::query("ROLLBACK TO SAVEPOINT executor")
                 .execute(&mut *conn)
                 .await?;
-            finish(conn, action.id, None, None, Some("not found")).await?;
+            let error = boxed(|| step_records::not_found(conn, account, tool, args)).await?;
+            finish(conn, action.id, None, None, Some(&error)).await?;
             return Ok((Events::new(account), None));
         }
         Err(error) => return Err(error.into()),
@@ -907,7 +912,12 @@ async fn apply_logged(
             Some((why, _)) if reply.outdated => why,
             _ => &reply.text,
         };
-        let error: String = kept.chars().take(500).collect();
+        let error: String = match kept {
+            step_records::NOT_FOUND => {
+                boxed(|| step_records::not_found(conn, account, tool, args)).await?
+            }
+            kept => kept.chars().take(500).collect(),
+        };
         finish(conn, action.id, None, None, Some(&error)).await?;
         return Ok((Events::new(account), Some(reply)));
     }

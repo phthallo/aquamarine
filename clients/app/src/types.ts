@@ -1701,6 +1701,10 @@ export interface ToolProperty {
   maximum?: number;
   maxLength?: number;
   "x-input"?: string;
+  // The kind of record whose id it holds: "note", "people/people".
+  "x-ref"?: string;
+  // Which notes of those: "canvas", "parent", "archived" or "any".
+  "x-pages"?: string;
   // An array's elements.
   items?: ToolProperty;
 }

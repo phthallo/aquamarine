@@ -84,6 +84,7 @@ mod sign_in_offer;
 mod slack_names;
 pub(crate) mod sources;
 mod step;
+mod step_records;
 mod stream;
 pub mod suggestions;
 pub(crate) mod tool_offer;

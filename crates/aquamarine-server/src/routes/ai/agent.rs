@@ -3034,6 +3034,17 @@ pub(crate) async fn device_calls(
             drop(conn);
             return boxed(|| follow_pulls(pool, &ws, &run, &tools, &sent[0])).await;
         }
+        let step = sent
+            .iter()
+            .any(|call| call.get("step").is_some_and(|step| !step.is_null()));
+        if step
+            && let [call] = made.as_slice()
+            && let Some(args) = call.input.as_object()
+            && let Some(gone) =
+                boxed(|| fixed_step::gone(&mut conn, run.account_id, &call.name, args)).await?
+        {
+            return Ok(vec![result(&call.id, gone, true)]);
+        }
         // Of the answer's parts, a device's run keeps the records behind it.
         let blocks: Value = sqlx::query_scalar("SELECT blocks FROM ai_runs WHERE id = $1")
             .bind(id)
@@ -3051,9 +3062,6 @@ pub(crate) async fn device_calls(
         };
         // `answer` takes its own.
         drop(conn);
-        let step = sent
-            .iter()
-            .any(|call| call.get("step").is_some_and(|step| !step.is_null()));
         if step {
             // The AI step before it is over.
             calls.settle().await?;

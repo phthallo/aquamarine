@@ -333,7 +333,7 @@ fn extension_title(summary: &str, look: &Look) -> Option<String> {
     Some(format!("{verb} {what} {joined} {name}"))
 }
 
-fn singular(word: &str) -> Option<String> {
+pub(super) fn singular(word: &str) -> Option<String> {
     match word {
         "people" => Some("person".into()),
         "syllabi" => Some("syllabus".into()),
