@@ -1,21 +1,39 @@
 import { For } from "solid-js";
+import { CircleCheck } from "lucide-solid";
 import type { Store } from "../store";
 import type { AiBlock } from "../types";
 import type { Nav } from "./shell";
+import { closedWord, taskWhen } from "../result_words";
 import { useStore } from "../solid";
-import { Button } from "../ui/button";
+import { ResultList, ResultRow } from "../ui/result-row";
 
 export type CoveredBlock = Extract<AiBlock, { type: "covered" }>;
+export type CoveredTask = CoveredBlock["tasks"][number];
 
-// The open tasks that already cover what a message asked for.
-export function CoveredLine(props: { store: Store; nav: Pick<Nav, "task">; tasks: CoveredBlock["tasks"] }) {
+// "New day left out.", for a value that the task kept its own of.
+export const leftOut = (t: CoveredTask) => (t.left_out ? `New ${t.left_out} left out` : "");
+
+// An open task that already covers what a message asked for, as it is now.
+export function coveredWords(store: Store, t: CoveredTask) {
+  const task = store.knownTask(store.serverId(t.id)) ?? store.knownTask(t.id);
+  const when = task ? (closedWord(task) || taskWhen(store, task)) : "";
+  // The sentence has no room for what kind of day it is.
+  const day = when.replace(/^Due /, "");
+  const left = leftOut(t);
+  return {
+    name: task?.title || t.title || "Untitled",
+    note: `Already in your tasks${day && `, ${/^(Today|Tomorrow|Yesterday|Done|Won)/.test(day) ? day.charAt(0).toLowerCase() + day.slice(1) : day}`}${left && `. ${left}`}`
+  };
+}
+
+// Those tasks as rows, where no entry has a list of its own.
+export function CoveredLine(props: { store: Store; nav: Pick<Nav, "task">; tasks: CoveredTask[] }) {
   const store = useStore(props.store);
-  const title = (t: { id: string; title: string }) => (store().tasks.get(store().serverId(t.id)) ?? store().tasks.get(t.id))?.title ?? t.title;
   return (
-    <span class="tray-covered"><For each={props.tasks}>{(t, i) => {
-      // Inside the button or the brackets, so that no line starts with it.
-      const comma = () => (i() < props.tasks.length - 1 ? "," : "");
-      return <><Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.nav.task(t.id)}><span>{i() ? "" : <span class="tray-covered-lead">Already a task: </span>}{title(t)}{t.left_out ? "" : comma()}</span></Button>{t.left_out ? ` (new ${t.left_out} left out)${comma()}` : ""} </>;
-    }}</For></span>
+    <ResultList>
+      <For each={props.tasks}>{(t) => (
+        <ResultRow icon={CircleCheck} name={coveredWords(store(), t).name} note={coveredWords(store(), t).note} onOpen={() => props.nav.task(t.id)} />
+      )}</For>
+    </ResultList>
   );
 }

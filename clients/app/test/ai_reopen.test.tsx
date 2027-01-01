@@ -357,7 +357,7 @@ describe("Today's write box", () => {
   const box = () => document.querySelector<HTMLTextAreaElement>(".today-tray .composer textarea")!;
   const answer = () => document.querySelector<HTMLElement>(".today-tray > .ai-answer");
   const labelled = (name: string, root: ParentNode = document.querySelector(".today-tray")!) =>
-    [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === name);
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim())?.replace(/, entry at .*$/, "") === name);
   const press = async (name: string, root?: () => ParentNode) => fireEvent.click(await vi.waitFor(() => labelled(name, root?.()) ?? Promise.reject(new Error(`no ${name}`))));
   const day = () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 3, 10) });
@@ -427,16 +427,15 @@ describe("Today's write box", () => {
     expect(w.asked[1]).toMatchObject({ prompt: "Oolong, I think", conversation_id: "r1", context: { capture: true } });
     w.finish("r2", "Nice.");
     // The answer belongs to its entry, not to the end of the note.
-    await vi.waitFor(() => expect(entry().querySelector(".tray-reply")?.textContent).toContain("Oolong, I thinkNice."));
+    await vi.waitFor(() => expect(entry().textContent).toMatch(/Oolong, I think[^]*Nice\./));
     expect(document.querySelectorAll(".tray-reply")).toHaveLength(1);
     expect(box().placeholder).toBe("Add to today's note");
     await w.store.flush();
     expect(w.server.state.pages.map((p: { body: string }) => p.body).join()).not.toContain("Oolong");
 
     await w.reload("today");
-    await vi.waitFor(() => expect(entry()?.querySelector(".tray-ai-toggle")).not.toBeNull());
-    fireEvent.click(entry().querySelector(".tray-ai-toggle")!);
-    await vi.waitFor(() => expect(entry().querySelector(".tray-reply")?.textContent).toContain("Oolong, I thinkNice."));
+    await vi.waitFor(() => expect(entry()?.querySelector(".uc-result-toggle")).not.toBeNull());
+    await vi.waitFor(() => expect(entry().textContent).toMatch(/Oolong, I think[^]*Nice\./));
     fireEvent.click(labelled("Reply", entry())!);
     type(box(), "and Assam");
     await vi.waitFor(() => expect(w.asked).toHaveLength(3));
@@ -456,7 +455,6 @@ describe("Today's write box", () => {
     await w.store.flush();
   };
   const reply = async (n: number, text: string) => {
-    if (!labelled("Reply", entry(n)) && !labelled("Other", entry(n))) fireEvent.click(entry(n).querySelector(".tray-ai-toggle")!);
     fireEvent.click(await vi.waitFor(() => labelled("Other", entry(n)) ?? labelled("Reply", entry(n)) ?? Promise.reject(new Error("no Reply"))));
     await vi.waitFor(() => expect(strip()).not.toBeNull());
     type(box(), text);
@@ -504,7 +502,7 @@ describe("Today's write box", () => {
     await vi.waitFor(() => expect(strip()).toBeNull());
     expect(remoteQuestions(w.store)).toEqual([]);
     w.finish("r2", "Nice.");
-    await vi.waitFor(() => expect(entry().querySelector(".tray-reply")?.textContent).toContain("Oolong, I think soNice."));
+    await vi.waitFor(() => expect(entry().textContent).toMatch(/Oolong, I think so[^]*Nice\./));
     await wait(50);
     await w.reload("today");
     await wait(100);
@@ -537,11 +535,8 @@ describe("Today's write box", () => {
 
   const never = () => new Promise<Response>(() => {});
   const lost = async (): Promise<Response> => { throw new TypeError("Failed to fetch"); };
-  const underTea = () => entry()?.querySelector(".tray-reply")?.textContent ?? "";
-  const unfold = async () => {
-    await vi.waitFor(() => expect(entry()?.querySelector(".tray-ai-toggle")).not.toBeNull());
-    if (!entry().querySelector(".tray-reply")) fireEvent.click(entry().querySelector(".tray-ai-toggle")!);
-  };
+  const underTea = () => entry()?.textContent ?? "";
+  const unfold = () => vi.waitFor(() => expect(entry()?.querySelector(".uc-result-toggle")).not.toBeNull());
 
   it.each([["running", ""], ["done", ""], ["done", " and its words were cleared"]])("takes a reply whose run is %s as sent when the app was reloaded before the answer came%s", async (status, cleared) => {
     const w = start({ data: day() });
@@ -557,7 +552,7 @@ describe("Today's write box", () => {
     await unfold();
     await wait(100);
     if (status === "running") w.finish("r2", "Nice.");
-    await vi.waitFor(() => expect(underTea()).toContain(cleared ? "Nice." : "Oolong, I thinkNice."), { timeout: 3000 });
+    await vi.waitFor(() => expect(underTea()).toMatch(cleared ? /Nice\./ : /Oolong, I think[^]*Nice\./), { timeout: 3000 });
     expect(strip()).toBeNull();
     expect(box().value).toBe("");
     expect(document.querySelector(".today-tray")!.textContent).not.toContain("Not sent");
@@ -613,7 +608,7 @@ describe("Today's write box", () => {
     await vi.waitFor(() => expect(w.asked).toHaveLength(2));
     expect(w.asked[1].context.sent_id).toBe(ids[0]);
     w.finish("r2", "Nice.");
-    await vi.waitFor(() => expect(underTea()).toContain("OolongNice."));
+    await vi.waitFor(() => expect(underTea()).toMatch(/Oolong[^]*Nice\./));
   });
 
   it("goes on with a reply that the server took as the connection was lost", async () => {
@@ -624,7 +619,7 @@ describe("Today's write box", () => {
     await vi.waitFor(() => expect(strip()).toBeNull());
     expect(box().value).toBe("");
     w.finish("r2", "Nice.");
-    await vi.waitFor(() => expect(underTea()).toContain("OolongNice."), { timeout: 3000 });
+    await vi.waitFor(() => expect(underTea()).toMatch(/Oolong[^]*Nice\./), { timeout: 3000 });
     expect(document.querySelector("#note")?.textContent ?? "").not.toContain("Not sent");
     expect(w.asked).toHaveLength(2);
   });
@@ -640,7 +635,7 @@ describe("Today's write box", () => {
     w.offline = false;
     fireEvent.click(await vi.waitFor(() => labelled("Sencha", entry()) ?? Promise.reject(new Error("no Sencha"))));
     w.finish("r2", "Nice.");
-    await vi.waitFor(() => expect(underTea()).toContain("SenchaNice."));
+    await vi.waitFor(() => expect(underTea()).toMatch(/Sencha[^]*Nice\./));
     expect(w.runs).toHaveLength(2);
   });
 
@@ -670,7 +665,7 @@ describe("Today's write box", () => {
       await vi.waitFor(() => expect(strip()).toBeNull());
       expect(box().value).toBe("");
       await unfold();
-      await vi.waitFor(() => expect(underTea()).toContain("OolongNice."));
+      await vi.waitFor(() => expect(underTea()).toMatch(/Oolong[^]*Nice\./));
       expect(w.asked).toHaveLength(2);
     });
 
@@ -682,7 +677,7 @@ describe("Today's write box", () => {
       w.finish("r2", "Nice.");
       await w.store.sync();
       await unfold();
-      await vi.waitFor(() => expect(underTea()).toContain("OolongNice."), { timeout: 3000 });
+      await vi.waitFor(() => expect(underTea()).toMatch(/Oolong[^]*Nice\./), { timeout: 3000 });
       expect(w.runs).toHaveLength(2);
     });
 
@@ -696,8 +691,8 @@ describe("Today's write box", () => {
       w.finish("r3", "Yum.");
       await w.store.sync();
       await unfold();
-      await vi.waitFor(() => expect(underTea()).toContain("and a sconeYum."), { timeout: 3000 });
-      expect(underTea()).toContain("OolongNice.");
+      await vi.waitFor(() => expect(underTea()).toMatch(/and a scone[^]*Yum\./), { timeout: 3000 });
+      expect(underTea()).toMatch(/Oolong[^]*Nice\./);
       expect(box().value).toBe("");
     });
 
@@ -751,7 +746,7 @@ describe("Today's write box", () => {
     w.offline = true;
     await w.reload("today");
     await wait(50);
-    expect(entry().querySelector(".tray-ai-toggle")).toBeNull();
+    expect(entry().querySelector(".uc-results")).toBeNull();
     w.offline = false;
     await w.store.sync();
     await unfold();
@@ -775,7 +770,7 @@ describe("Today's write box", () => {
     expect(strip()?.textContent).toContain("Which tea?");
     fireEvent.keyDown(box(), { key: "Enter" });
     await vi.waitFor(() => expect(w.asked[3]).toMatchObject({ prompt: "Oolong", context: { answers: "r1" } }));
-    expect(entry().querySelectorAll(".tray-replied")).toHaveLength(1);
+    expect(entry().querySelectorAll(".tray-said")).toHaveLength(2);
   });
 
   it("keeps words typed while a reply is being sent, and the draft of each question and of the note apart", async () => {
@@ -825,7 +820,7 @@ describe("Today's write box", () => {
     fireEvent.click(labelled("Sencha", entry())!);
     await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("AI features are off."));
     expect(labelled("Sencha", entry())).toBeDefined();
-    expect(entry().querySelector(".tray-replied")).toBeNull();
+    expect(entry().querySelectorAll(".tray-said")).toHaveLength(1);
   });
 
   it("keeps a reply under the entry it answered, however many messages follow, and names the question", async () => {
@@ -838,19 +833,18 @@ describe("Today's write box", () => {
     await reply(0, "Oolong");
     await vi.waitFor(() => expect(w.asked[2]).toMatchObject({ conversation_id: "r1", context: { answers: "r1" } }));
     w.finish("r3", "Nice.");
-    const under = (n: number) => entry(n)?.querySelector(".tray-reply")?.textContent ?? "";
-    await vi.waitFor(() => expect(under(0)).toContain("OolongNice."));
+    const under = (n: number) => entry(n)?.textContent ?? "";
+    await vi.waitFor(() => expect(under(0)).toMatch(/Oolong[^]*Nice\./));
     // It is no answer to the question of the other entry.
     expect(labelled("Theo Park", entry(1))).toBeDefined();
     await w.store.flush();
 
     for (let n = 4; n <= 70; n++) w.runs.push({ ...w.runs[0], id: `r${n}`, prompt: `more ${n}`, reply: "Yes.", question: null, answers: n % 2 ? "r3" : `r${n - 1}` });
     await w.reload("today");
-    await vi.waitFor(() => expect(entry(1)?.querySelector(".tray-ai-toggle")).not.toBeNull());
+    await vi.waitFor(() => expect(entry(1)?.querySelector(".uc-result-toggle")).not.toBeNull());
     await vi.waitFor(() => expect(labelled("Theo Park", entry(1))).toBeDefined());
     expect(under(1)).not.toContain("Oolong");
-    if (!under(0)) fireEvent.click(entry(0).querySelector(".tray-ai-toggle")!);
-    await vi.waitFor(() => expect(under(0)).toContain("OolongNice."));
+    await vi.waitFor(() => expect(under(0)).toMatch(/Oolong[^]*Nice\./));
     expect(under(0)).toContain("more 70");
   });
 
@@ -864,8 +858,7 @@ describe("Today's write box", () => {
     w.server.state.needs.length = 0;
     await refreshNeeds(w.store);
     await vi.waitFor(() => expect(labelled("Assam", entry())).toBeUndefined());
-    if (!entry().querySelector(".tray-reply")) fireEvent.click(entry().querySelector(".tray-ai-toggle")!);
-    await vi.waitFor(() => expect(entry().querySelector(".tray-reply")?.textContent).toContain("AssamStrong."));
+    await vi.waitFor(() => expect(entry().textContent).toMatch(/Assam[^]*Strong\./));
 
     // One dismissed there keeps no answers here.
     type(box(), "met Theo.");
@@ -919,8 +912,8 @@ describe("Today's write box", () => {
     w.server.state.needs.push({ kind: "question", id: "r1", at: new Date().toISOString(), workflow_name: null, capture: true, question, conversation_id: "r1" });
     await refreshNeeds(w.store);
     const asked = await found("[data-question=r1]");
-    const lead = () => document.querySelector<HTMLElement>(".tray-entry .tray-ai-toggle")!;
-    await vi.waitFor(() => expect(lead()?.textContent).toContain("Question in Needs you"));
+    const lead = () => document.querySelector<HTMLElement>(".tray-entry .uc-result-act")!;
+    await vi.waitFor(() => expect(lead()?.closest("li")?.textContent).toBe("Which tea? 2 choices in Needs youAnswer"));
     expect([...document.querySelectorAll("button")].filter((b) => b.textContent === "Sencha")).toHaveLength(1);
     expect(document.querySelector(".tray-reply")).toBeNull();
     fireEvent.click(lead());
@@ -938,7 +931,7 @@ describe("Today's write box", () => {
     await vi.waitFor(() => expect(w.asked).toHaveLength(2));
     expect(w.asked[1]).toMatchObject({ prompt: "Assam", conversation_id: "r1" });
     w.finish("r2", "Nice.");
-    await vi.waitFor(() => expect(document.querySelector(".tray-entry .tray-reply")?.textContent).toContain("AssamNice."));
+    await vi.waitFor(() => expect(document.querySelector(".tray-entry")?.textContent).toMatch(/Assam[^]*Nice\./));
   });
 
   it("shows a question in the box's conversation with its answers and not in Needs you, until the conversation is closed", async () => {

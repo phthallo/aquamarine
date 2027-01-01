@@ -258,6 +258,34 @@ impl Action {
         self.status == ActionStatus::Applied && self.undo.as_ref().is_some_and(params::present)
     }
 
+    /// The times, length and priority that an applied change of a task or an
+    /// event replaced, as they were before it. Never a text: the undo record
+    /// can hold one from before its calendar was encrypted.
+    fn was(&self) -> Map<String, Value> {
+        let undo = match &self.undo {
+            Some(undo) if self.status == ActionStatus::Applied => undo,
+            _ => return Map::new(),
+        };
+        let shown: &[&str] = match undo["kind"].as_str() {
+            Some("task") => &["due_on", "scheduled_at", "duration_minutes", "priority"],
+            Some("event") => &["starts_at", "ends_at", "all_day"],
+            _ => return Map::new(),
+        };
+        // `after` names the fields that the change set (`executor::fields`).
+        // The times of an event are read together.
+        let set = |key: &&&str| !undo["after"][**key].is_null();
+        let event = undo["kind"] == "event";
+        if !shown.iter().any(|key| set(&key)) {
+            return Map::new();
+        }
+        shown
+            .iter()
+            .filter(|key| event || set(key))
+            .filter(|key| !undo["attrs"][**key].is_null())
+            .map(|key| ((*key).to_string(), undo["attrs"][*key].clone()))
+            .collect()
+    }
+
     /// Why a change that was already decided cannot be decided again.
     pub(super) fn decided(&self) -> Option<String> {
         if self.status == ActionStatus::Replaced && self.closed_at.is_some() {
@@ -302,6 +330,10 @@ impl Action {
         });
         if let Some(sealed) = &self.sealed {
             out["sealed"] = sealed.clone();
+        }
+        let was = self.was();
+        if !was.is_empty() {
+            out["was"] = Value::Object(was);
         }
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
