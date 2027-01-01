@@ -1313,7 +1313,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
             <Show when={a.tool === "notes_add_results"}><Suspense><BrowserResults cards={resultCards(a)} /></Suspense></Show>
           </>;
           return props.actions.length > 1 || burst()
-            ? <ChangeRow store={props.store} action={a} tick={tick} mixed={mixed()} marked={false} class="needs-change">{about()}</ChangeRow>
+            ? <ChangeRow store={props.store} action={a} tick={tick} mixed={mixed()} above={project() ? ["project_id"] : undefined} marked={false} class="needs-change">{about()}</ChangeRow>
             : <li class="needs-change" data-status={a.status}><span class="needs-change-text">
               <TimePassed store={props.store} action={a} />
               <Show when={told(a) && heldReason(a)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
@@ -1357,7 +1357,7 @@ function HeldCard(props: { store: Store; set: AiAction[] }) {
       <p class="needs-question">{words()?.name ?? setLabel(props.store, props.set)}</p>
       <Show when={words()}>{(now) => <SetValue words={now()} />}</Show>
       <ProjectLine name={projectOfSet(store(), props.set)} />
-      <Show when={props.set.length > 1}><ResultList><For each={props.set}>{(a) => <ChangeRow store={props.store} action={a} mixed marked={false} class="needs-change" />}</For></ResultList></Show>
+      <Show when={props.set.length > 1}><ResultList><For each={props.set}>{(a) => <ChangeRow store={props.store} action={a} mixed above={projectOfSet(store(), props.set) ? ["project_id"] : undefined} marked={false} class="needs-change" />}</For></ResultList></Show>
       <p class="needs-why">Held back{props.set[0].review?.reason ? `: ${props.set[0].review.reason}` : ""}</p>
       <div class="needs-actions"><Button size="sm" data-key="a" disabled={returning()} onClick={back}>Restore</Button></div>
     </section>
