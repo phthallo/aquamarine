@@ -77,6 +77,10 @@ import { todayOf } from "../needs_keys";
 
 // Where Back and Forward show, history_nav replaces this to number each entry.
 let pushRoute = (route: string) => { location.hash = `#/${route}`; };
+// It also stops the events of an address that Back only passed. A window runs
+// its listeners in the order they were added, so this one comes first.
+let hashChanged: ((e: HashChangeEvent) => void) | undefined;
+window.addEventListener("hashchange", (e) => hashChanged?.(e));
 const prefetchSettings = () => preloadRoutes(["settings"]);
 
 // Loaded apart from the startup scripts (script/bundle-size.mjs): the AI
@@ -601,6 +605,7 @@ export function Shell(props: { store: Store }) {
   // Loading starts the numbering again, so after a sign-in Back stops there.
   let historyModule: Promise<typeof import("../ui/history-buttons")> | undefined;
   const loadHistory = () => (historyModule ??= import("../ui/history-buttons").then((m) => {
+    hashChanged = m.hashChanged;
     if (!closed) pushRoute = m.startHistory(isMac(), desktopKeys(), s);
     return m;
   }));

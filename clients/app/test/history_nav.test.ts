@@ -86,6 +86,21 @@ describe("the app's place in the session history", () => {
     expect([canGoBack(), canGoForward()]).toEqual([true, false]);
   });
 
+  it("closes what is open on top when the browser goes back, and stays on the screen", async () => {
+    startHistory(false, false, Object.assign(new EventTarget(), { accountId: "a" }));
+    pushRoute("page/f");
+    pushRoute("page/g");
+    const menu = document.body.appendChild(document.createElement("div"));
+    menu.setAttribute("role", "menu");
+    const close = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); menu.remove(); } };
+    document.addEventListener("keydown", close, { once: true });
+    history.go(-1);
+    await vi.waitFor(() => expect(menu.isConnected).toBe(false));
+    expect([location.hash, canGoForward()]).toEqual(["#/page/g", false]);
+    await arrive(() => history.go(-1));
+    expect([location.hash, canGoForward()]).toEqual(["#/page/f", true]);
+  });
+
   it("keeps its place across a reload", async () => {
     pushRoute("page/c");
     vi.resetModules();

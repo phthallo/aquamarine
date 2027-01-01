@@ -1,18 +1,20 @@
 import { Show } from "solid-js"
 import { ArrowLeft, ArrowRight } from "lucide-solid"
 import { IconButton, type IconButtonSize } from "./icon-button"
-import { canGoBack, canGoForward, pushRoute, restartHistory, watchHistory } from "../history_nav"
+import { canGoBack, canGoForward, pushRoute, restartHistory, watchHistory, type Layers } from "../history_nav"
+import { inTauri } from "../platform"
 import { confirm } from "../screens/confirm"
 
 // Back and Forward, from these buttons, the desktop keys and mouse buttons,
-// and Android's Back (android.ts). Loaded after the shell starts. A step first
-// closes what is open on top, and asks before it drops an extension form's
-// changes.
+// Android's Back (android.ts) and the browser's own Back (history_nav.ts).
+// Loaded after the shell starts. A step first closes what is open on top, and
+// asks before it drops an extension form's changes.
 
 // Dialogs, sheets, menus and the drawer all close on Escape. Kobalte marks
 // a layer that is animating closed with data-closed. An extension frame
-// with a menu open carries data-open-layer (frame_host.ts).
-const OPEN_LAYER = "dialog[open], [role=dialog], [role=alertdialog], [role=menu], [aria-expanded=true][aria-label='Open sidebar'], [data-open-layer]"
+// with a menu open carries data-open-layer (frame_host.ts). A phone's search
+// covers the screen.
+const OPEN_LAYER = "dialog[open], [role=dialog], [role=alertdialog], [role=menu], [aria-expanded=true][aria-label='Open sidebar'], [data-open-layer], .head-search.phone"
 const openLayers = (under?: Element | null) => [...document.querySelectorAll(OPEN_LAYER)].filter((el) => !el.hasAttribute("data-closed") && !under?.contains(el)).length
 // Returns whether something used the key.
 const escape = (el: HTMLElement) => !el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }))
@@ -28,16 +30,20 @@ export function closeLayer(): boolean {
   const open = openLayers(tray)
   // The drawer first uses Escape to stop editing the sidebar.
   if (open && (escape(inTray ? document.body : target) || openLayers(tray) < open)) return true
+  const search = document.querySelector<HTMLElement>(".head-search.phone input")
+  if (search && search !== target && escape(search)) return true
   if (!tray) return false
   // The write box first uses Escape to close an open answer.
   const field = inTray && target.matches("input, textarea") ? target : tray.querySelector("textarea") ?? tray
   return escape(field) || !tray.isConnected
 }
 
+const unsavedForm = () => [...document.querySelectorAll<HTMLElement>("[data-unsaved]")].find((el) => typeof el.checkVisibility !== "function" || el.checkVisibility())
+
 // Whether a changed extension form holds the step while it asks, as its own
 // Cancel does. `retry` runs after Discard.
 export function holdUnsaved(retry: () => void): boolean {
-  const unsaved = [...document.querySelectorAll<HTMLElement>("[data-unsaved]")].find((el) => typeof el.checkVisibility !== "function" || el.checkVisibility())
+  const unsaved = unsavedForm()
   if (!unsaved) return false
   void confirm("Discard changes?", { action: "Discard", danger: true }).then((ok) => {
     if (!ok) return
@@ -55,6 +61,21 @@ export function historyBack() {
 export function historyForward() {
   if (closeLayer() || holdUnsaved(historyForward)) return
   if (canGoForward()) history.forward()
+}
+
+const layers: Layers = {
+  open: () => openLayers() > 0 || !!unsavedForm(),
+  close: (steps, go) => closeFor(steps, go)
+}
+
+// One step back closes one layer. Back held down and sent several entries
+// away closes them all, each once the one above it has gone. One that asks
+// first adds its question to the count, and holds the step.
+function closeFor(steps: number, go: () => void, tries = 9) {
+  const open = openLayers()
+  if (closeLayer()) {
+    if (steps > 1 && tries && openLayers() <= open) setTimeout(() => closeFor(steps, go, tries - 1), 50)
+  } else if (!holdUnsaved(() => closeFor(steps, go))) go()
 }
 
 // The shell passes these in; importing the palette here would split it out
@@ -75,6 +96,8 @@ export function HistoryButtons(props: { size: IconButtonSize; backOnly?: boolean
   )
 }
 
+export { hashChanged } from "../history_nav"
+
 // Starts numbering history entries and returns the shell's push. After a
 // workspace switch Back stops at its first screen. `keys` binds the desktop
 // app's keys and mouse buttons; a browser already does both. WebKitGTK gives
@@ -84,7 +107,7 @@ let bound = false
 let watched: EventTarget | undefined
 export function startHistory(isMac: boolean, keys: boolean, store: EventTarget & { accountId: string | null }) {
   mac = isMac
-  watchHistory()
+  watchHistory(inTauri() ? undefined : layers)
   if (store !== watched) {
     watched = store
     let account = store.accountId
