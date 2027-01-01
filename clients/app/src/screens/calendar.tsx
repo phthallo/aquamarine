@@ -124,6 +124,9 @@ const firstMode = (): Mode => lastMode ?? (einkOn() && typeof matchMedia === "fu
 // On an e-ink panel an hour is never shorter than this, so a block holds its
 // title at the panel's text size; Fit day then pages the hours instead.
 const EINK_HOUR = 56;
+// On its side the panel has the height for few hours and the width for names:
+// Week gives each day at least this width, and pages through the others.
+const EINK_COLUMN = 140;
 // A day column narrower than this cannot show a block's title and time, so
 // a narrow calendar shows fewer days than the mode picked.
 const MIN_COLUMN = 80;
@@ -242,8 +245,14 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   // A pane's unset settings take the defaults, not the screen's choices.
   const picked = () => (props.settings ? own()?.mode ?? "week" : screenMode());
   const [width, setWidth] = createSignal(0);
-  const mode = () => fittingMode(picked(), width());
-  const fittingModes = () => (["day", "three", "week"] as Mode[]).filter((m) => fittingMode(m, width()) === m);
+  const [eink, setEink] = createSignal(einkOn());
+  onCleanup(onDisplayChange(() => setEink(einkOn())));
+  const sideways = useMedia("(orientation: landscape)");
+  // How many named columns fit; 0 where Week is not paged.
+  const columnsThatFit = () => (eink() && sideways() && width() ? Math.floor((width() - gutter()) / (EINK_COLUMN * textScale())) : 0);
+  const modeFor = (m: Mode) => (m === "week" && columnsThatFit() > 1 ? m : fittingMode(m, width()));
+  const mode = () => modeFor(picked());
+  const fittingModes = () => (["day", "three", "week"] as Mode[]).filter((m) => modeFor(m) === m);
   // In a compact or medium pane the view modes and Today move into the View
   // menu so the header stays on one row.
   let head: HTMLElement | undefined;
@@ -349,7 +358,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     if (shown) setData(props.store.withPendingEvents(shown));
     setVersion((v) => v + 1);
   };
-  const step = (by: number) => setAnchor(addDays(range().from, by * DAYS[mode()]));
+  // The page of days picked; until then the one with the day gone to.
+  const [dayPage, setDayPage] = createSignal<number | null>(null);
+  const goTo = (day: string) => { setDayPage(null); setAnchor(day); };
+  const step = (by: number) => goTo(addDays(range().from, by * DAYS[mode()]));
 
   // An Autoplan preview of the days shown: its blocks are drawn dashed over
   // the calendar until it is added or cancelled. Showing other days drops it.
@@ -509,8 +521,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     const shown = items().some(({ day }) => day.date === today);
     return visibleHours(data()?.hours || [], items().flatMap((c) => c.timed), zone(), shown ? now() : undefined);
   }, [], { equals: (a, b) => a.length === b.length && a.every((h, i) => h === b[i]) });
-  const [eink, setEink] = createSignal(einkOn());
-  onCleanup(onDisplayChange(() => setEink(einkOn())));
   // E-ink with Fit day: as many hours as fit at EINK_HOUR, a page at a time.
   const hoursPerPage = () => (eink() && fit() && hoursSpace() > 0 ? Math.max(1, Math.floor(hoursSpace() / (EINK_HOUR * textScale()))) : Infinity);
   const hourPages = () => (hoursPerPage() === Infinity ? 1 : Math.ceil(hours().length / hoursPerPage()));
@@ -547,8 +557,13 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const dates = createMemo(() => items().map(({ day }) => day.date));
   const byDate = createMemo(() => new Map(items().map((c) => [c.day.date, c])));
   const dayOf = (ymd: string) => byDate().get(ymd)?.day;
+  // Evened out, so that no page holds a day or two beside a full one.
+  const dayPages = () => (mode() === "week" && columnsThatFit() > 1 ? Math.ceil(dates().length / columnsThatFit()) || 1 : 1);
+  const daysPerPage = () => Math.ceil(dates().length / dayPages());
+  const shownDayPage = () => Math.min(dayPage() ?? Math.floor(Math.max(0, dates().indexOf(anchor())) / (daysPerPage() || 1)), dayPages() - 1);
+  const shownDates = createMemo(() => dates().slice(shownDayPage() * daysPerPage(), (shownDayPage() + 1) * daysPerPage()), [], { equals: (a, b) => a.join() === b.join() });
   // Lanes a day column has room for; before the first measure, the most.
-  const maxLanes = () => (width() ? lanesThatFit((width() - gutter()) / Math.max(1, dates().length)) : Infinity);
+  const maxLanes = () => (width() ? lanesThatFit((width() - gutter()) / Math.max(1, shownDates().length)) : Infinity);
   const coarse = useMedia(COARSE);
   const least = () => (coarse() ? TOUCH_BLOCK : MIN_BLOCK_HEIGHT * textScale());
   type Fitted = ReturnType<typeof fitLanes<Item>>;
@@ -604,8 +619,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     const start = parseTime(a.starts_at);
     if (!start) return;
     const day = dayIn(start, a.all_day ? a.timezone || zone() : zone());
-    if (day >= range().from && day <= range().to) return;
-    notice({ text: `${made ? "Added to" : "Moved to"} ${fmtDate(localDay(day))}`, action: { label: "Show", run: () => setAnchor(day) } });
+    if (day >= range().from && day <= range().to && (shownDates().includes(day) || !dates().includes(day))) return;
+    notice({ text: `${made ? "Added to" : "Moved to"} ${fmtDate(localDay(day))}`, action: { label: "Show", run: () => goTo(day) } });
   };
   const open = (item: Item) => {
     if (item.kind === "proposed") toggleDrop(item.placement.id);
@@ -921,6 +936,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     editEvent({ start, end: new Date(start.getTime() + 3600000) });
   };
 
+  const hoursBar = (within = "") => (
+    <Show when={hourPages() > 1}>
+      <PageBar class={within} page={shownHourPage()} pages={hourPages()} onPage={setHourPage} label="Hours"
+        previous="Earlier" next="Later" count={`${hourLabel(shownHours()[0] ?? 0)} to ${hourLabel(((shownHours().at(-1) ?? 0) + 1) % 24)}`} />
+    </Show>
+  );
   const hourLabel = (h: number) => hourName(h, store().timeFormat);
 
   // The changes with buttons on a block, in an open list or on the bar are
@@ -965,7 +986,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               </DropdownMenuTrigger>
               <DropdownMenuContent>
                 <Show when={compact()}>
-                  <DropdownMenuItem onSelect={() => setAnchor(today())}>Go to today</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => goTo(today())}>Go to today</DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </Show>
                 <CalendarSettingsItems modes={compact() ? fittingModes().map((m) => [m, MODE_LABEL[m]] as const) : []} mode={mode()} onMode={(m) => switchMode(m as Mode)}
@@ -978,7 +999,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           </Show>
           <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
             <Show when={!compact()}>
-              <Button size="sm" variant="outline" class="today-btn" onClick={() => setAnchor(today())}>Today</Button>
+              <Button size="sm" variant="outline" class="today-btn" onClick={() => goTo(today())}>Today</Button>
             </Show>
           </Stepper>
           <OverflowMenu actions={[
@@ -1028,14 +1049,14 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             class="week"
             classList={{ fit: fit() }}
             style={{
-              "grid-template-columns": `${gutter()}px repeat(${dates().length}, minmax(0, 1fr))`,
+              "grid-template-columns": `${gutter()}px repeat(${shownDates().length}, minmax(0, 1fr))`,
               // A zero minimum so the hours row is sized by the space left,
               // not by its own rows, which are sized from it.
               "grid-template-rows": fit() ? `auto ${hasAllDay() ? "auto " : ""}minmax(0, 1fr)` : undefined
             }}
           >
             <div class="head" />
-            <For each={dates()}>{(date) => (
+            <For each={shownDates()}>{(date) => (
               <div class={`head${date === today() ? " today" : ""}`} data-ref={`day:${date}`}>
                 {fmtWeekday(localDay(date))}<small>{Number(date.slice(8))}</small>
                 <Show when={notes().get(date)}>{(p) => (
@@ -1047,7 +1068,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             )}</For>
             <Show when={hasAllDay()}>
             <div class="gutter" ref={(el) => rowSizes.observe(el)} />
-            <For each={dates()}>{(date) => {
+            <For each={shownDates()}>{(date) => {
               const events = () => dayOf(date)?.events.filter((e) => e.all_day) ?? [];
               const proposals = createMemo<ReturnType<typeof proposedOn>>((last) => reuse(last, proposedOn(date).filter((p) => p.event.all_day)), []);
               const due = () => dayOf(date)?.due ?? [];
@@ -1097,7 +1118,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             <div class="gutter" ref={(el) => { hoursGutter = el; rowSizes.observe(el); rowSizes.observe(el.parentElement!); }}>
               <For each={rows()}>{(row) => <div class="hour" style={{ height: `${row.height}px`, border: "0" }}>{hourLabel(row.hour)}</div>}</For>
             </div>
-            <For each={dates()}>{(date) => (
+            <For each={shownDates()}>{(date) => (
               <div
                 class="col"
                 data-date={date}
@@ -1198,7 +1219,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             )}</For>
             <Show when={inkOn()}>
               <InkBoxes store={props.store} scopes={INK_SCOPES} tool={inkTool} keyOf={inkKeyOf} targetOf={inkTarget} rectOf={inkRect}
-                version={() => [dates(), shownHours(), hourHeight()]} controls={setInkControls} />
+                version={() => [shownDates(), shownHours(), hourHeight()]} controls={setInkControls} />
             </Show>
           </div>
           {/* The pen's tools stay at the corner of the grid while it scrolls. */}
@@ -1217,9 +1238,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             <ProposalBar store={props.store} bulkKey="calendar" actions={set() ? answer().actions : []} earlier={answer().others} left={left()} among={store().ai.proposals} list />
           </div>
         </Show>
-        <Show when={hourPages() > 1}>
-          <PageBar page={shownHourPage()} pages={hourPages()} onPage={setHourPage} label="Hours"
-            previous="Earlier" next="Later" count={`${hourLabel(shownHours()[0] ?? 0)} to ${hourLabel(((shownHours().at(-1) ?? 0) + 1) % 24)}`} />
+        <Show when={dayPages() > 1} fallback={hoursBar()}>
+          <div class="week-pages">
+            <PageBar class="scroll-page-bar" page={shownDayPage()} pages={dayPages()} onPage={setDayPage} label="Days"
+              previous="Earlier days" next="Later days" count={[...new Set([shownDates()[0], shownDates().at(-1)])].map((d) => (d ? fmtWeekday(localDay(d)) : "")).join(" to ")} />
+            {hoursBar("scroll-page-bar")}
+          </div>
         </Show>
       </Show>
     </PlaceProvider>
