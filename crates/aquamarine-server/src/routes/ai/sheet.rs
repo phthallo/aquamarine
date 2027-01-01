@@ -141,7 +141,7 @@ pub(super) fn definition() -> Value {
                                     "text": { "type": "string", "description": "Such as \"Folding table\", or \"trays\" with a count" },
                                     "count": { "type": "string", "description": "How many, as a formula of the graph's slider x, such as ceil(x/10)" },
                                     "who": { "type": "string", "description": "Who does it, when that is known. \"You\" is the user" },
-                                    "names": { "type": "array", "items": { "type": "string" }, "description": "Instead of who: 2 to 5 names to choose from" },
+                                    "names": { "type": "array", "items": { "type": "string" }, "description": "Instead of who: 2 to 5 names to choose from, in the same order for every thing. Also for a thing added later without a name, when the plan has several people" },
                                     "question": { "type": "string", "description": "With names: a few words, such as \"Who brings the table?\"" },
                                 },
                                 "required": ["text"],
@@ -1066,8 +1066,8 @@ pub(super) async fn change_thing(
     let open = asks && !who.is_empty() && !said;
     Ok((
         match open {
-            true => "It changes when you are done, but who does it stays open: the user picks that, or names them in the message.".into(),
-            false => "It changes when you are done.".into(),
+            true => "Changed: the sheet shows it with your reply. Who does it stays open: the user picks that, or names them in the message.".into(),
+            false => "Changed: the sheet shows it with your reply, and the user has nothing to accept.".into(),
         },
         false,
     ))
