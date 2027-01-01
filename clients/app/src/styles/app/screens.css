@@ -158,8 +158,8 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 /* Floating surfaces have no drawn edge; e-ink has no shadow to show them by. */
 :root[data-eink="on"] :is(.sg-card, .ref-picker, .doc .line-total-lines, .image-menu, .paste-offers) { border-color: #000; }
 .sg-item { display: block; width: calc(100% + 16px); padding: 6px 8px; margin: 0 -8px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-.sg-item[data-active] { background: var(--surface-2); }
-@media (hover: hover) and (pointer: fine) { .sg-item:hover { background: var(--surface-2); } }
+.sg-item[data-active] { background: var(--option-active); }
+@media (hover: hover) and (pointer: fine) { .sg-item:hover { background: var(--state-hover); } }
 /* Beside the text, room for a dot's 24px touch area. */
 @media (pointer: coarse) { :root :is([data-tile="compact"], [data-tile="medium"]) .doc { padding-inline: 24px; } }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
