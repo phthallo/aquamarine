@@ -4,7 +4,7 @@ import { useStore } from "../solid";
 import { attempt } from "../notify";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { Popover, PopoverContent } from "~/ui/popover";
-import { TAG_COLORS } from "./settings/tags";
+import { TAG_COLORS, recolorTag } from "./settings/tags";
 
 // Opened by right-clicking a tag chip anywhere in the app, below the click
 // point. `within` is the dialog the chip sits in, if any: the menu mounts
@@ -44,11 +44,7 @@ export function TagMenu(props: { store: Store; name: string; x: number; y: numbe
 
   const recolor = (color: string) => {
     const t = tag();
-    if (!t) return;
-    attempt(async () => {
-      const next = await props.store.api.updateTag(t.id, { color });
-      props.store.setTagColor(next.name, next.color);
-    });
+    if (t) void attempt(() => recolorTag(props.store, t.id, color));
   };
 
   return (
