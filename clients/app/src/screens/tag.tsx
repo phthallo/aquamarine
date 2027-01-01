@@ -7,6 +7,7 @@ import { attempt, deleteNote } from "../notify";
 import { CalendarDays, FileText, Tag } from "lucide-solid";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { RecordRow } from "~/ui/record-row";
 import { LoadState } from "./load_state";
 import { ColorSwatches } from "~/ui/color-swatches";
@@ -124,7 +125,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string; onRena
           <Button size="sm" variant="danger-quiet" class="ml-auto" onClick={() => remove(t())}>Delete tag</Button>
         </div>
       )}</Show>
-      <Show when={total() === 0 && !events.loading && !records.loading}><div class="empty">Nothing is tagged #{props.name}</div></Show>
+      <Show when={total() === 0 && !events.loading && !records.loading}><EmptyState size="line" title={`Nothing is tagged #${props.name}`} /></Show>
       <Show when={tasks().length}>
         <section class="section">
           <h2>Tasks <span class="count">{tasks().length}</span></h2>
@@ -135,7 +136,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string; onRena
         <section class="section">
           <h2>Notes <span class="count">{pages().length}</span></h2>
           <For each={pages()}>{(p) => (
-            <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)} when={fmtRelative(editedAt(p), "short")} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))} />
+            <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)} when={fmtRelative(editedAt(p))} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))} />
           )}</For>
         </section>
       </Show>

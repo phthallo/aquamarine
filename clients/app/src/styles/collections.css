@@ -14,23 +14,16 @@
 .collections-singular::first-letter { text-transform: uppercase; }
 
 .collections-find { display: flex; align-items: baseline; gap: 12px; }
-.collections-search { position: relative; flex: none; width: 240px; color: var(--ink-3); }
-.collections-search > svg { position: absolute; left: 10px; top: 50%; translate: 0 -50%; pointer-events: none; }
-.collections-search > .spin { top: calc(50% - 8px); translate: none; animation: spin 1s linear infinite; }
-.collections-search .search-box { padding: 6px 34px; font-size: var(--text-base); color: var(--ink); }
-.collections-search .search-box::-webkit-search-cancel-button { display: none; }
-.collections-search .icon-btn { position: absolute; right: 4px; top: 50%; translate: 0 -50%; color: var(--ink-3); }
-/* The button is 44px wide on touch. */
-@media (pointer: coarse) { .collections-search .search-box { padding-right: 52px; } }
+.collections-search { flex: none; width: 240px; }
+.collections-search > .spin { animation: spin 1s linear infinite; }
 .collections-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .collections-pick { max-width: 240px; font-weight: 400; }
 .collections-pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .collections-rows .page-row .title { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: baseline; }
-.collections-rows .title .name { font-weight: 500; }
-.collections-second { overflow: hidden; text-overflow: ellipsis; font-size: var(--text-base); color: var(--ink-3); }
+.collections-second { overflow: hidden; text-overflow: ellipsis; font-size: var(--text-xs); color: var(--ink-3); }
 /* As wide as a day of another year, so the middle column lines up. */
-.collections-rows .page-row .when { flex: none; min-width: 9em; text-align: right; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.collections-rows .page-row .when { flex: none; min-width: 9em; text-align: right; }
 .collections-more { height: auto; margin-top: 12px; padding: 0; }
 
 /* Too narrow for a collection's own filters beside the search field, which
@@ -42,10 +35,7 @@
 /* A phone or a narrow tile. */
 @container (max-width: 560px) {
   .collections-rows .page-row .title { display: block; }
-  .collections-second { display: block; font-size: var(--text-sm); }
+  .collections-second { display: block; }
   .collections-rows .page-row .when { min-width: 0; }
 }
-:root[data-eink="on"] .collections-search .search-box { min-height: 48px; padding-right: 56px; }
 :root[data-eink="on"] .collections-search > .spin { animation: none; }
-/* As tall as the field; eink.ts makes other icon buttons 56px with !important. */
-:root[data-eink="on"] .collections-search .icon-btn { min-width: 48px !important; min-height: 48px !important; }

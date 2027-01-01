@@ -6,7 +6,7 @@ The Notes screen shows the workspace's notes in one of two views: Gallery, a gri
 
 ## The simple case
 
-The user opens Notes. Folders at the top level come first, as one row of outlined boxes, each with a folder icon, its name and the number of items in it. Below them are the notes and canvases at the top level, newest edited first, as cards. A card shows the note's title on up to two lines, the start of its text as plain lines (no frontmatter, code blocks, heading marks, list marks or link syntax) and, at the bottom, when it was edited and its first tag. A card opens its note. A folder opens at `#/pages/<folder id>`: the header shows the folder's name, a line under it reads "Notes › Projects" with each folder above as a link, and the cards are the notes in that folder.
+The user opens Notes. Folders at the top level come first, as one row of outlined boxes, each with a folder icon, its name and the number of items in it. Below them are the notes and canvases at the top level, newest edited first, as cards. A card shows the note's title on up to two lines, the start of its text as plain lines (no frontmatter, code blocks, heading marks, list marks, link syntax or table lines) and, at the bottom, when it was edited and its first tag. A card opens its note. A folder opens at `#/pages/<folder id>`: the header shows the folder's name, a line under it reads "Notes › Projects" with each folder above as a link, and the cards are the notes in that folder.
 
 ## The interaction, event by event
 

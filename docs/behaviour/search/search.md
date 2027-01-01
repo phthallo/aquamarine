@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-The screen opens with the box focused, placeholder "Search". A route `search/<query>` opens with the query filled and searched at once. The palette hands over its query this way.
+The screen opens with the box focused, placeholder "Search". While it has words, the cross at its end ("Clear search") empties it and keeps the focus. A route `search/<query>` opens with the query filled and searched at once. The palette hands over its query this way.
 
 ### Ending at once
 

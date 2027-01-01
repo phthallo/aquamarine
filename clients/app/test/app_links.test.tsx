@@ -68,7 +68,7 @@ const PLACES: [string, (store: Store) => Promise<ParentNode> | ParentNode][] = [
     vi.spyOn(store.api, "askSettings").mockResolvedValue({ ai_enabled: true, answering: { provider: "p", model: "m" } } as never);
     vi.spyOn(store.api, "ask").mockResolvedValue({ unanswered: false, answer: TEXT, sources: [] });
     location.hash = "#/search";
-    const input = await vi.waitFor(() => document.querySelector<HTMLInputElement>(".search-box") ?? Promise.reject(new Error("no search")));
+    const input = await vi.waitFor(() => document.querySelector<HTMLInputElement>(".ask-form input") ?? Promise.reject(new Error("no search")));
     fireEvent.input(input, { target: { value: "plan" } });
     fireEvent.click(await vi.waitFor(() => input.closest(".page")!.querySelector("button[type=submit]") ?? Promise.reject(new Error("no Ask"))));
     return document;

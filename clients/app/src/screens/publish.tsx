@@ -263,7 +263,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
           <div class="publish-url">
             <a href={link()} target="_blank" rel="noopener" title={link()}>{link().replace(/^https?:\/\//, "")}</a>
             <IconButton size="sm" label="Copy link" onClick={() => copyPublicLink(props.store, props.page)}><Copy size={16} /></IconButton>
-            <a class="open" href={link()} target="_blank" rel="noopener" aria-label="Open page" title="Open page"><ExternalLink size={16} /></a>
+            <a class="icon-btn" data-size="sm" href={link()} target="_blank" rel="noopener" aria-label="Open page" title="Open page"><ExternalLink size={16} /></a>
           </div>
         )}
       </Show>
@@ -349,7 +349,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
                 <Button size="sm" variant="outline" onClick={setOrChangePassword}>Set</Button>
               </Show>
               <Show when={changingPassword()}>
-                <Button size="sm" variant="ghost" onClick={() => { setPassword(""); setChangingPassword(false); }}>Cancel</Button>
+                <Button size="sm" variant="outline" onClick={() => { setPassword(""); setChangingPassword(false); }}>Cancel</Button>
               </Show>
             </>
           }>

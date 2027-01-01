@@ -370,7 +370,7 @@ describe("AI changes in place", () => {
     expect(button(content(), "Proposed: Dentist, 00:30")).toBeTruthy();
     const bar = content().querySelector<HTMLElement>(".ai-proposal-bar")!;
     fireEvent.click(bar.querySelector(".label")!);
-    expect([...bar.querySelectorAll("li")].map((li) => li.textContent)).toEqual([expect.stringContaining("today, 23:15–23:45"), expect.stringContaining("today, 00:30–01:00")]);
+    expect([...bar.querySelectorAll("li")].map((li) => li.textContent)).toEqual([expect.stringContaining("today, 23:15 – 23:45"), expect.stringContaining("today, 00:30 – 01:00")]);
     store.stop();
   });
 
@@ -420,7 +420,7 @@ describe("AI changes in place", () => {
       fireEvent.click(button(block(), "Proposed: Toy library swap, 14:00"));
       await waitFor(() => expect(document.querySelector(".proposed-event .n")!.textContent).toBe(title));
     } else {
-      expect([...document.querySelectorAll(".ai-item .name, .ai-item .detail")].map((n) => n.textContent)).toEqual([title, "tomorrow, 14:00–15:00"]);
+      expect([...document.querySelectorAll(".ai-item .name, .ai-item .detail")].map((n) => n.textContent)).toEqual([title, "tomorrow, 14:00 – 15:00"]);
     }
 
     // The skip can come first, while the run goes on.
@@ -479,10 +479,10 @@ describe("AI changes in place", () => {
     expect(bar().querySelector(".label")!.textContent).toBe("Add 2 events 1 more from earlier");
     fireEvent.click(bar().querySelector(".label")!);
     expect([...bar().querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-      "Add event “Reading” today, 12:00–12:15, every 2 weeks on Mon, Wed, 4 times",
-      "Add event “Stand-up” today, 14:00–14:15",
+      "Add event “Reading” today, 12:00 – 12:15, every 2 weeks on Mon, Wed, 4 times",
+      "Add event “Stand-up” today, 14:00 – 14:15",
       "From earlier",
-      "Add event “Dentist” today, 10:00–10:15"
+      "Add event “Dentist” today, 10:00 – 10:15"
     ]);
 
     fireEvent.click(button(bar(), "Add 2"));

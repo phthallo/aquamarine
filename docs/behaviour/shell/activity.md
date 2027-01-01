@@ -35,7 +35,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening the route requests the newest 50 receipts. While the first page is on its way the screen shows "Loading". An empty answer shows "No changes yet", and so does one record's History ("Nothing matches “<search>”" with search text, "Nothing matches these filters" with only a chip). The search box and chips show once the list has had a row. A failed request shows the error text, or "Activity didn't load.", with "Try again".
+Opening the route requests the newest 50 receipts. While the first page is on its way the screen shows "Loading". An empty answer shows "No changes yet", and so does one record's History ("Nothing matches “<search>”" with search text, "Nothing matches these filters" with only a chip). The search box and chips show once the list has had a row. The cross at the end of the box ("Clear search"), shown while it has words, empties it. A failed request shows the error text, or "Activity didn't load.", with "Try again".
 
 Each row has, from the left, a coloured dot, the writer's name in bold, the verb as a button, the record's name, a line under them, the time, and at most one button.
 

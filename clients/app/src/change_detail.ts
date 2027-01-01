@@ -5,7 +5,7 @@ import type { AiAction, CalendarEvent, Task } from "./types";
 import { itemLabel } from "./ai_session";
 import { eventTimes, serverDay, workspaceTime } from "./event_times";
 import { FIELD_LABELS } from "./field_labels";
-import { fmtBefore, fmtDay, fmtMinutes, fmtTime, noteTitle, parseTime } from "./format";
+import { fmtBefore, fmtDay, fmtMinutes, fmtTime, fmtTimeSpan, noteTitle, parseTime } from "./format";
 import type { OwnCollection } from "./extensions/own";
 import { ownLabel, ownOf, ownPerson } from "./own_words";
 import { parseRule } from "./recurrence";
@@ -32,18 +32,17 @@ function repeats(recurrence: unknown, clock: Clock): string {
   return rule ? repeatText(rule, clock.today) : "";
 }
 
-// An event's day, time and repeat: "tomorrow, 07:00–07:30, daily". An all-day
+// An event's day, time and repeat: "tomorrow, 07:00 – 07:30, daily". An all-day
 // event's days are the ones in its own zone, `times.zone`.
 export function eventWhen(times: Times, clock: Clock): string {
   const { start, end } = times;
   if (!start) return "";
   const day = (ymd: string) => fmtDay(ymd, clock.today);
-  const timeOf = (at: Date) => fmtTime(at.toISOString(), clock.timeFormat, clock.zone);
   const out: string[] = [];
   if (times.allDay) {
     const { first, last } = allDayDays(start.toISOString(), end?.toISOString(), times.zone || clock.zone);
     out.push(first === last ? day(first) : `${day(first)} – ${day(last)}`);
-  } else out.push(day(dayOf(start, clock.zone)), end ? `${timeOf(start)}–${timeOf(end)}` : timeOf(start));
+  } else out.push(day(dayOf(start, clock.zone)), fmtTimeSpan(start.toISOString(), end?.toISOString(), clock.timeFormat, clock.zone));
   return [...out, repeats(times.recurrence, clock)].filter(Boolean).join(", ");
 }
 

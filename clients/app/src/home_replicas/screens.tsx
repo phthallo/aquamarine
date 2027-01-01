@@ -7,6 +7,7 @@ import { BottomNav } from "../screens/bottom_nav";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { RecordRow } from "../ui/record-row";
+import { SearchField } from "../ui/search-field";
 import { SuggestCard, SuggestChip } from "../ui/suggest-card";
 import { MarkDot } from "../ui/mark-dot";
 import { markHue } from "../editor/marks";
@@ -210,7 +211,7 @@ function Ask() {
     <div class="search-copy">
       <header><h1>Search</h1></header>
       <form class="ask-form">
-        <input type="search" class="search-box" aria-label="Search" value="What did Priya say about the deck?" />
+        <SearchField label="Search" value="What did Priya say about the deck?" onValue={() => {}} />
         <Button type="button" variant="outline">Ask</Button>
       </form>
       <article class="prose ask-answer" innerHTML={render("She wants the pricing slide moved to the end, and the draft by Friday.", { dates: true })} />

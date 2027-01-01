@@ -8,6 +8,7 @@ import { attempt, notice } from "../notify";
 import { hiddenRecords, takeBack, type Hidden, type Of } from "../same_person";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import { LoadState } from "./load_state";
 import { labelOf, UNSHOWN } from "./same_person";
 import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
@@ -70,7 +71,7 @@ function MergedFrom(props: { store: Store; of: Of; id: string; close: () => void
   return (
     <div ref={body} class="stack">
       <DialogTitle>Merged from <Show when={merges().length === 1 && hidden()} fallback={merges().length === 1 ? "1 record" : `${merges().length} records`}>{name(merges()[0]!.from_id)}</Show></DialogTitle>
-      <Switch fallback={<p class="muted">Loading</p>}>
+      <Switch fallback={<LoadState retry={() => {}} />}>
         <Match when={hidden()}>
           <ul class="merged-list">
             <For each={shown()}>{(merge) => (

@@ -306,13 +306,13 @@ export function PageView(props: PageViewProps) {
   return (
     <Show when={ready()} fallback={store().syncedAt
       ? <EmptyState title="This note was archived or deleted." action={<Button size="sm" onClick={() => props.nav.go("pages")}>Back to notes</Button>} />
-      : <div class="empty">Loading</div>}>
+      : <LoadState retry={() => {}} />}>
       <PageEditor {...props} />
     </Show>
   );
 }
 
-// When the note was last edited, short beside its actions, with the save
+// When the note was last edited, beside its actions, with the save
 // state written out only while a save is held back or has failed. Editing
 // and saving happen on every pause in typing, so they stay in the tooltip.
 // `by`: the other member who made that edit, in a shared workspace.
@@ -324,7 +324,7 @@ function NoteStatus(props: { edited: string | null | undefined; by?: string | nu
     <span class="note-status" title={detail() || undefined}>
       <Show when={showsState()}><span class="save-state">{props.state}</span></Show>
       <Show when={props.edited}>
-        {(at) => <><span aria-hidden="true"><Facts of={[fmtRelative(at(), "short"), props.by]} /></span><span class="sr-only">Edited {fmtRelative(at(), "long")}{by()}</span></>}
+        {(at) => <><span aria-hidden="true"><Facts of={[fmtRelative(at()), props.by]} /></span><span class="sr-only">Edited {fmtRelative(at(), "long")}{by()}</span></>}
       </Show>
     </span>
   );
