@@ -94,8 +94,9 @@ pub(super) async fn keep(
         let stored: Option<Value> =
             sqlx::query_scalar("SELECT context -> 'pictures' FROM ai_runs WHERE id = $1")
                 .bind(first)
-                .fetch_one(conn)
-                .await?;
+                .fetch_optional(conn)
+                .await?
+                .flatten();
         sent = ids(stored.as_ref());
     }
     sent.truncate(PER_MESSAGE);
