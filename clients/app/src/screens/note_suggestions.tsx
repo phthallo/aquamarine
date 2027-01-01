@@ -906,6 +906,18 @@ function proposalLabel(p: Placed, fields: Fields, src: SuggestSource) {
   return src.note(name) ? `Link to ${name}` : `Create note: ${name}`;
 }
 
+// The one of `all` that names the person of `item` in full: "Ines B" for
+// "Ines", and "Ines Bakker" for both. None when two people have the name.
+function longerName(item: AiShown, all: AiShown[]): AiShown | null {
+  const words = (x: AiShown) => (x.suggestion.fields.name ?? "").toLowerCase().match(/[\p{L}\p{N}'’-]+/gu) ?? [];
+  const starts = (a: string[], b: string[]) => a.length > 0 && a.length <= b.length && a.join(" ") !== b.join(" ") && a.every((w, i) => w === b[i] || (i > 0 && w.length === 1 && b[i].startsWith(w)));
+  if (item.suggestion.kind !== "person") return null;
+  const own = words(item);
+  const longer = all.filter((x) => x.suggestion.kind === "person" && starts(own, words(x)) && (!item.suggestion.same_as || !x.suggestion.same_as || item.suggestion.same_as.id === x.suggestion.same_as.id));
+  const full = longer.reduce<AiShown | null>((a, x) => (!a || words(x).join(" ").length > words(a).join(" ").length ? x : a), null);
+  return full && longer.every((x) => x === full || words(x).join(" ") === words(full).join(" ") || starts(words(x), words(full))) ? full : null;
+}
+
 // Whether `title` is the open note's own title or alias.
 const ownTitle = (src: SuggestSource, title: string) => src.self().some((s) => s.toLowerCase() === title.trim().toLowerCase());
 
@@ -1656,7 +1668,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // As with a day the app read itself, two readings wait for the person.
       const twoReadings = (sug.kind === "task" || sug.kind === "event") && !!weekdayReadings(maskedText(item), s.dateOrder());
       const enough = viaLink || (kind !== "task" && kind !== "event") || saysEnough(item.block);
-      if (d === "auto" && enough && !held.has(holdKey(kind, item)) && !twoReadings && !short && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !pasted.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
+      if (d === "auto" && enough && !held.has(holdKey(kind, item)) && !twoReadings && !longerName(item, answered) && !short && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !pasted.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
         applied.add(item.key);
         const block = frame.blocks.indexOf(item.block);
         const plan = autoPlan(item);
@@ -1669,6 +1681,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (known) links.set(item, known);
       const lead = (kind === "task" || kind === "event") && !viaLink ? leadOf(frame.blocks.indexOf(item.block)) : null;
       if (lead != null) batches.set(lead, [...(batches.get(lead) ?? []), item]);
+    }
+    // "Ines" beside "Ines B" is the same person, offered by the longer name.
+    for (const a of shownAi.filter((x) => x.suggestion.kind === "person")) {
+      const longer = longerName(a, shownAi);
+      if (!longer) continue;
+      shownAi = shownAi.filter((x) => x !== a);
+      for (const x of also) if (x.key === a.key) x.key = longer.key;
+      also.push({ from: a.from, to: a.to, key: longer.key, style: "ai" });
     }
     // The AI's answer about the same words decides instead.
     const aiSpans = [...aiRecords.values()].flat();
