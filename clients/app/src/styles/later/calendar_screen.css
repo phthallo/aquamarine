@@ -29,5 +29,10 @@
 /* The grid sits on the module with no box of its own: the hour lines and
    the tinted day names carry it. */
 .calendar-page .week-wrap { display: flex; flex-direction: column; flex: 1; min-height: 120px; overflow: hidden auto; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+/* The block that a key goes to stays clear of the day names and the bar of proposed events. */
+.calendar-page .week-wrap { scroll-padding-block: calc(64px * var(--text-scale)) var(--bar-space, 0px); }
+/* The ring is on the whole block, and over the dashed line of one not saved yet. */
+.week :is(button.block:focus-visible, .block.task:has(> .open:focus-visible)) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.week .block.task > .open:focus-visible { outline: none; }
 :root[data-phone="on"] .calendar-page .week-wrap { border: 0; border-radius: 0; }
 .calendar-page > header .today-btn { margin-inline: 2px; }

@@ -40,6 +40,7 @@ import { grow, RecordForm } from "./record_form";
 import { focusOnOpen, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
+import { calendarKeys } from "./calendar_keys";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan, sharedReason } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
@@ -579,6 +580,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const moreOf = (ymd: string) => fitted().get(ymd)?.more ?? [];
   const moreAt = (ymd: string, start: number) => moreOf(ymd).find((m) => m.start.getTime() === start);
   const firstHour = () => shownHours()[0] ?? 8;
+  // Another page of hours on e-ink can cut off the block that Tab reaches.
+  let rove: (() => void) | undefined;
+  createEffect(on(shownHours, () => queueMicrotask(() => rove?.()), { defer: true }));
   const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day) || proposedOn(day.date).some((p) => p.event.all_day)));
 
   const nowOffset = (ymd: string) => (ymd === dayIn(now(), zone()) ? offsetOf(now(), shownHours(), hourHeight(), zone()) : null);
@@ -1063,6 +1067,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
         <Show when={error()}><LoadState error={error()} retry={reload} /></Show>
         <div class="week-wrap" ref={setWeek} style={fit() ? { "--hours-over": `${hoursOver()}px` } : undefined}>
           <div
+            ref={(el) => { rove = calendarKeys(el); }}
             class="week"
             classList={{ fit: fit() }}
             style={{

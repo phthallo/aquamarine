@@ -344,10 +344,25 @@ function MonthCalendar(props: WidgetProps) {
     const rest = list.length - names.length;
     return [fmtFullDate(new Date(`${ymd}T00:00`)), ...names, rest && (names.length ? `${rest} more` : rest === 1 ? "1 item" : `${rest} items`)].filter(Boolean).join(", ");
   };
+  // The days are one Tab stop: the one last focused, else today, else the first.
+  const [focused, setFocused] = createSignal("");
+  const drawn = createMemo(() => (oneWeek() ? week() : cells().filter((d) => d !== null)));
+  const stop = () => [focused(), today()].find((d) => drawn().includes(d)) ?? drawn()[0];
+  const dayKey = (e: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const row = layout().shape === "strip" ? 1 : 7;
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -row, ArrowDown: row }[e.key];
+    const ymd = (e.target as Element).closest<HTMLElement>("[data-ref]")?.dataset.ref?.slice(4);
+    if (!by || !ymd) return;
+    e.preventDefault();
+    e.currentTarget.querySelector<HTMLElement>(`[data-ref="day:${addDays(ymd, by)}"]`)?.focus();
+  };
   const dayButton = (ymd: string, label?: () => string | false) => (
     <button
       class={[ymd === today() ? "today" : "", items().has(ymd) ? "busy" : ""].join(" ").trim()}
       aria-label={dayLabel(ymd)}
+      tabIndex={stop() === ymd ? 0 : -1}
+      onFocus={() => setFocused(ymd)}
       onClick={() => openDay(ymd)}
       {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd)}
       data-ref={`day:${ymd}`}
@@ -381,12 +396,12 @@ function MonthCalendar(props: WidgetProps) {
         classList={{ "cal-small": layout().small || layout().number < 20, "cal-dots": layout().dots, "cal-full": layout().lines > 0 }}
         style={{ "--cal-row": `${layout().row}px`, "--cal-number": `${layout().number}px`, "--cal-gap": `${layout().gap}px`, "--cal-line": `${line()}px` }}>
         <Show when={oneWeek()} fallback={
-          <div class="cal-grid">
+          <div class="cal-grid" onKeyDown={dayKey}>
             <Show when={layout().weekdays}><For each={names()}>{(n) => <span class="dow">{n}</span>}</For></Show>
             <For each={cells()}>{(ymd) => <Show when={ymd} fallback={<span />}>{(day) => dayButton(day())}</Show>}</For>
           </div>
         }>
-          <div class={layout().shape === "strip" ? "cal-strip" : "cal-grid"}>
+          <div class={layout().shape === "strip" ? "cal-strip" : "cal-grid"} onKeyDown={dayKey}>
             <For each={week()}>{(ymd, i) => dayButton(ymd, () => layout().weekdays && names()[i()])}</For>
           </div>
         </Show>
