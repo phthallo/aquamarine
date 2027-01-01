@@ -7,7 +7,7 @@ import type { Task } from "../types";
 import { addDays } from "../calendar";
 import { finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { fmtMonth, fmtWeekday } from "../format";
+import { fmtDayMonth, fmtWeekday } from "../format";
 import { todayOf } from "../needs";
 import { DraftNotice } from "./tasks";
 import { byDue } from "./task_row";
@@ -118,7 +118,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: 
     const [y, m, d] = ymd.split("-").map(Number);
     const date = new Date(y, m - 1, d);
     const sameMonth = ymd.slice(0, 7) === today().slice(0, 7);
-    return { weekday: fmtWeekday(date), day: `${d}${sameMonth ? "" : ` ${fmtMonth(date)}`}` };
+    return { weekday: fmtWeekday(date), day: sameMonth ? `${d}` : fmtDayMonth(date) };
   };
   const label = (ymd: string | null) => {
     if (!ymd) return "";
