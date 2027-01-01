@@ -45,6 +45,10 @@ pub enum Cause {
     Access,
     /// The member is signed out of the service whose tool was called.
     SignIn,
+    /// That service is not connected, or it or the tool is turned off.
+    Service,
+    /// A tool step can't run as it was saved.
+    Step,
     /// What started the run is gone.
     Gone,
 }

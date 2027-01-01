@@ -1075,6 +1075,7 @@ function WorkflowStatus(props: { store: Store; nav: Nav; workflow: PausedWorkflo
   const [busy, setBusy] = createSignal(false);
   const [why, setWhy] = createSignal(false);
   const errorId = createUniqueId();
+  const fix = () => fixOf(props.workflow, props.workflow.id);
   const whose = () => props.agent || props.workflow.workflow_name;
   const resume = async () => {
     setBusy(true);
@@ -1103,8 +1104,8 @@ function WorkflowStatus(props: { store: Store; nav: Nav; workflow: PausedWorkflo
     </Show>
     <Show when={why() && props.workflow.error}>{(error) => (
       <span class="needs-status-error" id={errorId}>
-        {fixOf(props.workflow) || props.capped ? withoutPage(causeOf(error())) : causeOf(error())}
-        <Show when={fixOf(props.workflow)}>{(page) => <>{" "}<Button variant="link" size="sm" tone="quiet" onClick={() => props.nav.go(page().href.slice(2))}>{page().label}</Button></>}</Show>
+        {fix() || props.capped ? withoutPage(causeOf(error())) : causeOf(error())}
+        <Show when={fix()}>{(page) => <>{" "}<Button variant="link" size="sm" tone="quiet" onClick={() => props.nav.go(page().href.slice(2))}>{page().label}</Button></>}</Show>
       </span>
     )}</Show>
   </>;
