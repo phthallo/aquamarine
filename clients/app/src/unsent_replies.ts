@@ -268,7 +268,8 @@ async function restore(store: Store, key: string, free: () => boolean) {
     for (const { to, words, error, sent, back } of kept.items) {
       const typed = chat.replies.find((d) => isTo(d.to, to));
       const draft = typed ?? draftOf(store, to, { words, error, back });
-      if (to.part === SHEET && words) changeBox(store, (typed) => joined(words, typed));
+      if (to.part === SHEET && words) changeBox(store, (typed) => (without(typed, words) == null ? joined(words, typed) : typed));
+      if (!to.part && words) void toBoxIfGone(store, draft, generation).catch(() => {});
       // The person opened it before this was read.
       if (typed && words) {
         typed.back.push(...back);
@@ -294,6 +295,17 @@ async function restore(store: Store, key: string, free: () => boolean) {
   } catch {
     if (!store.stale(generation)) chat.restoringReplies = null;
   }
+}
+
+// Nothing can read a reply to a conversation that was deleted, so its words go
+// to the box itself.
+async function toBoxIfGone(store: Store, draft: ReplyDraft, generation: number) {
+  const gone = await store.api.aiConversation(draft.to.conversation_id).then(() => false, (e) => e instanceof ApiError && e.status === 404);
+  const words = untrack(draft.words[0]);
+  if (!gone || store.stale(generation) || !words.trim() || !store.trayDrafts.has(store.keptKey("draft") ?? "")) return;
+  changeBox(store, (typed) => joined(words, typed));
+  await store.keepDrafts();
+  if (!store.stale(generation) && untrack(draft.words[0]) === words) dropReply(store, draft.to.id);
 }
 
 // What became of words whose send this device didn't see the end of. They come

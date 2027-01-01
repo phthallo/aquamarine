@@ -39,7 +39,7 @@ The list has no "Done today" section. When the workspace has no task at all, Lis
 
 ### Ending at once
 
-Pressing Enter with a blank write box does nothing. Escape inside the tray or "Close" closes it, and text typed and not sent is lost, with no confirmation.
+Pressing Enter with a blank write box does nothing. Escape inside the tray or "Close" closes it, and text typed and not sent is there when it opens again ([composer](../shell/composer.md#unsent)).
 
 ### Becoming extended
 

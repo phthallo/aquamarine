@@ -8,10 +8,12 @@ import { useStore } from "./solid";
 import type { Store } from "./store";
 
 export interface LinkPiece { id: string; url: string }
+// What one send took out of the box.
+export interface SentPart { text: string; picked: ReadingId | null; length: number | null; links: LinkPiece[]; pieces: Piece[] }
 
 // A day's write box, whichever tray draws it: the words not sent yet and what
-// the box shows with them. In memory only; Store.trayDrafts holds one for each
-// day, person and workspace until sign-out.
+// the box shows with them. Store.trayDrafts holds one for each day, person and
+// workspace until sign-out, and kept_drafts.ts keeps it over a reload.
 export interface TrayDraft {
   text: Signal<string>;
   // The photos and files sent with the words.
@@ -30,6 +32,10 @@ export interface TrayDraft {
   trays: symbol[];
   answerIn: Signal<symbol | null>;
   landed: Signal<{ tray: symbol; made: Landed } | null>;
+  // What is on its way from the box and isn't kept anywhere else yet.
+  out: Signal<SentPart[]>;
+  // On this device: the ids of the files, and whether the rest is as it is now.
+  kept: { files: Set<string>; words: boolean };
 }
 
 export const newTrayDraft = (): TrayDraft => ({
@@ -42,7 +48,9 @@ export const newTrayDraft = (): TrayDraft => ({
   answers: new Map(),
   trays: [],
   answerIn: createSignal<symbol | null>(null),
-  landed: createSignal<{ tray: symbol; made: Landed } | null>(null)
+  landed: createSignal<{ tray: symbol; made: Landed } | null>(null),
+  out: createSignal<SentPart[]>([]),
+  kept: { files: new Set(), words: false }
 });
 
 // The draft for today of the open person and workspace.
@@ -72,6 +80,8 @@ export function keptDraft(store: Store, keyOf: () => string | null): Accessor<Tr
     const draft = own;
     own = newTrayDraft();
     store.trayDrafts.set(key, draft);
+    // Without it the draft is in memory only.
+    void import("./kept_drafts").then((m) => m.keepDraft(store, key, draft)).catch(() => {});
     return draft;
   });
 }

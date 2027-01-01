@@ -13,6 +13,8 @@ export type KeptDetails = {
 } & ({ name: string; type: string } | { ciphertext: string; key_version: number });
 
 const files = database("aquamarine_uploads", "files");
+// What waits in the write boxes (kept_drafts.ts).
+export const drafts = database("aquamarine_drafts", "drafts");
 
 // The bytes have a key of their own, so that listing the files, or moving one
 // to another note, doesn't read them.
@@ -81,7 +83,7 @@ export async function keptWhere(matches: (server: string, account: string, user:
 
 export async function dropFiles(matches: (server: string, account: string, user: string, id: string) => boolean) {
   if (typeof indexedDB === "undefined") return;
-  await files.transaction("readwrite", async (store, tx) => {
+  await Promise.all([files, drafts].map((db) => db.transaction("readwrite", async (store, tx) => {
     const done = committed(tx);
     done.catch(() => {});
     for (const key of (await request(store.getAllKeys())).map(String)) {
@@ -89,7 +91,24 @@ export async function dropFiles(matches: (server: string, account: string, user:
       if (matches(server, account, user, id)) store.delete(key);
     }
     await done;
+  })));
+}
+
+// The drafts kept in the places that `matches`: the ids of their files, the
+// keys of those with words, and the workspace of each of both.
+export async function keptDrafts(matches: (server: string, account: string, user: string, id: string) => boolean) {
+  const kept = { files: [] as string[], words: [] as string[], accounts: [] as string[] };
+  if (typeof indexedDB !== "undefined") await drafts.transaction("readonly", async (store) => {
+    for (const key of (await request(store.getAllKeys())).map(String)) {
+      const [server, account, user, box, id] = key.split("|");
+      if (!matches(server, account, user, id)) continue;
+      const isFile = box === "bytes";
+      if (!isFile && !(await request(store.get(key))).words) continue;
+      kept[isFile ? "files" : "words"].push(isFile ? id : key);
+      kept.accounts.push(account);
+    }
   });
+  return kept;
 }
 
 export const uploadLock = (id: string) => `aquamarine:upload:${id}`;

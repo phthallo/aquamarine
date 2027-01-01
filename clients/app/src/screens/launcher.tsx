@@ -155,7 +155,8 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
   const [following, setFollowing] = createSignal<string | null>(null);
   const draft = keptDraft(props.store, () => {
     const person = props.store.personId();
-    return person && `${person} ${following() ?? props.store.accountId ?? ""}`;
+    const account = following() ?? props.store.accountId;
+    return person && account ? `${props.store.server}|${account}|${person}|draft launcher` : null;
   });
   const followWorkspace = () => {
     const current = props.store.read("account");
