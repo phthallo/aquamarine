@@ -2,6 +2,7 @@ import { createResource, createSignal, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { Runner } from "../../types";
 import { Button } from "~/ui/button";
+import { FormActions } from "~/ui/form-actions";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "~/ui/dialog";
 import { attempt, deleteNote, notice, undoWindow } from "../../notify";
 import { fmtRelative } from "../../format";
@@ -133,10 +134,7 @@ export function Runners(props: { store: Store }) {
           <Show when={token()} fallback={
             <form class="stack tight" onSubmit={add}>
               <input type="text" value={name()} placeholder="Home server" aria-label="Runner name" maxLength={NAME_LIMIT} onInput={(e) => setName(e.currentTarget.value)} />
-              <div class="form-actions">
-                <Button size="sm" type="submit" disabled={!name().trim()}>Create</Button>
-                <Button size="sm" variant="outline" type="button" onClick={close}>Cancel</Button>
-              </div>
+              <FormActions size="sm" submit="Create" disabled={!name().trim()} onCancel={close} />
             </form>
           }>
             <DialogDescription>The runner can read your encrypted notes, so it is as private as the machine it runs on.</DialogDescription>

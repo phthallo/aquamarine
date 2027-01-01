@@ -1,6 +1,7 @@
 import { createEffect, createSignal, createUniqueId, onMount, For, Show, type JSX } from "solid-js";
 import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { FormActions as Actions } from "~/ui/form-actions";
 import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
@@ -61,14 +62,13 @@ export function Field(props: { label: string; children: JSX.Element }) {
 export const UNSAVED = "Unsaved edits";
 export const UnsavedStatus = (props: { unsaved: boolean }) => <span class="hint" role="status">{props.unsaved ? UNSAVED : ""}</span>;
 
-export function FormActions(props: { submit: string; unsaved?: boolean | undefined; onCancel: () => void }) {
-  return (
-    <div class="form-actions">
-      <Button size="sm" type="submit">{props.submit}</Button>
-      <Button size="sm" variant="outline" type="button" onClick={() => props.onCancel()}>Cancel</Button>
-      <Show when={props.unsaved !== undefined}><UnsavedStatus unsaved={!!props.unsaved} /></Show>
-    </div>
-  );
+// The buttons of a form in Settings: smaller, with its unsaved edits named
+// before them, and a third action at the left end.
+export function FormActions(props: { submit: string; unsaved?: boolean | undefined; onCancel: () => void; start?: JSX.Element }) {
+  return <Actions size="sm" submit={props.submit} onCancel={props.onCancel} start={<>
+    {props.start}
+    <Show when={props.unsaved !== undefined}><UnsavedStatus unsaved={!!props.unsaved} /></Show>
+  </>} />;
 }
 
 // A token, secret or command with a button that copies it. `copy` names the

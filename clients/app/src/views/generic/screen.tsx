@@ -302,7 +302,7 @@ export function renameView(store: Store, view: SavedView) {
             <Field id="gview-rename" label="Name">
               <input type="text" id="gview-rename" maxlength={NAME_MAX} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
             </Field>
-            <div class="form-actions"><Button type="submit" class="end" disabled={!name().trim()}>Save</Button></div>
+            <div class="form-actions"><Button type="submit" disabled={!name().trim()}>Save</Button></div>
           </form>
         </DialogContent>
       </Dialog>
@@ -346,7 +346,7 @@ export function feedDialog(store: Store, view: SavedView) {
           <DialogTitle>Calendar feed</DialogTitle>
           <Show when={made() || (!feeds.loading && !feeds.error)} fallback={<LoadState error={feeds.error?.message} retry={() => void refetch()} />}>
             <Show when={feed()} fallback={
-              <div class="form-actions"><Button class="end" disabled={busy() || store.offline} onClick={make}>Make feed link</Button></div>
+              <div class="form-actions"><Button disabled={busy() || store.offline} onClick={make}>Make feed link</Button></div>
             }>
               {(f) => (
                 <div class="stack tight">
@@ -357,8 +357,8 @@ export function feedDialog(store: Store, view: SavedView) {
                   </Show>
                   <p class="muted gview-feed-status">{f().fetched_at ? `Last read ${fmtRelative(f().fetched_at!)}` : "Not read yet"}</p>
                   <div class="form-actions">
-                    <Button variant="danger-quiet" onClick={stop}>Stop feed</Button>
-                    <Show when={f().url}><Button class="end" onClick={() => copy(f().url!)}>Copy link</Button></Show>
+                    <Button class="mr-auto" variant="danger-quiet" onClick={stop}>Stop feed</Button>
+                    <Show when={f().url}><Button onClick={() => copy(f().url!)}>Copy link</Button></Show>
                   </div>
                 </div>
               )}
@@ -417,7 +417,7 @@ export async function newViewDialog(store: Store, preset?: ViewPatch, { sources,
             <Field id="gview-new-name" label="Name">
               <input type="text" id="gview-new-name" maxlength={NAME_MAX} placeholder={fallbackName()} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
             </Field>
-            <div class="form-actions"><Button type="submit" class="end">Save</Button></div>
+            <div class="form-actions"><Button type="submit">Save</Button></div>
           </form>
         </DialogContent>
       </Dialog>

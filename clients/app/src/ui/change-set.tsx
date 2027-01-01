@@ -167,9 +167,11 @@ export function ChangeSet(props: ChangeSetProps) {
   const notice = () => <Show when={(listed().length < props.actions.length) && (passed() ? TIME_PASSED : leftOut())}>{(text) => <p class="wait-reason passed">{text()}</p>}</Show>
   const accept = (e: MouseEvent) => {
     const set = e.currentTarget instanceof Element ? e.currentTarget.closest(".uc-set") : null
-    return pressAccept(e, () => props.decide(ticked(), "apply"), () => set?.querySelector<HTMLElement>(":is(.uc-head, .uc-foot) button") ?? set?.querySelector<HTMLElement>(".ai-decide button") ?? null)
+    return pressAccept(e, () => props.decide(ticked(), "apply"), () => set?.querySelector<HTMLElement>(`:is(.uc-head, .uc-foot) button${props.inDialog ? ":not(:has(~ .accept))" : ""}`) ?? set?.querySelector<HTMLElement>(".ai-decide button") ?? null)
   }
   const asks = () => !!props.verbs?.dismissFirst
+  // A dialog ends with its main button, as a form does.
+  const dismissFirst = () => asks() || !!props.inDialog
   const main = () => (!asks() && (props.inDialog || props.primary) ? "default" : "outline")
   const dismiss = () => <Button variant={(passed() && !props.fold) || asks() ? main() : "ghost"} size="sm" onClick={() => props.decide(proposed(), "reject")}>{dismissLabel()}</Button>
   // One change alone has them on its row.
@@ -187,9 +189,9 @@ export function ChangeSet(props: ChangeSetProps) {
       </Show>
       <Show when={!props.busy && decides()}>
         <span class="uc-decide">
-          <Show when={asks()}>{dismiss()}</Show>
+          <Show when={dismissFirst()}>{dismiss()}</Show>
           <Button variant={passed() ? "ghost" : main()} size="sm" class="accept" disabled={!ticked().length} onClick={accept}>{acceptLabel()}</Button>
-          <Show when={!asks()}>{dismiss()}</Show>
+          <Show when={!dismissFirst()}>{dismiss()}</Show>
         </span>
       </Show>
     </>

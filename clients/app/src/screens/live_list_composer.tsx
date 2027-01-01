@@ -76,8 +76,8 @@ function ListComposer(props: ComposerHooks & { host: ListHost }) {
         {/* What Insert gives. Its rows open and tick once they are in the note. */}
         <div inert><ListRows host={props.host} kind={p.source.kind} source={from()} lines={lines()} /></div>
         <div class="live-actions">
-          <Button size="sm" onClick={() => submit()} disabled={!!stopped() || !ready()} title={stopped()}>Insert</Button>
           <Button size="sm" variant="outline" onClick={props.cancel}>Cancel</Button>
+          <Button size="sm" onClick={() => submit()} disabled={!!stopped() || !ready()} title={stopped()}>Insert</Button>
         </div>
       </>
     );

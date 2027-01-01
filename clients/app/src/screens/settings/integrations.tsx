@@ -369,16 +369,15 @@ function OwnApp(props: { store: Store; service: AiService; manifest: string; con
       </div>
       <Show when={props.onCancel} fallback={
         <div class="form-actions">
-          <Button size="sm" type="submit" disabled={!store().aiEnabled} title={store().aiEnabled ? undefined : NEEDS_AI}>Connect</Button>
           <Show when={!store().aiEnabled}><span class="hint">{NEEDS_AI}</span></Show>
+          <Button size="sm" type="submit" disabled={!store().aiEnabled} title={store().aiEnabled ? undefined : NEEDS_AI}>Connect</Button>
         </div>
       }>{(cancel) => (
-        <div class="app-actions">
-          <FormActions submit="Connect" onCancel={cancel()} />
+        <FormActions submit="Connect" onCancel={cancel()} start={
           <Show when={server()?.oauth_client_id && !props.service.needs_app}>
             <Button size="sm" variant="ghost" onClick={remove}>Remove app</Button>
           </Show>
-        </div>
+        } />
       )}</Show>
     </form>
   );

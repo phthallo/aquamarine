@@ -1555,12 +1555,8 @@ export function Workflows(props: {
           </Show>
           <Show when={reviewing()} fallback={<FormActions submit={locked() ? "Saving…" : editing() ? "Save" : "Create"} unsaved={unsaved()} onCancel={() => leave(reset)} />}>
             <Show when={!turnsOn()}><div class="hint">Paused while Use AI is off.</div></Show>
-            <div class="form-actions">
-              <Button size="sm" type="submit">{locked() ? "Saving…" : turnsOn() ? "Save and turn on" : "Save"}</Button>
-              <Button size="sm" variant="outline" type="button" onClick={() => leave(reset)}>Cancel</Button>
-              <Button size="sm" variant="danger-quiet" type="button" onClick={() => remove(editing()!)}>Discard</Button>
-              <UnsavedStatus unsaved={unsaved()} />
-            </div>
+            <FormActions submit={locked() ? "Saving…" : turnsOn() ? "Save and turn on" : "Save"} unsaved={unsaved()} onCancel={() => leave(reset)}
+              start={<Button size="sm" variant="danger-quiet" type="button" onClick={() => remove(editing()!)}>Discard</Button>} />
           </Show>
         </form>
         {/* Made again for each workflow opened: `runsView` reads which one once. */}

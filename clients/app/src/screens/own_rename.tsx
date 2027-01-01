@@ -80,7 +80,7 @@ export function renameCollection(store: Store, id: string) {
               </div>
             </div>
             <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-            <div class="form-actions"><Button type="submit" class="end" disabled={!next().name.trim() || !next().singular.trim()}>Save</Button></div>
+            <div class="form-actions"><Button type="submit" disabled={!next().name.trim() || !next().singular.trim()}>Save</Button></div>
           </form>
         </DialogContent>
       </Dialog>

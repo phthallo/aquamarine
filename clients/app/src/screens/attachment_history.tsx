@@ -5,6 +5,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { FormActions } from "~/ui/form-actions";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { EmptyState } from "~/ui/empty-state";
@@ -91,10 +92,7 @@ function AttachmentHistory(props: { store: Store; id: string; close: () => void 
                 </ul>
                 <Compare file={file()!} current={current()} earlier={earlier()} error={earlier.error ?? current.error} />
               </div>
-              <div class="form-actions">
-                <Button disabled={!earlier()} onClick={restore}>Restore this version</Button>
-                <Button variant="outline" onClick={() => props.close()}>Close</Button>
-              </div>
+              <FormActions submit="Restore this version" disabled={!earlier()} onSubmit={restore} cancel="Close" onCancel={() => props.close()} />
             </Show>
           )}</Show>
         </Show>

@@ -131,7 +131,6 @@
    for making an app. */
 .settings .integration-name { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .settings .integrations-missing { margin-top: 12px; }
-.settings .app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .settings .pager { display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
 .settings .pager-range { margin-right: 6px; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .run-row + .run-row { border-top: 1px solid var(--line); }
