@@ -102,7 +102,8 @@ crates=(crates/aquamarine-*)
 crate_names=$(printf '%s\n' "${crates[@]#crates/aquamarine-}" | paste -sd'|' -)
 bump Cargo.lock "${#crates[@]}" "$lock_entries" -v names="^name = \"aquamarine-($crate_names)\"\$"
 bump clients/app/src-tauri/Cargo.toml 1 "$toml_section" -v section='[package]'
-bump clients/app/src-tauri/Cargo.lock 1 "$lock_entries" -v names='^name = "aquamarine"$'
+# The app and aquamarine-core, which it uses.
+bump clients/app/src-tauri/Cargo.lock 2 "$lock_entries" -v names='^name = "aquamarine(-core)?"$'
 bump clients/app/package.json 1 "$json_top_level"
 bump clients/app/src-tauri/tauri.conf.json 1 "$json_top_level"
 bump clients/extension/manifest.json 1 "$json_top_level"

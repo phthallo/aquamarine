@@ -1,7 +1,6 @@
 // The strings an identity key signs and the associated data its wrapped
-// values bind. Must match clients/app/src/account_keys.ts,
-// clients/app/src/collection_crypto.ts and
-// clients/app/src-tauri/src/keys/messages.rs byte for byte.
+// values bind. Must match clients/app/src/account_keys.ts and
+// clients/app/src/collection_crypto.ts byte for byte.
 use crate::IdentityKey;
 
 pub fn identity_key(key: &IdentityKey) -> String {

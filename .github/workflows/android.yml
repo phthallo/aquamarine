@@ -3,10 +3,10 @@ name: Android
 # Not in ci.yml: Image's deploy job waits for every job there.
 on:
   pull_request:
-    paths: [ 'clients/app/src-tauri/**', 'script/android-test', 'rust-toolchain.toml', '.github/actions/rust/**', '.github/workflows/android.yml' ]
+    paths: [ 'clients/app/src-tauri/**', 'crates/aquamarine-core/**', 'script/android-test', 'rust-toolchain.toml', '.github/actions/rust/**', '.github/workflows/android.yml' ]
   push:
     branches: [ main ]
-    paths: [ 'clients/app/src-tauri/**', 'script/android-test', 'rust-toolchain.toml', '.github/actions/rust/**', '.github/workflows/android.yml' ]
+    paths: [ 'clients/app/src-tauri/**', 'crates/aquamarine-core/**', 'script/android-test', 'rust-toolchain.toml', '.github/actions/rust/**', '.github/workflows/android.yml' ]
 
 env:
   CARGO_TERM_COLOR: always
