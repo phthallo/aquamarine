@@ -80,8 +80,11 @@
 .sim-picture path[data-colour="violet"] { --colour: var(--curve-2); }
 .sim-picture path[data-colour="green"] { --colour: var(--curve-3); }
 .sim-picture path[data-colour="grey"] { --colour: var(--line-strong); }
-.sim-picture span { position: absolute; translate: -50% -50%; padding: 1px 3px; border-radius: var(--radius-sm); background: var(--bg); white-space: nowrap; font-size: var(--text-xs); line-height: 1.2; }
-.sim-picture span[data-grey] { color: var(--ink-2); }
+/* A label is centred in a box from the nearer side to as far past its point,
+   so near the edge it moves inwards instead of being cut. */
+.sim-label { position: absolute; translate: 0 -50%; width: max-content; max-width: 100%; text-align: center; font-size: var(--text-xs); line-height: 1.2; }
+.sim-label span { display: inline-block; padding: 1px 3px; border-radius: var(--radius-sm); background: var(--bg); vertical-align: top; }
+.sim-label[data-grey] { color: var(--ink-2); }
 /* What is dragged, over the shape itself, as large as a finger needs. */
 .sim-grip { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: grab; touch-action: none; }
 .sim-grip:active { cursor: grabbing; }
