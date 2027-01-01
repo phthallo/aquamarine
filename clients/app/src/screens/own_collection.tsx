@@ -3,7 +3,6 @@
 // record or the form of a new one (own_record.tsx), and its fields
 // (own_fields.tsx).
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show } from "solid-js";
-import { Search, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -16,8 +15,8 @@ import { replaceHash } from "../history_nav";
 import { searchKey } from "../keys";
 import { nextTask } from "../next_task";
 import { EmptyState } from "~/ui/empty-state";
-import { IconButton } from "~/ui/icon-button";
 import { atMost, useTileSize } from "~/ui/responsive";
+import { SearchField } from "~/ui/search-field";
 import { ownListView } from "../views/generic/own_view";
 import { ViewBody } from "../views/generic/screen";
 import type { ViewPatch } from "../views/generic/saved";
@@ -135,7 +134,6 @@ function List(props: Props & { own: OwnCollection; patch: ViewPatch; setPatch: (
   const listed = createMemo(() => (store(), listedViews(props.store).find((v) => v.extensionId === props.id)));
   const [slot, setSlot] = createSignal<RowSlot>();
   const [panel, setPanel] = createSignal<HTMLElement>();
-  let field!: HTMLInputElement;
   const size = useTileSize(panel);
   const view = createMemo(() => ownListView(props.store, props.own, atMost(size(), "medium")), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   return (
@@ -147,14 +145,8 @@ function List(props: Props & { own: OwnCollection; patch: ViewPatch; setPatch: (
       <div ref={setPanel} {...collectionPanel(tabsId, props.saved ?? undefined)}>
         <Show when={props.saved} fallback={
           <>
-            <div class="collections-search">
-              <Search size={16} aria-hidden="true" />
-              <input ref={(el) => { field = el; props.field(el); }} type="search" class="search-box" enterkeyhint="search" placeholder="Search" aria-label={`Search ${props.own.name}`} autocomplete="off" maxlength="200"
-                value={props.words} onInput={(e) => props.setWords(e.currentTarget.value)} />
-              <Show when={props.words}>
-                <IconButton label="Clear search" size="sm" onClick={() => { props.setWords(""); field.focus(); }}><X size={16} aria-hidden="true" /></IconButton>
-              </Show>
-            </div>
+            <SearchField class="collections-search" label={`Search ${props.own.name}`} placeholder="Search" autocomplete="off" maxlength="200"
+              value={props.words} onValue={props.setWords} ref={props.field} />
             <ViewBody store={props.store} nav={props.nav} view={view()} controls={slot} words={props.words} local={{ patch: () => props.patch, set: props.setPatch }} />
           </>
         }>{(id) => <OpenView store={props.store} nav={props.nav} id={id()} slot={slot()} />}</Show>

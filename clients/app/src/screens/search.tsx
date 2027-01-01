@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, D
 import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
 import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
+import { SearchField } from "~/ui/search-field";
 import { NothingMatches } from "~/ui/empty-state";
 import { Snippet, snippetOf } from "~/ui/snippet";
 import { TaskRow } from "./task_row";
@@ -269,17 +270,14 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         <h1>Search</h1>
       </header>
       <form class="ask-form" onSubmit={(e) => { e.preventDefault(); if (canAsk() && !asking()) ask(query().trim()); }}>
-        <input
-          type="search"
-          class="search-box"
-          enterkeyhint="search"
+        <SearchField
+          label="Search"
           placeholder="Search"
-          aria-label="Search"
           autocomplete="off"
           maxlength="1000"
           dir="auto"
           value={query()}
-          onInput={(e) => setQuery(e.currentTarget.value)}
+          onValue={setQuery}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); enter(e.repeat); } }}
           ref={(el) => { box = el; queueMicrotask(() => el.focus()); }}
         />
@@ -365,7 +363,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         <section class="section">
           <h2>Recent</h2>
           <For each={recent()}>{(row) => (row.kind === "page"
-            ? <RecordRow href={`#/page/${row.page.id}`} icon={FileText} glyph={row.page.icon || undefined} title={noteTitle(row.page)} when={fmtRelative(editedAt(row.page), "short")} {...draggable({ type: "page", page_id: row.page.id }, noteTitle(row.page))} />
+            ? <RecordRow href={`#/page/${row.page.id}`} icon={FileText} glyph={row.page.icon || undefined} title={noteTitle(row.page)} when={fmtRelative(editedAt(row.page))} {...draggable({ type: "page", page_id: row.page.id }, noteTitle(row.page))} />
             : <RecordRow onClick={() => props.nav.task(row.task.id)} icon={taskGlyph(row.task)} title={row.task.title} />
           )}</For>
         </section>
@@ -404,7 +402,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
               <section class="section">
                 <h2>Notes <span class="count">{r().pages.length}</span></h2>
                 <For each={r().pages}>{(p) => (
-                  <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} when={fmtRelative(editedAt(p), "short")} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))}
+                  <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} when={fmtRelative(editedAt(p))} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))}
                     title={<Show when={snippetOf(p, r().query)} fallback={noteTitle(p)}>{(line) => <><span class="name">{noteTitle(p)}</span><Snippet text={line()} query={r().query} /></>}</Show>} />
                 )}</For>
               </section>

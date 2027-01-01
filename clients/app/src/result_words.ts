@@ -15,7 +15,7 @@ export function taskWhen(store: Store, task: Pick<Task, "scheduled_at" | "due_on
   return due ? `Due ${fmtDay(due, todayOf(store))}` : "";
 }
 
-// "Today, 1:00 pm–2:00 pm, weekly".
+// "Today, 1:00 pm – 2:00 pm, weekly".
 export function eventTimesOf(store: Store, e: Pick<CalendarEvent, "starts_at" | "ends_at" | "all_day" | "timezone" | "recurrence">) {
   return capital(eventWhen({ start: parseTime(e.starts_at), end: parseTime(e.ends_at), allDay: !!e.all_day, zone: e.timezone ?? undefined, recurrence: e.recurrence },
     { today: todayOf(store) || dayOf(new Date(), store.timezone), timeFormat: store.timeFormat, zone: store.timezone }));

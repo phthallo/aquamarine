@@ -22,4 +22,3 @@
 .own-fields .own-removed > div { min-width: 0; overflow-wrap: anywhere; }
 .own-fields .own-removed .hint { display: block; }
 .own-icons button { display: grid; place-items: center; color: inherit; }
-.own-icons button[aria-pressed="true"] { background: var(--option-active); }

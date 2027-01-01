@@ -576,8 +576,8 @@ export default function NoteMarks(props: {
                 <Show when={steps().length > 1}>
                   <span class="mark-pop-nav">
                     <span class="mark-pop-count">{open()! + 1} of {steps().length}</span>
-                    <IconButton size="sm" label="Previous change" title={`Previous change (K)`} onClick={() => step(-1)}><ChevronLeft size={12} /></IconButton>
-                    <IconButton size="sm" label="Next change" title={`Next change (J)`} onClick={() => step(1)}><ChevronRight size={12} /></IconButton>
+                    <IconButton size="sm" label="Previous change" title={`Previous change (K)`} onClick={() => step(-1)}><ChevronLeft size={16} /></IconButton>
+                    <IconButton size="sm" label="Next change" title={`Next change (J)`} onClick={() => step(1)}><ChevronRight size={16} /></IconButton>
                   </span>
                 </Show>
               </div></Show>

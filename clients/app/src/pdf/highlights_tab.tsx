@@ -1,11 +1,10 @@
 // The tab "Highlights" of Saved (extensions/view.tsx): the workspace's
 // highlights by file, also of files that aren't in Saved.
 import { createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { Search, X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
-import { IconButton } from "~/ui/icon-button";
 import { MoreButton } from "~/ui/more-list";
+import { SearchField } from "~/ui/search-field";
 import type { StoredRecord } from "../collection_keys";
 import { hostFor, savesFiles } from "../extensions/hosts";
 import { searchKey } from "../keys";
@@ -120,14 +119,8 @@ export default function HighlightsTab(props: { store: Store; nav: Nav; onPainted
       <Show when={data()} fallback={<Show when={!error()}><LoadState retry={() => void refetch()} /></Show>}>
         <Show when={data()!.highlights.length} fallback={<Show when={!error()}><EmptyState size="line" title="No highlights" /></Show>}>
           <div class="collections-find">
-            <div class="collections-search">
-              <Search size={16} aria-hidden="true" />
-              <input ref={field} type="search" class="search-box" enterkeyhint="search" placeholder="Search highlights" aria-label="Search highlights" autocomplete="off" maxlength="200"
-                value={query()} onInput={(e) => { const text = e.currentTarget.value; narrow(() => setQuery(text)); }} />
-              <Show when={query()}>
-                <IconButton label="Clear search" size="sm" onClick={() => { narrow(() => setQuery("")); field.focus(); }}><X size={16} aria-hidden="true" /></IconButton>
-              </Show>
-            </div>
+            <SearchField class="collections-search" label="Search highlights" placeholder="Search highlights" autocomplete="off" maxlength="200"
+              value={query()} onValue={(text) => narrow(() => setQuery(text))} ref={(el) => { field = el; }} />
             <div class="collections-filters">
               <Pick label="Tag" words={picked() ? `#${picked()}` : undefined} value={picked()}
                 options={[{ value: "", label: "Any tag" }, ...tags().map((t) => ({ value: t, label: `#${t}` }))]} onPick={(t) => narrow(() => setTag(t))} />

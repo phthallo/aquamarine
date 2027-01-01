@@ -32,6 +32,7 @@ import { parseAnyRef, referenceHref, referenceLabel, referenceMarkdown } from ".
 import { MENTION, PROJECT, referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { CaretMenu, stepIndex } from "./caret_menu";
 import { noteLinkMarkdown } from "../note_links";
+import { NothingMatches } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { COARSE, NARROW, useMedia } from "~/ui/responsive";
 import { rectAnchor } from "~/ui/anchored";
@@ -1118,7 +1119,7 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
                 <Show when={item.trigger}><kbd class="ref-sub">{item.trigger}</kbd></Show>
               </>
             )}
-            empty={<div class="ref-empty">Nothing to insert by that name</div>}
+            empty={<NothingMatches words={open().query} />}
           />
         </Portal>
       )}</Show>

@@ -3,7 +3,7 @@
 // rows show and what it filters by all come from the `listing` in its
 // extension's manifest.
 import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { ChevronDown, LoaderCircle, Plus, Search, X } from "lucide-solid";
+import { ChevronDown, LoaderCircle, Plus } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -22,9 +22,9 @@ import { AdaptiveButton } from "~/ui/adaptive-button";
 import { Button } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
-import { IconButton } from "~/ui/icon-button";
 import { MoreButton } from "~/ui/more-list";
 import { RecordRow } from "~/ui/record-row";
+import { SearchField } from "~/ui/search-field";
 import { CollectionHead, listedViews } from "./collection_tabs";
 import { LOADING_DELAY, LoadState } from "./load_state";
 import { COLLECTIONS, viewIcon } from "./nav";
@@ -108,7 +108,6 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
   const [shown, setShown] = createSignal<Shown | null>(null);
   const [busy, setBusy] = createSignal(false);
   const set = (patch: Partial<Asked>) => setAsked((a) => ({ ...a, ...patch }));
-  let field!: HTMLInputElement;
   let filters!: HTMLDivElement;
   let panel!: HTMLDivElement;
   const scroller = () => panel.closest(".main");
@@ -303,15 +302,11 @@ function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputEleme
         <EmptyState size="line" title="No collections yet" action={<Show when={store().manager && !inDemo(props.store)}><a class="link" href="#/settings/extensions">Add extensions</a></Show>} />
       }>
         <div class="collections-find">
-          <div class="collections-search">
-            <Show when={slow()} fallback={<Search size={16} aria-hidden="true" />}><LoaderCircle size={16} class="spin" aria-hidden="true" /></Show>
-            <span class="sr-only" role="status">{slow() ? "Loading" : ""}</span>
-            <input ref={(el) => { field = el; props.field(el); }} type="search" class="search-box" enterkeyhint="search" placeholder="Search collections" aria-label="Search collections" autocomplete="off" maxlength="200"
-              value={asked().query} onInput={(e) => set({ query: e.currentTarget.value })} />
-            <Show when={asked().query}>
-              <IconButton label="Clear search" size="sm" onClick={() => { set({ query: "" }); field.focus(); }}><X size={16} aria-hidden="true" /></IconButton>
-            </Show>
-          </div>
+          <span class="sr-only" role="status">{slow() ? "Loading" : ""}</span>
+          <SearchField class="collections-search" label="Search collections" placeholder="Search collections" autocomplete="off" maxlength="200"
+            value={asked().query} onValue={(query) => set({ query })} ref={props.field}>
+            <Show when={slow()}><LoaderCircle size={16} class="spin" aria-hidden="true" /></Show>
+          </SearchField>
           <div ref={filters} class="collections-filters" role="group" aria-label="Filters">
             <Pick label="Collection" words={chosen()?.listing.name} value={chosen() ? asked().collection! : ""}
               options={[{ value: "", label: "All collections" }, ...live().map((c) => ({ value: collectionKey(c), label: c.listing.name }))]}

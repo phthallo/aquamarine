@@ -29,7 +29,7 @@ async function open(results: Partial<SearchResults>, ask_settings: AskSettings =
   const nav = { page: vi.fn(), task: vi.fn(), go: vi.fn(), open: vi.fn() };
   const screen = searchScreen(store, nav as unknown as Nav);
   document.body.append(screen.el);
-  const box = screen.el.querySelector<HTMLInputElement>(".search-box")!;
+  const box = screen.el.querySelector<HTMLInputElement>(".ask-form input")!;
   const type = (text: string) => { box.value = text; box.dispatchEvent(new InputEvent("input", { bubbles: true })); };
   const press = (more: KeyboardEventInit) => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...more }));
   const enter = (repeat = false) => press({ repeat });
@@ -369,7 +369,7 @@ describe("questions Ask can't answer", () => {
     type("one?");
     submit();
     await vi.waitFor(() => expect(section(screen.el, "Notes 1")).toEqual(["One"]));
-    screen.el.querySelector(".search-box")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, repeat: true }));
+    screen.el.querySelector(".ask-form input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, repeat: true }));
     expect(ask).toHaveBeenCalledTimes(1);
     enter();
     enter();

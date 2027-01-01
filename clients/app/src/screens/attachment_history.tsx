@@ -80,7 +80,7 @@ function AttachmentHistory(props: { store: Store; id: string; close: () => void 
         <DialogTitle>History of {file()?.name}</DialogTitle>
         <Show when={!versions.error} fallback={<p class="error">{problem(versions.error)}</p>}>
           <Show when={versions()}>{(list) => (
-            <Show when={list().length} fallback={<EmptyState title="No earlier versions yet">Add a new version of this file to keep the one it replaces here.</EmptyState>}>
+            <Show when={list().length} fallback={<EmptyState size="line" title="No earlier versions yet" />}>
               <div class="file-history-panes">
                 <ul class="note-history-list" aria-label="Versions">
                   <For each={list()}>{(v: AttachmentVersion) => (
@@ -112,9 +112,9 @@ function Compare(props: { file: Attachment; current: Side | undefined; earlier: 
       <Show when={!props.error} fallback={<p class="error">This version couldn't be opened on this device.</p>}>
         <Show when={pdf()}>
           <div class="file-history-pager">
-            <IconButton label="Previous page" size="touch" disabled={page() <= 1} onClick={() => setPage(page() - 1)}><ChevronLeft /></IconButton>
+            <IconButton label="Previous page" size="sm" disabled={page() <= 1} onClick={() => setPage(page() - 1)}><ChevronLeft /></IconButton>
             <span>Page {page()} of {pages()}</span>
-            <IconButton label="Next page" size="touch" disabled={page() >= pages()} onClick={() => setPage(page() + 1)}><ChevronRight /></IconButton>
+            <IconButton label="Next page" size="sm" disabled={page() >= pages()} onClick={() => setPage(page() + 1)}><ChevronRight /></IconButton>
           </div>
         </Show>
         <div class="file-history-compare">

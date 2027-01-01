@@ -107,8 +107,6 @@
 }
 .pdf-highlights ul { margin: 0; padding: 6px; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .pdf-highlights li { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 0; border-radius: var(--radius); }
-/* The chosen highlight among the others: a pressed cap with a 3:1 edge. */
-.pdf-highlights li[data-picked] { background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .pdf-highlight-row {
   flex: 1 1 auto;
   min-width: 0;
@@ -125,7 +123,7 @@
 .pdf-highlight-row:disabled { color: var(--ink-3); }
 .pdf-highlight-quote { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--text-sm); }
 .pdf-highlight-page { font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.pdf-highlights-empty { margin: 16px; color: var(--ink-3); font-size: var(--text-sm); }
+.pdf-highlights > .empty { padding: 12px 16px; }
 @media (hover: hover) and (pointer: fine) { .pdf-highlights li:not([data-picked]) > .pdf-highlight-row:not(:disabled):hover { background: var(--state-hover); } }
 .pdf-highlight-row { border-radius: var(--radius); }
 .pdf-highlight-row:focus-visible { outline-offset: -2px; }

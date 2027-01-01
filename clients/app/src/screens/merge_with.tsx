@@ -7,7 +7,9 @@ import { errorText, notice, undoNote } from "../notify";
 import { choices, type Asked, type Choices, type Of } from "../same_person";
 import { useStore } from "../solid";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { EmptyState } from "~/ui/empty-state";
 import { SearchList } from "~/ui/search-list";
+import { LoadState } from "./load_state";
 import SamePersonCard from "./same_person";
 import "../styles/needs_you.css";
 import "../styles/merge_with.css";
@@ -60,8 +62,8 @@ function MergeWith(props: { store: Store; of: Of; id: string; close: (kept: stri
       <DialogTitle class={asked() && !stopped() ? "sr-only" : undefined}>{found() ? <>Merge <bdi>{found()!.name}</bdi> with…</> : "Merge with…"}</DialogTitle>
       <Show when={!stopped()} fallback={<p class="muted" role="status" tabindex="-1">{stopped()}</p>}>
         <Show when={asked()} fallback={
-          <Show when={found()} fallback={<p class="muted">Loading</p>}>{(all) => (
-            <Show when={all().others.length} fallback={<p class="muted" tabindex="-1">{`No other ${PLURAL[kind()] ?? "records"}`}</p>}>
+          <Show when={found()} fallback={<LoadState retry={() => void read()} />}>{(all) => (
+            <Show when={all().others.length} fallback={<div tabindex="-1"><EmptyState size="line" title={`No other ${PLURAL[kind()] ?? "records"}`} /></div>}>
               <SearchList open label={PLURAL[kind()] ?? "records"} placeholder="Search" empty="Nothing matches" value="" limit={SHOWN}
                 options={all().others.map((o) => ({ value: o.id, label: o.name, hint: o.hint, text: o.text }))}
                 onChoose={(id) => setAsked(all().ask(id))} />

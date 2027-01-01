@@ -77,7 +77,7 @@ function ListComposer(props: ComposerHooks & { host: ListHost }) {
         <div inert><ListRows host={props.host} kind={p.source.kind} source={from()} lines={lines()} /></div>
         <div class="live-actions">
           <Button size="sm" onClick={() => submit()} disabled={!!stopped() || !ready()} title={stopped()}>Insert</Button>
-          <Button size="sm" variant="ghost" onClick={props.cancel}>Cancel</Button>
+          <Button size="sm" variant="outline" onClick={props.cancel}>Cancel</Button>
         </div>
       </>
     );

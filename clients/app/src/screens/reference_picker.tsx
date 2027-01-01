@@ -9,6 +9,7 @@ import { noteTitle } from "../format";
 import type { Pill } from "../links";
 import { COARSE, useMedia } from "../ui/responsive";
 import { anchor, rectAnchor } from "../ui/anchored";
+import { EmptyState, NothingMatches } from "../ui/empty-state";
 import { nextTask } from "../next_task";
 import type { ReferenceElement } from "@floating-ui/dom";
 
@@ -302,7 +303,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
               onPick={pickAgent}
               anchor={coarse() ? null : a().anchor}
               row={(m) => <span class="ref-title">{iconElement("bot")}{m.title}</span>}
-              empty={<div class="ref-empty">{askable() == null ? "Searching" : a().query ? "No agent matches" : "No agent can be asked yet"}</div>}
+              empty={askable() && a().query ? <NothingMatches words={a().query} /> : <EmptyState size="line" title={askable() == null ? "Searching" : "No agent can be asked yet"} />}
             />
           }>
             {(agent) => (
@@ -335,7 +336,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
                     <Show when={r.match.subtitle}><span class="ref-sub">{r.match.subtitle}</span></Show>
                   </>
                 )}
-                empty={<div class="ref-empty">{searching() ? "Searching" : o().query ? (listName() ? `No ${listName()} match` : "No match") : "Type a name"}</div>}
+                empty={!searching() && o().query ? <NothingMatches words={o().query} /> : <EmptyState size="line" title={searching() ? "Searching" : "Type a name"} />}
               />
             }>
               <CaretMenu

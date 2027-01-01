@@ -3,7 +3,7 @@
 .facts { margin-top: 24px; font-size: var(--text-base); line-height: calc(20px * var(--text-scale)); }
 .facts:has(> details:only-child) { margin-top: 0; }
 .settings .facts { margin-top: 4px; }
-.facts > :is(h2, h3) { margin: 0 0 4px; padding-bottom: var(--heading-rule-gap); font-size: var(--text-base); font-weight: 600; color: var(--ink); }
+.facts > :is(h2, h3) { margin: 0 0 4px; padding-bottom: var(--heading-rule-gap); }
 .facts dl.ext-facts-list { grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr); gap: 8px 20px; margin: 0; }
 .facts-row { display: flex; align-items: flex-start; gap: 4px; }
 .facts-row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
