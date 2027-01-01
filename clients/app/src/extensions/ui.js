@@ -964,7 +964,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       return out;
     }
 
-    const row = (r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${at(r.id)}"><strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`;
+    const row = (r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${at(r.id)}"><span class="ext-item-text"><strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</span></button></li>`;
     const columns = () => Array.isArray(def.columns) ? def.columns : [
       { id: "__title", label: "Name", value: title },
       ...fields.filter((f) => f.type !== "image" && f.type !== "note" && (typeof def.title === "function" || (f.id !== "name" && f.id !== "title"))).slice(0, 4).map((f) => ({ id: f.id, label: f.label, value: (r) => valueText(f, get(r, f.id)), align: f.type === "number" ? "end" : undefined }))
