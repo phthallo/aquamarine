@@ -1509,7 +1509,8 @@ export function runFrame(root, port, keys, own) {
     form.querySelector(":scope > .ext-error")?.remove();
     var box = doc.createElement("div");
     box.className = "ext-error";
-    box.setAttribute("role", "alert");
+    // Said once: a render that puts the message back doesn't say it again.
+    if (reveal) box.setAttribute("role", "alert");
     box.textContent = text;
     var head = form.querySelector(":scope > .ext-form-head");
     var actions = form.querySelector(":scope > .actions, :scope > .form-actions");
@@ -1561,7 +1562,7 @@ export function runFrame(root, port, keys, own) {
     for (var form of root.querySelectorAll("form[data-action]")) form.noValidate = true;
     // A save the view sent back with errors: the first field with one takes focus.
     if (submitted) {
-      submitted = false;
+      submitted = 0;
       var bad = root.querySelector(".ext-field.invalid, .ext-field-error");
       var wrong = bad && (bad.matches(".ext-field") ? bad : bad.closest(".ext-field, fieldset") || bad.parentElement)?.querySelector("input:not([type=hidden]), textarea, select, button");
       // The redraw may have put the focus back on it already.
@@ -1623,8 +1624,9 @@ export function runFrame(root, port, keys, own) {
   // The submit button of a form the app is still acting on. A render
   // replaces it; "idle" gives it back when the action ends without one.
   var saving = null;
-  // A form was sent, so the render that answers it may carry its errors.
-  var submitted = false;
+  // The number of the form that was sent, until it ends: the render that
+  // answers it may carry its errors.
+  var submitted = 0;
   // The page shown, and a save on it the app could not make. A render of
   // the same page, such as one a refresh field asked for, keeps the message
   // until the form is sent again.
@@ -1645,6 +1647,8 @@ export function runFrame(root, port, keys, own) {
       failed = { path: shownPath, action: sent.dataset.action, text: String(error) };
       formError(root.contains(sent) ? sent : formFor(failed.action), failed.text, true);
     }
+    // A later render is no answer to it, and keeps the text in the field in use.
+    if (submitted === n) submitted = 0;
     if (saving?.n === n) releaseSave();
   }
   function releaseSave() {
@@ -1889,14 +1893,13 @@ export function runFrame(root, port, keys, own) {
     // (a submitter with a value) sends the form as it is.
     if (!e.submitter?.value && !showProblems(form)) return;
     cancelRefresh();
-    submitted = true;
     failed = null;
     sent = form;
     rowsPressed = null;
     if (e.submitter?.value) pressRows(e.submitter);
     var typedIn = fieldInUse();
     sentField = typedIn?.el.form === form ? { ...typedIn, path: shownPath } : null;
-    var n = act({ action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form), form: true });
+    var n = submitted = act({ action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form), form: true });
     var button = e.submitter || form.querySelector("button[type=submit]");
     if (!button) return;
     releaseSave();
